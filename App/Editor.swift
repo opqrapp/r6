@@ -224,6 +224,8 @@ final class OutlineEditor: NSTextView {
         let transition = motion.flatMap { RowMotion(editor: self, change: $0, previous: rowMotion) }
         stopMotion()
         typingEnd = nil
+        let oldRows = outline.rows
+        let oldLines = motion != nil && visibleRect.minY > 0 ? lines : []
         outline = new
         let range = scope(containing: caret)
         let base = new.rows[range.lowerBound].depth
@@ -261,7 +263,22 @@ final class OutlineEditor: NSTextView {
         defer { restoringTree = false }
         // TextKit lays out the final empty paragraph using typing attributes.
         if let last = lines.last { useTypingStyle(of: last) }
-        textStorage?.setAttributedString(body)
+        // Keep unchanged paragraphs above the edit so TextKit retains their measured heights.
+        // The last row on either side can gain or lose its newline.
+        var index = 0
+        while index + 1 < min(lines.count, oldLines.count) {
+            let old = oldRows[oldLines[index].row], row = new.rows[lines[index].row]
+            guard old.id == row.id, old.depth == row.depth,
+                  old.text.utf8.elementsEqual(row.text.utf8) else { break }
+            index += 1
+        }
+        let prefix = lines[index].start
+        if let storage = textStorage, prefix > 0, prefix <= storage.length {
+            storage.replaceCharacters(in: NSRange(location: prefix, length: storage.length - prefix),
+                with: body.attributedSubstring(from: NSRange(location: prefix, length: body.length - prefix)))
+        } else {
+            textStorage?.setAttributedString(body)
+        }
         restore(caret)
         // Resolve estimated paragraph spacing before the next IME query, even within this event.
         layoutSubtreeIfNeeded()

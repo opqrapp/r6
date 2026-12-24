@@ -146,47 +146,56 @@ let here = NSRange(location: NSNotFound, length: 0)
         view.moveToEndOfLine(nil)
         settle()
     }
-    func inspect(_ label: String) {
+    @discardableResult func inspect(_ label: String, line number: Int) -> CGFloat {
         let line = (view.string as NSString).substring(to: view.selectedRange().location).filter { $0 == "\n" }.count
-        let a = anchor()
+        let c = caret(), a = anchor(), viewport = view.visibleRect
         let rows = view.visibleRows()
         let ys = rows.filter { $0.index == line || $0.index == line + 1 }.map { $0.first.minY }
-        print(label, "line", line + 1, "caret y", caret().minY, "anchor y", a.minY,
-              "viewport", view.visibleRect.minY, view.visibleRect.maxY, "line and next y", ys)
+        print(label, "line", line + 1, "caret y", c.minY, "anchor y", a.minY,
+              "viewport", viewport.minY, viewport.maxY, "line and next y", ys)
+        precondition(line + 1 == number && rows.contains { $0.index == line }, label)
+        precondition(c.height > 0 && c.minY >= viewport.minY - 1 && c.maxY <= viewport.maxY + 1, label)
+        precondition(abs(c.minY - a.minY) < 1 && abs(c.minX - a.minX) < 1, label)
+        precondition(zip(rows, rows.dropFirst()).allSatisfy { $0.handle.maxY <= $1.handle.minY }, label)
+        return c.minY - viewport.minY
     }
     for wrapped in [false, true] {
         try start(wrapped: wrapped)
-        inspect("V1 before")
+        let line = wrapped ? 4 : 8
+        inspect("V1 before", line: line)
         view.insertNewline(nil)
         settle(0.4)
-        inspect("V1 after")
+        let inserted = inspect("V1 after", line: line + 1)
         view.moveDown(nil)
         settle()
         view.moveUp(nil)
         settle()
-        inspect("V1 arrows")
+        let returned = inspect("V1 arrows", line: line + 1)
+        precondition(abs(returned - inserted) < 1, "V1")
         for _ in 0..<3 {
             view.insertNewline(nil)
             settle(0.03)
         }
         settle(0.35)
-        inspect("V2 repeat")
+        inspect("V2 repeat", line: line + 4)
     }
     try start(wrapped: true)
-    inspect("V3 before")
+    let before = inspect("V3 before", line: 4)
     view.moveRowDown(nil)
     settle(0.33)
-    inspect("V3 down")
+    let down = inspect("V3 down", line: 5)
+    precondition(down > before, "V3 down")
     view.moveRowUp(nil)
     settle(0.3)
-    inspect("V3 up")
+    let up = inspect("V3 up", line: 4)
+    precondition(abs(up - before) < 1, "V3 up")
     view.insertTab(nil)
     settle()
     view.insertBacktab(nil)
     settle()
     view.insertNewline(nil)
     settle(0.3)
-    inspect("V4 return")
+    inspect("V4 return", line: 5)
 }
 
 @MainActor func replaceEarlierRow() throws {
