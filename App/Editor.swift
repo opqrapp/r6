@@ -215,6 +215,7 @@ final class OutlineEditor: NSTextView {
         restore(caret)
         // Resolve estimated paragraph spacing before the next IME query, even within this event.
         layoutSubtreeIfNeeded()
+        window?.invalidateCursorRects(for: self)
         needsDisplay = true
     }
 
@@ -316,6 +317,10 @@ final class OutlineEditor: NSTextView {
 
     override func didChangeText() {
         super.didChangeText()
+        if let pending, hasChildren(pending.line.row) {
+            window?.invalidateCursorRects(for: self)
+            setNeedsDisplay(visibleRect)
+        }
         commitInput()
     }
 
@@ -569,30 +574,40 @@ final class OutlineEditor: NSTextView {
         typingEnd = nil
     }
 
-    // Hit testing uses the same TextKit fragments as drawing, including soft-wrapped rows.
-    private func markers(_ visit: (Int, NSRect) -> Void) {
+    // Only the viewport needs controls. TextKit's final empty line shares the preceding fragment.
+    func visibleRows() -> [RowLayout] {
         guard let manager = textLayoutManager,
-              let visible = manager.textViewportLayoutController.viewportRange else { return }
-        let origin = textContainerOrigin
+              let visible = manager.textViewportLayoutController.viewportRange else { return [] }
+        let inset = textContainerOrigin
+        let base = outline.rows[lines[0].row].depth
         var i = line(at: manager.offset(from: manager.documentRange.location, to: visible.location))
+        var result: [RowLayout] = []
         manager.enumerateTextLayoutFragments(from: visible.location, options: .ensuresExtraLineFragment) { fragment in
             let frame = fragment.layoutFragmentFrame
-            guard i < lines.count, frame.minY + origin.y < visibleRect.maxY else { return false }
-            func marker(_ bounds: NSRect) {
-                let x = origin.x + frame.minX + bounds.minX - 29
-                let y = origin.y + frame.minY + bounds.midY - 11
-                visit(i, NSRect(x: x, y: y, width: 22, height: 22))
-            }
-            if let first = fragment.textLineFragments.first { marker(first.typographicBounds) }
-            i += 1
-            // TextKit attaches an empty final row to the preceding paragraph.
-            if i < lines.count, fragment.textLineFragments.count > 1,
-               let last = fragment.textLineFragments.last, last.characterRange.length == 0 {
-                marker(last.typographicBounds)
+            let origin = CGPoint(x: frame.minX + inset.x, y: frame.minY + inset.y)
+            guard i < lines.count, origin.y < visibleRect.maxY else { return false }
+            let parts = fragment.textLineFragments
+            guard let first = parts.first, let last = parts.last else { return false }
+            @MainActor func add(_ a: NSTextLineFragment, _ b: NSTextLineFragment, _ text: NSTextLayoutFragment?) {
+                let row = lines[i].row
+                let item = outline.rows[row]
+                let parent = hasChildren(row)
+                result.append(RowLayout(index: i, id: item.id, depth: item.depth - base,
+                    first: a.typographicBounds.offsetBy(dx: origin.x, dy: origin.y),
+                    last: b.typographicBounds.offsetBy(dx: origin.x, dy: origin.y),
+                    origin: origin, fragment: text, empty: a.typographicBounds.width == 0,
+                    parent: parent, collapsed: parent && folded.contains(item.id), focused: item.id == focusID))
                 i += 1
+            }
+            if parts.count > 1 && last.characterRange.length == 0 {
+                add(first, parts[parts.count - 2], fragment)
+                if i < lines.count { add(last, last, nil) }
+            } else {
+                add(first, last, fragment)
             }
             return true
         }
+        return result
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -603,40 +618,33 @@ final class OutlineEditor: NSTextView {
                       withAttributes: [.font: rowFont, .foregroundColor: NSColor.placeholderTextColor])
             return
         }
-        markers { i, rect in
-            guard rect.intersects(dirtyRect) else { return }
-            let row = lines[i].row
-            if hasChildren(row) {
-                let folded = folded.contains(outline.rows[row].id)
-                let path = NSBezierPath()
-                let x = rect.midX, y = rect.midY
-                path.move(to: folded ? NSPoint(x: x - 2, y: y - 4) : NSPoint(x: x - 4, y: y - 2))
-                path.line(to: folded ? NSPoint(x: x + 2, y: y) : NSPoint(x: x, y: y + 2))
-                path.line(to: folded ? NSPoint(x: x - 2, y: y + 4) : NSPoint(x: x + 4, y: y - 2))
-                path.lineWidth = 1.8
-                path.lineJoinStyle = .round
-                path.lineCapStyle = .round
-                (folded ? NSColor.systemOrange : .secondaryLabelColor).setStroke()
-                path.stroke()
-            } else {
-                NSColor.tertiaryLabelColor.setFill()
-                NSBezierPath(ovalIn: rect.insetBy(dx: 8.5, dy: 8.5)).fill()
-            }
+        for row in visibleRows() where row.bottom > dirtyRect.minY && row.top < dirtyRect.maxY {
+            row.drawControls()
+        }
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        for row in visibleRows() {
+            if row.parent { addCursorRect(row.handle, cursor: .pointingHand) }
+            if let arrow = row.arrow { addCursorRect(arrow, cursor: .pointingHand) }
         }
     }
 
     override func mouseDown(with event: NSEvent) {
-        // Committing a selection across rows can change every subsequent row index.
         if let pending, pending.line.row != pending.lastRow { finishComposition() }
         let point = convert(event.locationInWindow, from: nil)
-        var target: Int?
-        markers { i, rect in
-            if rect.contains(point) && hasChildren(lines[i].row) { target = i }
+        for row in visibleRows() {
+            if row.arrow?.contains(point) == true {
+                finishComposition()
+                if row.focused { focusOutRow(nil) } else { focus(on: lines[row.index].row) }
+                return
+            }
+            if row.handle.contains(point) {
+                if row.parent { fold(!row.collapsed, at: row.index) }
+                return
+            }
         }
-        guard let target else { super.mouseDown(with: event); return }
-        finishComposition()
-        let line = lines[target]
-        setSelectedRange(NSRange(location: line.start, length: 0))
-        fold(!folded.contains(outline.rows[line.row].id))
+        super.mouseDown(with: event)
     }
 }
