@@ -340,7 +340,10 @@ final class OutlineEditor: NSTextView {
     }
 
     override func unmarkText() {
+        // AppKit may remove then reinsert marked text while unmarking it.
+        inputDepth += 1
         super.unmarkText()
+        inputDepth -= 1
         commitInput()
     }
 
