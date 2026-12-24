@@ -28,6 +28,7 @@ final class OutlineEditor: NSTextView {
     private var pending: (line: Line, lastRow: Int, before: Selection, typing: Bool)?
     private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
     private var inputDepth = 0
+    private var restoringTree = false
     private var protectedKey: UInt16?
     private let rowFont = NSFont.systemFont(ofSize: 18)
 
@@ -60,6 +61,46 @@ final class OutlineEditor: NSTextView {
         guard let manager = window?.undoManager else { return }
         manager.groupsByEvent = false
         manager.levelsOfUndo = 100
+    }
+
+    override func updateInsertionPointStateAndRestartTimer(_ restart: Bool) {
+        // Let TextKit place the real caret and IME anchor immediately. Animate only its visual offset.
+        let indicator = subviews.first { $0 is NSTextInsertionIndicator && !$0.isHidden }
+        let old = indicator?.layer?.position
+        super.updateInsertionPointStateAndRestartTimer(restart)
+        guard let indicator, indicator.superview === self, let layer = indicator.layer, let old else { return }
+        let prefix = "r6.caret."
+        let active = layer.animationKeys()?.filter { $0.hasPrefix(prefix) } ?? []
+        let target = layer.position
+        let offset = CGPoint(x: old.x - target.x, y: old.y - target.y)
+        let event = NSApp.currentEvent
+        let verticalKey = event?.type == .keyDown && (event?.specialKey == .upArrow || event?.specialKey == .downArrow)
+        let click = event?.type == .leftMouseDown || event?.type == .leftMouseUp
+        let acrossLines = abs(offset.y) > indicator.frame.height / 2
+        let wrap = acrossLines && (inputDepth > 0 || (!click && !verticalKey && abs(offset.x) > 48))
+        guard !restoringTree, !indicator.isHidden, window?.isKeyWindow == true, window?.firstResponder === self,
+              selectedRanges.count == 1, selectedRange().length == 0, !hasMarkedText(),
+              !wrap, event?.type != .leftMouseDragged, visibleRect.contains(old), visibleRect.contains(target),
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            for key in active { layer.removeAnimation(forKey: key) }
+            return
+        }
+        guard target != old else { return }
+
+        // Overlapping offsets preserve velocity during key repeat without queuing moves.
+        let slide = CABasicAnimation(keyPath: "position")
+        slide.isAdditive = true
+        slide.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil)
+        slide.fillMode = .backwards
+        slide.fromValue = offset
+        slide.toValue = CGPoint.zero
+        if inputDepth > 0 {
+            slide.duration = active.isEmpty ? 0.055 : 0.042
+        } else {
+            slide.duration = active.isEmpty ? min(0.125, 0.075 + hypot(offset.x, offset.y) / 5000) : 0.060
+        }
+        slide.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.24, 0.36, 1)
+        layer.add(slide, forKey: prefix + String(slide.beginTime))
     }
 
     func load(_ data: Data) throws {
@@ -139,6 +180,9 @@ final class OutlineEditor: NSTextView {
         if let last = lines.last, last.row + 1 < new.rows.count {
             body.deleteCharacters(in: NSRange(location: body.length - 1, length: 1))
         }
+        // AppKit briefly puts the insertion point at the end while replacing the document.
+        restoringTree = true
+        defer { restoringTree = false }
         textStorage?.setAttributedString(body)
         restore(caret)
         needsDisplay = true
