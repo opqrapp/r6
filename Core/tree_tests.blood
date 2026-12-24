@@ -125,4 +125,7 @@ test "random edits keep preorder, unique IDs and a valid focus" (seed: u64) {
         assert !t.rows.is_empty()
         assert focus == 0 || ids.contains(focus)
     }
+    let encoded = encode(t)
+    let .Some(copy) = decode(encoded) else { assert false; return }
+    assert encode(copy) == encoded
 }
