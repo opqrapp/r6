@@ -523,6 +523,14 @@ final class OutlineEditor: NSTextView {
     }
 
     override func deleteBackward(_ sender: Any?) {
+        if selectedRanges.count > 1 {
+            // AppKit reports a separate edit for each range in one deletion.
+            let manager = window?.undoManager
+            manager?.beginUndoGrouping()
+            defer { manager?.endUndoGrouping() }
+            super.deleteBackward(sender)
+            return
+        }
         let selection = selectedRange()
         let i = line(at: selection.location)
         guard !hasMarkedText(), selection.length == 0, lines[i].start == selection.location else {
