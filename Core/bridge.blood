@@ -1,0 +1,59 @@
+namespace outline
+
+@export("r6_new")
+pub fn create() -> u64 {
+    let first = Row { id: 1, depth: 0, text: "" }
+    std.hot.box_new(Tree { rows: [move first], next_id: 2 })
+}
+
+@export("r6_open")
+pub fn open_document(data: [u8]) -> u64 {
+    let .Ok(text) = try std.text.from_utf8_slice(data) else { return 0 }
+    let .Some(tree) = decode(text) else { return 0 }
+    std.hot.box_new(move tree)
+}
+
+@export("r6_copy")
+pub fn copy_document(handle: u64) -> u64 {
+    std.hot.try_with_box<Tree, u64>(handle) { tree =>
+        std.hot.box_new(tree.clone())
+    } ?? 0
+}
+
+@export("r6_close")
+pub fn close_document(handle: u64) -> bool {
+    std.hot.try_box_drop<Tree>(handle)
+}
+
+@export("r6_edit")
+pub fn apply(handle: u64, op: u64, start: u64, end: u64, data: [u8]) -> u64 {
+    let .Ok(text) = try std.text.from_utf8_slice(data) else { return 0 }
+    std.hot.try_with_box_mut<Tree, u64>(handle) { mut tree =>
+        edit(mut tree, op, start, end, text)
+    } ?? 0
+}
+
+priv fn write(text: str, mut out: [u8]) -> u64 {
+    if text.len() <= out.len() {
+        for i in 0..text.len() { out[i] = text.byte(i) }
+    }
+    text.len()
+}
+
+@export("r6_row")
+pub fn read_row(handle: u64, index: u64, mut info: [u64], mut out: [u8]) -> u64 {
+    if info.len() < 3 { return 0 }
+    let .Some(pair) = std.hot.try_with_box<Tree, Option<(u64, Row)>>(handle) { tree =>
+        if index >= tree.rows.len() { .None } else { .Some((tree.rows.len(), tree.rows[index].clone())) }
+    } ?? .None else { return 0 }
+    info[0] = pair.0
+    info[1] = pair.1.depth
+    info[2] = write(pair.1.text, mut out)
+    pair.1.id
+}
+
+@export("r6_save")
+pub fn save(handle: u64, mut out: [u8]) -> u64 {
+    let .Some(text) = std.hot.try_with_box<Tree, str>(handle, encode) else { return 0 }
+    write(text, mut out)
+}
