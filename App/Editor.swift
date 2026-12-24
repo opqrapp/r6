@@ -25,7 +25,8 @@ final class OutlineEditor: NSTextView {
     private var outline = try! Outline()
     private var lines = [Line(row: 0, start: 0)]
     private var folded: Set<UInt64> = []
-    private var pending: (line: Line, before: Selection)?
+    private var pending: (line: Line, before: Selection, typing: Bool)?
+    private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
     private var inputDepth = 0
     private var protectedKey: UInt16?
     private let rowFont = NSFont.systemFont(ofSize: 18)
@@ -69,7 +70,11 @@ final class OutlineEditor: NSTextView {
         present(new, at: Selection(new.rows[0].id, 0))
     }
 
-    func fileData() throws -> Data { try outline.data() }
+    func fileData() throws -> Data {
+        // An edit after a save must register a new change with NSDocument.
+        typingEnd = nil
+        return try outline.data()
+    }
 
     private func attributes(for depth: Int) -> [NSAttributedString.Key: Any] {
         let style = NSMutableParagraphStyle()
@@ -108,6 +113,7 @@ final class OutlineEditor: NSTextView {
     }
 
     private func present(_ new: Outline, at caret: Selection) {
+        typingEnd = nil
         outline = new
         reveal(caret.first)
         if caret.last != caret.first { reveal(caret.last) }
@@ -167,18 +173,25 @@ final class OutlineEditor: NSTextView {
         present(tree, at: caret)
     }
 
-    private func changeText(_ text: String, at row: Int, before: Selection, restore caret: Selection? = nil) {
+    private func changeText(_ text: String, at row: Int, before: Selection, typing: Bool = false,
+                            restore caret: Selection? = nil) {
         let old = outline.rows[row].text
         guard !old.utf8.elementsEqual(text.utf8) else { return }
         do {
             try outline.setText(text, at: row)
-            record("입력") { editor in
-                editor.changeText(old, at: row, before: editor.selection(editor.selectedRange()), restore: before)
+            let delta = text.utf16.count - old.utf16.count
+            let now = ProcessInfo.processInfo.systemUptime
+            let continues = typing && typingEnd?.row == row && typingEnd?.offset == before.start
+                && now - (typingEnd?.time ?? 0) < 1
+            if !continues {
+                record("입력") { editor in
+                    editor.changeText(old, at: row, before: editor.selection(editor.selectedRange()), restore: before)
+                }
             }
+            typingEnd = typing ? (row, before.start + delta, now) : nil
             if let caret {
                 present(outline, at: caret)
             } else {
-                let delta = text.utf16.count - old.utf16.count
                 if delta != 0 {
                     for i in lines.indices.reversed() {
                         if lines[i].row <= row { break }
@@ -226,20 +239,22 @@ final class OutlineEditor: NSTextView {
     }
 
     private func commitInput() {
-        guard inputDepth == 0, !hasMarkedText(), let (line, before) = pending,
+        guard inputDepth == 0, !hasMarkedText(), let (line, before, typing) = pending,
               let storage = textStorage else { return }
         pending = nil
         let value = storage.mutableString
         let range = value.lineRange(for: NSRange(location: line.start, length: 0))
         var length = range.length
         if length > 0 && value.character(at: NSMaxRange(range) - 1) == 10 { length -= 1 }
-        changeText(value.substring(with: NSRange(location: range.location, length: length)), at: line.row, before: before)
+        changeText(value.substring(with: NSRange(location: range.location, length: length)),
+                   at: line.row, before: before, typing: typing)
     }
 
     override func shouldChangeText(in affected: NSRange, replacementString value: String?) -> Bool {
         guard let value else { return super.shouldChangeText(in: affected, replacementString: value) }
         // Marked text can already have shifted the start of the following line.
-        guard let storage = textStorage, NSMaxRange(affected) <= storage.length else { return false }
+        guard let storage = textStorage, affected.location <= storage.length,
+              affected.length <= storage.length - affected.location else { return false }
         let crossesLine = storage.mutableString.rangeOfCharacter(from: .newlines, range: affected).location != NSNotFound
         if crossesLine || value.contains(where: { $0.isNewline }) {
             guard !hasMarkedText() else { return false }
@@ -248,7 +263,8 @@ final class OutlineEditor: NSTextView {
         }
         guard super.shouldChangeText(in: affected, replacementString: value) else { return false }
         if pending == nil {
-            pending = (lines[line(at: affected.location)], selection(selectedRange()))
+            let typing = inputDepth > 0 && affected.length == 0 && affected == selectedRange() && value.count == 1
+            pending = (lines[line(at: affected.location)], selection(selectedRange()), typing)
         }
         return true
     }
@@ -385,6 +401,13 @@ final class OutlineEditor: NSTextView {
         guard !protect(selectedRange()) else { return }
         copy(sender)
         delete(sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        finishComposition()
+        typingEnd = nil
+        super.paste(sender)
+        typingEnd = nil
     }
 
     // Hit testing uses the same TextKit fragments as drawing, including soft-wrapped rows.
