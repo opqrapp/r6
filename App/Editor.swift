@@ -78,6 +78,11 @@ class OutlineEditor: NSTextView {
         let prefix = "r6.caret."
         let active = layer.animationKeys()?.filter { $0.hasPrefix(prefix) } ?? []
         let target = layer.position
+        // Moving into TextKit's extra line fragment can change its height without an edit.
+        if !restoringTree, old.y != target.y, let last = lines.last,
+           last.start == textStorage?.length, selectedRange().location == last.start {
+            setNeedsDisplay(visibleRect)
+        }
         let offset = CGPoint(x: old.x - target.x, y: old.y - target.y)
         let event = NSApp.currentEvent
         let verticalKey = event?.type == .keyDown && (event?.specialKey == .upArrow || event?.specialKey == .downArrow)

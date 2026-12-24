@@ -61,6 +61,7 @@ import AppKit
                 let layout = view.visibleRows()
                 if !view.string.utf8.elementsEqual(stored.map(\.text).joined(separator: "\n").utf8) { record("text") }
                 if stored.map(\.id) != layout.map(\.id) { record("row IDs") }
+                if !layout.allSatisfy({ view.paintedHandles[$0.id] == $0.handle }) { record("painted handles") }
                 let c = caret()
                 let a = anchor()
                 if c.height == 0 { record("hidden caret") }
