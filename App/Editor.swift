@@ -174,7 +174,21 @@ class OutlineEditor: NSTextView {
     }
 
     private func line(at location: Int) -> Int {
-        lines.lastIndex { $0.start <= location } ?? 0
+        var low = 0, high = lines.count
+        while high - low > 1 {
+            let mid = (low + high) / 2
+            if lines[mid].start <= location { low = mid } else { high = mid }
+        }
+        return low
+    }
+
+    // The IME can temporarily replace several rows before the outline commits the edit.
+    private func displayLine(at offset: Int) -> Int {
+        guard let pending, offset > pending.line.start, let length = textStorage?.length,
+              let last = lines.last else { return line(at: offset) }
+        if offset <= length - pending.suffix { return line(at: pending.line.start) }
+        let originalLength = last.start + outline.rows[last.row].text.utf16.count
+        return line(at: originalLength - (length - offset))
     }
 
     private func selection(_ range: NSRange) -> Selection {
@@ -708,7 +722,7 @@ class OutlineEditor: NSTextView {
               let visible = manager.textViewportLayoutController.viewportRange else { return [] }
         let inset = textContainerOrigin
         let base = outline.rows[lines[0].row].depth
-        var i = line(at: manager.offset(from: manager.documentRange.location, to: visible.location))
+        var i = displayLine(at: manager.offset(from: manager.documentRange.location, to: visible.location))
         var result: [RowLayout] = []
         var start = visible.location
         var options: NSTextLayoutFragment.EnumerationOptions = .ensuresExtraLineFragment
@@ -742,6 +756,7 @@ class OutlineEditor: NSTextView {
                     first: start, last: end, origin: origin, fragment: text,
                     parent: parent, collapsed: parent && folded.contains(item.id), focused: item.id == focusID))
                 i += 1
+                if let pending, row == pending.line.row { i += pending.lastRow - row }
             }
             if parts.count > 1 && last.characterRange.length == 0 {
                 add(first, parts[parts.count - 2], fragment)

@@ -272,6 +272,22 @@ let here = NSRange(location: NSNotFound, length: 0)
 }
 
 @MainActor func input() throws {
+    let source = Data(#"{"version":1,"rows":[{"id":1,"parent":0,"text":"가"},{"id":2,"parent":0,"text":"나"},{"id":3,"parent":0,"text":"부모"},{"id":4,"parent":3,"text":""}]}"#.utf8)
+    try view.load(source)
+    select(0, 3)
+    mark("ㅅ")
+    settle(0.04)
+    try view.verifySaved(source)
+    let rows = view.visibleRows()
+    precondition(view.hasMarkedText() && view.string == "ㅅ\n부모\n")
+    precondition(rows.map(\.id) == [1, 3, 4] && rows.map(\.parent) == [false, true, false])
+    precondition(rows[2].handle.midX == rows[1].handle.midX + 24)
+    type("송")
+    try document("I4 commit", expected: "송\n부모\n")
+    view.undo(nil)
+    try view.verifySaved(source)
+    precondition(view.selectedRange() == NSRange(location: 0, length: 3))
+
     try replaceEarlierRow()
     try load("한\n회의")
     select(1)
