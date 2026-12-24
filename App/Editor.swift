@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-final class OutlineEditor: NSTextView {
+class OutlineEditor: NSTextView {
     private struct Line {
         let row: Int
         var start: Int
@@ -404,7 +404,8 @@ final class OutlineEditor: NSTextView {
         if let last = lines.last, textStorage?.mutableString.hasSuffix("\n") == true {
             useTypingStyle(of: last)
         }
-        if let pending, hasChildren(pending.line.row) {
+        // TextKit repaints its own layer. Even a leaf can move controls when it fills or wraps.
+        if pending != nil {
             window?.invalidateCursorRects(for: self)
             setNeedsDisplay(visibleRect)
         }

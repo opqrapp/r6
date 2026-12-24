@@ -6,11 +6,23 @@ final class AuditWindow: NSWindow {
     override var isMainWindow: Bool { true }
 }
 
+// A forced snapshot repaints stale controls and hides the bug. Observe normal draws instead.
+final class AuditEditor: OutlineEditor {
+    private(set) var paintedHandles: [UInt64: CGRect] = [:]
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        for row in visibleRows() where needsToDraw(row.handle) {
+            paintedHandles[row.id] = row.handle
+        }
+    }
+}
+
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
 let frame = NSRect(x: 0, y: 0, width: 760, height: 640)
 let window = AuditWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-let view = OutlineEditor(frame: frame)
+let view = AuditEditor(frame: frame)
 let scroll = NSScrollView(frame: frame)
 window.alphaValue = 0
 window.ignoresMouseEvents = true
@@ -127,6 +139,56 @@ let here = NSRange(location: NSNotFound, length: 0)
     view.moveToBeginningOfDocument(nil)
     type("다")
     try geometry("E2 prefix", depths: [0, 1])
+}
+
+@MainActor func paintedRows() throws {
+    let example = [(0, "오호"), (1, "텍스트를 입력"), (1, "했는데"), (1, "그럼에도"),
+                   (0, "불구하고"), (5, ""), (0, "오... 이제"), (0, "오"), (8, "")]
+    let rows = example.enumerated().map { index, row in
+        ["id": index + 1, "parent": row.0, "text": row.1] as [String: Any]
+    }
+    try view.load(JSONSerialization.data(withJSONObject: ["version": 1, "rows": rows]))
+    view.moveToEndOfDocument(nil)
+    view.insertNewline(nil)
+    view.insertBacktab(nil)
+    settle()
+
+    func check(_ label: String) {
+        settle(0.04)
+        let layout = view.visibleRows()
+        precondition(layout.count == 10, label)
+        let last = layout.last!
+        let painted = view.paintedHandles[last.id]?.midY ?? -1
+        print(label, "last bullet y", painted, "layout y", last.handle.midY)
+        precondition(layout.allSatisfy { view.paintedHandles[$0.id] == $0.handle }, label)
+        if view.selectedRange().location == view.string.utf16.count {
+            precondition(abs(caret().midY - painted) < 1, label)
+        }
+    }
+    check("P1 empty")
+    for text in ["ㅇ", "오"] {
+        let marked = NSAttributedString(string: text, attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue])
+        view.setMarkedText(marked, selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
+        precondition(view.hasMarkedText() && view.string.hasSuffix(text))
+        check("P1 " + text)
+    }
+    type("오")
+    check("P1 committed")
+    view.deleteBackward(nil)
+    check("P1 deleted")
+    type("오")
+    check("P1 direct")
+
+    let position = (view.string as NSString).range(of: "입력").location
+    select(position)
+    let before = view.visibleRows()[2].handle.midY
+    type(String(repeating: "가", count: 60))
+    check("P2 wrapped")
+    precondition(view.visibleRows()[2].handle.midY > before)
+    select(position, 60)
+    view.deleteBackward(nil)
+    check("P2 restored")
+    precondition(view.visibleRows()[2].handle.midY == before)
 }
 
 @MainActor func viewport() throws {
@@ -288,6 +350,7 @@ switch CommandLine.arguments.dropFirst().first {
 case nil:
     try levels()
     try input()
+    try paintedRows()
     try viewport()
 case "--crash":
     try replaceEarlierRow()
