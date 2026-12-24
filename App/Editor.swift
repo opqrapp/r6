@@ -31,6 +31,7 @@ final class OutlineEditor: NSTextView {
     private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
     private var inputDepth = 0
     private var restoringTree = false
+    private var rowMotion: RowMotion?
     private var protectedKey: UInt16?
     private let rowFont = NSFont.systemFont(ofSize: 18)
 
@@ -70,6 +71,9 @@ final class OutlineEditor: NSTextView {
         let indicator = subviews.first { $0 is NSTextInsertionIndicator && !$0.isHidden }
         let old = indicator?.layer?.position
         super.updateInsertionPointStateAndRestartTimer(restart)
+        if rowMotion != nil, old != indicator?.layer?.position || indicator?.isHidden != false || selectedRange().length > 0 {
+            stopMotion()
+        }
         guard let indicator, indicator.superview === self, let layer = indicator.layer, let old else { return }
         let prefix = "r6.caret."
         let active = layer.animationKeys()?.filter { $0.hasPrefix(prefix) } ?? []
@@ -161,7 +165,7 @@ final class OutlineEditor: NSTextView {
         let rows = outline.rows
         // Undo may remove the focused row or restore a selection outside it.
         while let focusID {
-            if let root = rows.firstIndex(where: { $0.id == focusID }) {
+            if let root = rows.firstIndex(where: { $0.id == focusID }), rows[root].depth == focusPath.count - 1 {
                 let range = branch(root)
                 if rows[range].contains(where: { $0.id == caret.first }),
                    caret.last == caret.first || rows[range].contains(where: { $0.id == caret.last }) {
@@ -185,7 +189,14 @@ final class OutlineEditor: NSTextView {
         }
     }
 
-    private func present(_ new: Outline, at caret: Selection) {
+    private func stopMotion() {
+        rowMotion?.stop()
+        rowMotion = nil
+    }
+
+    private func present(_ new: Outline, at caret: Selection, motion: RowMotion.Change? = nil) {
+        let transition = motion.flatMap { RowMotion(editor: self, change: $0, previous: rowMotion) }
+        stopMotion()
         typingEnd = nil
         outline = new
         let range = scope(containing: caret)
@@ -217,6 +228,12 @@ final class OutlineEditor: NSTextView {
         layoutSubtreeIfNeeded()
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
+        if let transition, transition.play(in: self, selection: caret.first) {
+            rowMotion = transition
+            transition.finish { [weak self, weak transition] in
+                if self?.rowMotion === transition { self?.stopMotion() }
+            }
+        }
     }
 
     private func restore(_ caret: Selection) {
@@ -248,11 +265,12 @@ final class OutlineEditor: NSTextView {
         window?.undoManager?.redo()
     }
 
-    private func replaceTree(_ tree: Outline, at caret: Selection, name: String, original: Selection? = nil) {
+    private func replaceTree(_ tree: Outline, at caret: Selection, name: String, original: Selection? = nil,
+                             motion: RowMotion.Change? = nil) {
         let previous = outline
         let before = original ?? selection(selectedRange())
-        record(name) { $0.replaceTree(previous, at: before, name: name) }
-        present(tree, at: caret)
+        record(name) { $0.replaceTree(previous, at: before, name: name, motion: motion) }
+        present(tree, at: caret, motion: motion)
     }
 
     private func changeText(_ text: String, at row: Int, before: Selection, typing: Bool = false,
@@ -352,6 +370,7 @@ final class OutlineEditor: NSTextView {
     }
 
     override func shouldChangeText(in affected: NSRange, replacementString value: String?) -> Bool {
+        stopMotion()
         guard let value else { return super.shouldChangeText(in: affected, replacementString: value) }
         // Marked text can already have shifted the start of the following line.
         guard let storage = textStorage, affected.location <= storage.length,
@@ -440,7 +459,9 @@ final class OutlineEditor: NSTextView {
         do {
             guard let (tree, id) = try outline.editing(op, range, text) else { return }
             let caret = offset.map { Selection(id, $0) } ?? selection(selectedRange())
-            replaceTree(tree, at: caret, name: op == .split || op == .firstChild ? "줄 나누기" : "개요 편집")
+            let move = op == .up || op == .down || op == .indent || op == .outdent
+            replaceTree(tree, at: caret, name: op == .split || op == .firstChild ? "줄 나누기" : "개요 편집",
+                        motion: move ? .move : nil)
         } catch {
             presentError(error)
         }
@@ -502,7 +523,8 @@ final class OutlineEditor: NSTextView {
         guard hasChildren(row), folded.contains(id) != collapse else { return }
         if collapse { folded.insert(id) } else { folded.remove(id) }
         let hidesCaret = collapse && id != caret.first && branch(row).contains(lines[selected].row)
-        present(outline, at: hidesCaret ? Selection(id, 0) : Selection(caret.first, caret.start))
+        present(outline, at: hidesCaret ? Selection(id, 0) : Selection(caret.first, caret.start),
+                motion: .fold(id, collapse: collapse))
     }
 
     @objc func focusInRow(_ sender: Any?) {
@@ -525,7 +547,7 @@ final class OutlineEditor: NSTextView {
         for id in path.reversed() {
             focusPath.append((id, folded.remove(id) != nil))
         }
-        present(outline, at: Selection(target.id, 0))
+        present(outline, at: Selection(target.id, 0), motion: .focus)
     }
 
     private func leaveFocus() {
@@ -536,14 +558,14 @@ final class OutlineEditor: NSTextView {
         finishComposition()
         guard let focusID else { return }
         leaveFocus()
-        present(outline, at: Selection(focusID, 0))
+        present(outline, at: Selection(focusID, 0), motion: .focus)
     }
 
     @objc func goHome(_ sender: Any?) {
         finishComposition()
         guard let root = focusPath.first else { return }
         while !focusPath.isEmpty { leaveFocus() }
-        present(outline, at: Selection(root.id, 0))
+        present(outline, at: Selection(root.id, 0), motion: .focus)
     }
 
     override func copy(_ sender: Any?) {
@@ -645,6 +667,17 @@ final class OutlineEditor: NSTextView {
                 return
             }
         }
+        stopMotion()
         super.mouseDown(with: event)
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        stopMotion()
+        super.scrollWheel(with: event)
+    }
+
+    override func viewWillStartLiveResize() {
+        stopMotion()
+        super.viewWillStartLiveResize()
     }
 }

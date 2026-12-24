@@ -40,11 +40,18 @@ func benchmark() throws {
     }
     report("한 글자 삽입", inserts)
     report("조합 갱신", marks)
+    // Include viewport drawing and row animation setup in the move measurement.
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    window.orderBack(nil)
+    defer { window.orderOut(nil) }
+    window.displayIfNeeded()
     for i in 0..<100 {
         autoreleasepool {
             let up = i.isMultiple(of: 2)
             moves.append(elapsed { up ? editor.moveRowUp(nil) : editor.moveRowDown(nil) })
             precondition(editor.selectedRange().location == (up ? 0 : 41))
+            CATransaction.flush()
         }
     }
     report("자식 100개가 있는 가지 이동", moves)

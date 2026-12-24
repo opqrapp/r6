@@ -80,7 +80,46 @@ func checkCaret() throws {
     view.setSelectedRange(range)
     window.displayIfNeeded()
     precondition(anchor() == typed)
+    try checkRowMotion(in: view, caret: layer)
     window.makeFirstResponder(nil)
     precondition(slides() == 0)
     print("커서 연속 이동, 조합·확정 위치, 선택과 줄 경계 검사 통과")
+}
+
+@MainActor
+private func checkRowMotion(in view: OutlineEditor, caret: CALayer) throws {
+    let data = Data(#"{"version":1,"rows":[{"id":1,"parent":0,"text":"보류"},{"id":2,"parent":0,"text":"결정"},{"id":3,"parent":2,"text":"목요일 발송"},{"id":4,"parent":0,"text":"다음 주"}]}"#.utf8)
+    try view.load(data)
+    view.setSelectedRange(NSRange(location: 4, length: 0))
+    view.window?.displayIfNeeded()
+    func surface() -> CALayer? { view.layer?.sublayers?.first { $0.name == "r6.rows" } }
+    func animation(_ layer: CALayer?) -> CABasicAnimation? {
+        layer?.animation(forKey: "r6.branch") as? CABasicAnimation
+    }
+    func row(_ id: Int) -> CALayer? {
+        surface()?.sublayers?.first { $0.name == "row.\(id)" }
+    }
+    let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    view.moveRowUp(nil)
+    precondition(view.string == "결정\n목요일 발송\n보류\n다음 주" && view.selectedRange().location == 1)
+    if reduced {
+        precondition(surface() == nil && animation(caret) == nil)
+    } else {
+        guard let title = animation(row(2)), let child = animation(row(3)), let cursor = animation(caret),
+              let offset = title.fromValue as? CGPoint else { preconditionFailure("행 이동 효과 누락") }
+        precondition(offset.y > 0 && offset == child.fromValue as? CGPoint && offset == cursor.fromValue as? CGPoint)
+        precondition(title.beginTime == cursor.beginTime && title.duration == cursor.duration)
+    }
+    view.collapseRow(nil)
+    precondition(view.string == "결정\n보류\n다음 주")
+    if !reduced { precondition((animation(row(1))?.fromValue as? CGPoint)?.y ?? 0 > 0) }
+    view.expandRow(nil)
+    precondition(view.string == "결정\n목요일 발송\n보류\n다음 주")
+    view.moveRowDown(nil)
+    try view.verifySaved(data)
+    view.setMarkedText("ㅅ", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
+    precondition(view.hasMarkedText() && surface() == nil && animation(caret) == nil)
+    view.insertText("송", replacementRange: here)
+    precondition(view.string == "보류\n결송정\n목요일 발송\n다음 주")
+    print("가지·커서 동기화, 접기와 즉시 펼치기, 이동 중 한글 입력 통과")
 }
