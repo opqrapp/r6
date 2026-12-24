@@ -54,11 +54,15 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. 이미 실행 중인
 
 ```sh
 ./script/test.sh
+Tests/EditingAudit/run.sh
+Tests/EditingAudit/run.sh --stress
 ./script/test.sh --benchmark
 ./script/build_and_run.sh --verify
 ```
 
 첫 명령은 Blood 테스트와 Swift 연동, 조합·편집, 로컬 저장·재열기 검사를 실행합니다. Blood 0.0.22 테스트 링커가 macOS 27 SDK의 일부 타깃을 읽지 못해, 설치되어 있으면 Command Line Tools의 26.5 SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
+
+[편집 회귀 검사](Tests/EditingAudit/README.md)는 한글 조합과 저장, 실행 취소, 빈 행 들여쓰기, 작은 창에서의 커서 위치 등 12건을 확인합니다. `--stress`는 같은 순서로 5,000번 편집해 화면과 저장값, 커서와 입력 기준점을 비교합니다.
 
 성능 검사는 한 행 40자, 1만 행에서 글자 삽입과 조합 갱신 각 1,000회, 자식 100개를 둔 가지 이동 100회, Return과 Backspace로 행 추가와 삭제 각 100회의 95백분위 시간을 출력합니다. 메인 스레드의 동기 처리 시간을 재며, 행 편집 검사에는 투명한 시험 창에서 애니메이션을 준비하는 시간이 포함됩니다. 실제 화면의 갱신 지연은 별도 측정 대상입니다.
 

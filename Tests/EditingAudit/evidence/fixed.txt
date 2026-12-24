@@ -1,0 +1,51 @@
+0c77dd6 · macOS 27.2.1 · Swift 6.4.4 · arm64
+
+Tests/EditingAudit/run.sh
+E1 before expected x [51.0, 75.0] actual x [51, 75] caret (75.0, 66.0) anchor (75.0, 66.0)
+E1 after expected x [51.0, 75.0] actual x [51, 75] caret (75.0, 66.0) anchor (75.0, 66.0)
+E1 typed expected x [51.0, 75.0] actual x [51, 75] caret (106.14, 66.0) anchor (106.14, 66.0)
+E1 expanded expected x [51.0, 75.0] actual x [51, 75] caret (75.0, 66.0) anchor (75.0, 66.0)
+E1 empty reopened expected x [51.0, 75.0] actual x [51, 75] caret (75.0, 66.0) anchor (75.0, 66.0)
+E1 typed after reopen expected x [51.0, 75.0] actual x [51, 75] caret (106.14, 66.0) anchor (106.14, 66.0)
+E1 reopened expected x [51.0, 75.0] actual x [51, 75] caret (51.0, 36.0) anchor (51.0, 36.0)
+E3 child expected x [51.0, 75.0, 51.0] actual x [51, 75, 51] caret (90.57, 66.0) anchor (90.57, 66.0)
+E1 root expected x [51.0, 75.0, 51.0] actual x [51, 75, 51] caret (51.0, 96.0) anchor (51.0, 96.0)
+E2 prefix expected x [51.0, 75.0] actual x [51, 75] caret (66.57, 36.0) anchor (66.57, 36.0)
+I1 replace view "X\n가다" stored "X\n가다" selection {4, 0} marked false
+I1 replace view "X\n가다" stored "X\n가다" selection {4, 0} marked false
+I2 redirect view "한글\n會議" stored "한글\n會議" selection {2, 0} marked false
+I3 multiline view "A송\n끝" stored "A송\n끝" selection {4, 0} marked false
+I3 undo view "A" stored "A" selection {1, 0} marked false
+I3 redo view "A송\n끝" stored "A송\n끝" selection {4, 0} marked false
+I3 selection view "앞송\n확정뒤\n끝" stored "앞송\n확정뒤\n끝" selection {5, 0} marked false
+I3 restore selection view "앞가\n나뒤\n끝" stored "앞가\n나뒤\n끝" selection {1, 3} marked false
+U1 commit view "가회의다" stored "가회의다" selection {3, 0} marked false
+U1 undo view "가회의다" stored "가회의다" selection {3, 0} marked false
+U1 return view "가송\n다" stored "가송\n다" selection {3, 0} marked false
+U1 undo return view "가송다" stored "가송다" selection {2, 0} marked false
+U1 undo composition view "가나다" stored "가나다" selection {1, 1} marked false
+U1 undo while marked view "A\nB" stored "A\nB" selection {0, 3} marked false
+U2 delete view "나다\n마바" stored "나다\n마바" selection {3, 0} marked false
+U2 undo view "가나다\n라마바" stored "가나다\n라마바" selection {0, 1} marked false
+U2 redo view "나다\n마바" stored "나다\n마바" selection {3, 0} marked false
+Q1 insert view "A\n\nB\nC" stored "A\n\nB\nC" selection {2, 0} marked false
+Q1 redo view "A\n\nB\nC" stored "A\n\nB\nC" selection {6, 0} marked false
+V1 before line 8 caret y 246.0 anchor y 246.0 viewport 116.5 336.5 line and next y [246.0, 276.0]
+V1 after line 9 caret y 273.0 anchor y 273.0 viewport 116.5 336.5 line and next y [273.0, 306.0]
+V1 arrows line 9 caret y 273.0 anchor y 273.0 viewport 116.5 336.5 line and next y [273.0, 306.0]
+V2 repeat line 12 caret y 363.0 anchor y 363.0 viewport 235.0 455.0 line and next y [363.0, 396.0]
+V1 before line 4 caret y 222.0 anchor y 222.0 viewport 122.5 342.5 line and next y [222.0, 252.0]
+V1 after line 5 caret y 249.0 anchor y 249.0 viewport 122.5 342.5 line and next y [249.0, 282.0]
+V1 arrows line 5 caret y 249.0 anchor y 249.0 viewport 122.5 342.5 line and next y [249.0, 282.0]
+V2 repeat line 8 caret y 339.0 anchor y 339.0 viewport 241.0 461.0 line and next y [339.0, 372.0]
+V3 before line 4 caret y 222.0 anchor y 222.0 viewport 122.5 342.5 line and next y [222.0, 252.0]
+V3 down line 5 caret y 276.0 anchor y 276.0 viewport 122.5 342.5 line and next y [276.0, 306.0]
+V3 up line 4 caret y 222.0 anchor y 222.0 viewport 122.5 342.5 line and next y [222.0, 252.0]
+V4 return line 5 caret y 249.0 anchor y 249.0 viewport 122.5 342.5 line and next y [249.0, 282.0]
+
+Tests/EditingAudit/run.sh --crash
+I1 replace view "X\n가다" stored "X\n가다" selection {4, 0} marked false
+I1 replace view "X\n가다" stored "X\n가다" selection {4, 0} marked false
+
+Tests/EditingAudit/run.sh --stress
+seed 103 | 200 × 25 | flagged 0 [:]
