@@ -223,6 +223,16 @@ let here = NSRange(location: NSNotFound, length: 0)
     view.insertBacktab(nil)
     settle()
     view.insertNewline(nil)
+    // Both blanks share one TextKit fragment, but slide as independent rows.
+    let surfaces = view.layer?.sublayers?.filter { $0.name == "r6.rows" } ?? []
+    if view.motionEnabled {
+        precondition(surfaces.count == 1, "P3 motion surfaces")
+        let layers = surfaces[0].sublayers ?? []
+        let names = (layers + layers.flatMap { $0.sublayers ?? [] }).compactMap(\.name).sorted()
+        precondition(names == view.visibleRows().map { "row.\($0.id)" }.sorted(), "P3 duplicate sprites")
+    } else {
+        precondition(surfaces.isEmpty)
+    }
     settle(0.025)
     view.moveUp(nil) // Cancel the second Return while it is still moving.
     type("머")
@@ -271,7 +281,8 @@ let here = NSRange(location: NSNotFound, length: 0)
     try load("\n\n\n")
     select(1)
     view.moveRowUp(nil)
-    settle(0.04)
+    settle(0.35)
+    precondition(view.layer?.sublayers?.contains { $0.name == "r6.rows" } != true, "P4 finished motion")
     let rows = view.visibleRows()
     precondition(rows.count == 4 && view.selectedRange() == NSRange(location: 0, length: 0))
     precondition(rows[2].last.maxY <= rows[3].first.minY)

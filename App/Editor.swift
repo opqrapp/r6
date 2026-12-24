@@ -64,6 +64,7 @@ class OutlineEditor: NSTextView {
     }
 
     override func viewDidMoveToWindow() {
+        stopMotion()
         super.viewDidMoveToWindow()
         guard let manager = window?.undoManager else { return }
         manager.groupsByEvent = false
@@ -316,11 +317,12 @@ class OutlineEditor: NSTextView {
         layoutVisibleRows()
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
-        if let transition, transition.play(in: self, selection: caret.first) {
-            rowMotion = transition
-            transition.finish { [weak self, weak transition] in
-                if self?.rowMotion === transition { self?.stopMotion() }
+        if let transition {
+            let started = transition.play(in: self, selection: caret.first) { [weak self, weak transition] in
+                guard let self, let transition, self.rowMotion === transition else { return }
+                self.stopMotion()
             }
+            if started { rowMotion = transition }
         }
     }
 

@@ -87,7 +87,7 @@ final class RowMotion {
         return rows[(i + 1)...].prefix { $0.depth > rows[i].depth }
     }
 
-    func play(in editor: OutlineEditor, selection: UInt64) -> Bool {
+    func play(in editor: OutlineEditor, selection: UInt64, completion: @escaping @MainActor () -> Void) -> Bool {
         guard let host = editor.layer else { return false }
         let viewport = editor.visibleRect
         let scroll = viewport.minY - surface.bounds.minY
@@ -158,6 +158,8 @@ final class RowMotion {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        // Clean up on the actual last frame, including when the render server starts late.
+        CATransaction.setCompletionBlock { DispatchQueue.main.async(execute: completion) }
         host.addSublayer(surface)
         begin = CACurrentMediaTime()
         slide(reveal, from: CGPoint(x: 0, y: revealOffset))
@@ -194,10 +196,6 @@ final class RowMotion {
         animation.duration = duration
         animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.62, 0.29, 1)
         layer.add(animation, forKey: "r6.branch")
-    }
-
-    func finish(_ completion: @escaping @MainActor () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: completion)
     }
 
     func stop() {
