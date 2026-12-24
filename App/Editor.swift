@@ -25,7 +25,7 @@ final class OutlineEditor: NSTextView {
     private var outline = try! Outline()
     private var lines = [Line(row: 0, start: 0)]
     private var folded: Set<UInt64> = []
-    private var pending: (line: Line, before: Selection, typing: Bool)?
+    private var pending: (line: Line, lastRow: Int, before: Selection, typing: Bool)?
     private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
     private var inputDepth = 0
     private var protectedKey: UInt16?
@@ -173,9 +173,9 @@ final class OutlineEditor: NSTextView {
         window?.undoManager?.redo()
     }
 
-    private func replaceTree(_ tree: Outline, at caret: Selection, name: String) {
+    private func replaceTree(_ tree: Outline, at caret: Selection, name: String, original: Selection? = nil) {
         let previous = outline
-        let before = selection(selectedRange())
+        let before = original ?? selection(selectedRange())
         record(name) { $0.replaceTree(previous, at: before, name: name) }
         present(tree, at: caret)
     }
@@ -246,15 +246,30 @@ final class OutlineEditor: NSTextView {
     }
 
     private func commitInput() {
-        guard inputDepth == 0, !hasMarkedText(), let (line, before, typing) = pending,
+        guard inputDepth == 0, !hasMarkedText(), let (line, lastRow, before, typing) = pending,
               let storage = textStorage else { return }
         pending = nil
         let value = storage.mutableString
         let range = value.lineRange(for: NSRange(location: line.start, length: 0))
         var length = range.length
         if length > 0 && value.character(at: NSMaxRange(range) - 1) == 10 { length -= 1 }
-        changeText(value.substring(with: NSRange(location: range.location, length: length)),
-                   at: line.row, before: before, typing: typing)
+        let text = value.substring(with: NSRange(location: range.location, length: length))
+        if lastRow == line.row {
+            changeText(text, at: line.row, before: before, typing: typing)
+        } else {
+            // Only the view held the provisional merge while the input method was active.
+            do {
+                guard let (tree, id) = try outline.editing(.replace, line.row...lastRow, text) else {
+                    present(outline, at: before)
+                    return
+                }
+                let offset = max(0, selectedRange().location - line.start)
+                replaceTree(tree, at: Selection(id, offset), name: "입력", original: before)
+            } catch {
+                present(outline, at: before)
+                presentError(error)
+            }
+        }
     }
 
     override func shouldChangeText(in affected: NSRange, replacementString value: String?) -> Bool {
@@ -263,15 +278,20 @@ final class OutlineEditor: NSTextView {
         guard let storage = textStorage, affected.location <= storage.length,
               affected.length <= storage.length - affected.location else { return false }
         let crossesLine = storage.mutableString.rangeOfCharacter(from: .newlines, range: affected).location != NSNotFound
-        if crossesLine || value.contains(where: { $0.isNewline }) {
-            guard !hasMarkedText() else { return false }
-            replace(affected, with: value)
-            return false
+        let insertsLine = value.contains(where: { $0.isNewline })
+        if crossesLine || insertsLine {
+            if !hasMarkedText() {
+                replace(affected, with: value)
+                return false
+            }
+            guard pending == nil, !insertsLine, !protect(affected) else { return false }
         }
         guard super.shouldChangeText(in: affected, replacementString: value) else { return false }
         if pending == nil {
             let typing = inputDepth > 0 && affected.length == 0 && affected == selectedRange() && value.count == 1
-            pending = (lines[line(at: affected.location)], selection(selectedRange()), typing)
+            let first = lines[line(at: affected.location)]
+            let last = crossesLine ? lines[line(at: NSMaxRange(affected))] : first
+            pending = (first, last.row, selection(selectedRange()), typing)
         }
         return true
     }
@@ -395,6 +415,7 @@ final class OutlineEditor: NSTextView {
     }
 
     override func copy(_ sender: Any?) {
+        finishComposition()
         let range = selectedRange()
         let a = line(at: range.location)
         let b = line(at: NSMaxRange(range))
@@ -478,6 +499,8 @@ final class OutlineEditor: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        // Committing a selection across rows can change every subsequent row index.
+        if let pending, pending.line.row != pending.lastRow { finishComposition() }
         let point = convert(event.locationInWindow, from: nil)
         var target: Int?
         markers { i, rect in
