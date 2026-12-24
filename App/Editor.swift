@@ -617,7 +617,7 @@ final class OutlineEditor: NSTextView {
                 result.append(RowLayout(index: i, id: item.id, depth: item.depth - base,
                     first: a.typographicBounds.offsetBy(dx: origin.x, dy: origin.y),
                     last: b.typographicBounds.offsetBy(dx: origin.x, dy: origin.y),
-                    origin: origin, fragment: text, empty: a.typographicBounds.width == 0,
+                    origin: origin, fragment: text,
                     parent: parent, collapsed: parent && folded.contains(item.id), focused: item.id == focusID))
                 i += 1
             }
@@ -638,7 +638,6 @@ final class OutlineEditor: NSTextView {
             let hint = "새 줄은 Return, 들여쓰기는 Tab"
             hint.draw(at: NSPoint(x: textContainerOrigin.x + 34, y: textContainerOrigin.y),
                       withAttributes: [.font: rowFont, .foregroundColor: NSColor.placeholderTextColor])
-            return
         }
         for row in visibleRows() where row.bottom > dirtyRect.minY && row.top < dirtyRect.maxY {
             row.drawControls()

@@ -9,7 +9,6 @@ struct RowLayout {
     let last: CGRect
     let origin: CGPoint
     let fragment: NSTextLayoutFragment?
-    let empty: Bool
     let parent: Bool
     let collapsed: Bool
     let focused: Bool
@@ -41,7 +40,6 @@ struct RowLayout {
         NSColor.labelColor.withAlphaComponent(0.12).setStroke()
         guides.stroke()
 
-        guard !empty || parent || focused else { return }
         let triangle = NSBezierPath()
         if parent && !collapsed {
             triangle.move(to: CGPoint(x: x - 5, y: y - 3))

@@ -81,9 +81,36 @@ func checkCaret() throws {
     window.displayIfNeeded()
     precondition(anchor() == typed)
     try checkRowMotion(in: view, caret: layer)
+    try checkEmptyRows(in: view)
     window.makeFirstResponder(nil)
     precondition(slides() == 0)
     print("커서 연속 이동, 조합·확정 위치, 선택과 줄 경계 검사 통과")
+}
+
+@MainActor
+private func checkEmptyRows(in view: OutlineEditor) throws {
+    func checkTriangles(_ depths: [Int]) {
+        view.window?.displayIfNeeded()
+        let rows = view.visibleRows()
+        precondition(rows.map(\.depth) == depths)
+        for row in rows {
+            precondition(row.handle.midX == rows[0].handle.midX + 24 * CGFloat(row.depth), "행 \(row.index) 삼각형 들여쓰기 오류")
+            let rect = row.handle.integral
+            let image = view.bitmapImageRepForCachingDisplay(in: rect)!
+            view.cacheDisplay(in: rect, to: image)
+            let center = image.colorAt(x: image.pixelsWide / 2, y: image.pixelsHigh / 2)
+            precondition(center != image.colorAt(x: 1, y: 1), "행 \(row.index) 삼각형 누락")
+        }
+    }
+    try view.load(Outline().data())
+    checkTriangles([0])
+    view.insertText("결정", replacementRange: here)
+    view.insertNewline(nil)
+    checkTriangles([0, 0])
+    view.insertTab(nil)
+    checkTriangles([0, 1])
+    view.insertNewline(nil)
+    checkTriangles([0, 1, 1])
 }
 
 @MainActor
