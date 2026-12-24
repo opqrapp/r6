@@ -1,0 +1,78 @@
+import AppKit
+
+// Repeatable exploration, not a failure rate for normal usage. Each counter counts
+// sequences with at least one occurrence, so a sequence can affect several counters.
+@MainActor func stress() throws {
+    let fixtures = [
+        [(0, "가"), (0, "나"), (0, "")],
+        [(0, "가"), (1, "나"), (0, "")],
+        [(0, "가"), (1, "나"), (1, "")],
+        [(0, "가"), (1, "나"), (2, "다"), (2, "")],
+        [(0, ""), (0, ""), (0, "")]
+    ]
+    let operations = ["가", "나", "😀", "아", "↵", "↵", "↵", "↵", "⌫", "⌫", "⌫", "⌦", "⇥", "⇤",
+                      "⌃⌘↑", "⌃⌘↓", "↑", "↑", "↑", "↓", "↓", "←", "→", "⌘←", "⌘→", "⌘Z", "⇧⌘Z", "⌘↑", "⌘↓"]
+    var seed: UInt64 = 103
+    var counts: [String: Int] = [:]
+    var flagged = 0
+    settle(0.02)
+    for trial in 0..<200 {
+        try autoreleasepool {
+            let index = trial % fixtures.count
+            let rows = fixtures[index].enumerated().map { i, pair in
+                ["id": i + 1, "parent": pair.0, "text": pair.1] as [String: Any]
+            }
+            try view.load(JSONSerialization.data(withJSONObject: ["version": 1, "rows": rows]))
+            select(view.string.utf16.count)
+            var actions: [String] = []
+            var seen: Set<String> = []
+            func record(_ issue: String) {
+                if seen.insert(issue).inserted {
+                    if counts[issue] == nil { print(issue, "fixture", index, actions.joined(separator: " ")) }
+                    counts[issue, default: 0] += 1
+                }
+            }
+            for _ in 0..<25 {
+                seed = 2862933555777941757 &* seed &+ 3037000493
+                let op = operations[Int(seed >> 32) % operations.count]
+                actions.append(op)
+                switch op {
+                case "↵": view.insertNewline(nil)
+                case "⌫": view.deleteBackward(nil)
+                case "⌦": view.deleteForward(nil)
+                case "⇥": view.insertTab(nil)
+                case "⇤": view.insertBacktab(nil)
+                case "⌃⌘↑": view.moveRowUp(nil)
+                case "⌃⌘↓": view.moveRowDown(nil)
+                case "↑": view.moveUp(nil)
+                case "↓": view.moveDown(nil)
+                case "←": view.moveLeft(nil)
+                case "→": view.moveRight(nil)
+                case "⌘←": view.moveToBeginningOfLine(nil)
+                case "⌘→": view.moveToEndOfLine(nil)
+                case "⌘Z": view.undo(nil)
+                case "⇧⌘Z": view.redo(nil)
+                case "⌘↑": view.moveToBeginningOfDocument(nil)
+                case "⌘↓": view.moveToEndOfDocument(nil)
+                default: type(op)
+                }
+                settle(0.002)
+                let stored = try Outline(data: view.fileData()).rows
+                let layout = view.visibleRows()
+                if !view.string.utf8.elementsEqual(stored.map(\.text).joined(separator: "\n").utf8) { record("text") }
+                if stored.map(\.id) != layout.map(\.id) { record("row IDs") }
+                let c = caret()
+                let a = anchor()
+                if c.height == 0 { record("hidden caret") }
+                if abs(c.minX - a.minX) >= 1 { record("anchor x") }
+                if abs(c.minY - a.minY) >= 1 { record("anchor y") }
+                for row in layout where abs(row.first.minX - (51 + 24 * CGFloat(row.depth))) > 0.5 {
+                    record(row.index == stored.count - 1 && stored.last?.text == "" ? "trailing blank" : "other indent")
+                }
+            }
+            if !seen.isEmpty { flagged += 1 }
+        }
+        if trial.isMultiple(of: 5) { settle(0.001) }
+    }
+    print("seed 103 | 200 × 25 | flagged", flagged, counts)
+}

@@ -1,0 +1,230 @@
+import AppKit
+
+// Diagnostic only. Use an isolated editor, never the user's documents or input source.
+final class AuditWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.prohibited)
+let frame = NSRect(x: 0, y: 0, width: 760, height: 640)
+let window = AuditWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+let view = OutlineEditor(frame: frame)
+let scroll = NSScrollView(frame: frame)
+window.alphaValue = 0
+window.ignoresMouseEvents = true
+scroll.hasVerticalScroller = true
+scroll.autohidesScrollers = true
+scroll.documentView = view
+window.contentView = scroll
+window.makeFirstResponder(view)
+window.orderBack(nil)
+defer { window.orderOut(nil) }
+
+let here = NSRange(location: NSNotFound, length: 0)
+@MainActor func type(_ text: String, replacing range: NSRange = here) {
+    view.insertText(text, replacementRange: range)
+}
+@MainActor func select(_ start: Int, _ length: Int = 0) {
+    view.setSelectedRange(NSRange(location: start, length: length))
+}
+@MainActor func mark(_ text: String) {
+    view.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0), replacementRange: here)
+}
+@MainActor func settle(_ seconds: Double = 0.25) {
+    window.displayIfNeeded()
+    CATransaction.flush()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
+    window.displayIfNeeded()
+}
+@MainActor func caret() -> NSRect {
+    view.subviews.first { $0 is NSTextInsertionIndicator && !$0.isHidden }?.frame ?? .zero
+}
+@MainActor func anchor() -> NSRect {
+    let screen = view.firstRect(forCharacterRange: view.selectedRange(), actualRange: nil)
+    return view.convert(window.convertFromScreen(screen), from: nil)
+}
+@MainActor func load(_ text: String = "") throws {
+    try view.load(Outline().data())
+    if !text.isEmpty {
+        type(text)
+        try view.load(view.fileData())
+    }
+    window.displayIfNeeded()
+}
+@MainActor func document(_ label: String) throws {
+    let stored = try Outline(data: view.fileData()).rows.map(\.text).joined(separator: "\n")
+    print(label, "view", view.string.debugDescription, "stored", stored.debugDescription,
+          "selection", view.selectedRange(), "marked", view.hasMarkedText())
+}
+@MainActor func geometry(_ label: String) throws {
+    settle()
+    let depth = try Outline(data: view.fileData()).rows.map(\.depth)
+    let rows = view.visibleRows()
+    let expected = depth.map { 51 + 24 * $0 }
+    print(label, "expected x", expected, "actual x", rows.map { Int($0.first.minX) },
+          "caret", caret().origin, "anchor", anchor().origin)
+}
+
+@MainActor func levels() throws {
+    try load()
+    type("부모")
+    view.insertNewline(nil)
+    view.insertTab(nil)
+    try geometry("E1 before")
+    view.moveUp(nil)
+    view.moveToEndOfLine(nil)
+    view.insertNewline(nil)
+    view.deleteBackward(nil)
+    view.moveDown(nil)
+    try geometry("E1 after")
+    type("자식")
+    try geometry("E1 typed")
+    try view.load(view.fileData())
+    try geometry("E1 reopened")
+
+    try load()
+    type("가")
+    view.insertNewline(nil)
+    view.insertTab(nil)
+    type("나")
+    view.insertNewline(nil)
+    view.insertBacktab(nil)
+    view.moveUp(nil)
+    view.moveToEndOfLine(nil)
+    try geometry("E3 child")
+    view.insertNewline(nil)
+    view.deleteBackward(nil)
+    view.moveDown(nil)
+    try geometry("E1 root")
+
+    try load()
+    type("가")
+    view.insertNewline(nil)
+    view.insertTab(nil)
+    type("나")
+    view.moveToBeginningOfDocument(nil)
+    type("다")
+    try geometry("E2 prefix")
+}
+
+@MainActor func viewport() throws {
+    window.setContentSize(NSSize(width: 360, height: 220))
+    settle()
+    func start(wrapped: Bool) throws {
+        try load()
+        let rows = (1...12).map { i in "행\(i)" + String(repeating: "가나다라마바사아자차카타파하", count: wrapped ? i % 4 : 0) }
+        type(rows.joined(separator: "\n") + "\n")
+        settle()
+        view.moveToBeginningOfDocument(nil)
+        settle()
+        for _ in 0..<7 {
+            view.moveDown(nil)
+            settle(0.035)
+        }
+        view.moveToEndOfLine(nil)
+        settle()
+    }
+    func inspect(_ label: String) {
+        let line = (view.string as NSString).substring(to: view.selectedRange().location).filter { $0 == "\n" }.count
+        let a = anchor()
+        let rows = view.visibleRows()
+        let ys = rows.filter { $0.index == line || $0.index == line + 1 }.map { $0.first.minY }
+        print(label, "line", line + 1, "caret y", caret().minY, "anchor y", a.minY,
+              "viewport", view.visibleRect.minY, view.visibleRect.maxY, "line and next y", ys)
+    }
+    for wrapped in [false, true] {
+        try start(wrapped: wrapped)
+        inspect("V1 before")
+        view.insertNewline(nil)
+        settle(0.4)
+        inspect("V1 after")
+        view.moveDown(nil)
+        settle()
+        view.moveUp(nil)
+        settle()
+        inspect("V1 arrows")
+        for _ in 0..<3 {
+            view.insertNewline(nil)
+            settle(0.03)
+        }
+        settle(0.35)
+        inspect("V2 repeat")
+    }
+    try start(wrapped: true)
+    inspect("V3 before")
+    view.moveRowDown(nil)
+    settle(0.33)
+    inspect("V3 down")
+    view.moveRowUp(nil)
+    settle(0.3)
+    inspect("V3 up")
+    view.insertTab(nil)
+    settle()
+    view.insertBacktab(nil)
+    settle()
+    view.insertNewline(nil)
+    settle(0.3)
+    inspect("V4 return")
+}
+
+@MainActor func input() throws {
+    try load("한\n회의")
+    select(1)
+    mark("글")
+    type("會議", replacing: NSRange(location: 3, length: 2))
+    try document("I2 redirect")
+
+    try load("A")
+    select(1)
+    mark("ㅅ")
+    type("송\n끝")
+    try document("I3 multiline")
+
+    try load("가회의다")
+    select(1, 2)
+    mark("회의")
+    view.finishComposition()
+    try document("U1 commit")
+    view.undo(nil)
+    try document("U1 undo")
+    view.undo(nil)
+    try document("U1 undo twice")
+
+    try load("가나다\n라마바")
+    view.setSelectedRanges([0, 4].map { NSValue(range: NSRange(location: $0, length: 1)) },
+                           affinity: .downstream, stillSelecting: false)
+    view.deleteBackward(nil)
+    try document("U2 delete")
+    view.undo(nil)
+    try document("U2 undo")
+
+    try load("A\nB\nC")
+    select(1)
+    view.insertNewline(nil)
+    try document("Q1 insert")
+    view.moveToEndOfDocument(nil)
+    view.undo(nil)
+    view.redo(nil)
+    try document("Q1 redo")
+}
+
+switch CommandLine.arguments.dropFirst().first {
+case nil:
+    try levels()
+    try input()
+    try viewport()
+case "--crash":
+    // Explicit opt-in. On fd55bf6 this terminates only the diagnostic process.
+    try load("대한민국\n가")
+    select(6)
+    mark("다")
+    type("X", replacing: NSRange(location: 0, length: 4))
+    try document("I1 replace")
+case "--stress":
+    try stress()
+default:
+    print("usage: Tests/EditingAudit/run.sh [--stress | --crash]")
+    exit(2)
+}
