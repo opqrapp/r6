@@ -198,6 +198,22 @@ precondition(editor.string == "\n자식")
 try checkDocument()
 print("로컬 파일 저장과 재열기, 손상 파일 거부 통과")
 
+// Untouched paragraphs keep their attributes, even across a structural undo.
+try editor.load(Outline().data())
+type("앞\n부모\n끝")
+let tag = NSAttributedString.Key("test.paragraph")
+let storage = editor.textStorage!
+storage.addAttribute(tag, value: 1, range: NSRange(location: 0, length: 1))
+storage.addAttribute(tag, value: 2, range: NSRange(location: 5, length: 1))
+editor.setSelectedRange(NSRange(location: 2, length: 0))
+editor.insertNewline(nil)
+try check("앞\n\n부모\n끝")
+precondition(storage.attribute(tag, at: 0, effectiveRange: nil) as? Int == 1)
+precondition(storage.attribute(tag, at: 6, effectiveRange: nil) as? Int == 2)
+editor.undo(nil)
+try check("앞\n부모\n끝")
+precondition(storage.attribute(tag, at: 5, effectiveRange: nil) as? Int == 2)
+
 try checkFocus()
 try checkCaret()
 if CommandLine.arguments.contains("--benchmark") { try benchmark() }

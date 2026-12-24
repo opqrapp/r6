@@ -246,37 +246,56 @@ class OutlineEditor: NSTextView {
         stopMotion()
         typingEnd = nil
         let oldRows = outline.rows
-        let oldLines = motion != nil && visibleRect.minY > 0 ? lines : []
+        let oldLines = lines
         outline = new
         let range = scope(containing: caret)
         let base = new.rows[range.lowerBound].depth
         reveal(caret.first)
         if caret.last != caret.first { reveal(caret.last) }
         lines.removeAll(keepingCapacity: true)
-        let body = NSMutableAttributedString()
         var hiddenBelow = Int.max
+        var offset = 0
+        for i in range where new.rows[i].depth <= hiddenBelow {
+            let row = new.rows[i]
+            hiddenBelow = folded.contains(row.id) ? row.depth : Int.max
+            lines.append(Line(row: i, start: offset))
+            offset += row.text.utf16.count + 1
+        }
+
+        // The IME may have changed storage already; only reuse paragraphs on structural edits.
+        var first = 0, oldEnd = oldLines.count, end = lines.count
+        if motion != nil, oldRows[oldLines[0].row].depth == base {
+            func same(_ a: Int, _ b: Int) -> Bool {
+                let old = oldRows[oldLines[a].row], row = new.rows[lines[b].row]
+                return old.id == row.id && old.depth == row.depth && old.text.utf8.elementsEqual(row.text.utf8)
+            }
+            // The last paragraph can gain or lose its newline.
+            while first + 1 < min(oldEnd, end), same(first, first) { first += 1 }
+            while oldEnd > first, end > first, same(oldEnd - 1, end - 1) {
+                oldEnd -= 1
+                end -= 1
+            }
+        }
+
+        let body = NSMutableAttributedString()
         var styles: [Int: [NSAttributedString.Key: Any]] = [:]
         // Consecutive rows at one depth share a paragraph style. Build one attributed run.
         var depth = base
         var run = ""
-        var offset = 0
         func appendRun() {
             let attrs = styles[depth] ?? attributes(for: depth - base)
             styles[depth] = attrs
             body.append(NSAttributedString(string: run, attributes: attrs))
             run = ""
         }
-        for i in range where new.rows[i].depth <= hiddenBelow {
-            let row = new.rows[i]
-            hiddenBelow = folded.contains(row.id) ? row.depth : Int.max
-            if !lines.isEmpty { run += "\n" }
+        for i in first..<end {
+            let row = new.rows[lines[i].row]
             if row.depth != depth {
                 appendRun()
                 depth = row.depth
             }
-            lines.append(Line(row: i, start: offset))
-            offset += row.text.utf16.count + 1
             run += row.text
+            if i + 1 < lines.count { run += "\n" }
         }
         appendRun()
         // AppKit briefly puts the insertion point at the end while replacing the document.
@@ -284,21 +303,10 @@ class OutlineEditor: NSTextView {
         defer { restoringTree = false }
         // TextKit lays out the final empty paragraph using typing attributes.
         if let last = lines.last { useTypingStyle(of: last) }
-        // Keep unchanged paragraphs above the edit so TextKit retains their measured heights.
-        // The last row on either side can gain or lose its newline.
-        var index = 0
-        while index + 1 < min(lines.count, oldLines.count) {
-            let old = oldRows[oldLines[index].row], row = new.rows[lines[index].row]
-            guard old.id == row.id, old.depth == row.depth,
-                  old.text.utf8.elementsEqual(row.text.utf8) else { break }
-            index += 1
-        }
-        let prefix = lines[index].start
-        if let storage = textStorage, prefix > 0, prefix <= storage.length {
-            storage.replaceCharacters(in: NSRange(location: prefix, length: storage.length - prefix),
-                with: body.attributedSubstring(from: NSRange(location: prefix, length: body.length - prefix)))
-        } else {
-            textStorage?.setAttributedString(body)
+        if let storage = textStorage {
+            let start = lines[first].start
+            let limit = oldEnd < oldLines.count ? oldLines[oldEnd].start : storage.length
+            storage.replaceCharacters(in: NSRange(location: start, length: limit - start), with: body)
         }
         restore(caret)
         // Resolve estimated paragraph spacing before the next IME query, even within this event.
