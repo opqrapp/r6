@@ -1,0 +1,392 @@
+import AppKit
+
+@MainActor
+final class OutlineEditor: NSTextView {
+    private struct Line {
+        let row: Int
+        var start: Int
+    }
+
+    // Offsets are UTF-16 positions within stable rows, never offsets into Blood strings.
+    private struct Selection {
+        let first: UInt64
+        let last: UInt64
+        let start: Int
+        let end: Int
+
+        init(_ id: UInt64, _ offset: Int, through last: UInt64? = nil, end: Int? = nil) {
+            first = id
+            self.last = last ?? id
+            start = offset
+            self.end = end ?? offset
+        }
+    }
+
+    private var outline = try! Outline()
+    private var lines = [Line(row: 0, start: 0)]
+    private var folded: Set<UInt64> = []
+    private var pending: Selection?
+    private var inputDepth = 0
+    private var protectedKey: UInt16?
+    private let rowFont = NSFont.systemFont(ofSize: 18)
+    private let step: CGFloat = 24
+
+    override convenience init(frame: NSRect) {
+        self.init(usingTextLayoutManager: true)
+        self.frame = frame
+        isRichText = false
+        importsGraphics = false
+        allowsUndo = false
+        isHorizontallyResizable = false
+        isVerticallyResizable = true
+        autoresizingMask = [.width]
+        minSize = NSSize(width: 0, height: frame.height)
+        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textContainer?.widthTracksTextView = true
+        textContainerInset = NSSize(width: 46, height: 36)
+        font = rowFont
+        insertionPointColor = .systemOrange
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+        isAutomaticTextReplacementEnabled = false
+        setAccessibilityLabel("개요 편집기")
+        typingAttributes = attributes(for: 0)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let manager = window?.undoManager else { return }
+        manager.groupsByEvent = false
+        manager.levelsOfUndo = 100
+    }
+
+    func load(_ data: Data) throws {
+        let new = try Outline(data: data)
+        finishComposition()
+        window?.undoManager?.removeAllActions()
+        folded.removeAll()
+        present(new, at: Selection(new.rows[0].id, 0))
+    }
+
+    func fileData() throws -> Data { try outline.data() }
+
+    private func attributes(for depth: Int) -> [NSAttributedString.Key: Any] {
+        let style = NSMutableParagraphStyle()
+        style.firstLineHeadIndent = indent(depth)
+        style.headIndent = style.firstLineHeadIndent
+        style.lineSpacing = 3
+        style.paragraphSpacing = 6
+        return [.font: rowFont, .foregroundColor: NSColor.textColor, .paragraphStyle: style]
+    }
+
+    private func indent(_ depth: Int) -> CGFloat {
+        min(CGFloat(depth) * step, max(0, bounds.width - 210))
+    }
+
+    private func line(at location: Int) -> Int {
+        lines.lastIndex { $0.start <= location } ?? 0
+    }
+
+    private func selection(_ range: NSRange) -> Selection {
+        let first = lines[line(at: range.location)]
+        let last = lines[line(at: NSMaxRange(range))]
+        return Selection(outline.rows[first.row].id, range.location - first.start,
+                         through: outline.rows[last.row].id, end: NSMaxRange(range) - last.start)
+    }
+
+    private func hasChildren(_ row: Int) -> Bool {
+        row + 1 < outline.rows.count && outline.rows[row + 1].depth > outline.rows[row].depth
+    }
+
+    private func reveal(_ id: UInt64) {
+        guard !folded.isEmpty, let index = outline.rows.firstIndex(where: { $0.id == id }) else { return }
+        var depth = outline.rows[index].depth
+        for row in outline.rows[..<index].reversed() {
+            if depth == 0 { break }
+            if row.depth < depth {
+                folded.remove(row.id)
+                depth = row.depth
+            }
+        }
+    }
+
+    private func present(_ new: Outline, at caret: Selection) {
+        outline = new
+        reveal(caret.first)
+        if caret.last != caret.first { reveal(caret.last) }
+        lines.removeAll(keepingCapacity: true)
+        let body = NSMutableAttributedString()
+        var hiddenBelow = Int.max
+        var styles: [Int: [NSAttributedString.Key: Any]] = [:]
+        for (i, row) in new.rows.enumerated() where row.depth <= hiddenBelow {
+            hiddenBelow = folded.contains(row.id) ? row.depth : Int.max
+            let attrs = styles[row.depth] ?? attributes(for: row.depth)
+            styles[row.depth] = attrs
+            lines.append(Line(row: i, start: body.length))
+            let suffix = i + 1 == new.rows.count ? "" : "\n"
+            body.append(NSAttributedString(string: row.text + suffix, attributes: attrs))
+        }
+        if let last = lines.last, last.row + 1 < new.rows.count {
+            body.deleteCharacters(in: NSRange(location: body.length - 1, length: 1))
+        }
+        textStorage?.setAttributedString(body)
+        restore(caret)
+        needsDisplay = true
+    }
+
+    private func restore(_ caret: Selection) {
+        guard let a = lines.first(where: { outline.rows[$0.row].id == caret.first }),
+              let b = lines.first(where: { outline.rows[$0.row].id == caret.last }) else { return }
+        let start = a.start + min(caret.start, outline.rows[a.row].text.utf16.count)
+        let end = b.start + min(caret.end, outline.rows[b.row].text.utf16.count)
+        let range = NSRange(location: start, length: max(0, end - start))
+        setSelectedRange(range)
+        typingAttributes = attributes(for: outline.rows[b.row].depth)
+        scrollRangeToVisible(range)
+    }
+
+    private func record(_ name: String, _ action: @escaping @MainActor (OutlineEditor) -> Void) {
+        guard let manager = window?.undoManager else { return }
+        manager.beginUndoGrouping()
+        manager.registerUndo(withTarget: self, handler: action)
+        manager.setActionName(name)
+        manager.endUndoGrouping()
+    }
+
+    @objc func undo(_ sender: Any?) {
+        finishComposition()
+        window?.undoManager?.undo()
+    }
+
+    @objc func redo(_ sender: Any?) {
+        finishComposition()
+        window?.undoManager?.redo()
+    }
+
+    private func replaceTree(_ tree: Outline, at caret: Selection, name: String) {
+        let previous = outline
+        let before = selection(selectedRange())
+        record(name) { $0.replaceTree(previous, at: before, name: name) }
+        present(tree, at: caret)
+    }
+
+    private func changeText(_ text: String, at row: Int, before: Selection, restore caret: Selection? = nil) {
+        let old = outline.rows[row].text
+        guard !old.utf8.elementsEqual(text.utf8) else { return }
+        do {
+            try outline.setText(text, at: row)
+            record("입력") { editor in
+                editor.changeText(old, at: row, before: editor.selection(editor.selectedRange()), restore: before)
+            }
+            if let caret {
+                present(outline, at: caret)
+            } else {
+                let delta = text.utf16.count - old.utf16.count
+                if delta != 0 {
+                    for i in lines.indices.reversed() {
+                        if lines[i].row <= row { break }
+                        lines[i].start += delta
+                    }
+                }
+            }
+        } catch {
+            present(outline, at: before)
+            presentError(error)
+        }
+    }
+
+    // A marked syllable can replace existing text repeatedly. Commit after AppKit finishes the change.
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        inputDepth += 1
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        inputDepth -= 1
+        commitInput()
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        inputDepth += 1
+        super.insertText(string, replacementRange: replacementRange)
+        inputDepth -= 1
+        commitInput()
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        commitInput()
+    }
+
+    func finishComposition() {
+        if hasMarkedText() {
+            unmarkText()
+            inputContext?.discardMarkedText()
+        }
+        commitInput()
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        commitInput()
+    }
+
+    private func commitInput() {
+        guard inputDepth == 0, !hasMarkedText(), let before = pending,
+              let storage = textStorage else { return }
+        pending = nil
+        guard let line = lines.first(where: { outline.rows[$0.row].id == before.first }) else { return }
+        let value = storage.mutableString
+        let range = value.lineRange(for: NSRange(location: line.start, length: 0))
+        var length = range.length
+        if length > 0 && value.character(at: NSMaxRange(range) - 1) == 10 { length -= 1 }
+        changeText(value.substring(with: NSRange(location: range.location, length: length)), at: line.row, before: before)
+    }
+
+    override func shouldChangeText(in affected: NSRange, replacementString value: String?) -> Bool {
+        guard let value else { return super.shouldChangeText(in: affected, replacementString: value) }
+        let first = line(at: affected.location)
+        let last = line(at: NSMaxRange(affected))
+        if first != last || value.contains(where: { $0.isNewline }) {
+            guard !hasMarkedText() else { return false }
+            replace(affected, with: value)
+            return false
+        }
+        guard super.shouldChangeText(in: affected, replacementString: value) else { return false }
+        if pending == nil {
+            pending = selection(selectedRange())
+        }
+        return true
+    }
+
+    private func protect(_ range: NSRange) -> Bool {
+        let first = line(at: range.location)
+        let last = line(at: NSMaxRange(range))
+        guard first < last else { return false }
+        for i in first..<last where lines[i + 1].row > lines[i].row + 1 {
+            let id = outline.rows[lines[i].row].id
+            folded.remove(id)
+            present(outline, at: Selection(id, outline.rows[lines[i].row].text.utf16.count))
+            protectedKey = NSApp.currentEvent?.type == .keyDown ? NSApp.currentEvent?.keyCode : nil
+            warn("접힌 내용을 펼쳤습니다. 내용을 확인한 뒤 다시 선택하세요.")
+            return true
+        }
+        if lines[first...last].contains(where: { hasChildren($0.row) }) {
+            warn("여러 줄을 바꾸려면 자식이 없는 같은 단계의 행을 선택하세요.")
+            return true
+        }
+        return false
+    }
+
+    private func warn(_ text: String) {
+        NSAccessibility.post(element: self, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+        NSSound.beep()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.isARepeat && protectedKey == event.keyCode { return }
+        protectedKey = nil
+        super.keyDown(with: event)
+    }
+
+    private func replace(_ range: NSRange, with value: String, newline: Bool = false) {
+        guard !protect(range) else { return }
+        let a = lines[line(at: range.location)]
+        let b = lines[line(at: NSMaxRange(range))]
+        let first = outline.rows[a.row]
+        let last = outline.rows[b.row]
+        let start = range.location - a.start
+        let end = NSMaxRange(range) - b.start
+        guard let left = Range(NSRange(location: 0, length: start), in: first.text),
+              let right = Range(NSRange(location: end, length: last.text.utf16.count - end), in: last.text) else { return }
+        let inserted = value.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline })
+        let text = first.text[left] + inserted.joined(separator: "\n") + last.text[right]
+        let offset = (inserted.count > 1 ? 0 : start) + (inserted.last?.utf16.count ?? 0)
+        let op: Edit = newline && a.row == b.row ? .split : .replace
+        perform(op, range: a.row...b.row, text: String(text), offset: offset)
+    }
+
+    private func perform(_ op: Edit, range: ClosedRange<Int>, text: String = "", offset: Int? = nil) {
+        do {
+            guard let (tree, id) = try outline.editing(op, range, text) else { return }
+            let caret = offset.map { Selection(id, $0) } ?? selection(selectedRange())
+            replaceTree(tree, at: caret, name: op == .split || op == .firstChild ? "줄 나누기" : "개요 편집")
+        } catch {
+            presentError(error)
+        }
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        finishComposition()
+        let range = selectedRange()
+        let line = lines[line(at: range.location)]
+        let row = outline.rows[line.row]
+        if range.length == 0 && range.location == line.start + row.text.utf16.count &&
+            hasChildren(line.row) && !folded.contains(row.id) {
+            perform(.firstChild, range: line.row...line.row, offset: 0)
+        } else {
+            replace(range, with: "\n", newline: true)
+        }
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        let selection = selectedRange()
+        let i = line(at: selection.location)
+        guard !hasMarkedText(), selection.length == 0, lines[i].start == selection.location else {
+            super.deleteBackward(sender)
+            return
+        }
+        if i > 0 && lines[i].row > lines[i - 1].row + 1 {
+            _ = protect(NSRange(location: selection.location - 1, length: 1))
+            return
+        }
+        let row = lines[i].row
+        perform(.backspace, range: row...row, offset: i > 0 ? outline.rows[lines[i - 1].row].text.utf16.count : 0)
+    }
+
+    private func move(_ op: Edit) {
+        finishComposition()
+        let selected = selectedRange()
+        let i = line(at: selected.location)
+        guard line(at: NSMaxRange(selected)) == i else { return }
+        let row = lines[i].row
+        perform(op, range: row...row)
+    }
+
+    override func insertTab(_ sender: Any?) { indentRow(sender) }
+    override func insertBacktab(_ sender: Any?) { outdentRow(sender) }
+    @objc func indentRow(_ sender: Any?) { move(.indent) }
+    @objc func outdentRow(_ sender: Any?) { move(.outdent) }
+    @objc func moveRowUp(_ sender: Any?) { move(.up) }
+    @objc func moveRowDown(_ sender: Any?) { move(.down) }
+
+    @objc func collapseRow(_ sender: Any?) { fold(true) }
+    @objc func expandRow(_ sender: Any?) { fold(false) }
+
+    private func fold(_ collapse: Bool) {
+        finishComposition()
+        let caret = selection(selectedRange())
+        let i = line(at: selectedRange().location)
+        guard hasChildren(lines[i].row), folded.contains(caret.first) != collapse else { return }
+        if collapse { folded.insert(caret.first) } else { folded.remove(caret.first) }
+        present(outline, at: Selection(caret.first, caret.start))
+    }
+
+    override func copy(_ sender: Any?) {
+        let range = selectedRange()
+        let a = line(at: range.location)
+        let b = line(at: NSMaxRange(range))
+        guard a != b, let storage = textStorage else { super.copy(sender); return }
+        let parts = storage.mutableString.substring(with: range).split(separator: "\n", omittingEmptySubsequences: false)
+        let text = parts.enumerated().map { i, text in
+            String(repeating: "\t", count: outline.rows[lines[a + i].row].depth) + text
+        }.joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    override func cut(_ sender: Any?) {
+        finishComposition()
+        guard !protect(selectedRange()) else { return }
+        copy(sender)
+        delete(sender)
+    }
+}
