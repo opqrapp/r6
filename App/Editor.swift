@@ -27,7 +27,7 @@ final class OutlineEditor: NSTextView {
     private var folded: Set<UInt64> = []
     private var focusPath: [(id: UInt64, wasFolded: Bool)] = []
     private var focusID: UInt64? { focusPath.last?.id }
-    private var pending: (line: Line, lastRow: Int, before: Selection, typing: Bool)?
+    private var pending: (line: Line, lastRow: Int, suffix: Int, before: Selection, typing: Bool)?
     private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
     private var inputDepth = 0
     private var restoringTree = false
@@ -316,16 +316,24 @@ final class OutlineEditor: NSTextView {
         }
     }
 
-    // A marked syllable can replace existing text repeatedly. Commit after AppKit finishes the change.
-    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+    private func beginInput(_ range: NSRange) {
+        // A replacement on another line addresses the live UTF-16 buffer, including the marked text.
+        if inputDepth == 0, range.location != NSNotFound, let pending, hasMarkedText(), let storage = textStorage,
+           range.location < pending.line.start || NSMaxRange(range) > storage.length - pending.suffix {
+            unmarkText()
+        }
         inputDepth += 1
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        beginInput(replacementRange)
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         inputDepth -= 1
         commitInput()
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
-        inputDepth += 1
+        beginInput(replacementRange)
         super.insertText(string, replacementRange: replacementRange)
         inputDepth -= 1
         commitInput()
@@ -354,24 +362,27 @@ final class OutlineEditor: NSTextView {
     }
 
     private func commitInput() {
-        guard inputDepth == 0, !hasMarkedText(), let (line, lastRow, before, typing) = pending,
+        guard inputDepth == 0, !hasMarkedText(), let (line, lastRow, suffix, before, typing) = pending,
               let storage = textStorage else { return }
         pending = nil
-        let value = storage.mutableString
-        let range = value.lineRange(for: NSRange(location: line.start, length: 0))
-        var length = range.length
-        if length > 0 && value.character(at: NSMaxRange(range) - 1) == 10 { length -= 1 }
-        let text = value.substring(with: NSRange(location: range.location, length: length))
-        if lastRow == line.row {
+        // The unchanged suffix bounds the edit even when the input method commits multiple lines.
+        let end = storage.length - suffix
+        guard end >= line.start, end <= storage.length else {
+            present(outline, at: before)
+            return
+        }
+        let text = storage.mutableString.substring(with: NSRange(location: line.start, length: end - line.start))
+        if lastRow == line.row && !text.contains(where: \.isNewline) {
             changeText(text, at: line.row, before: before, typing: typing)
         } else {
-            // Only the view held the provisional merge while the input method was active.
+            let parts = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             do {
-                guard let (tree, id) = try outline.editing(.replace, line.row...lastRow, text) else {
+                guard outline.rows[line.row].id != focusID,
+                      let (tree, id) = try outline.editing(.replace, line.row...lastRow, parts.joined(separator: "\n")) else {
                     present(outline, at: before)
                     return
                 }
-                let offset = max(0, selectedRange().location - line.start)
+                let offset = max(0, (parts.last?.utf16.count ?? 0) - (end - selectedRange().location))
                 replaceTree(tree, at: Selection(id, offset), name: "입력", original: before)
             } catch {
                 present(outline, at: before)
@@ -393,14 +404,19 @@ final class OutlineEditor: NSTextView {
                 replace(affected, with: value)
                 return false
             }
-            guard pending == nil, !insertsLine, !protect(affected) else { return false }
+            if pending == nil {
+                guard !insertsLine, !protect(affected) else { return false }
+            } else if crossesLine {
+                return false
+            }
         }
         guard super.shouldChangeText(in: affected, replacementString: value) else { return false }
         if pending == nil {
             let typing = inputDepth > 0 && affected.length == 0 && affected == selectedRange() && value.count == 1
             let first = lines[line(at: affected.location)]
             let last = crossesLine ? lines[line(at: NSMaxRange(affected))] : first
-            pending = (first, last.row, selection(selectedRange()), typing)
+            let suffix = storage.length - last.start - outline.rows[last.row].text.utf16.count
+            pending = (first, last.row, suffix, selection(selectedRange()), typing)
         }
         return true
     }

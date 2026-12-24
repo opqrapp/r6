@@ -1,6 +1,6 @@
 import AppKit
 
-// Diagnostic only. Use an isolated editor, never the user's documents or input source.
+// Use an isolated editor, never the user's documents or input source.
 final class AuditWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
@@ -53,10 +53,12 @@ let here = NSRange(location: NSNotFound, length: 0)
     }
     window.displayIfNeeded()
 }
-@MainActor func document(_ label: String) throws {
+@MainActor func document(_ label: String, expected: String? = nil) throws {
     let stored = try Outline(data: view.fileData()).rows.map(\.text).joined(separator: "\n")
     print(label, "view", view.string.debugDescription, "stored", stored.debugDescription,
           "selection", view.selectedRange(), "marked", view.hasMarkedText())
+    precondition(!view.hasMarkedText() && view.string.utf8.elementsEqual(stored.utf8), label)
+    if let expected { precondition(stored.utf8.elementsEqual(expected.utf8), label) }
 }
 @MainActor func geometry(_ label: String) throws {
     settle()
@@ -169,18 +171,43 @@ let here = NSRange(location: NSNotFound, length: 0)
     inspect("V4 return")
 }
 
+@MainActor func replaceEarlierRow() throws {
+    for first in ["대한민국", "👩🏽‍💻"] {
+        try load(first + "\n가")
+        view.moveToEndOfDocument(nil)
+        mark("다")
+        type("X", replacing: NSRange(location: 0, length: first.utf16.count))
+        try document("I1 replace", expected: "X\n가다")
+    }
+}
+
 @MainActor func input() throws {
+    try replaceEarlierRow()
     try load("한\n회의")
     select(1)
     mark("글")
     type("會議", replacing: NSRange(location: 3, length: 2))
-    try document("I2 redirect")
+    try document("I2 redirect", expected: "한글\n會議")
 
     try load("A")
     select(1)
     mark("ㅅ")
     type("송\n끝")
-    try document("I3 multiline")
+    try document("I3 multiline", expected: "A송\n끝")
+    view.undo(nil)
+    try document("I3 undo", expected: "A")
+    view.redo(nil)
+    try document("I3 redo", expected: "A송\n끝")
+
+    try load("앞가\n나뒤\n끝")
+    select(1, 3)
+    mark("ㅅ")
+    type("송\r\n확정")
+    try document("I3 selection", expected: "앞송\n확정뒤\n끝")
+    precondition(view.selectedRange() == NSRange(location: 5, length: 0))
+    view.undo(nil)
+    try document("I3 restore selection", expected: "앞가\n나뒤\n끝")
+    precondition(view.selectedRange() == NSRange(location: 1, length: 3))
 
     try load("가회의다")
     select(1, 2)
@@ -216,12 +243,7 @@ case nil:
     try input()
     try viewport()
 case "--crash":
-    // Explicit opt-in. On fd55bf6 this terminates only the diagnostic process.
-    try load("대한민국\n가")
-    select(6)
-    mark("다")
-    type("X", replacing: NSRange(location: 0, length: 4))
-    try document("I1 replace")
+    try replaceEarlierRow()
 case "--stress":
     try stress()
 default:
