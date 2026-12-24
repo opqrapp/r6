@@ -281,17 +281,21 @@ final class OutlineEditor: NSTextView {
             warn("접힌 내용을 펼쳤습니다. 내용을 확인한 뒤 다시 선택하세요.")
             return true
         }
-        if lines[first...last].contains(where: { hasChildren($0.row) }) {
-            warn("여러 줄을 바꾸려면 자식이 없는 같은 단계의 행을 선택하세요.")
+        let depth = outline.rows[lines[first].row].depth
+        if lines[first...last].contains(where: { hasChildren($0.row) || outline.rows[$0.row].depth != depth }) {
+            warn("자식이 없는 같은 단계의 행만 함께 바꿀 수 있습니다.")
             return true
         }
         return false
     }
 
     private func warn(_ text: String) {
+        window?.subtitle = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            if self?.window?.subtitle == text { self?.window?.subtitle = "" }
+        }
         NSAccessibility.post(element: self, notification: .announcementRequested,
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
-        NSSound.beep()
     }
 
     override func keyDown(with event: NSEvent) {
