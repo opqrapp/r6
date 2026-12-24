@@ -459,9 +459,21 @@ final class OutlineEditor: NSTextView {
         do {
             guard let (tree, id) = try outline.editing(op, range, text) else { return }
             let caret = offset.map { Selection(id, $0) } ?? selection(selectedRange())
-            let move = op == .up || op == .down || op == .indent || op == .outdent
+            let motion: RowMotion.Change?
+            switch op {
+            case .split, .firstChild:
+                // Return at the start inserts a blank above the row that keeps the caret.
+                let first = tree.rows[range.lowerBound].id
+                motion = .lineBreak(first == outline.rows[range.lowerBound].id ? id : first)
+            case .backspace:
+                motion = .lineBreak(outline.rows[range.lowerBound].id)
+            case .indent, .outdent, .up, .down:
+                motion = .move
+            case .replace:
+                motion = nil
+            }
             replaceTree(tree, at: caret, name: op == .split || op == .firstChild ? "줄 나누기" : "개요 편집",
-                        motion: move ? .move : nil)
+                        motion: motion)
         } catch {
             presentError(error)
         }
@@ -597,17 +609,28 @@ final class OutlineEditor: NSTextView {
     }
 
     // Only the viewport needs controls. TextKit's final empty line shares the preceding fragment.
-    func visibleRows() -> [RowLayout] {
+    func visibleRows(padding: CGFloat = 0) -> [RowLayout] {
         guard let manager = textLayoutManager,
               let visible = manager.textViewportLayoutController.viewportRange else { return [] }
         let inset = textContainerOrigin
         let base = outline.rows[lines[0].row].depth
         var i = line(at: manager.offset(from: manager.documentRange.location, to: visible.location))
         var result: [RowLayout] = []
-        manager.enumerateTextLayoutFragments(from: visible.location, options: .ensuresExtraLineFragment) { fragment in
+        var start = visible.location
+        var options: NSTextLayoutFragment.EnumerationOptions = .ensuresExtraLineFragment
+        if padding > 0 {
+            // Include the rows that cross a viewport edge during a line edit.
+            options.insert(.ensuresLayout)
+            if i > 0, let previous = manager.location(manager.documentRange.location, offsetBy: lines[i - 1].start) {
+                start = previous
+                i -= 1
+            }
+        }
+        let bottom = visibleRect.maxY + padding
+        manager.enumerateTextLayoutFragments(from: start, options: options) { fragment in
             let frame = fragment.layoutFragmentFrame
             let origin = CGPoint(x: frame.minX + inset.x, y: frame.minY + inset.y)
-            guard i < lines.count, origin.y < visibleRect.maxY else { return false }
+            guard i < lines.count, origin.y < bottom else { return false }
             let parts = fragment.textLineFragments
             guard let first = parts.first, let last = parts.last else { return false }
             @MainActor func add(_ a: NSTextLineFragment, _ b: NSTextLineFragment, _ text: NSTextLayoutFragment?) {

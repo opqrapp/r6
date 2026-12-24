@@ -22,8 +22,9 @@ struct RowLayout {
         return CGRect(x: first.maxX + 2, y: first.midY - 11, width: 22, height: 22)
     }
 
-    var top: CGFloat { first.midY - 15 }
-    var bottom: CGFloat { last.midY + 15 }
+    static let lineHeight: CGFloat = 30
+    var top: CGFloat { first.midY - Self.lineHeight / 2 }
+    var bottom: CGFloat { last.midY + Self.lineHeight / 2 }
 
     func drawControls() {
         let x = handle.midX, y = handle.midY

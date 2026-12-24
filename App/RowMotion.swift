@@ -7,12 +7,16 @@ final class RowMotion {
         case move
         case fold(UInt64, collapse: Bool)
         case focus
+        case lineBreak(UInt64)
     }
 
     private let surface = CALayer()
     private let change: Change
+    private let padding: CGFloat
     private var starts: [UInt64: CGPoint] = [:]
     private var sprites: [UInt64: CALayer] = [:]
+    private var caretStart: CGPoint?
+    private var aboveBreak: UInt64?
     private weak var caret: CALayer?
     private var caretZ: CGFloat = 0
     private let duration: CFTimeInterval
@@ -23,8 +27,17 @@ final class RowMotion {
               editor.selectedRange().length == 0,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return nil }
         self.change = change
-        duration = previous == nil ? 0.19 : 0.135
-        let rows = editor.visibleRows()
+        if case .lineBreak = change {
+            padding = RowLayout.lineHeight
+            duration = previous == nil ? 0.155 : 0.105
+            if let layer = editor.insertionLayer {
+                caretStart = layer.presentation()?.position ?? layer.position
+            }
+        } else {
+            padding = 0
+            duration = previous == nil ? 0.19 : 0.135
+        }
+        let rows = editor.visibleRows(padding: padding)
         guard !rows.isEmpty else { return nil }
         let viewport = editor.visibleRect
         surface.frame = viewport
@@ -35,9 +48,11 @@ final class RowMotion {
         surface.name = "r6.rows"
         for row in rows {
             let original = CGPoint(x: row.first.minX, y: row.top)
-            if let layer = previous?.sprites[row.id], let visible = layer.presentation() {
-                starts[row.id] = CGPoint(x: original.x + visible.position.x - layer.position.x,
-                                         y: original.y + visible.position.y - layer.position.y)
+            if let previous, let layer = previous.sprites[row.id], let visible = layer.presentation(),
+               let root = previous.surface.presentation() {
+                let position = visible.convert(visible.bounds.origin, to: root)
+                starts[row.id] = CGPoint(x: original.x + position.x - layer.frame.minX,
+                                         y: original.y + position.y - layer.frame.minY)
             } else {
                 starts[row.id] = original
             }
@@ -55,6 +70,16 @@ final class RowMotion {
                 sprites[child.id] = child.snapshot(in: viewport, scale: host.contentsScale)
             }
         }
+        if case let .lineBreak(id) = change, let removed = rows.firstIndex(where: { $0.id == id }) {
+            let row = rows[removed]
+            if row.first.width == 0 {
+                sprites[id] = row.snapshot(in: viewport, scale: host.contentsScale)
+                if removed > 0 { aboveBreak = rows[removed - 1].id }
+            } else if removed > 0, rows[removed - 1].first.width == 0 {
+                // Joining onto an empty row transfers the text to its predecessor's ID.
+                starts[rows[removed - 1].id] = starts[id]
+            }
+        }
     }
 
     private func children(of id: UInt64, in rows: [RowLayout]) -> ArraySlice<RowLayout> {
@@ -63,12 +88,23 @@ final class RowMotion {
     }
 
     func play(in editor: OutlineEditor, selection: UInt64) -> Bool {
-        guard let host = editor.layer, surface.bounds == editor.visibleRect else { return false }
-        let rows = editor.visibleRows()
+        guard let host = editor.layer else { return false }
+        let viewport = editor.visibleRect
+        let scroll = viewport.minY - surface.bounds.minY
+        if surface.bounds != viewport {
+            guard case .lineBreak = change else { return false }
+            // Return at the window edge can scroll the document before the first frame.
+            starts = starts.mapValues { CGPoint(x: $0.x, y: $0.y + scroll) }
+            caretStart?.y += scroll
+            surface.frame = viewport
+            surface.bounds = viewport
+        }
+        let rows = editor.visibleRows(padding: padding)
         guard !rows.isEmpty else { return false }
         let reveal = CALayer()
         reveal.masksToBounds = true
         var height: CGFloat = 0
+        var revealOffset: CGFloat = 0
         var incoming: Set<UInt64> = []
         var boundary = CGFloat.infinity
         if case let .fold(id, collapse) = change, let parent = rows.first(where: { $0.id == id }) {
@@ -77,6 +113,24 @@ final class RowMotion {
             incoming = Set(children.map(\.id))
             let end = collapse ? sprites.values.map(\.frame.maxY).max() : children.last?.bottom
             height = min(surface.bounds.height, max(0, (end ?? boundary) - boundary))
+        } else if case let .lineBreak(id) = change {
+            if let index = rows.firstIndex(where: { $0.id == id }) {
+                if index > 0 { aboveBreak = rows[index - 1].id }
+                boundary = rows[index].top
+                incoming.insert(id)
+                height = rows[index].bottom - boundary
+            }
+            // The edge revealing a bullet follows the row above, including on key repeat.
+            if let aboveBreak, let start = starts[aboveBreak], let above = rows.first(where: { $0.id == aboveBreak }) {
+                revealOffset = start.y - above.top
+            }
+            if let removed = sprites[id] {
+                removed.position.y += scroll - revealOffset
+                boundary = removed.frame.minY
+                height = removed.frame.height
+            }
+        }
+        if boundary.isFinite {
             let clip = CGRect(x: surface.bounds.minX, y: boundary, width: surface.bounds.width,
                               height: max(0, surface.bounds.maxY - boundary))
             reveal.frame = clip
@@ -85,8 +139,9 @@ final class RowMotion {
         }
         var offsets: [UInt64: CGPoint] = [:]
         let branch = Set(children(of: selection, in: rows).map(\.id))
-        for row in rows where row.bottom > surface.bounds.minY && row.top < surface.bounds.maxY {
-            guard let sprite = row.snapshot(in: surface.bounds, scale: host.contentsScale) else { return false }
+        let capture = viewport.insetBy(dx: 0, dy: -padding)
+        for row in rows where row.bottom > capture.minY && row.top < capture.maxY {
+            guard let sprite = row.snapshot(in: capture, scale: host.contentsScale) else { return false }
             sprites[row.id] = sprite
             let offset: CGPoint
             if let start = starts[row.id] {
@@ -105,23 +160,24 @@ final class RowMotion {
         CATransaction.setDisableActions(true)
         host.addSublayer(surface)
         begin = CACurrentMediaTime()
+        slide(reveal, from: CGPoint(x: 0, y: revealOffset))
         for (id, sprite) in sprites {
             if let offset = offsets[id] {
                 slide(sprite, from: offset)
             } else {
-                // Disappearing children travel up behind the stationary parent.
+                // Clip disappearing rows as they slide under the line above.
                 reveal.addSublayer(sprite)
                 let y = starts[id]?.y ?? sprite.frame.minY
                 sprite.position.y -= height
-                slide(sprite, from: CGPoint(x: 0, y: y - sprite.frame.minY))
+                slide(sprite, from: CGPoint(x: 0, y: y - sprite.frame.minY - revealOffset))
             }
         }
-        if let indicator = editor.subviews.first(where: { $0 is NSTextInsertionIndicator && !$0.isHidden }),
-           let layer = indicator.layer, let offset = offsets[selection] {
+        if let layer = editor.insertionLayer, let offset = offsets[selection] {
             caret = layer
             caretZ = layer.zPosition
             layer.zPosition = surface.zPosition + 1
-            slide(layer, from: offset)
+            let delta = caretStart.map { CGPoint(x: $0.x - layer.position.x, y: $0.y - layer.position.y) }
+            slide(layer, from: delta ?? offset)
         }
         CATransaction.commit()
         return true
@@ -151,6 +207,12 @@ final class RowMotion {
         caret?.removeAnimation(forKey: "r6.branch")
         caret?.zPosition = caretZ
         CATransaction.commit()
+    }
+}
+
+private extension OutlineEditor {
+    var insertionLayer: CALayer? {
+        subviews.first { $0 is NSTextInsertionIndicator && !$0.isHidden }?.layer
     }
 }
 

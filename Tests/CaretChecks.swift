@@ -149,4 +149,46 @@ private func checkRowMotion(in view: OutlineEditor, caret: CALayer) throws {
     view.insertText("송", replacementRange: here)
     precondition(view.string == "보류\n결송정\n목요일 발송\n다음 주")
     print("가지·커서 동기화, 접기와 즉시 펼치기, 이동 중 한글 입력 통과")
+
+    func checkLineBreak(down: Bool, below: Int, _ edit: () -> Void) {
+        let start = (caret.presentation() ?? caret).position
+        edit()
+        if reduced {
+            precondition(surface() == nil && animation(caret) == nil)
+            return
+        }
+        guard let sibling = animation(row(below)), let cursor = animation(caret),
+              let delta = sibling.fromValue as? CGPoint, let from = cursor.fromValue as? CGPoint else {
+            preconditionFailure("줄 편집 중 아래 행 또는 커서 애니메이션 누락")
+        }
+        precondition(down ? delta.y < 0 : delta.y > 0)
+        precondition(abs(caret.position.x + from.x - start.x) < 1 && abs(caret.position.y + from.y - start.y) < 1)
+        precondition(sibling.beginTime == cursor.beginTime && sibling.duration == cursor.duration)
+        precondition(view.layer?.sublayers?.filter { $0.name == "r6.rows" }.count == 1)
+    }
+    try view.load(data)
+    view.moveToEndOfLine(nil)
+    checkLineBreak(down: true, below: 2) { view.insertNewline(nil) }
+    precondition(view.string.hasPrefix("보류\n\n결정") && view.selectedRange().location == 3)
+    checkLineBreak(down: false, below: 2) { view.deleteBackward(nil) }
+    try view.verifySaved(data)
+    view.moveLeft(nil)
+    checkLineBreak(down: true, below: 2) { view.insertNewline(nil) }
+    precondition(view.string.hasPrefix("보\n류\n결정"))
+    checkLineBreak(down: false, below: 2) { view.deleteBackward(nil) }
+    try view.verifySaved(data)
+    view.setSelectedRange(NSRange(location: 0, length: 0))
+    checkLineBreak(down: true, below: 1) { view.insertNewline(nil) }
+    precondition(view.string.hasPrefix("\n보류") && view.selectedRange().location == 1)
+    checkLineBreak(down: false, below: 2) { view.undo(nil) }
+    view.setSelectedRange(NSRange(location: 5, length: 0))
+    checkLineBreak(down: true, below: 3) { view.insertNewline(nil) }
+    precondition(view.visibleRows()[2].depth == 1)
+    view.setMarkedText("ㅅ", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
+    precondition(view.hasMarkedText() && surface() == nil && animation(caret) == nil)
+    view.insertText("송", replacementRange: here)
+    precondition(view.string == "보류\n결정\n송\n목요일 발송\n다음 주")
+    view.deleteBackward(nil)
+    precondition(surface() == nil)
+    print("행 생성·삭제와 커서 동기화, 첫머리 삽입, 실행 취소, 새 자식 한글 입력 통과")
 }
