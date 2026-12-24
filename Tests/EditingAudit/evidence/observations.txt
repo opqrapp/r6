@@ -1,0 +1,47 @@
+fd55bf6 · macOS 27.2.1 · Swift 6.4.4 · arm64
+
+Tests/EditingAudit/run.sh
+E1 before expected x [51, 75] actual x [51, 75] caret (75.0, 63.0) anchor (75.0, 63.0)
+E1 after expected x [51, 75] actual x [51, 51] caret (51.0, 63.0) anchor (51.0, 63.0)
+E1 typed expected x [51, 75] actual x [51, 51] caret (82.14, 66.0) anchor (82.14, 66.0)
+E1 reopened expected x [51, 75] actual x [51, 75] caret (51.0, 36.0) anchor (51.0, 36.0)
+E3 child expected x [51, 75, 51] actual x [51, 75, 51] caret (90.57, 66.0) anchor (66.57, 66.0)
+E1 root expected x [51, 75, 51] actual x [51, 75, 75] caret (75.0, 96.0) anchor (75.0, 96.0)
+E2 prefix expected x [51, 75] actual x [75, 75] caret (90.57, 36.0) anchor (90.57, 36.0)
+I2 redirect view "한글\n會議" stored "한글\n회의" selection {2, 0} marked false
+I3 multiline view "Aㅅ" stored "Aㅅ" selection {2, 0} marked false
+U1 commit view "가회의다" stored "가회의다" selection {3, 0} marked false
+U1 undo view "가다" stored "가다" selection {1, 0} marked false
+U1 undo twice view "가회의다" stored "가회의다" selection {1, 2} marked false
+U2 delete view "나다\n마바" stored "나다\n마바" selection {3, 0} marked false
+U2 undo view "가나다\n마바" stored "가나다\n마바" selection {4, 0} marked false
+Q1 insert view "A\n\nB\nC" stored "A\n\nB\nC" selection {2, 0} marked false
+Q1 redo view "A\n\nB\nC" stored "A\n\nB\nC" selection {6, 0} marked false
+V1 before line 8 caret y 246.0 anchor y 246.0 viewport 116.5 336.5 line and next y [246.0, 276.0]
+V1 after line 9 caret y 249.0 anchor y 258.0 viewport 116.5 336.5 line and next y [258.0, 282.0]
+V1 arrows line 9 caret y 258.0 anchor y 258.0 viewport 116.5 336.5 line and next y [258.0, 291.0]
+V2 repeat line 12 caret y 339.0 anchor y 756.5 viewport 116.5 336.5 line and next y []
+V1 before line 4 caret y 222.0 anchor y 222.0 viewport 122.5 342.5 line and next y [222.0, 252.0]
+V1 after line 5 caret y 150.0 anchor y 186.0 viewport 122.5 342.5 line and next y [186.0, 183.0]
+V1 arrows line 5 caret y 186.0 anchor y 186.0 viewport 122.5 342.5 line and next y [186.0, 219.0]
+V2 repeat line 8 caret y 240.0 anchor y 276.0 viewport 122.5 342.5 line and next y [276.0, 273.0]
+V3 before line 4 caret y 222.0 anchor y 222.0 viewport 122.5 342.5 line and next y [222.0, 252.0]
+V3 down line 5 caret y 177.0 anchor y 177.0 viewport 122.5 342.5 line and next y [177.0, 207.0]
+V3 up line 4 caret y 123.0 anchor y 123.0 viewport 122.5 342.5 line and next y [123.0, 153.0]
+V4 return line 5 caret y 150.0 anchor y 186.0 viewport 122.5 342.5 line and next y [186.0, 183.0]
+
+Tests/EditingAudit/run.sh --stress
+trailing blank fixture 1 ⇤ ⌫ ↵ ⌘↓ ↵ ⌦ ↑ ⌃⌘↑ ↑ ⇥ ↓ ↑ ⇥ ↵ ⌫ 가 ⌘↓
+other indent fixture 3 😀
+anchor x fixture 3 ↑
+seed 103 | 200 × 25 | flagged 104 ["anchor x": 49, "other indent": 52, "trailing blank": 82]
+
+I1 · 별도 진단 프로세스 · 최적화 없이 컴파일 · exit 134
+*** Terminating app due to uncaught exception 'NSRangeException', reason: '*** -[NSMutableStringProxyForMutableAttributedString _getBlockStart:end:contentsEnd:forRange:stopAtLineSeparators:]: Range {5, 0} out of bounds; string length 4'
+NSString.lineRange(for:) ← OutlineEditor.commitInput() ← OutlineEditor.insertText(_:replacementRange:)
+
+비교 사례 · 기본 NSTextView
+CASE baseline
+NSTextView "A송\n끝" [{4, 0}] false
+CASE baseline-redirect
+NSTextView "한글\n會議" [{2, 0}] false
