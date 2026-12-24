@@ -62,8 +62,11 @@ import AppKit
                 if !view.string.utf8.elementsEqual(stored.map(\.text).joined(separator: "\n").utf8) { record("text") }
                 if stored.map(\.id) != layout.map(\.id) { record("row IDs") }
                 if !layout.allSatisfy({ view.paintedHandle(for: $0) == $0.handle }) { record("painted handles") }
-                if !zip(layout, layout.dropFirst()).allSatisfy({ $0.last.maxY <= $1.first.minY && $0.handle.maxY <= $1.handle.minY }) {
-                    record("overlapping rows")
+                if !zip(layout, layout.dropFirst()).allSatisfy({
+                    $0.last.maxY <= $1.first.minY && $0.handle.maxY <= $1.handle.minY
+                        && abs($1.first.midY - $0.last.midY - RowLayout.lineHeight) < 0.5
+                }) {
+                    record("row spacing")
                 }
                 let c = caret()
                 let a = anchor()

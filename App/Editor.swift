@@ -443,7 +443,15 @@ class OutlineEditor: NSTextView {
         commitInput()
     }
 
-    // TextKit can place its extra line inside the preceding blank paragraph after an edit.
+    override func layout() {
+        super.layout()
+        // A long document can reach its last paragraph for the first time while scrolling.
+        if !restoringTree, inputDepth == 0, pending == nil, lines.last?.start == textStorage?.length {
+            repairTrailingBlank()
+        }
+    }
+
+    // The extra line can overlap the preceding paragraph or lose its spacing after an indent.
     private func repairTrailingBlank() {
         // Measure before resizing the scroll view. The viewport can be one edit behind during key repeat.
         guard textStorage?.mutableString.hasSuffix("\n") == true,
@@ -456,12 +464,18 @@ class OutlineEditor: NSTextView {
         guard let parts = manager.textLayoutFragment(for: newline)?.textLineFragments,
               let extra = parts.last, extra.characterRange.length == 0,
               let previous = parts.dropLast().last,
-              extra.typographicBounds.minY < previous.typographicBounds.maxY else { return }
+              extra.typographicBounds.minY - previous.typographicBounds.minY < RowLayout.lineHeight else { return }
 
         // Measure with the final paragraph's typing style without changing NSTextView's selection.
         let current = manager.textSelections
         let tail = NSTextSelection(manager.documentRange.endLocation, affinity: .downstream)
-        tail.typingAttributes = typingAttributes
+        var attributes = typingAttributes
+        // Apply the missing gap to this measurement only, never to the next keystroke.
+        if let style = (attributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
+            style.paragraphSpacingBefore = style.paragraphSpacing
+            attributes[.paragraphStyle] = style
+        }
+        tail.typingAttributes = attributes
         manager.textSelections = [tail]
         manager.ensureLayout(for: range)
         manager.textSelections = current

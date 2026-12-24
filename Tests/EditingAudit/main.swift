@@ -291,8 +291,11 @@ let here = NSRange(location: NSNotFound, length: 0)
 
 @MainActor func deleteNearDocumentEnd() throws {
     try load(String(repeating: "한글\n", count: 98) + "\n")
-    view.moveToEndOfDocument(nil)
+    view.scrollRangeToVisible(NSRange(location: view.string.utf16.count, length: 0))
     settle(0.06)
+    let bottom = view.visibleRows().suffix(2)
+    precondition(bottom.count == 2 && bottom.last!.handle.midY - bottom.first!.handle.midY == RowLayout.lineHeight,
+                 "P5 initial scroll")
     select(97 * 3 + 1)
     settle(0.04)
     let before = view.visibleRect.minY
@@ -304,6 +307,55 @@ let here = NSRange(location: NSNotFound, length: 0)
     print("P5 bottom scroll", before, view.visibleRect.minY)
     precondition(before > 0 && abs(view.visibleRect.minY - before) < 1, "P5 scroll jump")
     precondition(caret().midY == position && abs(anchor().midY - position) < 1)
+}
+
+@MainActor func indentBlanks() throws {
+    try load()
+    for word in ["dh", "다시한번", "바이크처럼"] {
+        type(word)
+        view.insertNewline(nil)
+        view.insertTab(nil)
+    }
+    for _ in 0..<2 {
+        view.insertNewline(nil)
+        view.insertBacktab(nil)
+    }
+    settle()
+    let top = view.visibleRows()[2].handle.midY
+    let expected = (1...3).map { top + CGFloat($0) * RowLayout.lineHeight }
+    func check(_ i: Int, _ depth: Int) {
+        settle(0.04)
+        let rows = view.visibleRows()
+        var current = [0, 1, 2, 3, 2, 1]
+        current[i] = depth
+        let ys = rows.suffix(3).map { $0.handle.midY }
+        print("P6 blank indent", rows.map(\.depth), ys, "caret", caret().midY)
+        precondition(rows.map(\.depth) == current)
+        precondition(ys == expected, "P6 blank spacing")
+        precondition(rows.suffix(3).allSatisfy { view.paintedHandle(for: $0) == $0.handle }, "P6 blank paint")
+        let y = rows[i].handle.midY
+        precondition(abs(caret().midY - y) < 1 && abs(anchor().midY - y) < 1, "P6 blank caret")
+    }
+    for _ in 0..<2 {
+        view.moveToEndOfDocument(nil)
+        view.insertTab(nil)
+        check(5, 2)
+        view.insertBacktab(nil)
+        check(5, 1)
+        view.moveUp(nil)
+        check(4, 2)
+        view.insertTab(nil)
+        check(4, 3)
+        view.insertBacktab(nil)
+        check(4, 2)
+        view.moveUp(nil)
+        view.insertBacktab(nil)
+        check(3, 2)
+        view.insertTab(nil)
+        check(3, 3)
+    }
+    settle()
+    check(3, 3)
 }
 
 @MainActor func viewport() throws {
@@ -486,6 +538,7 @@ case nil:
     try adjacentBlanks()
     try unchangedBlankSuffix()
     try deleteNearDocumentEnd()
+    try indentBlanks()
     try viewport()
 case "--crash":
     try replaceEarlierRow()
