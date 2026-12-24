@@ -107,3 +107,23 @@ try check("한\nB")
 editor.undo(nil)
 try check("A\nB")
 precondition(editor.selectedRange().location == 3)
+
+@MainActor func checkDocument() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".r6")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let type = "com.opqrapp.r6.outline"
+    let document = OutlineDocument()
+    let data = try editor.fileData()
+    try document.read(from: data, ofType: type)
+    try document.write(to: url, ofType: type)
+    let reopened = OutlineDocument()
+    try reopened.read(from: url, ofType: type)
+    do {
+        try reopened.read(from: Data("{}".utf8), ofType: type)
+        preconditionFailure("손상된 파일 허용")
+    } catch CocoaError.fileReadCorruptFile {}
+    let result = try reopened.data(ofType: type)
+    precondition(result == data)
+}
+try checkDocument()
+print("로컬 파일 저장과 재열기, 손상 파일 거부 통과")

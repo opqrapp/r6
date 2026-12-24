@@ -1,0 +1,79 @@
+import AppKit
+
+final class R6Application: NSApplication {
+    override func terminate(_ sender: Any?) {
+        // AppKit checks for unsaved edits before calling applicationShouldTerminate.
+        let pending = DispatchGroup()
+        for case let document as OutlineDocument in NSDocumentController.shared.documents {
+            pending.enter()
+            document.afterCommittingInput { pending.leave() }
+        }
+        pending.notify(queue: .main) { super.terminate(sender) }
+    }
+}
+
+extension NSMenu {
+    func command(_ title: String, _ action: Selector, _ key: String = "",
+                 _ modifiers: NSEvent.ModifierFlags = .command) {
+        addItem(withTitle: title, action: action, keyEquivalent: key).keyEquivalentModifierMask = modifiers
+    }
+}
+
+let app = R6Application.shared
+app.setActivationPolicy(.regular)
+NSDocumentController.shared.autosavingDelay = 2
+let menus = NSMenu()
+
+@MainActor
+func menu(_ title: String) -> NSMenu {
+    let menu = NSMenu(title: title)
+    menus.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
+    return menu
+}
+
+let application = menu("r6")
+application.command("r6에 관하여", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+application.addItem(.separator())
+application.command("r6 가리기", #selector(NSApplication.hide(_:)), "h")
+application.command("다른 항목 가리기", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
+application.command("모두 보기", #selector(NSApplication.unhideAllApplications(_:)))
+application.addItem(.separator())
+application.command("r6 종료", #selector(NSApplication.terminate(_:)), "q")
+
+let file = menu("파일")
+file.command("새로운 문서", #selector(NSDocumentController.newDocument(_:)), "n")
+file.command("열기…", #selector(NSDocumentController.openDocument(_:)), "o")
+file.addItem(.separator())
+file.command("닫기", #selector(NSWindow.performClose(_:)), "w")
+file.command("저장…", #selector(NSDocument.save(_:)), "s")
+file.command("다른 이름으로 저장…", #selector(NSDocument.saveAs(_:)), "s", [.command, .shift])
+
+let edit = menu("편집")
+edit.command("실행 취소", #selector(OutlineEditor.undo(_:)), "z")
+edit.command("실행 복귀", #selector(OutlineEditor.redo(_:)), "z", [.command, .shift])
+edit.addItem(.separator())
+edit.command("오려두기", #selector(NSText.cut(_:)), "x")
+edit.command("복사하기", #selector(NSText.copy(_:)), "c")
+edit.command("붙여넣기", #selector(NSText.paste(_:)), "v")
+edit.command("모두 선택", #selector(NSText.selectAll(_:)), "a")
+
+let outline = menu("개요")
+outline.command("들여쓰기", #selector(OutlineEditor.indentRow(_:)))
+outline.command("내어쓰기", #selector(OutlineEditor.outdentRow(_:)))
+outline.addItem(.separator())
+outline.command("위로 이동", #selector(OutlineEditor.moveRowUp(_:)),
+                String(Unicode.Scalar(NSUpArrowFunctionKey)!), [.control, .command])
+outline.command("아래로 이동", #selector(OutlineEditor.moveRowDown(_:)),
+                String(Unicode.Scalar(NSDownArrowFunctionKey)!), [.control, .command])
+outline.addItem(.separator())
+outline.command("접기", #selector(OutlineEditor.collapseRow(_:)), "9")
+outline.command("펼치기", #selector(OutlineEditor.expandRow(_:)), "0")
+
+let windows = menu("윈도우")
+windows.command("최소화", #selector(NSWindow.performMiniaturize(_:)), "m")
+windows.command("확대/축소", #selector(NSWindow.performZoom(_:)))
+windows.addItem(.separator())
+windows.command("모두 앞으로 가져오기", #selector(NSApplication.arrangeInFront(_:)))
+app.mainMenu = menus
+app.windowsMenu = windows
+app.run()
