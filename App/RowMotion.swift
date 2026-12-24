@@ -25,7 +25,7 @@ final class RowMotion {
     init?(editor: OutlineEditor, change: Change, previous: RowMotion?) {
         guard editor.window?.isVisible == true, let host = editor.layer, !editor.hasMarkedText(),
               editor.selectedRange().length == 0,
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return nil }
+              editor.motionEnabled else { return nil }
         self.change = change
         if case .lineBreak = change {
             padding = RowLayout.lineHeight

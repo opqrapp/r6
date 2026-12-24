@@ -23,6 +23,7 @@ app.setActivationPolicy(.prohibited)
 let frame = NSRect(x: 0, y: 0, width: 760, height: 640)
 let window = AuditWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
 let view = AuditEditor(frame: frame)
+view.allowsMotion = !CommandLine.arguments.contains("--no-motion")
 let scroll = NSScrollView(frame: frame)
 window.alphaValue = 0
 window.ignoresMouseEvents = true
@@ -346,7 +347,7 @@ let here = NSRange(location: NSNotFound, length: 0)
     try document("Q1 redo")
 }
 
-switch CommandLine.arguments.dropFirst().first {
+switch CommandLine.arguments.dropFirst().first(where: { $0 != "--no-motion" }) {
 case nil:
     try levels()
     try input()
@@ -357,6 +358,6 @@ case "--crash":
 case "--stress":
     try stress()
 default:
-    print("usage: Tests/EditingAudit/run.sh [--stress | --crash]")
+    print("usage: Tests/EditingAudit/run.sh [--no-motion] [--stress | --crash]")
     exit(2)
 }

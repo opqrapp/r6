@@ -13,6 +13,7 @@ func checkCaret() throws {
     window.alphaValue = 0
     window.ignoresMouseEvents = true
     let view = OutlineEditor(frame: frame)
+    view.allowsMotion = editor.allowsMotion
     window.contentView = view
     window.makeFirstResponder(view)
     window.orderBack(nil)
@@ -30,7 +31,7 @@ func checkCaret() throws {
         let rect = view.firstRect(forCharacterRange: view.selectedRange(), actualRange: nil)
         return view.convert(window.convertFromScreen(rect), from: nil)
     }
-    let motion = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let motion = view.motionEnabled
     let original = try view.fileData()
     let start = layer.position
     view.moveRight(nil)
@@ -126,7 +127,7 @@ private func checkRowMotion(in view: OutlineEditor, caret: CALayer) throws {
     func row(_ id: Int) -> CALayer? {
         surface()?.sublayers?.first { $0.name == "row.\(id)" }
     }
-    let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let reduced = !view.motionEnabled
     view.moveRowUp(nil)
     precondition(view.string == "결정\n목요일 발송\n보류\n다음 주" && view.selectedRange().location == 1)
     if reduced {

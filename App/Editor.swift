@@ -32,6 +32,8 @@ class OutlineEditor: NSTextView {
     private var inputDepth = 0
     private var restoringTree = false
     private var rowMotion: RowMotion?
+    var allowsMotion = true
+    var motionEnabled: Bool { allowsMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var protectedKey: UInt16?
     private let rowFont = NSFont.systemFont(ofSize: 18)
 
@@ -92,7 +94,7 @@ class OutlineEditor: NSTextView {
         guard !restoringTree, !indicator.isHidden, window?.isKeyWindow == true, window?.firstResponder === self,
               selectedRanges.count == 1, selectedRange().length == 0, !hasMarkedText(),
               !wrap, event?.type != .leftMouseDragged, visibleRect.contains(old), visibleRect.contains(target),
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+              motionEnabled else {
             for key in active { layer.removeAnimation(forKey: key) }
             return
         }
