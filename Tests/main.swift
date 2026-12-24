@@ -197,5 +197,6 @@ precondition(editor.string == "\n자식")
 try checkDocument()
 print("로컬 파일 저장과 재열기, 손상 파일 거부 통과")
 
+try checkFocus()
 try checkCaret()
 if CommandLine.arguments.contains("--benchmark") { try benchmark() }

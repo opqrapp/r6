@@ -68,6 +68,12 @@ outline.command("아래로 이동", #selector(OutlineEditor.moveRowDown(_:)),
 outline.addItem(.separator())
 outline.command("접기", #selector(OutlineEditor.collapseRow(_:)), "9")
 outline.command("펼치기", #selector(OutlineEditor.expandRow(_:)), "0")
+outline.addItem(.separator())
+outline.command("이 가지에 집중", #selector(OutlineEditor.focusInRow(_:)),
+                String(Unicode.Scalar(NSRightArrowFunctionKey)!), [.option, .command])
+outline.command("한 단계 위로", #selector(OutlineEditor.focusOutRow(_:)),
+                String(Unicode.Scalar(NSLeftArrowFunctionKey)!), [.option, .command])
+outline.command("전체 개요 보기", #selector(OutlineEditor.goHome(_:)))
 
 let windows = menu("윈도우")
 windows.command("최소화", #selector(NSWindow.performMiniaturize(_:)), "m")

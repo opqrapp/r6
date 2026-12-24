@@ -25,6 +25,8 @@ final class OutlineEditor: NSTextView {
     private var outline = try! Outline()
     private var lines = [Line(row: 0, start: 0)]
     private var folded: Set<UInt64> = []
+    private var focusPath: [(id: UInt64, wasFolded: Bool)] = []
+    private var focusID: UInt64? { focusPath.last?.id }
     private var pending: (line: Line, lastRow: Int, before: Selection, typing: Bool)?
     private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
     private var inputDepth = 0
@@ -52,7 +54,7 @@ final class OutlineEditor: NSTextView {
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
         setAccessibilityLabel("개요 편집기")
-        setAccessibilityHelp("Tab으로 들여쓰고, Command 9로 접거나 Command 0으로 펼칠 수 있습니다.")
+        setAccessibilityHelp("Command 9로 접고 Command 0으로 펼칩니다. Option Command 오른쪽 화살표로 집중하고 왼쪽 화살표로 돌아갑니다.")
         typingAttributes = attributes(for: 0)
     }
 
@@ -108,6 +110,7 @@ final class OutlineEditor: NSTextView {
         finishComposition()
         window?.undoManager?.removeAllActions()
         folded.removeAll()
+        focusPath.removeAll()
         present(new, at: Selection(new.rows[0].id, 0))
     }
 
@@ -148,6 +151,28 @@ final class OutlineEditor: NSTextView {
         row + 1 < outline.rows.count && outline.rows[row + 1].depth > outline.rows[row].depth
     }
 
+    private func branch(_ index: Int) -> Range<Int> {
+        let rows = outline.rows
+        let end = rows[(index + 1)...].firstIndex { $0.depth <= rows[index].depth } ?? rows.count
+        return index..<end
+    }
+
+    private func scope(containing caret: Selection) -> Range<Int> {
+        let rows = outline.rows
+        // Undo may remove the focused row or restore a selection outside it.
+        while let focusID {
+            if let root = rows.firstIndex(where: { $0.id == focusID }) {
+                let range = branch(root)
+                if rows[range].contains(where: { $0.id == caret.first }),
+                   caret.last == caret.first || rows[range].contains(where: { $0.id == caret.last }) {
+                    return range
+                }
+            }
+            leaveFocus()
+        }
+        return rows.indices
+    }
+
     private func reveal(_ id: UInt64) {
         guard !folded.isEmpty, let index = outline.rows.firstIndex(where: { $0.id == id }) else { return }
         var depth = outline.rows[index].depth
@@ -163,15 +188,18 @@ final class OutlineEditor: NSTextView {
     private func present(_ new: Outline, at caret: Selection) {
         typingEnd = nil
         outline = new
+        let range = scope(containing: caret)
+        let base = new.rows[range.lowerBound].depth
         reveal(caret.first)
         if caret.last != caret.first { reveal(caret.last) }
         lines.removeAll(keepingCapacity: true)
         let body = NSMutableAttributedString()
         var hiddenBelow = Int.max
         var styles: [Int: [NSAttributedString.Key: Any]] = [:]
-        for (i, row) in new.rows.enumerated() where row.depth <= hiddenBelow {
+        for i in range where new.rows[i].depth <= hiddenBelow {
+            let row = new.rows[i]
             hiddenBelow = folded.contains(row.id) ? row.depth : Int.max
-            let attrs = styles[row.depth] ?? attributes(for: row.depth)
+            let attrs = styles[row.depth] ?? attributes(for: row.depth - base)
             styles[row.depth] = attrs
             lines.append(Line(row: i, start: body.length))
             let suffix = i + 1 == new.rows.count ? "" : "\n"
@@ -197,7 +225,7 @@ final class OutlineEditor: NSTextView {
         let end = b.start + min(caret.end, outline.rows[b.row].text.utf16.count)
         let range = NSRange(location: start, length: max(0, end - start))
         setSelectedRange(range)
-        typingAttributes = attributes(for: outline.rows[b.row].depth)
+        typingAttributes = attributes(for: outline.rows[b.row].depth - outline.rows[lines[0].row].depth)
         scrollRangeToVisible(range)
     }
 
@@ -395,6 +423,15 @@ final class OutlineEditor: NSTextView {
     }
 
     private func perform(_ op: Edit, range: ClosedRange<Int>, text: String = "", offset: Int? = nil) {
+        if focusID != nil {
+            let root = lines[0].row
+            let crossesRoot = range.lowerBound == root && op != .firstChild && !(op == .replace && !text.contains("\n"))
+            let leavesBranch = op == .outdent && outline.rows[range.lowerBound].depth == outline.rows[root].depth + 1
+            if crossesRoot || leavesBranch {
+                warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")
+                return
+            }
+        }
         do {
             guard let (tree, id) = try outline.editing(op, range, text) else { return }
             let caret = offset.map { Selection(id, $0) } ?? selection(selectedRange())
@@ -410,7 +447,7 @@ final class OutlineEditor: NSTextView {
         let line = lines[line(at: range.location)]
         let row = outline.rows[line.row]
         if range.length == 0 && range.location == line.start + row.text.utf16.count &&
-            hasChildren(line.row) && !folded.contains(row.id) {
+            (row.id == focusID || (hasChildren(line.row) && !folded.contains(row.id))) {
             perform(.firstChild, range: line.row...line.row, offset: 0)
         } else {
             replace(range, with: "\n", newline: true)
@@ -451,13 +488,57 @@ final class OutlineEditor: NSTextView {
     @objc func collapseRow(_ sender: Any?) { fold(true) }
     @objc func expandRow(_ sender: Any?) { fold(false) }
 
-    private func fold(_ collapse: Bool) {
+    private func fold(_ collapse: Bool, at index: Int? = nil) {
         finishComposition()
         let caret = selection(selectedRange())
-        let i = line(at: selectedRange().location)
-        guard hasChildren(lines[i].row), folded.contains(caret.first) != collapse else { return }
-        if collapse { folded.insert(caret.first) } else { folded.remove(caret.first) }
-        present(outline, at: Selection(caret.first, caret.start))
+        let selected = line(at: selectedRange().location)
+        let row = lines[index ?? selected].row
+        let id = outline.rows[row].id
+        guard hasChildren(row), folded.contains(id) != collapse else { return }
+        if collapse { folded.insert(id) } else { folded.remove(id) }
+        let hidesCaret = collapse && id != caret.first && branch(row).contains(lines[selected].row)
+        present(outline, at: hidesCaret ? Selection(id, 0) : Selection(caret.first, caret.start))
+    }
+
+    @objc func focusInRow(_ sender: Any?) {
+        finishComposition()
+        focus(on: lines[line(at: selectedRange().location)].row)
+    }
+
+    private func focus(on row: Int) {
+        let target = outline.rows[row]
+        guard hasChildren(row), target.id != focusID else { return }
+        var path = [target.id]
+        var depth = target.depth
+        for parent in outline.rows[..<row].reversed() {
+            if depth <= focusPath.count { break }
+            if parent.depth < depth {
+                path.append(parent.id)
+                depth = parent.depth
+            }
+        }
+        for id in path.reversed() {
+            focusPath.append((id, folded.remove(id) != nil))
+        }
+        present(outline, at: Selection(target.id, 0))
+    }
+
+    private func leaveFocus() {
+        if let level = focusPath.popLast(), level.wasFolded { folded.insert(level.id) }
+    }
+
+    @objc func focusOutRow(_ sender: Any?) {
+        finishComposition()
+        guard let focusID else { return }
+        leaveFocus()
+        present(outline, at: Selection(focusID, 0))
+    }
+
+    @objc func goHome(_ sender: Any?) {
+        finishComposition()
+        guard let root = focusPath.first else { return }
+        while !focusPath.isEmpty { leaveFocus() }
+        present(outline, at: Selection(root.id, 0))
     }
 
     override func copy(_ sender: Any?) {
@@ -468,7 +549,7 @@ final class OutlineEditor: NSTextView {
         guard a != b, let storage = textStorage else { super.copy(sender); return }
         let parts = storage.mutableString.substring(with: range).split(separator: "\n", omittingEmptySubsequences: false)
         let text = parts.enumerated().map { i, text in
-            String(repeating: "\t", count: outline.rows[lines[a + i].row].depth) + text
+            String(repeating: "\t", count: outline.rows[lines[a + i].row].depth - outline.rows[lines[0].row].depth) + text
         }.joined(separator: "\n")
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
