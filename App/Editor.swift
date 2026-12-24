@@ -5,6 +5,7 @@ class OutlineEditor: NSTextView {
     private struct Line {
         let row: Int
         var start: Int
+        let controls: RowLayout.Controls
     }
 
     // Offsets are UTF-16 positions within stable rows, never offsets into Blood strings.
@@ -23,7 +24,7 @@ class OutlineEditor: NSTextView {
     }
 
     private var outline = try! Outline()
-    private var lines = [Line(row: 0, start: 0)]
+    private var lines = [Line(row: 0, start: 0, controls: .init(parent: false, collapsed: false, focused: false))]
     private var folded: Set<UInt64> = []
     private var focusPath: [(id: UInt64, wasFolded: Bool)] = []
     private var focusID: UInt64? { focusPath.last?.id }
@@ -39,6 +40,7 @@ class OutlineEditor: NSTextView {
 
     override convenience init(frame: NSRect) {
         self.init(usingTextLayoutManager: true)
+        textLayoutManager?.delegate = self
         self.frame = frame
         isRichText = false
         importsGraphics = false
@@ -80,11 +82,6 @@ class OutlineEditor: NSTextView {
         let prefix = "r6.caret."
         let active = layer.animationKeys()?.filter { $0.hasPrefix(prefix) } ?? []
         let target = layer.position
-        // Moving into TextKit's extra line fragment can change its height without an edit.
-        if !restoringTree, old.y != target.y, let last = lines.last,
-           last.start == textStorage?.length, selectedRange().location == last.start {
-            setNeedsDisplay(visibleRect)
-        }
         let offset = CGPoint(x: old.x - target.x, y: old.y - target.y)
         let event = NSApp.currentEvent
         let verticalKey = event?.type == .keyDown && (event?.specialKey == .upArrow || event?.specialKey == .downArrow)
@@ -257,8 +254,11 @@ class OutlineEditor: NSTextView {
         var offset = 0
         for i in range where new.rows[i].depth <= hiddenBelow {
             let row = new.rows[i]
-            hiddenBelow = folded.contains(row.id) ? row.depth : Int.max
-            lines.append(Line(row: i, start: offset))
+            let parent = hasChildren(i)
+            let controls = RowLayout.Controls(parent: parent, collapsed: parent && folded.contains(row.id),
+                                              focused: row.id == focusID)
+            hiddenBelow = controls.collapsed ? row.depth : Int.max
+            lines.append(Line(row: i, start: offset, controls: controls))
             offset += row.text.utf16.count + 1
         }
 
@@ -267,10 +267,13 @@ class OutlineEditor: NSTextView {
         if motion != nil, oldRows[oldLines[0].row].depth == base {
             func same(_ a: Int, _ b: Int) -> Bool {
                 let old = oldRows[oldLines[a].row], row = new.rows[lines[b].row]
-                return old.id == row.id && old.depth == row.depth && old.text.utf8.elementsEqual(row.text.utf8)
+                return old.id == row.id && old.depth == row.depth && oldLines[a].controls == lines[b].controls
+                    && old.text.utf8.elementsEqual(row.text.utf8)
             }
             // The last paragraph can gain or lose its newline.
             while first + 1 < min(oldEnd, end), same(first, first) { first += 1 }
+            // Refresh the fragment that also owns the trailing blank when its indent changes.
+            if first > 0, first == end - 1, new.rows[lines[first].row].text.isEmpty { first -= 1 }
             while oldEnd > first, end > first, same(oldEnd - 1, end - 1) {
                 oldEnd -= 1
                 end -= 1
@@ -433,11 +436,7 @@ class OutlineEditor: NSTextView {
         if let last = lines.last, textStorage?.mutableString.hasSuffix("\n") == true {
             useTypingStyle(of: last)
         }
-        // TextKit repaints its own layer. Even a leaf can move controls when it fills or wraps.
-        if pending != nil {
-            window?.invalidateCursorRects(for: self)
-            setNeedsDisplay(visibleRect)
-        }
+        if pending != nil { window?.invalidateCursorRects(for: self) }
         commitInput()
     }
 
@@ -749,57 +748,63 @@ class OutlineEditor: NSTextView {
         typingEnd = nil
     }
 
-    // Only the viewport needs controls. TextKit's final empty line shares the preceding fragment.
+    // A paragraph can wrap, and the last one can own a second, empty row.
+    func rows(in fragment: OutlineFragment) -> [RowLayout] {
+        guard let manager = textLayoutManager, fragment.textElement != nil else { return [] }
+        let parts = fragment.textLineFragments
+        guard let first = parts.first, let last = parts.last else { return [] }
+        let inset = textContainerOrigin
+        let frame = fragment.layoutFragmentFrame
+        let origin = CGPoint(x: frame.minX + inset.x, y: frame.minY + inset.y)
+        let base = outline.rows[lines[0].row].depth
+        let offset = manager.offset(from: manager.documentRange.location, to: fragment.rangeInElement.location)
+        let index = displayLine(at: offset)
+        func row(_ i: Int, _ a: NSTextLineFragment, _ b: NSTextLineFragment, extra: Bool = false) -> RowLayout {
+            let row = lines[i].row
+            let item = outline.rows[row]
+            var start = a.typographicBounds.offsetBy(dx: origin.x, dy: origin.y)
+            var end = b.typographicBounds.offsetBy(dx: origin.x, dy: origin.y)
+            if extra {
+                start.origin.x = inset.x + (textContainer?.lineFragmentPadding ?? 0) + indent(for: item.depth - base)
+                end = start
+            }
+            return RowLayout(index: i, id: item.id, depth: item.depth - base,
+                first: start, last: end, origin: origin, fragment: extra ? nil : fragment,
+                controls: lines[i].controls)
+        }
+        guard parts.count > 1, last.characterRange.length == 0 else { return [row(index, first, last)] }
+        let primary = row(index, first, parts[parts.count - 2])
+        let tail = displayLine(at: textStorage?.length ?? offset)
+        return tail > index ? [primary, row(tail, last, last, extra: true)] : [primary]
+    }
+
     func visibleRows(padding: CGFloat = 0) -> [RowLayout] {
         guard let manager = textLayoutManager,
               let visible = manager.textViewportLayoutController.viewportRange else { return [] }
-        let inset = textContainerOrigin
-        let base = outline.rows[lines[0].row].depth
-        var i = displayLine(at: manager.offset(from: manager.documentRange.location, to: visible.location))
         var result: [RowLayout] = []
         var start = visible.location
         var options: NSTextLayoutFragment.EnumerationOptions = .ensuresExtraLineFragment
         if padding > 0 {
             // Include the rows that cross a viewport edge during a line edit.
             options.insert(.ensuresLayout)
+            let i = displayLine(at: manager.offset(from: manager.documentRange.location, to: start))
             if i > 0, let previous = manager.location(manager.documentRange.location, offsetBy: lines[i - 1].start) {
                 start = previous
-                i -= 1
             }
         }
-        let bottom = visibleRect.maxY + padding
+        let bottom = visibleRect.maxY + padding - textContainerOrigin.y
         manager.enumerateTextLayoutFragments(from: start, options: options) { fragment in
-            let frame = fragment.layoutFragmentFrame
-            let origin = CGPoint(x: frame.minX + inset.x, y: frame.minY + inset.y)
-            guard i < lines.count, origin.y < bottom else { return false }
-            let parts = fragment.textLineFragments
-            guard let first = parts.first, let last = parts.last else { return false }
-            @MainActor func add(_ a: NSTextLineFragment, _ b: NSTextLineFragment, _ text: NSTextLayoutFragment?) {
-                let row = lines[i].row
-                let item = outline.rows[row]
-                let parent = hasChildren(row)
-                var start = a.typographicBounds.offsetBy(dx: origin.x, dy: origin.y)
-                var end = b.typographicBounds.offsetBy(dx: origin.x, dy: origin.y)
-                // A trailing blank shares its preceding fragment, but has its own depth.
-                if text == nil {
-                    start.origin.x = inset.x + (textContainer?.lineFragmentPadding ?? 0) + indent(for: item.depth - base)
-                    end = start
-                }
-                result.append(RowLayout(index: i, id: item.id, depth: item.depth - base,
-                    first: start, last: end, origin: origin, fragment: text,
-                    parent: parent, collapsed: parent && folded.contains(item.id), focused: item.id == focusID))
-                i += 1
-                if let pending, row == pending.line.row { i += pending.lastRow - row }
-            }
-            if parts.count > 1 && last.characterRange.length == 0 {
-                add(first, parts[parts.count - 2], fragment)
-                if i < lines.count { add(last, last, nil) }
-            } else {
-                add(first, last, fragment)
-            }
+            guard fragment.layoutFragmentFrame.minY < bottom, let fragment = fragment as? OutlineFragment else { return false }
+            result.append(contentsOf: self.rows(in: fragment))
             return true
         }
         return result
+    }
+
+    func drawControls(for rows: [RowLayout], at point: CGPoint) {
+        guard let first = rows.first, let context = NSGraphicsContext.current?.cgContext else { return }
+        context.translateBy(x: point.x - first.origin.x, y: point.y - first.origin.y)
+        for row in rows { row.drawControls() }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -808,9 +813,6 @@ class OutlineEditor: NSTextView {
             let hint = "새 줄은 Return, 들여쓰기는 Tab"
             hint.draw(at: NSPoint(x: textContainerOrigin.x + 34, y: textContainerOrigin.y),
                       withAttributes: [.font: rowFont, .foregroundColor: NSColor.placeholderTextColor])
-        }
-        for row in visibleRows() where row.bottom > dirtyRect.minY && row.top < dirtyRect.maxY {
-            row.drawControls()
         }
     }
 

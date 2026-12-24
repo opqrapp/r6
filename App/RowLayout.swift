@@ -2,16 +2,24 @@ import AppKit
 
 @MainActor
 struct RowLayout {
+    struct Controls: Equatable {
+        let parent: Bool
+        let collapsed: Bool
+        let focused: Bool
+    }
+
     let index: Int
     let id: UInt64
     let depth: Int
     let first: CGRect
     let last: CGRect
     let origin: CGPoint
-    let fragment: NSTextLayoutFragment?
-    let parent: Bool
-    let collapsed: Bool
-    let focused: Bool
+    let fragment: OutlineFragment?
+    let controls: Controls
+
+    var parent: Bool { controls.parent }
+    var collapsed: Bool { controls.collapsed }
+    var focused: Bool { controls.focused }
 
     var handle: CGRect {
         CGRect(x: first.minX - 29, y: first.midY - 11, width: 22, height: 22)
@@ -70,5 +78,41 @@ struct RowLayout {
             (focused ? NSColor.labelColor : .secondaryLabelColor).setStroke()
             path.stroke()
         }
+    }
+}
+
+extension OutlineEditor: NSTextLayoutManagerDelegate {
+    nonisolated func textLayoutManager(_ manager: NSTextLayoutManager, textLayoutFragmentFor location: any NSTextLocation,
+                                       in element: NSTextElement) -> NSTextLayoutFragment {
+        OutlineFragment(textElement: element, range: nil)
+    }
+}
+
+final class OutlineFragment: NSTextLayoutFragment {
+    override var renderingSurfaceBounds: CGRect {
+        let frame = layoutFragmentFrame
+        // Include the gutter, guides and focus arrow, even for a deeper trailing blank.
+        let controls = CGRect(x: -frame.minX, y: -6, width: frame.maxX + 48, height: frame.height + 12)
+        return super.renderingSurfaceBounds.union(controls)
+    }
+
+    func drawText(at point: CGPoint, in context: CGContext) {
+        super.draw(at: point, in: context)
+    }
+
+    override func draw(at point: CGPoint, in context: CGContext) {
+        super.draw(at: point, in: context)
+        guard Thread.isMainThread else { return }
+        context.saveGState()
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        // AppKit's draw override is nonisolated. Only borrow this fragment synchronously on the main thread.
+        nonisolated(unsafe) let fragment = self
+        MainActor.assumeIsolated {
+            guard let editor = fragment.textLayoutManager?.delegate as? OutlineEditor else { return }
+            editor.drawControls(for: editor.rows(in: fragment), at: point)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        context.restoreGState()
     }
 }

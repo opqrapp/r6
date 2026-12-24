@@ -230,7 +230,8 @@ private extension RowLayout {
         context.translateBy(x: -rect.minX, y: -rect.minY)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        fragment?.draw(at: origin, in: context)
+        // The fragment may own a second row. Only this sprite's controls belong here.
+        fragment?.drawText(at: origin, in: context)
         drawControls()
         NSGraphicsContext.restoreGraphicsState()
         let sprite = CALayer()

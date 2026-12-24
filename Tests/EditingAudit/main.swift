@@ -8,12 +8,28 @@ final class AuditWindow: NSWindow {
 
 // A forced snapshot repaints stale controls and hides the bug. Observe normal draws instead.
 final class AuditEditor: OutlineEditor {
-    private(set) var paintedHandles: [UInt64: CGRect] = [:]
+    // AppKit can move a cached fragment after a reflow without repainting it.
+    private struct Paint {
+        weak var fragment: OutlineFragment?
+        let local: CGRect
+        let controls: RowLayout.Controls
+    }
+    private var paints: [UInt64: Paint] = [:]
 
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        for row in visibleRows() where needsToDraw(row.handle) {
-            paintedHandles[row.id] = row.handle
+    func paintedHandle(for row: RowLayout) -> CGRect? {
+        guard let paint = paints[row.id], paint.controls == row.controls,
+              let fragment = paint.fragment else { return nil }
+        let origin = fragment.layoutFragmentFrame.origin
+        return paint.local.offsetBy(dx: origin.x, dy: origin.y)
+    }
+
+    override func drawControls(for rows: [RowLayout], at point: CGPoint) {
+        super.drawControls(for: rows, at: point)
+        guard let fragment = rows.first?.fragment else { return }
+        let origin = fragment.layoutFragmentFrame.origin
+        for row in rows {
+            paints[row.id] = Paint(fragment: fragment, local: row.handle.offsetBy(dx: -origin.x, dy: -origin.y),
+                                   controls: row.controls)
         }
     }
 }
@@ -159,9 +175,9 @@ let here = NSRange(location: NSNotFound, length: 0)
         let layout = view.visibleRows()
         precondition(layout.count == 10, label)
         let last = layout.last!
-        let painted = view.paintedHandles[last.id]?.midY ?? -1
+        let painted = view.paintedHandle(for: last)?.midY ?? -1
         print(label, "last bullet y", painted, "layout y", last.handle.midY)
-        precondition(layout.allSatisfy { view.paintedHandles[$0.id] == $0.handle }, label)
+        precondition(layout.allSatisfy { view.paintedHandle(for: $0) == $0.handle }, label)
         if view.selectedRange().location == view.string.utf16.count {
             precondition(abs(caret().midY - painted) < 1, label)
         }
@@ -217,6 +233,7 @@ let here = NSRange(location: NSNotFound, length: 0)
     precondition(view.layer?.sublayers?.contains { $0.name == "r6.rows" } != true, "P3 interrupted motion")
     let rows = view.visibleRows()
     precondition(rows.map(\.depth) == [0, 1, 2, 2, 1, 1] && view.string.hasSuffix("\n\n"))
+    precondition(rows.allSatisfy { view.paintedHandle(for: $0) == $0.handle }, "P3 live handles")
     let expected = rows.suffix(2).map { $0.handle.midY }
     let strip = CGRect(x: rows[4].handle.midX - 6, y: expected[0] - 12, width: 12, height: 54).integral
     let image = view.bitmapImageRepForCachingDisplay(in: strip)!
@@ -351,6 +368,7 @@ let here = NSRange(location: NSNotFound, length: 0)
     precondition(view.hasMarkedText() && view.string == "ㅅ\n부모\n")
     precondition(rows.map(\.id) == [1, 3, 4] && rows.map(\.parent) == [false, true, false])
     precondition(rows[2].handle.midX == rows[1].handle.midX + 24)
+    precondition(rows.allSatisfy { view.paintedHandle(for: $0) == $0.handle }, "I4 live handles")
     type("송")
     try document("I4 commit", expected: "송\n부모\n")
     view.undo(nil)
@@ -437,8 +455,8 @@ case nil:
     try levels()
     try input()
     try paintedRows()
-    try unchangedBlankSuffix()
     try adjacentBlanks()
+    try unchangedBlankSuffix()
     try viewport()
 case "--crash":
     try replaceEarlierRow()

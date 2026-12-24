@@ -61,7 +61,7 @@ import AppKit
                 let layout = view.visibleRows()
                 if !view.string.utf8.elementsEqual(stored.map(\.text).joined(separator: "\n").utf8) { record("text") }
                 if stored.map(\.id) != layout.map(\.id) { record("row IDs") }
-                if !layout.allSatisfy({ view.paintedHandles[$0.id] == $0.handle }) { record("painted handles") }
+                if !layout.allSatisfy({ view.paintedHandle(for: $0) == $0.handle }) { record("painted handles") }
                 if !zip(layout, layout.dropFirst()).allSatisfy({ $0.last.maxY <= $1.first.minY && $0.handle.maxY <= $1.handle.minY }) {
                     record("overlapping rows")
                 }
