@@ -64,6 +64,9 @@ import AppKit
                 let c = caret()
                 let a = anchor()
                 if c.height == 0 { record("hidden caret") }
+                if let last = stored.last, last.text.isEmpty,
+                   view.selectedRange().location == view.string.utf16.count,
+                   abs(c.minX - (51 + 24 * CGFloat(last.depth))) > 0.5 { record("trailing caret") }
                 if abs(c.minX - a.minX) >= 1 { record("anchor x") }
                 if abs(c.minY - a.minY) >= 1 { record("anchor y") }
                 for row in layout where abs(row.first.minX - (51 + 24 * CGFloat(row.depth))) > 0.5 {
@@ -75,4 +78,5 @@ import AppKit
         if trial.isMultiple(of: 5) { settle(0.001) }
     }
     print("seed 103 | 200 × 25 | flagged", flagged, counts)
+    precondition(flagged == 0, "반복 편집 중 화면과 저장 원문 또는 커서 위치가 어긋남")
 }

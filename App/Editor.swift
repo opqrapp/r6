@@ -131,13 +131,39 @@ final class OutlineEditor: NSTextView {
         }) else { throw CocoaError(.fileWriteUnknown) }
     }
 
+    private func indent(for depth: Int) -> CGFloat {
+        min(CGFloat(depth) * 24, max(0, bounds.width - 210))
+    }
+
     private func attributes(for depth: Int) -> [NSAttributedString.Key: Any] {
         let style = NSMutableParagraphStyle()
-        style.firstLineHeadIndent = min(CGFloat(depth) * 24, max(0, bounds.width - 210))
+        style.firstLineHeadIndent = indent(for: depth)
         style.headIndent = style.firstLineHeadIndent
         style.lineSpacing = 3
         style.paragraphSpacing = 6
         return [.font: rowFont, .foregroundColor: NSColor.textColor, .paragraphStyle: style]
+    }
+
+    private func useTypingStyle(of line: Line) {
+        let depth = outline.rows[line.row].depth - outline.rows[lines[0].row].depth
+        if (typingAttributes[.paragraphStyle] as? NSParagraphStyle)?.firstLineHeadIndent != indent(for: depth) {
+            typingAttributes = attributes(for: depth)
+        }
+    }
+
+    // The IME can inherit the trailing blank's indent. Use the selection segment for the caret's x.
+    override func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        var result = super.firstRect(forCharacterRange: range, actualRange: actualRange)
+        guard range.length == 0, range == selectedRange(), range.location != NSNotFound, let window,
+              let manager = textLayoutManager,
+              let location = manager.location(manager.documentRange.location, offsetBy: range.location) else { return result }
+        manager.enumerateTextSegments(in: NSTextRange(location: location), type: .selection,
+                                      options: .rangeNotRequired) { _, rect, _, _ in
+            let local = rect.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
+            result.origin.x = window.convertToScreen(self.convert(local, to: nil)).minX
+            return false
+        }
+        return result
     }
 
     private func line(at location: Int) -> Int {
@@ -233,6 +259,8 @@ final class OutlineEditor: NSTextView {
         // AppKit briefly puts the insertion point at the end while replacing the document.
         restoringTree = true
         defer { restoringTree = false }
+        // TextKit lays out the final empty paragraph using typing attributes.
+        if let last = lines.last { useTypingStyle(of: last) }
         textStorage?.setAttributedString(body)
         restore(caret)
         // Resolve estimated paragraph spacing before the next IME query, even within this event.
@@ -254,7 +282,6 @@ final class OutlineEditor: NSTextView {
         let end = b.start + min(caret.end, outline.rows[b.row].text.utf16.count)
         let range = NSRange(location: start, length: max(0, end - start))
         setSelectedRange(range)
-        typingAttributes = attributes(for: outline.rows[b.row].depth - outline.rows[lines[0].row].depth)
         scrollRangeToVisible(range)
     }
 
@@ -357,6 +384,9 @@ final class OutlineEditor: NSTextView {
 
     override func didChangeText() {
         super.didChangeText()
+        if let last = lines.last, textStorage?.mutableString.hasSuffix("\n") == true {
+            useTypingStyle(of: last)
+        }
         if let pending, hasChildren(pending.line.row) {
             window?.invalidateCursorRects(for: self)
             setNeedsDisplay(visibleRect)
@@ -421,6 +451,7 @@ final class OutlineEditor: NSTextView {
             let suffix = storage.length - last.start - outline.rows[last.row].text.utf16.count
             pending = (first, last.row, suffix, selection(selectedRange()), typing)
         }
+        if let pending { useTypingStyle(of: pending.line) }
         return true
     }
 
@@ -675,10 +706,15 @@ final class OutlineEditor: NSTextView {
                 let row = lines[i].row
                 let item = outline.rows[row]
                 let parent = hasChildren(row)
+                var start = a.typographicBounds.offsetBy(dx: origin.x, dy: origin.y)
+                var end = b.typographicBounds.offsetBy(dx: origin.x, dy: origin.y)
+                // A trailing blank shares its preceding fragment, but has its own depth.
+                if text == nil {
+                    start.origin.x = inset.x + (textContainer?.lineFragmentPadding ?? 0) + indent(for: item.depth - base)
+                    end = start
+                }
                 result.append(RowLayout(index: i, id: item.id, depth: item.depth - base,
-                    first: a.typographicBounds.offsetBy(dx: origin.x, dy: origin.y),
-                    last: b.typographicBounds.offsetBy(dx: origin.x, dy: origin.y),
-                    origin: origin, fragment: text,
+                    first: start, last: end, origin: origin, fragment: text,
                     parent: parent, collapsed: parent && folded.contains(item.id), focused: item.id == focusID))
                 i += 1
             }

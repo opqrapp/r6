@@ -60,13 +60,20 @@ let here = NSRange(location: NSNotFound, length: 0)
     precondition(!view.hasMarkedText() && view.string.utf8.elementsEqual(stored.utf8), label)
     if let expected { precondition(stored.utf8.elementsEqual(expected.utf8), label) }
 }
-@MainActor func geometry(_ label: String) throws {
+@MainActor func geometry(_ label: String, depths: [Int]) throws {
     settle()
     let depth = try Outline(data: view.fileData()).rows.map(\.depth)
     let rows = view.visibleRows()
-    let expected = depth.map { 51 + 24 * $0 }
+    let expected = depths.map { 51 + 24 * CGFloat($0) }
+    let c = caret(), a = anchor()
     print(label, "expected x", expected, "actual x", rows.map { Int($0.first.minX) },
-          "caret", caret().origin, "anchor", anchor().origin)
+          "caret", c.origin, "anchor", a.origin)
+    precondition(depth == depths && rows.map(\.depth) == depths, label)
+    precondition(zip(rows, expected).allSatisfy { abs($0.first.minX - $1) < 0.5 }, label)
+    precondition(c.height > 0 && abs(c.minX - a.minX) < 1 && abs(c.minY - a.minY) < 1, label)
+    if view.string.hasSuffix("\n"), view.selectedRange().location == view.string.utf16.count {
+        precondition(abs(c.minX - expected.last!) < 0.5, label)
+    }
 }
 
 @MainActor func levels() throws {
@@ -74,17 +81,28 @@ let here = NSRange(location: NSNotFound, length: 0)
     type("부모")
     view.insertNewline(nil)
     view.insertTab(nil)
-    try geometry("E1 before")
+    try geometry("E1 before", depths: [0, 1])
     view.moveUp(nil)
     view.moveToEndOfLine(nil)
     view.insertNewline(nil)
     view.deleteBackward(nil)
     view.moveDown(nil)
-    try geometry("E1 after")
+    try geometry("E1 after", depths: [0, 1])
     type("자식")
-    try geometry("E1 typed")
+    try geometry("E1 typed", depths: [0, 1])
+    view.undo(nil)
+    view.moveUp(nil)
+    view.collapseRow(nil)
+    view.expandRow(nil)
+    view.moveToEndOfDocument(nil)
+    try geometry("E1 expanded", depths: [0, 1])
     try view.load(view.fileData())
-    try geometry("E1 reopened")
+    view.moveToEndOfDocument(nil)
+    try geometry("E1 empty reopened", depths: [0, 1])
+    type("자식")
+    try geometry("E1 typed after reopen", depths: [0, 1])
+    try view.load(view.fileData())
+    try geometry("E1 reopened", depths: [0, 1])
 
     try load()
     type("가")
@@ -95,11 +113,11 @@ let here = NSRange(location: NSNotFound, length: 0)
     view.insertBacktab(nil)
     view.moveUp(nil)
     view.moveToEndOfLine(nil)
-    try geometry("E3 child")
+    try geometry("E3 child", depths: [0, 1, 0])
     view.insertNewline(nil)
     view.deleteBackward(nil)
     view.moveDown(nil)
-    try geometry("E1 root")
+    try geometry("E1 root", depths: [0, 1, 0])
 
     try load()
     type("가")
@@ -108,7 +126,7 @@ let here = NSRange(location: NSNotFound, length: 0)
     type("나")
     view.moveToBeginningOfDocument(nil)
     type("다")
-    try geometry("E2 prefix")
+    try geometry("E2 prefix", depths: [0, 1])
 }
 
 @MainActor func viewport() throws {
