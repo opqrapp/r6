@@ -16,6 +16,13 @@ final class OutlineDocument: NSDocument, NSWindowDelegate {
         try editor.fileData()
     }
 
+    override func write(to url: URL, ofType typeName: String) throws {
+        try super.write(to: url, ofType: typeName)
+        // Check AppKit's staged file before the safe-save operation replaces the original.
+        let data = try Data(contentsOf: url)
+        try MainActor.assumeIsolated { try editor.verifySaved(data) }
+    }
+
     func afterCommittingInput(_ action: @escaping () -> Void) {
         editor.finishComposition()
         // The first undo group can trigger an asynchronous AppKit save-safety check.

@@ -149,7 +149,7 @@ precondition(editor.string == "\n자식")
     let document = OutlineDocument()
     let data = try editor.fileData()
     try document.read(from: data, ofType: type)
-    try document.write(to: url, ofType: type)
+    try document.writeSafely(to: url, ofType: type, for: .saveAsOperation)
     let reopened = OutlineDocument()
     try reopened.read(from: url, ofType: type)
     do {
@@ -158,6 +158,17 @@ precondition(editor.string == "\n자식")
     } catch CocoaError.fileReadCorruptFile {}
     let result = try reopened.data(ofType: type)
     precondition(result == data)
+
+    let changed = try Outline()
+    try changed.setText("가", at: 0)
+    try document.read(from: changed.data(), ofType: type)
+    try changed.setText("가", at: 0)
+    do {
+        try document.editor.verifySaved(changed.data())
+        preconditionFailure("저장 검증에서 자모 분해를 허용함")
+    } catch CocoaError.fileWriteUnknown {}
+    try document.writeSafely(to: url, ofType: type, for: .autosaveInPlaceOperation)
+    try document.editor.verifySaved(Data(contentsOf: url))
 }
 try checkDocument()
 print("로컬 파일 저장과 재열기, 손상 파일 거부 통과")

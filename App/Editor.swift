@@ -76,6 +76,13 @@ final class OutlineEditor: NSTextView {
         return try outline.data()
     }
 
+    func verifySaved(_ data: Data) throws {
+        let copy = try Outline(data: data)
+        guard outline.rows.elementsEqual(copy.rows, by: {
+            $0.id == $1.id && $0.depth == $1.depth && $0.text.utf8.elementsEqual($1.text.utf8)
+        }) else { throw CocoaError(.fileWriteUnknown) }
+    }
+
     private func attributes(for depth: Int) -> [NSAttributedString.Key: Any] {
         let style = NSMutableParagraphStyle()
         style.firstLineHeadIndent = min(CGFloat(depth) * 24, max(0, bounds.width - 210))
