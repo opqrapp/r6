@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="ko"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="한글로 쓰고 가지째 옮기는 macOS 네이티브 아웃라이너의 MVP 제안과 Blood 기술 검증 계획">
+<title>r6 — macOS 한글 아웃라이너 MVP 제안</title><style>:root{--paper:#faf8f1;--ink:#123c35;--muted:#465f57;--accent:#c33a1d;--coral:#f25331;--rule:#c8d1c7;--light:#e4efe5;--mono:"SFMono-Regular",Menlo,monospace;--round:"Avenir Next",Arial,sans-serif;--serif:Baskerville,"AppleMyungjo",serif}
+*{box-sizing:border-box}
+html{background:#dce1da;color:var(--ink);font-family:"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;word-break:keep-all;line-break:strict;scroll-padding-top:24px}
+body,h1,h2,h3,h4,p,figure,ol,ul{margin:0}
+body{font-size:18px;line-height:1.52;letter-spacing:-.025em}
+a{color:inherit;text-decoration:none}
+a:hover,a:focus-visible{color:var(--accent);text-decoration:underline;text-underline-offset:.22em}
+svg{display:block;max-width:100%}
+p{color:var(--muted)}
+b,strong{color:var(--ink);font-weight:750}
+main{display:flex;align-items:center;flex-direction:column;gap:30px;margin:30px auto}
+.sheet{width:1120px;min-height:860px;padding:34px 62px 28px;display:flex;flex-direction:column;background:var(--paper);box-shadow:0 7px 24px #1f3d2b12;position:relative}
+.dark{--paper:#0d3c33;--ink:#f9f7ed;--muted:#d4e4dc;--accent:#ff926f;--rule:#42675d;--light:#1c4c42}
+.tint{--paper:#e1eee4;--rule:#afc9ba;--light:#c8ded1}
+header,footer,.line,.brand,.jump{display:flex;align-items:center;justify-content:space-between}
+header{height:35px;border-bottom:1px solid var(--rule);padding-bottom:15px}
+footer{height:32px;border-top:1px solid var(--rule);padding-top:14px;font-size:14px;color:var(--muted);margin-top:auto;line-height:1.25}
+header,.mono,.n,.label,.num,.jump,.eyebrow{font-family:var(--mono);font-size:13px;letter-spacing:.045em;line-height:1.35}
+.brand{gap:10px;font-size:14px;font-weight:600}
+.brand svg{width:25px;height:22px}
+.brand b{font-family:var(--round);font-size:24px;letter-spacing:-.055em;font-weight:750;line-height:1}
+.brand em{font-family:"Apple SD Gothic Neo",sans-serif;font-style:normal;font-size:15px;font-weight:600;letter-spacing:-.01em;border-left:1px solid var(--rule);padding-left:13px;margin-left:4px}
+.jump{gap:16px;flex-shrink:0;font-size:13px;color:var(--ink)}
+.jump a{font-size:17px}
+.jump a.dim{opacity:.4}
+.num{color:var(--accent)}
+.eyebrow{color:var(--accent);display:flex;gap:10px;align-items:center;margin:32px 0 11px;font-weight:600;letter-spacing:.07em}
+.eyebrow:before{content:"";background:currentColor;height:7px;width:7px;border-radius:50%}
+h1,h2,h3,h4{line-height:1.18;color:var(--ink);letter-spacing:-.045em}
+h1,h2{font-size:46px;font-weight:800}
+h3{font-size:24px;font-weight:750}
+h4{font-size:19px;font-weight:750}
+.lead{font-size:20px;line-height:1.52;margin-top:13px;max-width:985px}
+.ac{color:var(--accent)}
+.sm{font-size:16.4px;line-height:1.5}
+.label{color:var(--accent);font-weight:550;letter-spacing:.04em}
+.note{font-size:15px;color:var(--muted)}
+.k{display:inline-block;font-family:-apple-system,"Apple SD Gothic Neo",sans-serif;font-weight:550;letter-spacing:.004em;line-height:1.4;color:var(--ink);white-space:nowrap;font-size:.88em;border:1px solid #97afa4;border-radius:5px;padding:1px 7px;background:#ffffff70;box-shadow:0 1.5px #8fa79e80;vertical-align:1px}
+.dark .k{background:#ffffff0b;box-shadow:none;border-color:#72988b}
+.term{font-family:var(--mono);letter-spacing:-.04em;font-size:.87em;word-break:normal}
+.ref{color:var(--accent);font:11.5px var(--mono);vertical-align:super;letter-spacing:0;margin-left:3px;white-space:nowrap}
+.intro{display:grid;grid-template-columns:1.3fr 1fr;align-items:center;gap:22px;flex:1;margin:26px 0 24px}
+.intro h1{font-size:69px;line-height:1.16;letter-spacing:-.061em;margin:23px 0 26px}
+.intro .eyebrow{margin-top:0}
+.intro .sub{font-size:24px;line-height:1.5;font-weight:600;letter-spacing:-.04em;color:var(--ink)}
+.intro .desc{margin-top:27px;font-size:18px;line-height:1.65}
+.coverart{margin:0;position:relative}
+.coverart figcaption{margin:12px auto 0;font-size:14px;display:flex;gap:10px;justify-content:center;align-items:center;color:var(--muted)}
+.coverart figcaption strong{font-weight:700;color:var(--accent)}
+.toc{display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--rule);padding:18px 0 30px}
+.toc a{display:flex;align-items:baseline;gap:12px;font-weight:700;font-size:17px}
+.toc a:not(:first-child){padding-left:22px;border-left:1px solid var(--rule)}
+/* Scene */
+.story{display:grid;grid-template-columns:1fr 1fr;gap:46px;margin-top:29px;align-items:center}
+.desk{background:#c8dfd4;padding:34px 29px 25px;position:relative}
+.window{border:1px solid #83a89d80;border-radius:15px;box-shadow:0 9px 22px -8px #193c324d,0 1px 4px #204d3c0e;background:#fffeFA;overflow:hidden}
+.bar{height:40px;position:relative;display:flex;justify-content:center;align-items:center;color:#5a6663;font-size:14px;font-weight:600;background:#f0f2ef;border-bottom:1px solid #0001}
+.traffic{display:flex;gap:6px;position:absolute;left:17px}
+.traffic i{width:10px;height:10px;border-radius:50%;background:#f27967}
+.traffic i+i{background:#efbf53}.traffic i+i+i{background:#66bf7e}
+.outline{padding:29px 32px 60px;font-size:25px;line-height:1.7;letter-spacing:-.035em;color:#1d3731}
+.orow{display:flex;align-items:center;gap:12px;position:relative}
+.orow .dot{width:6px;height:6px;background:#70998a;border-radius:50%;margin:0 4px}
+.caret{display:inline-block;width:2px;vertical-align:-.12em;height:1.03em;background:var(--coral);margin-left:1px}
+.orow.child{padding-left:31px}
+.child:before{content:"";border-left:1px solid #bcb;color:inherit;height:100%;position:absolute;left:7px;top:0}
+.twist{width:14px;height:14px}
+.orow.hi{font-weight:600;color:#0e6957}
+.desk figcaption{font-size:14.5px;letter-spacing:-.01em;text-align:center;color:#345f52;margin-top:21px}
+.steps{padding:0;list-style:none;margin:0}
+.steps li{padding:16px 0 15px;display:grid;grid-template-columns:35px 1fr}
+.steps li:first-child{padding-top:0}
+.steps li+li{border-top:1px solid var(--rule)}
+.steps h3{font-size:21px;margin-bottom:6px}
+.steps p{font-size:17.5px;line-height:1.55}
+.steps .num{padding-top:4px}
+.after{margin:27px 0 24px;display:grid;grid-template-columns:auto 1fr;align-items:center;border-top:1px solid var(--rule);padding-top:20px;gap:35px}
+.after .rowline{display:flex;align-items:center;gap:13px;font-size:18px}
+.after .rowline .k{font-size:17px}
+.after h3{font-size:22px}
+.after p{font-size:16.5px;margin-top:5px}
+/* Scope */
+.scope{display:grid;grid-template-columns:1.88fr 1fr;gap:40px;margin:32px 0 22px}
+.ruler{border-top:2px solid var(--ink)}
+.tr{display:grid;align-items:start;padding:14px 0;gap:13px}
+.tr+.tr{border-top:1px solid var(--rule)}
+.scope .tr{grid-template-columns:107px 1fr;padding:13px 0}
+.tr h4{margin-top:1px}
+.tr p{font-size:17px;line-height:1.46}
+.scope aside{padding:24px;background:var(--light);align-self:start}
+.scope aside h3{margin:11px 0 13px}
+.scope aside p{font-size:17px;line-height:1.56}
+.scope aside hr{margin:17px 0;border:0;border-top:1px solid #b9cfc1}
+.scope aside p+p{margin-top:12px}
+/* Input */
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:35px;margin:30px 0 25px}
+.pair article{border-top:1px solid var(--rule);padding-top:17px}
+.pair h3{font-size:21px;font-weight:650}
+.pair .expr{display:flex;align-items:center;gap:18px;line-height:1.18;font-size:36px;font-weight:600;letter-spacing:-.05em;min-height:100px}
+.expr .k{font-size:21px}
+.expr .arr{font-size:24px;color:#96baa9;font-weight:400}
+.expr .sel{background:#4b7567;padding:0 5px}
+.expr small{font-size:20px;font-weight:500;letter-spacing:-.03em}
+.expr .marked{border-bottom:2px solid var(--accent)}
+.pair p{font-size:17.7px;line-height:1.55}
+.checks{display:grid;grid-template-columns:repeat(3,1fr);gap:30px;margin:4px 0 25px;border-top:1px solid var(--rule);padding-top:23px}
+.checks h4{font-size:20px;margin-bottom:8px}
+.checks p{font-size:16.6px;line-height:1.55}
+.testing{font-size:16.7px;line-height:1.5;margin-bottom:18px}
+.testing strong{margin-right:8px}
+/* Architecture */
+.bridge{display:grid;grid-template-columns:1fr .73fr 1fr;align-items:stretch;margin:32px 0 26px}
+.bridge article{padding:25px 26px;background:#dfede3}
+.bridge article.core{background:#0f463c;color:#fff}
+.bridge h3{margin:15px 0 9px;font-size:25px}
+.bridge .core h3{color:#fff}
+.bridge .core .label{color:#ffc2a9}
+.bridge .core p{color:#e4f1e8}
+.bridge p{font-size:17.5px;letter-spacing:-.025em;line-height:1.55}
+.bridge .abi{display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;margin:0 18px;font-size:15.5px;line-height:1.35}
+.abi svg{margin:9px 0}
+.abi strong{font-size:14px;font-family:var(--mono);letter-spacing:0}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:31px;margin:0 0 23px}
+.three section{padding-top:17px;border-top:1px solid var(--rule)}
+.three h4{font-size:20px;margin-bottom:8px}
+.three p{font-size:16.9px;line-height:1.53}
+.strip{border-left:3px solid var(--accent);padding-left:16px;margin:0 0 21px;font-size:16.5px}
+/* Decisions */
+.debate{margin:26px 0 18px}
+.debate .tr{grid-template-columns:195px 1fr 1.15fr;gap:23px;padding:15px 0}
+.debate .tr:first-child{padding:10px 0}
+.debate .tr h4{font-size:20px;line-height:1.33}
+.debate .tr p{font-size:16.8px;line-height:1.48}
+.debate .tr .tag{font-weight:700;color:#496b5e;font-size:15.5px;letter-spacing:-.01em}
+.debate .tr .tag:last-child{color:var(--accent)}
+.debate .tr p b{font-weight:750}
+.debate .tr p:last-child{color:var(--ink)}
+/* Trust */
+.history{display:grid;grid-template-columns:1fr 90px 1fr 90px 1fr;align-items:center;margin:29px 0 28px;background:#f9f9f3;padding:24px 35px;gap:13px}
+.history .stage{border-left:2px solid #bbd1c4;padding-left:18px}
+.history .stage .label{display:block;font-size:12px;letter-spacing:.05em;margin-bottom:9px}
+.history .stage h4{display:flex;align-items:center;line-height:1.45;font-size:21px;font-weight:600;gap:9px}
+.history .stage h4.indent{padding-left:24px}
+.history .stage h4.still{color:#577568}
+.history .next{text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px}
+.history .next svg{width:74px}
+.history .next .k{font-size:16px;line-height:1.3}
+.protect .tr{grid-template-columns:182px 1fr;gap:20px;padding:15px 0}
+.protect h4{font-size:20px}
+.protect p{font-size:17.5px;line-height:1.5}
+.protect{margin-bottom:20px}
+/* Metrics */
+.metrics{margin:32px 0 20px;display:grid;grid-template-columns:repeat(3,1fr);gap:32px}
+.metrics article{border-top:2px solid var(--ink);padding:15px 0}
+.metrics h3{font-size:19px}
+.mval{font-family:var(--round);font-size:57px;font-weight:650;letter-spacing:-.055em;line-height:1.35;color:var(--accent);font-variant-numeric:tabular-nums}
+.mval span{font-size:25px;font-weight:600;letter-spacing:-.03em;margin-left:6px}
+.metrics p{font-size:16.8px}
+.lab{display:grid;grid-template-columns:1fr 1fr;gap:35px;padding:22px 26px;background:var(--light);margin-bottom:22px}
+.lab h4{font-size:20px;margin-bottom:8px}
+.lab p,.feedback p{font-size:17px;line-height:1.53}
+.feedback{display:flex;gap:21px;align-items:baseline;margin-bottom:17px}
+.feedback h4{white-space:nowrap}
+/* Delivery */
+.road{margin:28px 0 18px;border-top:1px solid var(--rule)}
+.road .tr{grid-template-columns:75px 170px 1fr;gap:22px;padding:14px 0}
+.road .tr h4{font-size:21px}
+.road .tr .label{font-size:15px;padding-top:3px;letter-spacing:0}
+.road .tr p{font-size:17.3px;line-height:1.5}
+.road .tr.leader{background:var(--light);border-left:4px solid var(--accent);padding:17px 18px;margin-left:-22px;margin-right:-18px}
+.caption{font:italic 23px var(--serif);letter-spacing:-.015em}
+.close{margin:9px 0 19px;display:flex;gap:28px;align-items:center}
+.close strong{font-size:22px;line-height:1.42;letter-spacing:-.03em}
+.close svg{width:48px;flex-shrink:0}
+/* Evidence */
+.sources{margin:28px 0 17px;display:grid;grid-template-columns:1fr 1fr;gap:41px}
+.refs{display:flex;flex-direction:column;gap:19px}
+.refs section{padding-top:13px;border-top:1.5px solid var(--ink)}
+.refs h3{font-size:19px;margin-bottom:8px}
+.refs p{font-size:16px;line-height:1.5;padding:4px 0 4px 38px;position:relative}
+.refs p i{font:13px var(--mono);color:var(--accent);position:absolute;left:0;top:8px}
+.refs a{font-size:16px;color:var(--ink);font-weight:650;text-decoration:underline;text-decoration-color:#93aea2;text-underline-offset:3px}
+.refs a:hover{text-decoration-color:var(--accent);color:var(--accent)}
+.memo{border-top:1px solid var(--rule);padding-top:14px;margin-bottom:20px;font-size:16.5px}
+@page{size:1120px 860px;margin:0}
+@media print{html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact;background:white}main{display:block;margin:0}.sheet{box-shadow:none;height:860px;break-after:page;min-height:0}.sheet:last-child{break-after:auto}}
+@media screen and (max-width:1139px){
+main{margin:0;gap:14px}.sheet{width:100%;padding:30px 5vw;min-height:0}
+footer{margin-top:25px}.intro{margin:50px 0}.intro h1{font-size:5.8vw}.intro .sub{font-size:2.2vw}.intro .desc{font-size:17px}
+.toc a:not(:first-child){padding-left:10px}.toc a{gap:7px}
+.debate .tr{grid-template-columns:19% 1fr 1.15fr}.pair .expr{font-size:3.3vw;gap:1.4vw}
+.scope{gap:26px}.story{gap:28px}.history{gap:8px;padding:22px}.history .stage h4{font-size:18px}.bridge{grid-template-columns:1fr .65fr 1fr}
+}
+@media screen and (max-width:800px){
+main{gap:9px}.sheet{padding:28px 6vw}.intro,.story,.scope,.pair,.checks,.three,.metrics,.lab,.sources,.bridge,.after{grid-template-columns:1fr;gap:23px}.intro{margin:40px 0 26px}.intro h1{font-size:clamp(43px,9vw,65px)}.intro .sub{font-size:22px}.intro .desc{margin-top:17px}.coverart{max-width:360px;width:92%;margin:5px auto}.toc{grid-template-columns:1fr 1fr;gap:14px;padding-bottom:10px}.toc a:not(:first-child){padding:0;border:0}.toc a{gap:10px}
+h2{font-size:clamp(31px,6vw,43px);line-height:1.25}.lead{font-size:18px}.eyebrow{margin-top:26px}.pair .expr{font-size:32px;gap:13px;min-height:86px}.story{display:flex;flex-direction:column}.desk{width:100%}
+header .mono{font-size:11px}.brand em{font-size:14px}.brand{gap:6px}footer{height:auto;gap:10px;font-size:12.5px;line-height:1.4}.jump{gap:9px;font-size:11px}.jump a{font-size:15px}
+.bridge .abi svg{height:10px}.after{gap:13px}.after .rowline{gap:7px}.scope .tr,.protect .tr,.debate .tr,.road .tr{grid-template-columns:1fr;gap:8px}.debate .tr:first-child{display:none}.debate .tr p:last-child:before{content:'결론  ';font-weight:750;color:var(--accent)}.history{grid-template-columns:1fr;padding:26px 29px;gap:13px}.history .next{flex-direction:row;justify-content:start;gap:12px}.history .next svg{width:38px}.history .stage h4{font-size:20px}
+.metrics{gap:10px}.mval{font-size:48px}.feedback{display:block}.feedback h4{margin-bottom:9px}.road .tr.leader{margin:0}.close strong{font-size:19px}.close{gap:14px}.refs{gap:23px}.refs a,.term{overflow-wrap:anywhere}.wide{display:none}
+}
+@media screen and (max-width:480px){
+header .mono{font-size:10px;letter-spacing:0}.intro .sub{font-size:20px}.outline{font-size:21px;padding:24px 21px 49px}.desk{padding:22px 16px 16px}.pair .expr{font-size:27px;gap:9px}.expr .k{font-size:16px}.expr small{font-size:15px}.brand em{margin-left:2px;padding-left:8px}.coverart figcaption{font-size:13px}.after .rowline{font-size:16px}.after .rowline .k{font-size:15px}.toc a{font-size:16px}
+}
+
+.sheet{color:var(--ink)}.history .stage h4.still{padding-left:23px}
+h1,h2,h3,.lead{text-wrap:pretty}.dark .sel{background-color:#447367;color:#fff}
+.debate .tr{padding:12px 0}.debate{margin-top:22px}.debate .tr p{font-size:16.6px;line-height:1.44}
+.refs{gap:16px}.refs p{padding-top:3px;padding-bottom:3px;line-height:1.44}.refs h3{margin-bottom:6px}
+.road .tr{grid-template-columns:100px 160px 1fr;padding:12px 0;gap:17px}.road .tr.leader{margin:0;padding:15px 0px 15px 12px;grid-template-columns:84px 160px 1fr}.road .tr.leader p{padding-right:14px}
+.road{margin-bottom:14px}.road .tr p{line-height:1.45}
+.edgetest{margin:28px 0 20px}.edgetest .tr{grid-template-columns:215px 1fr;gap:28px;padding:14px 0}.edgetest .tr h4{font-size:19.5px}.edgetest .tr .num{margin-right:9px}
+.edgetest .tr p{font-size:17.4px}.edgetest .tr+.tr{border-top:1px solid var(--rule)}
+@media screen and (max-width:800px){.road .tr,.road .tr.leader,.edgetest .tr{grid-template-columns:1fr;gap:9px}.edgetest .tr,.road .tr{padding:16px 0}.debate .tr h4{line-height:1.35}.intro .desc{line-height:1.52}h2{text-wrap:balance}.history .stage h4{font-size:21px}}
+@font-face{font-family:Blank;src:local("Arial");unicode-range:U+0020;font-weight:100 900}
+html,.brand em{font-family:Blank,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif}
+.sheet{min-height:860px}
+@media screen and (max-width:1139px){.sheet{min-height:0}}
+#p2 .desk{padding:40px 28px 32px}
+#p2 .outline{padding-bottom:76px}
+#p2 .steps p{font-size:17.4px}
+#p2 .steps li:last-child{padding-bottom:0}
+#p2 .steps .num{font-size:14px}
+#p2 .copyline{display:flex;gap:8px;align-items:center}
+@media screen and (max-width:480px){#p2 .desk{padding:20px 16px}#p2 .outline{padding-bottom:52px}}
+.history .stage h4.indent{position:relative;padding-left:51px}
+.history .stage h4.indent:before{content:"";position:absolute;left:30px;top:0;height:50%;width:14px;border-left:1px solid #669988;border-bottom:1px solid #669988;border-radius:0 0 0 4px}
+.history .stage h4.still{padding-left:0;gap:9px}
+.history .stage .dot{height:6px;width:6px;margin-inline:4px;border-radius:50%;background:#70998a}
+.mailcopy{padding-left:18px;border-left:2px solid var(--accent);line-height:1.47;min-width:208px}
+.mailcopy span{display:block;margin-left:26px}.mailcopy b{display:block}
+@media screen and (min-width:801px) and (max-width:950px){.history .stage h4.indent{padding-left:30px}.history .stage h4.indent:before{display:none}}
+@media screen and (max-width:480px){.feedback+.feedback{margin-top:6px}.road .tr.leader{padding-right:10px}}
+</style></head><body><main><section class="sheet " id="p1" aria-label="한글 아웃라이너">
+<header><a class="brand" href="#p1" aria-label="첫 장으로"><svg width="27" height="24" viewBox="0 0 27 24" fill="none" aria-hidden="true"><path d="M2 3h22M5 4v12q0 4 4 4h6M5 11h14" stroke="currentColor" stroke-width="2.5"/><circle cx="21" cy="19.6" r="3.3" stroke="var(--accent)" stroke-width="2.5"/></svg><b>r6</b><em>한글 아웃라이너</em></a><span class="mono">PRODUCT PROPOSAL   /   01</span></header>
+
+
+<div class="intro">
+<div>
+<div class="eyebrow">NATIVE macOS &nbsp; / &nbsp; BLOOD</div>
+<h1>생각을 옮겨도<br>글자는 <span class="ac">그대로.</span></h1>
+<p class="sub">맥에서 한글로 쓰고, 생각 한 갈래를 <br class="wide"> 통째로 옮기는 아웃라이너.</p>
+<p class="desc">‘목요일 발송’을 적고 바로 줄을 바꿉니다. <br class="wide"> ‘결정’을 접어 위로 옮겼다가 다시 펼칩니다. <br class="wide"> <b>‘송’의 받침도, ‘결정’ 아래의 일정도 그대로 남습니다.</b></p>
+</div>
+<figure class="coverart">
+<svg viewBox="0 0 432 426" role="img" aria-label="송의 초성 ㅅ과 중성 ㅗ는 짙은 녹색, 받침 ㅇ은 주홍색으로 그린 한글 활자 도안">
+<rect x="18" y="14" width="396" height="396" rx="2" fill="#e0ede3"/>
+<g stroke="#aec8b8" stroke-width="1" fill="none"><path d="M216 14v396M18 212h396M18 14l396 396M18 410L414 14" stroke-dasharray="4 5"/><path d="M18 48H414M18 376h396M52 14v396M380 14v396" opacity=".75"/>
+<path d="M10 14h16m-8-8v16M406 14h16m-8-8v16M10 410h16m-8-8v16M406 410h16m-8-8v16" stroke="#729889" stroke-width="1.4"/></g>
+<g fill="#103e35">
+<path d="M194 49h44c-1 50-40 90-137 110L88 127c77-14 105-42 106-78Z"/>
+<path d="M237 49h-42c1 50 39 90 136 110l13-32c-77-14-105-42-107-78Z"/>
+<path d="M196.5 144h39v51h124v32H72.5v-32h124Z"/>
+</g>
+<ellipse cx="216" cy="311.5" rx="97" ry="48.5" fill="none" stroke="#eb4b2a" stroke-width="33"/>
+<path d="M380 49v327" stroke="#eb4b2a" stroke-width="3"/><path d="M375 49h10m-10 327h10" stroke="#eb4b2a" stroke-width="2"/>
+</svg>
+<figcaption><span class="mono">U+C1A1</span><span>목요일 발송</span><strong>마지막 받침 ㅇ</strong></figcaption>
+</figure></div>
+<nav class="toc" aria-label="주요 내용"><a href="#p2"><span class="num">02</span>첫 사용 장면</a><a href="#p3"><span class="num">03</span>최소 기능</a><a href="#p4"><span class="num">04</span>한글 입력</a><a href="#p5"><span class="num">05</span>Blood 설계</a><a href="#p9"><span class="num">09</span>개발 순서</a></nav>
+
+<footer><span>r6는 저장소에서 따온 가칭입니다.  ·  MVP 설계 제안  ·  2026. 12. 24.</span><nav class="jump" aria-label="페이지 이동"><a href="#p11" aria-label="이전 장">←</a><span>01 / 11</span><a href="#p2" aria-label="다음 장">→</a></nav></footer></section>
+<section class="sheet " id="p2" aria-label="첫 사용 장면">
+<header><a class="brand" href="#p1" aria-label="첫 장으로"><svg width="27" height="24" viewBox="0 0 27 24" fill="none" aria-hidden="true"><path d="M2 3h22M5 4v12q0 4 4 4h6M5 11h14" stroke="currentColor" stroke-width="2.5"/><circle cx="21" cy="19.6" r="3.3" stroke="var(--accent)" stroke-width="2.5"/></svg><b>r6</b><em>첫 사용 장면</em></a><span class="mono">01   /   THE EXPERIENCE</span></header>
+<div class="eyebrow">01 MINUTE</div><h2>회의가 끝났다. 결정을 맨 위로 올린다.</h2><p class="lead">회의 중에는 들은 순서대로 씁니다. 공유할 때는 읽는 순서로 바꿉니다. 복사하고 붙여넣는 수고는 덜어냅니다.</p>
+
+<div class="story">
+<figure class="desk">
+<div class="window">
+<div class="bar"><span class="traffic"><i></i><i></i><i></i></span>출시 회의</div>
+<div class="outline">
+<div class="orow"><i class="dot"></i>보류</div>
+<div class="orow hi"><svg class="twist" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 5l5 5 5-5" stroke="#467b66" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>결정</div>
+<div class="orow child"><i class="dot"></i><span>목요일 발송<i class="caret"></i></span></div>
+</div></div>
+<figcaption>빈 줄만 되돌린 순간 &nbsp; / &nbsp; 편집 화면 설계 예시</figcaption>
+</figure>
+<ol class="steps">
+<li><span class="num">01</span><div><h3>들은 순서대로 씁니다.</h3><p>‘보류’ <kbd class="k">↩</kbd> ‘결정’ <kbd class="k">↩</kbd> <kbd class="k">Tab</kbd> 다음에 ‘목요일 발송’을 씁니다. 곧바로 <kbd class="k">↩</kbd>와 <kbd class="k">⌘Z</kbd>를 누르면 빈 줄만 사라집니다.</p></div></li>
+<li><span class="num">02</span><div><h3>제목만 보이도록 접습니다.</h3><p><kbd class="k">↑</kbd>로 ‘결정’에 커서를 두고 <kbd class="k">⌘9</kbd>를 누릅니다. ‘목요일 발송’은 잠시 가려지고 두 제목만 남습니다.</p></div></li>
+<li><span class="num">03</span><div><h3>한 번에 올리고 다시 펼칩니다.</h3><p><kbd class="k">⌃⌘↑</kbd>로 ‘결정’을 올리고 <kbd class="k">⌘0</kbd>으로 펼칩니다. 일정도 따라오고 커서는 ‘결정’에 남습니다.</p></div></li>
+</ol>
+</div>
+<div class="after"><div class="mailcopy" aria-label="공유할 세 줄"><b>결정</b><span>목요일 발송</span><b>보류</b></div>
+<div><h3>메일에 옮길 때는 <kbd class="k">⌘A</kbd> 다음에 <kbd class="k">⌘C</kbd>.</h3><p>보이는 행을 복사하면 자식 앞에 탭이 붙습니다. ‘결정’ 아래에 발송 일정이 따라가고, ‘보류’는 다음 주제로 남습니다.</p></div></div>
+
+<footer><span>단축키 제안　·　↩ Return　⌃ Control　⌘ Command　⇧ Shift　⌥ Option  <a class="ref" href="#ref02" aria-label="출처 02">[02]</a></span><nav class="jump" aria-label="페이지 이동"><a href="#p1" aria-label="이전 장">←</a><span>02 / 11</span><a href="#p3" aria-label="다음 장">→</a></nav></footer></section>
+<section class="sheet " id="p3" aria-label="최소 기능">
+<header><a class="brand" href="#p1" aria-label="첫 장으로"><svg width="27" height="24" viewBox="0 0 27 24" fill="none" aria-hidden="true"><path d="M2 3h22M5 4v12q0 4 4 4h6M5 11h14" stroke="currentColor" stroke-width="2.5"/><circle cx="21" cy="19.6" r="3.3" stroke="var(--accent)" stroke-width="2.5"/></svg><b>r6</b><em>최소 기능</em></a><span class="mono">02   /   SCOPE</span></header>
+<div class="eyebrow">MVP  0.1</div><h2>한 창에서 쓰고, 접고, 다시 연다.</h2><p class="lead">Bike가 출발점으로 삼은 쓰기·들여쓰기·접기에 가지 이동을 더합니다. 첫 사용자는 회의 중 한글로 메모하고, 끝나자마자 결정 사항을 공유하는 사람입니다.<a class="ref" href="#ref01" aria-label="출처 01">[01]</a></p>
+
+<div class="scope"><div class="ruler">
+<div class="tr"><h4>쓰기</h4><p>새 문서는 빈 한 줄에 바로 커서를 둡니다. <kbd class="k">↩</kbd>로 나누고 행 첫머리 <kbd class="k">⌫</kbd>로 합칩니다. 화면에서 여러 줄로 보이는 긴 문장도 한 행입니다.</p></div>
+<div class="tr"><h4>들여쓰기</h4><p><kbd class="k">Tab</kbd>은 바로 위 형제의 마지막 자식으로, <kbd class="k">⇧Tab</kbd>은 부모 바로 다음 형제로 옮깁니다. 들어갈 부모가 없으면 그대로 둡니다.</p></div>
+<div class="tr"><h4>접기</h4><p>삼각형 또는 <kbd class="k">⌘9</kbd>와 <kbd class="k">⌘0</kbd>으로 접고 펼칩니다. 접힌 행 아래로 들여쓰면 새 위치를 볼 수 있도록 자동으로 펼칩니다.</p></div>
+<div class="tr"><h4>옮기기</h4><p><kbd class="k">⌃⌘↑</kbd> <kbd class="k">⌃⌘↓</kbd>는 같은 부모 아래에서 한 칸 이동합니다. 자식은 전부 함께 가고 커서는 원래 문장 속 위치를 지킵니다.</p></div>
+<div class="tr"><h4>고쳐 쓰기</h4><p>텍스트 선택과 일반 텍스트 복사·잘라내기·붙여넣기, <kbd class="k">⌘Z</kbd>와 <kbd class="k">⇧⌘Z</kbd>를 지원합니다. 여러 줄 선택 규칙은 <a href="#p10"><b>10쪽</b></a>에 정리했습니다.</p></div>
+<div class="tr"><h4>보관하기</h4><p><kbd class="k">⌘S</kbd>로 로컬 파일에 처음 저장하면 이후 자동 저장합니다. <kbd class="k">⌘O</kbd>로 다시 열면 모든 가지를 펼쳐 원문을 보여줍니다.</p></div>
+</div>
+<aside><div class="label">DESIGN CUT</div><h3>화면에는 글이 먼저</h3>
+<p>시스템 글꼴과 넉넉한 행간, 접을 수 있는 줄의 삼각형만 둡니다. 한글 메뉴에서 명령과 단축키를 함께 찾을 수 있게 합니다.</p>
+<hr><h3>첫 버전에서 미룰 것</h3>
+<p><b>정리 도구</b>　검색과 필터는 긴 문서에서 길을 잃는지 본 뒤 결정합니다. 사이드바, 할 일, 달력도 미룹니다.</p>
+<p><b>확장 기능</b>　동기화, 첨부, 테마, 플러그인, Markdown 왕복과 다른 플랫폼은 로컬 원본 보존을 입증한 뒤 검토합니다.</p>
+</aside></div>
+
+<footer><span>문서 한 개를 창 하나에서 편집합니다. 여러 가지를 동시에 이동하는 모드와 드래그도 보류합니다.</span><nav class="jump" aria-label="페이지 이동"><a href="#p2" aria-label="이전 장">←</a><span>03 / 11</span><a href="#p4" aria-label="다음 장">→</a></nav></footer></section>
+<section class="sheet dark" id="p4" aria-label="한글 입력">
+<header><a class="brand" href="#p1" aria-label="첫 장으로"><svg width="27" height="24" viewBox="0 0 27 24" fill="none" aria-hidden="true"><path d="M2 3h22M5 4v12q0 4 4 4h6M5 11h14" stroke="currentColor" stroke-width="2.5"/><circle cx="21" cy="19.6" r="3.3" stroke="var(--accent)" stroke-width="2.5"/></svg><b>r6</b><em>한글 입력</em></a><span class="mono">03   /   KOREAN INPUT</span></header>
+<div class="eyebrow">THE RETURN TEST</div><h2>같은 Return이 만드는 두 가지 결과</h2><p class="lead">한국어 입력기가 먼저 키를 해석합니다. 앱은 입력기가 넘긴 명령만 한 번 실행합니다. 한자 변환에 쓰이는 Option-Return과 취소용 Esc는 그대로 비워 둡니다.<a class="ref" href="#ref03" aria-label="출처 03">[03]</a><a class="ref" href="#ref04" aria-label="출처 04">[04]</a></p>
+
+<div class="pair">
+<article><h3>글을 마치고 줄을 바꿀 때</h3>
+<div class="expr"><span>발<span class="marked">송</span></span><kbd class="k">↩</kbd><span class="arr">→</span><span class="ac">1<small>행 추가</small></span></div>
+<p>일반 입력에서 ‘발송’을 치고 바로 Return을 누릅니다. 새 행은 하나만 생겨야 합니다. 곧바로 <kbd class="k">⌘Z</kbd>를 누르면 줄바꿈만 사라지고 ‘발송’이 남습니다.</p></article>
+<article><h3>‘회의’를 선택해 한자로 바꿀 때</h3>
+<div class="expr"><span class="sel">회의</span><kbd class="k">⌥↩</kbd><span>會議</span><kbd class="k">↩</kbd><span class="arr">→</span><span class="ac">0<small>행 추가</small></span></div>
+<p>후보창에서 ‘會議’를 확정한 Return은 거기서 끝납니다. 다음 Return에만 줄이 생깁니다. 후보창은 커서 곁에 뜨고, Esc로 취소하면 원문이 남습니다.</p></article>
+</div>
+<div class="checks">
+<section><h4>겹받침을 지울 때</h4><p>‘값’을 조합하며 <kbd class="k">⌫</kbd>를 누릅니다. 자소 삭제와 글자 삭제를 각각 설정해 같은 Mac의 텍스트 편집기와 비교합니다.</p></section>
+<section><h4>한영을 오갈 때</h4><p>‘시안 v2 확정’을 쓰며 입력기를 전환하고 Tab, 방향키, 창 전환을 섞습니다. 글자 중복과 커서 점프를 확인합니다.</p></section>
+<section><h4>겉모양이 같은 글자를 다룰 때</h4><p>완성형 ‘가’와 분해 자모로 쓴 ‘가’, 결합 이모지를 나눴다 합칩니다. 글자 안을 자르지 않고 원문 바이트를 지킵니다.<a class="ref" href="#ref05" aria-label="출처 05">[05]</a></p></section>
+</div>
+<p class="testing"><strong class="ac">실제 Mac에서 확인</strong> 두벌식·세벌식·세벌식(390)으로 위 장면을 반복합니다. 키 이벤트 재생만으로 통과시키지 않습니다.</p>
+
+<footer><span>입력 품질의 합격 조건을 정의한 설계입니다. 현재까지 실기기 시험은 진행하지 않았습니다.</span><nav class="jump" aria-label="페이지 이동"><a href="#p3" aria-label="이전 장">←</a><span>04 / 11</span><a href="#p5" aria-label="다음 장">→</a></nav></footer></section>
+<section class="sheet " id="p5" aria-label="기술 설계">
+<header><a class="brand" href="#p1" aria-label="첫 장으로"><svg width="27" height="24" viewBox="0 0 27 24" fill="none" aria-hidden="true"><path d="M2 3h22M5 4v12q0 4 4 4h6M5 11h14" stroke="currentColor" stroke-width="2.5"/><circle cx="21" cy="19.6" r="3.3" stroke="var(--accent)" stroke-width="2.5"/></svg><b>r6</b><em>기술 설계</em></a><span class="mono">04   /   ARCHITECTURE</span></header>
+<div class="eyebrow">NATIVE macOS  ·  APPLE SILICON</div><h2>Blood가 문서를, AppKit이 입력을 맡는다.</h2><p class="lead">확정된 원문과 계층은 Blood 한 곳에서 관리합니다. Swift는 macOS의 창과 입력기, 메뉴, 파일 접근을 연결합니다. Apple Silicon Mac에서 macOS 15 이상을 첫 대상으로 제안합니다.<a class="ref" href="#ref06" aria-label="출처 06">[06]</a></p>
+
+<div class="bridge">
+<article><div class="label">01 &nbsp; / &nbsp; SWIFT + APPKIT</div><h3>사용자가 보는 문서</h3><p>한 창에 NSTextView 하나를 둡니다. 행마다 한 단락을 쓰고 AppKit과 TextKit 2가 조합과 선택, 글자 배치를 맡습니다.<a class="ref" href="#ref04" aria-label="출처 04">[04]</a><a class="ref" href="#ref05" aria-label="출처 05">[05]</a></p></article>
+<div class="abi"><span>행 ID · 확정된 UTF-8<br>또는 편집 명령</span><svg viewBox="0 0 155 14" width="155" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M0 7H153M146 1l7 6-7 6"/></svg><strong>C ABI</strong><svg viewBox="0 0 155 14" width="155" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M155 7H2M9 1L2 7l7 6"/></svg><span>변경된 행 · 커서 위치<br>되돌리는 데 필요한 값</span></div>
+<article class="core"><div class="label">02 &nbsp; / &nbsp; BLOOD</div><h3>저장할 원본 문서</h3><p>행 ID와 부모, 순서, 본문을 관리합니다. 분할·합치기·이동을 검증하고 보이는 행 목록을 계산합니다. 파일 변환도 Blood가 맡습니다.</p></article>
+</div>
+<div class="three">
+<section><h4>조합 중인 글자는 따로</h4><p>‘발’이 확정되고 ‘송’이 조합 중이면 ‘발’까지만 보냅니다. 조합 중에는 편집기의 전체 본문을 덮어쓰지 않습니다.</p></section>
+<section><h4>글자 경계는 한 곳에서</h4><p>Swift가 UTF-16 선택 범위에서 글자 경계를 확인합니다. 분할할 때는 좌우 원문을 UTF-8과 길이로 전달합니다. 빌린 메모리는 호출 뒤 보관하지 않습니다.<a class="ref" href="#ref07" aria-label="출처 07">[07]</a></p></section>
+<section><h4>한 번에 한 명령만</h4><p>정적 라이브러리와 생성된 C 헤더로 연결합니다. Swift는 문서별 식별자만 받아 순서대로 호출합니다. 같은 변경을 화면에 두 번 적용하지 않습니다.<a class="ref" href="#ref08" aria-label="출처 08">[08]</a></p></section>
+</div>
+<p class="strip"><b>Blood를 쓰는 실질적인 이유</b>　창을 띄우지 않고도 수천 가지 편집 순서를 생성해 검사할 수 있습니다. 예를 들어 어떤 가지든 이동한 뒤 되돌렸을 때 원문과 계층이 일치하는지 확인하고, 실패한 입력을 짧게 줄여 재현합니다.<a class="ref" href="#ref09" aria-label="출처 09">[09]</a></p>
+
+<footer><span>제안한 연결 방식은 9쪽의 첫 실험에서 검증합니다. Blood가 없다면 구조 편집과 파일 저장도 동작하지 않습니다.</span><nav class="jump" aria-label="페이지 이동"><a href="#p4" aria-label="이전 장">←</a><span>05 / 11</span><a href="#p6" aria-label="다음 장">→</a></nav></footer></section>
+<section class="sheet " id="p6" aria-label="설계 논쟁">
+<header><a class="brand" href="#p1" aria-label="첫 장으로"><svg width="27" height="24" viewBox="0 0 27 24" fill="none" aria-hidden="true"><path d="M2 3h22M5 4v12q0 4 4 4h6M5 11h14" stroke="currentColor" stroke-width="2.5"/><circle cx="21" cy="19.6" r="3.3" stroke="var(--accent)" stroke-width="2.5"/></svg><b>r6</b><em>설계 논쟁</em></a><span class="mono">05   /   DECISIONS</span></header>
+<div class="eyebrow">DESIGN REVIEW</div><h2>네 가지 설계안, 무엇을 포기할까?</h2><p class="lead">제품·한글 입력·Blood 담당이 각 안의 장점을 변호하고, 방금 쓴 문장을 잃을 수 있는 경우를 서로 짚었습니다.</p>
+
+<div class="debate ruler">
+<div class="tr"><span class="tag">쟁점</span><span class="tag">검토한 제안과 장점</span><span class="tag">선택과 감수할 비용</span></div>
+<div class="tr"><h4>화면까지 전부 <br class="wide">Blood로 만들까?</h4><p>Blood에는 여러 줄 편집기와 Mac 입력기 지원이 있습니다. 언어를 통일하면 서로 다른 두 코드 사이의 데이터 변환이 줄어듭니다.<a class="ref" href="#ref10" aria-label="출처 10">[10]</a></p><p><b>첫 편집기는 AppKit.</b> v0.0.22에서 입력기가 지정한 교체 범위를 두 곳에서 사용하지 않습니다. 한자 재변환에 생길 위험을 줄이려 연결 비용을 감수합니다.<a class="ref" href="#ref11" aria-label="출처 11">[11]</a></p></div>
+<div class="tr"><h4>Blood에서 AppKit을 <br class="wide">직접 부를까?</h4><p>Blood에서 시작해 Objective-C로 창을 연결하면 Swift 없이도 NSTextView를 쓸 수 있습니다.<a class="ref" href="#ref12" aria-label="출처 12">[12]</a></p><p><b>Swift 연결부터 검증.</b> 공식 저장소에 정적 연결 절차가 있습니다. Swift 통합 시험을 직접 마련하되 연결이 막히면 같은 시험으로 직접 호출안을 비교합니다.<a class="ref" href="#ref08" aria-label="출처 08">[08]</a></p></div>
+<div class="tr"><h4>각 행에 편집기를 <br class="wide">하나씩 둘까?</h4><p>화면에 보이는 행만 만들기 쉽고 접기도 단순해집니다. 대신 행을 지날 때마다 포커스와 조합 상태, 걸쳐 있는 선택을 관리해야 합니다.</p><p><b>하나의 연속된 편집기.</b> 커서가 자연스럽게 오갑니다. 접힌 원본과 화면 사이에 행 ID 대응표를 두고, 안전하게 처리하기 어려운 여러 줄 교체는 제한합니다.</p></div>
+<div class="tr"><h4>Markdown을 <br class="wide">원본으로 쓸까?</h4><p>다른 앱과 오가기 쉽습니다. 다만 Bike도 별도 문법 범위를 정합니다. ‘# 기획’이나 ‘[ ] 보류’가 원문인지 서식인지 결정해야 합니다.<a class="ref" href="#ref13" aria-label="출처 13">[13]</a></p><p><b>버전이 있는 UTF-8 JSON 파일 하나.</b> 행 ID와 원문 보존을 먼저 보장합니다. 외부 편집은 불편해집니다. 일반 텍스트 복사로 회의 내용을 가져갈 길을 둡니다.</p></div>
+</div>
+<p class="strip"><b>판단을 바꿀 증거</b>　Blood 자체 편집기가 같은 한자 변환·선택 대체·실행 취소 시험을 통과하고 연결 코드도 줄어들면 다시 비교합니다. 소스 검토만으로 특정 한글 오류가 발생한다고 단정할 수는 없습니다.</p>
+
+<footer><span>Blood는 초기 프리알파 단계로 1.0 이전 호환성을 보장하지 않습니다. 검토한 v0.0.22에 맞춰 시작하고 업데이트마다 같은 시험을 합니다.<a class="ref" href="#ref06" aria-label="출처 06">[06]</a></span><nav class="jump" aria-label="페이지 이동"><a href="#p5" aria-label="이전 장">←</a><span>06 / 11</span><a href="#p7" aria-label="다음 장">→</a></nav></footer></section>
+<section class="sheet tint" id="p7" aria-label="문서 보호">
+<header><a class="brand" href="#p1" aria-label="첫 장으로"><svg width="27" height="24" viewBox="0 0 27 24" fill="none" aria-hidden="true"><path d="M2 3h22M5 4v12q0 4 4 4h6M5 11h14" stroke="currentColor" stroke-width="2.5"/><circle cx="21" cy="19.6" r="3.3" stroke="var(--accent)" stroke-width="2.5"/></svg><b>r6</b><em>문서 보호</em></a><span class="mono">06   /   TRUST</span></header>
+<div class="eyebrow">UNDO  ·  FILES</div><h2>⌘Z 한 번으로 어디까지 돌아갈까?</h2><p class="lead">이동 직후에 가지를 펼쳐 보더라도 실행 취소는 이동만 되돌립니다. 접고 펼치는 동작은 보는 방식만 바꿉니다.</p>
+
+<figure class="history" aria-label="결정과 그 자식이 함께 위로 이동하고 한 번의 실행 취소로 보류 아래로 복귀하는 과정">
+<div class="stage"><span class="label">01 &nbsp; BEFORE</span><h4 class="still"><i class="dot"></i>보류</h4><h4><svg class="twist" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 5l5 5 5-5" stroke="#467b66" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>결정</h4><h4 class="indent">목요일 발송</h4></div>
+<div class="next"><kbd class="k">⌃⌘↑</kbd><svg viewBox="0 0 155 14" width="155" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M0 7H153M146 1l7 6-7 6"/></svg></div>
+<div class="stage"><span class="label">02 &nbsp; MOVE</span><h4><svg class="twist" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 5l5 5 5-5" stroke="#467b66" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>결정</h4><h4 class="indent">목요일 발송</h4><h4 class="still"><i class="dot"></i>보류</h4></div>
+<div class="next"><kbd class="k">⌘Z</kbd><svg viewBox="0 0 155 14" width="155" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M0 7H153M146 1l7 6-7 6"/></svg></div>
+<div class="stage"><span class="label">03 &nbsp; UNDO</span><h4 class="still"><i class="dot"></i>보류</h4><h4><svg class="twist" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 5l5 5 5-5" stroke="#467b66" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>결정</h4><h4 class="indent">목요일 발송</h4></div>
+</figure>
+<div class="protect ruler">
+<div class="tr"><h4>기록은 한 곳에</h4><p>문서의 UndoManager 한 곳에 Blood가 만든 역변경과 원래 선택을 등록합니다. 편집기의 자동 기록은 끕니다. 연속 입력을 묶되 마지막 음절 확정과 줄 나누기는 구분합니다.<a class="ref" href="#ref14" aria-label="출처 14">[14]</a></p></div>
+<div class="tr"><h4>숨은 내용 보호</h4><p>접힌 경계를 넘는 삭제·잘라내기·덮어쓰기는 펼치고 멈춥니다. 선택을 풀고 이유를 안내하며 누른 키의 반복을 막습니다. 원문과 클립보드는 그대로 둡니다.</p></div>
+<div class="tr"><h4>확정된 글만 저장</h4><p>파일에는 버전과 각 행의 ID·부모 ID·본문을 원래 순서로 적습니다. 자동 저장은 마지막 확정본을 씁니다. 직접 저장하거나 닫을 때는 조합을 정리하고 최신 본문을 확인합니다.</p></div>
+<div class="tr"><h4>실패하면 원본 유지</h4><p>임시 파일을 다시 읽어 계층과 원문을 검증하고 원본과 한 번에 교체합니다. 실패하면 창을 유지하고 다른 이름으로 저장할 수 있게 합니다. 손상된 파일은 덮어쓰지 않습니다.</p></div>
+</div>
+
+<footer><span>접힘 상태와 실행 취소 기록은 세션에만 둡니다. 파일 다시 열기와 되돌리기의 합격 기준은 원문·행 ID·부모·순서의 일치입니다.</span><nav class="jump" aria-label="페이지 이동"><a href="#p6" aria-label="이전 장">←</a><span>07 / 11</span><a href="#p8" aria-label="다음 장">→</a></nav></footer></section>
+<section class="sheet " id="p8" aria-label="속도와 손맛">
+<header><a class="brand" href="#p1" aria-label="첫 장으로"><svg width="27" height="24" viewBox="0 0 27 24" fill="none" aria-hidden="true"><path d="M2 3h22M5 4v12q0 4 4 4h6M5 11h14" stroke="currentColor" stroke-width="2.5"/><circle cx="21" cy="19.6" r="3.3" stroke="var(--accent)" stroke-width="2.5"/></svg><b>r6</b><em>속도와 손맛</em></a><span class="mono">07   /   QUALITY</span></header>
+<div class="eyebrow">RELEASE CRITERIA</div><h2>만 줄을 써도, 첫 줄처럼 느껴질까?</h2><p class="lead">앱이 입력을 처리하는 시간과 글자가 화면에 나타날 때까지의 시간을 따로 잽니다. 아래 수치는 모두 검증 전 목표입니다.<a class="ref" href="#ref15" aria-label="출처 15">[15]</a></p>
+
+<div class="metrics">
+<article><h3>입력 1회 · 메인 스레드</h3><div class="mval">5<span>ms 이하</span></div><p>입력 처리 시작부터 화면 갱신 준비까지의 앱 작업 시간입니다. 일반 타자와 한글 조합은 따로 집계합니다.</p></article>
+<article><h3>키를 누른 뒤 글자가 보일 때까지</h3><div class="mval">50<span>ms 이하</span></div><p>60Hz에서 물리 키와 화면을 고속 촬영합니다. 표시가 바뀌는 키 100회로 확인하고 텍스트 편집기와 비교합니다.</p></article>
+<article><h3>가지 이동 · 화면 반영</h3><div class="mval">33<span>ms 이하</span></div><p>자식 100개가 달린 가지를 옮기는 명령이 앱에 도착한 순간부터 변경된 첫 화면이 표시될 때까지 잽니다.</p></article>
+</div>
+<div class="lab">
+<section><h4>같은 조건으로 반복합니다.</h4><p>M1·16GB·60Hz를 기준 기기로 제안합니다. 배포용 빌드에서 한글 위주 1만 행, 행당 평균 40자, 깊이 최대 8단으로 맞춥니다. 입력 1,000회와 이동 100회를 기록하고 세 지표 모두 95백분위로 판정합니다.</p></section>
+<section><h4>빠른데 불편한 경우도 찾습니다.</h4><p>가지를 펼칠 때는 제목의 화면 높이를 지키고, 바로 다음 키를 받습니다. 30초 스크롤 중 50ms 넘는 멈춤이 있는지, 창 너비를 바꿔도 후보창이 커서를 따라가는지 봅니다.</p></section>
+</div>
+<div class="feedback"><h4 class="ac">첫 사용자 5명</h4><p>단축키 표만 보고 5명 중 4명 이상이 2쪽 과제를 마우스 없이 60초 안에 마치면 통과입니다. 일주일 뒤 실제 회의에서 다시 썼는지, 어느 순간 손을 멈췄는지 묻습니다.</p></div><div class="feedback"><h4 class="ac">배포 중단 기준</h4><p> 한글 유실·중복·의도하지 않은 분리나 숨은 행 손실은 한 건만 나와도 배포를 멈춥니다.</p></div>
+
+<footer><span>95백분위는 100번 중 95번이 해당 시간 안에 끝난다는 뜻입니다. 다섯 명의 시험은 초기 사용성 판단에만 씁니다.</span><nav class="jump" aria-label="페이지 이동"><a href="#p7" aria-label="이전 장">←</a><span>08 / 11</span><a href="#p9" aria-label="다음 장">→</a></nav></footer></section>
+<section class="sheet dark" id="p9" aria-label="개발 순서">
+<header><a class="brand" href="#p1" aria-label="첫 장으로"><svg width="27" height="24" viewBox="0 0 27 24" fill="none" aria-hidden="true"><path d="M2 3h22M5 4v12q0 4 4 4h6M5 11h14" stroke="currentColor" stroke-width="2.5"/><circle cx="21" cy="19.6" r="3.3" stroke="var(--accent)" stroke-width="2.5"/></svg><b>r6</b><em>개발 순서</em></a><span class="mono">08   /   ROADMAP</span></header>
+<div class="eyebrow">FIRST DECISION</div><h2>첫 3일은 한 줄에 씁니다.</h2><p class="lead">개발자 한 명이 전담하면 내부 베타까지 근무일 기준 22~28일로 예상합니다. 우선 3일만 들여 한글 입력과 Blood 연결을 검증합니다. 여기서 막히면 나머지 일정을 다시 잡습니다.</p>
+
+<div class="road">
+<div class="tr leader"><span class="label">00 / 3일</span><h4>한 줄로 연결 검증</h4><p><b>Blood v0.0.22를 고정하고 실제 Mac에서 연결합니다.</b> ‘값’과 분해 자모, 결합 이모지가 섞인 행을 나누고 되돌립니다. 원문 바이트·선택·커서가 같고 한자 확정 시 새 행이 없어야 합니다. 실패를 주입해 중복 편집과 저장본 변경도 검사합니다.</p></div>
+<div class="tr"><span class="label">01 / 5일</span><h4>가지 이동 검증</h4><p>Blood에서 분할·합치기·들여쓰기·접기·이동의 규칙과 역변경을 만듭니다. 무작위 편집 순서 1,000개에서 순환·중복 ID·부모 유실이 없고, 전부 되돌리면 시작 상태와 같아야 합니다.</p></div>
+<div class="tr"><span class="label">02 / 6~8일</span><h4>회의 메모 완성</h4><p>편집기와 연결해 계층 표시, 키보드 이동, 복사·붙여넣기와 실행 취소를 완성합니다. 2쪽의 편집 과정을 한글로 시연하고 접힌 경계를 지나는 삭제를 시도합니다.</p></div>
+<div class="tr"><span class="label">03 / 4~6일</span><h4>다음 날 다시 열기</h4><p>열기·자동 저장·복구를 붙이고 권한 오류, 용량 부족, 교체 직전 종료를 재현합니다. 이전 정상본 또는 새 정상본 중 하나를 온전히 다시 열 수 있어야 합니다.</p></div>
+<div class="tr"><span class="label">04 / 4~6일</span><h4>실사용 판정</h4><p>두벌식과 세벌식 계열, 1만 행, 첫 사용자 5명의 기준을 확인합니다. 속도가 미달하면 먼저 전체 문서 복사와 불필요한 재배치를 찾아 줄인 뒤 같은 조건에서 재측정합니다.</p></div>
+</div>
+<div class="close"><svg viewBox="0 0 50 50" aria-hidden="true"><circle cx="25" cy="25" r="18" fill="none" stroke="var(--accent)" stroke-width="8"/></svg><strong>처음 보여줄 것은 ‘목요일 발송’ 한 줄입니다.<br>마지막 받침을 확인하러 돌아보지 않아도 된다면, 다음 단계로 갑니다.</strong></div>
+
+<footer><span>개발 착수 전 제안입니다. 도구 설치, 앱 구현, 실측과 사용자 시험은 아직 진행하지 않았습니다.</span><nav class="jump" aria-label="페이지 이동"><a href="#p8" aria-label="이전 장">←</a><span>09 / 11</span><a href="#p10" aria-label="다음 장">→</a></nav></footer></section>
+<section class="sheet " id="p10" aria-label="편집 규칙과 실패 조건">
+<header><a class="brand" href="#p1" aria-label="첫 장으로"><svg width="27" height="24" viewBox="0 0 27 24" fill="none" aria-hidden="true"><path d="M2 3h22M5 4v12q0 4 4 4h6M5 11h14" stroke="currentColor" stroke-width="2.5"/><circle cx="21" cy="19.6" r="3.3" stroke="var(--accent)" stroke-width="2.5"/></svg><b>r6</b><em>편집 규칙과 실패 조건</em></a><span class="mono">APPENDIX   /   TEST CASES</span></header>
+<div class="eyebrow">SIX CASES</div><h2>애매한 순간의 기본 동작</h2><p class="lead">글을 계속 쓸 수 있는 쪽을 우선합니다. 삭제나 붙여넣기로 숨은 자식이 사라질 수 있다면 펼치고 멈춥니다. 첫 버전의 규칙을 여섯 가지 장면으로 정했습니다.</p>
+
+<div class="edgetest ruler">
+<div class="tr"><h4><span class="num">01</span>행에서 Return</h4><p>펼친 부모라면 맨 앞에 새 자식을 만듭니다. 접힌 부모라면 다음 형제를 만듭니다. 첫머리에서는 앞에 빈 형제를 추가합니다. 중간에서 나누면 왼쪽은 기존 자식을 유지하고 오른쪽은 다음 형제가 됩니다.</p></div>
+<div class="tr"><h4><span class="num">02</span>첫머리에서 삭제</h4><p>자식이 없는 두 형제 행이 이어질 때만 앞 행에 합칩니다. 자식 없는 빈 행은 그 행만 지우고, 문서의 마지막 한 행은 남깁니다. 자식이 있는 빈 부모는 지우지 않습니다. 깊이를 바꾸려면 <kbd class="k">⇧Tab</kbd>을 씁니다.</p></div>
+<div class="tr"><h4><span class="num">03</span>여러 행을 선택</h4><p>여러 행을 복사하면 보이는 행마다 깊이만큼 탭을 붙입니다. 다중 행 삭제와 교체는 자식 없는 형제끼리만 허용합니다. 긴 개요를 일괄 수정하기 불편해지는 제약입니다.</p></div>
+<div class="tr"><h4><span class="num">04</span>여러 줄 붙여넣기</h4><p>자식 없는 빈 행에 세 줄을 붙이면 같은 깊이의 세 행이 됩니다. 첫 줄은 현재 행을 사용합니다. 문장 중간이면 기존 앞뒤 내용을 첫 줄 앞과 마지막 줄 뒤에 붙입니다. ‘#’과 ‘[ ]’는 원문으로 남깁니다.</p></div>
+<div class="tr"><h4><span class="num">05</span>겉모양이 같은 ‘가’</h4><p>U+AC00과 U+1100·U+1161을 각각 넣고 ‘👩🏽‍💻’ 옆에서 분할·병합·실행 취소합니다. 파일을 다시 열어 각 행의 UTF-8 바이트와 계층이 일치하는지 봅니다. 문자열을 자동 정규화하지 않습니다.<a class="ref" href="#ref05" aria-label="출처 05">[05]</a></p></div>
+<div class="tr"><h4><span class="num">06</span>Blood 호출 실패</h4><p>닫힌 문서 핸들과 작은 출력 버퍼를 넣어 봅니다. 실패한 명령을 중복 적용하지 않습니다. 호출 직후 같은 스레드에서 트랩을 확인하고, 이상이 있으면 자동 저장을 멈추고 복구용 사본을 분리합니다.<a class="ref" href="#ref07" aria-label="출처 07">[07]</a><a class="ref" href="#ref08" aria-label="출처 08">[08]</a></p></div>
+</div>
+
+<footer><span>각 규칙은 제안입니다. 3쪽의 기능 범위, 4쪽의 입력 시험, 7쪽의 문서 보호 원칙을 함께 적용합니다.</span><nav class="jump" aria-label="페이지 이동"><a href="#p9" aria-label="이전 장">←</a><span>10 / 11</span><a href="#p11" aria-label="다음 장">→</a></nav></footer></section>
+<section class="sheet " id="p11" aria-label="근거와 한계">
+<header><a class="brand" href="#p1" aria-label="첫 장으로"><svg width="27" height="24" viewBox="0 0 27 24" fill="none" aria-hidden="true"><path d="M2 3h22M5 4v12q0 4 4 4h6M5 11h14" stroke="currentColor" stroke-width="2.5"/><circle cx="21" cy="19.6" r="3.3" stroke="var(--accent)" stroke-width="2.5"/></svg><b>r6</b><em>근거와 한계</em></a><span class="mono">APPENDIX   /   SOURCES</span></header>
+<div class="eyebrow">READING NOTES</div><h2>어디까지 확인했나</h2><p class="lead">밑줄을 누르면 원문이 열립니다. 공식 자료에서 확인한 사실을 바탕으로 r6의 동작, 지원 범위, 일정과 목표를 제안했습니다.</p>
+<div class="sources"><div class="refs"><section><h3>Bike  /  제품과 동작</h3><p id="ref01"><i>[01]</i><a href="https://www.hogbaysoftware.com/bike/guide/why-bike" target="_blank" rel="noreferrer">Why Bike?</a> · <a href="https://www.hogbaysoftware.com/bike/guide/whats-new" target="_blank" rel="noreferrer">What’s New?</a><br>Bike의 기본 원리와 2.0의 추가 기능입니다.</p><p id="ref02"><i>[02]</i><a href="https://www.hogbaysoftware.com/bike/guide/using-bike/outline-editing" target="_blank" rel="noreferrer">Outline Editing</a> · <a href="https://www.hogbaysoftware.com/bike/guide/using-bike/outline-viewing" target="_blank" rel="noreferrer">Outline Viewing</a><br>가지 이동, 들여쓰기와 접기 단축키를 참고했습니다.</p></section><section><h3>Apple  /  한국어 입력과 글자 경계</h3><p id="ref03"><i>[03]</i><a href="https://support.apple.com/ko-kr/guide/korean-input-method/him001/104/mac/26" target="_blank" rel="noreferrer">Mac용 한국어 입력기 사용 설명서</a><br>한자 확정·취소와 두 가지 삭제 방식입니다.</p><p id="ref04"><i>[04]</i><a href="https://developer.apple.com/documentation/appkit/nstextinputclient" target="_blank" rel="noreferrer">NSTextInputClient</a> · <a href="https://developer.apple.com/documentation/appkit/nstextviewdelegate/textview%28_%3Adocommandby%3A%29" target="_blank" rel="noreferrer">doCommandBy</a><br>조합 범위, 선택과 입력기 명령을 다룹니다.</p><p id="ref05"><i>[05]</i><a href="https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/Strings/Articles/stringsClusters.html" target="_blank" rel="noreferrer">Characters and Grapheme Clusters</a> · <a href="https://developer.apple.com/videos/play/wwdc2021/10061/" target="_blank" rel="noreferrer">TextKit 2</a><br>한글 자모와 UTF-16, 화면 안의 문단 배치를 설명합니다.</p></section><section><h3>파일, 실행 취소와 응답성</h3><p id="ref13"><i>[13]</i><a href="https://www.hogbaysoftware.com/bike/guide/using-bike/bike-markdown-format" target="_blank" rel="noreferrer">Bike Markdown Format</a> · 서식과 원문의 구분</p><p id="ref14"><i>[14]</i><a href="https://developer.apple.com/documentation/foundation/undomanager" target="_blank" rel="noreferrer">UndoManager</a> · <a href="https://developer.apple.com/documentation/foundation/undomanager/groupsbyevent" target="_blank" rel="noreferrer">그룹화</a> · <a href="https://developer.apple.com/documentation/appkit/nstextview/allowsundo" target="_blank" rel="noreferrer">자동 실행 취소 설정</a></p><p id="ref15"><i>[15]</i><a href="https://developer.apple.com/documentation/xcode/improving-app-responsiveness" target="_blank" rel="noreferrer">Improving app responsiveness</a><br>5ms는 화면 갱신에 필요한 앱 작업의 참고치입니다.</p></section></div><div class="refs"><section><h3>Blood  /  대상과 연결 경로</h3><p id="ref06"><i>[06]</i><a href="https://blood-lang.org/" target="_blank" rel="noreferrer">Blood</a> · <a href="https://github.com/anomalyco/blood/releases/tag/v0.0.22" target="_blank" rel="noreferrer">v0.0.22</a> · <a href="https://github.com/anomalyco/blood/blob/v0.0.22/docs/targets.md" target="_blank" rel="noreferrer">지원 대상</a> · <a href="https://github.com/anomalyco/blood/blob/v0.0.22/README.md" target="_blank" rel="noreferrer">호환성 경고</a></p><p id="ref07"><i>[07]</i><a href="https://github.com/anomalyco/blood/blob/v0.0.22/docs/guide/ffi.md" target="_blank" rel="noreferrer">C ABI와 오류 확인</a> · <a href="https://github.com/anomalyco/blood/blob/v0.0.22/docs/guide/bytes.md" target="_blank" rel="noreferrer">UTF-8과 버퍼 수명</a></p><p id="ref08"><i>[08]</i><a href="https://github.com/anomalyco/blood/blob/v0.0.22/tools/blood-swift/README.md#static-libraries-and-xcframeworks" target="_blank" rel="noreferrer">Swift 정적 연결</a> · <a href="https://github.com/anomalyco/blood/blob/v0.0.22/std/hot.blood#L1-L46" target="_blank" rel="noreferrer">문서 핸들 후보</a><br>정적 연결 경로와 상태 관리의 근거입니다.</p><p id="ref09"><i>[09]</i><a href="https://github.com/anomalyco/blood/blob/v0.0.22/docs/guide/testing.md" target="_blank" rel="noreferrer">Testing and Verification</a> · 임의 입력 생성과 실패 사례 축소</p></section><section><h3>Blood  /  네이티브 UI 비교</h3><p id="ref10"><i>[10]</i><a href="https://github.com/anomalyco/blood/blob/v0.0.22/pkg/ui/README.md" target="_blank" rel="noreferrer">UI 라이브러리와 여러 줄 편집기</a> · <a href="https://github.com/anomalyco/blood/blob/v0.0.22/pkg/ui/package.blood" target="_blank" rel="noreferrer">Mac 연동 구성</a></p><p id="ref11"><i>[11]</i><a href="https://github.com/anomalyco/blood/blob/v0.0.22/pkg/ui/mac/shell_mac.m#L1584-L1586" target="_blank" rel="noreferrer">insertText</a> · <a href="https://github.com/anomalyco/blood/blob/v0.0.22/pkg/ui/mac/shell_mac.m#L1661-L1663" target="_blank" rel="noreferrer">setMarkedText</a> · <a href="https://github.com/anomalyco/blood/blob/v0.0.22/pkg/ui/mac/shell_mac.m#L1763-L1778" target="_blank" rel="noreferrer">주변 문자열 조회</a><br>교체 범위를 쓰지 않는 구현을 확인한 위치입니다.</p><p id="ref12"><i>[12]</i><a href="https://github.com/anomalyco/blood/blob/v0.0.22/pkg/objc/README.md" target="_blank" rel="noreferrer">Objective-C 연결과 메인 스레드 도구</a></p></section></div></div>
+<footer><span>설계 기준일 2026. 12. 24.　·　Bike 2 가이드　·　Blood v0.0.22　·　Apple 개발자 문서 및 한국어 입력기 도움말</span><nav class="jump" aria-label="페이지 이동"><a href="#p10" aria-label="이전 장">←</a><span>11 / 11</span><a href="#p1" aria-label="다음 장">→</a></nav></footer></section></main></body></html>
