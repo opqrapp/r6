@@ -29,7 +29,6 @@ final class OutlineEditor: NSTextView {
     private var inputDepth = 0
     private var protectedKey: UInt16?
     private let rowFont = NSFont.systemFont(ofSize: 18)
-    private let step: CGFloat = 24
 
     override convenience init(frame: NSRect) {
         self.init(usingTextLayoutManager: true)
@@ -43,13 +42,15 @@ final class OutlineEditor: NSTextView {
         minSize = NSSize(width: 0, height: frame.height)
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textContainer?.widthTracksTextView = true
-        textContainerInset = NSSize(width: 46, height: 36)
+        textContainerInset = NSSize(width: 20, height: 36)
+        textContainer?.lineFragmentPadding = 31
         font = rowFont
         insertionPointColor = .systemOrange
         isAutomaticQuoteSubstitutionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
         setAccessibilityLabel("개요 편집기")
+        setAccessibilityHelp("Tab으로 들여쓰고, Command 9로 접거나 Command 0으로 펼칠 수 있습니다.")
         typingAttributes = attributes(for: 0)
     }
 
@@ -72,15 +73,11 @@ final class OutlineEditor: NSTextView {
 
     private func attributes(for depth: Int) -> [NSAttributedString.Key: Any] {
         let style = NSMutableParagraphStyle()
-        style.firstLineHeadIndent = indent(depth)
+        style.firstLineHeadIndent = min(CGFloat(depth) * 24, max(0, bounds.width - 210))
         style.headIndent = style.firstLineHeadIndent
         style.lineSpacing = 3
         style.paragraphSpacing = 6
         return [.font: rowFont, .foregroundColor: NSColor.textColor, .paragraphStyle: style]
-    }
-
-    private func indent(_ depth: Int) -> CGFloat {
-        min(CGFloat(depth) * step, max(0, bounds.width - 210))
     }
 
     private func line(at location: Int) -> Int {
@@ -388,5 +385,74 @@ final class OutlineEditor: NSTextView {
         guard !protect(selectedRange()) else { return }
         copy(sender)
         delete(sender)
+    }
+
+    // Hit testing uses the same TextKit fragments as drawing, including soft-wrapped rows.
+    private func markers(_ visit: (Int, NSRect) -> Void) {
+        guard let manager = textLayoutManager,
+              let visible = manager.textViewportLayoutController.viewportRange else { return }
+        let origin = textContainerOrigin
+        var i = line(at: manager.offset(from: manager.documentRange.location, to: visible.location))
+        manager.enumerateTextLayoutFragments(from: visible.location, options: .ensuresExtraLineFragment) { fragment in
+            let frame = fragment.layoutFragmentFrame
+            guard i < lines.count, frame.minY + origin.y < visibleRect.maxY else { return false }
+            func marker(_ bounds: NSRect) {
+                let x = origin.x + frame.minX + bounds.minX - 29
+                let y = origin.y + frame.minY + bounds.midY - 11
+                visit(i, NSRect(x: x, y: y, width: 22, height: 22))
+            }
+            if let first = fragment.textLineFragments.first { marker(first.typographicBounds) }
+            i += 1
+            // TextKit attaches an empty final row to the preceding paragraph.
+            if i < lines.count, fragment.textLineFragments.count > 1,
+               let last = fragment.textLineFragments.last, last.characterRange.length == 0 {
+                marker(last.typographicBounds)
+                i += 1
+            }
+            return true
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        if textStorage?.length == 0 && outline.rows.count == 1 {
+            let hint = "새 줄은 Return, 들여쓰기는 Tab"
+            hint.draw(at: NSPoint(x: textContainerOrigin.x + 34, y: textContainerOrigin.y),
+                      withAttributes: [.font: rowFont, .foregroundColor: NSColor.placeholderTextColor])
+            return
+        }
+        markers { i, rect in
+            guard rect.intersects(dirtyRect) else { return }
+            let row = lines[i].row
+            if hasChildren(row) {
+                let folded = folded.contains(outline.rows[row].id)
+                let path = NSBezierPath()
+                let x = rect.midX, y = rect.midY
+                path.move(to: folded ? NSPoint(x: x - 2, y: y - 4) : NSPoint(x: x - 4, y: y - 2))
+                path.line(to: folded ? NSPoint(x: x + 2, y: y) : NSPoint(x: x, y: y + 2))
+                path.line(to: folded ? NSPoint(x: x - 2, y: y + 4) : NSPoint(x: x + 4, y: y - 2))
+                path.lineWidth = 1.8
+                path.lineJoinStyle = .round
+                path.lineCapStyle = .round
+                (folded ? NSColor.systemOrange : .secondaryLabelColor).setStroke()
+                path.stroke()
+            } else {
+                NSColor.tertiaryLabelColor.setFill()
+                NSBezierPath(ovalIn: rect.insetBy(dx: 8.5, dy: 8.5)).fill()
+            }
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        var target: Int?
+        markers { i, rect in
+            if rect.contains(point) && hasChildren(lines[i].row) { target = i }
+        }
+        guard let target else { super.mouseDown(with: event); return }
+        finishComposition()
+        let line = lines[target]
+        setSelectedRange(NSRange(location: line.start, length: 0))
+        fold(!folded.contains(outline.rows[line.row].id))
     }
 }

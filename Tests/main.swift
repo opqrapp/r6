@@ -108,6 +108,16 @@ editor.undo(nil)
 try check("A\nB")
 precondition(editor.selectedRange().location == 3)
 
+try editor.load(Outline().data())
+type("\n자식")
+editor.insertTab(nil)
+editor.setSelectedRange(NSRange(location: 0, length: 0))
+editor.collapseRow(nil)
+precondition(editor.string.isEmpty)
+try check("\n자식")
+editor.expandRow(nil)
+precondition(editor.string == "\n자식")
+
 @MainActor func checkDocument() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".r6")
     defer { try? FileManager.default.removeItem(at: url) }
