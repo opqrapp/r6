@@ -25,7 +25,7 @@ final class OutlineEditor: NSTextView {
     private var outline = try! Outline()
     private var lines = [Line(row: 0, start: 0)]
     private var folded: Set<UInt64> = []
-    private var pending: Selection?
+    private var pending: (line: Line, before: Selection)?
     private var inputDepth = 0
     private var protectedKey: UInt16?
     private let rowFont = NSFont.systemFont(ofSize: 18)
@@ -229,10 +229,9 @@ final class OutlineEditor: NSTextView {
     }
 
     private func commitInput() {
-        guard inputDepth == 0, !hasMarkedText(), let before = pending,
+        guard inputDepth == 0, !hasMarkedText(), let (line, before) = pending,
               let storage = textStorage else { return }
         pending = nil
-        guard let line = lines.first(where: { outline.rows[$0.row].id == before.first }) else { return }
         let value = storage.mutableString
         let range = value.lineRange(for: NSRange(location: line.start, length: 0))
         var length = range.length
@@ -242,16 +241,17 @@ final class OutlineEditor: NSTextView {
 
     override func shouldChangeText(in affected: NSRange, replacementString value: String?) -> Bool {
         guard let value else { return super.shouldChangeText(in: affected, replacementString: value) }
-        let first = line(at: affected.location)
-        let last = line(at: NSMaxRange(affected))
-        if first != last || value.contains(where: { $0.isNewline }) {
+        // Marked text can already have shifted the start of the following line.
+        guard let storage = textStorage, NSMaxRange(affected) <= storage.length else { return false }
+        let crossesLine = storage.mutableString.rangeOfCharacter(from: .newlines, range: affected).location != NSNotFound
+        if crossesLine || value.contains(where: { $0.isNewline }) {
             guard !hasMarkedText() else { return false }
             replace(affected, with: value)
             return false
         }
         guard super.shouldChangeText(in: affected, replacementString: value) else { return false }
         if pending == nil {
-            pending = selection(selectedRange())
+            pending = (lines[line(at: affected.location)], selection(selectedRange()))
         }
         return true
     }

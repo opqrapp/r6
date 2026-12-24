@@ -65,6 +65,7 @@ final class Outline {
     }
 
     func setText(_ text: String, at index: Int) throws {
+        guard !text.contains(where: { $0.isNewline }) else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
         guard !rows[index].text.utf8.elementsEqual(text.utf8) else { return }
         guard try apply(.replace, index...index, text) != 0 else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
         rows[index].text = text

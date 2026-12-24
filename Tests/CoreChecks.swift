@@ -10,6 +10,10 @@ func checkCore() throws {
     precondition(split.rows.count == 2 && split.rows[1].id == focus)
     let (merged, _) = try split.editing(.backspace, 1...1)!
     precondition(merged.rows[0].text.utf8.elementsEqual(mixed.utf8))
+    do {
+        try original.setText("하나\n둘", at: 0)
+        preconditionFailure("단일 행에 줄바꿈 허용")
+    } catch CocoaError.fileWriteInapplicableStringEncoding {}
     let saved = try original.data()
     let restored = try Outline(data: saved)
     precondition(restored.rows[0].text.utf8.elementsEqual(mixed.utf8))
