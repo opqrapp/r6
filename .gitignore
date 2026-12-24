@@ -1,0 +1,4 @@
+.build/
+.blood/
+dist/
+.DS_Store

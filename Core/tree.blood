@@ -1,0 +1,140 @@
+namespace outline
+
+pub struct Row { id: u64, depth: u64, text: str }
+pub struct Tree { rows: Vec<Row>, next_id: u64 }
+
+pub fn valid_text(text: str) -> bool {
+    for c in text.chars() {
+        if (c < 32 && c != 9) || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 {
+            return false
+        }
+    }
+    true
+}
+
+// The first row after this branch, including any children hidden by the host.
+priv fn after(rows: Vec<Row>, at: u64) -> u64 {
+    let i = at + 1
+    while i < rows.len() && rows[i].depth > rows[at].depth { i += 1 }
+    i
+}
+
+priv fn rotate(mut rows: Vec<Row>, first: u64, middle: u64, last: u64) {
+    let span = rows.slice_mut(first, last)
+    std.slice.rotate(mut span, 0, middle - first, last - first)
+}
+
+priv fn insert_empty(mut tree: Tree, at: u64, depth: u64) -> u64 {
+    let id = tree.next_id
+    if id == u64.MAX { return 0 }
+    let .Ok(_) = try tree.rows.insert(at, Row { id, depth, text: "" }) else { return 0 }
+    tree.next_id += 1
+    id
+}
+
+priv fn replace_rows(mut tree: Tree, start: u64, end: u64, text: str, split: bool) -> u64 {
+    let id = tree.rows[start].id
+    if !split && start == end && !text.contains("\n") {
+        if !valid_text(text) || tree.rows[start].text == text { return 0 }
+        tree.rows[start].text = text.clone()
+        return id
+    }
+
+    let depth = tree.rows[start].depth
+    if start != end {
+        for i in start..end + 1 {
+            if tree.rows[i].depth != depth { return 0 }
+        }
+        if after(tree.rows, end) != end + 1 { return 0 }
+    }
+    let parts = std.text.split_views(text, "\n")
+    if split && parts.len() != 2 { return 0 }
+    for part in parts {
+        if !valid_text(part) { return 0 }
+    }
+    if split && parts[0].is_empty() && !parts[1].is_empty() {
+        if insert_empty(mut tree, start, depth) == 0 { return 0 }
+        tree.rows[start + 1].text = parts[1].to_owned()
+        return id
+    }
+
+    let count = end - start + 1
+    let keep = std.num.min(count, parts.len())
+    let added = parts.len() - keep
+    if added > u64.MAX - tree.next_id { return 0 }
+    let changed = false
+    for i in 0..keep {
+        if tree.rows[start + i].text != parts[i] {
+            tree.rows[start + i].text = parts[i].to_owned()
+            changed = true
+        }
+    }
+    if count == parts.len() { return if changed { tree.rows[end].id } else { 0 } }
+    let n = tree.rows.len()
+    if count > keep {
+        rotate(mut tree.rows, start + keep, end + 1, n)
+        tree.rows.truncate(n - (count - keep))
+        return tree.rows[start + keep - 1].id
+    }
+    let at = after(tree.rows, end)
+    for i in keep..parts.len() {
+        tree.rows.push(Row { id: tree.next_id, depth, text: parts[i].to_owned() })
+        tree.next_id += 1
+    }
+    rotate(mut tree.rows, at, n, n + added)
+    tree.next_id - 1
+}
+
+priv fn backspace(mut rows: Vec<Row>, at: u64) -> u64 {
+    if rows.len() == 1 || after(rows, at) != at + 1 { return 0 }
+    if !rows[at].text.is_empty() {
+        if at == 0 || rows[at - 1].depth != rows[at].depth { return 0 }
+        let joined = "${rows[at - 1].text}${rows[at].text}"
+        rows[at - 1].text = move joined
+    }
+    let _ = rows.try_remove(at)
+    rows[at.saturating_sub(1)].id
+}
+
+// Indices are inclusive in full preorder. Zero means rejected or unchanged.
+pub fn edit(mut tree: Tree, op: u64, start: u64, end: u64, text: str) -> u64 {
+    if start > end || end >= tree.rows.len() || tree.next_id == 0 { return 0 }
+    if start != end && op != 1 { return 0 }
+    if op == 1 || op == 2 { return replace_rows(mut tree, start, end, text, op == 2) }
+    if op == 4 { return backspace(mut tree.rows, start) }
+
+    let id = tree.rows[start].id
+    let depth = tree.rows[start].depth
+    let stop = after(tree.rows, start)
+    match op {
+        3 => {
+            if stop == start + 1 { return 0 }
+            return insert_empty(mut tree, start + 1, depth + 1)
+        }
+        5 => {
+            if start == 0 || tree.rows[start - 1].depth < depth { return 0 }
+            for i in start..stop { tree.rows[i].depth += 1 }
+        }
+        6 => {
+            if depth == 0 { return 0 }
+            let dest = stop
+            while dest < tree.rows.len() && tree.rows[dest].depth >= depth { dest += 1 }
+            for i in start..stop { tree.rows[i].depth -= 1 }
+            rotate(mut tree.rows, start, stop, dest)
+        }
+        7 => {
+            if start == 0 { return 0 }
+            let prev = start - 1
+            while prev > 0 && tree.rows[prev].depth > depth { prev -= 1 }
+            if tree.rows[prev].depth != depth { return 0 }
+            rotate(mut tree.rows, prev, start, stop)
+        }
+        8 => {
+            if stop == tree.rows.len() || tree.rows[stop].depth != depth { return 0 }
+            let dest = after(tree.rows, stop)
+            rotate(mut tree.rows, start, stop, dest)
+        }
+        _ => return 0
+    }
+    id
+}

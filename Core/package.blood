@@ -1,0 +1,5 @@
+Package {
+    name: "outline"
+    ffi: Ffi { symbols: ["r6_*"] }
+    toolchain: "0.0.22"
+}
