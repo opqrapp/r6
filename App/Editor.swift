@@ -314,7 +314,8 @@ class OutlineEditor: NSTextView {
         }
         restore(caret)
         // Resolve estimated paragraph spacing before the next IME query, even within this event.
-        layoutVisibleRows()
+        repairTrailingBlank()
+        layoutSubtreeIfNeeded()
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
         if let transition {
@@ -443,13 +444,13 @@ class OutlineEditor: NSTextView {
     }
 
     // TextKit can place its extra line inside the preceding blank paragraph after an edit.
-    private func layoutVisibleRows() {
-        // Repeated keystrokes can leave the viewport range one edit behind.
-        layoutSubtreeIfNeeded()
+    private func repairTrailingBlank() {
+        // Measure before resizing the scroll view. The viewport can be one edit behind during key repeat.
         guard textStorage?.mutableString.hasSuffix("\n") == true,
               let manager = textLayoutManager,
               let newline = manager.location(manager.documentRange.endLocation, offsetBy: -1),
-              manager.textViewportLayoutController.viewportRange?.contains(newline) == true else { return }
+              manager.textViewportLayoutController.viewportRange?.contains(newline) == true ||
+                visibleRect.maxY >= bounds.maxY - textContainerInset.height else { return }
         let range = NSTextRange(location: newline)
         manager.ensureLayout(for: range)
         guard let parts = manager.textLayoutFragment(for: newline)?.textLineFragments,
@@ -479,7 +480,7 @@ class OutlineEditor: NSTextView {
         let text = storage.mutableString.substring(with: NSRange(location: line.start, length: end - line.start))
         if lastRow == line.row && !text.contains(where: \.isNewline) {
             changeText(text, at: line.row, before: before, typing: typing)
-            if lines.last?.start == storage.length { layoutVisibleRows() }
+            if lines.last?.start == storage.length { repairTrailingBlank() }
         } else {
             let parts = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             do {

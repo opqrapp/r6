@@ -289,6 +289,23 @@ let here = NSRange(location: NSNotFound, length: 0)
     print("P4 sibling swap", rows.map { $0.first.midY })
 }
 
+@MainActor func deleteNearDocumentEnd() throws {
+    try load(String(repeating: "한글\n", count: 98) + "\n")
+    view.moveToEndOfDocument(nil)
+    settle(0.06)
+    select(97 * 3 + 1)
+    settle(0.04)
+    let before = view.visibleRect.minY
+    let position = caret().midY
+    type("x")
+    settle(0.04)
+    view.deleteBackward(nil)
+    settle(0.04)
+    print("P5 bottom scroll", before, view.visibleRect.minY)
+    precondition(before > 0 && abs(view.visibleRect.minY - before) < 1, "P5 scroll jump")
+    precondition(caret().midY == position && abs(anchor().midY - position) < 1)
+}
+
 @MainActor func viewport() throws {
     window.setContentSize(NSSize(width: 360, height: 220))
     settle()
@@ -468,6 +485,7 @@ case nil:
     try paintedRows()
     try adjacentBlanks()
     try unchangedBlankSuffix()
+    try deleteNearDocumentEnd()
     try viewport()
 case "--crash":
     try replaceEarlierRow()
