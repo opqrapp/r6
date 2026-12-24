@@ -146,8 +146,8 @@ class OutlineEditor: NSTextView {
         let style = NSMutableParagraphStyle()
         style.firstLineHeadIndent = indent(for: depth)
         style.headIndent = style.firstLineHeadIndent
-        style.lineSpacing = 3
-        style.paragraphSpacing = 6
+        style.minimumLineHeight = 24
+        style.paragraphSpacing = RowLayout.lineHeight - style.minimumLineHeight
         return [.font: rowFont, .foregroundColor: NSColor.textColor, .paragraphStyle: style]
     }
 
@@ -310,7 +310,7 @@ class OutlineEditor: NSTextView {
         }
         restore(caret)
         // Resolve estimated paragraph spacing before the next IME query, even within this event.
-        layoutSubtreeIfNeeded()
+        layoutVisibleRows()
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
         if let transition, transition.play(in: self, selection: caret.first) {
@@ -441,6 +441,30 @@ class OutlineEditor: NSTextView {
         commitInput()
     }
 
+    // TextKit can place its extra line inside the preceding blank paragraph after an edit.
+    private func layoutVisibleRows() {
+        // Repeated keystrokes can leave the viewport range one edit behind.
+        layoutSubtreeIfNeeded()
+        guard textStorage?.mutableString.hasSuffix("\n") == true,
+              let manager = textLayoutManager,
+              let newline = manager.location(manager.documentRange.endLocation, offsetBy: -1),
+              manager.textViewportLayoutController.viewportRange?.contains(newline) == true else { return }
+        let range = NSTextRange(location: newline)
+        manager.ensureLayout(for: range)
+        guard let parts = manager.textLayoutFragment(for: newline)?.textLineFragments,
+              let extra = parts.last, extra.characterRange.length == 0,
+              let previous = parts.dropLast().last,
+              extra.typographicBounds.minY < previous.typographicBounds.maxY else { return }
+
+        // Measure with the final paragraph's typing style without changing NSTextView's selection.
+        let current = manager.textSelections
+        let tail = NSTextSelection(manager.documentRange.endLocation, affinity: .downstream)
+        tail.typingAttributes = typingAttributes
+        manager.textSelections = [tail]
+        manager.ensureLayout(for: range)
+        manager.textSelections = current
+    }
+
     private func commitInput() {
         guard inputDepth == 0, !hasMarkedText(), let (line, lastRow, suffix, before, typing) = pending,
               let storage = textStorage else { return }
@@ -454,6 +478,7 @@ class OutlineEditor: NSTextView {
         let text = storage.mutableString.substring(with: NSRange(location: line.start, length: end - line.start))
         if lastRow == line.row && !text.contains(where: \.isNewline) {
             changeText(text, at: line.row, before: before, typing: typing)
+            if lines.last?.start == storage.length { layoutVisibleRows() }
         } else {
             let parts = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             do {

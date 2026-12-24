@@ -192,6 +192,75 @@ let here = NSRange(location: NSNotFound, length: 0)
     precondition(view.visibleRows()[2].handle.midY == before)
 }
 
+@MainActor func adjacentBlanks() throws {
+    try load()
+    type("dh")
+    view.insertNewline(nil)
+    view.insertTab(nil)
+    type("다시한번")
+    view.insertNewline(nil)
+    view.insertTab(nil)
+    type("바이크처럼")
+    view.insertNewline(nil)
+    type("멋지게")
+    view.insertNewline(nil)
+    view.insertBacktab(nil)
+    settle()
+    view.insertNewline(nil)
+    settle(0.025)
+    view.moveUp(nil) // Cancel the second Return while it is still moving.
+    type("머")
+    view.deleteBackward(nil)
+    settle(0.025)
+
+    let saved = try view.fileData()
+    precondition(view.layer?.sublayers?.contains { $0.name == "r6.rows" } != true, "P3 interrupted motion")
+    let rows = view.visibleRows()
+    precondition(rows.map(\.depth) == [0, 1, 2, 2, 1, 1] && view.string.hasSuffix("\n\n"))
+    let expected = rows.suffix(2).map { $0.handle.midY }
+    let strip = CGRect(x: rows[4].handle.midX - 6, y: expected[0] - 12, width: 12, height: 54).integral
+    let image = view.bitmapImageRepForCachingDisplay(in: strip)!
+    view.cacheDisplay(in: strip, to: image)
+    let scale = CGFloat(image.pixelsWide) / strip.width
+    // Scan the left edge of each triangle against the adjacent background in either appearance.
+    let ink = (0..<image.pixelsHigh).map { y in
+        let background = image.colorAt(x: 0, y: y)!.brightnessComponent
+        return abs(image.colorAt(x: Int(4 * scale), y: y)!.brightnessComponent - background) > 0.08
+    }
+    let marks = ink.split(separator: false)
+    let centers = marks.map { strip.minY + CGFloat($0.startIndex + $0.endIndex) / (2 * scale) }
+    print("P3 adjacent blanks", "layout", expected, "pixels", centers)
+    precondition(centers.count == 2 && centers[1] - centers[0] >= 22, "P3 overlapping triangles")
+    precondition(marks.allSatisfy { CGFloat($0.count) <= 11 * scale }, "P3 merged triangles")
+    precondition(zip(expected, centers).allSatisfy { abs($0 - $1) < 1 }, "P3 stale triangles")
+    precondition(abs(caret().midY - centers[0]) < 1 && abs(anchor().midY - centers[0]) < 1)
+    view.moveDown(nil)
+    settle(0.03)
+    precondition(abs(caret().midY - centers[1]) < 1 && abs(anchor().midY - centers[1]) < 1)
+    view.moveUp(nil)
+    view.moveUp(nil)
+    view.moveToEndOfLine(nil)
+    type("xy")
+    view.deleteBackward(nil)
+    settle(0.03)
+    let pair = view.visibleRows().suffix(2)
+    precondition(pair.first!.handle.maxY <= pair.last!.handle.minY, "P3 edit above blanks")
+    view.undo(nil)
+    view.undo(nil)
+    try view.verifySaved(saved)
+}
+
+@MainActor func unchangedBlankSuffix() throws {
+    try load("\n\n\n")
+    select(1)
+    view.moveRowUp(nil)
+    settle(0.04)
+    let rows = view.visibleRows()
+    precondition(rows.count == 4 && view.selectedRange() == NSRange(location: 0, length: 0))
+    precondition(rows[2].last.maxY <= rows[3].first.minY)
+    print("P4 sibling swap", rows.map { $0.first.midY })
+}
+
 @MainActor func viewport() throws {
     window.setContentSize(NSSize(width: 360, height: 220))
     settle()
@@ -368,6 +437,8 @@ case nil:
     try levels()
     try input()
     try paintedRows()
+    try unchangedBlankSuffix()
+    try adjacentBlanks()
     try viewport()
 case "--crash":
     try replaceEarlierRow()
