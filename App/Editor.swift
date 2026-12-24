@@ -185,6 +185,8 @@ final class OutlineEditor: NSTextView {
         defer { restoringTree = false }
         textStorage?.setAttributedString(body)
         restore(caret)
+        // Resolve estimated paragraph spacing before the next IME query, even within this event.
+        layoutSubtreeIfNeeded()
         needsDisplay = true
     }
 
