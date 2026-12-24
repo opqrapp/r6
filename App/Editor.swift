@@ -207,18 +207,29 @@ final class OutlineEditor: NSTextView {
         let body = NSMutableAttributedString()
         var hiddenBelow = Int.max
         var styles: [Int: [NSAttributedString.Key: Any]] = [:]
+        // Consecutive rows at one depth share a paragraph style. Build one attributed run.
+        var depth = base
+        var run = ""
+        var offset = 0
+        func appendRun() {
+            let attrs = styles[depth] ?? attributes(for: depth - base)
+            styles[depth] = attrs
+            body.append(NSAttributedString(string: run, attributes: attrs))
+            run = ""
+        }
         for i in range where new.rows[i].depth <= hiddenBelow {
             let row = new.rows[i]
             hiddenBelow = folded.contains(row.id) ? row.depth : Int.max
-            let attrs = styles[row.depth] ?? attributes(for: row.depth - base)
-            styles[row.depth] = attrs
-            lines.append(Line(row: i, start: body.length))
-            let suffix = i + 1 == new.rows.count ? "" : "\n"
-            body.append(NSAttributedString(string: row.text + suffix, attributes: attrs))
+            if !lines.isEmpty { run += "\n" }
+            if row.depth != depth {
+                appendRun()
+                depth = row.depth
+            }
+            lines.append(Line(row: i, start: offset))
+            offset += row.text.utf16.count + 1
+            run += row.text
         }
-        if let last = lines.last, last.row + 1 < new.rows.count {
-            body.deleteCharacters(in: NSRange(location: body.length - 1, length: 1))
-        }
+        appendRun()
         // AppKit briefly puts the insertion point at the end while replacing the document.
         restoringTree = true
         defer { restoringTree = false }

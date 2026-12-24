@@ -55,5 +55,19 @@ func benchmark() throws {
         }
     }
     report("자식 100개가 있는 가지 이동", moves)
+    editor.setSelectedRange(NSRange(location: 40, length: 0))
+    var returns: [Double] = [], deletions: [Double] = []
+    for _ in 0..<100 {
+        autoreleasepool {
+            returns.append(elapsed { editor.insertNewline(nil) })
+            precondition(editor.selectedRange().location == 41)
+            CATransaction.flush()
+            deletions.append(elapsed { editor.deleteBackward(nil) })
+            precondition(editor.selectedRange().location == 40)
+            CATransaction.flush()
+        }
+    }
+    report("Return으로 행 추가", returns)
+    report("Backspace로 행 삭제", deletions)
     try editor.verifySaved(data)
 }
