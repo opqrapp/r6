@@ -1,0 +1,56 @@
+namespace outline
+
+test "file preserves order, IDs and exact Unicode text" {
+    let json = r#"{"version":1,"rows":[{"id":7,"parent":0,"text":"결정"},{"id":2,"parent":7,"text":"목요일 발송"},{"id":5,"parent":2,"text":"가가 👩🏽‍💻\t\"\\"},{"id":4,"parent":7,"text":""},{"id":3,"parent":0,"text":"보류"}]}"#
+    let .Some(tree) = decode(json) else { assert false; return }
+    assert tree.next_id == 8
+    assert tree.rows.len() == 5
+    assert tree.rows[2].depth == 2
+    assert tree.rows[2].text == "가가 👩🏽‍💻\t\"\\"
+    assert tree.rows[3].depth == 1
+    assert encode(tree) == json
+}
+
+test "file rejects malformed or incompatible documents" {
+    assert decode("").is_none()
+    assert decode(r#"{"version":1,"rows":[]}"#).is_none()
+    assert decode(r#"{"version":2,"rows":[{"id":1,"parent":0,"text":""}]}"#).is_none()
+    assert decode(r#"{"version":1,"rows":[{"id":1,"text":"missing parent"}]}"#).is_none()
+    assert decode(r#"{"version":1,"rows":[{"id":1,"id":2,"parent":0,"text":""}]}"#).is_none()
+    assert decode(r#"{"version":1,"rows":[{"id":1,"parent":0,"depth":1,"text":""}]}"#).is_none()
+    assert decode(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":""}]}x"#).is_none()
+}
+
+test "file rejects invalid IDs and noncontiguous branches" {
+    assert decode(r#"{"version":1,"rows":[{"id":0,"parent":0,"text":""}]}"#).is_none()
+    assert decode(r#"{"version":1,"rows":[{"id":1,"parent":1,"text":""}]}"#).is_none()
+    assert decode(r#"{"version":1,"rows":[{"id":2,"parent":3,"text":""}]}"#).is_none()
+    assert decode(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":""},{"id":1,"parent":0,"text":""}]}"#).is_none()
+    assert decode(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":""},{"id":2,"parent":0,"text":""},{"id":3,"parent":1,"text":""}]}"#).is_none()
+    assert decode(r#"{"version":1,"rows":[{"id":18446744073709551615,"parent":0,"text":""}]}"#).is_none()
+    assert decode(r#"{"version":1,"rows":[{"id":18446744073709551616,"parent":0,"text":""}]}"#).is_none()
+}
+
+test "file rejects line separators after JSON unescaping" {
+    let separators: Vec<str> = [r#"\n"#, r#"\r"#, r#"\u000B"#, r#"\u000C"#, r#"\u0085"#, r#"\u2028"#, r#"\u2029"#]
+    for sep in separators {
+        let json = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"앞"#
+        json.push(sep)
+        json.push(r#"뒤"}]}"#)
+        assert decode(json).is_none()
+    }
+}
+
+test "file refuses to save corrupt trees" {
+    let t = Tree { rows: [], next_id: 3 }
+    assert encode(t).is_empty()
+    t.rows.push(Row { id: 1, depth: 0, text: "결정" })
+    t.rows.push(Row { id: 2, depth: 2, text: "미정" })
+    assert encode(t).is_empty()
+    t.rows[1].depth = 1
+    t.rows[1].id = 1
+    assert encode(t).is_empty()
+    t.rows[1].id = 2
+    t.rows[1].text = "내일\n모레"
+    assert encode(t).is_empty()
+}

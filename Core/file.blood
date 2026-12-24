@@ -1,0 +1,47 @@
+namespace outline
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct FileRow { id: u64, parent: u64, text: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Document { version: u64, rows: Vec<FileRow> }
+
+pub fn encode(tree: Tree) -> str {
+    if tree.rows.is_empty() { return "" }
+    let seen = Set.new<u64>()
+    let path: Vec<u64> = []
+    let rows = Vec.with_capacity<FileRow>(tree.rows.len())
+    for row in tree.rows {
+        if row.id == 0 || row.id >= tree.next_id || !seen.insert(row.id) { return "" }
+        if row.depth > path.len() || !valid_text(row.text) { return "" }
+        path.truncate(row.depth)
+        let parent = if row.depth == 0 { 0 } else { path[row.depth - 1] }
+        rows.push(FileRow { id: row.id, parent, text: row.text.clone() })
+        path.push(row.id)
+    }
+    std.json.encode(Document { version: 1, rows })
+}
+
+pub fn decode(text: str) -> Option<Tree> {
+    let .Ok(doc) = try std.json.decode<Document>(text) else { return .None }
+    if doc.version != 1 || doc.rows.is_empty() { return .None }
+    let seen = Set.new<u64>()
+    let path: Vec<u64> = []
+    let rows = Vec.with_capacity<Row>(doc.rows.len())
+    let next_id = 1u64
+    for row in move doc.rows {
+        if row.id == 0 || row.id == std.u64.MAX || !seen.insert(row.id) { return .None }
+        if !valid_text(row.text) { return .None }
+        // In preorder a parent must still be on the path to the previous row.
+        while !path.is_empty() && path[path.len() - 1] != row.parent {
+            path.truncate(path.len() - 1)
+        }
+        if path.is_empty() && row.parent != 0 { return .None }
+        next_id = std.num.max(next_id, row.id + 1)
+        rows.push(Row { id: row.id, depth: path.len(), text: row.text })
+        path.push(row.id)
+    }
+    .Some(Tree { rows, next_id })
+}
