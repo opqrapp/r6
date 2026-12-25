@@ -1,0 +1,42 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+unit=r6-sync.service
+data=/var/lib/r6-sync
+backups=/var/backups/r6-sync
+resume=no
+
+# Install and backup must hold the same lock until the service is back.
+lock_service() {
+    exec 9>/run/r6-sync.lock
+    flock -n 9 || { echo '다른 설치 또는 백업이 진행 중입니다.' >&2; exit 1; }
+}
+
+stop_service() {
+    if systemctl is-active --quiet "$unit"; then resume=yes; fi
+    systemctl stop "$unit" >&2
+}
+
+resume_service() {
+    if [[ $resume == yes ]]; then systemctl start "$unit" >&2; fi
+}
+
+# Copy the complete tree, including SQLite journals and original assets.
+archive_data() (
+    install -d -m 0700 "$backups"
+    temporary=$(mktemp "$backups/.r6-sync-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX")
+    trap 'rm -f "$temporary"' EXIT
+    archive="$backups/${temporary##*/.}.tar.gz"
+    tar -czf "$temporary" -C "$data" .
+    tar -tzf "$temporary" >/dev/null
+    mv "$temporary" "$archive"
+    printf '%s\n' "$archive"
+)
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    lock_service
+    trap resume_service EXIT
+    stop_service
+    archive_data
+fi

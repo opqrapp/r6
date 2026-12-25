@@ -1,0 +1,21 @@
+[Unit]
+Description=r6 workspace sync
+
+[Service]
+Type=exec
+User=r6-sync
+Group=r6-sync
+EnvironmentFile=/etc/r6-sync.env
+StateDirectory=r6-sync
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/r6-server -addr 127.0.0.1:8787 -data /var/lib/r6-sync
+Restart=on-failure
+RestartSec=2s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target
