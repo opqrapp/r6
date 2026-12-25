@@ -497,13 +497,18 @@ class OutlineEditor: NSTextView {
             if lines.last?.start == storage.length { repairTrailingBlank() }
         } else {
             let parts = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            let offset = max(0, (parts.last?.utf16.count ?? 0) - (end - selectedRange().location))
+            if outline.rows[line.row...lastRow].elementsEqual(parts, by: { $0.text.utf8.elementsEqual($1.utf8) }) {
+                // The composition ended without changing the tree. Keep its final caret, not the old selection.
+                present(outline, at: Selection(outline.rows[lastRow].id, offset))
+                return
+            }
             do {
                 guard outline.rows[line.row].id != focusID,
                       let (tree, id) = try outline.editing(.replace, line.row...lastRow, parts.joined(separator: "\n")) else {
                     present(outline, at: before)
                     return
                 }
-                let offset = max(0, (parts.last?.utf16.count ?? 0) - (end - selectedRange().location))
                 replaceTree(tree, at: Selection(id, offset), name: "입력", original: before)
             } catch {
                 present(outline, at: before)
@@ -589,7 +594,17 @@ class OutlineEditor: NSTextView {
         guard let left = Range(NSRange(location: 0, length: start), in: first.text),
               let right = Range(NSRange(location: end, length: last.text.utf16.count - end), in: last.text) else { return }
         let inserted = value.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline })
-        let text = first.text[left] + inserted.joined(separator: "\n") + last.text[right]
+        let replacement = inserted.joined(separator: "\n")
+        // A successful identical replacement still consumes the selection. A rejected edit must not.
+        if range.length == replacement.utf16.count, let storage = textStorage,
+           storage.mutableString.substring(with: range).utf8.elementsEqual(replacement.utf8) {
+            typingEnd = nil
+            let caret = NSRange(location: NSMaxRange(range), length: 0)
+            setSelectedRange(caret)
+            scrollRangeToVisible(caret)
+            return
+        }
+        let text = first.text[left] + replacement + last.text[right]
         let offset = (inserted.count > 1 ? 0 : start) + (inserted.last?.utf16.count ?? 0)
         let op: Edit = newline && a.row == b.row ? .split : .replace
         perform(op, range: a.row...b.row, text: String(text), offset: offset)

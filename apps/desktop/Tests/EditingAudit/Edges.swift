@@ -47,6 +47,16 @@ import AppKit
     check("S1-paste", afterPaste == NSRange(location: text.utf16.count, length: 0) && pasted == text + "한",
           "selection \(afterPaste) stored \(pasted.debugDescription)")
 
+    try load(text)
+    select(n, 1)
+    mark("ㅎ")
+    type("\n")
+    let committed = view.selectedRange()
+    let unchanged = try stored()
+    check("S1-marked", !view.hasMarkedText() && committed == NSRange(location: n + 1, length: 0)
+          && unchanged.utf8.elementsEqual(text.utf8) && window.undoManager?.canUndo == false,
+          "selection \(committed) stored \(unchanged.debugDescription)")
+
     try loadRows([(0, a), (1, b), (0, "CD")])
     view.collapseRow(nil)
     precondition(view.string == a + "\nCD")
