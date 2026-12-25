@@ -1,0 +1,162 @@
+import AppKit
+
+private let sample = "가나다라마바사아자차카타파하"
+
+// Preserve the order of the fixtures. The scroll offset inherited from the previous
+// trial determines whether the bottom pixel of the caret is clipped (seed 707).
+@MainActor private func startViewport(_ scenario: Int) throws {
+    let size = NSSize(width: scenario == 2 || scenario == 4 ? 760 : 360, height: scenario == 2 ? 640 : 220)
+    window.setContentSize(size)
+    try load()
+    settle(0.006)
+    let data: [(Int, String)]
+    switch scenario {
+    case 0: data = (0..<14).map { (0, $0 == 13 ? "" : "행\($0)") }
+    case 1: data = (0..<14).map { (0, $0 >= 12 ? "" : "행\($0)" + String(repeating: sample, count: $0 % 4)) }
+    case 2: data = (0..<12).map { ($0, $0 == 11 ? "" : "행\($0)") }
+    case 3: data = (0..<16).map { ($0 % 4 == 0 ? 0 : $0, $0 >= 13 ? "" : String(repeating: sample, count: $0 % 3)) }
+    case 4: data = [(0, "가"), (1, "나"), (2, "다"), (3, ""), (2, ""), (1, "")]
+    case 5: data = (0..<42).map { (0, $0 >= 39 ? "" : "행\($0)" + String(repeating: sample, count: $0 % 3)) }
+    case 6: data = (0..<36).map { ($0 % 6 == 0 ? 0 : $0, $0 >= 34 ? "" : String(repeating: "테스트🧑🏽‍💻  가", count: $0 % 8)) }
+    case 7: data = (0..<20).map { ($0, $0 == 19 ? "" : String(repeating: "여름 ", count: 28)) }
+    case 8: data = [(0, "A"), (1, String(repeating: sample, count: 80)), (2, ""), (1, ""), (0, "")]
+    case 9:
+        data = (0..<15).map {
+            ($0 == 0 ? 0 : 1, String(repeating: " ", count: 40 * ($0 % 4)) + String(repeating: "가", count: $0 % 2))
+        }
+    case 10:
+        data = (0..<36).map {
+            (
+                $0 % 6 == 0 ? 0 : $0,
+                String(repeating: "abc🤣", count: ($0 % 3) * 4) + String(repeating: "\t", count: $0 % 8)
+            )
+        }
+    case 11: data = (0..<150).map { ($0 % 5 == 0 ? 0 : $0, $0 >= 147 ? "" : String(repeating: sample, count: $0 % 6)) }
+    case 12: data = (0..<6).map { ($0, String(repeating: sample, count: $0 % 3)) }
+    default: data = [(0, "A"), (1, "🇰🇷"), (1, "🐈"), (0, "e\u{301}"), (0, ""), (0, "")]
+    }
+    try loadRows(data)
+    view.moveToEndOfDocument(nil)
+    settle(0.009)
+}
+
+@MainActor private func performViewport(_ op: Character) throws {
+    switch op {
+    case "L": view.moveToBeginningOfLine(nil)
+    case "R": view.moveToEndOfLine(nil)
+    case "U": view.moveUp(nil)
+    case "D": view.moveDown(nil)
+    case "l": view.moveLeft(nil)
+    case "r": view.moveRight(nil)
+    case "T": view.insertTab(nil)
+    case "O": view.insertBacktab(nil)
+    case "u": view.moveRowUp(nil)
+    case "d": view.moveRowDown(nil)
+    case "N": view.insertNewline(nil)
+    case "B": view.deleteBackward(nil)
+    case "F": view.deleteForward(nil)
+    case "Z": view.undo(nil)
+    case "Y": view.redo(nil)
+    case "X": view.moveToEndOfDocument(nil)
+    case "A": view.moveToBeginningOfDocument(nil)
+    case "e": type("👨‍👩‍👧‍👦")
+    case "s": type(String(repeating: sample, count: 2))
+    case "m": window.setContentSize(NSSize(width: 360, height: 220))
+    case "h": window.setContentSize(NSSize(width: 450, height: 480))
+    case "w": window.setContentSize(NSSize(width: 760, height: 640))
+    case "t": window.setContentSize(NSSize(width: 360, height: 640))
+    case "i":
+        mark("ㅅ")
+        mark("서")
+        type("설")
+    case "q":
+        try view.load(view.fileData())
+        view.moveToEndOfDocument(nil)
+    case "b": view.deleteWordBackward(nil)
+    case "f": view.deleteWordForward(nil)
+    case "k": view.deleteToEndOfLine(nil)
+    case "v": view.deleteToBeginningOfLine(nil)
+    case "P": view.moveToBeginningOfParagraph(nil)
+    case "Q": view.moveToEndOfParagraph(nil)
+    case "C": view.collapseRow(nil)
+    case "E": view.expandRow(nil)
+    case "I": view.focusInRow(nil)
+    case "H": view.goHome(nil)
+    case "p": view.pageDown(nil)
+    case "g": view.pageUp(nil)
+    case "j": type("\n가\n나\n")
+    case "W": type(String(repeating: " ", count: 32))
+    case "V": type(String(repeating: "\t", count: 6))
+    default: type(String(op))
+    }
+}
+
+@MainActor private func viewportObservations() -> Set<String> {
+    let position = view.selectedRange().location
+    let visible = view.visibleRect
+    let cursor = caret()
+    let input = anchor()
+    let rows = view.visibleRows()
+    guard position <= view.string.utf16.count else { return ["selection"] }
+    let line = (view.string as NSString).substring(to: position).filter { $0 == "\n" }.count
+    var found = Set<String>()
+    if cursor.height == 0 { found.insert("hidden") }
+    if abs(cursor.midY - input.midY) > 1 || abs(cursor.minX - input.minX) > 1 { found.insert("anchor") }
+    if cursor.minY < visible.minY - 1 || cursor.maxY > visible.maxY + 1 { found.insert("outsideY") }
+    if cursor.minX < visible.minX - 1 || cursor.minX > visible.maxX + 1 { found.insert("outsideX") }
+    if let active = rows.first(where: { $0.index == line }) {
+        if cursor.midY < active.first.minY || cursor.midY > active.last.maxY { found.insert("wrongLine") }
+        if active.first.width == 0 && abs(cursor.minX - active.first.minX) > 1 { found.insert("blankX") }
+    } else {
+        found.insert("missing")
+    }
+    for row in rows {
+        let indent = min(24 * CGFloat(row.depth), max(0, view.bounds.width - 210))
+        if row.first.minX > visible.maxX - 1 { found.insert("invisibleText") }
+        if abs(row.first.minX - 51 - indent) > 0.75 { found.insert("indent") }
+        if visible.contains(row.handle) && view.paintedHandle(for: row) != row.handle { found.insert("paint") }
+    }
+    for (a, b) in zip(rows, rows.dropFirst()) {
+        let delta = b.first.midY - a.last.midY
+        if delta < 22 { found.insert("overlap") }
+        if abs(delta - RowLayout.lineHeight) > 0.75 { found.insert("spacing") }
+        if a.index + 1 != b.index { found.insert("skip") }
+    }
+    return found
+}
+
+// Keep every observation from the exploratory run. Check caret disappearance
+// separately from soft-wrap affinity, partial clipping and exact paint coordinates.
+@MainActor func viewportStress(seed: UInt64) throws -> Int {
+    let pool = Array("UUUDDNNTOudBBFZZYLRllrrsqeiXAX가나bfkvPQCCEIHHppggjjWVmmhtw")
+    var random = EditRandom(state: seed)
+    var counts = [String: Int]()
+    var failed = 0
+    for trial in 0..<84 {
+        try autoreleasepool {
+            let scenario = trial % 14
+            let choices = pool + Array([2, 4].contains(scenario) ? "mtwhmtwh" : "mw")
+            try startViewport(scenario)
+            var path = ""
+            var seen = Set<String>()
+            for _ in 0..<25 {
+                let op = random.pick(choices)
+                path.append(op)
+                try performViewport(op)
+                settle(0.001)
+                let fresh = viewportObservations().subtracting(seen)
+                guard !fresh.isEmpty else { continue }
+                settle(0.022)
+                for issue in fresh.intersection(viewportObservations()).sorted() {
+                    print("viewport", seed, "trial", trial, scenario, issue, path)
+                    if issue == "outsideY" { print("clip", view.visibleRect, "caret", caret()) }
+                    counts[issue, default: 0] += 1
+                    seen.insert(issue)
+                }
+            }
+            if !seen.subtracting(["anchor", "outsideY", "paint"]).isEmpty { failed += 1 }
+        }
+    }
+    print("viewport", seed, "84 × 25 failed", failed, counts.sorted { $0.key < $1.key })
+    return failed
+}

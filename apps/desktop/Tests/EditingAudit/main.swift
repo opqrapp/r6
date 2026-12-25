@@ -615,7 +615,7 @@ let here = NSRange(location: NSNotFound, length: 0)
 }
 
 func usage() -> Never {
-    print("usage: apps/desktop/Tests/EditingAudit/run.sh [--no-motion] [--composition [SEED ...] | --stress [SEED ...] | --trial SEED NUMBER | --edges [SEED ...] | --probes [SEED ...] | --ranges [SEED ...] | --crash]")
+    print("usage: apps/desktop/Tests/EditingAudit/run.sh [--no-motion] [--viewport [SEED ...] | --composition [SEED ...] | --stress [SEED ...] | --trial SEED NUMBER | --edges [SEED ...] | --probes [SEED ...] | --ranges [SEED ...] | --crash]")
     exit(2)
 }
 
@@ -632,11 +632,14 @@ case nil:
     try viewport()
 case "--crash" where arguments.count == 1:
     try replaceEarlierRow()
-case "--composition", "--stress", "--edges", "--probes", "--ranges":
+case "--viewport", "--composition", "--stress", "--edges", "--probes", "--ranges":
     let seeds = arguments.dropFirst().compactMap { UInt64($0) }
     guard seeds.count == arguments.count - 1 else { usage() }
     var failures = 0
-    if arguments.first == "--composition" {
+    if arguments.first == "--viewport" {
+        let original: [UInt64] = [42424, 77771, 318, 16, 20002, 261225, 909, 808, 707, 100000007]
+        for seed in seeds.isEmpty ? original : seeds { failures += try viewportStress(seed: seed) }
+    } else if arguments.first == "--composition" {
         try selectedMarkBeforeReplacement()
         try selectedMarkAfterReplacement()
         try movePastMarkedBreak()
