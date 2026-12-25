@@ -24,7 +24,8 @@ if pgrep -fx "$binary" >/dev/null; then
 fi
 ./script/build_core.sh
 
-sources=(packages/outline-swift/Sources/*.swift apps/desktop/Sources/*.swift apps/desktop/main.swift)
+source ./script/swift_sources.sh
+collect_swift_sources app
 mkdir -p .build/swift
 # swiftc needs stable paths for the module build record and each source's outputs.
 /usr/bin/jq -n --args '

@@ -56,9 +56,10 @@ print("failed", failed)
 if failed != 0 { exit(1) }
 SWIFT
 } > "$scratch/main.swift"
+source ./script/swift_sources.sh
+collect_swift_sources replay "$scratch/main.swift"
 xcrun swiftc -O -j 5 -swift-version 6 -target arm64-apple-macos15.0 \
-    -import-objc-header .build/outline.h packages/outline-swift/Sources/*.swift \
-    apps/desktop/Sources/*.swift "$scratch/main.swift" .build/liboutline.a -o "$scratch/check"
+    -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o "$scratch/check"
 result=0
 "$scratch/check" || result=$?
 "$scratch/check" --no-motion || result=$?
