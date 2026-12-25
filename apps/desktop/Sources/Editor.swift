@@ -339,6 +339,15 @@ class OutlineEditor: NSTextView {
         // Restoring paragraph spacing can move the caret below the visible bottom edge.
         repairTrailingBlank()
         scrollRangeToVisible(selectedRange())
+        // A multiline edit can leave the viewport range short of the bottom row.
+        // If the next fragment is already visible, include it in TextKit's drawing pass.
+        if lines.count > oldLines.count, let manager = textLayoutManager,
+           let end = manager.textViewportLayoutController.viewportRange?.endLocation,
+           end.compare(manager.documentRange.endLocation) == .orderedAscending,
+           let next = manager.textLayoutFragment(for: end),
+           next.layoutFragmentFrame.minY + textContainerOrigin.y < visibleRect.maxY {
+            manager.textViewportLayoutController.layoutViewport()
+        }
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
         if let transition {
