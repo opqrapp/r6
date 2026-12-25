@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+
+# Run checks in real bundles with disposable Application Support and defaults.
+home=$(mktemp -d "$PWD/.build/profile.XXXXXXXX")
+trap 'find "$home" -depth -delete' EXIT
+id="com.opqrapp.r6.dev.$(uuidgen)"
+for mode in local sync; do
+  if [[ $mode == sync && " $* " != *" --sync "* ]]; then break; fi
+  contents="$home/$mode.app/Contents"
+  mkdir -p "$contents/MacOS"
+  cp .build/checks "$contents/MacOS/r6"
+  if [[ $mode == sync ]]; then
+    mkdir -p "$contents/Helpers"
+    cp .build/r6-sync-server "$contents/Helpers/"
+    id="$id.sync"
+  fi
+  cp apps/desktop/Info.plist "$contents/Info.plist"
+  plutil -replace CFBundleIdentifier -string "$id" "$contents/Info.plist"
+  plutil -replace CFBundleName -string "r6 Test · $mode" "$contents/Info.plist"
+  CFFIXED_USER_HOME="$home" "$contents/MacOS/r6" --check-worktree "$mode"
+  if [[ $mode == sync ]]; then
+    CFFIXED_USER_HOME="$home" "$contents/MacOS/r6" --check-worktree --restart "$mode"
+  fi
+done

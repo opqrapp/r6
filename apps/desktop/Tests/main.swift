@@ -5,8 +5,20 @@ final class TestEditor: OutlineEditor {
     override var editingPasteboard: NSPasteboard { board }
 }
 
-try checkCore()
 let app = NSApplication.shared
+if CommandLine.arguments.contains("--check-worktree") {
+    Task { @MainActor in
+        do {
+            try await checkWorktreeProfile()
+            exit(EXIT_SUCCESS)
+        } catch {
+            FileHandle.standardError.write(Data("워크트리 검사 실패 \(error)\n".utf8))
+            exit(EXIT_FAILURE)
+        }
+    }
+    RunLoop.main.run()
+}
+try checkCore()
 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 480),
                       styleMask: .titled, backing: .buffered, defer: false)
 let editor = TestEditor(frame: window.contentView!.bounds)
