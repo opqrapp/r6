@@ -1,0 +1,106 @@
+package main
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/oauth2"
+
+	"r6/server/internal/auth"
+	"r6/server/internal/catalog"
+)
+
+func TestLoginAPIRequiresFreshProof(t *testing.T) {
+	h := serve(t, t.TempDir())
+	start, finish := "/v1/auth/google/start", "/v1/auth/google/finish"
+	if raw := expect(t, requestAs(h, "", "POST", start, "{}"), 503); !strings.Contains(raw, "google-not-configured") {
+		t.Fatal(raw)
+	}
+	path := filepath.Join(t.TempDir(), "installed.json")
+	if err := os.WriteFile(path, []byte(`{"installed":{"client_id":"dev-test.apps.googleusercontent.com","client_secret":"fake"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	h.google, err = googleConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := fmt.Sprintf(`{"redirectURI":"http://127.0.0.1:12345/callback","codeChallenge":%q}`, oauth2.S256ChallengeFromVerifier(auth.Secret()))
+	raw := expect(t, requestAs(h, "", "POST", start, input), 200)
+	var attempt auth.Challenge
+	if err := json.Unmarshal([]byte(raw), &attempt); err != nil || attempt.AttemptID == "" || attempt.Nonce == "" || attempt.ClientID == "" || !attempt.ExpiresAt.After(time.Now()) || strings.Contains(raw, "fake") {
+		t.Fatal(raw)
+	}
+	body := fmt.Sprintf(`{"attemptID":%q,"code":"test","verifier":%q}`, attempt.AttemptID, auth.Secret())
+	expect(t, requestAs(h, "", "POST", finish, body), 401)
+	expect(t, requestAs(h, "", "POST", finish, `{"userID":"client-selected"}`), 400)
+	expect(t, requestAs(h, "", "POST", start, strings.Repeat("x", 65537)), 413)
+	expect(t, requestAs(h, "", "GET", "/v1/me", ""), 401)
+	var me catalog.Profile
+	raw = expect(t, call(h, "GET", "/v1/me", ""), 200)
+	if err := json.Unmarshal([]byte(raw), &me); err != nil || me.Email != "a@example.invalid" || len(me.Organizations) != 1 || me.PersonalOrganizationID == "" || strings.Contains(raw, testToken) {
+		t.Fatal(raw)
+	}
+}
+
+func TestMembershipRemovedWhileUploading(t *testing.T) {
+	for _, asset := range []bool{true, false} {
+		h := serve(t, t.TempDir())
+		a := login(t, h, "a", testToken)
+		method, path, data := "POST", changes, seed
+		if asset {
+			data = "test-asset"
+			method, path = "PUT", prefix+"/assets/"+checksum(data)
+		}
+		reader, writer := io.Pipe()
+		r := httptest.NewRequest(method, path, reader)
+		r.Header.Set("Authorization", "Bearer "+testToken)
+		r.ContentLength = int64(len(data))
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			reader.Close()
+			done <- w
+		}()
+		if _, err := io.WriteString(writer, data[:1]); err != nil {
+			t.Fatal(err)
+		}
+		sqlExec(t, fixtureDB(t, h), "DELETE FROM memberships WHERE user_id=?", a.UserID)
+		if _, err := io.WriteString(writer, data[1:]); err != nil {
+			t.Fatal(err)
+		}
+		writer.Close()
+		expect(t, <-done, 404)
+		sqlExec(t, fixtureDB(t, h), "INSERT INTO memberships VALUES(?,?,'admin')", a.UserID, a.PersonalOrganizationID)
+		expect(t, call(h, "HEAD", path, ""), 404)
+	}
+}
+
+func TestAdmissionBounds(t *testing.T) {
+	h := serve(t, t.TempDir())
+	profile := login(t, h, "a", testToken)
+	for range 16 {
+		done := h.limits.poll(profile.UserID)
+		if done == nil {
+			t.Fatal("poll quota applied too early")
+		}
+		defer done()
+	}
+	w := call(h, "GET", changes+"?wait=1", "")
+	expect(t, w, 429)
+	if w.Header().Get("Retry-After") == "" {
+		t.Fatal("missing backoff")
+	}
+	expect(t, call(h, "GET", changes, ""), 200)
+	h.limits.calls["login"] = 120
+	expect(t, call(h, "POST", "/v1/auth/google/start", "{}"), 429)
+	expect(t, requestAs(h, probeToken, "GET", "/internal/status?wait=0", ""), 200)
+}

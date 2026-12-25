@@ -47,7 +47,7 @@ func TestRequestLimits(t *testing.T) {
 		{"POST", changes, maxPayload + 1},
 	} {
 		r := httptest.NewRequest(test.method, test.path, nil)
-		r.Header.Set("Authorization", "Bearer secret")
+		r.Header.Set("Authorization", "Bearer "+testToken)
 		r.ContentLength = test.size
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)

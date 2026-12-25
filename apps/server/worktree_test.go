@@ -29,8 +29,12 @@ func TestWorktreeRestart(t *testing.T) {
 		t.Cleanup(func() { parent.Close() })
 		ready := make(worktreeReady, 1)
 		done := make(chan error, 1)
-		server := &http.Server{Handler: serve(t, dir)}
-		go func() { done <- serveWorktree(server, dir, input, ready) }()
+		handler, err := newHandler(dir, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := &http.Server{Handler: handler}
+		go func() { done <- handler.serveWorktree(server, input, ready) }()
 		select {
 		case line := <-ready:
 			url, ok := strings.CutSuffix(line, "\n")
@@ -52,7 +56,7 @@ func TestWorktreeRestart(t *testing.T) {
 		if response.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("expected authentication, got %d", response.StatusCode)
 		}
-		err = serveWorktree(&http.Server{}, dir, strings.NewReader(""), io.Discard)
+		err = handler.serveWorktree(&http.Server{}, strings.NewReader(""), io.Discard)
 		if !errors.Is(err, syscall.EWOULDBLOCK) {
 			t.Fatalf("expected exclusive server directory lock, got %v", err)
 		}
@@ -78,6 +82,10 @@ func TestWorktreeRejectsPortChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer busy.Close()
+	handler, err := newHandler(dir, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	port := filepath.Join(dir, "port")
 	for _, value := range []string{"", "0", "8787", "65536", "12345extra", strconv.Itoa(busy.Addr().(*net.TCPAddr).Port)} {
 		if value != "" {
@@ -86,7 +94,7 @@ func TestWorktreeRejectsPortChanges(t *testing.T) {
 			}
 		}
 		var output strings.Builder
-		err := serveWorktree(&http.Server{}, dir, strings.NewReader(""), &output)
+		err := handler.serveWorktree(&http.Server{}, strings.NewReader(""), &output)
 		if err == nil || output.Len() > 0 {
 			t.Fatalf("silently replaced missing, invalid or occupied port %q", value)
 		}

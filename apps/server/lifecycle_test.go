@@ -45,10 +45,7 @@ func TestSocketActivationRequiresThisProcessAndOneListener(t *testing.T) {
 
 func TestShutdownReleasesIdlePollsWithoutReacquiringSlots(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h, err := newHandler(t.TempDir(), "secret")
-		if err != nil {
-			t.Fatal(err)
-		}
+		h := serve(t, t.TempDir())
 		responses := make(chan *httptest.ResponseRecorder, 8)
 		for range cap(responses) {
 			go func() { responses <- call(h, "GET", changes+"?wait=20", "") }()
@@ -72,10 +69,7 @@ func TestShutdownReleasesIdlePollsWithoutReacquiringSlots(t *testing.T) {
 }
 
 func TestShutdownStillChecksTheFirstPage(t *testing.T) {
-	h, err := newHandler(t.TempDir(), "secret")
-	if err != nil {
-		t.Fatal(err)
-	}
+	h := serve(t, t.TempDir())
 	close(h.stopping)
 	expect(t, call(h, "GET", changes+"?wait=20&after=1", ""), 409)
 	expect(t, call(h, "POST", changes, seed), 200)
@@ -86,10 +80,7 @@ func TestShutdownStillChecksTheFirstPage(t *testing.T) {
 
 func TestSimultaneousPollExpiryIncludesInitialSlotWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h, err := newHandler(t.TempDir(), "secret")
-		if err != nil {
-			t.Fatal(err)
-		}
+		h := serve(t, t.TempDir())
 		for range cap(h.slots) {
 			h.slots <- struct{}{}
 		}
@@ -158,7 +149,7 @@ func TestTransferProbeCountsOnlyActiveBodies(t *testing.T) {
 	}
 	check := func(want string) {
 		t.Helper()
-		if got := call(h, "HEAD", changes, "").Header().Get(header); got != want {
+		if got := requestAs(h, probeToken, "HEAD", "/internal/status", "").Header().Get(header); got != want {
 			t.Fatalf("transfer activity %q, want %q", got, want)
 		}
 	}
@@ -175,7 +166,7 @@ func TestTransferProbeCountsOnlyActiveBodies(t *testing.T) {
 		{"GET", changes, "", "1", 200},
 	} {
 		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
-		r.Header.Set("Authorization", "Bearer secret")
+		r.Header.Set("Authorization", "Bearer "+testToken)
 		w := httptest.NewRecorder()
 		checked := false
 		h.ServeHTTP(transferProbe{w, func() {

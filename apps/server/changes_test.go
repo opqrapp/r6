@@ -21,18 +21,9 @@ const (
 	seed    = `{"workspace":"` + ws + `","operation":"` + ws + `","seed":true,"changes":[],"assets":[]}`
 )
 
-func serve(t *testing.T, dir string) http.Handler {
-	t.Helper()
-	h, err := newHandler(dir, "secret")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return h
-}
-
 func call(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
-	r.Header.Set("Authorization", "Bearer secret")
+	r.Header.Set("Authorization", "Bearer "+testToken)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
@@ -60,7 +51,7 @@ func events(t *testing.T, h http.Handler, after int) page {
 func TestAuthorizationAndIsolation(t *testing.T) {
 	dir := t.TempDir()
 	for _, invalid := range []string{"", " ", "x\n", strings.Repeat("a", 4097)} {
-		if _, err := newHandler(dir, invalid); err == nil {
+		if validToken(invalid) {
 			t.Fatal("accepted invalid token")
 		}
 	}
@@ -123,7 +114,7 @@ func TestHistoryAndReceiptAfterRestart(t *testing.T) {
 	if len(batch.Events) != 2 || batch.Events[0].Seq != 65 || batch.Events[1].Seq != 66 || batch.HasMore {
 		t.Fatal(batch)
 	}
-	db, err := openDB(t.Context(), filepath.Join(dir, ws))
+	db, err := openDB(t.Context(), filepath.Join(dir, "v2", ws))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +132,7 @@ func TestLongPollAndConcurrentSeed(t *testing.T) {
 	defer cancel()
 	go func() {
 		r := httptest.NewRequestWithContext(ctx, "GET", changes+"?wait=20", nil)
-		r.Header.Set("Authorization", "Bearer secret")
+		r.Header.Set("Authorization", "Bearer "+testToken)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		done <- w

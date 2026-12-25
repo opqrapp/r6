@@ -45,7 +45,7 @@ func TestAtomicMoveAndOfflineFollowup(t *testing.T) {
 	if batch := events(t, h, 1); len(batch.Events) != 2 || batch.Events[0].Payload != move || batch.Events[1].Payload != next {
 		t.Fatalf("unexpected log: %+v", batch)
 	}
-	db, err := openDB(t.Context(), filepath.Join(dir, ws))
+	db, err := openDB(t.Context(), filepath.Join(dir, "v2", ws))
 	if err != nil {
 		t.Fatal(err)
 	}
