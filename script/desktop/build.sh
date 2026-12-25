@@ -32,6 +32,7 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/$name.app"
 contents="$app/Contents"
 mkdir -p "$contents"/{MacOS,Frameworks,Resources}
+cp apps/desktop/Sources/Auth/GoogleSignIn.png "$contents/Resources/"
 binary="$contents/MacOS/r6"
 xcrun swiftc -O -whole-module-optimization -num-threads 8 -D R6_RELEASE \
   -swift-version 6 -target arm64-apple-macos15.0 -module-name R6 \

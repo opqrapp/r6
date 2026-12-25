@@ -3,9 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ./script/check_structure.sh
 Tests/WorktreeDev/run.sh
+mkdir -p .build
+(cd apps/server && go build -o ../../.build/r6-sync-server . && go build -o ../../.build/r6-test-fixture ./cmd/r6-test-fixture)
 if [[ " $* " == *" --sync "* ]]; then
-  mkdir -p .build
-  (cd apps/server && go test ./... && go build -o ../../.build/r6-sync-server .)
+  (cd apps/server && go test ./...)
   python3 apps/server/deploy/test-handoff.py .build/r6-sync-server
 fi
 ./script/build_core.sh --test

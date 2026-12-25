@@ -7,6 +7,8 @@ trap 'find "$fixture" -depth -delete' EXIT
 mkdir -p "$fixture"/{script,bin,apps/desktop,apps/server}
 cp script/{build_and_run,dev_worktree,server,swift_sources}.sh "$fixture/script/"
 cp apps/desktop/Info.plist "$fixture/apps/desktop/"
+mkdir -p "$fixture/apps/desktop/Sources/Auth"
+cp apps/desktop/Sources/Auth/GoogleSignIn.png "$fixture/apps/desktop/Sources/Auth/"
 cd "$fixture"
 
 # Use real Git directory resolution without registering any worktree in the checkout.
@@ -78,7 +80,7 @@ done
 id="com.opqrapp.r6.dev.$(cat first/r6-dev-id)"
 [[ $(value "$dev" CFBundleIdentifier) == "$id" ]]
 [[ $(value "$dev" CFBundleName) == "r6 Dev · ${PWD##*/}" ]]
-[[ ! -e "$dev/Contents/Helpers" ]]
+[[ -f "$dev/Contents/Helpers/r6-sync-server" ]]
 "$build" --with-sync --build
 [[ $(value "$sync" CFBundleIdentifier) == "$id.sync" ]]
 [[ $(value "$sync" CFBundleName) == "r6 Dev Sync · ${PWD##*/}" ]]

@@ -72,6 +72,10 @@ jobs:
           tar -xzf "$archive" -C blood
           chmod +x blood/blood
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/server/go.mod
+          cache: false
       - name: 데스크톱과 릴리스 절차 검사
         run: |
           git branch main refs/remotes/origin/main

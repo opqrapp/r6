@@ -6,10 +6,14 @@ final class TestEditor: OutlineEditor {
 }
 
 let app = NSApplication.shared
+// NSDocumentController is a process singleton. Register our subclass before any document activity.
+let testSession = AuthSession()
+let testDocuments = AuthDocumentController(session: testSession)
+precondition(NSDocumentController.shared === testDocuments)
 if CommandLine.arguments.contains("--check-worktree") {
     Task { @MainActor in
         do {
-            try await checkWorktreeProfile()
+            try await checkWorktreeProfile(session: testSession, documents: testDocuments)
             exit(EXIT_SUCCESS)
         } catch {
             FileHandle.standardError.write(Data("워크트리 검사 실패 \(error)\n".utf8))
@@ -254,15 +258,14 @@ try checkWorkspaceApplication()
 try checkWorkspaceSyncUI()
 try checkWorkspaceSyncStore()
 try checkSyncEndpoint()
-if CommandLine.arguments.contains("--sync") {
-    Task { @MainActor in
-        do {
-            try await checkSyncRoundTrip()
-            exit(EXIT_SUCCESS)
-        } catch {
-            FileHandle.standardError.write(Data("동기화 검사 실패 \(error)\n".utf8))
-            exit(EXIT_FAILURE)
-        }
+Task { @MainActor in
+    do {
+        try await checkAuth(testDocuments)
+        if CommandLine.arguments.contains("--sync") { try await checkSyncRoundTrip() }
+        exit(EXIT_SUCCESS)
+    } catch {
+        FileHandle.standardError.write(Data("인증·동기화 검사 실패 \(error)\n".utf8))
+        exit(EXIT_FAILURE)
     }
-    RunLoop.main.run()
 }
+RunLoop.main.run()

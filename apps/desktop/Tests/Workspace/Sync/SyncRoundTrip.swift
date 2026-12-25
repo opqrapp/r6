@@ -25,8 +25,10 @@ private func eventually(_ predicate: () throws -> Bool) async throws {
 func checkSyncRoundTrip() async throws {
     let fixture = try SyncServerFixture()
     defer { fixture.cleanUp() }
-    try fixture.start()
     let first = try fixture.store("A")
+    _ = try SyncServerFixture.seed(directory: fixture.directory.appending(component: "server"),
+                                   token: fixture.token, workspace: first.id)
+    try fixture.start()
     let endpoint = try fixture.endpoint(first.id)
     let server = endpoint.binding.server
     try requireSync(try await !endpoint.exists())
@@ -80,10 +82,8 @@ func checkSyncRoundTrip() async throws {
     try await checkCancelledDownload(fixture, endpoint, existing: first.url)
     try await checkFilesAndMove(fixture, sender: sender, receiver: receiver)
     try await checkLive(doc.id, sender: sender, receiver: receiver)
-    if CommandLine.arguments.contains("--sync-keychain") {
-        try await checkSyncKeychain(fixture, endpoint: endpoint, sender: sender, document: doc.id)
-        try await receiver.synchronize()
-    }
+    try await checkSessionWindow(fixture, endpoint: endpoint, sender: sender, document: doc.id)
+    try await receiver.synchronize()
     try edit(a, doc.id, row: 0, text: "서버판")
     try edit(b, doc.id, row: 0, text: "보존할 초안")
     let pending = try b.pendingSync()

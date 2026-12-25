@@ -70,13 +70,12 @@ stop_app() {
         where app.bundleURL?.path == CommandLine.arguments[1] { app.terminate() }' "$1"
     wait_for_exit "$app_binary"
   fi
-  if [[ $1 == "$sync_bundle" ]]; then wait_for_exit "$helper"; fi
+  if [[ $linked_dev == true ]]; then wait_for_exit "$1/Contents/Helpers/r6-sync-server"; fi
 }
 
 identifier="com.opqrapp.r6.$channel"
 bundle="$PWD/dist/$channel/$name.app"
 sync_bundle="$PWD/dist/dev-sync/r6 Dev Sync.app"
-helper="$sync_bundle/Contents/Helpers/r6-sync-server"
 if [[ $mode == --stop ]]; then
   stop_app "$bundle"
   stop_app "$sync_bundle"
@@ -114,7 +113,8 @@ xcrun swiftc -Onone -j 8 -incremental -output-file-map .build/swift/outputs.json
   -swift-version 6 -target arm64-apple-macos15.0 -module-name R6 \
   -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o .build/r6
 
-mkdir -p "$bundle/Contents/MacOS"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+cp apps/desktop/Sources/Auth/GoogleSignIn.png "$bundle/Contents/Resources/"
 info="$bundle/Contents/Info.plist"
 cp apps/desktop/Info.plist "$info"
 plutil -replace CFBundleIdentifier -string "$identifier" "$info"
@@ -125,7 +125,8 @@ if [[ $linked_dev == true || $channel == beta ]]; then
   done
 fi
 cp .build/r6 "$binary"
-if [[ $with_sync == true ]]; then
+if [[ $linked_dev == true ]]; then
+  helper="$bundle/Contents/Helpers/r6-sync-server"
   mkdir -p "$bundle/Contents/Helpers"
   (cd apps/server && go build -o "$helper" .)
   codesign --force --sign - "$helper"
@@ -141,7 +142,7 @@ case "$mode" in
     sleep 1
     pids=$(binary_pids "$binary")
     [[ -n "$pids" ]] || { echo "$name 실행을 확인하지 못했습니다." >&2; exit 1; }
-    if [[ $with_sync == true ]]; then
+    if [[ $linked_dev == true ]]; then
       server_pids=$(binary_pids "$helper")
       [[ -n "$server_pids" ]] || { echo "$name 전용 서버 실행을 확인하지 못했습니다." >&2; exit 1; }
     fi

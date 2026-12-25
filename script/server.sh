@@ -9,7 +9,11 @@ if [[ ${1:-} == dev ]]; then
     exit 2
   fi
   mkdir -p .build
+  oauth="$HOME/.config/r6/google-oauth-dev.json"
+  [[ -s "$oauth" ]] || { echo "개발용 Google Desktop OAuth JSON을 $oauth 에 저장하세요." >&2; exit 1; }
   (cd apps/server && go build -o ../../.build/r6-sync-server .)
-  exec fnox exec -- .build/r6-sync-server -addr 127.0.0.1:8787 -data "$PWD/.build/dev-data"
+  fnox_command=(fnox)
+  if ! command -v fnox >/dev/null; then fnox_command=(mise exec -- fnox); fi
+  exec "${fnox_command[@]}" exec -- .build/r6-sync-server -google-oauth "$oauth" -addr 127.0.0.1:8787 -data "$PWD/.build/dev-data"
 fi
 exec uv run --script script/ops/server.py "$@"
