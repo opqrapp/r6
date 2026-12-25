@@ -1,6 +1,6 @@
 # r6
 
-r6는 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS 아웃라이너입니다. 하나의 워크스페이스에 폴더와 개요 문서, 일반 파일을 모아 관리합니다.
+r6는 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS 아웃라이너입니다. 워크스페이스마다 폴더와 개요 문서, 일반 파일을 모아 관리합니다. 왼쪽 [탐색기](apps/desktop/README.md#워크스페이스-전환과-관리)에서 여러 워크스페이스를 함께 펼치고 다른 공간의 문서를 같은 창에서 열 수 있습니다.
 
 [데스크톱 앱 사용법과 단축키](apps/desktop/README.md) · [워크스페이스 저장 설계](docs/workspace-storage.md) · [코드 구성 원칙](docs/engineering.md) · [MVP 기획 문서](output/pdf/r6-mvp.pdf)
 
@@ -71,7 +71,7 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 
 `--sync`를 붙이면 Go 1.27로 서버 테스트와 빌드를 실행하고 Python 3으로 [소켓 인계와 요청 처리](apps/server/deploy/test-handoff.py)를 검사합니다. 임시 포트와 임시 워크스페이스로 [Swift와 Go의 왕복 동기화](apps/desktop/Tests/Workspace/Sync/SyncRoundTrip.swift)를 검사합니다. 실행 중인 서버나 개인 인증 토큰은 필요하지 않습니다.
 
-키체인 연동을 검사하려면 `./script/test.sh --sync --sync-keychain --no-motion`을 실행합니다. 임시 계정의 세션과 조직 정보를 키체인에 저장하고 다시 읽은 뒤 해당 시험 항목을 삭제합니다.
+키체인 연동을 검사하려면 `./script/test.sh --sync --sync-keychain --no-motion`을 실행합니다. 임시 계정의 세션과 조직 정보를 키체인에 저장하고 다시 읽은 뒤 해당 시험 항목을 삭제합니다. 같은 창에서 워크스페이스를 바꾸고 돌아왔을 때 실행 취소 기록이 유지되는지, 이름 변경과 휴지통 이동·복원이 반영되는지도 확인합니다.
 
 [편집 회귀 검사](apps/desktop/Tests/EditingAudit/README.md)는 한글 조합과 저장, 실행 취소, 빈 행 들여쓰기, 작은 창에서의 커서 위치와 자동 줄바꿈 후 행 왼쪽 점의 정렬을 확인합니다. `--stress`는 같은 순서로 5,000번 편집해 화면과 저장값, 커서와 입력 기준점, 마지막으로 그린 점과 현재 행의 위치를 비교합니다. 두 검사 스크립트에 `--no-motion`을 붙이면 시스템 설정을 바꾸지 않고 이동 효과를 끌 수 있습니다.
 
