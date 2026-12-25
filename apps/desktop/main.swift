@@ -57,9 +57,24 @@ edit.command("복사하기", #selector(NSText.copy(_:)), "c")
 edit.command("붙여넣기", #selector(NSText.paste(_:)), "v")
 edit.command("모두 선택", #selector(NSText.selectAll(_:)), "a")
 
+let selection = menu("선택")
+selection.command("단어 선택", #selector(NSTextView.selectWord(_:)), "w", .control)
+selection.command("문장 선택", #selector(OutlineEditor.selectSentence(_:)), "s", .control)
+selection.command("문단 선택", #selector(NSTextView.selectParagraph(_:)), "l", [.shift, .command])
+selection.command("가지 선택", #selector(OutlineEditor.selectBranch(_:)), "b", [.shift, .command])
+selection.addItem(.separator())
+selection.command("선택 확장", #selector(OutlineEditor.expandSelection(_:)),
+                  String(Unicode.Scalar(NSUpArrowFunctionKey)!), [.option, .command])
+selection.command("선택 축소", #selector(OutlineEditor.contractSelection(_:)),
+                  String(Unicode.Scalar(NSDownArrowFunctionKey)!), [.option, .command])
+
 let outline = menu("개요")
-outline.command("들여쓰기", #selector(OutlineEditor.indentRow(_:)))
-outline.command("내어쓰기", #selector(OutlineEditor.outdentRow(_:)))
+outline.command("텍스트 · 개요 모드 전환", #selector(OutlineEditor.toggleOutlineMode(_:)))
+outline.addItem(.separator())
+outline.command("들여쓰기", #selector(OutlineEditor.indentRow(_:)),
+                String(Unicode.Scalar(NSRightArrowFunctionKey)!), [.control, .command])
+outline.command("내어쓰기", #selector(OutlineEditor.outdentRow(_:)),
+                String(Unicode.Scalar(NSLeftArrowFunctionKey)!), [.control, .command])
 outline.addItem(.separator())
 outline.command("위로 이동", #selector(OutlineEditor.moveRowUp(_:)),
                 String(Unicode.Scalar(NSUpArrowFunctionKey)!), [.control, .command])
@@ -68,6 +83,8 @@ outline.command("아래로 이동", #selector(OutlineEditor.moveRowDown(_:)),
 outline.addItem(.separator())
 outline.command("접기", #selector(OutlineEditor.collapseRow(_:)), "9")
 outline.command("펼치기", #selector(OutlineEditor.expandRow(_:)), "0")
+outline.command("하위 행까지 접기", #selector(OutlineEditor.collapseCompletely(_:)), "9", [.option, .command])
+outline.command("하위 행까지 펼치기", #selector(OutlineEditor.expandCompletely(_:)), "0", [.option, .command])
 outline.addItem(.separator())
 outline.command("이 가지에 집중", #selector(OutlineEditor.focusInRow(_:)),
                 String(Unicode.Scalar(NSRightArrowFunctionKey)!), [.option, .command])

@@ -14,12 +14,18 @@ class OutlineEditor: NSTextView {
         let last: UInt64
         let start: Int
         let end: Int
+        let outline: Bool
+        let reversed: Bool?
+        var additional: [Selection] = []
 
-        init(_ id: UInt64, _ offset: Int, through last: UInt64? = nil, end: Int? = nil) {
+        init(_ id: UInt64, _ offset: Int, through last: UInt64? = nil, end: Int? = nil,
+             outline: Bool = false, reversed: Bool? = nil) {
             first = id
             self.last = last ?? id
             start = offset
             self.end = end ?? offset
+            self.outline = outline
+            self.reversed = reversed
         }
     }
 
@@ -29,6 +35,21 @@ class OutlineEditor: NSTextView {
     private var keepCaretOnLiveResize = false
     private var deepestLevel = 0
     private var folded: Set<UInt64> = []
+    // Until row navigation begins, Escape preserves the exact text selection.
+    private var selectingUp: Bool?
+    private var selectionHistory: [NSRange] = []
+    var isOutlineMode = false {
+        didSet {
+            guard isOutlineMode != oldValue else { return }
+            selectingUp = nil
+            typingEnd = nil
+            selectionHistory.removeAll()
+            insertionPointColor = isOutlineMode ? .clear : .systemOrange
+            selectedTextAttributes[.backgroundColor] = isOutlineMode ? NSColor.clear : NSColor.selectedTextBackgroundColor
+            updateInsertionPointStateAndRestartTimer(true)
+            needsDisplay = true
+        }
+    }
     private var focusPath: [(id: UInt64, wasFolded: Bool)] = []
     private var focusID: UInt64? { focusPath.last?.id }
     private var pending: (line: Line, lastRow: Int, suffix: Int, before: Selection, typing: Bool)?
@@ -63,7 +84,7 @@ class OutlineEditor: NSTextView {
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
         setAccessibilityLabel("개요 편집기")
-        setAccessibilityHelp("Command 9로 접고 Command 0으로 펼칩니다. Option Command 오른쪽 화살표로 집중하고 왼쪽 화살표로 돌아갑니다.")
+        setAccessibilityHelp("Escape로 행을 선택하고 Shift 위아래 화살표로 선택을 늘립니다. Command 9로 접고 Command 0으로 펼칩니다. Option Command 오른쪽 화살표로 집중하고 왼쪽 화살표로 돌아갑니다.")
         typingAttributes = attributes(for: 0)
     }
 
@@ -203,11 +224,51 @@ class OutlineEditor: NSTextView {
         return line(at: originalLength - (length - offset))
     }
 
-    private func selection(_ range: NSRange) -> Selection {
-        let first = lines[line(at: range.location)]
-        let last = lines[line(at: NSMaxRange(range))]
-        return Selection(outline.rows[first.row].id, range.location - first.start,
-                         through: outline.rows[last.row].id, end: NSMaxRange(range) - last.start)
+    private func selection() -> Selection {
+        func part(_ range: NSRange) -> Selection {
+            let touched = lineRange(range)
+            let first = lines[touched.lowerBound]
+            let last = lines[touched.upperBound]
+            return Selection(outline.rows[first.row].id, range.location - first.start,
+                             through: outline.rows[last.row].id, end: NSMaxRange(range) - last.start,
+                             outline: isOutlineMode, reversed: selectingUp)
+        }
+        var result = part(selectedRange())
+        if selectedRanges.count > 1 { result.additional = selectedRanges.dropFirst().map { part($0.rangeValue) } }
+        return result
+    }
+
+    // A selection ending at a line break travels with that line, even after reordering.
+    private func lineRange(_ range: NSRange) -> ClosedRange<Int> {
+        let end = NSMaxRange(range)
+        let last = range.length > 0 && selectingUp == nil ? end - 1 : end
+        return line(at: range.location)...line(at: last)
+    }
+
+    var selectedLines: ClosedRange<Int> { lineRange(selectedRange()) }
+
+    // Merge adjacent selections, never the intervening unselected rows.
+    var selectedLineGroups: [ClosedRange<Int>] {
+        var result: [ClosedRange<Int>] = []
+        for value in selectedRanges {
+            let range = lineRange(value.rangeValue)
+            if let last = result.last, range.lowerBound <= last.upperBound + 1 {
+                result[result.count - 1] = last.lowerBound...max(last.upperBound, range.upperBound)
+            } else {
+                result.append(range)
+            }
+        }
+        assert(!result.isEmpty)
+        return result
+    }
+
+    private func textRange(_ range: ClosedRange<Int>, includingBreak: Bool = false) -> NSRange {
+        assert(lines.indices.contains(range.lowerBound) && lines.indices.contains(range.upperBound))
+        let start = lines[range.lowerBound].start
+        let last = lines[range.upperBound]
+        let end = includingBreak && range.upperBound + 1 < lines.count
+            ? lines[range.upperBound + 1].start : last.start + outline.rows[last.row].text.utf16.count
+        return NSRange(location: start, length: end - start)
     }
 
     private func hasChildren(_ row: Int) -> Bool {
@@ -264,6 +325,10 @@ class OutlineEditor: NSTextView {
         let base = new.rows[range.lowerBound].depth
         reveal(caret.first)
         if caret.last != caret.first { reveal(caret.last) }
+        for part in caret.additional {
+            reveal(part.first)
+            if part.last != part.first { reveal(part.last) }
+        }
         lines.removeAll(keepingCapacity: true)
         deepestLevel = 0
         var hiddenBelow = Int.max
@@ -360,12 +425,40 @@ class OutlineEditor: NSTextView {
     }
 
     private func restore(_ caret: Selection) {
-        guard let a = lines.first(where: { outline.rows[$0.row].id == caret.first }),
-              let b = lines.first(where: { outline.rows[$0.row].id == caret.last }) else { return }
-        let start = a.start + min(caret.start, outline.rows[a.row].text.utf16.count)
-        let end = b.start + min(caret.end, outline.rows[b.row].text.utf16.count)
-        let range = NSRange(location: start, length: max(0, end - start))
-        setSelectedRange(range)
+        isOutlineMode = caret.outline
+        selectingUp = caret.reversed
+        selectionHistory.removeAll()
+        func range(for part: Selection) -> NSRange? {
+            guard let first = lines.firstIndex(where: { outline.rows[$0.row].id == part.first }),
+                  let last = lines.firstIndex(where: { outline.rows[$0.row].id == part.last }) else { return nil }
+            let a = lines[first], b = lines[last]
+            // Row selection runs from before the first row to after the last, even when they cross.
+            if isOutlineMode && last < first {
+                if last + 1 == first { return NSRange(location: a.start, length: 0) }
+                if caret.additional.isEmpty { selectingUp = !(part.reversed ?? false) }
+                return textRange((last + 1)...(first - 1), includingBreak: selectingUp == nil)
+            }
+            let start = a.start + min(part.start, outline.rows[a.row].text.utf16.count)
+            let length = outline.rows[b.row].text.utf16.count
+            let end = b.start + min(part.end, lines.last?.row == b.row ? length : length + 1)
+            return NSRange(location: min(start, end), length: abs(end - start))
+        }
+        guard let primary = range(for: caret) else { return }
+        if caret.additional.isEmpty {
+            setSelectedRange(primary)
+        } else {
+            // A dragged endpoint may also reorder or overlap disjoint text selections.
+            let parts = [primary] + caret.additional.compactMap(range(for:))
+            var ranges: [NSRange] = []
+            for part in parts.sorted(by: { $0.location < $1.location }) {
+                if let last = ranges.last, part.location < NSMaxRange(last) || part.location == last.location {
+                    ranges[ranges.count - 1] = NSUnionRange(last, part)
+                } else {
+                    ranges.append(part)
+                }
+            }
+            setSelectedRanges(ranges.map(NSValue.init(range:)), affinity: .downstream, stillSelecting: false)
+        }
     }
 
     private func record(_ name: String, _ action: @escaping @MainActor (OutlineEditor) -> Void) {
@@ -389,7 +482,7 @@ class OutlineEditor: NSTextView {
     private func replaceTree(_ tree: Outline, at caret: Selection, name: String, original: Selection? = nil,
                              motion: RowMotion.Change? = nil) {
         let previous = outline
-        let before = original ?? selection(selectedRange())
+        let before = original ?? selection()
         record(name) { $0.replaceTree(previous, at: before, name: name, motion: motion) }
         present(tree, at: caret, motion: motion)
     }
@@ -406,7 +499,7 @@ class OutlineEditor: NSTextView {
                 && now - (typingEnd?.time ?? 0) < 1
             if !continues {
                 record("입력") { editor in
-                    editor.changeText(old, at: row, before: editor.selection(editor.selectedRange()), restore: before)
+                    editor.changeText(old, at: row, before: editor.selection(), restore: before)
                 }
             }
             typingEnd = typing ? (row, before.start + delta, now) : nil
@@ -487,6 +580,7 @@ class OutlineEditor: NSTextView {
     }
 
     private func beginInput(_ range: NSRange) -> NSRange? {
+        guard !isOutlineMode else { return nil }
         var target = range
         if inputDepth == 0, range.location != NSNotFound, let pending, hasMarkedText(), let storage = textStorage {
             guard (0...storage.length).contains(range.location),
@@ -544,6 +638,7 @@ class OutlineEditor: NSTextView {
     }
 
     override func didChangeText() {
+        selectionHistory.removeAll()
         super.didChangeText()
         if let last = lines.last, textStorage?.mutableString.hasSuffix("\n") == true {
             useTypingStyle(of: last)
@@ -707,6 +802,7 @@ class OutlineEditor: NSTextView {
     }
 
     override func shouldChangeText(in affected: NSRange, replacementString value: String?) -> Bool {
+        guard !isOutlineMode else { return false }
         stopMotion()
         guard let value else { return super.shouldChangeText(in: affected, replacementString: value) }
         // Marked text can already have shifted the start of the following line.
@@ -740,7 +836,7 @@ class OutlineEditor: NSTextView {
             let first = lines[line(at: affected.location)]
             let last = crossesLine ? lines[line(at: NSMaxRange(affected))] : first
             let suffix = storage.length - last.start - outline.rows[last.row].text.utf16.count
-            pending = (first, last.row, suffix, selection(selectedRange()), typing)
+            pending = (first, last.row, suffix, selection(), typing)
         }
         if let pending { useTypingStyle(of: pending.line) }
         return true
@@ -775,9 +871,187 @@ class OutlineEditor: NSTextView {
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
+    private func wordRange(_ range: NSRange) -> NSRange {
+        let paragraph = textRange(selectedLines)
+        guard paragraph.length > 0 else { return range }
+        var probe = range
+        // At the end of a row TextKit otherwise selects the newline as a word.
+        if range.length == 0, range.location == NSMaxRange(paragraph), let source = textStorage?.mutableString {
+            probe = source.rangeOfComposedCharacterSequence(at: range.location - 1)
+        }
+        let word = selectionRange(forProposedRange: probe, granularity: .selectByWord)
+        let clipped = NSIntersectionRange(word, paragraph)
+        return clipped.length == 0 ? range : NSUnionRange(range, clipped)
+    }
+
+    private func sentenceRange(_ range: NSRange) -> NSRange {
+        guard let source = textStorage?.mutableString else { return range }
+        let paragraph = textRange(selectedLines)
+        var result = range
+        source.enumerateSubstrings(in: paragraph, options: [.bySentences, .substringNotRequired]) {
+            _, sentence, enclosing, stop in
+            if enclosing.location > NSMaxRange(range) { stop.pointee = true }
+            let atEnd = range.location == NSMaxRange(paragraph) && range.location == NSMaxRange(enclosing)
+            if NSIntersectionRange(enclosing, range).length > 0 ||
+                (range.length == 0 && (NSLocationInRange(range.location, enclosing) || atEnd)) {
+                result = NSUnionRange(result, sentence)
+            }
+        }
+        return result
+    }
+
+    private func selectRange(_ range: NSRange) {
+        setSelectedRange(range)
+        scrollRangeToVisible(range)
+        if isOutlineMode { needsDisplay = true }
+    }
+
+    override func selectAll(_ sender: Any?) {
+        if isOutlineMode {
+            selectingUp = false
+            selectRange(textRange(0...(lines.count - 1)))
+        } else {
+            super.selectAll(sender)
+        }
+    }
+
+    override func selectWord(_ sender: Any?) {
+        finishComposition()
+        selectRange(wordRange(selectedRange()))
+    }
+
+    @objc func selectSentence(_ sender: Any?) {
+        finishComposition()
+        selectRange(sentenceRange(selectedRange()))
+    }
+
+    override func selectParagraph(_ sender: Any?) {
+        finishComposition()
+        selectRange(textRange(selectedLines, includingBreak: !isOutlineMode))
+    }
+
+    @objc func selectBranch(_ sender: Any?) {
+        finishComposition()
+        selectRange(textRange(branchLines(selectedLines), includingBreak: !isOutlineMode))
+    }
+
+    @objc func expandSelection(_ sender: Any?) {
+        finishComposition()
+        let previous = selectedRange()
+        let rows = selectedLines
+        var next = previous
+        if !isOutlineMode {
+            next = wordRange(previous)
+            if next == previous { next = sentenceRange(previous) }
+            if next == previous { next = NSUnionRange(previous, textRange(rows, includingBreak: true)) }
+        }
+        if next == previous { next = NSUnionRange(previous, textRange(branchLines(rows), includingBreak: !isOutlineMode)) }
+        if next == previous {
+            let depth = outline.rows[lines[rows.lowerBound].row].depth
+            let parent = lines[..<rows.lowerBound].lastIndex { outline.rows[$0.row].depth < depth }
+            let expanded = parent.map { branchLines($0...rows.upperBound) } ?? 0...lines.index(before: lines.endIndex)
+            next = textRange(expanded, includingBreak: !isOutlineMode)
+        }
+        guard NSUnionRange(previous, next) == next, previous != next else { return }
+        if selectionHistory.last != previous { selectionHistory = [previous] }
+        selectionHistory.append(next)
+        selectRange(next)
+    }
+
+    @objc func contractSelection(_ sender: Any?) {
+        guard selectionHistory.count > 1, selectionHistory.last == selectedRange() else { return }
+        selectionHistory.removeLast()
+        if let previous = selectionHistory.last { selectRange(previous) }
+    }
+
+    @objc func toggleOutlineMode(_ sender: Any?) {
+        finishComposition()
+        stopMotion()
+        if isOutlineMode, selectingUp != nil, selectedRanges.count == 1 {
+            let range = textRange(selectedLines, includingBreak: true)
+            isOutlineMode = false
+            selectRange(range)
+        } else {
+            isOutlineMode.toggle()
+        }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if hasMarkedText() { super.cancelOperation(sender) }
+        else { toggleOutlineMode(sender) }
+    }
+
+    private func navigateRows(up: Bool, extend: Bool, toEdge: Bool = false) {
+        assert(isOutlineMode)
+        let range = selectedLines
+        let reversed = selectingUp ?? false
+        let anchor = reversed ? range.upperBound : range.lowerBound
+        let head = (extend ? reversed : up) ? range.lowerBound : range.upperBound
+        let limit = lines.index(before: lines.endIndex)
+        let next = up ? (toEdge ? 0 : max(0, head - 1)) : (toEdge ? limit : min(limit, head + 1))
+        selectingUp = extend && next < anchor
+        let result = extend ? min(anchor, next)...max(anchor, next) : next...next
+        setSelectedRange(textRange(result))
+        scrollRangeToVisible(textRange(next...next))
+        needsDisplay = true
+    }
+
+    override func moveUp(_ sender: Any?) {
+        if isOutlineMode { navigateRows(up: true, extend: false) } else { super.moveUp(sender) }
+    }
+
+    override func moveDown(_ sender: Any?) {
+        if isOutlineMode { navigateRows(up: false, extend: false) } else { super.moveDown(sender) }
+    }
+
+    override func moveUpAndModifySelection(_ sender: Any?) {
+        if isOutlineMode { navigateRows(up: true, extend: true) } else { super.moveUpAndModifySelection(sender) }
+    }
+
+    override func moveDownAndModifySelection(_ sender: Any?) {
+        if isOutlineMode { navigateRows(up: false, extend: true) } else { super.moveDownAndModifySelection(sender) }
+    }
+
+    override func moveLeft(_ sender: Any?) {
+        if isOutlineMode { collapseRow(sender) } else { super.moveLeft(sender) }
+    }
+
+    override func moveRight(_ sender: Any?) {
+        if isOutlineMode { expandRow(sender) } else { super.moveRight(sender) }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection([.shift, .control, .option, .command]) == .command {
+            switch event.charactersIgnoringModifiers {
+            case "]": indentRow(nil); return true
+            case "[": outdentRow(nil); return true
+            default: break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.isARepeat && protectedKey == event.keyCode { return }
         protectedKey = nil
+        let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        if event.keyCode == 53, flags.isEmpty, !hasMarkedText() {
+            if !event.isARepeat { cancelOperation(nil) }
+            return
+        }
+        if isOutlineMode, let key = event.specialKey {
+            if flags == .option, key == .leftArrow || key == .rightArrow {
+                let range = textRange(selectedLines)
+                isOutlineMode = false
+                setSelectedRange(NSRange(location: key == .leftArrow ? range.location : NSMaxRange(range), length: 0))
+                scrollRangeToVisible(selectedRange())
+                return
+            }
+            if flags == .command || flags == [.shift, .command], key == .upArrow || key == .downArrow {
+                navigateRows(up: key == .upArrow, extend: flags.contains(.shift), toEdge: true)
+                return
+            }
+        }
         super.keyDown(with: event)
     }
 
@@ -820,7 +1094,7 @@ class OutlineEditor: NSTextView {
         }
         do {
             guard let (tree, id) = try outline.editing(op, range, text) else { return }
-            let caret = offset.map { Selection(id, $0) } ?? selection(selectedRange())
+            let caret = offset.map { Selection(id, $0) } ?? selection()
             let motion: RowMotion.Change?
             switch op {
             case .split, .firstChild:
@@ -1015,18 +1289,67 @@ class OutlineEditor: NSTextView {
 
     @objc func collapseRow(_ sender: Any?) { fold(true) }
     @objc func expandRow(_ sender: Any?) { fold(false) }
+    @objc func collapseCompletely(_ sender: Any?) { fold(true, completely: true) }
+    @objc func expandCompletely(_ sender: Any?) { fold(false, completely: true) }
 
-    private func fold(_ collapse: Bool, at index: Int? = nil) {
+    // The last selected row at minimum depth contains the entire remaining selection.
+    private func branchLines(_ range: ClosedRange<Int>) -> ClosedRange<Int> {
+        let depth = lines[range].reduce(Int.max) { min($0, outline.rows[$1.row].depth) }
+        var end = range.upperBound
+        while end < lines.count - 1 && outline.rows[lines[end + 1].row].depth > depth { end += 1 }
+        return range.lowerBound...end
+    }
+
+    private func fold(_ collapse: Bool, at index: Int? = nil, completely: Bool = false) {
         finishComposition()
-        let caret = selection(selectedRange())
-        let selected = line(at: selectedRange().location)
-        let row = lines[index ?? selected].row
-        let id = outline.rows[row].id
-        guard hasChildren(row), folded.contains(id) != collapse else { return }
-        if collapse { folded.insert(id) } else { folded.remove(id) }
-        let hidesCaret = collapse && id != caret.first && branch(row).contains(lines[selected].row)
-        present(outline, at: hidesCaret ? Selection(id, 0) : Selection(caret.first, caret.start),
-                motion: .fold(id, collapse: collapse))
+        let ranges = index.map { [$0...$0] } ?? selectedLineGroups
+        var changed: UInt64?
+        func apply(_ row: Int) {
+            let id = outline.rows[row].id
+            guard hasChildren(row), folded.contains(id) != collapse else { return }
+            if collapse { folded.insert(id) } else { folded.remove(id) }
+            if changed == nil { changed = id }
+        }
+        for range in ranges {
+            if completely {
+                let last = lines[branchLines(range).upperBound].row
+                for row in lines[range.lowerBound].row..<branch(last).upperBound { apply(row) }
+            } else {
+                for line in lines[range] { apply(line.row) }
+            }
+        }
+        guard let changed else { return }
+        var caret = selection()
+        if collapse {
+            // Keep endpoints visible so restoring the selection does not reopen a branch.
+            func visibleAncestor(_ index: Int) -> UInt64 {
+                var row = lines[index].row
+                var depth = outline.rows[row].depth
+                for i in outline.rows.indices[..<row].reversed() {
+                    if depth == 0 { break }
+                    guard outline.rows[i].depth < depth else { continue }
+                    depth = outline.rows[i].depth
+                    if folded.contains(outline.rows[i].id) { row = i }
+                }
+                return outline.rows[row].id
+            }
+            let parts = [caret] + caret.additional
+            var kept: [Selection] = []
+            for (part, value) in zip(parts, selectedRanges) {
+                let range = lineRange(value.rangeValue)
+                let first = visibleAncestor(range.lowerBound)
+                let last = visibleAncestor(range.upperBound)
+                if first != part.first && kept.last?.last == first { continue }
+                kept.append(Selection(first, first == part.first ? part.start : 0,
+                                      through: last, end: last == part.last ? part.end : 0,
+                                      outline: isOutlineMode, reversed: selectingUp))
+            }
+            if let first = kept.first {
+                caret = first
+                caret.additional = Array(kept.dropFirst())
+            }
+        }
+        present(outline, at: caret, motion: .fold(changed, collapse: collapse))
     }
 
     @objc func focusInRow(_ sender: Any?) {
@@ -1182,9 +1505,30 @@ class OutlineEditor: NSTextView {
         for row in rows { row.drawControls() }
     }
 
+    override var shouldDrawInsertionPoint: Bool { !isOutlineMode && super.shouldDrawInsertionPoint }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard isOutlineMode, !restoringTree else { return }
+        let groups = selectedLineGroups
+        for row in visibleRows() where groups.contains(where: { $0.contains(row.index) }) {
+            drawRowSelection(row, in: rect)
+        }
+    }
+
+    private var textRight: CGFloat {
+        bounds.width - textContainerOrigin.x - (textContainer?.lineFragmentPadding ?? 0)
+    }
+
+    func drawRowSelection(_ row: RowLayout, in rect: NSRect) {
+        NSColor.systemGreen.withAlphaComponent(0.32).setFill()
+        NSRect(x: row.first.minX, y: row.top, width: max(0, textRight - row.first.minX),
+               height: row.bottom - row.top).intersection(rect).fill()
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        if textStorage?.length == 0 && outline.rows.count == 1 {
+        if !isOutlineMode, textStorage?.length == 0 && outline.rows.count == 1 {
             let hint = "새 줄은 Return, 들여쓰기는 Tab"
             hint.draw(at: NSPoint(x: textContainerOrigin.x + 34, y: textContainerOrigin.y),
                       withAttributes: [.font: rowFont, .foregroundColor: NSColor.placeholderTextColor])
@@ -1213,6 +1557,7 @@ class OutlineEditor: NSTextView {
             return
         }
         if let pending, pending.line.row != pending.lastRow { finishComposition() }
+        isOutlineMode = false
         stopMotion()
         super.mouseDown(with: event)
     }

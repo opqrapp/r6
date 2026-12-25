@@ -24,7 +24,7 @@ final class RowMotion {
 
     init?(editor: OutlineEditor, change: Change, previous: RowMotion?) {
         guard editor.window?.isVisible == true, let host = editor.layer, !editor.hasMarkedText(),
-              editor.selectedRange().length == 0,
+              editor.isOutlineMode || editor.selectedRange().length == 0,
               editor.motionEnabled else { return nil }
         self.change = change
         if case .lineBreak = change {
@@ -140,8 +140,11 @@ final class RowMotion {
         var offsets: [UInt64: CGPoint] = [:]
         let branch = Set(children(of: selection, in: rows).map(\.id))
         let capture = viewport.insetBy(dx: 0, dy: -padding)
+        let selected = editor.isOutlineMode ? editor.selectedLineGroups : []
         for row in rows where row.bottom > capture.minY && row.top < capture.maxY {
-            guard let sprite = row.snapshot(in: capture, scale: host.contentsScale) else { return false }
+            let highlighted = selected.contains { $0.contains(row.index) }
+            guard let sprite = row.snapshot(in: capture, scale: host.contentsScale,
+                                            highlight: highlighted ? editor : nil) else { return false }
             sprites[row.id] = sprite
             let offset: CGPoint
             if let start = starts[row.id] {
@@ -210,12 +213,13 @@ final class RowMotion {
 
 private extension OutlineEditor {
     var insertionLayer: CALayer? {
-        subviews.first { $0 is NSTextInsertionIndicator && !$0.isHidden }?.layer
+        guard !isOutlineMode else { return nil }
+        return subviews.first { $0 is NSTextInsertionIndicator && !$0.isHidden }?.layer
     }
 }
 
 private extension RowLayout {
-    func snapshot(in viewport: CGRect, scale: CGFloat) -> CALayer? {
+    func snapshot(in viewport: CGRect, scale: CGFloat, highlight: OutlineEditor? = nil) -> CALayer? {
         let rect = CGRect(x: viewport.minX, y: top, width: viewport.width, height: bottom - top)
             .intersection(viewport)
         guard !rect.isEmpty,
@@ -228,6 +232,7 @@ private extension RowLayout {
         context.translateBy(x: -rect.minX, y: -rect.minY)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        highlight?.drawRowSelection(self, in: rect)
         // The fragment may own a second row. Only this sprite's controls belong here.
         fragment?.drawText(at: origin, in: context)
         drawControls()
