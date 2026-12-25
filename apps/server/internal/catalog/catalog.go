@@ -1,0 +1,174 @@
+// Package catalog stores identity and authorization separately from the event log.
+package catalog
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	_ "embed"
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	_ "modernc.org/sqlite"
+)
+
+//go:embed schema.sql
+var schema string
+
+type Store struct{ db *sql.DB }
+
+func Open(root string) (*Store, error) {
+	dir, err := filepath.Abs(filepath.Join(root, "v2"))
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	dsn := url.URL{Scheme: "file", Path: filepath.Join(dir, "catalog.sqlite"),
+		RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(4)
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db}, nil
+}
+
+func migrate(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err = tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	switch version {
+	case 0:
+		if _, err = tx.Exec(schema); err != nil {
+			return err
+		}
+	case 1:
+	default:
+		return errors.New("unsupported catalog version")
+	}
+	return tx.Commit()
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func newID() (string, error) {
+	id, err := uuid.NewRandom()
+	return strings.ToUpper(id.String()), err
+}
+
+type Profile struct {
+	UserID                 string         `json:"userID"`
+	Email                  string         `json:"email"`
+	PersonalOrganizationID string         `json:"personalOrganizationID"`
+	Organizations          []Organization `json:"organizations"`
+}
+
+type Organization struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+// Login is called only with a verified Google subject. One immediate transaction
+// serializes concurrent first sign-ins and never restores a removed membership.
+func (s *Store) Login(ctx context.Context, sub, email, token string, now, expires time.Time) (string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var id string
+	err = tx.QueryRowContext(ctx, "SELECT id FROM users WHERE google_sub=?", sub).Scan(&id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		id, err = createAccount(ctx, tx, sub, email)
+	case err == nil:
+		_, err = tx.ExecContext(ctx, "UPDATE users SET email=? WHERE id=?", email, id)
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at<=? OR revoked_at IS NOT NULL", now.Unix()); err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256([]byte(token))
+	if _, err = tx.ExecContext(ctx, "INSERT INTO sessions(token_digest,user_id,expires_at) VALUES(?,?,?)", digest[:], id, expires.Unix()); err != nil {
+		return "", err
+	}
+	return id, tx.Commit()
+}
+
+func createAccount(ctx context.Context, tx *sql.Tx, sub, email string) (string, error) {
+	user, err := newID()
+	if err != nil {
+		return "", err
+	}
+	org, err := newID()
+	if err != nil {
+		return "", err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO users(id,google_sub,email) VALUES(?,?,?)", user, sub, email); err != nil {
+		return "", err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO organizations(id,name,personal_for_user_id) VALUES(?,'개인',?)", org, user); err != nil {
+		return "", err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'admin')", user, org)
+	return user, err
+}
+
+func (s *Store) Authenticate(ctx context.Context, token string, now time.Time) (string, error) {
+	digest := sha256.Sum256([]byte(token))
+	var id string
+	err := s.db.QueryRowContext(ctx, "SELECT user_id FROM sessions WHERE token_digest=? AND expires_at>? AND revoked_at IS NULL", digest[:], now.Unix()).Scan(&id)
+	return id, err
+}
+
+func (s *Store) Logout(ctx context.Context, token string, now time.Time) error {
+	digest := sha256.Sum256([]byte(token))
+	_, err := s.db.ExecContext(ctx, "UPDATE sessions SET revoked_at=? WHERE token_digest=?", now.Unix(), digest[:])
+	return err
+}
+
+func (s *Store) Profile(ctx context.Context, user string) (Profile, error) {
+	p := Profile{UserID: user, Organizations: []Organization{}}
+	if err := s.db.QueryRowContext(ctx, "SELECT email FROM users WHERE id=?", user).Scan(&p.Email); err != nil {
+		return p, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT o.id,o.name,m.role,coalesce(o.personal_for_user_id=? ,0)
+        FROM memberships m JOIN organizations o ON o.id=m.organization_id
+        WHERE m.user_id=? ORDER BY o.name,o.id`, user, user)
+	if err != nil {
+		return p, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var o Organization
+		var personal bool
+		if err := rows.Scan(&o.ID, &o.Name, &o.Role, &personal); err != nil {
+			return p, err
+		}
+		if personal {
+			p.PersonalOrganizationID = o.ID
+		}
+		p.Organizations = append(p.Organizations, o)
+	}
+	return p, rows.Err()
+}
