@@ -726,35 +726,106 @@ class OutlineEditor: NSTextView {
         let range = selectedRange()
         let line = lines[line(at: range.location)]
         let row = outline.rows[line.row]
+        let secondary = range.length == 0 ? selectedRanges.dropFirst() : []
         if range.length == 0 && range.location == line.start + row.text.utf16.count &&
             (row.id == focusID || (hasChildren(line.row) && !folded.contains(row.id))) {
             perform(.firstChild, range: line.row...line.row, offset: 0)
         } else {
             replace(range, with: "\n", newline: true)
         }
+        // Keep the other selections only when Return inserted a break in place.
+        let caret = selectedRange()
+        if !secondary.isEmpty, caret.location == range.location + 1 {
+            let shifted = secondary.map { value in
+                let part = value.rangeValue
+                return NSValue(range: NSRange(location: part.location + 1, length: part.length))
+            }
+            setSelectedRanges([NSValue(range: caret)] + shifted, affinity: .downstream, stillSelecting: false)
+        }
+    }
+
+    private var selectedParts: [NSRange] {
+        selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+    }
+
+    // NSTextView accepts programmatic selections between the UTF-16 halves of an emoji.
+    // Reject the whole edit before extracting a substring could introduce U+FFFD.
+    private func validSelection(_ ranges: [NSRange], in source: NSString) -> Bool {
+        func boundary(_ index: Int) -> Bool {
+            index == source.length || !CFStringIsSurrogateLowCharacter(source.character(at: index))
+        }
+        var end = 0
+        for range in ranges {
+            guard range.location >= end, range.length <= source.length - range.location,
+                  boundary(range.location), boundary(NSMaxRange(range)) else { return false }
+            end = NSMaxRange(range)
+        }
+        return true
+    }
+
+    // A paste inserts once at the first selection. Delete leaves the caret at the last.
+    // Build each affected paragraph from the original UTF-16 buffer before changing the tree.
+    private func editSelections(_ ranges: [NSRange], pasting value: String? = nil) {
+        guard isEditable, pending == nil, let primary = ranges.first, let source = textStorage?.mutableString,
+              validSelection(ranges, in: source), !ranges.contains(where: protect) else { return }
+        let parts = (value ?? "").split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        let first = lines[line(at: primary.location)]
+        if parts.count > 1 && outline.rows[first.row].id == focusID {
+            warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")
+            return
+        }
+        var edits: [(rows: ClosedRange<Int>, text: String)] = []
+        var deletion = Selection(outline.rows[first.row].id, 0)
+        var index = 0
+        while index < ranges.count {
+            let start = lines[line(at: ranges[index].location)]
+            var cursor = start.start
+            var text = ""
+            var end = start
+            repeat {
+                let range = ranges[index]
+                text += source.substring(with: NSRange(location: cursor, length: range.location - cursor))
+                if index == 0 { text += parts.joined(separator: "\n") }
+                cursor = NSMaxRange(range)
+                end = lines[line(at: cursor)]
+                index += 1
+            } while index < ranges.count && lines[line(at: ranges[index].location)].row == end.row
+            deletion = Selection(outline.rows[start.row].id, text.utf16.count)
+            let limit = end.start + outline.rows[end.row].text.utf16.count
+            text += source.substring(with: NSRange(location: cursor, length: limit - cursor))
+            edits.append((start.row...end.row, text))
+        }
+        do {
+            guard let (tree, id) = try outline.replacing(edits) else { return }
+            let offset = (parts.count == 1 ? primary.location - first.start : 0) + (parts.last?.utf16.count ?? 0)
+            let caret = value == nil ? deletion : Selection(id, offset)
+            if tree === outline {
+                typingEnd = nil
+                restore(caret)
+                scrollRangeToVisible(selectedRange())
+                return
+            }
+            replaceTree(tree, at: caret, name: value == nil ? "삭제" : "붙여넣기")
+        } catch {
+            presentError(error)
+        }
     }
 
     private func deleteSelectedRanges() -> Bool {
-        let selected = selectedRanges
-        guard selected.count > 1, let storage = textStorage else { return false }
-        // With one insertion point and only one selection the two delete keys act on the caret.
-        let ranges = selected.compactMap { $0.rangeValue.length > 0 ? $0.rangeValue : nil }
-        guard ranges.count > 1, let last = ranges.last else { return false }
-
-        // AppKit deletes from the end. Reject the whole command before it edits a single range.
-        if ranges.contains(where: protect) { return true }
-        guard NSMaxRange(last) <= storage.length else { return true }
-        let suffix = storage.length - NSMaxRange(last)
-        let manager = window?.undoManager
-        manager?.beginUndoGrouping()
-        defer { manager?.endUndoGrouping() }
-        super.delete(nil)
-
-        // Rebuilding the tree at a line break can leave the caret at the first deletion.
-        if suffix <= storage.length {
-            setSelectedRange(NSRange(location: storage.length - suffix, length: 0))
-        }
+        guard selectedRanges.count > 1 else { return false }
+        finishComposition()
+        let ranges = selectedParts
+        guard ranges.count > 1 else { return false }
+        editSelections(ranges)
         return true
+    }
+
+    override func deleteToBeginningOfLine(_ sender: Any?) {
+        if !deleteSelectedRanges() { super.deleteToBeginningOfLine(sender) }
+    }
+
+    override func deleteToEndOfLine(_ sender: Any?) {
+        if !deleteSelectedRanges() { super.deleteToEndOfLine(sender) }
     }
 
     override func delete(_ sender: Any?) {
@@ -857,31 +928,57 @@ class OutlineEditor: NSTextView {
         present(outline, at: Selection(root.id, 0), motion: .focus)
     }
 
+    var editingPasteboard: NSPasteboard { .general }
+
+    private func copySelection() -> Bool {
+        let ranges = selectedParts
+        guard let source = textStorage?.mutableString, validSelection(ranges, in: source) else { return false }
+        let base = outline.rows[lines[0].row].depth
+        let text = ranges.map { range -> String in
+            let value = source.substring(with: range)
+            let first = line(at: range.location)
+            guard first != line(at: NSMaxRange(range)) else { return value }
+            let parts = value.split(separator: "\n", omittingEmptySubsequences: false)
+            return parts.enumerated().map { i, text in
+                String(repeating: "\t", count: outline.rows[lines[first + i].row].depth - base) + text
+            }.joined(separator: "\n")
+        }.joined()
+        guard !text.isEmpty else { return false }
+        let board = editingPasteboard
+        board.clearContents()
+        return board.setString(text, forType: .string)
+    }
+
     override func copy(_ sender: Any?) {
         finishComposition()
-        let range = selectedRange()
-        let a = line(at: range.location)
-        let b = line(at: NSMaxRange(range))
-        guard a != b, let storage = textStorage else { super.copy(sender); return }
-        let parts = storage.mutableString.substring(with: range).split(separator: "\n", omittingEmptySubsequences: false)
-        let text = parts.enumerated().map { i, text in
-            String(repeating: "\t", count: outline.rows[lines[a + i].row].depth - outline.rows[lines[0].row].depth) + text
-        }.joined(separator: "\n")
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        _ = copySelection()
     }
 
     override func cut(_ sender: Any?) {
         finishComposition()
-        guard !protect(selectedRange()) else { return }
-        copy(sender)
+        guard isEditable, !selectedParts.contains(where: protect), copySelection() else { return }
         delete(sender)
+    }
+
+    override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard type == .string, selectedRanges.count > 1 else {
+            return super.readSelection(from: board, type: type)
+        }
+        guard let text = board.string(forType: type) else { return false }
+        finishComposition()
+        editSelections(selectedParts, pasting: text)
+        return true
     }
 
     override func paste(_ sender: Any?) {
         finishComposition()
         typingEnd = nil
-        super.paste(sender)
+        // AppKit's paste action can bypass readSelection(from:type:).
+        if selectedRanges.count > 1 {
+            _ = readSelection(from: editingPasteboard, type: .string)
+        } else {
+            super.paste(sender)
+        }
         typingEnd = nil
     }
 

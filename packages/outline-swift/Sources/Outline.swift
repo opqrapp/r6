@@ -80,6 +80,28 @@ final class Outline {
         return (next, focus)
     }
 
+    // Edits cover disjoint rows in document order. Publish only the fully edited copy.
+    func replacing(_ edits: [(rows: ClosedRange<Int>, text: String)]) throws -> (Outline, UInt64)? {
+        let next = try Outline(handle: Self.checked(r6_copy(handle)))
+        var limit = rows.count
+        var focus: UInt64 = 0
+        for edit in edits.reversed() {
+            guard edit.rows.lowerBound >= 0, edit.rows.upperBound < limit else { return nil }
+            limit = edit.rows.lowerBound
+            focus = try next.apply(.replace, edit.rows, edit.text)
+            if focus == 0 {
+                // The core also returns zero for a byte-identical replacement.
+                let original = rows[edit.rows].map(\.text).joined(separator: "\n")
+                guard original.utf8.elementsEqual(edit.text.utf8) else { return nil }
+                focus = rows[edit.rows.upperBound].id
+                if edits.count == 1 { return (self, focus) }
+            }
+        }
+        guard focus != 0 else { return nil }
+        try next.readRows()
+        return (next, focus)
+    }
+
     func data() throws -> Data {
         var buffer = Data(count: max(4096, rows.count * 96))
         while true {
