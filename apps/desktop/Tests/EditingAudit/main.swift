@@ -630,6 +630,7 @@ case nil:
     try deleteNearDocumentEnd()
     try indentBlanks()
     try viewport()
+    try trailingCaretAfterReopen()
 case "--crash" where arguments.count == 1:
     try replaceEarlierRow()
 case "--viewport", "--composition", "--stress", "--edges", "--probes", "--ranges":

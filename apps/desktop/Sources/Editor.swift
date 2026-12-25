@@ -335,8 +335,9 @@ class OutlineEditor: NSTextView {
         // The scrollbar can change the text width during layout. Measure the final fragment afterwards.
         layoutSubtreeIfNeeded()
         if styledWidth != bounds.width { refreshIndents() }
-        scrollRangeToVisible(selectedRange())
+        // Restoring paragraph spacing can move the caret below the visible bottom edge.
         repairTrailingBlank()
+        scrollRangeToVisible(selectedRange())
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
         if let transition {

@@ -91,6 +91,21 @@ private let sample = "가나다라마바사아자차카타파하"
     }
 }
 
+// Seed 909, trial 67. The last blank line gains its paragraph gap after reopening.
+@MainActor func trailingCaretAfterReopen() throws {
+    try startViewport(11)
+    try performViewport("q")
+    settle(0.001)
+    view.insertNewline(nil)
+    settle(0.025)
+    let cursor = caret()
+    let visible = view.visibleRect
+    print("reopen + Return", "caret", cursor, "bottom", visible.maxY)
+    precondition(view.selectedRange().location == view.string.utf16.count)
+    precondition(cursor.height > 0 && cursor.minY >= visible.minY && cursor.maxY <= visible.maxY)
+    precondition(abs(anchor().height - cursor.height) < 1)
+}
+
 @MainActor private func viewportObservations() -> Set<String> {
     let position = view.selectedRange().location
     let visible = view.visibleRect
