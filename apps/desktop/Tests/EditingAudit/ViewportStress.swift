@@ -104,6 +104,14 @@ private let sample = "가나다라마바사아자차카타파하"
     precondition(view.selectedRange().location == view.string.utf16.count)
     precondition(cursor.height > 0 && cursor.minY >= visible.minY && cursor.maxY <= visible.maxY)
     precondition(abs(anchor().height - cursor.height) < 1)
+
+    // Enlarging the window must not pull a reader back to the insertion point.
+    let end = view.selectedRange()
+    view.scroll(.zero)
+    settle(0.025)
+    window.setContentSize(frame.size)
+    settle(0.025)
+    precondition(view.selectedRange() == end && view.visibleRows().first?.index == 0)
 }
 
 @MainActor func wrappedCaret() throws {

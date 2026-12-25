@@ -557,8 +557,11 @@ class OutlineEditor: NSTextView {
         if visibleRect.maxY > bounds.maxY { scroll(visibleRect.origin) }
         layoutSubtreeIfNeeded()
         scrollRangeToVisible(selectedRange())
+        // Newly visible paragraphs can change height. Reveal the final position
+        // and let TextKit place the caret in the updated viewport.
         layoutSubtreeIfNeeded()
-        updateInsertionPointStateAndRestartTimer(false)
+        scrollRangeToVisible(selectedRange())
+        textLayoutManager?.textViewportLayoutController.layoutViewport()
     }
 
     override func resize(withOldSuperviewSize oldSize: NSSize) {
