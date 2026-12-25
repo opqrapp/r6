@@ -147,6 +147,7 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s.mux.HandleFunc("DELETE /v1/session", s.logout)
 	s.mux.HandleFunc("GET /v1/workspaces", s.list)
 	s.mux.HandleFunc("POST /v1/workspaces", s.register)
+	s.mux.HandleFunc("POST /v1/workspaces/default", s.defaultWorkspace(localOnly))
 	s.mux.HandleFunc("GET /v1/workspaces/{workspace}", s.details)
 	if localOnly {
 		return s, nil
