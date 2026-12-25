@@ -14,6 +14,11 @@ for script in install.sh r6-backup; do
         "$script" > "$root/release/$script"
 done
 python3 -I test-data.py
+python3 -IB -m unittest discover -s r2
+bash -n r2/setup.sh
+bash -n r2/install-litestream.sh
+mkdir "$root/release/r2"
+cp r2/{assets.py,backup.py,configure.py,restore.py,*.sh,litestream.yml,*.service,*.timer} "$root/release/r2/"
 cp r6-sync.service r6-sync.socket r6-data "$root/release/"
 echo test > "$root/etc/r6-google-oauth.json"
 cd "$root/release"
@@ -22,7 +27,7 @@ cat > "$root/mocks/command" <<'MOCK'
 #!/bin/bash
 set -euo pipefail
 case ${0##*/} in
-    flock) [[ ! -f $root/locked ]] ;;
+    flock) [[ ! -f $root/locked && ( ${!#} != 8 || ! -f $root/r2-busy ) ]] ;;
     id) [[ -f $root/user ]] ;;
     chown) : ;;
     useradd) touch "$root/user" ;;
@@ -36,7 +41,9 @@ case ${0##*/} in
                 for unit in "$@"; do rm -f "$root/$unit"; done ;;
             start|restart)
                 for unit in "$@"; do
-                    if [[ $unit == r6-sync.socket ]]; then
+                    if [[ $unit == r6-litestream.service ]]; then
+                        [[ -f $root/etc/r6-r2.env ]] || exit 1
+                    elif [[ $unit == r6-sync.socket ]]; then
                         [[ ! -f $root/r6-sync.service ]] || exit 1
                     else
                         [[ $unit == r6-sync.service ]] || exit 1
@@ -55,7 +62,13 @@ case ${0##*/} in
                     fi
                     touch "$root/$unit"
                 done ;;
-            show) echo 123 ;;
+            show)
+                if [[ $1 == r6-litestream.service ]]; then
+                    if [[ -f $root/$1 ]]; then echo active; else echo inactive; fi
+                else
+                    echo 123
+                fi ;;
+            try-restart) [[ $* == "r6-litestream.service r6-r2.timer" ]] ;;
             reset-failed) [[ ! -f $root/unloaded ]] ;;
             daemon-reload|enable|disable) ;;
             *) exit 1 ;;
@@ -76,6 +89,7 @@ case ${0##*/} in
         printf 'X-R6-Transfer-Active: %s\r\n' "$activity" > "$2"
         if [[ -f $root/reject || $(cat "$root/proc/123/exe") == broken ]]; then echo 401; else echo 204; fi ;;
     tar)
+        [[ ! -f $root/r6-litestream.service ]] || exit 1
         [[ ! -f $root/r6-sync.service && ! -f $root/r6-sync.socket && ! -f $root/fail_archive ]] || exit 1
         exec /usr/bin/tar "$@" ;;
     *) exit 1 ;;
@@ -176,10 +190,30 @@ done
 [[ $(find "$base/releases" -name r6-server | wc -l) -eq 3 ]] || exit 1
 if grep -Eq '[0-9]{64}' "$root/log" "$root/out"; then exit 1; fi
 
+# R2 provisioning is explicit. A handoff must preserve credentials and a running replica.
+cmp r2/backup.py "$base/r2/backup.py"
+cmp r2/r6-r2@.service "$root/etc/systemd/system/r6-r2@.service"
+[[ ! -f $root/etc/r6-r2.env && ! -f $root/r6-litestream.service ]] || exit 1
+mkdir "$root/var/lib/r6-litestream"
+echo preserved > "$root/etc/r6-r2.env"
+touch "$root/r6-litestream.service"
+deploy
+if grep -q 'litestream' "$root/calls"; then exit 1; fi
+echo '# upgrade' >> r2/litestream.yml
+deploy
+grep -q '^try-restart r6-litestream.service r6-r2.timer' "$root/calls"
+cmp r2/litestream.yml "$base/r2/litestream.yml"
+[[ $(cat "$root/etc/r6-r2.env") == preserved ]] || exit 1
+touch "$root/r2-busy"
+if "$backup" >> "$root/log" 2>&1; then exit 1; fi
+rm "$root/r2-busy"
+[[ -f $root/r6-sync.service && -f $root/r6-litestream.service ]] || exit 1
+
 mkdir -p "$data/space/assets"
 sqlite3 "$data/space/workspace.sqlite" 'CREATE TABLE events(seq); INSERT INTO events VALUES(42);'
 echo content > "$data/space/assets/hash"
 archive=$("$backup")
+[[ -f $root/r6-litestream.service ]] || exit 1
 [[ -f $root/r6-sync.service && -f $root/r6-sync.socket && $archive == "$backups"/r6-sync-*.tar.gz ]] || exit 1
 mkdir "$root/restore"
 /usr/bin/tar -xzf "$archive" -C "$root/restore"
@@ -191,5 +225,9 @@ if "$backup" >> "$root/log" 2>&1; then exit 1; fi
 rm "$root/locked"
 touch "$root/fail_archive"
 if "$backup" >> "$root/log" 2>&1; then exit 1; fi
+[[ -f $root/r6-litestream.service ]] || exit 1
+rm "$root/r6-litestream.service"
+if "$backup" >> "$root/log" 2>&1; then exit 1; fi
+[[ ! -f $root/r6-litestream.service ]] || exit 1
 [[ -f $root/r6-sync.service && -f $root/r6-sync.socket && $(find "$backups" -type f | wc -l) -eq 3 ]] || exit 1
 echo '동기화 서버 최초 설치, 소켓 인계, 실패 복귀, 백업 복구 검사 통과'
