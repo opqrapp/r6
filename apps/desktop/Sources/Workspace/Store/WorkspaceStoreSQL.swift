@@ -87,6 +87,8 @@ final class WorkspaceSQL {
         precondition(values.count == sqlite3_bind_parameter_count(statement))
         for (offset, value) in values.enumerated() {
             let index = Int32(offset + 1)
+            // SQLite's -1 length treats the first NUL as the end of the value.
+            guard value?.utf8.contains(0) != true else { throw WorkspaceStoreError.corrupt }
             let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
             guard sqlite3_bind_text(statement, index, value, -1, transient) == SQLITE_OK else { throw failure }
         }
@@ -103,6 +105,8 @@ final class WorkspaceSQL {
     func run(_ sql: String, _ values: [String?]) throws {
         let _: [Void] = try query(sql, values) { _ in throw WorkspaceStoreError.corrupt }
     }
+
+    func changed() -> Bool { sqlite3_changes64(handle) > 0 }
 
     func one<T>(_ sql: String, _ values: [String?] = [], _ transform: (Record) throws -> T) throws -> T {
         let rows = try query(sql, values, transform)

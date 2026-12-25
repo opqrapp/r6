@@ -1,0 +1,177 @@
+import Foundation
+
+extension WorkspaceStore {
+    // Version 1 is a local-only workspace. Version 2 must not be written by
+    // previous app versions that would omit the outbox transaction.
+    private static let syncSchema = """
+        CREATE TABLE sync_state (
+            server TEXT NOT NULL, workspace TEXT NOT NULL, cursor INTEGER NOT NULL CHECK(cursor>=0)
+        ) STRICT;
+        CREATE TABLE sync_versions (
+            entry TEXT PRIMARY KEY REFERENCES entries(id), operation TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE sync_outbox (
+            position INTEGER PRIMARY KEY, operation TEXT NOT NULL UNIQUE, payload TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE sync_pending (
+            entry TEXT REFERENCES entries(id), position INTEGER REFERENCES sync_outbox(position) ON DELETE CASCADE,
+            content_only INTEGER NOT NULL, PRIMARY KEY(entry,position)
+        ) STRICT;
+        CREATE INDEX sync_position ON sync_pending(position);
+        UPDATE workspace SET version=2;
+        """
+
+    func syncBinding() throws -> SyncBinding? {
+        let version = try db.one("SELECT version FROM workspace") { try $0.number(0) }
+        if version == 1 { return nil }
+        guard version == 2 else { throw WorkspaceStoreError.corrupt }
+        return try db.one("SELECT server,workspace FROM sync_state") {
+            try SyncBinding(server: $0.string(0), workspace: $0.string(1))
+        }
+    }
+
+    func enableSync(server: String, workspace: String, publish: Bool) throws {
+        let binding = try SyncBinding.validated(server: server, workspace: workspace)
+        try db.transaction {
+            if let current = try syncBinding() {
+                guard current == binding else { throw WorkspaceStoreError.conflict }
+                return
+            }
+            if publish { try checkSeedSize() }
+            let all = try entries()
+            guard publish || all.isEmpty else { throw WorkspaceStoreError.conflict }
+            try db.execute(Self.syncSchema)
+            try db.run("INSERT INTO sync_state VALUES(?,?,0)", [binding.server, binding.workspace])
+            if publish {
+                let edits = try all.map { entry in
+                    var edit = LocalEdit(id: entry.id)
+                    if entry.kind == .document {
+                        _ = try snapshot(entry.id) { edit.rows.append($0) }
+                    }
+                    return edit
+                }
+                try enqueue(edits, workspace: binding.workspace, seed: true)
+            }
+        }
+        onSyncQueued?()
+    }
+
+    // Each encoded row carries at least 64 bytes of keys and UUID in addition
+    // to the content array. Check the full encoded size again before insertion.
+    private func checkSeedSize() throws {
+        let (entries, rows, bytes) = try db.one("""
+            SELECT (SELECT count(*) FROM entries), coalesce(max(n),0), coalesce(sum(bytes),0)
+            FROM (SELECT count(*) AS n, sum(length(CAST(content AS BLOB))+64) AS bytes
+                  FROM rows GROUP BY document_id)
+            """) { try ($0.number(0), $0.number(1), $0.number(2)) }
+        guard entries <= SyncOperation.maxEntries, rows <= SyncOperation.maxRows,
+              bytes <= SyncOperation.maxBytes else { throw SyncFailure.size }
+    }
+
+    func detachSync() throws {
+        try db.transaction {
+            guard try syncBinding() != nil else { return }
+            try db.execute("""
+                DROP TABLE sync_pending;
+                DROP TABLE sync_outbox;
+                DROP TABLE sync_versions;
+                DROP TABLE sync_state;
+                UPDATE workspace SET version=1;
+                """)
+        }
+    }
+
+    func syncCursor() throws -> Int64 {
+        guard try syncBinding() != nil else { return 0 }
+        let cursor = try db.one("SELECT cursor FROM sync_state") { try $0.number(0) }
+        guard cursor >= 0 else { throw WorkspaceStoreError.corrupt }
+        return cursor
+    }
+
+    func pendingSync() throws -> String? {
+        guard try syncBinding() != nil else { return nil }
+        return try db.query("SELECT payload FROM sync_outbox ORDER BY position LIMIT 1") {
+            try $0.string(0)
+        }.first
+    }
+
+    struct LocalEdit {
+        let id: String
+        var rows: [SyncRow] = []
+        var removed: [String] = []
+        var layoutChanged = false
+        var contentOnly: Bool { !layoutChanged && removed.isEmpty && !rows.isEmpty }
+    }
+
+    // All user writes pass here. The signal is dispensable, the durable edit is not.
+    func localWrite<T>(_ write: (inout [LocalEdit]) throws -> T) throws -> T {
+        var queued = false
+        let result = try db.transaction {
+            var edits: [LocalEdit] = []
+            let result = try write(&edits)
+            if !edits.isEmpty, let binding = try syncBinding() {
+                try enqueue(edits, workspace: binding.workspace, seed: false)
+                queued = true
+            }
+            return result
+        }
+        if queued { onSyncQueued?() }
+        return result
+    }
+
+    // The latest local token includes unacknowledged operations. Each subsequent
+    // offline edit therefore names its actual predecessor, not a stale server head.
+    func syncVersion(_ entry: String) throws -> String? {
+        try db.query("SELECT operation FROM sync_versions WHERE entry=?", [entry]) {
+            try $0.string(0)
+        }.first
+    }
+
+    func setSyncVersion(_ entry: String, _ operation: String) throws {
+        try db.run("""
+            INSERT INTO sync_versions VALUES(?,?)
+            ON CONFLICT(entry) DO UPDATE SET operation=excluded.operation
+            """, [entry, operation])
+    }
+
+    private func enqueue(_ edits: [LocalEdit], workspace: String, seed: Bool) throws {
+        var assets: [String: SyncAsset] = [:]
+        func hash(_ id: String) throws -> String {
+            if let asset = assets[id] { return asset.hash }
+            let asset = try db.one("SELECT hash,size,format FROM assets WHERE id=?", [id]) {
+                try SyncAsset(hash: $0.string(0), size: $0.number(1), format: $0.string(2))
+            }
+            assets[id] = asset
+            return asset.hash
+        }
+        let changes = try edits.map { edit in
+            let rows = try edit.rows.map { row in
+                let content = try row.content.map { part in
+                    var part = part
+                    part.assetID = try part.assetID.map(hash)
+                    return part
+                }
+                return SyncRow(id: row.id, parent: row.parent, position: row.position, content: content)
+            }
+            let base = try syncVersion(edit.id)
+            return try db.one("SELECT kind,parent,name,asset_id FROM entries WHERE id=?", [edit.id]) {
+                try SyncChange(id: edit.id, base: base, kind: $0.string(0), parent: $0.optional(1),
+                               name: $0.string(2), asset: $0.optional(3).map(hash), rows: rows, removed: edit.removed)
+            }
+        }
+        let operation = SyncOperation(workspace: workspace, operation: UUID().uuidString, seed: seed,
+                                      changes: changes, assets: assets.values.sorted { $0.hash < $1.hash })
+        let payload = try operation.encoded()
+        if seed {
+            guard payload.utf8.count <= SyncOperation.maxBytes else { throw SyncFailure.size }
+            for asset in operation.assets { try asset.validate() }
+        }
+        let position = try db.one("INSERT INTO sync_outbox(operation,payload) VALUES(?,?) RETURNING position",
+                                  [operation.operation, payload]) { try $0.number(0) }
+        for edit in edits {
+            let onlyContent = !seed && edits.count == 1 && edit.contentOnly
+            try db.run("INSERT INTO sync_pending VALUES(?,?,?)", [edit.id, String(position), onlyContent ? "1" : "0"])
+            try setSyncVersion(edit.id, operation.operation)
+        }
+    }
+}
