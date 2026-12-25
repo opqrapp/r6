@@ -6,6 +6,7 @@ unit=r6-sync.service
 data=/var/lib/r6-sync
 backups=/var/backups/r6-sync
 resume=no
+resume_socket=no
 
 # Install and backup must hold the same lock until the service is back.
 lock_service() {
@@ -15,10 +16,17 @@ lock_service() {
 
 stop_service() {
     if systemctl is-active --quiet "$unit"; then resume=yes; fi
-    systemctl stop "$unit" >&2
+    # Leaving the socket up would let a new connection reopen the database.
+    if systemctl is-active --quiet r6-sync.socket; then
+        resume_socket=yes
+        systemctl stop r6-sync.socket "$unit" >&2
+    else
+        systemctl stop "$unit" >&2
+    fi
 }
 
 resume_service() {
+    if [[ $resume_socket == yes ]]; then systemctl start r6-sync.socket >&2; fi
     if [[ $resume == yes ]]; then systemctl start "$unit" >&2; fi
 }
 

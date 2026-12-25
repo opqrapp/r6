@@ -1,0 +1,10 @@
+[Unit]
+Description=r6 workspace sync listener
+
+[Socket]
+ListenStream=127.0.0.1:8787
+Accept=no
+Backlog=512
+
+[Install]
+WantedBy=sockets.target

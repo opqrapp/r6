@@ -5,12 +5,15 @@ cd "$(dirname "$0")"
 root=$(mktemp -d)
 export root
 trap 'rm -rf "$root"' EXIT
-mkdir -p "$root"/{run,etc/systemd/system,usr/local/{bin,sbin},var/{lib,backups},mocks,release}
+mkdir -p "$root"/{run,etc/systemd/system,usr/local/{bin,sbin},var/{lib,backups},mocks,release,proc/123}
+move=-Tf
+if [[ $(uname) == Darwin ]]; then move=-fh; fi
 for script in install.sh r6-backup; do
     bash -n "$script"
-    sed -E 's#/(var|etc|run|usr/local)/#"$root"/\1/#g' "$script" > "$root/release/$script"
+    sed -E -e 's#/(var|etc|run|usr/local|proc|opt)/#"$root"/\1/#g' -e "s/mv -Tf/mv $move/g" \
+        "$script" > "$root/release/$script"
 done
-cp r6-sync.service "$root/release/"
+cp r6-sync.service r6-sync.socket "$root/release/"
 cd "$root/release"
 
 cat > "$root/mocks/command" <<'MOCK'
@@ -21,20 +24,55 @@ case ${0##*/} in
     id) [[ -f $root/user ]] ;;
     useradd) touch "$root/user" ;;
     systemctl)
-        case $1 in
-            is-active) [[ -f $root/active ]] ;;
-            stop) rm -f "$root/active" ;;
-            start) mkdir -p "$root/var/lib/r6-sync"; touch "$root/active" ;;
+        echo "$*" >> "$root/calls"
+        action=$1
+        shift
+        case $action in
+            is-active) [[ -f $root/${!#} ]] ;;
+            stop)
+                for unit in "$@"; do rm -f "$root/$unit"; done ;;
+            start|restart)
+                for unit in "$@"; do
+                    if [[ $unit == r6-sync.socket ]]; then
+                        [[ ! -f $root/r6-sync.service ]] || exit 1
+                    else
+                        [[ $unit == r6-sync.service ]] || exit 1
+                        if [[ -f $root/etc/systemd/system/r6-sync.socket ]]; then
+                            [[ -f $root/r6-sync.socket ]] || exit 1
+                            binary="$(readlink "$root/opt/r6/current")/r6-server"
+                        else
+                            [[ ! -f $root/r6-sync.socket ]] || exit 1
+                            binary="$root/usr/local/bin/r6-server"
+                        fi
+                        [[ -x $binary ]] || exit 1
+                        mkdir -p "$root/var/lib/r6-sync"
+                        cp "$root/etc/r6-sync.env" "$root/active.env"
+                        if [[ $(cat "$binary") == wrong-exe ]]; then binary=/wrong; fi
+                        ln -sfn "$binary" "$root/proc/123/exe"
+                    fi
+                    touch "$root/$unit"
+                done ;;
+            show) echo 123 ;;
+            reset-failed) [[ ! -f $root/unloaded ]] ;;
             daemon-reload|enable) ;;
             *) exit 1 ;;
         esac ;;
     curl)
-        credential=$(<"$root/etc/r6-sync.env")
-        [[ "$*" != *"${credential#*=}"* ]] || exit 1
+        credential=$(<"$root/active.env")
+        [[ "$*" != *"${credential#*=}"* && -f $root/r6-sync.service ]] || exit 1
         [[ $(cat) == "Authorization: Bearer ${credential#*=}" ]] || exit 1
-        if [[ -f $root/reject ]]; then echo 401; else echo 404; fi ;;
+        if [[ $(cat "$root/proc/123/exe") == crashing ]]; then
+            # A long retry loop lets systemd hit its start limit and close the socket.
+            if [[ " $* " != *" --retry-max-time 2 "* ]]; then rm -f "$root/r6-sync.socket"; fi
+            exit 28
+        fi
+        while [[ $1 != --dump-header ]]; do shift; done
+        activity=0
+        if [[ -f $root/activity ]]; then activity=$(<"$root/activity"); fi
+        printf 'X-R6-Transfer-Active: %s\r\n' "$activity" > "$2"
+        if [[ -f $root/reject || $(cat "$root/proc/123/exe") == broken ]]; then echo 401; else echo 404; fi ;;
     tar)
-        [[ ! -f $root/active && ! -f $root/fail_archive ]] || exit 1
+        [[ ! -f $root/r6-sync.service && ! -f $root/r6-sync.socket && ! -f $root/fail_archive ]] || exit 1
         exec /usr/bin/tar "$@" ;;
     *) exit 1 ;;
 esac
@@ -44,11 +82,15 @@ for command in flock id useradd systemctl curl tar; do ln -s command "$root/mock
 export PATH="$root/mocks:$PATH"
 
 deploy() {
-    bash install.sh >> "$root/log" 2>&1
+    : > "$root/calls"
+    bash install.sh > "$root/out" 2>> "$root/log"
 }
 
 backup="$root/usr/local/sbin/r6-backup"
-binary="$root/usr/local/bin/r6-server"
+legacy="$root/usr/local/bin/r6-server"
+base="$root/opt/r6"
+binary="$base/current/r6-server"
+service="$root/etc/systemd/system/r6-sync.service"
 environment="$root/etc/r6-sync.env"
 backups="$root/var/backups/r6-sync"
 data="$root/var/lib/r6-sync"
@@ -58,15 +100,81 @@ if deploy; then exit 1; fi
 [[ ! -e $binary ]] || exit 1
 echo >> token
 deploy
-[[ -f $root/active && -x $backup && -x $binary ]] || exit 1
+[[ $(cat "$root/out") == 'installed bootstrap' && -x $backup && -x $binary ]] || exit 1
+[[ -f $root/r6-sync.service && -f $root/r6-sync.socket ]] || exit 1
 cp "$environment" "$root/before"
-if grep -qFf token "$root/log"; then exit 1; fi
+
+# A legacy process holds 8787 directly. On failed migration, drop the new socket first.
+rm -f "$root/r6-sync.socket" "$root/etc/systemd/system/r6-sync.socket" "$base/current"
+echo legacy > "$legacy"
+chmod 755 "$legacy"
+echo legacy > "$service"
+printf '%064d\n' 2 > token
+echo broken > r6-server
+touch "$root/unloaded"
+if deploy; then exit 1; fi
+rm "$root/unloaded"
+[[ ! -e $root/r6-sync.socket && ! -e $base/current && $(cat "$service") == legacy ]] || exit 1
+[[ $(readlink "$root/proc/123/exe") == "$legacy" && -f $root/r6-sync.service ]] || exit 1
+cmp "$root/before" "$environment"
+echo version1 > r6-server
+deploy
+[[ $(cat "$root/out") == 'installed bootstrap' ]] || exit 1
+grep -qx 'stop r6-sync.service' "$root/calls"
+cp "$environment" "$root/before"
+
+# A busy, unknown, unauthenticated, or locked host cannot switch releases.
+echo version2 > r6-server
+printf '%064d\n' 3 > token
+for reason in locked reject busy unknown mismatch; do
+    case $reason in
+        locked|reject) touch "$root/$reason" ;;
+        busy) echo 1 > "$root/activity" ;;
+        unknown) echo invalid > "$root/activity" ;;
+        mismatch) ln -sfn "$legacy" "$root/proc/123/exe" ;;
+    esac
+    if deploy; then exit 1; else code=$?; fi
+    if [[ $reason != locked && $code != 75 ]]; then exit 1; fi
+    if grep -Eq '^(start|stop|restart) ' "$root/calls"; then exit 1; fi
+    [[ $(cat "$binary") == version1 ]] || exit 1
+    cmp "$root/before" "$environment"
+    if [[ $reason == mismatch ]]; then ln -sfn "$(readlink "$base/current")/r6-server" "$root/proc/123/exe"; fi
+    rm -f "$root/locked" "$root/reject" "$root/activity"
+done
+
+# Authentication or executable mismatch restores the previous release and credential.
+for version in broken wrong-exe crashing; do
+    echo "$version" > r6-server
+    echo '# candidate' >> r6-sync.service
+    if deploy; then exit 1; fi
+    [[ $(cat "$binary") == version1 && $(cat "$root/proc/123/exe") == version1 ]] || exit 1
+    cmp "$root/before" "$environment"
+    if grep -q candidate "$service"; then exit 1; fi
+    [[ -f $root/r6-sync.socket ]] || exit 1
+    if grep -q '^stop ' "$root/calls"; then exit 1; fi
+done
+mkdir "$base/releases/unrelated"
+touch "$base/releases/unrelated/r6-server"
+echo version2 > r6-server
+for attempt in 1 2; do
+    deploy
+    [[ $(cat "$root/out") == 'installed handoff' && $(cat "$binary") == version2 ]] || exit 1
+    [[ $(grep -E '^(start|stop|restart) ' "$root/calls") == 'restart r6-sync.service' ]] || exit 1
+    [[ -f $root/r6-sync.socket && -f $root/r6-sync.service ]] || exit 1
+    [[ $(cat "$base/previous/r6-server") == version1 ]] || exit 1
+    if [[ $attempt == 2 ]] && grep -Eq '^(enable|daemon-reload)' "$root/calls"; then exit 1; fi
+done
+[[ $(cat "$environment") == "R6_SYNC_TOKEN=$(cat token)" ]] || exit 1
+[[ ! -d $backups ]] || exit 1
+[[ -f $base/releases/unrelated/r6-server ]] || exit 1
+[[ $(find "$base/releases" -name r6-server | wc -l) -eq 3 ]] || exit 1
+if grep -Eq '[0-9]{64}' "$root/log" "$root/out"; then exit 1; fi
 
 mkdir -p "$data/space/assets"
 sqlite3 "$data/space/workspace.sqlite" 'CREATE TABLE events(seq); INSERT INTO events VALUES(42);'
 echo content > "$data/space/assets/hash"
 archive=$("$backup")
-[[ -f $root/active && $archive == "$backups"/r6-sync-*.tar.gz ]] || exit 1
+[[ -f $root/r6-sync.service && -f $root/r6-sync.socket && $archive == "$backups"/r6-sync-*.tar.gz ]] || exit 1
 mkdir "$root/restore"
 /usr/bin/tar -xzf "$archive" -C "$root/restore"
 [[ $(sqlite3 "$root/restore/space/workspace.sqlite" 'SELECT seq FROM events;') == 42 ]] || exit 1
@@ -77,18 +185,5 @@ if "$backup" >> "$root/log" 2>&1; then exit 1; fi
 rm "$root/locked"
 touch "$root/fail_archive"
 if "$backup" >> "$root/log" 2>&1; then exit 1; fi
-[[ -f $root/active && $(find "$backups" -type f | wc -l) -eq 1 ]] || exit 1
-rm "$root/fail_archive"
-
-echo version2 > r6-server
-printf '%064d\n' 2 > token
-touch "$root/reject"
-if deploy; then exit 1; fi
-[[ -f $root/active && $(cat "$binary") == version1 ]] || exit 1
-cmp "$root/before" "$environment"
-rm "$root/reject"
-deploy
-[[ -f $root/active && $(cat "$binary") == version2 ]] || exit 1
-[[ $(find "$backups" -name '*.tar.gz' | wc -l) -eq 3 ]] || exit 1
-if grep -qFf token "$root/log"; then exit 1; fi
-echo '동기화 서버 설치, 백업 복구, 업데이트 실패 복원 검사 통과'
+[[ -f $root/r6-sync.service && -f $root/r6-sync.socket && $(find "$backups" -type f | wc -l) -eq 1 ]] || exit 1
+echo '동기화 서버 최초 설치, 소켓 인계, 실패 복귀, 백업 복구 검사 통과'

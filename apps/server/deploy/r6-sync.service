@@ -1,5 +1,7 @@
 [Unit]
 Description=r6 workspace sync
+Requires=r6-sync.socket
+After=r6-sync.socket
 
 [Service]
 Type=exec
@@ -8,7 +10,8 @@ Group=r6-sync
 EnvironmentFile=/etc/r6-sync.env
 StateDirectory=r6-sync
 StateDirectoryMode=0700
-ExecStart=/usr/local/bin/r6-server -addr 127.0.0.1:8787 -data /var/lib/r6-sync
+ExecStart=/usr/bin/flock --no-fork --nonblock /var/lib/r6-sync/.writer.lock /opt/r6/current/r6-server -systemd-socket -data /var/lib/r6-sync
+TimeoutStopSec=15s
 Restart=on-failure
 RestartSec=2s
 UMask=0077
