@@ -63,7 +63,7 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 
 첫 명령은 [파일 길이 검사](script/check_structure.sh) 후 Blood 테스트와 Swift 연동, 조합·편집, 파일 저장·재열기, [워크트리별 앱 격리 검사](Tests/WorktreeDev)를 실행합니다. 워크스페이스에서는 문서 전환, 첨부와 링크, 저장 충돌과 문서 간 가지 이동도 검사합니다. Blood 0.0.22 테스트 링커가 macOS 27 SDK의 일부 타깃을 읽지 못해, 설치되어 있으면 Command Line Tools의 26.5 SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
 
-`--sync`를 붙이면 Go 1.27로 서버 테스트와 빌드를 실행하고, 임시 포트와 임시 워크스페이스로 [Swift와 Go의 왕복 동기화](apps/desktop/Tests/Workspace/Sync/SyncRoundTrip.swift)를 검사합니다. 실행 중인 서버나 개인 인증 토큰은 필요하지 않습니다.
+`--sync`를 붙이면 Go 1.27로 서버 테스트와 빌드를 실행하고 Python 3으로 [소켓 인계와 요청 처리](apps/server/deploy/test-handoff.py)를 검사합니다. 임시 포트와 임시 워크스페이스로 [Swift와 Go의 왕복 동기화](apps/desktop/Tests/Workspace/Sync/SyncRoundTrip.swift)를 검사합니다. 실행 중인 서버나 개인 인증 토큰은 필요하지 않습니다.
 
 키체인 연동을 검사하려면 `./script/test.sh --sync --sync-keychain --no-motion`을 실행합니다. 무작위 시험용 토큰을 임시 사본의 키체인 항목에 저장하고 창을 다시 열어 자동 연결과 화면 갱신을 확인한 뒤 해당 항목을 삭제합니다.
 
