@@ -101,9 +101,10 @@ import AppKit
     window.setContentSize(NSSize(width: width, height: 360))
     settle()
     let centers = view.visibleRows().map { $0.handle.midY }
+    let cursorY = caret().midY, anchorY = anchor().midY
     let hit = view.characterIndexForInsertion(at: NSPoint(x: 54, y: 78))
-    check("S6-resize", centers == [48, 78, 108] && hit == 2,
-          "width \(width) centers \(centers) middle hit \(hit)")
+    check("S6-resize", centers == [48, 78, 108] && hit == 2 && cursorY == 108 && anchorY == 108,
+          "width \(width) centers \(centers) middle hit \(hit) caret \(cursorY) anchor \(anchorY)")
 
     window.setContentSize(NSSize(width: width, height: 220))
     let count = pick([12, 16, 20, 40])
@@ -114,11 +115,14 @@ import AppKit
     settle()
     view.moveToEndOfDocument(nil)
     settle()
+    let endY = caret().midY
+    let aligned = abs(endY - anchor().midY) < 1
     view.moveUp(nil)
     settle()
     let indicator = caret()
     let visible = indicator.height > 0 && view.visibleRect.contains(NSPoint(x: indicator.midX, y: indicator.midY))
-    check("S7-scroll", visible && view.selectedRange().location == view.string.utf16.count - 1,
+    check("S7-scroll", aligned && visible && view.selectedRange().location == view.string.utf16.count - 1
+          && abs(indicator.midY - anchor().midY) < 1,
           "lines \(count + 2) viewport \(view.visibleRect) caret \(indicator) selection \(view.selectedRange())")
 
     window.setContentSize(frame.size)

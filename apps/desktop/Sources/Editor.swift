@@ -479,6 +479,9 @@ class OutlineEditor: NSTextView {
         manager.textSelections = [tail]
         manager.ensureLayout(for: range)
         manager.textSelections = current
+        // Restoring the real selection can reset the final fragment to the document origin.
+        manager.ensureLayout(for: range)
+        updateInsertionPointStateAndRestartTimer(false)
     }
 
     private func commitInput() {
