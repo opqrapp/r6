@@ -1,33 +1,16 @@
 import AppKit
 
-private final class WorkspaceRootButton: NSButton {
-    weak var tree: WorkspaceSidebar?
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        addCursorRect(visibleRect, cursor: .pointingHand)
-    }
-
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        let accepted = tree?.acceptsRootDrop(sender) == true
-        highlight(accepted)
-        return accepted ? .move : []
-    }
-
-    override func draggingExited(_ sender: NSDraggingInfo?) { highlight(false) }
-
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        highlight(false)
-        return tree?.dropAtRoot(sender) == true
-    }
-}
-
 final class NavigationSidebar: NSVisualEffectView {
     let tree: WorkspaceSidebar
     let search = QuickMoveField()
     let list = NavigationList()
     private let scroll = NSScrollView()
-    private let header = WorkspaceRootButton()
+    let organizationPicker = NSPopUpButton()
+    let refresh = WorkspaceButton()
+    weak var explorerLibrary: WorkspaceLibrary?
+    var organizationID: String?
+    var activeOrganizationID: String?
+    var onExplorerAction: ((WorkspaceExplorerAction) -> Void)?
     private let title = NSTextField(labelWithString: "빠른 이동")
     private let add = WorkspaceButton()
     private let section = WorkspaceButton()
@@ -47,18 +30,24 @@ final class NavigationSidebar: NSVisualEffectView {
         super.init(frame: NSRect(x: 0, y: 0, width: 232, height: 600))
         material = .sidebar
         blendingMode = .behindWindow
-        header.title = name
-        header.isBordered = false
-        header.font = .systemFont(ofSize: 14, weight: .semibold)
-        header.alignment = .left
-        header.cell?.lineBreakMode = .byTruncatingTail
-        header.toolTip = "\(name) 최상위 선택"
-        header.setAccessibilityLabel(header.toolTip)
-        header.tree = tree
-        header.registerForDraggedTypes([WorkspaceSidebar.dragType])
-        header.target = self
-        header.action = #selector(selectRoot)
-        title.font = header.font
+        updateName(name)
+        organizationPicker.addItem(withTitle: "탐색기")
+        organizationPicker.isBordered = false
+        organizationPicker.font = .systemFont(ofSize: 14, weight: .semibold)
+        organizationPicker.alignment = .left
+        organizationPicker.cell?.lineBreakMode = .byTruncatingTail
+        organizationPicker.setAccessibilityLabel("탐색기 조직")
+        organizationPicker.target = self
+        organizationPicker.action = #selector(selectOrganization)
+        title.font = organizationPicker.font
+        refresh.isBordered = false
+        refresh.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
+        refresh.imagePosition = .imageOnly
+        refresh.toolTip = "워크스페이스 새로 고침"
+        refresh.setAccessibilityLabel(refresh.toolTip)
+        refresh.target = self
+        refresh.action = #selector(refreshExplorer)
+        tree.onWorkspaceMenu = { [weak self] in self?.workspaceMenu(for: $0) ?? NSMenu() }
         add.isBordered = false
         add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         add.imagePosition = .imageOnly
@@ -91,7 +80,8 @@ final class NavigationSidebar: NSVisualEffectView {
         scroll.autohidesScrollers = true
         scroll.documentView = list
         // The full-width button above the decorative chevron handles both clicks.
-        for view in [header, title, add, search, disclosure, section, scroll, hint, empty, listHeading, tree] {
+        for view in [organizationPicker, refresh, title, add, search, disclosure, section,
+                     scroll, hint, empty, listHeading, tree] {
             addSubview(view)
         }
         tree.onSelect = { [weak self] in self?.list.deselectAll(nil) }
@@ -103,7 +93,8 @@ final class NavigationSidebar: NSVisualEffectView {
         super.layout()
         let w = bounds.width
         let h = bounds.height
-        header.frame = NSRect(x: 16, y: 9, width: max(0, w - 58), height: 26)
+        organizationPicker.frame = NSRect(x: 10, y: 9, width: max(0, w - 80), height: 26)
+        refresh.frame = NSRect(x: w - 64, y: 9, width: 26, height: 26)
         title.frame = NSRect(x: 14, y: 12, width: max(0, w - 28), height: 20)
         add.frame = NSRect(x: w - 36, y: 9, width: 26, height: 26)
         search.frame = NSRect(x: 12, y: 42, width: max(0, w - 24), height: 26)
@@ -155,11 +146,12 @@ final class NavigationSidebar: NSVisualEffectView {
             empty.stringValue = term.isEmpty ? "최근에 연 문서가 없습니다." : "일치하는 제목이 없습니다."
         } else {
             items = pins
-            listHeading.stringValue = "폴더와 문서"
+            listHeading.stringValue = explorerLibrary == nil ? "폴더와 문서" : "워크스페이스"
             let symbol = collapsed ? "chevron.right" : "chevron.down"
             disclosure.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         }
-        header.isHidden = isSearching
+        organizationPicker.isHidden = isSearching
+        refresh.isHidden = isSearching || explorerLibrary == nil
         add.isHidden = isSearching
         title.isHidden = !isSearching
         search.isHidden = !isSearching
@@ -177,12 +169,23 @@ final class NavigationSidebar: NSVisualEffectView {
         needsLayout = true
     }
 
-    @objc private func selectRoot() {
-        tree.selectRoot()
+    func updateName(_ name: String) {
+        tree.name = name
+    }
+
+    @objc private func selectOrganization() {
+        guard let id = organizationPicker.selectedItem?.representedObject as? String,
+              id != organizationID else { return }
+        organizationID = id
+        onExplorerAction?(.organization(id))
+    }
+
+    @objc private func refreshExplorer() {
+        onExplorerAction?(.refresh)
     }
 
     @objc private func showAddMenu() {
-        tree.showAddMenu(add)
+        explorerAddMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: add.bounds.maxY), in: add)
     }
 
     @objc private func toggleSection() {

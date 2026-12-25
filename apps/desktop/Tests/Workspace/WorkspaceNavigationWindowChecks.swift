@@ -9,6 +9,7 @@ func clearNavigationHistory(_ store: WorkspaceStore) {
 
 @MainActor
 func checkWorkspaceNavigationWindow() throws {
+    try checkWorkspaceExplorerMenus()
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
