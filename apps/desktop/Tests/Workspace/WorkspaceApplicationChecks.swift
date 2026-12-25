@@ -16,40 +16,45 @@ func checkWorkspaceApplication() throws {
     let previous = try WorkspaceStore(url: legacy, create: true)
     try checkAppChannels(previous)
 
-    func launch() -> WorkspaceWindow {
+    func launch() -> (WorkspaceApplication, WorkspaceWindow) {
         let delegate = WorkspaceApplication(defaults: defaults, applicationSupport: root)
         let opened = delegate.applicationOpenUntitledFile(NSApp)
-        return withExtendedLifetime(delegate) {
-            let windows = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain }
-            guard opened, windows.count == 1, let controller = windows.first?.windowController as? WorkspaceWindow else {
-                preconditionFailure("시작 시 환영 창 없이 워크스페이스 창 하나만 열려야 함")
-            }
-            return controller
+        let windows = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain }
+        guard opened, windows.count == 1, let controller = windows.first?.windowController as? WorkspaceWindow else {
+            preconditionFailure("시작 시 환영 창 없이 워크스페이스 창 하나만 열려야 함")
         }
+        return (delegate, controller)
     }
 
     let other = try WorkspaceStore(url: root.appendingPathComponent("회의.r6workspace"), create: true)
     defer { clearNavigationHistory(other) }
     defaults.set([other.url.path], forKey: recentKey)
-    let recent = launch()
+    let (_, recent) = launch()
     precondition(recent.store.id == other.id && !files.fileExists(atPath: package.path))
     precondition(recent.editor == nil && !recent.rail.contents.isEnabled)
     recent.window?.close()
 
     defaults.removeObject(forKey: recentKey)
-    let first = launch()
+    let (application, first) = launch()
     defer { clearNavigationHistory(first.store) }
     precondition(first.store.url.path == package.path && defaults.stringArray(forKey: recentKey) == [package.path])
     precondition(first.store.id != previous.id && files.fileExists(atPath: legacy.path))
     precondition(first.entries.count == 1 && first.activeEntry?.name == "제목 없음")
     let editor = first.editor!
     precondition(first.window?.firstResponder === editor)
-    editor.insertText("첫 메모", replacementRange: NSRange(location: NSNotFound, length: 0))
+    let here = NSRange(location: NSNotFound, length: 0)
+    editor.insertText("첫 메", replacementRange: here)
+    editor.setMarkedText("모", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
+    first.importing = true
+    precondition(!application.prepareToQuit() && editor.hasMarkedText())
+    first.importing = false
+    precondition(application.prepareToQuit() && !editor.hasMarkedText())
+    precondition(first.window?.isDocumentEdited == false)
     first.window?.performClose(nil)
 
     for clearHistory in [false, true] {
         if clearHistory { defaults.removeObject(forKey: recentKey) }
-        let restored = launch()
+        let (_, restored) = launch()
         defer { restored.window?.close() }
         precondition(restored.store.id == first.store.id && restored.currentID == first.currentID)
         precondition(restored.entries.count == 1 && restored.editor?.string == "첫 메모")

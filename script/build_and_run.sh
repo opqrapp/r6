@@ -119,7 +119,7 @@ info="$bundle/Contents/Info.plist"
 cp apps/desktop/Info.plist "$info"
 plutil -replace CFBundleIdentifier -string "$identifier" "$info"
 plutil -replace CFBundleName -string "$name" "$info"
-if [[ $linked_dev == true ]]; then
+if [[ $linked_dev == true || $channel == beta ]]; then
   for type in 0 1; do
     plutil -replace "CFBundleDocumentTypes.$type.LSHandlerRank" -string Alternate "$info"
   done
