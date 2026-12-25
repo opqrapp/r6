@@ -150,6 +150,30 @@ private let sample = "가나다라마바사아자차카타파하"
     precondition(!view.hasMarkedText() && view.string == (text as NSString).replacingCharacters(in: boundary, with: "설"))
 }
 
+// Redo restores the caret below a paragraph that now needs a vertical scrollbar.
+@MainActor func caretAfterReflow() throws {
+    try startViewport(2)
+    window.setContentSize(NSSize(width: 450, height: 480))
+    settle(0.01)
+    type("나")
+    view.moveUp(nil)
+    view.moveUp(nil)
+    type(String(repeating: sample, count: 2))
+    view.moveToEndOfDocument(nil)
+    settle(0.025)
+    let end = view.selectedRange()
+    let text = view.string
+    view.undo(nil)
+    settle(0.025)
+    precondition(view.string != text)
+    view.redo(nil)
+    settle(0.025)
+    let cursor = caret()
+    print("redo after reflow", "caret", cursor, "bottom", view.visibleRect.maxY)
+    precondition(view.string == text && view.selectedRange() == end)
+    precondition(cursor.height > 0 && cursor.minY >= view.visibleRect.minY && cursor.maxY <= view.visibleRect.maxY)
+}
+
 @MainActor private func viewportObservations() -> Set<String> {
     let position = view.selectedRange().location
     let visible = view.visibleRect

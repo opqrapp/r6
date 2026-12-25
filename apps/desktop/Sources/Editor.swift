@@ -330,9 +330,12 @@ class OutlineEditor: NSTextView {
             storage.replaceCharacters(in: NSRange(location: start, length: limit - start), with: body)
         }
         restore(caret)
-        // The scrollbar can change the text width during layout. Measure the final fragment afterwards.
         layoutSubtreeIfNeeded()
-        if styledWidth != bounds.width { refreshIndents() }
+        // A scrollbar can narrow the text and wrap it again after the indents change.
+        if styledWidth != bounds.width {
+            refreshIndents()
+            layoutSubtreeIfNeeded()
+        }
         // Restoring paragraph spacing can move the caret below the visible bottom edge.
         repairTrailingBlank()
         scrollRangeToVisible(selectedRange())

@@ -632,6 +632,7 @@ case nil:
     try viewport()
     try trailingCaretAfterReopen()
     try wrappedCaret()
+    try caretAfterReflow()
 case "--crash" where arguments.count == 1:
     try replaceEarlierRow()
 case "--viewport", "--composition", "--stress", "--edges", "--probes", "--ranges":
