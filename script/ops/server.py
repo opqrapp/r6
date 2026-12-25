@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["exedev==0.7.0", "httpx>=0.27,<1"]
 # ///
-"""Manage the two private r6 VMs from a Mac with workkit."""
+"""Manage the two private r6 VMs with workkit or deploy from GitHub Actions."""
 import argparse
 import json
 import os
@@ -59,7 +59,7 @@ def private_vm(client, channel, create):
     return vm
 
 
-def run(client, channel, action):
+def run(client, channel, action, *, ci_tokens=None):
     vm = private_vm(client, channel, action == "init")
     print(f"{channel} · {vm.https_url}", flush=True)
     if action == "status":
@@ -75,9 +75,9 @@ def run(client, channel, action):
     if action == "backup":
         print(backup(vm, channel))
         return
-    proxy, token = credentials(channel)
+    proxy, token = credentials(channel) if ci_tokens is None else ci_tokens
     if not token or not re.fullmatch("[a-f0-9]{64}", token):
-        raise SystemExit(f"workkit r6/{channel}의 R6_SYNC_TOKEN을 확인하세요.")
+        raise SystemExit(f"r6/{channel}의 R6_SYNC_TOKEN을 확인하세요.")
     if action == "init" and not proxy:
         # SDK 0.7's typed method does not yet expose --ports.
         proxy = client.exec(f"ssh-key generate-api-key --vm={vm.name} --ports=8787 "
@@ -97,14 +97,18 @@ def run(client, channel, action):
     if action == "deploy":
         # The standalone daily backup only ships server.py and release.py.
         from handoff import deploy
-        bundle, digest = release(channel)
+        if ci_tokens is not None:
+            # The installer can rotate the token. CI must authenticate with the existing one.
+            with httpx.Client(base_url=vm.https_url, timeout=45, follow_redirects=False) as http:
+                verify(http, proxy, token)
+        bundle, digest = release(channel, ci=ci_tokens is not None)
         deploy(vm, bundle, proxy, token)
     with httpx.Client(base_url=vm.https_url, timeout=45, follow_redirects=False) as http:
         verify(http, proxy, token)
         if action == "exercise":
             test_beta(http, vm)
     if action == "deploy":
-        if channel == "beta":
+        if channel == "beta" and ci_tokens is None:
             record_handoff(digest)
         print(f"배포 및 인증 검사 통과 · {digest}")
 
@@ -115,11 +119,23 @@ def main():
     parser.add_argument("action", choices=("init", "deploy", "status", "logs", "verify", "backup", "exercise"))
     args = parser.parse_args()
     os.umask(0o077)
-    (token,) = credentials("infra")
-    if not token:
-        raise SystemExit("workkit r6/infra에서 EXE_TOKEN을 등록하세요.")
+    actions = os.getenv("GITHUB_ACTIONS") == "true"
+    target = os.getenv("R6_CI_DEPLOY")
+    ci_tokens = None
+    if actions or target is not None:
+        if not actions or args.action != "deploy" or target != args.channel:
+            raise SystemExit("GitHub Actions의 R6_CI_DEPLOY와 배포 명령을 확인하세요.")
+        # Keep credentials out of the Go build and other subprocesses.
+        token, proxy, sync = (os.environ.pop(key, "") for key in KEYS)
+        if not all(re.fullmatch("[!-~]+", value) for value in (token, proxy, sync)):
+            raise SystemExit("GitHub 환경의 EXE_TOKEN, EXE_VM_TOKEN, R6_SYNC_TOKEN을 확인하세요.")
+        ci_tokens = (proxy, sync)
+    else:
+        (token,) = credentials("infra")
+        if not token:
+            raise SystemExit("workkit r6/infra에서 EXE_TOKEN을 등록하세요.")
     with exedev.Client(token=token) as client:
-        run(client, args.channel, args.action)
+        run(client, args.channel, args.action, ci_tokens=ci_tokens)
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Build once for beta. Promote only the files verified on that VM."""
+"""Build a fresh Linux server for each deployment and verify the release bundle."""
 from contextlib import contextmanager
 import hashlib
 import json
@@ -8,6 +8,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -15,33 +16,38 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "apps/server"
-BUILD = ROOT / ".build/release"
-RECEIPT = BUILD / "verified-beta"
+RECEIPT = ROOT / ".build/release/verified-beta"
 BACKUPS = Path.home() / "Library/Application Support/r6-backups"
 FILES = ("r6-server", "r6-backup", "r6-sync.service", "r6-sync.socket", "install.sh")
 PADDING = ["-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256"]
 
 
 def record_handoff(digest):
-    with tempfile.NamedTemporaryFile(mode="w", dir=BUILD, delete=False) as receipt:
+    RECEIPT.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=RECEIPT.parent, delete=False) as receipt:
         receipt.write(f"handoff-v1 {digest}\n")
     Path(receipt.name).replace(RECEIPT)
 
 
-def release(channel):
-    BUILD.mkdir(parents=True, exist_ok=True)
-    binary = BUILD / FILES[0]
-    if channel == "beta":
+def release(channel, *, ci=False):
+    if not ci and channel == "beta":
         RECEIPT.unlink(missing_ok=True)
+    with tempfile.TemporaryDirectory() as scratch:
+        binary = Path(scratch).resolve() / FILES[0]
+        print(f"{channel} · 동기화 서버 빌드 (linux/amd64, CGO_ENABLED=0)", flush=True)
         subprocess.run(["go", "build", "-trimpath", "-ldflags=-s -w", "-o", binary, "."],
                        check=True, cwd=SOURCE, env=dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64"))
-    if not binary.is_file():
-        raise SystemExit("먼저 beta에 배포하세요.")
-    bundle = {name: (binary if name == FILES[0] else SOURCE / "deploy" / name).read_bytes()
-              for name in FILES}
+        if ci:
+            print(f"{channel} · 배포 실행 파일의 소켓 인계 검사", flush=True)
+            subprocess.run([sys.executable, "-I", SOURCE / "deploy/test-handoff.py", binary],
+                           check=True, timeout=120)
+        bundle = {name: (binary if name == FILES[0] else SOURCE / "deploy" / name).read_bytes()
+                  for name in FILES}
     digest = hashlib.sha256(b"".join(hashlib.sha256(data).digest() for data in bundle.values())).hexdigest()
-    if channel == "prod" and (not RECEIPT.is_file() or RECEIPT.read_text().strip() != f"handoff-v1 {digest}"):
-        raise SystemExit("현재 배포 파일의 베타 검증 기록이 없습니다. beta부터 배포하세요.")
+    # CI verifies the source against a successful beta run before starting this job.
+    if not ci and channel == "prod":
+        if not RECEIPT.is_file() or RECEIPT.read_text().strip() != f"handoff-v1 {digest}":
+            raise SystemExit("현재 배포 파일의 베타 검증 기록이 없습니다. beta부터 배포하세요.")
     return bundle, digest
 
 

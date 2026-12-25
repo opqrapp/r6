@@ -36,6 +36,51 @@ Python 3.11 이상과 uv, Go 1.27, OpenSSL, workkit의 fnox + age 환경을 사�
 
 ## 배포와 검증
 
+### GitHub Actions 자동 배포
+
+| 대상 | 배포 조건 | 실행 내용 |
+| --- | --- | --- |
+| [베타](../.github/workflows/server-beta.yml) | `main`에 서버 또는 배포 코드가 머지되거나 직접 푸시됨 | 서버와 배포 도구를 검사하고 푸시된 커밋에서 빌드해 베타에 배포합니다. |
+| [운영](../.github/workflows/server-prod.yml) | `server-v1.2.3`처럼 메이저·마이너·패치 번호를 붙인 정식 GitHub Release 발행 | 베타에서 검증한 서버 코드와 일치하는지 확인하고 릴리스 태그의 커밋에서 새로 빌드해 운영에 배포합니다. |
+
+베타는 `apps/server/`의 소스와 설치 파일, `script/deploy.sh`, `script/server.sh`, `script/ops/`의 Python 파일과 두 워크플로를 감시합니다. 데스크톱, 문서, 서버의 `.gitignore` 또는 `daily_backup.py`만 바뀌면 건너뜁니다. 경로를 바꿀 때는 [운영 승격 검사](../script/ops/promotion.py)의 `SERVER_PATHS`도 맞춰 주세요.
+
+**정식 릴리스**는 베타 성공 후 GitHub의 **Releases → Draft a new release**에서 `main`을 대상으로 새 태그를 만들고 **Publish release**를 누릅니다. 태그만 푸시하거나 초안을 저장하거나 프리릴리스를 발행하면 운영에 배포되지 않습니다. [프리릴리스를 정식으로 전환](https://docs.github.com/en/webhooks/webhook-events-and-payloads?actionType=released#release)해도 같은 버전 규칙을 적용합니다.
+
+- 태그 커밋부터 `main`의 첫 번째 부모를 따라 가장 가까운 베타 실행을 찾습니다. 베타 이후 앱만 수정했다면 최신 `main`에서 릴리스를 발행할 수 있습니다. 베타 성공 기록이 없거나 서버·배포 파일이 다르면 중단합니다.
+- 각 환경에서 Go 테스트를 실행하고 새 임시 경로에 Linux amd64 실행 파일을 만듭니다. 그 파일로 소켓 인계를 검사한 뒤 같은 파일을 VM에 전송합니다. 두 워크플로 사이에 바이너리를 주고받지 않습니다.
+- 같은 환경의 배포는 한 번에 하나씩 실행합니다. 전송 중 보류되거나 배포가 실패하면 아래 **보류와 실패**에 따라 실제 상태를 확인하세요. 운영 배포를 재시도할 때는 **Re-run all jobs**를 선택해 태그와 베타 성공 여부부터 다시 확인하세요.
+
+### GitHub 배포 토큰
+
+[저장소의 Settings → Environments](https://github.com/opqrapp/r6/settings/environments)에서 `beta`와 `prod`를 만듭니다. [배포 대상](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)은 `beta`에 브랜치 `main`, `prod`에 태그 `server-v*`만 허용하세요. 저장소 규칙에서 이 브랜치와 태그의 변경 권한도 제한하세요.
+
+각 환경의 **Environment secrets → Add environment secret**에서 아래 세 이름으로 해당 환경의 토큰을 등록합니다. 앞에 `Bearer`를 붙이지 않습니다. 베타 기록 조회에 쓰는 [GitHub 토큰](https://docs.github.com/en/actions/concepts/security/github_token)은 GitHub가 자동 발급합니다.
+
+| 이름 | 용도 | 얻는 곳 |
+| --- | --- | --- |
+| `EXE_TOKEN` | exe.dev에서 VM 상태를 조회하고 파일을 전송하며 설치 명령을 실행합니다. | 아래 명령으로 환경별 배포 키를 발급합니다. VM 생성과 키 발급 권한이 있는 workkit의 `infra` 키는 로컬에 보관하세요. |
+| `EXE_VM_TOKEN` | `X-Exedev-Authorization` 헤더로 [비공개 HTTPS 프록시](https://exe.dev/docs/https-tokens-for-vms)를 통과합니다. | 로컬 `init`이 workkit의 해당 환경에 저장합니다. CI 전용 키를 따로 발급해도 됩니다. |
+| `R6_SYNC_TOKEN` | `Authorization` 헤더로 r6 서버에서 인증합니다. 해당 서버의 모든 워크스페이스를 읽고 쓸 수 있습니다. | workkit의 해당 환경에 저장한 현재 서버와 같은 64자리 소문자 16진수 값입니다. |
+
+**배포 키 발급**은 exe.dev에 SSH로 접속 가능한 Mac에서 진행합니다. 아래 예시는 [명령과 대상 VM을 제한](https://exe.dev/docs/https-api-run-on-vm#quick-start)하고 만료 기간을 1년으로 설정합니다. 각 발급 결과를 해당 환경의 `EXE_TOKEN`에 등록하세요.
+
+```sh
+ssh exe.dev 'ssh-key generate-api-key --label=r6-ci-beta --tag=r6-sync-beta --cmds="ls,share show,ssh r6-beta" --exp=1y'
+ssh exe.dev 'ssh-key generate-api-key --label=r6-ci-prod --tag=r6-sync-prod --cmds="ls,share show,ssh r6-prod" --exp=1y'
+```
+
+**기존 토큰 복사**는 아래 명령을 한 줄씩 실행한 뒤 GitHub의 해당 입력란에 붙여 넣으세요. 터미널에는 토큰이 표시되지 않습니다. 운영은 두 명령의 `-e beta`를 `-e prod`로 바꿉니다. 등록이 끝나면 `pbcopy < /dev/null`로 클립보드를 비우세요.
+
+```sh
+~/prjs/personal/workkit/workkit env run r6 -e beta -- sh -c 'printf %s "${EXE_VM_TOKEN:?}" | pbcopy'
+~/prjs/personal/workkit/workkit env run r6 -e beta -- sh -c 'printf %s "${R6_SYNC_TOKEN:?}" | pbcopy'
+```
+
+프록시 키만 CI 전용으로 분리하려면 `ssh exe.dev 'ssh-key generate-api-key --vm=r6-beta --ports=8787 --label=r6-ci-beta-https --exp=1y'`로 발급합니다. 운영은 두 곳의 `beta`를 `prod`로 바꿉니다. 새 VM은 아래 로컬 절차로 최초 설치를 마치세요. Actions가 설치 전후로 기존 서버에 인증하므로 동기화 토큰을 교체할 때는 로컬 배포 후 GitHub 값도 갱신하세요.
+
+### 로컬 초기 설치와 수동 배포
+
 저장소 루트에서 실행합니다. `init`은 없으면 VM을 생성합니다. 이미 있는 VM은 이름·채널 태그·비공개 상태를 확인합니다. [HTTPS 프록시](https://exe.dev/docs/proxy)의 대상만 8787로 지정합니다. 각 요청은 프록시의 `X-Exedev-Authorization`과 r6의 `Authorization`을 함께 사용합니다.
 
 ```sh
@@ -50,12 +95,12 @@ Python 3.11 이상과 uv, Go 1.27, OpenSSL, workkit의 fnox + age 환경을 사�
 
 ### 평소 배포
 
-같은 작업 폴더에서 `./script/deploy.sh beta`를 실행하고 검증을 통과한 뒤 `./script/deploy.sh prod`를 실행하세요. 두 VM은 데이터와 인증 정보를 따로 보관합니다. 배포 중에는 백업을 실행하지 않습니다.
+로컬에서 수동 배포할 때는 같은 작업 폴더에서 `./script/deploy.sh beta`를 실행하고 검증을 통과한 뒤 `./script/deploy.sh prod`를 실행하세요. 두 VM은 데이터와 인증 정보를 따로 보관합니다. 배포 중에는 백업을 실행하지 않습니다.
 
-1. 베타에서 Linux x86_64용 서버를 한 번 빌드합니다. 전송한 서버와 설치 파일의 SHA-256을 대조합니다.
+1. 베타와 운영에서 각각 Linux x86_64용 서버를 새로 빌드합니다. 전송한 서버와 설치 파일의 SHA-256을 대조합니다.
 2. VM은 `/opt/r6/releases/<서버 SHA-256>/`에 실행 파일을 준비하고 `/opt/r6/current` 링크를 한 번에 교체합니다. `r6-sync.socket`은 8787을 계속 열어 두고 `r6-sync.service`만 재시작합니다. 구버전이 요청을 마치는 동안 새 연결은 대기합니다. 쓰기 잠금을 얻은 새 서버가 같은 소켓으로 요청을 이어받습니다.
 3. 베타에서는 교체 전부터 HTTPS로 20초 대기 조회와 연속 HEAD를 보냅니다. HEAD가 5초를 넘기거나, 응답이 끊기거나, 예상한 결과와 다르면 운영 승격을 막습니다. 임의 ID를 사용하므로 이 검사는 워크스페이스를 만들지 않습니다.
-4. 두 채널에서 실제 실행 파일의 해시와 인증 두 단계를 확인합니다. 일반 교체에서는 소켓의 실행 ID가 유지되고 서비스의 실행 ID가 바뀌어야 합니다. 베타를 통과한 파일 묶음만 운영에 그대로 적용합니다. 설치 파일을 수정했거나 베타 배포가 실패했다면 베타부터 다시 진행하세요.
+4. 두 채널에서 실제 실행 파일의 해시와 인증 두 단계를 확인합니다. 일반 교체에서는 소켓의 실행 ID가 유지되고 서비스의 실행 ID가 바뀌어야 합니다. 로컬 수동 배포에서는 운영 빌드와 설치 파일의 해시가 로컬 베타 검증 기록과 일치해야 합니다. 다르면 같은 커밋과 Go 버전으로 베타부터 다시 진행하세요.
 
 **기존 서버의 첫 전환**에는 채널별로 한 번 짧은 중단이 생길 수 있습니다. 기존 서버가 직접 열고 있던 포트를 systemd로 넘기기 때문입니다. 첫 설치·전환과 동기화 토큰 교체 때는 베타에서 같은 버전을 한 번 더 재시작해 인계를 확인합니다.
 
