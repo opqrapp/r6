@@ -14,25 +14,27 @@ final class AuditEditor: OutlineEditor {
     // AppKit can move a cached fragment after a reflow without repainting it.
     private struct Paint {
         weak var fragment: OutlineFragment?
-        let local: CGRect
+        let localFirst: CGRect
         let controls: RowLayout.Controls
     }
     private var paints: [UInt64: Paint] = [:]
 
     func paintedHandle(for row: RowLayout) -> CGRect? {
         guard let paint = paints[row.id], paint.controls == row.controls,
-              let fragment = paint.fragment else { return nil }
+              let fragment = paint.fragment, row.fragment == nil || row.fragment === fragment else { return nil }
         let origin = fragment.layoutFragmentFrame.origin
-        return paint.local.offsetBy(dx: origin.x, dy: origin.y)
+        let inset = textContainerOrigin
+        let first = paint.localFirst.offsetBy(dx: origin.x + inset.x, dy: origin.y + inset.y)
+        return RowLayout.handle(for: first)
     }
 
     override func drawControls(for rows: [RowLayout], at point: CGPoint) {
         super.drawControls(for: rows, at: point)
         guard let fragment = rows.first?.fragment else { return }
-        let origin = fragment.layoutFragmentFrame.origin
         for row in rows {
-            paints[row.id] = Paint(fragment: fragment, local: row.handle.offsetBy(dx: -origin.x, dy: -origin.y),
-                                   controls: row.controls)
+            // Reapply the fragment origin before computing the midpoint, in the same order as RowLayout.
+            let first = row.first.offsetBy(dx: -row.origin.x, dy: -row.origin.y)
+            paints[row.id] = Paint(fragment: fragment, localFirst: first, controls: row.controls)
         }
     }
 }

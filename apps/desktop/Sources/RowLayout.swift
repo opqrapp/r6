@@ -21,7 +21,9 @@ struct RowLayout {
     var collapsed: Bool { controls.collapsed }
     var focused: Bool { controls.focused }
 
-    var handle: CGRect {
+    var handle: CGRect { Self.handle(for: first) }
+
+    static func handle(for first: CGRect) -> CGRect {
         CGRect(x: first.minX - 29, y: first.midY - 11, width: 22, height: 22)
     }
 
