@@ -10,7 +10,7 @@ r6는 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS
 | --- | --- |
 | [apps/desktop](apps/desktop) | macOS 앱의 시작점, AppKit 편집기, 문서 관리와 테스트 |
 | [apps/mobile](apps/mobile) | 모바일 앱 예정 |
-| [apps/server](apps/server) | 서버 예정 |
+| [apps/server](apps/server/README.md) | 여러 Mac에서 한 사용자의 워크스페이스를 동기화하는 Go·SQLite 서버 |
 | [packages/outline](packages/outline) | Blood로 구현한 개요 트리, 편집 규칙, `.r6` 파일 형식과 테스트 |
 | [packages/outline-swift](packages/outline-swift) | Swift에서 Blood 코어를 호출하는 Foundation 기반 코드와 연동 테스트 |
 | [script](script) | 저장소 루트에서 실행하는 빌드와 검사 명령 |
@@ -30,10 +30,15 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으�
 
 이미 실행 중인 개발용 앱에는 정상 종료를 요청합니다. 저장 확인 창이 뜨면 응답한 뒤 다시 실행하세요. 빌드한 앱은 `dist/r6.app`에 있습니다. 로컬 개발용 서명만 적용합니다.
 
+## 여러 Mac에서 동기화
+
+각 워크스페이스는 처음에 이 Mac에만 저장합니다. [서버를 실행](apps/server/README.md)한 뒤 첫 번째 Mac에서 **파일 → 동기화 설정…**을 열어 원하는 워크스페이스를 연결하세요. 다른 Mac에서는 **파일 → 서버에서 워크스페이스 가져오기…**로 새 사본을 만듭니다. [연결과 충돌 복구](apps/desktop/README.md#다른-mac과-동기화)를 참고하세요.
+
 ## 검증
 
 ```sh
 ./script/test.sh
+./script/test.sh --sync --no-motion
 apps/desktop/Tests/EditingAudit/run.sh
 apps/desktop/Tests/EditingAudit/run.sh --stress
 ./script/test.sh --benchmark
@@ -41,6 +46,10 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 ```
 
 첫 명령은 [파일 길이 검사](script/check_structure.sh) 후 Blood 테스트와 Swift 연동, 조합·편집, 파일 저장·재열기 검사를 실행합니다. 워크스페이스에서는 문서 전환, 첨부와 링크, 저장 충돌과 문서 간 가지 이동도 검사합니다. Blood 0.0.22 테스트 링커가 macOS 27 SDK의 일부 타깃을 읽지 못해, 설치되어 있으면 Command Line Tools의 26.5 SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
+
+`--sync`를 붙이면 Go 1.27로 서버 테스트와 빌드를 실행하고, 임시 포트와 임시 워크스페이스로 [Swift와 Go의 왕복 동기화](apps/desktop/Tests/Workspace/Sync/SyncRoundTrip.swift)를 검사합니다. 실행 중인 서버나 개인 인증 토큰은 필요하지 않습니다.
+
+키체인 연동을 검사하려면 `./script/test.sh --sync --sync-keychain --no-motion`을 실행합니다. 무작위 시험용 토큰을 임시 사본의 키체인 항목에 저장하고 창을 다시 열어 자동 연결과 화면 갱신을 확인한 뒤 해당 항목을 삭제합니다.
 
 [편집 회귀 검사](apps/desktop/Tests/EditingAudit/README.md)는 한글 조합과 저장, 실행 취소, 빈 행 들여쓰기, 작은 창에서의 커서 위치와 자동 줄바꿈 후 행 왼쪽 점의 정렬을 확인합니다. `--stress`는 같은 순서로 5,000번 편집해 화면과 저장값, 커서와 입력 기준점, 마지막으로 그린 점과 현재 행의 위치를 비교합니다. 두 검사 스크립트에 `--no-motion`을 붙이면 시스템 설정을 바꾸지 않고 이동 효과를 끌 수 있습니다.
 
