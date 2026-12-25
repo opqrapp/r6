@@ -21,12 +21,13 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	after, ok := number(r, "after")
 	if err != nil || !ok || after > 1_000_000 ||
+		(q.Has("trash") && (len(q["trash"]) != 1 || q.Get("trash") != "1")) ||
 		(q.Has("organization") && (len(q["organization"]) != 1 || !uuid.MatchString(q.Get("organization")))) {
 		fault(w, errInvalid)
 		return
 	}
 	for key := range q {
-		if key != "organization" && key != "after" {
+		if key != "organization" && key != "after" && key != "trash" {
 			fault(w, errInvalid)
 			return
 		}
@@ -46,21 +47,41 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 		// Advance by candidate count so the cursor never reveals an unpublished UUID.
 		out.NextCursor = strconv.FormatInt(after+catalog.PageSize, 10)
 	}
+	defaults := make(map[string]string)
 	for _, ws := range candidates {
-		if !uuid.MatchString(ws.ID) {
-			fault(w, errInvalid)
-			return
+		if ws.Deleted != q.Has("trash") {
+			continue
 		}
-		ws.Published, err = published(r.Context(), filepath.Join(s.root, ws.ID))
+		ws.Published, err = s.publication(r)(ws.ID)
 		if err != nil {
 			fault(w, err)
 			return
 		}
-		if ws.Published {
-			out.Workspaces = append(out.Workspaces, ws)
+		if !ws.Published && (!s.localOnly || ws.RegisteredBy != current(r)) {
+			continue
 		}
+		if !ws.Deleted {
+			primary, found := defaults[ws.OrganizationID]
+			if !found {
+				primary, _, err = s.catalog.DefaultInOrganization(r.Context(), ws.OrganizationID, s.localOnly, s.publication(r))
+				if err != nil {
+					fault(w, err)
+					return
+				}
+				defaults[ws.OrganizationID] = primary
+			}
+			ws.IsDefault = ws.ID == primary
+		}
+		out.Workspaces = append(out.Workspaces, ws)
 	}
 	writeJSON(w, 200, out)
+}
+
+func validWorkspaceName(name string) bool {
+	return name != "" && len(name) <= 255 && name != "." && name != ".." &&
+		!strings.ContainsAny(name, "/\\") && strings.IndexFunc(name, func(c rune) bool {
+		return unicode.IsControl(c) || unicode.Is(unicode.Cf, c)
+	}) < 0
 }
 
 func (s *server) register(w http.ResponseWriter, r *http.Request) {
@@ -70,8 +91,7 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	input.Name = strings.TrimSpace(input.Name)
 	if !uuid.MatchString(input.RequestID) || !uuid.MatchString(input.OrganizationID) ||
-		input.Name == "" || len(input.Name) > 255 || input.Name == "." || input.Name == ".." ||
-		strings.ContainsAny(input.Name, "/\\") || strings.IndexFunc(input.Name, func(c rune) bool { return unicode.IsControl(c) || unicode.Is(unicode.Cf, c) }) >= 0 {
+		!validWorkspaceName(input.Name) {
 		fault(w, errInvalid)
 		return
 	}
@@ -93,6 +113,13 @@ func (s *server) describe(w http.ResponseWriter, r *http.Request, id string) {
 		fault(w, err)
 		return
 	}
+	primary, _, err := s.catalog.DefaultInOrganization(r.Context(), ws.OrganizationID, s.localOnly, s.publication(r))
+	if err != nil {
+		fault(w, err)
+		return
+	}
+	ws.IsDefault = ws.ID == primary
+	ws.CanManage = ws.CanManage && (ws.Published || s.localOnly)
 	writeJSON(w, 200, ws)
 }
 

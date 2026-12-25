@@ -35,7 +35,10 @@ var (
 )
 
 type server struct {
-	root                  string
+	root      string
+	localOnly bool
+	// Serialize trash transitions with the final authorization and commit of writes.
+	workspaceWrites       sync.RWMutex
 	catalog               *catalog.Store
 	google                *auth.Google
 	worktreeKey, probeKey string
@@ -137,7 +140,7 @@ func newHandler(root string, localOnly bool) (*server, error) {
 		return nil, err
 	}
 	s := &server{
-		root: filepath.Join(root, "v2"), mux: http.NewServeMux(),
+		localOnly: localOnly, root: filepath.Join(root, "v2"), mux: http.NewServeMux(),
 		requests: make(chan struct{}, 128), slots: make(chan struct{}, 4),
 		stopping: make(chan struct{}), waiters: make(map[string]*watch),
 	}
@@ -147,12 +150,14 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s.mux.HandleFunc("DELETE /v1/session", s.logout)
 	s.mux.HandleFunc("GET /v1/workspaces", s.list)
 	s.mux.HandleFunc("POST /v1/workspaces", s.register)
-	s.mux.HandleFunc("POST /v1/workspaces/default", s.defaultWorkspace(localOnly))
+	s.mux.HandleFunc("POST /v1/workspaces/default", s.defaultWorkspace)
 	s.mux.HandleFunc("GET /v1/workspaces/{workspace}", s.details)
+	s.mux.HandleFunc("PATCH /v1/workspaces/{workspace}", s.updateWorkspace)
 	if localOnly {
 		return s, nil
 	}
 	const prefix = "/v1/workspaces/{workspace}/"
+	s.mux.HandleFunc("GET "+prefix+"entries", s.entries)
 	s.mux.HandleFunc("HEAD "+prefix+"changes", s.head)
 	s.mux.HandleFunc("GET "+prefix+"changes", s.pull)
 	s.mux.HandleFunc("POST "+prefix+"changes", s.push)

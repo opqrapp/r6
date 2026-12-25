@@ -1,6 +1,9 @@
 package catalog
 
-import "context"
+import (
+	"context"
+	"database/sql"
+)
 
 // Client request IDs must be UUIDs. This distinct key makes a retry after
 // registration (including after a restart) resume the same default workspace.
@@ -14,9 +17,31 @@ func (s *Store) PersonalWorkspace(ctx context.Context, user string, localOnly bo
 	if err != nil {
 		return "", false, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,(registered_by=? AND request_id=?) AS reserved
-        FROM workspaces WHERE organization_id=? AND (NOT ? OR registered_by=?)
-        ORDER BY reserved DESC,rowid LIMIT ?`, user, defaultRequest, org, localOnly, user, MaxSpaces)
+	id, seed, err = s.DefaultInOrganization(ctx, org, localOnly, published)
+	if err != nil || id != "" {
+		return id, seed, err
+	}
+	id, err = s.Register(ctx, user, Registration{OrganizationID: org, Name: "나의 워크스페이스", RequestID: defaultRequest})
+	return id, !localOnly, err
+}
+
+// Also used by other admins of a personal organization. Resolving a default
+// for display or deletion must never create one.
+func (s *Store) DefaultInOrganization(ctx context.Context, org string, localOnly bool, published func(string) (bool, error)) (id string, seed bool, err error) {
+	return defaultInOrganization(ctx, s.db, org, localOnly, published)
+}
+
+type queryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func defaultInOrganization(ctx context.Context, db queryer, org string, localOnly bool, published func(string) (bool, error)) (id string, seed bool, err error) {
+	rows, err := db.QueryContext(ctx, `SELECT w.id,(w.registered_by=o.personal_for_user_id AND w.request_id=?) AS reserved
+        FROM workspaces w JOIN organizations o ON o.id=w.organization_id
+        LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
+        WHERE w.organization_id=? AND o.personal_for_user_id IS NOT NULL AND coalesce(d.deleted,0)=0
+        AND (NOT ? OR w.registered_by=o.personal_for_user_id)
+        ORDER BY reserved DESC,w.rowid LIMIT ?`, defaultRequest, org, localOnly, MaxSpaces)
 	if err != nil {
 		return "", false, err
 	}
@@ -38,9 +63,5 @@ func (s *Store) PersonalWorkspace(ctx context.Context, user string, localOnly bo
 		}
 		// An ordinary unpublished registration may contain edits on another Mac.
 	}
-	if err := rows.Err(); err != nil {
-		return "", false, err
-	}
-	id, err = s.Register(ctx, user, Registration{OrganizationID: org, Name: "나의 워크스페이스", RequestID: defaultRequest})
-	return id, !localOnly, err
+	return "", false, rows.Err()
 }

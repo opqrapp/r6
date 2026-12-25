@@ -9,40 +9,42 @@ import (
 	uuidlib "github.com/google/uuid"
 )
 
-func (s *server) defaultWorkspace(localOnly bool) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.ContentLength != 0 || r.URL.RawQuery != "" {
-			fault(w, errInvalid)
+func (s *server) publication(r *http.Request) func(string) (bool, error) {
+	return func(id string) (bool, error) {
+		if !uuid.MatchString(id) {
+			return false, errInvalid
+		}
+		return published(r.Context(), filepath.Join(s.root, id))
+	}
+}
+
+func (s *server) defaultWorkspace(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength != 0 || r.URL.RawQuery != "" {
+		fault(w, errInvalid)
+		return
+	}
+	if !s.reserve(w, r) {
+		return
+	}
+	defer s.release()
+	id, seed, err := s.catalog.PersonalWorkspace(r.Context(), current(r), s.localOnly, s.publication(r))
+	if err != nil {
+		fault(w, err)
+		return
+	}
+	if seed {
+		s.transfers.Add(1)
+		defer s.transfers.Add(-1)
+		r.SetPathValue("workspace", id)
+		if !s.recheck(w, r) {
 			return
 		}
-		if !s.reserve(w, r) {
-			return
-		}
-		defer s.release()
-		id, seed, err := s.catalog.PersonalWorkspace(r.Context(), current(r), localOnly, func(id string) (bool, error) {
-			if !uuid.MatchString(id) {
-				return false, errInvalid
-			}
-			return published(r.Context(), filepath.Join(s.root, id))
-		})
-		if err != nil {
+		if err := s.seedPersonal(r, id); err != nil {
 			fault(w, err)
 			return
 		}
-		if seed {
-			s.transfers.Add(1)
-			defer s.transfers.Add(-1)
-			r.SetPathValue("workspace", id)
-			if !s.recheck(w, r) {
-				return
-			}
-			if err := s.seedPersonal(r, id); err != nil {
-				fault(w, err)
-				return
-			}
-		}
-		s.describe(w, r, id)
 	}
+	s.describe(w, r, id)
 }
 
 // Concurrent requests derive identical UUIDv5 identifiers from the workspace UUID.

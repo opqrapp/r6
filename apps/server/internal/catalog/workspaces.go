@@ -19,6 +19,10 @@ type Workspace struct {
 	Name              string `json:"name"`
 	Published         bool   `json:"published"`
 	CanMigrateLocalV2 bool   `json:"canMigrateLocalV2"`
+	Revision          int64  `json:"revision"`
+	Deleted           bool   `json:"deleted"`
+	IsDefault         bool   `json:"isDefault"`
+	CanManage         bool   `json:"canManage"`
 	RegisteredBy      string `json:"-"`
 }
 
@@ -66,19 +70,22 @@ func (s *Store) Register(ctx context.Context, user string, r Registration) (stri
 	return id, tx.Commit()
 }
 
-const accessible = `SELECT w.id,w.organization_id,w.name,w.registered_by,
+const accessible = `SELECT w.id,w.organization_id,coalesce(d.display_name,w.name),w.registered_by,
+     coalesce(d.revision,0),coalesce(d.deleted,0),m.role='admin',
      EXISTS(SELECT 1 FROM legacy_bindings b WHERE b.workspace_id=w.id AND b.user_id=m.user_id)
      FROM memberships m JOIN workspaces w ON w.organization_id=m.organization_id
+     LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
      WHERE m.user_id=?`
 
 func scanWorkspace(row interface{ Scan(...any) error }) (Workspace, error) {
 	var ws Workspace
-	err := row.Scan(&ws.ID, &ws.OrganizationID, &ws.Name, &ws.RegisteredBy, &ws.CanMigrateLocalV2)
+	err := row.Scan(&ws.ID, &ws.OrganizationID, &ws.Name, &ws.RegisteredBy,
+		&ws.Revision, &ws.Deleted, &ws.CanManage, &ws.CanMigrateLocalV2)
 	return ws, err
 }
 
 func (s *Store) Workspace(ctx context.Context, user, id string) (Workspace, error) {
-	return scanWorkspace(s.db.QueryRowContext(ctx, accessible+" AND w.id=?", user, id))
+	return scanWorkspace(s.db.QueryRowContext(ctx, accessible+" AND w.id=? AND coalesce(d.deleted,0)=0", user, id))
 }
 
 const PageSize = 32

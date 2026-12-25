@@ -46,7 +46,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body := http.MaxBytesReader(w, r.Body, size)
-	committed, err := storeAsset(path, body, func() bool { return s.recheck(w, r) })
+	committed, err := s.storeAsset(w, r, path, body)
 	release(committed)
 	if errors.Is(err, errResponded) {
 		return
@@ -59,7 +59,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 // Only a completely written, verified file becomes visible at its hash.
-func storeAsset(path string, src io.Reader, allowed func() bool) (int64, error) {
+func (s *server) storeAsset(w http.ResponseWriter, r *http.Request, path string, src io.Reader) (int64, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return 0, err
@@ -81,7 +81,9 @@ func storeAsset(path string, src io.Reader, allowed func() bool) (int64, error) 
 	if err != nil || closeErr != nil {
 		return 0, errors.Join(err, closeErr)
 	}
-	if !allowed() {
+	s.workspaceWrites.RLock()
+	defer s.workspaceWrites.RUnlock()
+	if !s.recheck(w, r) {
 		return 0, errResponded
 	}
 	// Concurrent uploads of the same content count only once.

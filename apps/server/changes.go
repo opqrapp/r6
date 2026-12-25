@@ -64,10 +64,13 @@ func (s *server) push(w http.ResponseWriter, r *http.Request) {
 		fault(w, err)
 		return
 	}
+	s.workspaceWrites.RLock()
 	if !s.recheck(w, r) {
+		s.workspaceWrites.RUnlock()
 		return
 	}
 	seq, err := s.appendChange(r, dir, op, body)
+	s.workspaceWrites.RUnlock()
 	if err != nil {
 		fault(w, err)
 		return
@@ -147,7 +150,9 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 		defer timer.Stop()
 		change, cancel := s.watch(dir)
 		defer cancel()
-		if s.sendPage(w, r, dir, after, false) {
+		// A deletion between the first authorization and watch registration
+		// cannot wake this subscriber. Check again before waiting.
+		if !s.recheck(w, r) || s.sendPage(w, r, dir, after, false) {
 			return
 		}
 		select {

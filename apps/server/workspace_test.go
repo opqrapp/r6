@@ -122,19 +122,7 @@ func TestRevocationDuringLongPoll(t *testing.T) {
 	result := make(chan *httptest.ResponseRecorder, 1)
 	go func() { result <- call(h, "GET", changes+"?wait=20", "") }()
 	dir := filepath.Join(h.root, ws)
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		h.mu.Lock()
-		watching := h.waiters[dir] != nil
-		h.mu.Unlock()
-		if watching {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("did not subscribe")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitForSubscriber(t, h, dir)
 	expect(t, call(h, "DELETE", "/v1/session", ""), 204)
 	h.notify(dir)
 	select {
@@ -201,4 +189,21 @@ func TestQuotaReservationAndRetry(t *testing.T) {
 	expect(t, call(h, "PUT", prefix+"/assets/"+checksum("two"), "two"), 507)
 	expect(t, call(h, "POST", changes, op(2, folder(2))), 507)
 	expect(t, call(h, "POST", changes, seed), 200)
+}
+
+func waitForSubscriber(t *testing.T, h *server, dir string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		h.mu.Lock()
+		watching := h.waiters[dir] != nil
+		h.mu.Unlock()
+		if watching {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("did not subscribe")
+		}
+		time.Sleep(time.Millisecond)
+	}
 }

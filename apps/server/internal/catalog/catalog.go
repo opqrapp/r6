@@ -20,6 +20,9 @@ import (
 //go:embed schema.sql
 var schema string
 
+//go:embed workspace_metadata.sql
+var workspaceMetadata string
+
 type Store struct{ db *sql.DB }
 
 func Open(root string) (*Store, error) {
@@ -59,7 +62,12 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(schema); err != nil {
 			return err
 		}
+		fallthrough
 	case 1:
+		if _, err = tx.Exec(workspaceMetadata); err != nil {
+			return err
+		}
+	case 2:
 	default:
 		return errors.New("unsupported catalog version")
 	}
