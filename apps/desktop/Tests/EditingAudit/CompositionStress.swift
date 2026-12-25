@@ -10,6 +10,10 @@ private enum CompositionCommand: String, CaseIterable {
     let reference = NSTextView(usingTextLayoutManager: true)
     reference.frame = frame
     reference.isRichText = false
+    // Vertical navigation picks the nearest insertion point in points. The default
+    // Helvetica and the editor's system font put B on opposite sides of an emoji's midpoint.
+    guard let font = view.font else { throw CocoaError(.coderInvalidValue) }
+    reference.font = font
     reference.allowsUndo = false
     reference.isAutomaticQuoteSubstitutionEnabled = false
     reference.isAutomaticDashSubstitutionEnabled = false
