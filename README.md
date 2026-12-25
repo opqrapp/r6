@@ -28,7 +28,15 @@ Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Swift 6
 
 Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으로 최적화를 끄고 최대 8개 작업을 병렬로 실행합니다. 다음 빌드부터는 `.build/swift/`의 결과물을 재사용해 변경의 영향을 받는 파일만 다시 컴파일합니다. Blood 코어는 기존처럼 최적화해서 빌드합니다.
 
-이미 실행 중인 개발용 앱에는 정상 종료를 요청합니다. 저장 확인 창이 뜨면 응답한 뒤 다시 실행하세요. 빌드한 앱은 `dist/r6.app`에 있습니다. 로컬 개발용 서명만 적용합니다.
+기본 빌드는 **r6 Dev**입니다. 같은 경로에서 실행 중인 해당 채널 앱에만 정상 종료를 요청합니다. 저장 확인 창이 뜨면 응답한 뒤 다시 실행하세요. 세 채널 모두 로컬 개발용 서명을 사용합니다.
+
+| 앱 | 빌드 및 실행 | 앱 위치 | 기본 동기화 서버 |
+| --- | --- | --- | --- |
+| r6 Dev | `./script/build_and_run.sh` | `dist/dev/r6 Dev.app` | `http://127.0.0.1:8787` |
+| r6 Beta | `./script/build_and_run.sh --channel beta` | `dist/beta/r6 Beta.app` | `https://r6-beta.exe.xyz` |
+| r6 | `./script/build_and_run.sh --channel prod` | `dist/prod/r6.app` | `https://r6-prod.exe.xyz` |
+
+빌드만 하려면 `--build`를 추가합니다. [앱별 데이터와 서버 운영](docs/sync-environments.md)에서 workkit 인증과 배포·백업 방법을 확인하세요.
 
 ## 여러 Mac에서 동기화
 

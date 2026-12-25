@@ -4,6 +4,8 @@
 
 ## 실행
 
+[exe.dev 비공개 VM 배포 및 백업](../../docs/sync-environments.md)은 베타와 운영용입니다. 로컬 개발 환경에 workkit을 연결했다면 저장소 루트에서 `./script/server.sh dev run`으로 시작하고 Control-C로 종료하세요. 데이터는 이 작업 폴더의 `.build/dev-data`에 저장됩니다.
+
 저장소 루트에서 다음 명령을 실행합니다. `R6_SYNC_TOKEN`에는 기기에서 공통으로 사용할 비밀값을 설정합니다. 영문 대소문자와 숫자를 포함한 충분히 긴 난수를 권장합니다. 서버는 공백 없는 인쇄 가능 ASCII 1~4096바이트만 받습니다.
 
 ```sh
