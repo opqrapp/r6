@@ -1,0 +1,62 @@
+.build/editing-audit --edges
+edges minimal "A\nB"
+FAIL S1-return selection {1, 1} stored "A한B"
+FAIL S1-paste selection {0, 3} stored "한"
+FAIL S2-protect backward true stored "A\nB\nC"
+FAIL S3-undo forward true deleted "x" undo "Ax"
+FAIL S4-selection selection {1, 0} stored "A한B"
+FAIL S5-marked stored "A가\nB"
+FAIL S6-resize width 360.0 centers [48.0, 48.0, 78.0] middle hit 3
+FAIL S7-scroll lines 14 viewport (0.0, 0.0, 343.0, 220.0) caret (0.0, 0.0, 0.0, 0.0) selection {38, 0}
+FAIL S8-indent depth 11 width 360.0 caret 309.0 row 201.0
+
+S1 · 임시 .r6 파일 저장 후 재열기
+return before-input sel {1, 1} caret (0.0, 0.0, 0.0, 0.0) vp (0.0, 0.0, 760.0, 640.0) last Optional((51.0, 66.0))
+return disk "A한B"
+paste before-input sel {0, 3} caret (0.0, 0.0, 0.0, 0.0) vp (0.0, 0.0, 760.0, 640.0) last Optional((51.0, 66.0))
+paste disk "한"
+
+S2·S3 · 두 곳을 동시에 선택한 경우 1,410개 조합 (모션 켬, 끔)
+FINAL 1410 ["SPLIT": 25, "PARTIAL": 336]
+FINAL 1410 ["SPLIT": 25, "PARTIAL": 336]
+
+S4 · 같은 두 범위를 삭제한 뒤 한 글자 입력
+native back "가\n나다" [{1, 1}, {3, 1}] first "가나" [{2, 0}] second "가나한" [{3, 0}] stored -
+r6 back "가\n나다" [{1, 1}, {3, 1}] first "가나" [{1, 0}] second "가한나" [{2, 0}] stored "가한나"
+native forward "가\n나다" [{1, 1}, {3, 1}] first "가나" [{2, 0}] second "가나한" [{3, 0}] stored -
+r6 forward "가\n나다" [{1, 1}, {3, 1}] first "가나" [{1, 0}] second "가한나" [{2, 0}] stored "가한나"
+native delete "가\n나다" [{1, 1}, {3, 1}] first "가나" [{2, 0}] second "가나한" [{3, 0}] stored -
+r6 delete "가\n나다" [{1, 1}, {3, 1}] first "가나" [{1, 0}] second "가한나" [{2, 0}] stored "가한나"
+
+S5 · 조합 중 행 경계에서 삭제
+r6 lineEdge "A가\nB" marked={1, 1} selection={2, 0} after "A가\nB" marked={1, 1} selection={2, 0} final="A가\nB" persisted="A가\nB" undo="A\nB"
+r6 lineEdgeBack "A\n가B" marked={2, 1} selection={2, 0} after "A\n가B" marked={2, 1} selection={2, 0} final="A\n가B" persisted="A\n가B" undo="A\nB"
+native lineEdge "A가\nB" marked={1, 1} selection={2, 0} after "A가B" marked={3, 0} selection={2, 0} final="A가B"
+native lineEdgeBack "A\n가B" marked={2, 1} selection={2, 0} after "A가B" marked={3, 0} selection={1, 0} final="A가B"
+
+S6 · 실제 그리기와 좌표, 별도 시험 창에서 클릭 후 임시 파일 재열기
+before case 0 once sel {3, 0} width 760.0 c 108.0 a 108.0 layout [48.0, 78.0, 108.0] paint [48.0, 78.0, 108.0] hits [0, 2, 3]
+40ms case 0 once sel {3, 0} width 360.0 c 102.0 a 78.0 layout [48.0, 48.0, 78.0] paint [48.0, 48.0, 78.0] hits [0, 3, 3]
+settled case 0 once sel {3, 0} width 360.0 c 102.0 a 78.0 layout [48.0, 48.0, 78.0] paint [48.0, 48.0, 78.0] hits [0, 3, 3]
+ink x 33.0 centers [48.0, 78.0]
+click clicked sel {2, 1} caret (0.0, 0.0, 0.0, 0.0) vp (0.0, 0.0, 360.0, 640.0) last Optional((51.0, 96.0))
+click disk "가\n오"
+click-live clicked sel {2, 0} caret (51.0, 66.0, 0.0, 24.0) vp (0.0, 0.0, 360.0, 640.0) last Optional((51.0, 96.0))
+click-live disk "가\n오\n"
+
+S7 · 첫 열기와 동일 문서 다시 불러오기, 빈 행 1개와 2개
+initial
+scroll2 end sel {39, 0} caret (51.0, 426.0, 0.0, 24.0) vp (0.0, 248.0, 343.0, 220.0) last Optional((51.0, 426.0))
+scroll2 up sel {38, 0} caret (51.0, 396.0, 0.0, 24.0) vp (0.0, 248.0, 343.0, 220.0) last Optional((51.0, 426.0))
+revert-1
+scroll1 end sel {38, 0} caret (51.0, 396.0, 0.0, 24.0) vp (0.0, 224.0, 343.0, 220.0) last Optional((51.0, 396.0))
+scroll1 up sel {34, 0} caret (51.0, 366.0, 0.0, 24.0) vp (0.0, 224.0, 343.0, 220.0) last Optional((51.0, 396.0))
+revert-2
+scroll2 end sel {39, 0} caret (51.0, 420.0, 0.0, 24.0) vp (0.0, 242.0, 343.0, 220.0) last Optional((51.0, 66.0))
+scroll2 up sel {38, 0} caret (0.0, 0.0, 0.0, 0.0) vp (0.0, 0.0, 343.0, 220.0) last Optional((51.0, 216.0))
+
+S8 · 창 너비 변경과 같은 너비에서 다시 열기
+indent-live after sel {34, 0} caret (309.0, 414.0, 0.0, 24.0) vp (0.0, 0.0, 360.0, 640.0) last Optional((201.0, 414.0))
+indent after sel {34, 0} caret (309.0, 414.0, 0.0, 24.0) vp (0.0, 0.0, 360.0, 640.0) last Optional((201.0, 414.0))
+depth caret (309.0, 414.0, 0.0, 24.0) centers [48.0, 78.0, 108.0, 138.0, 168.0, 198.0, 228.0, 258.0, 288.0, 318.0, 348.0, 426.0] anchor (309.0, 414.0, 0.0, 24.0)
+reloaded caret (201.0, 366.0, 0.0, 24.0) centers [48.0, 78.0, 108.0, 138.0, 168.0, 198.0, 228.0, 258.0, 288.0, 318.0, 348.0, 378.0] anchor (201.0, 366.0, 0.0, 24.0)
