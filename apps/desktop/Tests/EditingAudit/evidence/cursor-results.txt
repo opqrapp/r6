@@ -1,0 +1,115 @@
+r6 62145ca → d314939
+
+Composition commands (same ten seeds, 1000 trials each)
+Before {'caret-redirect': 95, 'caret-down': 4, 'caret-end': 2, 'caret-right': 6, 'caret-up': 2}
+Matched font {'caret-redirect': 95, 'caret-down': 4, 'caret-end': 2, 'caret-right': 6}
+Matched font + redirect fix {'caret-down': 4, 'caret-end': 2, 'caret-right': 6}
+Root causes {'replacement': 51, 'both': 33, 'restore': 11, 'CRLF': 12, 'font': 2}
+
+Before, original two viewport traces
+viewport 909 trial 51 9 hidden HEVpwqgBDDTHlXOeesCOweXtv
+viewport 909 trial 51 9 wrongLine HEVpwqgBDDTHlXOeesCOweXtv
+viewport 909 84 × 25 failed 1 [(key: "anchor", value: 10), (key: "hidden", value: 1), (key: "outsideY", value: 2), (key: "wrongLine", value: 1)]
+viewport 707 trial 48 6 hidden HgvDDuhNTfiBW
+viewport 707 trial 48 6 wrongLine HgvDDuhNTfiBW
+viewport 707 84 × 25 failed 1 [(key: "anchor", value: 6), (key: "hidden", value: 1), (key: "outsideY", value: 1), (key: "wrongLine", value: 1)]
+
+After, motion on
+CRLF move view "\n🦊!\n나\n" stored "\n🦊!\n나\n" selection {4, 0} marked false
+CRLF move view "\n!\n나\n" stored "\n!\n나\n" selection {2, 0} marked false
+summary 1408 1000 []
+summary 661 1000 []
+summary 345067 1000 []
+summary 770077 1000 []
+summary 247 1000 []
+summary 8128 1000 []
+summary 65537 1000 []
+summary 15 1000 []
+summary 29 1000 []
+summary 20261225 1000 []
+Original reference font, unadjusted control
+seed 247 trial 495 caret-up "👩🏽‍💻\nB\n" → {9, 1} → mark "🤣" → mark "\n"@0 → up
+result r6 "👩🏽‍💻\nB\n" {0, 0} {10, 0} stored "👩🏽‍💻\nB\n" AppKit "👩🏽‍💻\nB\n" {7, 0} {10, 0}
+seed 29 trial 682 caret-up "🇰🇷\nB\nCD" → {6, 2} → mark "é" → mark "가"@0 → up
+result r6 "🇰🇷\nB가D" {0, 0} {8, 0} stored "🇰🇷\nB가D" AppKit "🇰🇷\nB가D" {4, 0} {8, 0}
+Viewport visibility and independent diagnostic counts
+viewport 42424 trial 14 0 outsideY wUDIPTNIQWjNDDvXhTUXmRjpZ
+clip (0.0, 308.0, 343.0, 220.0) caret (99.0, 510.0, 0.0, 24.0)
+viewport 42424 trial 78 8 outsideY LhHeBuXhkQDjwlghiXQgCXqEN
+clip (0.0, 1206.0, 433.0, 480.0) caret (75.0, 1668.0, 0.0, 24.0)
+viewport 42424 84 × 25 failed 0 [(key: "anchor", value: 11), (key: "outsideY", value: 2)]
+viewport 77771 84 × 25 failed 0 [(key: "anchor", value: 12)]
+viewport 318 84 × 25 failed 0 [(key: "anchor", value: 9)]
+viewport 16 84 × 25 failed 0 [(key: "anchor", value: 13)]
+viewport 20002 84 × 25 failed 0 [(key: "anchor", value: 12)]
+viewport 261225 trial 50 8 outsideY EANZL나UXYembmUIfBhQCjON
+clip (0.0, 1170.0, 433.0, 480.0) caret (51.0, 1632.0, 0.0, 24.0)
+viewport 261225 84 × 25 failed 0 [(key: "anchor", value: 14), (key: "outsideY", value: 1), (key: "paint", value: 1)]
+viewport 909 trial 67 11 outsideY qN
+clip (0.0, 5408.0, 343.0, 220.0) caret (147.0, 5610.0, 0.0, 24.0)
+viewport 909 84 × 25 failed 0 [(key: "anchor", value: 9), (key: "outsideY", value: 1)]
+viewport 808 84 × 25 failed 0 [(key: "anchor", value: 7)]
+viewport 707 84 × 25 failed 0 [(key: "anchor", value: 5)]
+viewport 100000007 trial 23 9 outsideY rUb나NOEdQDRUjXXrDN
+clip (0.0, 584.0, 343.0, 220.0) caret (51.0, 786.0, 0.0, 24.0)
+viewport 100000007 84 × 25 failed 0 [(key: "anchor", value: 15), (key: "outsideY", value: 1)]
+variants/g0: 46 variations, hidden 36, layout did not converge 11
+variants2/var: 46 variations, hidden 0, layout did not converge 0
+probes 24 passed
+seeded 384 passed
+edges 11 passed
+edgevariants 176 passed
+ranges 34000 passed, disk reopens 87
+stress 80000 steps passed
+
+After, motion off
+CRLF move view "\n🦊!\n나\n" stored "\n🦊!\n나\n" selection {4, 0} marked false
+CRLF move view "\n!\n나\n" stored "\n!\n나\n" selection {2, 0} marked false
+summary 1408 1000 []
+summary 661 1000 []
+summary 345067 1000 []
+summary 770077 1000 []
+summary 247 1000 []
+summary 8128 1000 []
+summary 65537 1000 []
+summary 15 1000 []
+summary 29 1000 []
+summary 20261225 1000 []
+Original reference font, unadjusted control
+seed 247 trial 495 caret-up "👩🏽‍💻\nB\n" → {9, 1} → mark "🤣" → mark "\n"@0 → up
+result r6 "👩🏽‍💻\nB\n" {0, 0} {10, 0} stored "👩🏽‍💻\nB\n" AppKit "👩🏽‍💻\nB\n" {7, 0} {10, 0}
+seed 29 trial 682 caret-up "🇰🇷\nB\nCD" → {6, 2} → mark "é" → mark "가"@0 → up
+result r6 "🇰🇷\nB가D" {0, 0} {8, 0} stored "🇰🇷\nB가D" AppKit "🇰🇷\nB가D" {4, 0} {8, 0}
+Viewport visibility and independent diagnostic counts
+viewport 42424 trial 14 0 outsideY wUDIPTNIQWjNDDvXhTUXmRjpZ
+clip (0.0, 308.0, 343.0, 220.0) caret (99.0, 510.0, 0.0, 24.0)
+viewport 42424 trial 78 8 outsideY LhHeBuXhkQDjwlghiXQgCXqEN
+clip (0.0, 1206.0, 433.0, 480.0) caret (75.0, 1668.0, 0.0, 24.0)
+viewport 42424 84 × 25 failed 0 [(key: "anchor", value: 11), (key: "outsideY", value: 2)]
+viewport 77771 84 × 25 failed 0 [(key: "anchor", value: 12)]
+viewport 318 84 × 25 failed 0 [(key: "anchor", value: 9)]
+viewport 16 84 × 25 failed 0 [(key: "anchor", value: 13)]
+viewport 20002 84 × 25 failed 0 [(key: "anchor", value: 12)]
+viewport 261225 trial 50 8 outsideY EANZL나UXYembmUIfBhQCjON
+clip (0.0, 1170.0, 433.0, 480.0) caret (51.0, 1632.0, 0.0, 24.0)
+viewport 261225 84 × 25 failed 0 [(key: "anchor", value: 14), (key: "outsideY", value: 1), (key: "paint", value: 1)]
+viewport 909 trial 67 11 outsideY qN
+clip (0.0, 5408.0, 343.0, 220.0) caret (147.0, 5610.0, 0.0, 24.0)
+viewport 909 84 × 25 failed 0 [(key: "anchor", value: 9), (key: "outsideY", value: 1)]
+viewport 808 84 × 25 failed 0 [(key: "anchor", value: 7)]
+viewport 707 84 × 25 failed 0 [(key: "anchor", value: 5)]
+viewport 100000007 trial 23 9 outsideY rUb나NOEdQDRUjXXrDN
+clip (0.0, 584.0, 343.0, 220.0) caret (51.0, 786.0, 0.0, 24.0)
+viewport 100000007 84 × 25 failed 0 [(key: "anchor", value: 15), (key: "outsideY", value: 1)]
+variants/g0: 46 variations, hidden 36, layout did not converge 11
+variants2/var: 46 variations, hidden 0, layout did not converge 0
+probes 24 passed
+seeded 384 passed
+edges 11 passed
+edgevariants 176 passed
+ranges 34000 passed, disk reopens 87
+stress 80000 steps passed
+
+Further selected-range and history checks
+matrix 3000 failures 0
+folded 256 failures 0
