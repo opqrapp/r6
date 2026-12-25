@@ -31,10 +31,7 @@ struct EditRandom {
         if selected != nil { print("seed", seed, "trial", trial, sequence.joined(separator: " ")) }
         try autoreleasepool {
             let index = (trial - 1) % fixtures.count
-            let rows = fixtures[index].enumerated().map { i, pair in
-                ["id": i + 1, "parent": pair.0, "text": pair.1] as [String: Any]
-            }
-            try view.load(JSONSerialization.data(withJSONObject: ["version": 1, "rows": rows]))
+            try loadRows(fixtures[index])
             select(view.string.utf16.count)
             var actions: [String] = []
             var seen: Set<String> = []

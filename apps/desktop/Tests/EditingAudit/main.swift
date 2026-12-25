@@ -82,6 +82,12 @@ let here = NSRange(location: NSNotFound, length: 0)
     }
     window.displayIfNeeded()
 }
+@MainActor func loadRows(_ input: [(parent: Int, text: String)]) throws {
+    let rows = input.enumerated().map { i, row in
+        ["id": i + 1, "parent": row.parent, "text": row.text] as [String: Any]
+    }
+    try view.load(JSONSerialization.data(withJSONObject: ["version": 1, "rows": rows]))
+}
 @MainActor func document(_ label: String, expected: String? = nil) throws {
     let stored = try Outline(data: view.fileData()).rows.map(\.text).joined(separator: "\n")
     print(label, "view", view.string.debugDescription, "stored", stored.debugDescription,
@@ -161,10 +167,7 @@ let here = NSRange(location: NSNotFound, length: 0)
 @MainActor func paintedRows() throws {
     let example = [(0, "오호"), (1, "텍스트를 입력"), (1, "했는데"), (1, "그럼에도"),
                    (0, "불구하고"), (5, ""), (0, "오... 이제"), (0, "오"), (8, "")]
-    let rows = example.enumerated().map { index, row in
-        ["id": index + 1, "parent": row.0, "text": row.1] as [String: Any]
-    }
-    try view.load(JSONSerialization.data(withJSONObject: ["version": 1, "rows": rows]))
+    try loadRows(example)
     view.moveToEndOfDocument(nil)
     view.insertNewline(nil)
     view.insertBacktab(nil)
@@ -531,7 +534,7 @@ let here = NSRange(location: NSNotFound, length: 0)
 }
 
 func usage() -> Never {
-    print("usage: apps/desktop/Tests/EditingAudit/run.sh [--no-motion] [--stress [SEED ...] | --trial SEED NUMBER | --crash]")
+    print("usage: apps/desktop/Tests/EditingAudit/run.sh [--no-motion] [--stress [SEED ...] | --trial SEED NUMBER | --edges [SEED ...] | --crash]")
     exit(2)
 }
 
@@ -548,11 +551,17 @@ case nil:
     try viewport()
 case "--crash" where arguments.count == 1:
     try replaceEarlierRow()
-case "--stress":
+case "--stress", "--edges":
     let seeds = arguments.dropFirst().compactMap { UInt64($0) }
     guard seeds.count == arguments.count - 1 else { usage() }
     var failures = 0
-    for seed in seeds.isEmpty ? [103] : seeds { failures += try stress(seed: seed) }
+    if arguments.first == "--stress" {
+        for seed in seeds.isEmpty ? [103] : seeds { failures += try stress(seed: seed) }
+    } else if seeds.isEmpty {
+        failures = try edges()
+    } else {
+        for seed in seeds { failures += try edges(seed: seed) }
+    }
     if failures > 0 { exit(1) }
 case "--trial" where arguments.count == 3:
     guard let seed = UInt64(arguments[1]), let trial = Int(arguments[2]), (1...200).contains(trial) else { usage() }
