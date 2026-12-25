@@ -25,6 +25,8 @@ class OutlineEditor: NSTextView {
 
     private var outline = try! Outline()
     private var lines = [Line(row: 0, start: 0, controls: .init(parent: false, collapsed: false, focused: false))]
+    private var styledWidth: CGFloat = 0
+    private var deepestLevel = 0
     private var folded: Set<UInt64> = []
     private var focusPath: [(id: UInt64, wasFolded: Bool)] = []
     private var focusID: UInt64? { focusPath.last?.id }
@@ -136,17 +138,21 @@ class OutlineEditor: NSTextView {
         }) else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    private func indent(for depth: Int) -> CGFloat {
-        min(CGFloat(depth) * 24, max(0, bounds.width - 210))
+    private func indent(for depth: Int, width: CGFloat? = nil) -> CGFloat {
+        min(CGFloat(depth) * 24, max(0, (width ?? bounds.width) - 210))
     }
 
-    private func attributes(for depth: Int) -> [NSAttributedString.Key: Any] {
+    private func paragraphStyle(for depth: Int) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.firstLineHeadIndent = indent(for: depth)
         style.headIndent = style.firstLineHeadIndent
         style.minimumLineHeight = 24
         style.paragraphSpacing = RowLayout.lineHeight - style.minimumLineHeight
-        return [.font: rowFont, .foregroundColor: NSColor.textColor, .paragraphStyle: style]
+        return style
+    }
+
+    private func attributes(for depth: Int) -> [NSAttributedString.Key: Any] {
+        [.font: rowFont, .foregroundColor: NSColor.textColor, .paragraphStyle: paragraphStyle(for: depth)]
     }
 
     private func useTypingStyle(of line: Line) {
@@ -251,10 +257,12 @@ class OutlineEditor: NSTextView {
         reveal(caret.first)
         if caret.last != caret.first { reveal(caret.last) }
         lines.removeAll(keepingCapacity: true)
+        deepestLevel = 0
         var hiddenBelow = Int.max
         var offset = 0
         for i in range where new.rows[i].depth <= hiddenBelow {
             let row = new.rows[i]
+            deepestLevel = max(deepestLevel, row.depth - base)
             let parent = hasChildren(i)
             let controls = RowLayout.Controls(parent: parent, collapsed: parent && folded.contains(row.id),
                                               focused: row.id == focusID)
@@ -265,7 +273,7 @@ class OutlineEditor: NSTextView {
 
         // The IME may have changed storage already; only reuse paragraphs on structural edits.
         var first = 0, oldEnd = oldLines.count, end = lines.count
-        if motion != nil, oldRows[oldLines[0].row].depth == base {
+        if motion != nil, styledWidth == bounds.width, oldRows[oldLines[0].row].depth == base {
             func same(_ a: Int, _ b: Int) -> Bool {
                 let old = oldRows[oldLines[a].row], row = new.rows[lines[b].row]
                 return old.id == row.id && old.depth == row.depth && oldLines[a].controls == lines[b].controls
@@ -303,6 +311,7 @@ class OutlineEditor: NSTextView {
         }
         appendRun()
         // AppKit briefly puts the insertion point at the end while replacing the document.
+        styledWidth = bounds.width
         restoringTree = true
         defer { restoringTree = false }
         // TextKit lays out the final empty paragraph using typing attributes.
@@ -443,12 +452,58 @@ class OutlineEditor: NSTextView {
         commitInput()
     }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        // The clip view already has the new width, but the caret still has its old x position.
+        let keepCaret = newSize.width != bounds.width && !restoringTree && window != nil &&
+            subviews.contains { $0 is NSTextInsertionIndicator && !$0.isHidden &&
+                visibleRect.minY <= $0.frame.midY && $0.frame.midY <= visibleRect.maxY }
+        super.setFrameSize(newSize)
+        if keepCaret {
+            scrollRangeToVisible(selectedRange())
+            updateInsertionPointStateAndRestartTimer(false)
+        }
+    }
+
     override func layout() {
+        if !restoringTree, inputDepth == 0, styledWidth != bounds.width {
+            refreshIndents()
+        }
         super.layout()
         // A long document can reach its last paragraph for the first time while scrolling.
         if !restoringTree, inputDepth == 0, pending == nil, lines.last?.start == textStorage?.length {
             repairTrailingBlank()
         }
+    }
+
+    private func refreshIndents() {
+        let oldWidth = styledWidth
+        styledWidth = bounds.width
+        // Most resizes leave every paragraph below the indent limit.
+        guard indent(for: deepestLevel, width: oldWidth) != indent(for: deepestLevel),
+              let storage = textStorage, let last = lines.last else { return }
+        let base = outline.rows[lines[0].row].depth
+        let originalEnd = NSMaxRange(NSRange(location: last.start, length: outline.rows[last.row].text.utf16.count))
+        var end = storage.length
+        storage.beginEditing()
+        for line in lines.reversed() {
+            var start = line.start
+            if let pending, line.row > pending.line.row {
+                // A marked replacement can span multiple rows. Only the suffix retains its offsets from the end.
+                if line.row <= pending.lastRow { continue }
+                start = storage.length - (originalEnd - line.start)
+            }
+            assert(start >= 0 && start <= end)
+            let depth = outline.rows[line.row].depth - base
+            if start < end, indent(for: depth, width: oldWidth) != indent(for: depth) {
+                storage.addAttribute(.paragraphStyle, value: paragraphStyle(for: depth),
+                                     range: NSRange(location: start, length: end - start))
+            }
+            end = start
+        }
+        storage.endEditing()
+        if let pending { useTypingStyle(of: pending.line) }
+        else if last.start == storage.length { useTypingStyle(of: last) }
+        updateInsertionPointStateAndRestartTimer(false)
     }
 
     // The extra line can overlap the preceding paragraph or lose its spacing after an indent.

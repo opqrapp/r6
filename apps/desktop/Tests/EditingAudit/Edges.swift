@@ -139,7 +139,26 @@ import AppKit
     settle()
     let cursor = caret()
     let blankX = view.visibleRows().last?.first.minX ?? -1
-    check("S8-indent", cursor.height > 0 && abs(cursor.minX - blankX) < 1,
-          "depth \(depth) width \(width) caret \(cursor.minX) row \(blankX)")
+    let narrow = view.visibleRows().allSatisfy {
+        abs($0.first.minX - 51 - min(24 * CGFloat($0.depth), view.bounds.width - 210)) < 1
+    }
+    window.setContentSize(frame.size)
+    settle()
+    let wide = view.visibleRows().allSatisfy { abs($0.first.minX - 51 - 24 * CGFloat($0.depth)) < 1 }
+    check("S8-indent", narrow && wide && cursor.height > 0 && abs(cursor.minX - blankX) < 1
+          && abs(caret().minX - 51 - 24 * CGFloat(depth)) < 1 && window.undoManager?.canUndo == false,
+          "depth \(depth) width \(width) caret \(cursor.minX) row \(blankX) widened \(caret().minX)")
+    let before = try view.fileData()
+    mark("ㅎ")
+    window.setContentSize(NSSize(width: width, height: frame.height))
+    settle()
+    try view.verifySaved(before)
+    let inputX = view.visibleRows().last?.first.minX ?? -1
+    let composing = view.hasMarkedText() && abs(inputX - blankX) < 1 && abs(caret().minX - anchor().minX) < 1
+    type("한")
+    type("국")
+    let result = try stored()
+    check("S8-marked", composing && result.hasSuffix("\n한국") && result == view.string,
+          "width \(width) row \(inputX) committed \(result.suffix(2))")
     return failures
 }

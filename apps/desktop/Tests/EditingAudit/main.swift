@@ -428,6 +428,17 @@ let here = NSRange(location: NSNotFound, length: 0)
     view.insertNewline(nil)
     settle(0.3)
     inspect("V4 return", line: 5)
+
+    for deep in [false, true] {
+        window.setContentSize(frame.size)
+        try loadRows((0..<200).map { (deep ? $0 : 0, $0 < 198 ? "행\($0)" : "") })
+        settle()
+        view.moveToEndOfDocument(nil)
+        settle()
+        window.setContentSize(NSSize(width: 360, height: frame.height))
+        settle()
+        inspect("V5 resize", line: 200)
+    }
 }
 
 @MainActor func replaceEarlierRow() throws {
