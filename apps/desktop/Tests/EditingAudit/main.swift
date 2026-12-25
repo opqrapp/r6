@@ -461,6 +461,20 @@ let here = NSRange(location: NSNotFound, length: 0)
     let centers = view.visibleRows().map { $0.handle.midY }
     print("V7 scrollbar disappears", centers)
     precondition(centers == [48, 78, 108, 138, 168])
+
+    // Only the last blank hits the indent limit at 450pt. Its owner keeps the same indent.
+    window.setContentSize(frame.size)
+    try loadRows((0...11).map { ($0, $0 == 11 ? "" : "행\($0)") })
+    view.moveToEndOfDocument(nil)
+    settle()
+    for size in [NSSize(width: 450, height: 480), frame.size] {
+        window.setContentSize(size)
+        settle()
+        guard let last = view.visibleRows().last else { preconditionFailure("V8 missing blank") }
+        let painted = view.paintedHandle(for: last)
+        print("V8 blank after resize", last.first.minX, caret().minX, painted?.midX ?? -1)
+        precondition(last.index == 11 && painted == last.handle && abs(caret().minX - last.first.minX) < 1)
+    }
 }
 
 @MainActor func replaceEarlierRow() throws {

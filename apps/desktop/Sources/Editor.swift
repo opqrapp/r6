@@ -482,10 +482,14 @@ class OutlineEditor: NSTextView {
     private func refreshIndents() {
         let oldWidth = styledWidth
         styledWidth = bounds.width
+        func changed(_ depth: Int) -> Bool {
+            indent(for: depth, width: oldWidth) != indent(for: depth)
+        }
         // Most resizes leave every paragraph below the indent limit.
-        guard indent(for: deepestLevel, width: oldWidth) != indent(for: deepestLevel),
-              let storage = textStorage, let last = lines.last else { return }
+        guard changed(deepestLevel), let storage = textStorage, let last = lines.last else { return }
         let base = outline.rows[lines[0].row].depth
+        // TextKit draws the last empty row in the preceding paragraph, even if only the empty row moved.
+        let redrawTail = last.start == storage.length && changed(outline.rows[last.row].depth - base)
         let originalEnd = NSMaxRange(NSRange(location: last.start, length: outline.rows[last.row].text.utf16.count))
         var end = storage.length
         storage.beginEditing()
@@ -498,7 +502,7 @@ class OutlineEditor: NSTextView {
             }
             assert(start >= 0 && start <= end)
             let depth = outline.rows[line.row].depth - base
-            if start < end, indent(for: depth, width: oldWidth) != indent(for: depth) {
+            if start < end, changed(depth) || (redrawTail && end == storage.length) {
                 storage.addAttribute(.paragraphStyle, value: paragraphStyle(for: depth),
                                      range: NSRange(location: start, length: end - start))
             }
