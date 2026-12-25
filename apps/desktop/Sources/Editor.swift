@@ -33,6 +33,7 @@ class OutlineEditor: NSTextView {
     private var pending: (line: Line, lastRow: Int, suffix: Int, before: Selection, typing: Bool)?
     private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
     private var inputDepth = 0
+    private var caseSelection: NSRange?
     private var restoringTree = false
     private var rowMotion: RowMotion?
     var allowsMotion = true
@@ -405,24 +406,73 @@ class OutlineEditor: NSTextView {
         }
     }
 
-    private func beginInput(_ range: NSRange) {
-        // A replacement on another line addresses the live UTF-16 buffer, including the marked text.
-        if inputDepth == 0, range.location != NSNotFound, let pending, hasMarkedText(), let storage = textStorage,
-           range.location < pending.line.start || NSMaxRange(range) > storage.length - pending.suffix {
-            unmarkText()
+    // A split in a parent inserts its later parts after its children. Keep the live
+    // position as a stable row ID, a part number and a UTF-16 column until commit.
+    private typealias InputPoint = (id: UInt64, part: Int, column: Int)
+
+    private func inputPoint(at position: Int, in storage: NSTextStorage) -> InputPoint {
+        let line = lines[displayLine(at: position)]
+        let id = outline.rows[line.row].id
+        if let pending, position > storage.length - pending.suffix, let last = lines.last {
+            let length = last.start + outline.rows[last.row].text.utf16.count
+            return (id, 0, length - (storage.length - position) - line.start)
+        }
+        let prefix = storage.mutableString.substring(with: NSRange(location: line.start, length: position - line.start))
+        let parts = prefix.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        return (id, parts.count - 1, parts.last?.utf16.count ?? 0)
+    }
+
+    private func resolve(_ point: InputPoint, in tree: Outline) -> Selection? {
+        guard let first = tree.rows.firstIndex(where: { $0.id == point.id }) else { return nil }
+        let depth = tree.rows[first].depth
+        let siblings = tree.rows[first...].lazy.prefix { $0.depth >= depth }.filter { $0.depth == depth }
+        let row = siblings.dropFirst(point.part).first
+        guard let row, point.column >= 0, point.column <= row.text.utf16.count else { return nil }
+        return Selection(row.id, point.column)
+    }
+
+    private func commitRange(_ range: NSRange, in storage: NSTextStorage) -> NSRange? {
+        let first = inputPoint(at: range.location, in: storage)
+        let last = inputPoint(at: NSMaxRange(range), in: storage)
+        let original = storage.mutableString.substring(with: range)
+        unmarkText()
+        guard !hasMarkedText(), pending == nil,
+              let a = resolve(first, in: outline), let b = resolve(last, in: outline),
+              let left = lines.first(where: { outline.rows[$0.row].id == a.first }),
+              let right = lines.first(where: { outline.rows[$0.row].id == b.first }) else { return nil }
+        let start = left.start + a.start
+        let end = right.start + b.start
+        // A parent split may have moved one end past the other or inserted intervening rows.
+        let expected = original.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: "\n")
+        guard end <= storage.length, end - start == expected.utf16.count else { return nil }
+        let result = NSRange(location: start, length: end - start)
+        guard storage.mutableString.substring(with: result).utf8.elementsEqual(expected.utf8) else { return nil }
+        return result
+    }
+
+    private func beginInput(_ range: NSRange) -> NSRange? {
+        var target = range
+        if inputDepth == 0, range.location != NSNotFound, let pending, hasMarkedText(), let storage = textStorage {
+            guard (0...storage.length).contains(range.location),
+                  (0...(storage.length - range.location)).contains(range.length) else { return nil }
+            if range.location < pending.line.start || NSMaxRange(range) > storage.length - pending.suffix {
+                guard let mapped = commitRange(range, in: storage) else { return nil }
+                target = mapped
+            }
         }
         inputDepth += 1
+        return target
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        beginInput(replacementRange)
+        guard let replacementRange = beginInput(replacementRange) else { return }
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         inputDepth -= 1
         commitInput()
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
-        beginInput(replacementRange)
+        guard let replacementRange = beginInput(replacementRange) else { return }
         super.insertText(string, replacementRange: replacementRange)
         inputDepth -= 1
         commitInput()
@@ -550,23 +600,25 @@ class OutlineEditor: NSTextView {
     private func commitInput() {
         guard inputDepth == 0, !hasMarkedText(), let (line, lastRow, suffix, before, typing) = pending,
               let storage = textStorage else { return }
-        pending = nil
         // The unchanged suffix bounds the edit even when the input method commits multiple lines.
         let end = storage.length - suffix
         guard end >= line.start, end <= storage.length else {
+            pending = nil
             present(outline, at: before)
             return
         }
         let text = storage.mutableString.substring(with: NSRange(location: line.start, length: end - line.start))
         if lastRow == line.row && !text.contains(where: \.isNewline) {
+            pending = nil
             changeText(text, at: line.row, before: before, typing: typing)
             if lines.last?.start == storage.length { repairTrailingBlank() }
         } else {
+            let point = inputPoint(at: selectedRange().location, in: storage)
+            pending = nil
             let parts = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
-            let offset = max(0, (parts.last?.utf16.count ?? 0) - (end - selectedRange().location))
             if outline.rows[line.row...lastRow].elementsEqual(parts, by: { $0.text.utf8.elementsEqual($1.utf8) }) {
                 // The composition ended without changing the tree. Keep its final caret, not the old selection.
-                present(outline, at: Selection(outline.rows[lastRow].id, offset))
+                present(outline, at: resolve(point, in: outline) ?? before)
                 return
             }
             do {
@@ -575,7 +627,8 @@ class OutlineEditor: NSTextView {
                     present(outline, at: before)
                     return
                 }
-                replaceTree(tree, at: Selection(id, offset), name: "입력", original: before)
+                let caret = resolve(point, in: tree) ?? Selection(id, parts.last?.utf16.count ?? 0)
+                replaceTree(tree, at: caret, name: "입력", original: before)
             } catch {
                 present(outline, at: before)
                 presentError(error)
@@ -587,31 +640,27 @@ class OutlineEditor: NSTextView {
         stopMotion()
         guard let value else { return super.shouldChangeText(in: affected, replacementString: value) }
         // Marked text can already have shifted the start of the following line.
-        guard let storage = textStorage, affected.location <= storage.length,
-              affected.length <= storage.length - affected.location else { return false }
+        guard let storage = textStorage, (0...storage.length).contains(affected.location),
+              (0...(storage.length - affected.location)).contains(affected.length) else { return false }
         let crossesLine = storage.mutableString.rangeOfCharacter(from: .newlines, range: affected).location != NSNotFound
         let insertsLine = value.contains(where: { $0.isNewline })
         if crossesLine || insertsLine {
-            if inputDepth > 0, let pending {
-                // AppKit removes and reinserts the marked range while unmarking it.
-                guard affected.location >= pending.line.start,
-                      NSMaxRange(affected) <= storage.length - pending.suffix else { return false }
-            } else if !hasMarkedText() {
+            if let pending {
+                // AppKit may remove and reinsert newlines inside the mark while unmarking it.
+                if affected.location < pending.line.start || NSMaxRange(affected) > storage.length - pending.suffix {
+                    guard inputDepth == 0, let target = commitRange(affected, in: storage) else { return false }
+                    inputContext?.discardMarkedText()
+                    replace(target, with: value)
+                    return false
+                }
+            } else if hasMarkedText() {
+                guard !protect(affected) else { return false }
+            } else {
+                if caseSelection != nil {
+                    caseSelection = NSRange(location: affected.location, length: value.utf16.count)
+                }
                 replace(affected, with: value)
                 return false
-            } else if let pending {
-                // Commit before deleting a bordering newline. A CRLF inside the mark can shrink.
-                let forward = affected.location == storage.length - pending.suffix
-                guard affected.length == 1, value.isEmpty,
-                      forward || NSMaxRange(affected) == pending.line.start else { return false }
-                finishComposition()
-                let target = forward ? storage.length - pending.suffix : affected.location
-                if target >= 0, target < storage.length, storage.mutableString.character(at: target) == 10 {
-                    replace(NSRange(location: target, length: 1), with: value)
-                }
-                return false
-            } else {
-                guard !insertsLine, !protect(affected) else { return false }
             }
         }
         guard super.shouldChangeText(in: affected, replacementString: value) else { return false }
@@ -720,6 +769,28 @@ class OutlineEditor: NSTextView {
             presentError(error)
         }
     }
+
+    // AppKit expands the selection to whole words. When we handle the multiline
+    // replacement ourselves, AppKit reselects those words using their old length.
+    private func changeCase(_ action: () -> Void) {
+        finishComposition()
+        let range = selectedRange()
+        guard line(at: range.location) != line(at: NSMaxRange(range)), let storage = textStorage else {
+            action()
+            return
+        }
+        let length = storage.length
+        caseSelection = range
+        defer { caseSelection = nil }
+        action()
+        if storage.length != length, let caseSelection, NSMaxRange(caseSelection) <= storage.length {
+            setSelectedRange(caseSelection)
+        }
+    }
+
+    override func uppercaseWord(_ sender: Any?) { changeCase { super.uppercaseWord(sender) } }
+    override func lowercaseWord(_ sender: Any?) { changeCase { super.lowercaseWord(sender) } }
+    override func capitalizeWord(_ sender: Any?) { changeCase { super.capitalizeWord(sender) } }
 
     override func insertNewline(_ sender: Any?) {
         finishComposition()
@@ -1059,19 +1130,19 @@ class OutlineEditor: NSTextView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if let pending, pending.line.row != pending.lastRow { finishComposition() }
         let point = convert(event.locationInWindow, from: nil)
         for row in visibleRows() {
-            if row.arrow?.contains(point) == true {
-                finishComposition()
-                if row.focused { focusOutRow(nil) } else { focus(on: lines[row.index].row) }
-                return
-            }
-            if row.handle.contains(point) {
-                if row.parent { fold(!row.collapsed, at: row.index) }
-                return
-            }
+            let arrow = row.arrow?.contains(point) == true
+            guard arrow || row.handle.contains(point) else { continue }
+            guard row.parent || arrow else { return }
+            finishComposition()
+            guard let index = lines.firstIndex(where: { outline.rows[$0.row].id == row.id }) else { return }
+            if !arrow { fold(!row.collapsed, at: index) }
+            else if row.focused { focusOutRow(nil) }
+            else { focus(on: lines[index].row) }
+            return
         }
+        if let pending, pending.line.row != pending.lastRow { finishComposition() }
         stopMotion()
         super.mouseDown(with: event)
     }
