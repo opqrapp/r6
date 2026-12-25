@@ -9,86 +9,38 @@ private final class SidebarItem: NSObject {
     }
 }
 
-private final class SidebarTree: NSOutlineView {
-    weak var sidebar: WorkspaceSidebar?
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        guard numberOfRows > 0 else { return }
-        let rows = rect(ofRow: 0).union(rect(ofRow: numberOfRows - 1)).intersection(visibleRect)
-        if !rows.isEmpty { addCursorRect(rows, cursor: .pointingHand) }
-    }
-
-    override func keyDown(with event: NSEvent) {
-        if event.charactersIgnoringModifiers == "\r" || event.charactersIgnoringModifiers == "\u{3}" {
-            sidebar?.activate(row: selectedRow, openFile: true)
-            return
-        }
-        super.keyDown(with: event)
-    }
-
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let index = event.type == .keyDown ? selectedRow : row(at: convert(event.locationInWindow, from: nil))
-        return sidebar?.contextMenu(row: index)
-    }
-}
-
 final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     var onAction: ((WorkspaceAction, WorkspaceEntry?) -> Void)?
-    var selection: WorkspaceEntry? { item(at: tree.selectedRow)?.entry }
+    var onMove: ((WorkspaceEntry, String?) -> Void)?
+    var isPinned: ((String) -> Bool)?
+    var onTogglePin: ((WorkspaceEntry) -> Void)?
+    var onSelect: (() -> Void)?
+    var shortcutDocument: WorkspaceEntry? {
+        didSet {
+            if shortcutDocument != nil { tree.deselectAll(nil) }
+        }
+    }
+    var selection: WorkspaceEntry? { shortcutDocument ?? item(at: tree.selectedRow)?.entry }
 
+    private let name: String
+    private var reloading = false
+    private let scroll = NSScrollView()
     private let tree = SidebarTree()
     private var currentID: String?
     private var items: [String: SidebarItem] = [:]
     private var children: [String?: [SidebarItem]] = [:]
 
     init(name: String) {
+        self.name = name
         super.init(frame: NSRect(x: 0, y: 0, width: 232, height: 600))
-        let background = NSVisualEffectView(frame: bounds)
-        background.autoresizingMask = [.width, .height]
-        background.material = .sidebar
-        background.blendingMode = .behindWindow
-        addSubview(background)
-
-        let title = WorkspaceButton(title: name, target: self, action: #selector(selectRoot))
-        title.isBordered = false
-        title.font = .systemFont(ofSize: 14, weight: .semibold)
-        title.alignment = .left
-        title.cell?.lineBreakMode = .byTruncatingTail
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        title.toolTip = "\(name) 최상위 선택"
-        title.setAccessibilityLabel(title.toolTip)
-
-        let add = WorkspaceButton(title: "", target: self, action: #selector(showAddMenu(_:)))
-        add.isBordered = false
-        add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
-        add.imagePosition = .imageOnly
-        add.toolTip = "항목 추가"
-        add.setAccessibilityLabel("항목 추가")
-
-        let scroll = NSScrollView()
+        scroll.frame = bounds
+        scroll.autoresizingMask = [.width, .height]
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = tree
-        for view in [title, add, scroll] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
-        }
-        NSLayoutConstraint.activate([
-            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            title.centerYAnchor.constraint(equalTo: add.centerYAnchor),
-            title.trailingAnchor.constraint(equalTo: add.leadingAnchor, constant: -6),
-            add.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            add.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            add.widthAnchor.constraint(equalToConstant: 26),
-            add.heightAnchor.constraint(equalToConstant: 26),
-            scroll.topAnchor.constraint(equalTo: add.bottomAnchor, constant: 6),
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
+        addSubview(scroll)
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("entry"))
         column.resizingMask = .autoresizingMask
@@ -103,17 +55,27 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         tree.allowsEmptySelection = true
         tree.setAccessibilityLabel("워크스페이스 탐색기")
         tree.sidebar = self
+        tree.follow(scroll.contentView)
         tree.dataSource = self
         tree.delegate = self
         tree.target = self
         tree.action = #selector(click)
         tree.doubleAction = #selector(doubleClick)
+        tree.registerForDraggedTypes([Self.dragType])
+        tree.setDraggingSourceOperationMask(.move, forLocal: true)
+        tree.setDraggingSourceOperationMask([], forLocal: false)
     }
 
     required init?(coder: NSCoder) { nil }
 
     func reload(_ entries: [WorkspaceEntry], currentID: String?, selectID: String?) {
-        let selectedID = selectID ?? selection?.id
+        let selectedID = selectID ?? item(at: tree.selectedRow)?.entry.id
+        let origin = scroll.documentVisibleRect.origin
+        reloading = true
+        defer {
+            if selectID == nil { tree.scroll(origin) }
+            reloading = false
+        }
         self.currentID = currentID
         // NSOutlineView tracks visible expanded folders by object identity.
         var next: [String: SidebarItem] = [:]
@@ -124,6 +86,9 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             next[entry.id] = item
         }
         items = next
+        if let shortcutDocument {
+            self.shortcutDocument = selectID == nil ? items[shortcutDocument.id]?.entry : nil
+        }
         let ordered = items.values.sorted { a, b in
             let l = a.entry, r = b.entry
             if (l.kind == .folder) != (r.kind == .folder) { return l.kind == .folder }
@@ -153,9 +118,9 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         }
         tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         if selectID != nil {
-            // Reveal the disclosure button and the start of the name even in a deep folder.
+            // Keep the name readable to the left of the trailing disclosure button.
             let cell = tree.frameOfCell(atColumn: 0, row: row)
-            tree.scrollToVisible(NSRect(x: max(0, cell.minX - 25), y: cell.minY, width: 135, height: cell.height))
+            tree.scrollToVisible(NSRect(x: max(0, cell.minX - 12), y: cell.minY, width: 150, height: cell.height))
         }
     }
 
@@ -200,7 +165,11 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     private func fitColumn() {
         guard let column = tree.outlineTableColumn else { return }
         let depth = (0..<tree.numberOfRows).reduce(0) { max($0, tree.level(forRow: $1)) }
-        column.minWidth = 120 + CGFloat(depth) * tree.indentationPerLevel
+        let width = 124 + CGFloat(depth) * tree.indentationPerLevel
+        let shrinking = width < column.minWidth
+        column.minWidth = width
+        // Shrink the document view too, or a collapsed folder can leave every name offscreen.
+        if shrinking { tree.frame.size.width = scroll.contentSize.width }
         tree.sizeLastColumnToFit()
         tree.tile()
         tree.window?.invalidateCursorRects(for: tree)
@@ -217,12 +186,21 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         return cell
     }
 
-    @objc private func selectRoot() {
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !reloading, tree.selectedRow >= 0 else { return }
+        shortcutDocument = nil
+        onSelect?()
+    }
+
+    @objc func selectRoot() {
+        shortcutDocument = nil
         tree.deselectAll(nil)
+        onSelect?()
         window?.makeFirstResponder(tree)
     }
 
     @objc private func click() {
+        guard tree.clickedRow >= 0 else { selectRoot(); return }
         activate(row: tree.clickedRow, openFile: false)
     }
 
@@ -230,7 +208,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         if item(at: tree.clickedRow)?.entry.kind == .file { activate(row: tree.clickedRow, openFile: true) }
     }
 
-    fileprivate func activate(row: Int, openFile: Bool) {
+    func activate(row: Int, openFile: Bool) {
         guard let item = item(at: row) else { return }
         switch item.entry.kind {
         case .folder:
@@ -243,51 +221,74 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         }
     }
 
-    @objc private func showAddMenu(_ sender: NSButton) {
-        menu(for: selection, adding: true).popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
+    func addMenu() -> NSMenu {
+        let entry = selection
+        let folder = entry?.kind == .folder ? entry : entry?.parent.flatMap { items[$0]?.entry }
+        return menu(for: entry, addLocation: folder?.name ?? "\(name) (최상위)")
     }
 
-    fileprivate func contextMenu(row: Int) -> NSMenu {
-        menu(for: item(at: row)?.entry, adding: false)
+    @objc func showAddMenu(_ sender: NSButton) {
+        addMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
     }
 
-    private struct Command {
-        let action: WorkspaceAction
-        let entry: WorkspaceEntry?
+    func contextMenu(row: Int) -> NSMenu {
+        menu(for: item(at: row)?.entry, canAttach: currentID != nil)
+    }
+}
+
+extension WorkspaceSidebar {
+    static let dragType = NSPasteboard.PasteboardType("app.r6.workspace-entry")
+
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        guard let entry = (item as? SidebarItem)?.entry, onMove != nil else { return nil }
+        let writer = NSPasteboardItem()
+        return writer.setString(entry.id, forType: Self.dragType) ? writer : nil
     }
 
-    private func menu(for entry: WorkspaceEntry?, adding: Bool) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        func add(_ title: String, _ symbol: String, _ action: WorkspaceAction, enabled: Bool = true) {
-            let option = menu.addItem(withTitle: title, action: #selector(invoke(_:)), keyEquivalent: "")
-            option.target = self
-            option.representedObject = Command(action: action, entry: entry)
-            option.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            option.isEnabled = enabled
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo,
+                     proposedItem: Any?, proposedChildIndex: Int) -> NSDragOperation {
+        // Names determine order. Even at row edges, highlight the folder instead of an insertion line.
+        let point = tree.convert(info.draggingLocation, from: nil)
+        guard tree.visibleRect.contains(point) else { return [] }
+        let folder = item(at: tree.row(at: point))
+        guard source(info, movingTo: folder) != nil else { return [] }
+        tree.setDropItem(folder, dropChildIndex: NSOutlineViewDropOnItemIndex)
+        return .move
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo,
+                     item: Any?, childIndex index: Int) -> Bool {
+        guard index == NSOutlineViewDropOnItemIndex, item == nil || item is SidebarItem else { return false }
+        return move(info, to: item as? SidebarItem)
+    }
+
+    func acceptsRootDrop(_ info: NSDraggingInfo) -> Bool {
+        source(info, movingTo: nil) != nil
+    }
+
+    func dropAtRoot(_ info: NSDraggingInfo) -> Bool {
+        move(info, to: nil)
+    }
+
+    private func move(_ info: NSDraggingInfo, to folder: SidebarItem?) -> Bool {
+        guard let onMove, let entry = source(info, movingTo: folder) else { return false }
+        onMove(entry, folder?.entry.id)
+        return true
+    }
+
+    private func source(_ info: NSDraggingInfo, movingTo folder: SidebarItem?) -> WorkspaceEntry? {
+        guard onMove != nil, (info.draggingSource as? NSOutlineView) === tree,
+              info.draggingSourceOperationMask.contains(.move),
+              let id = info.draggingPasteboard.string(forType: Self.dragType),
+              let entry = items[id]?.entry, entry.parent != folder?.entry.id else { return nil }
+        if let folder, items[folder.entry.id] !== folder { return nil }
+        if children(of: folder).contains(where: { $0.entry.name == entry.name }) { return nil }
+        var ancestor = folder?.entry.id
+        for _ in items.indices {
+            guard let parent = ancestor else { return entry }
+            guard parent != id, let container = items[parent]?.entry, container.kind == .folder else { return nil }
+            ancestor = container.parent
         }
-        if !adding, let entry {
-            if entry.kind != .folder { add("열기", "arrow.up.forward.square", .open) }
-            if entry.kind == .file {
-                add("파일 교체…", "arrow.triangle.2.circlepath", .replaceFile)
-                menu.addItem(.separator())
-                add("현재 문서에 첨부", "paperclip", .attach, enabled: currentID != nil)
-                add("최신 파일 링크 삽입", "link", .link, enabled: currentID != nil)
-            }
-            if entry.kind != .folder { menu.addItem(.separator()) }
-            add("이름 변경…", "pencil", .rename)
-            add("이동…", "folder", .move)
-            menu.addItem(.separator())
-        }
-        add("새 문서…", "square.and.pencil", .newDocument)
-        add("새 폴더…", "folder.badge.plus", .newFolder)
-        add("파일 추가…", "plus.rectangle.on.folder", .addFile)
-        add("문서 가져오기…", "square.and.arrow.down", .importOutline)
-        return menu
-    }
-
-    @objc private func invoke(_ item: NSMenuItem) {
-        guard let command = item.representedObject as? Command else { return }
-        onAction?(command.action, command.entry)
+        return nil
     }
 }
