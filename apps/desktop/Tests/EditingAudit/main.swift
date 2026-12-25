@@ -438,7 +438,29 @@ let here = NSRange(location: NSNotFound, length: 0)
         window.setContentSize(NSSize(width: 360, height: frame.height))
         settle()
         inspect("V5 resize", line: 200)
+        window.setContentSize(NSSize(width: 360, height: 220))
+        settle()
+        inspect("V5 shrink height", line: 200)
     }
+
+    let sample = "가나다라마바사아자차카타파하"
+    try loadRows([(0, ""), (1, sample), (2, sample + sample), (3, "")] + Array(repeating: (0, "끝"), count: 8))
+    view.insertNewline(nil)
+    type("나")
+    view.insertBacktab(nil)
+    settle()
+    inspect("V6 outdent past wrapped rows", line: 5)
+
+    window.setContentSize(NSSize(width: 760, height: 220))
+    try loadRows([(0, "가"), (1, "나"), (2, "다"), (3, ""), (2, ""), (1, "")])
+    view.moveToEndOfDocument(nil)
+    settle()
+    view.moveRowUp(nil)
+    view.deleteBackward(nil)
+    settle()
+    let centers = view.visibleRows().map { $0.handle.midY }
+    print("V7 scrollbar disappears", centers)
+    precondition(centers == [48, 78, 108, 138, 168])
 }
 
 @MainActor func replaceEarlierRow() throws {

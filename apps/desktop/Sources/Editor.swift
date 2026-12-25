@@ -322,9 +322,11 @@ class OutlineEditor: NSTextView {
             storage.replaceCharacters(in: NSRange(location: start, length: limit - start), with: body)
         }
         restore(caret)
-        // Resolve estimated paragraph spacing before the next IME query, even within this event.
-        repairTrailingBlank()
+        // The scrollbar can change the text width during layout. Measure the final fragment afterwards.
         layoutSubtreeIfNeeded()
+        if styledWidth != bounds.width { refreshIndents() }
+        scrollRangeToVisible(selectedRange())
+        repairTrailingBlank()
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
         if let transition {
@@ -343,7 +345,6 @@ class OutlineEditor: NSTextView {
         let end = b.start + min(caret.end, outline.rows[b.row].text.utf16.count)
         let range = NSRange(location: start, length: max(0, end - start))
         setSelectedRange(range)
-        scrollRangeToVisible(range)
     }
 
     private func record(_ name: String, _ action: @escaping @MainActor (OutlineEditor) -> Void) {
@@ -452,13 +453,16 @@ class OutlineEditor: NSTextView {
         commitInput()
     }
 
-    override func setFrameSize(_ newSize: NSSize) {
-        // The clip view already has the new width, but the caret still has its old x position.
-        let keepCaret = newSize.width != bounds.width && !restoringTree && window != nil &&
+    override func resize(withOldSuperviewSize oldSize: NSSize) {
+        // Preserve a visible caret without pulling the user back after scrolling away.
+        let clipChanged = oldSize.width != visibleRect.width || oldSize.height > visibleRect.height
+        let keepCaret = clipChanged && !restoringTree && window != nil &&
             subviews.contains { $0 is NSTextInsertionIndicator && !$0.isHidden &&
-                visibleRect.minY <= $0.frame.midY && $0.frame.midY <= visibleRect.maxY }
-        super.setFrameSize(newSize)
+                visibleRect.minY <= $0.frame.midY && $0.frame.midY <= visibleRect.minY + oldSize.height }
+        super.resize(withOldSuperviewSize: oldSize)
+        if !restoringTree, inputDepth == 0, styledWidth != bounds.width { refreshIndents() }
         if keepCaret {
+            layoutSubtreeIfNeeded()
             scrollRangeToVisible(selectedRange())
             updateInsertionPointStateAndRestartTimer(false)
         }
