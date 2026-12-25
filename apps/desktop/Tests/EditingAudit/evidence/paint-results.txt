@@ -1,0 +1,140 @@
+r6 960b553 -> 47d4f91
+macOS AppKit, 36 seeds x 84 trials x 25 commands per mode
+
+Motion on
+Before
+viewport 1 trial 19 5 paint umrXFjutWEpQUI나Xh
+viewport 1729 trial 76 6 paint DUFCBOVjQTrFrBUj
+viewport 261225 trial 66 10 paint 가TjUhDOHD나lZZNjvNrXw
+viewport 706 trial 19 5 paint reusCZbpIjmegsQCYLNpCwB
+viewport 706 trial 75 5 paint ml나jvXhICTpw
+viewport 9223372036854775808 trial 61 5 paint jsHWldjUENglhVlj
+First-line calculation only, 14 seeds
+viewport 1729 trial 76 6 paint DUFCBOVjQTrFrBUj
+viewport 9223372036854775808 trial 61 5 paint jsHWldjUENglhVlj
+After
+viewport 42424 84 × 25 failed 0 []
+viewport 77771 84 × 25 failed 0 []
+viewport 318 84 × 25 failed 0 []
+viewport 16 84 × 25 failed 0 []
+viewport 20002 84 × 25 failed 0 []
+viewport 261225 84 × 25 failed 0 []
+viewport 909 84 × 25 failed 0 []
+viewport 808 84 × 25 failed 0 []
+viewport 707 84 × 25 failed 0 []
+viewport 100000007 84 × 25 failed 0 []
+viewport 0 84 × 25 failed 0 []
+viewport 177 84 × 25 failed 0 []
+viewport 331 84 × 25 failed 0 []
+viewport 7777 84 × 25 failed 0 []
+viewport 54221 84 × 25 failed 0 []
+viewport 1234567 84 × 25 failed 0 []
+viewport 20261225 84 × 25 failed 0 []
+viewport 4294967295 84 × 25 failed 0 []
+viewport 9223372036854775808 84 × 25 failed 0 []
+viewport 18446744073709551615 84 × 25 failed 0 []
+viewport 1 84 × 25 failed 0 []
+viewport 23 84 × 25 failed 0 []
+viewport 1729 84 × 25 failed 0 []
+viewport 2048 84 × 25 failed 0 []
+viewport 65537 84 × 25 failed 0 []
+viewport 706 84 × 25 failed 0 []
+viewport 708 84 × 25 failed 0 []
+viewport 42425 84 × 25 failed 0 []
+viewport 18446744073709551614 84 × 25 failed 0 []
+viewport 9223372036854775807 84 × 25 failed 0 []
+viewport 4294967296 84 × 25 failed 0 []
+viewport 20261224 84 × 25 failed 0 []
+viewport 90901 84 × 25 failed 0 []
+viewport 20003 84 × 25 failed 0 []
+viewport 77772 84 × 25 failed 0 []
+viewport 100000008 84 × 25 failed 0 []
+108 width/height variations, missing or displaced controls 56 -> 0
+3 valid handles matched, 10 injected discrepancies detected
+multiline UCjBUj visible 7 unpainted []
+multiline jsWjUENlhj visible 14 unpainted []
+Composition 10000, probes 408, edges 187, ranges 34000, disk reopens 87, stress steps 80000 passed
+
+Motion off
+Before
+viewport 1 trial 19 5 paint umrXFjutWEpQUI나Xh
+viewport 1729 trial 76 6 paint DUFCBOVjQTrFrBUj
+viewport 261225 trial 66 10 paint 가TjUhDOHD나lZZNjvNrXw
+viewport 706 trial 19 5 paint reusCZbpIjmegsQCYLNpCwB
+viewport 706 trial 75 5 paint ml나jvXhICTpw
+viewport 9223372036854775808 trial 61 5 paint jsHWldjUENglhVlj
+First-line calculation only, 14 seeds
+viewport 1729 trial 76 6 paint DUFCBOVjQTrFrBUj
+viewport 9223372036854775808 trial 61 5 paint jsHWldjUENglhVlj
+After
+viewport 42424 84 × 25 failed 0 []
+viewport 77771 84 × 25 failed 0 []
+viewport 318 84 × 25 failed 0 []
+viewport 16 84 × 25 failed 0 []
+viewport 20002 84 × 25 failed 0 []
+viewport 261225 84 × 25 failed 0 []
+viewport 909 84 × 25 failed 0 []
+viewport 808 84 × 25 failed 0 []
+viewport 707 84 × 25 failed 0 []
+viewport 100000007 84 × 25 failed 0 []
+viewport 0 84 × 25 failed 0 []
+viewport 177 84 × 25 failed 0 []
+viewport 331 84 × 25 failed 0 []
+viewport 7777 84 × 25 failed 0 []
+viewport 54221 84 × 25 failed 0 []
+viewport 1234567 84 × 25 failed 0 []
+viewport 20261225 84 × 25 failed 0 []
+viewport 4294967295 84 × 25 failed 0 []
+viewport 9223372036854775808 84 × 25 failed 0 []
+viewport 18446744073709551615 84 × 25 failed 0 []
+viewport 1 84 × 25 failed 0 []
+viewport 23 84 × 25 failed 0 []
+viewport 1729 84 × 25 failed 0 []
+viewport 2048 84 × 25 failed 0 []
+viewport 65537 84 × 25 failed 0 []
+viewport 706 84 × 25 failed 0 []
+viewport 708 84 × 25 failed 0 []
+viewport 42425 84 × 25 failed 0 []
+viewport 18446744073709551614 84 × 25 failed 0 []
+viewport 9223372036854775807 84 × 25 failed 0 []
+viewport 4294967296 84 × 25 failed 0 []
+viewport 20261224 84 × 25 failed 0 []
+viewport 90901 84 × 25 failed 0 []
+viewport 20003 84 × 25 failed 0 []
+viewport 77772 84 × 25 failed 0 []
+viewport 100000008 84 × 25 failed 0 []
+108 width/height variations, missing or displaced controls 56 -> 0
+3 valid handles matched, 10 injected discrepancies detected
+multiline UCjBUj visible 7 unpainted []
+multiline jsWjUENlhj visible 14 unpainted []
+Composition 10000, probes 408, edges 187, ranges 34000, disk reopens 87, stress steps 80000 passed
+
+Drawing and layer checks, before
+STEP16 1729 76 at-1ms DUFCBOVjQTrFrBUj ["paint"]
+triangle 39 38 visible true covered false drawn false fragment false box (102.0, 1627.0, 6.0, 10.0)
+STEP16 1729 76 after-22ms DUFCBOVjQTrFrBUj ["paint"]
+triangle 39 38 visible true covered false drawn false fragment false box (102.0, 1627.0, 6.0, 10.0)
+STEP16 9223372036854775808 61 at-1ms jsHWldjUENglhVlj ["paint"]
+triangle 49 52 visible true covered false drawn false fragment false box (30.0, 1375.0, 6.0, 10.0)
+STEP16 9223372036854775808 61 after-22ms jsHWldjUENglhVlj ["paint"]
+triangle 49 52 visible true covered false drawn false fragment false box (30.0, 1375.0, 6.0, 10.0)
+
+Drawing and layer checks, on
+STEP16 1729 76 at-1ms DUFCBOVjQTrFrBUj []
+triangle 39 38 visible true covered true drawn true fragment true box (102.0, 1627.0, 6.0, 10.0)
+STEP16 1729 76 after-22ms DUFCBOVjQTrFrBUj []
+triangle 39 38 visible true covered true drawn true fragment true box (102.0, 1627.0, 6.0, 10.0)
+STEP16 9223372036854775808 61 at-1ms jsHWldjUENglhVlj []
+triangle 49 52 visible true covered true drawn true fragment true box (30.0, 1375.0, 6.0, 10.0)
+STEP16 9223372036854775808 61 after-22ms jsHWldjUENglhVlj []
+triangle 49 52 visible true covered true drawn true fragment true box (30.0, 1375.0, 6.0, 10.0)
+
+Drawing and layer checks, off
+STEP16 1729 76 at-1ms DUFCBOVjQTrFrBUj []
+triangle 39 38 visible true covered true drawn true fragment true box (102.0, 1627.0, 6.0, 10.0)
+STEP16 1729 76 after-22ms DUFCBOVjQTrFrBUj []
+triangle 39 38 visible true covered true drawn true fragment true box (102.0, 1627.0, 6.0, 10.0)
+STEP16 9223372036854775808 61 at-1ms jsHWldjUENglhVlj []
+triangle 49 52 visible true covered true drawn true fragment true box (30.0, 1375.0, 6.0, 10.0)
+STEP16 9223372036854775808 61 after-22ms jsHWldjUENglhVlj []
+triangle 49 52 visible true covered true drawn true fragment true box (30.0, 1375.0, 6.0, 10.0)
