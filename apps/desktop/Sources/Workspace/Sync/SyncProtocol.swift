@@ -1,0 +1,128 @@
+import CryptoKit
+import Foundation
+
+struct SyncBinding: Equatable, Sendable {
+    let server: String
+    let workspace: String
+}
+
+struct SyncAsset: Codable, Equatable, Sendable {
+    let hash: String
+    let size: Int64
+    let format: String
+
+    static let maxSize: Int64 = 128 << 20
+
+    func validate() throws {
+        guard hash.utf8.count == 64, hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              size >= 0, !format.isEmpty, !format.utf8.contains(0), format.utf8.count <= 255 else {
+            throw WorkspaceStoreError.corrupt
+        }
+        guard size <= Self.maxSize else { throw SyncFailure.size }
+    }
+}
+
+// Only the wire representation uses a content hash in place of a local asset UUID.
+struct SyncRow: Codable, Equatable, Sendable {
+    let id: String
+    let parent: String?
+    let position: Int
+    let content: [WorkspacePart]
+}
+
+struct SyncChange: Codable, Equatable, Sendable {
+    let id: String
+    var base: String?
+    let kind: String
+    let parent: String?
+    let name: String
+    let asset: String?
+    let rows: [SyncRow]
+    let removed: [String]
+}
+
+struct SyncOperation: Codable, Equatable, Sendable {
+    static let maxBytes = 64 << 20
+    static let maxEntries = 100_000
+    static let maxRows = 250_000
+    let workspace: String
+    var operation: String
+    let seed: Bool
+    var changes: [SyncChange]
+    let assets: [SyncAsset]
+
+    // Keep the original UTF-8 in SQLite. Re-encoding on retry can change the receipt digest.
+    func encoded() throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: try encoder.encode(self), as: UTF8.self)
+    }
+
+    static func decode(_ payload: String) throws -> SyncOperation {
+        try JSONDecoder().decode(Self.self, from: Data(payload.utf8))
+    }
+
+    func validate(for binding: SyncBinding) throws {
+        guard workspace == binding.workspace, UUID(uuidString: operation)?.uuidString == operation,
+              seed || !changes.isEmpty, Set(assets.map(\.hash)).count == assets.count else {
+            throw SyncFailure.invalid
+        }
+        for asset in assets { try asset.validate() }
+    }
+}
+
+// Decode and verify the exact wire bytes once, off the store's main actor.
+struct SyncEvent: Decodable, Sendable {
+    let seq: Int64
+    let payload: String
+    let operation: SyncOperation
+
+    private enum CodingKeys: CodingKey { case seq, payload, digest }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(seq: fields.decode(Int64.self, forKey: .seq),
+                      payload: fields.decode(String.self, forKey: .payload),
+                      digest: fields.decode(String.self, forKey: .digest))
+    }
+
+    init(seq: Int64, payload: String, digest: String) throws {
+        guard seq > 0, payload.utf8.count <= SyncOperation.maxBytes,
+              digest == Self.hash(payload) else { throw SyncFailure.invalid }
+        let decoded = try SyncOperation.decode(payload)
+        guard decoded.seed == (seq == 1) else { throw SyncFailure.invalid }
+        self.seq = seq
+        self.payload = payload
+        operation = decoded
+    }
+
+    static func hash(_ payload: String) -> String {
+        SHA256.hash(data: Data(payload.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+struct SyncPage: Decodable, Sendable {
+    let events: [SyncEvent]
+    let hasMore: Bool
+}
+
+enum SyncStatus: Equatable {
+    case checking, pending, synced, offline, conflict
+    case stopped(String)
+}
+
+enum SyncFailure: LocalizedError {
+    case invalid, authentication, size, temporary, busy
+    case rejected(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalid: "서버의 응답이나 동기화 기록이 올바르지 않습니다."
+        case .authentication: "서버 주소와 인증 토큰을 확인하세요."
+        case .size: "동기화 한도는 작업당 64 MiB, 원본당 128 MiB, 공간당 항목 10만 개, 문서당 행 25만 개입니다."
+        case .temporary: "서버에 연결할 수 없습니다. 다시 시도합니다."
+        case .busy: "편집이 끝난 후 원격 변경을 반영합니다."
+        case .rejected(let status): "서버가 변경을 거부했습니다 (HTTP \(status))."
+        }
+    }
+}
