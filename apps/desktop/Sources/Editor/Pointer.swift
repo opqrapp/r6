@@ -5,7 +5,7 @@ extension OutlineEditor {
         super.resetCursorRects()
         for row in visibleRows() {
             if let grip = row.gripRect { addCursorRect(grip, cursor: .pointingHand) }
-            if let arrow = row.arrow { addCursorRect(arrow, cursor: .pointingHand) }
+            if let back = row.backButton { addCursorRect(back, cursor: .pointingHand) }
         }
         // A scroll or reflow can move handles under a stationary pointer.
         if let window, window.isKeyWindow {
@@ -25,7 +25,7 @@ extension OutlineEditor {
         }
         let rows = rows(in: fragment)
         setHoveredRow(rows.first { $0.grip(at: point) != nil })
-        return hoveredRow != nil || rows.contains { $0.arrow?.contains(point) == true }
+        return hoveredRow != nil || rows.contains { $0.backButton?.contains(point) == true }
     }
 
     override func cursorUpdate(with event: NSEvent) {
@@ -98,17 +98,15 @@ extension OutlineEditor {
             return
         }
         for row in visibleRows() {
-            let arrow = row.arrow?.contains(point) == true
-            let grip = row.grip(at: point)
-            guard arrow || grip != nil else { continue }
+            if row.backButton?.contains(point) == true {
+                focusOutRow(nil)
+                return
+            }
+            guard let grip = row.grip(at: point) else { continue }
             finishComposition()
             guard let index = lines.firstIndex(where: { outline.rows[$0.row].id == row.id }) else { return }
-            if arrow {
-                if row.focused { focusOutRow(nil) } else { focus(on: lines[index].row) }
-            } else if let grip {
-                stopMotion()
-                rowDrag = RowDrag(line: index, rows: branch(lines[index].row), grip: grip, origin: event.locationInWindow)
-            }
+            stopMotion()
+            rowDrag = RowDrag(line: index, rows: branch(lines[index].row), grip: grip, origin: event.locationInWindow)
             return
         }
         if let pending = composition.pending, pending.line.row != pending.lastRow { finishComposition() }

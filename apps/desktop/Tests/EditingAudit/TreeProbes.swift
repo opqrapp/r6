@@ -14,18 +14,18 @@ import AppKit
 
     // Committing the mark adds a row above the clicked parent. Its ID stays the same.
     enum Control: String, CaseIterable {
-        case fold = "T1-fold", arrow = "T2-focus", bullet = "T5-bullet"
+        case fold = "T1-fold", bullet = "T5-bullet"
     }
     for control in Control.allCases {
         try loadRows([(0, a), (0, "B"), (2, parent), (3, child)])
         mark("ㄱ")
         mark(marked)
         settle(0.03)
-        guard view.hasMarkedText(), let target = view.visibleRows().first(where: { $0.id == 3 }),
-              let arrow = target.arrow else { throw CocoaError(.coderInvalidValue) }
+        guard view.hasMarkedText(), let target = view.visibleRows().first(where: { $0.id == 3 }) else {
+            throw CocoaError(.coderInvalidValue)
+        }
         let rect = switch control {
         case .fold: target.handle.offsetBy(dx: -15, dy: 0)
-        case .arrow: arrow
         case .bullet: target.handle
         }
         let point = view.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)

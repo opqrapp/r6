@@ -67,8 +67,7 @@ func checkCaret() throws {
     view.insertTab(nil)
     precondition(slides() == 0)
     let rows = view.visibleRows()
-    precondition(rows.count == 2 && rows[0].arrow != nil && rows[1].arrow == nil)
-    precondition(rows[0].first.maxX < rows[0].arrow!.minX)
+    precondition(rows.count == 2 && rows[0].parent && !rows[1].parent)
     precondition(rows[1].handle.midX == rows[0].handle.midX + 24)
     let indented = anchor()
     precondition(abs(indented.minY - caret.frame.minY) < 1)
@@ -81,12 +80,37 @@ func checkCaret() throws {
     view.setSelectedRange(range)
     window.displayIfNeeded()
     precondition(anchor() == typed)
+    try checkBackArrow(in: view)
     try checkRowMotion(in: view, caret: layer)
     try checkEmptyRows(in: view)
     try checkRowDrag(in: view)
     window.makeFirstResponder(nil)
     precondition(slides() == 0)
     print("커서 연속 이동, 조합·확정 위치, 선택과 줄 경계 검사 통과")
+}
+
+@MainActor
+private func checkBackArrow(in view: OutlineEditor) throws {
+    try view.load(Outline().data())
+    view.insertText(String(repeating: "견적 검토 ", count: 12), replacementRange: here)
+    view.focusInRow(nil)
+    view.window?.displayIfNeeded()
+    guard let row = view.visibleRows().first, let line = row.fragment?.textLineFragments.first,
+          let center = row.backArrowCenter, let button = row.backButton else {
+        preconditionFailure("여러 줄 제목에 복귀 화살표가 없음")
+    }
+    let baseline = row.first.minY + line.glyphOrigin.y
+    precondition(abs(center.y - (baseline - view.rowFont.capHeight / 2)) <= 0.5)
+    precondition(row.first.midY < row.last.midY && button.maxY <= row.first.maxY)
+    precondition(button.contains(center) && button.minX > row.first.maxX)
+
+    view.setMarkedText("ㄱ", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
+    view.setMarkedText("가\n끝", selectedRange: NSRange(location: 3, length: 0), replacementRange: here)
+    view.textLayoutManager?.textViewportLayoutController.layoutViewport()
+    let rows = view.visibleRows()
+    precondition(view.hasMarkedText() && rows.count > 1 && rows.first?.backButton != nil)
+    precondition(rows.dropFirst().allSatisfy { $0.backButton == nil })
+    view.unmarkText()
 }
 
 @MainActor

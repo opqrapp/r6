@@ -16,6 +16,7 @@ struct RowLayout {
     let origin: CGPoint
     let fragment: OutlineFragment?
     let controls: Controls
+    let backArrowCenter: CGPoint?
 
     var parent: Bool { controls.parent }
     var collapsed: Bool { controls.collapsed }
@@ -64,9 +65,27 @@ struct RowLayout {
         sign.stroke()
     }
 
-    var arrow: CGRect? {
-        guard parent || focused else { return nil }
-        return CGRect(x: first.maxX + 2, y: first.midY - 11, width: 22, height: 22)
+    var backButton: CGRect? {
+        guard let center = backArrowCenter else { return nil }
+        // Keep clicks on the next wrapped line in the text view.
+        let bottom = min(center.y + 11, first.maxY)
+        return CGRect(x: center.x - 11, y: bottom - 22, width: 22, height: 22)
+    }
+
+    private func drawBackArrow(at center: CGPoint) {
+        let x = center.x, y = center.y
+        let tip = CGPoint(x: x - 4, y: y - 4)
+        let path = NSBezierPath()
+        path.move(to: CGPoint(x: x + 4, y: y + 4))
+        path.line(to: tip)
+        path.move(to: CGPoint(x: x + 2, y: tip.y))
+        path.line(to: tip)
+        path.line(to: CGPoint(x: tip.x, y: y + 2))
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.lineWidth = 1.4
+        NSColor.labelColor.setStroke()
+        path.stroke()
     }
 
     static let lineHeight: CGFloat = 30
@@ -90,25 +109,10 @@ struct RowLayout {
 
         if focused {
             if parent { drawDisclosure(at: x) }
+            if let backArrowCenter { drawBackArrow(at: backArrowCenter) }
         } else {
             NSColor.labelColor.withAlphaComponent(collapsed ? 0.9 : 0.58).setFill()
             NSBezierPath(ovalIn: handle.insetBy(dx: 7.5, dy: 7.5)).fill()
-        }
-
-        if let arrow {
-            let delta: CGFloat = focused ? -4 : 4
-            let x = arrow.midX, y = arrow.midY
-            let path = NSBezierPath()
-            path.move(to: CGPoint(x: x - delta, y: y - delta))
-            path.line(to: CGPoint(x: x + delta, y: y + delta))
-            path.move(to: CGPoint(x: x - delta / 2, y: y + delta))
-            path.line(to: CGPoint(x: x + delta, y: y + delta))
-            path.line(to: CGPoint(x: x + delta, y: y - delta / 2))
-            path.lineCapStyle = .round
-            path.lineJoinStyle = .round
-            path.lineWidth = 1.4
-            (focused ? NSColor.labelColor : .secondaryLabelColor).setStroke()
-            path.stroke()
         }
     }
 }
@@ -123,7 +127,7 @@ extension OutlineEditor: NSTextLayoutManagerDelegate {
 final class OutlineFragment: NSTextLayoutFragment {
     override var renderingSurfaceBounds: CGRect {
         let frame = layoutFragmentFrame
-        // Include the gutter, guides and focus arrow, even for a deeper trailing blank.
+        // Include the gutter, guides and back button, even for a deeper trailing blank.
         let controls = CGRect(x: -frame.minX, y: -6, width: frame.maxX + 48, height: frame.height + 12)
         return super.renderingSurfaceBounds.union(controls)
     }

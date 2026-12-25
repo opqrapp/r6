@@ -21,9 +21,18 @@ extension OutlineEditor {
                 start.origin.x = inset.x + (textContainer?.lineFragmentPadding ?? 0) + indent(for: item.depth - base)
                 end = start
             }
+            let controls = lines[i].controls
+            var backArrowCenter: CGPoint?
+            // Multiline marked text can map several paragraphs to the focused row.
+            if controls.focused && offset == 0 {
+                let baseline = start.minY + a.glyphOrigin.y
+                // The arrowhead puts more ink above the diagonal's midpoint.
+                let y = baseline - rowFont.capHeight / 2 + 0.5
+                backArrowCenter = CGPoint(x: start.maxX + 13, y: y)
+            }
             return RowLayout(index: i, id: item.id, depth: item.depth - base,
                 first: start, last: end, origin: origin, fragment: extra ? nil : fragment,
-                controls: lines[i].controls)
+                controls: controls, backArrowCenter: backArrowCenter)
         }
         guard parts.count > 1, last.characterRange.length == 0 else { return [row(index, first, last)] }
         let primary = row(index, first, parts[parts.count - 2])

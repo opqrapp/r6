@@ -38,10 +38,41 @@ func checkRowDrag(in view: OutlineEditor) throws {
             eventNumber: 1, trackingNumber: 0, userData: nil)!
         view.cursorUpdate(with: entry)
     }
+    func checkTextEnd(_ target: RowLayout) {
+        precondition(target.backButton == nil)
+        let point = NSPoint(x: target.first.maxX + 13, y: target.first.midY)
+        NSCursor.pointingHand.set()
+        updateCursor(at: point)
+        precondition(NSCursor.current === NSCursor.iBeam, "행 끝에서 본문 커서가 복원되지 않음")
+        view.mouseMoved(with: event(.mouseMoved, point))
+        precondition(NSCursor.current === NSCursor.iBeam && view.hoveredRow == nil)
+
+        let focus = view.focusID
+        let end = NSMaxRange(view.textRange(target.index...target.index))
+        // NSTextView waits for mouseUp inside mouseDown when the click lands in text.
+        NSApp.postEvent(event(.leftMouseUp, point), atStart: true)
+        view.mouseDown(with: event(.leftMouseDown, point))
+        precondition(view.focusID == focus && view.selectedRange() == NSRange(location: end, length: 0))
+    }
     func click(_ point: NSPoint, releaseAt end: NSPoint? = nil) {
         view.mouseDown(with: event(.leftMouseDown, point))
         if let end { view.mouseDragged(with: event(.leftMouseDragged, end)) }
         view.mouseUp(with: event(.leftMouseUp, end ?? point))
+    }
+    func checkHand(at point: NSPoint) {
+        updateCursor(at: point)
+        precondition(NSCursor.current === NSCursor.pointingHand, "진입 시 손 모양 커서가 아님 \(point)")
+        NSCursor.iBeam.set()
+        view.mouseMoved(with: event(.mouseMoved, point))
+        precondition(NSCursor.current === NSCursor.pointingHand, "이동 시 손 모양 커서가 아님 \(point)")
+    }
+    func clickBack(_ target: RowLayout) {
+        guard let button = target.backButton else { preconditionFailure("집중한 행에 복귀 버튼이 없음") }
+        precondition(target.index == 0 && button.minX > target.first.maxX)
+        let point = NSPoint(x: button.midX, y: button.midY)
+        checkHand(at: point)
+        precondition(view.hoveredRow == nil)
+        click(point)
     }
     func drag(_ id: UInt64, to point: NSPoint, flags: NSEvent.ModifierFlags = [], cancel: Bool = false,
               marker: NSPoint? = nil, hold: Bool = false) {
@@ -169,15 +200,12 @@ func checkRowDrag(in view: OutlineEditor) throws {
     try view.load(original)
     let parent = handle(2)
     let symbol = NSPoint(x: parent.x - 15, y: parent.y)
+    checkTextEnd(row(1))
     for visible in ["A\nB\nE", "A\nB\nC\nD\nE"] {
         let target = row(2)
-        guard let arrow = target.arrow else { preconditionFailure("집중 화살표가 없음") }
-        for point in [handle(5), parent, symbol, NSPoint(x: arrow.midX, y: arrow.midY)] {
-            updateCursor(at: point)
-            precondition(NSCursor.current === NSCursor.pointingHand, "진입 시 손 모양 커서가 아님 \(point)")
-            NSCursor.iBeam.set()
-            view.mouseMoved(with: event(.mouseMoved, point))
-            precondition(NSCursor.current === NSCursor.pointingHand, "이동 시 손 모양 커서가 아님 \(point)")
+        checkTextEnd(target)
+        for point in [handle(5), parent, symbol] {
+            checkHand(at: point)
             updateCursor(at: NSPoint(x: target.first.midX, y: target.first.midY))
             precondition(NSCursor.current === NSCursor.iBeam, "본문 커서가 복원되지 않음")
         }
@@ -195,19 +223,21 @@ func checkRowDrag(in view: OutlineEditor) throws {
     try unchanged("A\nB\nE")
     click(bulletEdge, releaseAt: symbol)
     try unchanged("B\nC\nD")
+    checkTextEnd(row(3))
     click(handle(2))
     try unchanged("B")
+    precondition(row(2).backButton != nil)
     click(handle(2))
     try unchanged("B\nC\nD")
     click(handle(3))
     try unchanged("C")
     view.mouseMoved(with: event(.mouseMoved, handle(3)))
     precondition(view.hoveredRow == nil)
-    guard let back = row(3).arrow else { preconditionFailure("자식 없는 제목에 복귀 화살표가 없음") }
-    click(NSPoint(x: back.midX, y: back.midY))
+    clickBack(row(3))
     try unchanged("B\nC\nD")
-    view.focusOutRow(nil)
+    clickBack(row(2))
     try unchanged("A\nB\nE")
+    precondition(row(2).backButton == nil)
 
     // Once a drag begins, returning to the bullet must not turn it back into a click.
     view.mouseDown(with: event(.leftMouseDown, parent))
