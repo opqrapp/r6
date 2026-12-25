@@ -32,6 +32,10 @@ struct RowLayout {
         parent ? handle.union(handle.offsetBy(dx: -10, dy: 0)) : handle
     }
 
+    func activeGrip(isEditable: Bool) -> CGRect? {
+        parent || (isEditable && !focused) ? grip : nil
+    }
+
     func drawHover() {
         NSColor.labelColor.withAlphaComponent(0.14).setFill()
         NSBezierPath(ovalIn: handle.insetBy(dx: 2, dy: 2)).fill()

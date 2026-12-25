@@ -1841,32 +1841,40 @@ class OutlineEditor: NSTextView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        let rows = visibleRows()
-        for row in rows {
-            if row.parent || (isEditable && !row.focused) { addCursorRect(row.grip, cursor: .pointingHand) }
+        for row in visibleRows() {
+            if let grip = row.activeGrip(isEditable: isEditable) { addCursorRect(grip, cursor: .pointingHand) }
             if let arrow = row.arrow { addCursorRect(arrow, cursor: .pointingHand) }
         }
         // A scroll or reflow can move handles under a stationary pointer.
         if let window, window.isKeyWindow {
-            updateHover(at: window.mouseLocationOutsideOfEventStream, rows: rows)
+            updateHover(at: window.mouseLocationOutsideOfEventStream)
         }
     }
 
-    private func updateHover(at location: NSPoint, rows: [RowLayout]? = nil) {
+    // NSTextView sets the I-beam both on entry and on subsequent moves within a cursor rect.
+    @discardableResult
+    private func updateHover(at location: NSPoint) -> Bool {
         let point = convert(location, from: nil)
+        let position = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
         guard rowDrag == nil, visibleRect.contains(point),
-              point.x < textContainerOrigin.x + (textContainer?.lineFragmentPadding ?? 0) + indent(for: deepestLevel) else {
+              let fragment = textLayoutManager?.textLayoutFragment(for: position) as? OutlineFragment else {
             hoveredRow = nil
-            return
+            return false
         }
-        hoveredRow = (rows ?? visibleRows()).first {
-            $0.grip.contains(point) && ($0.parent || (isEditable && !$0.focused))
-        }
+        let rows = rows(in: fragment)
+        hoveredRow = rows.first { $0.activeGrip(isEditable: isEditable)?.contains(point) == true }
+        return hoveredRow != nil || rows.contains { $0.arrow?.contains(point) == true }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        guard rowDrag == nil else { return }
+        if updateHover(at: event.locationInWindow) { NSCursor.pointingHand.set() }
+        else { super.cursorUpdate(with: event) }
     }
 
     override func mouseMoved(with event: NSEvent) {
-        super.mouseMoved(with: event)
-        updateHover(at: event.locationInWindow)
+        if updateHover(at: event.locationInWindow) { NSCursor.pointingHand.set() }
+        else { super.mouseMoved(with: event) }
     }
 
     override func mouseEntered(with event: NSEvent) {

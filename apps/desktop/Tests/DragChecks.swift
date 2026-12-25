@@ -32,6 +32,12 @@ func checkRowDrag(in view: OutlineEditor) throws {
                            windowNumber: window.windowNumber, context: nil, eventNumber: 1,
                            clickCount: 1, pressure: 1)!
     }
+    func updateCursor(at point: NSPoint) {
+        let entry = NSEvent.enterExitEvent(with: .cursorUpdate, location: view.convert(point, to: nil),
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 1, trackingNumber: 0, userData: nil)!
+        view.cursorUpdate(with: entry)
+    }
     func drag(_ id: UInt64, to point: NSPoint, flags: NSEvent.ModifierFlags = [], cancel: Bool = false,
               marker: NSPoint? = nil, hold: Bool = false) {
         view.mouseDown(with: event(.leftMouseDown, handle(id), flags))
@@ -159,10 +165,20 @@ func checkRowDrag(in view: OutlineEditor) throws {
     let parent = handle(2)
     let symbol = NSPoint(x: parent.x - 15, y: parent.y)
     for visible in ["A\nB\nE", "A\nB\nC\nD\nE"] {
-        let target = row(2).handle
-        for point in [parent, NSPoint(x: target.minX, y: parent.y), symbol] {
+        let target = row(2)
+        guard let arrow = target.arrow else { preconditionFailure("집중 화살표가 없음") }
+        for point in [handle(5), parent, symbol, NSPoint(x: arrow.midX, y: arrow.midY)] {
+            updateCursor(at: point)
+            precondition(NSCursor.current === NSCursor.pointingHand, "진입 시 손 모양 커서가 아님 \(point)")
+            NSCursor.iBeam.set()
             view.mouseMoved(with: event(.mouseMoved, point))
-            precondition(view.hoveredRow?.handle == target)
+            precondition(NSCursor.current === NSCursor.pointingHand, "이동 시 손 모양 커서가 아님 \(point)")
+            updateCursor(at: NSPoint(x: target.first.midX, y: target.first.midY))
+            precondition(NSCursor.current === NSCursor.iBeam, "본문 커서가 복원되지 않음")
+        }
+        for point in [parent, NSPoint(x: target.handle.minX, y: parent.y), symbol] {
+            view.mouseMoved(with: event(.mouseMoved, point))
+            precondition(view.hoveredRow?.handle == target.handle)
         }
         view.mouseDown(with: event(.leftMouseDown, symbol))
         view.mouseUp(with: event(.leftMouseUp, symbol))
