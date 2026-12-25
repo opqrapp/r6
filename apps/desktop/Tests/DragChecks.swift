@@ -1,0 +1,207 @@
+import AppKit
+
+@MainActor
+func checkRowDrag(in view: OutlineEditor) throws {
+    guard let window = view.window else { preconditionFailure("드래그 시험 창이 없음") }
+    let original = Data("""
+    {"version":1,"rows":[{"id":1,"parent":0,"text":"A"},{"id":2,"parent":0,"text":"B"},
+    {"id":3,"parent":2,"text":"C"},{"id":4,"parent":2,"text":"D"},{"id":5,"parent":0,"text":"E"}]}
+    """.utf8)
+    func row(_ id: UInt64) -> RowLayout {
+        window.displayIfNeeded()
+        guard let result = view.visibleRows().first(where: { $0.id == id }) else {
+            preconditionFailure("행 \(id)의 드래그 위치를 찾지 못함")
+        }
+        return result
+    }
+    func handle(_ id: UInt64) -> NSPoint {
+        let rect = row(id).handle
+        return NSPoint(x: rect.midX, y: rect.midY)
+    }
+    func before(_ id: UInt64) -> NSPoint {
+        let target = row(id)
+        return NSPoint(x: target.handle.midX, y: target.top + 1)
+    }
+    func after(_ id: UInt64) -> NSPoint {
+        let target = row(id)
+        return NSPoint(x: target.handle.midX, y: target.handle.midY + 6)
+    }
+    func drag(_ id: UInt64, to point: NSPoint, flags: NSEvent.ModifierFlags = [], cancel: Bool = false,
+              marker: NSPoint? = nil, hold: Bool = false) {
+        func event(_ type: NSEvent.EventType, _ position: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: view.convert(position, to: nil),
+                               modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                               clickCount: 1, pressure: 1)!
+        }
+        view.mouseDown(with: event(.leftMouseDown, handle(id)))
+        let release = event(.leftMouseUp, point)
+        view.mouseDragged(with: event(.leftMouseDragged, point))
+        if hold { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.20)) }
+        if let marker {
+            guard let line = view.layer?.sublayers?.first(where: { $0.name == "r6.drop" }) as? CAShapeLayer else {
+                preconditionFailure("행 삽입선이 없음")
+            }
+            precondition(line.frame.minX + 4 == marker.x && line.frame.midY == marker.y && line.path != nil)
+        }
+        if cancel {
+            view.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: window.windowNumber, context: nil,
+                                                characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}",
+                                                isARepeat: false, keyCode: 53)!)
+        }
+        view.mouseUp(with: release)
+        precondition(view.layer?.sublayers?.contains(where: { $0.name == "r6.drop" }) != true)
+    }
+    func unchanged(_ visible: String = "A\nB\nC\nD\nE", line: UInt = #line) throws {
+        try view.verifySaved(original)
+        precondition(view.string == visible && window.undoManager?.canUndo == false, "line \(line)")
+    }
+    func moved(_ ids: [UInt64], _ depths: [Int], _ visible: String, line: UInt = #line) throws {
+        let saved = try view.fileData()
+        let rows = try Outline(data: saved).rows
+        precondition(rows.map(\.id) == ids && rows.map(\.depth) == depths, "line \(line), rows \(rows)")
+        precondition(view.string == visible, "line \(line), view \(view.string.debugDescription)")
+        view.undo(nil)
+        try view.verifySaved(original)
+        precondition(window.undoManager?.canUndo == false)
+        view.redo(nil)
+        try view.verifySaved(saved)
+        precondition(view.string == visible)
+    }
+
+    try view.load(original)
+    drag(2, to: handle(3))
+    try unchanged()
+    drag(2, to: before(2))
+    try unchanged()
+    drag(2, to: before(1), cancel: true)
+    try unchanged()
+    precondition(!view.isOutlineMode)
+    drag(2, to: before(1), flags: .control)
+    try unchanged()
+    drag(2, to: NSPoint(x: view.bounds.maxX + 20, y: handle(1).y))
+    try unchanged()
+
+    // The pressed handle determines the branch even when other rows are selected.
+    view.setSelectedRange(NSRange(location: 2, length: 3))
+    drag(5, to: before(1))
+    try moved([5, 1, 2, 3, 4], [0, 0, 0, 1, 1], "E\nA\nB\nC\nD")
+    try view.load(original)
+    drag(2, to: after(5))
+    try moved([1, 5, 2, 3, 4], [0, 0, 0, 1, 1], "A\nE\nB\nC\nD")
+    try view.load(original)
+    drag(5, to: after(2), marker: NSPoint(x: row(3).first.minX - 3, y: row(2).bottom))
+    try moved([1, 2, 5, 3, 4], [0, 0, 1, 1, 1], "A\nB\nE\nC\nD")
+    try view.load(original)
+    drag(2, to: after(5), flags: .option)
+    try moved([1, 2, 3, 4, 5, 6, 7, 8], [0, 0, 1, 1, 0, 0, 1, 1], "A\nB\nC\nD\nE\nB\nC\nD")
+
+    // The lower half of the last child and upper half of the next root differ in depth.
+    try view.load(original)
+    drag(1, to: NSPoint(x: 200, y: after(4).y))
+    try moved([2, 3, 4, 1, 5], [0, 1, 1, 1, 0], "B\nC\nD\nA\nE")
+    try view.load(original)
+    drag(1, to: NSPoint(x: 200, y: before(5).y))
+    try moved([2, 3, 4, 1, 5], [0, 1, 1, 0, 0], "B\nC\nD\nA\nE")
+
+    // Only the grabbed branch travels. The selection follows its original endpoints.
+    for first in [true, false] {
+        try view.load(original)
+        view.setSelectedRange(NSRange(location: 2, length: 7))
+        view.toggleOutlineMode(nil)
+        precondition(view.selectedLines == 1...4)
+        if first {
+            drag(2, to: before(1))
+            try moved([2, 3, 4, 1, 5], [0, 1, 1, 0, 0], "B\nC\nD\nA\nE")
+            precondition(view.isOutlineMode && view.selectedLines == 0...4)
+        } else {
+            drag(5, to: before(2))
+            try moved([1, 5, 2, 3, 4], [0, 0, 0, 1, 1], "A\nE\nB\nC\nD")
+            precondition(view.isOutlineMode && view.selectedLines == 2...2)
+        }
+    }
+
+    // Crossing the two selection boundaries leaves only the rows between them selected.
+    for upwards in [false, true] {
+        try view.load(original)
+        view.setSelectedRange(NSRange(location: upwards ? 8 : 6, length: 0))
+        view.toggleOutlineMode(nil)
+        if upwards { view.moveUpAndModifySelection(nil) } else { view.moveDownAndModifySelection(nil) }
+        precondition(view.selectedLines == 3...4)
+        drag(5, to: before(2))
+        try moved([1, 5, 2, 3, 4], [0, 0, 0, 1, 1], "A\nE\nB\nC\nD")
+        precondition(view.selectedLines == 2...3)
+        if upwards {
+            view.moveDownAndModifySelection(nil)
+            precondition(view.selectedLines == 2...4)
+        } else {
+            view.moveUpAndModifySelection(nil)
+            precondition(view.selectedLines == 1...3)
+        }
+    }
+
+    try view.load(original)
+    view.setSelectedRanges([NSRange(location: 2, length: 1), NSRange(location: 8, length: 1)].map(NSValue.init(range:)),
+                           affinity: .downstream, stillSelecting: false)
+    drag(5, to: before(1))
+    try moved([5, 1, 2, 3, 4], [0, 0, 0, 1, 1], "E\nA\nB\nC\nD")
+    precondition(view.selectedLineGroups == [0...0, 2...2])
+
+    try view.load(original)
+    let parent = handle(2)
+    drag(2, to: NSPoint(x: parent.x + 7, y: parent.y))
+    try unchanged("A\nB\nE")
+    drag(2, to: NSPoint(x: parent.x + 9, y: parent.y))
+    try unchanged("A\nB\nE")
+    drag(2, to: after(5), flags: .option)
+    try moved([1, 2, 3, 4, 5, 6, 7, 8], [0, 0, 1, 1, 0, 0, 1, 1], "A\nB\nE\nB")
+    view.undo(nil)
+    try unchanged("A\nB\nE")
+    drag(1, to: after(2))
+    try moved([2, 3, 4, 1, 5], [0, 1, 1, 0, 0], "B\nA\nE")
+    view.undo(nil)
+    try unchanged("A\nB\nE")
+    drag(2, to: after(5))
+    try moved([1, 5, 2, 3, 4], [0, 0, 0, 1, 1], "A\nE\nB")
+
+    try view.load(original)
+    view.setSelectedRange(NSRange(location: 2, length: 0))
+    view.focusInRow(nil)
+    drag(3, to: before(2))
+    try unchanged("B\nC\nD")
+    drag(2, to: handle(4))
+    try unchanged("B\nC\nD")
+    drag(4, to: before(3))
+    try moved([1, 2, 4, 3, 5], [0, 0, 1, 1, 0], "B\nD\nC")
+
+    // Finishing an IME composition inserts a row before the pressed handle.
+    try view.load(original)
+    view.setMarkedText("한\n글", selectedRange: NSRange(location: 3, length: 0), replacementRange: here)
+    precondition(view.hasMarkedText())
+    drag(2, to: before(1))
+    precondition(!view.hasMarkedText() && view.string == "B\nC\nD\n한\n글A\nE")
+    view.undo(nil)
+    precondition(view.string == "한\n글A\nB\nC\nD\nE")
+    view.undo(nil)
+    try unchanged()
+
+    // Holding the handle near the viewport edge continues to scroll without more mouse events.
+    let scroll = NSScrollView(frame: view.frame)
+    window.contentView = scroll
+    scroll.documentView = view
+    window.makeFirstResponder(view)
+    let rows = (1...50).map { ["id": $0, "parent": 0, "text": String($0)] as [String: Any] }
+    let long = try JSONSerialization.data(withJSONObject: ["version": 1, "rows": rows])
+    try view.load(long)
+    window.displayIfNeeded()
+    let bottom = view.visibleRect.maxY
+    drag(2, to: NSPoint(x: 200, y: bottom - 2), hold: true)
+    precondition(view.visibleRect.maxY > bottom)
+    let reordered = try Outline(data: view.fileData()).rows
+    precondition(reordered[1].id == 3 && reordered.map(\.id).sorted() == Array(1...50))
+    view.undo(nil)
+    try view.verifySaved(long)
+    print("삼각형 클릭, 가지 이동·복사와 취소, 접기와 집중 상태의 드래그 검사 통과")
+}

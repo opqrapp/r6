@@ -5,9 +5,15 @@ import AppKit
 final class RowMotion {
     enum Change {
         case move
+        case drop(UInt64)
         case fold(UInt64, collapse: Bool)
         case focus
         case lineBreak(UInt64)
+
+        var dropID: UInt64? {
+            if case .drop(let id) = self { return id }
+            return nil
+        }
     }
 
     private let surface = CALayer()
@@ -138,7 +144,8 @@ final class RowMotion {
             surface.addSublayer(reveal)
         }
         var offsets: [UInt64: CGPoint] = [:]
-        let branch = Set(children(of: selection, in: rows).map(\.id))
+        let moving = change.dropID ?? selection
+        let branch = Set(children(of: moving, in: rows).map(\.id))
         let capture = viewport.insetBy(dx: 0, dy: -padding)
         let selected = editor.isOutlineMode ? editor.selectedLineGroups : []
         for row in rows where row.bottom > capture.minY && row.top < capture.maxY {
@@ -155,8 +162,11 @@ final class RowMotion {
                 offset = .zero
             }
             offsets[row.id] = offset
-            if row.id == selection || branch.contains(row.id) { sprite.zPosition = 1 }
-            if case .move = change { sprite.backgroundColor = surface.backgroundColor }
+            if row.id == moving || branch.contains(row.id) { sprite.zPosition = 1 }
+            switch change {
+            case .move, .drop: sprite.backgroundColor = surface.backgroundColor
+            default: break
+            }
             (incoming.contains(row.id) ? reveal : surface).addSublayer(sprite)
         }
         CATransaction.begin()

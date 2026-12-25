@@ -22,10 +22,13 @@ import AppKit
               let arrow = target.arrow else { throw CocoaError(.coderInvalidValue) }
         let rect = focus ? arrow : target.handle
         let point = view.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
-        let click = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [],
-                                       timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                                       eventNumber: 1, clickCount: 1, pressure: 1)!
-        view.mouseDown(with: click)
+        // The mark can change the row at this point between mouseDown and mouseUp.
+        for phase: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+            let click = NSEvent.mouseEvent(with: phase, location: point, modifierFlags: [],
+                                           timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                           eventNumber: 1, clickCount: 1, pressure: 1)!
+            if phase == .leftMouseDown { view.mouseDown(with: click) } else { view.mouseUp(with: click) }
+        }
         if focus { type("X") }
         let data = try view.fileData()
         try view.verifySaved(data)

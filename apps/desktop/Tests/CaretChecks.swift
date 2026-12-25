@@ -83,6 +83,7 @@ func checkCaret() throws {
     precondition(anchor() == typed)
     try checkRowMotion(in: view, caret: layer)
     try checkEmptyRows(in: view)
+    try checkRowDrag(in: view)
     window.makeFirstResponder(nil)
     precondition(slides() == 0)
     print("커서 연속 이동, 조합·확정 위치, 선택과 줄 경계 검사 통과")

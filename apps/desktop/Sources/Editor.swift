@@ -58,6 +58,9 @@ class OutlineEditor: NSTextView {
     private var caseSelection: NSRange?
     private var restoringTree = false
     private var rowMotion: RowMotion?
+    private var rowDrag: RowDrag? {
+        didSet { oldValue?.stop() }
+    }
     var allowsMotion = true
     var motionEnabled: Bool { allowsMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     private var protectedKey: UInt16?
@@ -84,11 +87,12 @@ class OutlineEditor: NSTextView {
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
         setAccessibilityLabel("개요 편집기")
-        setAccessibilityHelp("Escape로 행을 선택하고 Shift 위아래 화살표로 선택을 늘립니다. Command 9로 접고 Command 0으로 펼칩니다. Option Command 오른쪽 화살표로 집중하고 왼쪽 화살표로 돌아갑니다.")
+        setAccessibilityHelp("왼쪽 삼각형을 끌어 가지를 옮깁니다. Escape로 행을 선택하고 Shift 위아래 화살표로 선택을 늘립니다. Command 9로 접고 Command 0으로 펼칩니다. Option Command 오른쪽 화살표로 집중하고 왼쪽 화살표로 돌아갑니다.")
         typingAttributes = attributes(for: 0)
     }
 
     override func viewDidMoveToWindow() {
+        rowDrag = nil
         stopMotion()
         super.viewDidMoveToWindow()
         guard let manager = window?.undoManager else { return }
@@ -315,6 +319,7 @@ class OutlineEditor: NSTextView {
     }
 
     private func present(_ new: Outline, at caret: Selection, motion: RowMotion.Change? = nil) {
+        rowDrag = nil
         let transition = motion.flatMap { RowMotion(editor: self, change: $0, previous: rowMotion) }
         stopMotion()
         typingEnd = nil
@@ -403,7 +408,8 @@ class OutlineEditor: NSTextView {
         }
         // Restoring paragraph spacing can move the caret below the visible bottom edge.
         repairTrailingBlank()
-        scrollRangeToVisible(selectedRange())
+        // Dropping far from the caret should leave the viewport at the destination.
+        if motion?.dropID == nil { scrollRangeToVisible(selectedRange()) }
         // A multiline edit can leave the viewport range short of the bottom row.
         // If the next fragment is already visible, include it in TextKit's drawing pass.
         if lines.count > oldLines.count, let manager = textLayoutManager,
@@ -803,6 +809,7 @@ class OutlineEditor: NSTextView {
 
     override func shouldChangeText(in affected: NSRange, replacementString value: String?) -> Bool {
         guard !isOutlineMode else { return false }
+        rowDrag = nil
         stopMotion()
         guard let value else { return super.shouldChangeText(in: affected, replacementString: value) }
         // Marked text can already have shifted the start of the following line.
@@ -976,7 +983,8 @@ class OutlineEditor: NSTextView {
     }
 
     override func cancelOperation(_ sender: Any?) {
-        if hasMarkedText() { super.cancelOperation(sender) }
+        if rowDrag != nil { rowDrag = nil }
+        else if hasMarkedText() { super.cancelOperation(sender) }
         else { toggleOutlineMode(sender) }
     }
 
@@ -1732,22 +1740,25 @@ class OutlineEditor: NSTextView {
     override func resetCursorRects() {
         super.resetCursorRects()
         for row in visibleRows() {
-            if row.parent { addCursorRect(row.handle, cursor: .pointingHand) }
+            if row.parent || (isEditable && !row.focused) { addCursorRect(row.handle, cursor: .pointingHand) }
             if let arrow = row.arrow { addCursorRect(arrow, cursor: .pointingHand) }
         }
     }
 
     override func mouseDown(with event: NSEvent) {
+        rowDrag = nil
         let point = convert(event.locationInWindow, from: nil)
         for row in visibleRows() {
             let arrow = row.arrow?.contains(point) == true
             guard arrow || row.handle.contains(point) else { continue }
-            guard row.parent || arrow else { return }
             finishComposition()
             guard let index = lines.firstIndex(where: { outline.rows[$0.row].id == row.id }) else { return }
-            if !arrow { fold(!row.collapsed, at: index) }
-            else if row.focused { focusOutRow(nil) }
-            else { focus(on: lines[index].row) }
+            if arrow {
+                if row.focused { focusOutRow(nil) } else { focus(on: lines[index].row) }
+            } else {
+                stopMotion()
+                rowDrag = RowDrag(line: index, rows: branch(lines[index].row), origin: event.locationInWindow)
+            }
             return
         }
         if let pending, pending.line.row != pending.lastRow { finishComposition() }
@@ -1756,10 +1767,96 @@ class OutlineEditor: NSTextView {
         super.mouseDown(with: event)
     }
 
+    // At a depth change the two halves facing the same gap can have different parents.
+    private func dropTarget(_ drag: RowDrag, at point: CGPoint) -> RowDrag.Drop? {
+        // Control requests a link in Bike. Never turn that gesture into a move.
+        guard isEditable, !drag.modifiers.contains(.control), visibleRect.contains(point),
+              !lines[drag.line].controls.focused else { return nil }
+        let visible = visibleRows()
+        guard let row = visible.first(where: { point.y < $0.bottom }) ?? visible.last else { return nil }
+        let target = lines[row.index].row
+        guard !drag.rows.contains(target) else { return nil }
+        let above = point.y < (row.top + row.bottom) / 2
+        let child = !above && row.parent && !row.collapsed
+        guard !row.focused || child else { return nil }
+        let depth = child ? row.depth + 1 : row.depth
+        let base = outline.rows[lines[0].row].depth
+        if !drag.copy && base + depth == outline.rows[drag.rows.lowerBound].depth {
+            if above ? target == drag.rows.upperBound : row.index + 1 == drag.line { return nil }
+        }
+        let x = row.first.minX - 3 + indent(for: depth) - indent(for: row.depth)
+        return RowDrag.Drop(target: target, placement: above ? .before : child ? .firstChild : .after,
+                            marker: CGPoint(x: x, y: above ? row.top : row.bottom))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let drag = rowDrag else { return super.mouseDragged(with: event) }
+        guard drag.track(event.locationInWindow) else { return }
+        drag.modifiers = event.modifierFlags
+        updateRowDrag()
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        rowDrag?.modifiers = event.modifierFlags
+        updateRowDrag()
+    }
+
+    private func updateRowDrag() {
+        guard let drag = rowDrag, let pointer = drag.pointer else { return }
+        let point = convert(pointer, from: nil)
+        let drop = dropTarget(drag, at: point)
+        drag.show(drop, in: layer, right: textRight)
+
+        // Keep scrolling while the pointer rests at an edge, even without new mouse events.
+        let viewport = visibleRect
+        guard !drag.scrolling, isEditable, !lines[drag.line].controls.focused,
+              enclosingScrollView != nil, viewport.contains(point) else { return }
+        let edge: CGFloat = 24
+        let delta = max(0, point.y - viewport.maxY + edge) - max(0, viewport.minY + edge - point.y)
+        guard (delta < 0 && viewport.minY > bounds.minY) || (delta > 0 && viewport.maxY < bounds.maxY) else { return }
+        drag.scrolling = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 30) { [weak self, weak drag] in
+            guard let self, let drag, self.rowDrag === drag else { return }
+            drag.scrolling = false
+            if drag.pointer == pointer {
+                var origin = self.visibleRect.origin
+                origin.y += delta / 2
+                self.scroll(origin)
+            }
+            self.updateRowDrag()
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let drag = rowDrag else { return super.mouseUp(with: event) }
+        rowDrag = nil
+        guard drag.track(event.locationInWindow) else {
+            let controls = lines[drag.line].controls
+            if controls.parent { fold(!controls.collapsed, at: drag.line) }
+            return
+        }
+        drag.modifiers = event.modifierFlags
+        guard let drop = dropTarget(drag, at: convert(event.locationInWindow, from: nil)) else { return }
+        do {
+            guard let (tree, id) = try outline.placingBranch(at: drag.rows.lowerBound, drop.placement,
+                                                            target: drop.target, copy: drag.copy) else { return }
+            if drag.copy, !folded.isEmpty, let first = tree.rows.firstIndex(where: { $0.id == id }) {
+                for (source, clone) in zip(outline.rows[drag.rows], tree.rows[first...]) where folded.contains(source.id) {
+                    folded.insert(clone.id)
+                }
+            }
+            replaceTree(tree, at: selection(), name: drag.copy ? "가지 복제" : "가지 이동", motion: .drop(id))
+        } catch {
+            presentError(error)
+        }
+    }
+
     override func scrollWheel(with event: NSEvent) {
         keepCaretOnLiveResize = false
         stopMotion()
         super.scrollWheel(with: event)
+        updateRowDrag()
     }
 
     override func viewWillStartLiveResize() {
