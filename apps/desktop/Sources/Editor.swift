@@ -616,12 +616,13 @@ class OutlineEditor: NSTextView {
 
     // The extra line can overlap the preceding paragraph or lose its spacing after an indent.
     private func repairTrailingBlank() {
-        // Measure before resizing the scroll view. The viewport can be one edit behind during key repeat.
+        // The viewport and document height can lag by one edit. Include a partially
+        // visible last line even when the estimated bottom still lies below the clip.
         guard textStorage?.mutableString.hasSuffix("\n") == true,
               let manager = textLayoutManager,
               let newline = manager.location(manager.documentRange.endLocation, offsetBy: -1),
               manager.textViewportLayoutController.viewportRange?.contains(newline) == true ||
-                visibleRect.maxY >= bounds.maxY - textContainerInset.height else { return }
+                visibleRect.maxY >= bounds.maxY - textContainerInset.height - RowLayout.lineHeight else { return }
         let range = NSTextRange(location: newline)
         manager.ensureLayout(for: range)
         guard let parts = manager.textLayoutFragment(for: newline)?.textLineFragments,
