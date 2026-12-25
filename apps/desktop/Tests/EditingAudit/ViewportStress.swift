@@ -234,6 +234,66 @@ private let sample = "가나다라마바사아자차카타파하"
     return found
 }
 
+@MainActor func caretAfterViewportChanges() throws {
+    let style = scroll.scrollerStyle
+    defer {
+        scroll.scrollerStyle = style
+        window.setContentSize(frame.size)
+    }
+
+    func replay(_ scenario: Int, _ path: String) throws {
+        try startViewport(scenario)
+        for op in path {
+            try performViewport(op)
+            settle(0.001)
+        }
+    }
+    func check(_ label: String) {
+        settle(0.025)
+        let issues = viewportObservations()
+        print(label, "caret", caret(), "bottom", view.visibleRect.maxY, issues.sorted())
+        precondition(issues.isEmpty, label)
+    }
+
+    // Wrapping the last line narrows all five rows when the scrollbar appears.
+    window.setContentSize(NSSize(width: 360, height: 220))
+    try load()
+    settle(0.01)
+    try loadRows([16, 16, 16, 1, 16].map { (0, String(repeating: "가", count: $0)) })
+    view.moveToEndOfDocument(nil)
+    view.moveLeft(nil)
+    settle(0.01)
+    let width = view.visibleRect.width
+    type("a")
+    check("first scrollbar")
+    precondition(view.visibleRect.width < width && view.string.hasSuffix("a가"))
+
+    // 161803399/43. Typing in the middle of a wrapped line introduces a scrollbar.
+    try replay(1, "tbsUTi")
+    check("reflow during input")
+
+    // 161803399/81. The final empty line gains its paragraph gap after scrolling.
+    try replay(11, "jljhq")
+    check("reopen trailing blank")
+    precondition(view.selectedRange().location == view.string.utf16.count)
+
+    // 244948973/53. Undo must restore the bottom row's paint and its live caret.
+    try replay(11, "BjjBtNw가")
+    let before = try view.fileData()
+    let position = view.selectedRange()
+    try performViewport("j")
+    settle(0.001)
+    view.undo(nil)
+    check("undo multiline input")
+    try view.verifySaved(before)
+    precondition(view.selectedRange() == position)
+
+    // 316227767/6. A single-character undo can leave the next row unpainted, too.
+    scroll.scrollerStyle = .overlay
+    try replay(6, "BjUWNiUFZ")
+    check("undo character deletion")
+}
+
 // Count each confirmed defect once per trial, including missing or stale controls.
 @MainActor func viewportStress(seed: UInt64) throws -> Int {
     let pool = Array("UUUDDNNTOudBBFZZYLRllrrsqeiXAX가나bfkvPQCCEIHHppggjjWVmmhtw")

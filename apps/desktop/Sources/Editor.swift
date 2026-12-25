@@ -461,14 +461,14 @@ class OutlineEditor: NSTextView {
         repairTrailingBlank()
         // Dropping far from the caret should leave the viewport at the destination.
         if motion?.dropID == nil { scrollRangeToVisible(selectedRange()) }
-        // A multiline edit can leave the viewport range short of the bottom row.
-        // If the next fragment is already visible, include it in TextKit's drawing pass.
-        if lines.count > oldLines.count, let manager = textLayoutManager,
+        // Even a single-character undo can leave the viewport short of a visible row.
+        // Only refresh if the next fragment is already on screen.
+        if let manager = textLayoutManager,
            let end = manager.textViewportLayoutController.viewportRange?.endLocation,
            end.compare(manager.documentRange.endLocation) == .orderedAscending,
            let next = manager.textLayoutFragment(for: end),
            next.layoutFragmentFrame.minY + textContainerOrigin.y < visibleRect.maxY {
-            manager.textViewportLayoutController.layoutViewport()
+            refreshViewportAndCaret()
         }
         window?.invalidateCursorRects(for: self)
         needsDisplay = true
@@ -716,6 +716,12 @@ class OutlineEditor: NSTextView {
             top <= $0.frame.midY && $0.frame.midY <= top + height }
     }
 
+    private func refreshViewportAndCaret() {
+        // TextKit can leave the insertion point hidden even after drawing the new fragments.
+        textLayoutManager?.textViewportLayoutController.layoutViewport()
+        updateInsertionPointStateAndRestartTimer(false)
+    }
+
     private func revealCaretAfterResize() {
         // A taller clip can extend past the document. Constrain it before TextKit
         // measures the newly exposed paragraphs and revises the document height.
@@ -740,10 +746,17 @@ class OutlineEditor: NSTextView {
         if !restoringTree, inputDepth == 0, styledWidth != bounds.width {
             refreshIndents()
         }
+        let previous = bounds.size
         super.layout()
+        guard !restoringTree else { return }
         // A long document can reach its last paragraph for the first time while scrolling.
-        if !restoringTree, inputDepth == 0, pending == nil, lines.last?.start == textStorage?.length {
+        if inputDepth == 0, pending == nil, lines.last?.start == textStorage?.length {
             repairTrailingBlank()
+        }
+        // When the first scrollbar appears, the nested resize sees the caret before rewrapping.
+        if bounds.width < previous.width, previous.height <= visibleRect.height {
+            scrollRangeToVisible(selectedRange())
+            refreshViewportAndCaret()
         }
     }
 
@@ -798,6 +811,11 @@ class OutlineEditor: NSTextView {
               let previous = parts.dropLast().last,
               extra.typographicBounds.minY - previous.typographicBounds.minY < RowLayout.lineHeight else { return }
 
+        // Only follow a caret that was fully visible before the paragraph gap was restored.
+        let visible = visibleRect
+        let caret = subviews.first { $0 is NSTextInsertionIndicator && !$0.isHidden &&
+            $0.frame.minY >= visible.minY && $0.frame.maxY <= visible.maxY }
+
         // Measure with the final paragraph's typing style without changing NSTextView's selection.
         let current = manager.textSelections
         let tail = NSTextSelection(manager.documentRange.endLocation, affinity: .downstream)
@@ -814,6 +832,9 @@ class OutlineEditor: NSTextView {
         // Restoring the real selection can reset the final fragment to the document origin.
         manager.ensureLayout(for: range)
         updateInsertionPointStateAndRestartTimer(false)
+        if !restoringTree, let caret, caret.frame.maxY > visibleRect.maxY {
+            scrollRangeToVisible(selectedRange())
+        }
     }
 
     private func sourceText(_ storage: NSTextStorage, _ range: NSRange) -> String {

@@ -628,6 +628,10 @@ func usage() -> Never {
 let arguments = CommandLine.arguments.dropFirst().filter { $0 != "--no-motion" }
 switch arguments.first {
 case nil:
+    // The wrap points below require a non-overlay scroller. Exercise its first appearance
+    // before any other document can prime TextKit's viewport.
+    scroll.scrollerStyle = .legacy
+    try caretAfterViewportChanges()
     try levels()
     try input()
     try paintedRows()
