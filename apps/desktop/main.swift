@@ -31,10 +31,13 @@ do {
     NSAlert(error: error).runModal()
     exit(EXIT_FAILURE)
 }
-let workspaceApp = WorkspaceApplication()
+let session = AuthSession()
+let documents = AuthDocumentController(session: session)
+let workspaceApp = WorkspaceApplication(session: session, documents: documents)
 app.delegate = workspaceApp
 app.setActivationPolicy(.regular)
-NSDocumentController.shared.autosavingDelay = 2
+precondition(NSDocumentController.shared === documents)
+documents.autosavingDelay = 2
 let menus = NSMenu()
 
 @MainActor
@@ -59,21 +62,16 @@ application.command("모두 보기", #selector(NSApplication.unhideAllApplicatio
 application.addItem(.separator())
 application.command("\(appName) 종료", #selector(NSApplication.terminate(_:)), "q")
 
+application.insertItem(withTitle: "로그아웃…", action: #selector(WorkspaceApplication.logout(_:)),
+                       keyEquivalent: "", at: 1).target = workspaceApp
+
 let file = menu("파일")
-file.addItem(withTitle: "새 워크스페이스…", action: #selector(WorkspaceApplication.createWorkspace(_:)),
-             keyEquivalent: "n").keyEquivalentModifierMask = [.command, .shift]
-file.items.last?.target = workspaceApp
-file.addItem(withTitle: "열기…", action: #selector(WorkspaceApplication.chooseWorkspace(_:)), keyEquivalent: "o").target = workspaceApp
-let recent = NSMenu(title: "최근 워크스페이스")
-recent.delegate = workspaceApp
-file.addItem(withTitle: recent.title, action: nil, keyEquivalent: "").submenu = recent
+file.addItem(withTitle: "열기…", action: #selector(WorkspaceApplication.chooseFile(_:)), keyEquivalent: "o").target = workspaceApp
 file.addItem(.separator())
 if WorktreeProfile.current?.isSync != false {
     file.command("동기화 설정…", #selector(WorkspaceWindow.configureSync(_:)))
     file.command("지금 동기화", #selector(WorkspaceWindow.retrySync(_:)))
     file.command("동기화 일시 정지", #selector(WorkspaceWindow.toggleSync(_:)))
-    file.addItem(withTitle: "서버에서 워크스페이스 가져오기…", action: #selector(WorkspaceApplication.downloadWorkspace(_:)),
-                 keyEquivalent: "").target = workspaceApp
     file.addItem(.separator())
 }
 file.addItem(withTitle: "새 문서", action: #selector(WorkspaceApplication.newDocumentHere(_:)), keyEquivalent: "n").target = workspaceApp

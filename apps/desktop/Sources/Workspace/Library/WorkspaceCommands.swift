@@ -1,0 +1,77 @@
+import AppKit
+import UniformTypeIdentifiers
+
+extension WorkspaceApplication: NSMenuItemValidation {
+    @objc func chooseFile(_ sender: Any?) {
+        guard let library = current else { return }
+        let panel = NSOpenPanel()
+        panel.title = "워크스페이스 또는 개요 열기"
+        if let profile = WorktreeProfile.current { panel.directoryURL = profile.workspaceDirectory }
+        panel.allowedContentTypes = [.r6Workspace, UTType(filenameExtension: "r6") ?? .json]
+        panel.treatsFilePackagesAsDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url, current === library else { return }
+        openFile(url)
+    }
+
+    func openFile(_ url: URL) {
+        guard let library = current else { return }
+        if url.pathExtension.lowercased() == "r6" {
+            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { [weak self] _, _, error in
+                if let error, self?.current === library { self?.report(error) }
+            }
+            return
+        }
+        if activate(url) { return }
+        do {
+            if let known = library.copies.first(where: { $0.path == url.resolvingSymlinksInPath().path }) {
+                runOperation { [weak self] library in try await self?.openCopy(known, library: library) }
+            } else if try WorkspaceStore.connection(at: url) == nil {
+                let title = url.deletingPathExtension().lastPathComponent
+                guard let (name, org) = SyncDialog.registration(profile: library.profile, initialName: title),
+                      current === library else { return }
+                runOperation { [weak self] library in
+                    let imported = try await library.create(name: name, organizationID: org, source: url)
+                    try self?.present(imported, library: library)
+                }
+            } else {
+                runOperation { [weak self] library in
+                    let opened = try await library.open(url, confirm: SyncDialog.confirm)
+                    try self?.present(opened, library: library)
+                }
+            }
+        } catch { report(error) }
+    }
+
+    func openCopy(_ item: WorkspaceCopy, library: WorkspaceLibrary) async throws {
+        if activate(item.url) { return }
+        let opened = try await library.resume(item)
+        try present(opened, library: library)
+    }
+
+    @objc func downloadWorkspace(_ sender: Any?) {
+        guard let binding = sender as? SyncBinding, let library = current else { return }
+        let panel = NSSavePanel()
+        panel.title = "서버판 따로 가져오기"
+        panel.nameFieldStringValue = "서버 사본.r6workspace"
+        panel.directoryURL = WorktreeProfile.current?.workspaceDirectory
+        panel.allowedContentTypes = [.r6Workspace]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url, current === library else { return }
+        runOperation { [weak self] library in
+            let remote = try await library.verifiedWorkspace(binding.workspace)
+            let opened = try await library.download(remote, to: url)
+            try self?.present(opened, library: library)
+        }
+    }
+
+    @objc func newDocumentHere(_ sender: Any?) {
+        guard current != nil else { return }
+        if let workspace = NSApp.mainWindow?.windowController as? WorkspaceWindow {
+            workspace.newWorkspaceDocument(sender)
+        } else if NSApp.mainWindow?.windowController?.document is OutlineDocument {
+            NSDocumentController.shared.newDocument(sender)
+        } else { openDefault() }
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { current != nil }
+}

@@ -1,240 +1,259 @@
 import AppKit
 import UniformTypeIdentifiers
 
-final class WorkspaceButton: NSButton {
-    override var isEnabled: Bool {
-        didSet {
-            if isEnabled != oldValue { window?.invalidateCursorRects(for: self) }
-        }
-    }
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        if isEnabled { addCursorRect(visibleRect, cursor: .pointingHand) }
-    }
-}
-
 @MainActor
 final class WorkspaceApplication: NSObject, NSApplicationDelegate {
+    private let session: AuthSession
+    private let documents: AuthDocumentController
+    private var library: WorkspaceLibrary?
     private var windows: [WorkspaceWindow] = []
-    private var downloading: Task<Void, Never>?
-    private let defaults: UserDefaults
-    private let defaultWorkspace: URL
-    private let recentKey = "r6.recentWorkspaces"
-    private var recent: [String] { defaults.stringArray(forKey: recentKey) ?? [] }
-    private var workspace: WorkspaceWindow? { NSApp.mainWindow?.windowController as? WorkspaceWindow }
+    private var queued: [URL] = []
+    private var operation: Task<Void, Never>?
+    private var signingOut = false
 
-    init(defaults: UserDefaults = .standard, applicationSupport: URL = .applicationSupportDirectory) {
-        self.defaults = defaults
-        let directory = WorktreeProfile.current?.workspaceDirectory ?? applicationSupport
-            .appendingPathComponent(AppChannel.current.bundleIdentifier, isDirectory: true)
-        defaultWorkspace = directory.appendingPathComponent("나의 워크스페이스.r6workspace", isDirectory: true)
-        super.init()
+    var current: WorkspaceLibrary? {
+        guard !signingOut, session.api == library?.api else { return nil }
+        return library
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    init(session: AuthSession, documents: AuthDocumentController) {
+        self.session = session
+        self.documents = documents
+        super.init()
+        session.hasOpenEditors = { [weak self] in
+            self?.windows.isEmpty == false || !NSDocumentController.shared.documents.isEmpty
+        }
+        session.onLogin = { [weak self] in self?.signedIn() }
+        session.onCancel = { [weak self] in self?.cancelPending() }
+        session.onLock = { [weak self] in self?.lock() }
+    }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        documents.clearRecentDocuments(nil)
+        session.showLogin()
+    }
+
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        if current == nil { session.showLogin() }
+        else if windows.isEmpty { openDefault() }
+        return true
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { _ = applicationOpenUntitledFile(sender) }
+        return true
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         WorktreeProfile.current?.server?.stop()
     }
 
-    // AppKit opens .r6 documents itself, without sending their URLs to this delegate.
-    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
-        if let last = recent.first {
-            open(URL(fileURLWithPath: last))
-        } else {
-            openDefaultWorkspace()
-        }
-        return !windows.isEmpty
-    }
-
-    private func openDefaultWorkspace() {
-        let files = FileManager.default
-        do {
-            try files.createDirectory(at: defaultWorkspace.deletingLastPathComponent(), withIntermediateDirectories: true)
-        } catch {
-            report(error)
-            return
-        }
-        do {
-            _ = try files.attributesOfItem(atPath: defaultWorkspace.path)
-            open(defaultWorkspace)
-        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
-                                            error.code == NSFileReadNoSuchFileError {
-            open(defaultWorkspace, create: true)
-        } catch {
-            report(error)
-        }
-    }
-
     func application(_ sender: NSApplication, open urls: [URL]) {
-        for url in urls { open(url) }
+        queued.append(contentsOf: urls.filter(\.isFileURL).prefix(max(0, 32 - queued.count)))
+        if current == nil { session.showLogin() } else { nextFile() }
+    }
+
+    private func nextFile() {
+        guard operation == nil, !queued.isEmpty, current != nil else { return }
+        openFile(queued.removeFirst())
+    }
+
+    private func cancelPending() {
+        operation?.cancel()
+        operation = nil
+        queued.removeAll()
+        documents.cancelPending()
+    }
+
+    private func signedIn() {
+        guard let api = session.api, let profile = session.profile else { return }
+        do {
+            let library = try WorkspaceLibrary(api: api, profile: profile, offline: session.isOffline)
+            self.library = library
+            for doc in documents.documents {
+                for controller in doc.windowControllers { controller.window?.isExcludedFromWindowsMenu = false }
+                doc.showWindows()
+            }
+            let opening = documents.resumePending()
+            if !queued.isEmpty && windows.isEmpty { nextFile(); return }
+            if opening && windows.isEmpty { return }
+            if windows.isEmpty {
+                openDefault()
+            } else {
+                runOperation { [weak self] library in
+                    guard let self else { return }
+                    for window in windows {
+                        do { try await unlock(window, library: library) }
+                        catch AccountError.notFound { revoke(window) }
+                    }
+                }
+            }
+        } catch {
+            session.expire(api)
+            report(error)
+        }
+    }
+
+    func requireCurrent(_ library: WorkspaceLibrary) throws {
+        try Task.checkCancellation()
+        guard current === library else { throw CancellationError() }
+    }
+
+    func openDefault() {
+        guard windows.isEmpty else { return }
+        runOperation { [weak self] library in
+            let opened = try await library.openDefault()
+            try self?.present(opened, library: library)
+        }
+    }
+
+    func runOperation(_ action: @escaping @MainActor (WorkspaceLibrary) async throws -> Void) {
+        guard operation == nil, let library = current else { return }
+        operation = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            do { try await action(library) }
+            catch {
+                guard !Task.isCancelled, current === library else { return }
+                if case SyncFailure.authentication = error {
+                    session.expire(library.api)
+                } else if !(error is CancellationError) {
+                    if windows.isEmpty && documents.documents.isEmpty {
+                        operation = nil
+                        retryOpening(error, library: library)
+                        return
+                    }
+                    report(error)
+                }
+            }
+            guard !Task.isCancelled, current === library else { return }
+            operation = nil
+            nextFile()
+        }
+    }
+
+    private func retryOpening(_ error: Error, library: WorkspaceLibrary) {
+        let alert = NSAlert()
+        alert.messageText = "워크스페이스를 열 수 없습니다."
+        alert.informativeText = error.localizedDescription
+        alert.addButton(withTitle: "다시 시도")
+        alert.addButton(withTitle: "로그아웃")
+        alert.addButton(withTitle: "닫기")
+        let choice = alert.runModal()
+        guard current === library else { return }
+        if choice == .alertFirstButtonReturn { openDefault() }
+        if choice == .alertSecondButtonReturn { logout(nil) }
+    }
+
+    func activate(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        guard let window = windows.first(where: { $0.store.url.path == path }) else { return false }
+        if window.window?.isExcludedFromWindowsMenu == true {
+            runOperation { [weak self] library in
+                guard let self else { return }
+                do { try await unlock(window, library: library) }
+                catch AccountError.notFound { revoke(window) }
+            }
+        } else if window.window?.isVisible == true || window.window?.isMiniaturized == true {
+            window.window?.makeKeyAndOrderFront(nil)
+        }
+        return true
+    }
+
+    func present(_ opened: OpenWorkspace, library: WorkspaceLibrary) throws {
+        try requireCurrent(library)
+        let store = opened.store
+        guard !windows.contains(where: { $0.store.id == store.id }) else {
+            throw WorkspaceIssue("같은 워크스페이스의 다른 사본이 열려 있습니다. 먼저 해당 창을 닫아 주세요.")
+        }
+        let controller = WorkspaceWindow(store: store)
+        controller.lease = opened.lease
+        controller.onClose = { [weak self, weak controller] in
+            guard let self else { return }
+            windows.removeAll { $0 === controller }
+        }
+        try controller.start()
+        try authorize(controller, library: library)
+        windows.append(controller)
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func authorize(_ window: WorkspaceWindow, library: WorkspaceLibrary) throws {
+        guard let binding = try window.store.syncBinding() else { return }
+        let api = library.api
+        window.syncUI.onAccessFailure = { [weak self, weak window] failure in
+            guard let self, let window, session.api == api else { return }
+            if case .authentication = failure { session.expire(api) }
+            else { revoke(window) }
+        }
+        try window.syncUI.authorize(SyncEndpoint(api: api, binding: binding))
+    }
+
+    private func revoke(_ controller: WorkspaceWindow) {
+        if let binding = controller.syncUI.binding { current?.revoke(binding.workspace) }
+        controller.syncUI.stop()
+        hideEditor(controller.window)
+        if controller.prepareToClose() { controller.close() }
+        if let current, windows.isEmpty {
+            cancelPending()
+            retryOpening(AccountError.notFound, library: current)
+        }
+    }
+
+    private func unlock(_ window: WorkspaceWindow, library: WorkspaceLibrary) async throws {
+        guard let binding = try WorkspaceStore.readBinding(window.store.db),
+              binding.account?.userID == library.api.userID else { throw AccountError.notFound }
+        let remote = try await library.verifiedWorkspace(binding.workspace)
+        try requireCurrent(library)
+        guard windows.contains(where: { $0 === window }) else { return }
+        guard try library.binding(for: remote) == binding else { throw AccountError.notFound }
+        try authorize(window, library: library)
+        window.window?.isExcludedFromWindowsMenu = false
+        window.showWindow(nil)
+    }
+
+    private func hideEditor(_ window: NSWindow?) {
+        window?.isExcludedFromWindowsMenu = true
+        window?.orderOut(nil)
+    }
+
+    private func lock() {
+        cancelPending()
+        library = nil
+        for window in windows {
+            window.syncUI.stop()
+            hideEditor(window.window)
+        }
+        for doc in documents.documents {
+            for controller in doc.windowControllers { hideEditor(controller.window) }
+        }
+    }
+
+    @objc func logout(_ sender: Any?) {
+        guard current != nil, windows.allSatisfy({ $0.prepareToClose() }) else { return }
+        signingOut = true
+        cancelPending()
+        documents.closeAllDocuments(withDelegate: self, didCloseAllSelector: #selector(didClose(_:all:context:)),
+                                    contextInfo: nil)
+    }
+
+    @objc private func didClose(_ sender: NSDocumentController, all closed: Bool,
+                                context: UnsafeMutableRawPointer?) {
+        defer { signingOut = false }
+        guard closed, windows.allSatisfy({ $0.prepareToClose() }) else { return }
+        for window in windows { window.close() }
+        lock()
+        session.logout()
     }
 
     func prepareToQuit() -> Bool {
         guard windows.allSatisfy({ $0.prepareToClose() }) else { return false }
-        downloading?.cancel()
+        cancelPending()
         return true
     }
 
-    @objc func createWorkspace(_ sender: Any?) {
-        let panel = NSSavePanel()
-        panel.title = "새 워크스페이스"
-        if let profile = WorktreeProfile.current { panel.directoryURL = profile.workspaceDirectory }
-        panel.prompt = "만들기"
-        panel.nameFieldStringValue = defaultWorkspace.lastPathComponent
-        panel.allowedContentTypes = [.r6Workspace]
-        panel.isExtensionHidden = true
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        open(url, create: true)
-    }
-
-    @objc func chooseWorkspace(_ sender: Any?) {
-        let panel = NSOpenPanel()
-        panel.title = "워크스페이스 또는 개요 열기"
-        if let profile = WorktreeProfile.current { panel.directoryURL = profile.workspaceDirectory }
-        panel.allowedContentTypes = [.r6Workspace, UTType(filenameExtension: "r6") ?? .json]
-        panel.treatsFilePackagesAsDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        open(url)
-    }
-
-    @objc func downloadWorkspace(_ sender: Any?) {
-        guard downloading == nil, WorktreeProfile.current?.isSync != false else { return }
-        do {
-            guard let endpoint = try SyncDialog.download(sender as? SyncBinding).prompt() else { return }
-            let panel = NSSavePanel()
-            panel.title = "서버에서 가져올 워크스페이스의 저장 위치"
-            if let profile = WorktreeProfile.current { panel.directoryURL = profile.workspaceDirectory }
-            panel.nameFieldStringValue = "서버 사본.r6workspace"
-            panel.prompt = "가져오기"
-            panel.allowedContentTypes = [.r6Workspace]
-            panel.canCreateDirectories = true
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            let progress = NSAlert()
-            progress.messageText = "서버에서 워크스페이스를 가져오는 중…"
-            progress.addButton(withTitle: "취소")
-            let parent = NSApp.mainWindow
-            downloading = Task { [weak self] in
-                guard let self else { return }
-                var failure: Error?
-                do { try await SyncDownload.save(endpoint, to: url) }
-                catch { failure = error }
-                downloading = nil
-                if let parent, parent.attachedSheet === progress.window {
-                    parent.endSheet(progress.window, returnCode: .stop)
-                }
-                guard !Task.isCancelled else { return }
-                if let failure { report(failure) } else { open(url) }
-            }
-            if let parent {
-                let task = downloading
-                progress.beginSheetModal(for: parent) { result in
-                    if result != .stop { task?.cancel() }
-                }
-            }
-        } catch { report(error) }
-    }
-
-    @objc func newDocumentHere(_ sender: Any?) {
-        if let workspace {
-            workspace.newWorkspaceDocument(sender)
-        } else if NSApp.mainWindow?.windowController?.document is OutlineDocument {
-            NSDocumentController.shared.newDocument(sender)
-        } else {
-            createWorkspace(sender)
-        }
-    }
-
-    static func leaseForEditing(_ store: WorkspaceStore) throws -> WorkspaceLease {
-        let lease = try WorkspaceLease(url: store.url)
-        // Even offline edits enter the outbox and could be sent by another build.
-        if let binding = try store.syncBinding() {
-            let saved = try SyncBinding.validated(server: binding.server, workspace: binding.workspace)
-            guard AppChannel.current.allows(server: saved.server) else {
-                if WorktreeProfile.current != nil {
-                    throw WorkspaceIssue("이 워크트리에서 사용할 수 없는 서버에 연결된 워크스페이스입니다.")
-                }
-                let target = AppChannel.allCases.first { $0.allows(server: saved.server) }
-                throw WorkspaceIssue("이 워크스페이스는 다른 서버에 연결되어 있습니다. \(target?.name ?? "연결한 앱")에서 열어 주세요.")
-            }
-        }
-        return lease
-    }
-
-    private func open(_ url: URL, create: Bool = false) {
-        if !create && url.pathExtension.lowercased() == "r6" {
-            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { [weak self] _, _, error in
-                if let error { self?.report(error) }
-            }
-            return
-        }
-        do {
-            let path = url.standardizedFileURL.resolvingSymlinksInPath().path
-            if let existing = windows.first(where: { $0.store.url.path == path }) {
-                existing.showWindow(nil)
-                return
-            }
-            let store = try WorkspaceStore(url: url, create: create)
-            guard !windows.contains(where: { $0.store.id == store.id }) else {
-                throw WorkspaceIssue("같은 워크스페이스의 다른 사본이 열려 있습니다. 먼저 해당 창을 닫아 주세요.")
-            }
-            let lease = try Self.leaseForEditing(store)
-            if create { _ = try store.create(.document, name: "제목 없음", parent: nil) }
-            let controller = WorkspaceWindow(store: store)
-            controller.lease = lease
-            controller.onClose = { [weak self, weak controller] in
-                self?.windows.removeAll { $0 === controller }
-            }
-            try controller.start()
-            windows.append(controller)
-            controller.showWindow(nil)
-            controller.window?.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            defaults.set([path] + recent.filter { $0 != path }.prefix(9), forKey: recentKey)
-        } catch {
-            report(error)
-        }
-    }
-
-    private func report(_ error: Error) {
-        guard windows.isEmpty, NSDocumentController.shared.documents.isEmpty else {
-            NSAlert(error: error).runModal()
-            return
-        }
-        let alert = NSAlert()
-        alert.messageText = error.localizedDescription
-        alert.addButton(withTitle: "다른 파일 열기…")
-        alert.addButton(withTitle: "새 워크스페이스…")
-        alert.addButton(withTitle: "취소")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn: chooseWorkspace(nil)
-        case .alertSecondButtonReturn: createWorkspace(nil)
-        default: break
-        }
-    }
-
-    @objc func openRecent(_ sender: NSMenuItem) {
-        if let path = sender.representedObject as? String { open(URL(fileURLWithPath: path)) }
-    }
-}
-
-extension WorkspaceApplication: NSMenuDelegate {
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        for path in recent {
-            let url = URL(fileURLWithPath: path)
-            let item = menu.addItem(withTitle: url.deletingPathExtension().lastPathComponent,
-                                    action: #selector(openRecent(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = path
-            item.toolTip = path
-        }
-        if menu.items.isEmpty {
-            menu.addItem(withTitle: "최근 워크스페이스 없음", action: nil, keyEquivalent: "")
-        }
-    }
+    func report(_ error: Error) { NSAlert(error: error).runModal() }
 }
 
 extension UTType {
