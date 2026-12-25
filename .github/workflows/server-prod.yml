@@ -1,0 +1,77 @@
+name: Server prod
+
+on:
+  release:
+    types: [released]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-prod
+  queue: max
+
+jobs:
+  verify:
+    if: >-
+      github.ref_type == 'tag' &&
+      startsWith(github.ref_name, 'server-v') &&
+      !github.event.release.draft && !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      checked_attempt: ${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 릴리스의 서버 코드와 베타 배포 성공 여부 확인
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git show refs/remotes/origin/main:script/ops/promotion.py > "$RUNNER_TEMP/promotion.py"
+          python3 "$RUNNER_TEMP/promotion.py"
+
+  deploy:
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: prod
+    steps:
+      - name: 이번 실행에서 릴리스 검증을 거쳤는지 확인
+        if: needs.verify.outputs.checked_attempt != github.run_attempt
+        run: |
+          echo "::error::릴리스와 베타 배포 결과를 다시 확인하도록 Re-run all jobs를 실행하세요."
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/server/go.mod
+          cache: false
+      - name: 릴리스 태그의 서버 검사
+        working-directory: apps/server
+        env:
+          CGO_ENABLED: '0'
+        run: go test ./...
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: latest-known
+          enable-cache: false
+      - name: 배포 도구 준비
+        run: uv run --script script/ops/server.py --help
+      - name: 릴리스 태그에서 운영 서버 빌드, 소켓 인계 검사 및 배포
+        env:
+          UV_OFFLINE: 'true'
+          R6_CI_DEPLOY: prod
+          EXE_TOKEN: ${{ secrets.EXE_TOKEN }}
+          EXE_VM_TOKEN: ${{ secrets.EXE_VM_TOKEN }}
+          R6_SYNC_TOKEN: ${{ secrets.R6_SYNC_TOKEN }}
+        run: ./script/deploy.sh prod
