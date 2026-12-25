@@ -1,0 +1,151 @@
+"""Build once for beta. Promote only the files verified on that VM."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import tarfile
+import tempfile
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "apps/server"
+BUILD = ROOT / ".build/release"
+RECEIPT = BUILD / "verified-beta"
+BACKUPS = Path.home() / "Library/Application Support/r6-backups"
+FILES = ("r6-server", "r6-backup", "r6-sync.service", "install.sh")
+PADDING = ["-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256"]
+
+
+def release(channel):
+    BUILD.mkdir(parents=True, exist_ok=True)
+    binary = BUILD / FILES[0]
+    if channel == "beta":
+        subprocess.run(["go", "build", "-trimpath", "-ldflags=-s -w", "-o", binary, "."],
+                       check=True, cwd=SOURCE, env=dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64"))
+    if not binary.is_file():
+        raise SystemExit("먼저 beta에 배포하세요.")
+    bundle = {name: (binary if name == FILES[0] else SOURCE / "deploy" / name).read_bytes()
+              for name in FILES}
+    digest = hashlib.sha256(b"".join(hashlib.sha256(data).digest() for data in bundle.values())).hexdigest()
+    if channel == "prod" and (not RECEIPT.is_file() or RECEIPT.read_text().strip() != digest):
+        raise SystemExit("현재 배포 파일의 베타 검증 기록이 없습니다. beta부터 배포하세요.")
+    return bundle, digest
+
+
+def install(vm, bundle, token):
+    if vm.run(["uname", "-m"], check=True).stdout.strip() != "x86_64":
+        raise SystemExit("이 배포 파일은 Linux x86_64 VM용입니다.")
+    stage = vm.run("mktemp -d /tmp/r6.XXXXXXXXXX", check=True).stdout.strip()
+    if not re.fullmatch(r"/tmp/r6\.[A-Za-z0-9]{10}", stage):
+        raise SystemExit("VM 임시 폴더를 확인할 수 없습니다.")
+    try:
+        for name, data in bundle.items():
+            vm.write_file(f"{stage}/{name}", data, mode=0o600)
+        checks = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in bundle.items())
+        vm.write_file(f"{stage}/checks", checks)
+        vm.run("sha256sum -c checks", cwd=stage, check=True)
+        # SDK uploads embed base64 in the remote command. Only send ciphertext that way.
+        key = vm.run("umask 077 && openssl genrsa -out key 3072 && openssl pkey -in key -pubout",
+                     cwd=stage, check=True).stdout_bytes
+        with tempfile.NamedTemporaryFile() as public:
+            public.write(key)
+            public.flush()
+            encrypted = subprocess.run(["openssl", "pkeyutl", "-encrypt", "-pubin", "-inkey",
+                                        public.name, *PADDING], input=(token + "\n").encode(),
+                                       stdout=subprocess.PIPE, check=True).stdout
+        vm.write_file(f"{stage}/sealed", encrypted, mode=0o600)
+        vm.run("umask 077 && openssl pkeyutl -decrypt -inkey key -in sealed -out token "
+               + " ".join(PADDING) + " && sudo -n bash install.sh", cwd=stage, check=True, timeout=300)
+    finally:
+        vm.run(["rm", "-r", "--", stage], check=True)
+
+
+def backup(vm, channel):
+    path = vm.run("sudo -n /usr/local/sbin/r6-backup", check=True, timeout=600).stdout.strip()
+    if not re.fullmatch(r"/var/backups/r6-sync/r6-sync-[0-9]{8}T[0-9]{6}Z-[a-zA-Z0-9]{8}\.tar\.gz", path):
+        raise SystemExit("VM 백업 경로를 확인할 수 없습니다.")
+    folder = BACKUPS / channel
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = folder / Path(path).name
+    digest = vm.run(["sudo", "-n", "sha256sum", path], check=True).stdout.split()[0]
+    with tempfile.TemporaryDirectory(dir=folder) as scratch:
+        local = Path(scratch) / "download"
+        with local.open("xb") as stream:
+            vm.run(["sudo", "-n", "cat", path], check=True, capture=False,
+                   on_stdout_bytes=stream.write, timeout=1200)
+        with local.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                raise SystemExit("원격 백업과 받은 파일의 내용이 다릅니다.")
+        os.link(local, target)
+    vm.run(["sudo", "-n", "unlink", path], check=True)
+    return target
+
+
+def expect(response, code):
+    if response.status_code != code:
+        raise SystemExit(f"동기화 검사 실패 (예상 {code}, 응답 {response.status_code})")
+    return response
+
+
+def verify(http, proxy, token):
+    probe = "/v1/workspaces/" + str(uuid.uuid4()).upper() + "/changes"
+    expect(http.head(probe), 401)
+    http.headers["X-Exedev-Authorization"] = "Bearer " + proxy
+    expect(http.head(probe), 401)
+    http.headers["Authorization"] = "Bearer " + token
+    expect(http.head(probe), 404)
+    print("비공개 프록시 및 r6 인증 검사 통과")
+
+
+def test_beta(http, vm):
+    if vm.name != "r6-beta":
+        raise SystemExit("beta VM에서만 검사할 수 있습니다.")
+    workspace = str(uuid.uuid4()).upper()
+    root = f"/v1/workspaces/{workspace}"
+    chunk = bytes(1024 * 1024)
+    digest = hashlib.sha256()
+    for _ in range(128):
+        digest.update(chunk)
+    asset = f"{root}/assets/{digest.hexdigest()}"
+    expect(http.put(asset, content=(chunk for _ in range(128)), timeout=300), 204)
+    with http.stream("GET", asset, timeout=300) as response:
+        expect(response, 200)
+        received = hashlib.sha256()
+        for data in response.iter_bytes():
+            received.update(data)
+        if digest.digest() != received.digest():
+            raise SystemExit("첨부 파일 해시가 다릅니다.")
+    file = {"id": str(uuid.uuid4()).upper(), "kind": "file", "name": "r6 동기화 검사",
+            "asset": digest.hexdigest(), "rows": [], "removed": []}
+    metadata = {"hash": digest.hexdigest(), "format": "application/octet-stream", "size": 128 * len(chunk)}
+    seed = {"workspace": workspace, "operation": str(uuid.uuid4()).upper(),
+            "seed": True, "changes": [file], "assets": [metadata]}
+    path = f"{root}/changes"
+    for _ in range(2):
+        if expect(http.post(path, json=seed), 200).json()["seq"] != 1:
+            raise SystemExit("재전송 순번이 다릅니다.")
+    events = expect(http.get(path + "?after=0&wait=0"), 200).json()["events"]
+    if len(events) != 1 or json.loads(events[0]["payload"]) != seed:
+        raise SystemExit("수신 기록이 다릅니다.")
+    start = time.monotonic()
+    page = expect(http.get(path + "?after=1&wait=20"), 200).json()
+    if page["events"] or time.monotonic() - start < 19:
+        raise SystemExit("20초 대기 조회 결과가 다릅니다.")
+    archive = backup(vm, "beta")
+    with tarfile.open(archive) as tar, tempfile.TemporaryDirectory() as scratch:
+        db = Path(scratch) / "workspace.sqlite"
+        with tar.extractfile(f"./{workspace}/workspace.sqlite") as stream, db.open("xb") as output:
+            shutil.copyfileobj(stream, output)
+        with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as connection:
+            if connection.execute("SELECT operation FROM events WHERE seq=1").fetchone() != (seed["operation"],):
+                raise SystemExit("백업 데이터베이스의 작업을 복구하지 못했습니다.")
+        with tar.extractfile(f"./{workspace}/assets/{digest.hexdigest()}") as stream:
+            if hashlib.file_digest(stream, "sha256").digest() != digest.digest():
+                raise SystemExit("백업 첨부를 복구하지 못했습니다.")
+    expect(http.head(path), 204)
+    print(f"128 MiB 첨부, 변경 재전송, 20초 대기, 백업 복원 통과 · {archive}")
