@@ -27,20 +27,30 @@ struct RowLayout {
         CGRect(x: first.minX - 29, y: first.midY - 11, width: 22, height: 22)
     }
 
-    // Keep the space between the bullet and the disclosure sign interactive.
-    var grip: CGRect {
-        parent ? handle.union(handle.offsetBy(dx: -10, dy: 0)) : handle
+    enum Grip { case bullet, disclosure }
+
+    private var hoverCircle: CGRect { handle.insetBy(dx: 2, dy: 2) }
+
+    var gripRect: CGRect? {
+        if focused { return parent ? handle : nil }
+        return parent ? handle.union(handle.offsetBy(dx: -10, dy: 0)) : handle
     }
 
-    func activeGrip(isEditable: Bool) -> CGRect? {
-        parent || (isEditable && !focused) ? grip : nil
+    func grip(at point: CGPoint) -> Grip? {
+        guard gripRect?.contains(point) == true else { return nil }
+        // The disclosure sign owns the gap up to the bullet's hover circle.
+        if parent && (focused || point.x < hoverCircle.minX) { return .disclosure }
+        return .bullet
     }
 
     func drawHover() {
         NSColor.labelColor.withAlphaComponent(0.14).setFill()
-        NSBezierPath(ovalIn: handle.insetBy(dx: 2, dy: 2)).fill()
-        guard parent else { return }
-        let x = handle.midX - 15, y = handle.midY
+        NSBezierPath(ovalIn: hoverCircle).fill()
+        if parent && !focused { drawDisclosure(at: handle.midX - 15) }
+    }
+
+    private func drawDisclosure(at x: CGFloat) {
+        let y = handle.midY
         let sign = NSBezierPath()
         sign.move(to: CGPoint(x: x - 3.5, y: y))
         sign.line(to: CGPoint(x: x + 3.5, y: y))
@@ -78,8 +88,12 @@ struct RowLayout {
         NSColor.labelColor.withAlphaComponent(0.12).setStroke()
         guides.stroke()
 
-        NSColor.labelColor.withAlphaComponent(collapsed ? 0.9 : 0.58).setFill()
-        NSBezierPath(ovalIn: handle.insetBy(dx: 7.5, dy: 7.5)).fill()
+        if focused {
+            if parent { drawDisclosure(at: x) }
+        } else {
+            NSColor.labelColor.withAlphaComponent(collapsed ? 0.9 : 0.58).setFill()
+            NSBezierPath(ovalIn: handle.insetBy(dx: 7.5, dy: 7.5)).fill()
+        }
 
         if let arrow {
             let delta: CGFloat = focused ? -4 : 4

@@ -97,8 +97,8 @@ class OutlineEditor: NSTextView {
     private(set) var hoveredRow: RowLayout? {
         didSet {
             guard hoveredRow?.handle != oldValue?.handle || hoveredRow?.controls != oldValue?.controls else { return }
-            if let oldValue { setNeedsDisplay(oldValue.grip) }
-            if let hoveredRow { setNeedsDisplay(hoveredRow.grip) }
+            if let rect = oldValue?.gripRect { setNeedsDisplay(rect) }
+            if let rect = hoveredRow?.gripRect { setNeedsDisplay(rect) }
         }
     }
     private var rowDrag: RowDrag? {
@@ -131,7 +131,7 @@ class OutlineEditor: NSTextView {
         isAutomaticTextReplacementEnabled = false
         setAccessibilityLabel("개요 편집기")
         addTrackingArea(hoverArea)
-        setAccessibilityHelp("왼쪽 점을 끌거나 Control Command 위아래 화살표로 가지를 옮깁니다. Escape로 행을 선택하고 Shift 위아래 화살표로 선택을 늘립니다. Command 9로 접고 Command 0으로 펼칩니다. Option Command 오른쪽 화살표로 집중하고 왼쪽 화살표로 돌아갑니다.")
+        setAccessibilityHelp("왼쪽 점을 클릭하거나 Option Command 오른쪽 화살표로 해당 행에 집중합니다. Option Command 왼쪽 화살표로 한 단계 돌아갑니다. 점을 끌거나 Control Command 위아래 화살표로 가지를 옮깁니다. Escape로 행을 선택하고 Shift 위아래 화살표로 선택을 늘립니다. Command 9로 접고 Command 0으로 펼칩니다.")
         typingAttributes = attributes(for: 0)
     }
 
@@ -1604,7 +1604,7 @@ class OutlineEditor: NSTextView {
 
     private func focus(on row: Int) {
         let target = outline.rows[row]
-        guard hasChildren(row), target.id != focusID else { return }
+        guard target.id != focusID else { return }
         var path = [target.id]
         var depth = target.depth
         for parent in outline.rows[..<row].reversed() {
@@ -1812,7 +1812,7 @@ class OutlineEditor: NSTextView {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        if let hoveredRow, rect.intersects(hoveredRow.grip) { hoveredRow.drawHover() }
+        if let hoveredRow, let grip = hoveredRow.gripRect, rect.intersects(grip) { hoveredRow.drawHover() }
         guard isOutlineMode, !restoringTree else { return }
         let groups = selectedLineGroups
         for row in visibleRows() where groups.contains(where: { $0.contains(row.index) }) {
@@ -1832,7 +1832,7 @@ class OutlineEditor: NSTextView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        if !isOutlineMode, textStorage?.length == 0 && outline.rows.count == 1 {
+        if !isOutlineMode, focusID == nil, textStorage?.length == 0 && outline.rows.count == 1 {
             let hint = "새 줄은 Return, 들여쓰기는 Tab"
             hint.draw(at: NSPoint(x: textContainerOrigin.x + 34, y: textContainerOrigin.y),
                       withAttributes: [.font: rowFont, .foregroundColor: NSColor.placeholderTextColor])
@@ -1842,7 +1842,7 @@ class OutlineEditor: NSTextView {
     override func resetCursorRects() {
         super.resetCursorRects()
         for row in visibleRows() {
-            if let grip = row.activeGrip(isEditable: isEditable) { addCursorRect(grip, cursor: .pointingHand) }
+            if let grip = row.gripRect { addCursorRect(grip, cursor: .pointingHand) }
             if let arrow = row.arrow { addCursorRect(arrow, cursor: .pointingHand) }
         }
         // A scroll or reflow can move handles under a stationary pointer.
@@ -1862,7 +1862,7 @@ class OutlineEditor: NSTextView {
             return false
         }
         let rows = rows(in: fragment)
-        hoveredRow = rows.first { $0.activeGrip(isEditable: isEditable)?.contains(point) == true }
+        hoveredRow = rows.first { $0.grip(at: point) != nil }
         return hoveredRow != nil || rows.contains { $0.arrow?.contains(point) == true }
     }
 
@@ -1937,14 +1937,15 @@ class OutlineEditor: NSTextView {
         }
         for row in visibleRows() {
             let arrow = row.arrow?.contains(point) == true
-            guard arrow || row.grip.contains(point) else { continue }
+            let grip = row.grip(at: point)
+            guard arrow || grip != nil else { continue }
             finishComposition()
             guard let index = lines.firstIndex(where: { outline.rows[$0.row].id == row.id }) else { return }
             if arrow {
                 if row.focused { focusOutRow(nil) } else { focus(on: lines[index].row) }
-            } else {
+            } else if let grip {
                 stopMotion()
-                rowDrag = RowDrag(line: index, rows: branch(lines[index].row), origin: event.locationInWindow)
+                rowDrag = RowDrag(line: index, rows: branch(lines[index].row), grip: grip, origin: event.locationInWindow)
             }
             return
         }
@@ -2020,8 +2021,11 @@ class OutlineEditor: NSTextView {
         rowDrag = nil
         defer { updateHover(at: event.locationInWindow) }
         guard drag.track(event.locationInWindow) else {
-            let controls = lines[drag.line].controls
-            if controls.parent { fold(!controls.collapsed, at: drag.line) }
+            let line = lines[drag.line]
+            switch drag.grip {
+            case .bullet: focus(on: line.row)
+            case .disclosure: fold(!line.controls.collapsed, at: drag.line)
+            }
             return
         }
         drag.modifiers = event.modifierFlags

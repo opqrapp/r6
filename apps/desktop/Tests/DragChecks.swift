@@ -38,6 +38,11 @@ func checkRowDrag(in view: OutlineEditor) throws {
             eventNumber: 1, trackingNumber: 0, userData: nil)!
         view.cursorUpdate(with: entry)
     }
+    func click(_ point: NSPoint, releaseAt end: NSPoint? = nil) {
+        view.mouseDown(with: event(.leftMouseDown, point))
+        if let end { view.mouseDragged(with: event(.leftMouseDragged, end)) }
+        view.mouseUp(with: event(.leftMouseUp, end ?? point))
+    }
     func drag(_ id: UInt64, to point: NSPoint, flags: NSEvent.ModifierFlags = [], cancel: Bool = false,
               marker: NSPoint? = nil, hold: Bool = false) {
         view.mouseDown(with: event(.leftMouseDown, handle(id), flags))
@@ -180,13 +185,34 @@ func checkRowDrag(in view: OutlineEditor) throws {
             view.mouseMoved(with: event(.mouseMoved, point))
             precondition(view.hoveredRow?.handle == target.handle)
         }
-        view.mouseDown(with: event(.leftMouseDown, symbol))
-        view.mouseUp(with: event(.leftMouseUp, symbol))
+        click(symbol)
         try unchanged(visible)
     }
-    drag(2, to: NSPoint(x: parent.x + 7, y: parent.y))
+
+    // Seven points of movement can cross the boundary without changing the pressed control.
+    let bulletEdge = NSPoint(x: parent.x - 8, y: parent.y)
+    click(symbol, releaseAt: bulletEdge)
     try unchanged("A\nB\nE")
-    drag(2, to: NSPoint(x: parent.x + 9, y: parent.y))
+    click(bulletEdge, releaseAt: symbol)
+    try unchanged("B\nC\nD")
+    click(handle(2))
+    try unchanged("B")
+    click(handle(2))
+    try unchanged("B\nC\nD")
+    click(handle(3))
+    try unchanged("C")
+    view.mouseMoved(with: event(.mouseMoved, handle(3)))
+    precondition(view.hoveredRow == nil)
+    guard let back = row(3).arrow else { preconditionFailure("자식 없는 제목에 복귀 화살표가 없음") }
+    click(NSPoint(x: back.midX, y: back.midY))
+    try unchanged("B\nC\nD")
+    view.focusOutRow(nil)
+    try unchanged("A\nB\nE")
+
+    // Once a drag begins, returning to the bullet must not turn it back into a click.
+    view.mouseDown(with: event(.leftMouseDown, parent))
+    view.mouseDragged(with: event(.leftMouseDragged, bulletEdge))
+    view.mouseUp(with: event(.leftMouseUp, parent))
     try unchanged("A\nB\nE")
     drag(2, to: after(5), flags: .option)
     try moved([1, 2, 3, 4, 5, 6, 7, 8], [0, 0, 1, 1, 0, 0, 1, 1], "A\nB\nE\nB")
@@ -239,5 +265,5 @@ func checkRowDrag(in view: OutlineEditor) throws {
     precondition(reordered[1].id == 3 && reordered.map(\.id).sorted() == Array(1...50))
     view.undo(nil)
     try view.verifySaved(long)
-    print("점 호버와 접기·펼치기 기호 클릭, 가지 이동·복사와 취소, 접기와 집중 상태의 드래그 검사 통과")
+    print("점 클릭으로 집중, 기호로 접기·펼치기, 가지 이동·복사와 취소, 접기와 집중 상태의 드래그 검사 통과")
 }

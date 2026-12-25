@@ -11,6 +11,7 @@ final class RowDrag {
 
     let line: Int
     let rows: Range<Int>
+    let grip: RowLayout.Grip
     private let origin: CGPoint
     private let indicator = CAShapeLayer()
     private(set) var pointer: CGPoint?
@@ -18,9 +19,10 @@ final class RowDrag {
     var copy: Bool { modifiers.contains(.option) }
     var scrolling = false
 
-    init(line: Int, rows: Range<Int>, origin: CGPoint) {
+    init(line: Int, rows: Range<Int>, grip: RowLayout.Grip, origin: CGPoint) {
         self.line = line
         self.rows = rows
+        self.grip = grip
         self.origin = origin
     }
 

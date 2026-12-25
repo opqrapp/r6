@@ -13,14 +13,21 @@ import AppKit
     window.setContentSize(frame.size)
 
     // Committing the mark adds a row above the clicked parent. Its ID stays the same.
-    for focus in [false, true] {
+    enum Control: String, CaseIterable {
+        case fold = "T1-fold", arrow = "T2-focus", bullet = "T5-bullet"
+    }
+    for control in Control.allCases {
         try loadRows([(0, a), (0, "B"), (2, parent), (3, child)])
         mark("ㄱ")
         mark(marked)
         settle(0.03)
         guard view.hasMarkedText(), let target = view.visibleRows().first(where: { $0.id == 3 }),
               let arrow = target.arrow else { throw CocoaError(.coderInvalidValue) }
-        let rect = focus ? arrow : target.handle
+        let rect = switch control {
+        case .fold: target.handle.offsetBy(dx: -15, dy: 0)
+        case .arrow: arrow
+        case .bullet: target.handle
+        }
         let point = view.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
         // The mark can change the row at this point between mouseDown and mouseUp.
         for phase: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
@@ -29,6 +36,7 @@ import AppKit
                                            eventNumber: 1, clickCount: 1, pressure: 1)!
             if phase == .leftMouseDown { view.mouseDown(with: click) } else { view.mouseUp(with: click) }
         }
+        let focus = control != .fold
         if focus { type("X") }
         let data = try view.fileData()
         try view.verifySaved(data)
@@ -36,7 +44,7 @@ import AppKit
         let branch = (focus ? "X" : "") + parent + "\n" + child
         let expected = focus ? branch : prefix + parent
         let ok = !view.hasMarkedText() && view.string == expected && stored == prefix + branch
-        print(ok ? "PASS" : "FAIL", focus ? "T2-focus" : "T1-fold", "mark", marked.debugDescription,
+        print(ok ? "PASS" : "FAIL", control.rawValue, "mark", marked.debugDescription,
               "target", target.id, "expected", expected.debugDescription, "view", view.string.debugDescription,
               "stored", stored.debugDescription)
         if !ok { failures += 1 }
