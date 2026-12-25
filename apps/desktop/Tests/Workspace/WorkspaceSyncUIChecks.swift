@@ -7,7 +7,7 @@ func checkWorkspaceSyncUI() throws {
     try files.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: directory) }
     let store = try WorkspaceStore(url: directory.appendingPathComponent("원고.r6workspace"), create: true)
-    defer { UserDefaults.standard.removeObject(forKey: "r6.document." + store.id) }
+    defer { clearNavigationHistory(store) }
     let first = try store.create(.document, name: "회의록", parent: nil)
     let other = try store.create(.document, name: "다음 회의", parent: nil)
     let host = WorkspaceWindow(store: store)

@@ -7,6 +7,7 @@ final class SidebarCell: NSTableCellView {
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 180, height: 26))
         identifier = Self.key
+        clipsToBounds = true
         let icon = NSImageView()
         let label = NSTextField(labelWithString: "")
         label.lineBreakMode = .byTruncatingTail

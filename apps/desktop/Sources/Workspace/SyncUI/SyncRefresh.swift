@@ -4,7 +4,7 @@ extension WorkspaceWindow {
     func canApplyRemote(_ targets: Set<String>) -> Bool {
         guard !importing, NSApp.modalWindow == nil, window?.attachedSheet == nil else { return false }
         guard let currentID, targets.contains(currentID), let editor else { return true }
-        return window?.isDocumentEdited == false && !editor.hasMarkedText() &&
+        return !panel.isSearching && window?.isDocumentEdited == false && !editor.hasMarkedText() &&
             editor.composition.pending == nil && editor.composition.depth == 0 && editor.rowDrag == nil
     }
 
@@ -22,7 +22,7 @@ extension WorkspaceWindow {
         let point = editor.selection()
         let ids = editor.workspace?.ids ?? [:]
         // A fresh session invalidates undo actions for rows moved to a different document.
-        try openDocument(previous.id, reload: true)
+        try openDocument(previous.id, reload: true, reveal: false)
         guard let replacement = self.editor, let rows = replacement.workspace?.ids,
               let first = ids[point.first],
               let row = replacement.outline.rows.first(where: { rows[$0.id] == first }) else { return }

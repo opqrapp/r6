@@ -25,12 +25,15 @@ private final class DocumentSession {
 @MainActor
 final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     let store: WorkspaceStore
-    let sidebar: WorkspaceSidebar
     let syncUI = WorkspaceSyncUI()
-    private let body = NSView()
-    private let title = NSTextField(labelWithString: "")
-    private let status = WorkspaceButton(title: "", target: nil, action: nil)
-    private let attach = WorkspaceButton()
+    let navigation: WorkspaceNavigation
+    let panel: NavigationSidebar
+    let detail = WorkspaceDetail()
+    var sidebar: WorkspaceSidebar { panel.tree }
+    private var body: NSView { detail.body }
+    private var status: WorkspaceButton { detail.status }
+    private(set) var sidebarItem: NSSplitViewItem?
+    var temporarilyRevealed = false
     private var sessions: [DocumentSession] = []
     var importing = false
     private var autosave: Task<Void, Never>?
@@ -44,7 +47,8 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     init(store: WorkspaceStore) {
         self.store = store
-        sidebar = WorkspaceSidebar(name: store.name)
+        navigation = WorkspaceNavigation(store: store)
+        panel = NavigationSidebar(name: store.name)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 690),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
@@ -53,7 +57,8 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.title = store.name
         window.contentMinSize = NSSize(width: 630, height: 340)
-        window.contentViewController = makeSplitView()
+        sidebarItem = detail.install(in: window, for: self)
+        connectNavigation()
         window.setContentSize(NSSize(width: 1000, height: 690))
         window.center()
         sidebar.onAction = { [weak self] action, entry in self?.performAction(action, entry) }
@@ -61,59 +66,6 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    private func makeSplitView() -> NSViewController {
-        let split = NSSplitViewController()
-        split.splitView.isVertical = true
-        let left = NSViewController()
-        left.view = sidebar
-        let item = NSSplitViewItem(sidebarWithViewController: left)
-        item.minimumThickness = 180
-        item.maximumThickness = 400
-        item.preferredThicknessFraction = 0.235
-        item.canCollapse = false
-        split.addSplitViewItem(item)
-        let right = NSViewController()
-        let detail = NSView()
-        right.view = detail
-        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-        title.lineBreakMode = .byTruncatingHead
-        title.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        status.isBordered = false
-        status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        status.target = self
-        status.action = #selector(saveWorkspace(_:))
-        attach.image = NSImage(systemSymbolName: "paperclip", accessibilityDescription: "파일 첨부")
-        attach.isBordered = false
-        attach.toolTip = "파일 첨부"
-        attach.target = self
-        attach.action = #selector(attachFile(_:))
-        let bar = NSStackView(views: [title, status, syncUI.button, attach])
-        bar.distribution = .fill
-        bar.spacing = 14
-        let line = NSBox()
-        line.boxType = .separator
-        for view in [bar, line, body] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            detail.addSubview(view)
-        }
-        NSLayoutConstraint.activate([
-            bar.leadingAnchor.constraint(equalTo: detail.leadingAnchor, constant: 20),
-            bar.trailingAnchor.constraint(equalTo: detail.trailingAnchor, constant: -16),
-            bar.topAnchor.constraint(equalTo: detail.topAnchor),
-            bar.heightAnchor.constraint(equalToConstant: 42),
-            line.topAnchor.constraint(equalTo: bar.bottomAnchor),
-            line.leadingAnchor.constraint(equalTo: detail.leadingAnchor),
-            line.trailingAnchor.constraint(equalTo: detail.trailingAnchor),
-            body.topAnchor.constraint(equalTo: line.bottomAnchor),
-            body.bottomAnchor.constraint(equalTo: detail.bottomAnchor),
-            body.leadingAnchor.constraint(equalTo: detail.leadingAnchor),
-            body.trailingAnchor.constraint(equalTo: detail.trailingAnchor)
-        ])
-        split.addSplitViewItem(NSSplitViewItem(viewController: right))
-        return split
-    }
 
     func start() throws {
         entries = try store.entries()
@@ -162,14 +114,14 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func refreshChrome(selectID: String?) {
-        title.stringValue = activeEntry.map(path) ?? "문서를 선택하세요"
-        title.toolTip = title.stringValue
-        attach.isEnabled = current != nil
+        if selectID != nil { panel.list.deselectAll(nil) }
+        updateNavigation()
         sidebar.reload(entries, currentID: currentID, selectID: selectID)
     }
 
-    func openDocument(_ id: String, reload: Bool = false) throws {
+    func openDocument(_ id: String, reload: Bool = false, reveal: Bool = true) throws {
         if id == currentID && !reload {
+            if reveal { editor?.goHome(nil) }
             window?.makeFirstResponder(editor)
             return
         }
@@ -188,6 +140,10 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
                 guard let self, let next, self.current === next else { return }
                 self.changed(next)
             }
+            next.editor.onFocusChange = { [weak self, weak next] in
+                guard let self, let next, self.current === next else { return }
+                self.updateLocation()
+            }
             next.editor.onOpenPart = { [weak self] part in self?.openAttachment(part) }
         }
         window?.makeFirstResponder(nil)
@@ -203,7 +159,9 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window?.initialFirstResponder = next.editor
         window?.makeFirstResponder(next.editor)
         UserDefaults.standard.set(id, forKey: lastDocumentKey)
-        refreshChrome(selectID: id)
+        navigation.visit(id)
+        if !reload || reveal { panel.update(panel.pins) }
+        refreshChrome(selectID: reveal ? id : nil)
         updateStatus()
     }
 
@@ -245,6 +203,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
                 entries[index].revision = session.revision
             }
             updateStatus()
+            updateNavigation()
         } catch {
             updateStatus(error: error)
             throw error
@@ -282,5 +241,29 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         autosave?.cancel()
         syncUI.stop()
         onClose?()
+    }
+}
+
+extension WorkspaceWindow: NSMenuItemValidation {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(toggleNavigation(_:)):
+            item.title = sidebarItem?.isCollapsed == true ? "사이드바 보기" : "사이드바 가리기"
+        case #selector(toggleContents(_:)):
+            item.title = panel.contents == nil ? "이 문서 목차" : "폴더와 문서로 돌아가기"
+            return editor != nil
+        case #selector(toggleBranchPin(_:)):
+            guard let row = editor?.workspaceRowID else { return false }
+            item.title = navigation.pins.contains(.branch(row)) ? "이 가지를 바로가기에서 해제" : "이 가지를 바로가기에 추가"
+        case #selector(revealCurrentDocument(_:)):
+            return currentID != nil
+        case #selector(toggleSync(_:)):
+            item.title = syncUI.paused ? "동기화 재개" : "동기화 일시 정지"
+            return syncUI.binding != nil
+        case #selector(retrySync(_:)):
+            return syncUI.binding != nil && !syncUI.paused
+        default: break
+        }
+        return true
     }
 }

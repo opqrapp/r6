@@ -16,14 +16,49 @@ func checkWorkspaceSidebar() throws {
     let entries = [file, doc, inner, folder]
     var action: WorkspaceAction?
     var target: WorkspaceEntry?
+    var selectionChanges = 0
+    view.onSelect = { selectionChanges += 1 }
     view.onAction = { action = $0; target = $1 }
 
     view.reload(entries, currentID: doc.id, selectID: doc.id)
     precondition(tree.numberOfRows == entries.count && view.selection == doc)
-    tree.collapseItem(tree.item(atRow: 0))
+    precondition(selectionChanges == 0)
+    precondition(view.addMenu().items.first?.title == "추가 위치 · 회의")
+    var pinned: WorkspaceEntry?
+    view.isPinned = { $0 == pinned?.id }
+    view.onTogglePin = { pinned = pinned == nil ? $0 : nil }
+    for title in ["바로가기에 추가", "바로가기에서 해제"] {
+        let menu = view.contextMenu(row: 2)
+        let pin = menu.indexOfItem(withTitle: title)
+        precondition(pin >= 0 && menu.items[pin].isEnabled)
+        menu.performActionForItem(at: pin)
+        precondition(pinned == (title == "바로가기에 추가" ? doc : nil))
+    }
+    precondition(view.contextMenu(row: 0).item(withTitle: "바로가기에 추가") == nil)
+    precondition(view.contextMenu(row: 3).item(withTitle: "바로가기에 추가") == nil)
+    checkSidebarDrops(view, tree: tree, folder: folder, inner: inner, doc: doc, file: file)
+    precondition(tree.frameOfCell(atColumn: 0, row: 0).minX == 16)
+    precondition(tree.frameOfCell(atColumn: 0, row: 1).minX == 29)
+    precondition(tree.frameOfCell(atColumn: 0, row: 2).minX == 42)
+    precondition(tree.frameOfCell(atColumn: 0, row: 3).minX == 16)
+    precondition(tree.frameOfOutlineCell(atRow: 2).isEmpty && tree.frameOfOutlineCell(atRow: 3).isEmpty)
+    checkFolderKeys(tree, window: window)
+    folderDisclosure(tree, row: 0).performClick(nil)
+    precondition(tree.numberOfRows == 2)
+    view.shortcutDocument = doc
+    selectionChanges = 0
     view.reload(entries, currentID: doc.id, selectID: nil)
     precondition(tree.numberOfRows == 2 && action == nil)
-    tree.expandItem(tree.item(atRow: 0))
+    precondition(selectionChanges == 0 && view.selection == doc && tree.selectedRow == -1)
+    precondition(view.addMenu().items.first?.title == "추가 위치 · 회의")
+    tree.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    precondition(selectionChanges == 1 && view.shortcutDocument == nil && view.selection == folder)
+    precondition(view.addMenu().items.first?.title == "추가 위치 · 진행 중")
+    view.shortcutDocument = doc
+    view.selectRoot()
+    precondition(selectionChanges == 2 && view.selection == nil)
+    precondition(view.addMenu().items.first?.title == "추가 위치 · 회의 (최상위)")
+    folderDisclosure(tree, row: 0).performClick(nil)
     precondition(tree.numberOfRows == entries.count && action == nil)
     tree.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
     let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
@@ -59,9 +94,135 @@ func checkWorkspaceSidebar() throws {
         view.layoutSubtreeIfNeeded()
         let visible = tree.frameOfCell(atColumn: 0, row: 15).intersection(scroll.documentVisibleRect)
         precondition(view.selection == nested.last && visible.width >= 100)
+        _ = folderDisclosure(tree, row: 15)
+        let horizontalOffset = scroll.documentVisibleRect.minX
+        view.reload(nested, currentID: nil, selectID: nil)
+        precondition(horizontalOffset > 0 && scroll.documentVisibleRect.minX == horizontalOffset)
+        tree.scroll(.zero)
+        _ = folderDisclosure(tree, row: 0)
+        tree.scroll(NSPoint(x: horizontalOffset, y: 0))
+        _ = folderDisclosure(tree, row: 15)
         tree.collapseItem(tree.item(atRow: 0))
         view.layoutSubtreeIfNeeded()
         precondition(scroll.documentVisibleRect.minX == 0 && tree.numberOfRows == 1)
     }
-    print("워크스페이스 탐색기 접기 유지, 문서 선택, 파일 메뉴 통과")
+    let documents = (0..<90).map { WorkspaceEntry(id: "doc\($0)", parent: nil, name: "안건 \($0)", kind: .document) }
+    view.reload(entries + documents, currentID: documents.last?.id, selectID: documents.last!.id)
+    view.layoutSubtreeIfNeeded()
+    let origin = scroll.documentVisibleRect.origin
+    view.shortcutDocument = doc
+    selectionChanges = 0
+    view.reload(entries + documents, currentID: doc.id, selectID: nil)
+    precondition(origin.y > 0 && scroll.documentVisibleRect.origin == origin)
+    precondition(tree.numberOfRows == 92 && selectionChanges == 0)
+    view.reload(entries + documents, currentID: doc.id, selectID: doc.id)
+    precondition(view.shortcutDocument == nil && view.selection == doc && selectionChanges == 0)
+    precondition(tree.numberOfRows == 94 && scroll.documentVisibleRect.intersects(tree.rect(ofRow: 2)))
+    print("워크스페이스 탐색기 선택·접기·스크롤, 바로가기·추가 메뉴, 폴더 드롭 통과")
+}
+
+@MainActor
+private func folderDisclosure(_ tree: NSOutlineView, row: Int) -> NSButton {
+    let rowView = tree.rowView(atRow: row, makeIfNecessary: true)!
+    let key = NSOutlineView.disclosureButtonIdentifier
+    guard let button = rowView.subviews.first(where: { $0.identifier == key }) as? NSButton,
+          let cell = rowView.view(atColumn: 0) as? SidebarCell else { preconditionFailure("폴더 펼침 버튼 누락") }
+    let frame = button.convert(button.bounds, to: tree)
+    precondition(frame == tree.frameOfOutlineCell(atRow: row))
+    precondition(abs(tree.visibleRect.maxX - frame.midX - SidebarTree.disclosureInset) <= 0.5)
+    precondition(cell.convert(cell.bounds, to: tree).maxX <= frame.minX)
+    let point = tree.convert(NSPoint(x: frame.midX, y: frame.midY), to: tree.superview)
+    precondition(tree.hitTest(point) === button)
+    return button
+}
+
+@MainActor
+private func checkFolderKeys(_ tree: NSOutlineView, window: NSWindow) {
+    window.makeFirstResponder(tree)
+    tree.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    for (key, symbol, count) in [(123, "\u{F702}", 3), (124, "\u{F703}", 4)] {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.function, .numericPad],
+                                     timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                     characters: symbol, charactersIgnoringModifiers: symbol,
+                                     isARepeat: false, keyCode: UInt16(key))!
+        tree.keyDown(with: event)
+        precondition(tree.numberOfRows == count)
+    }
+}
+
+@MainActor
+private func checkSidebarDrops(_ view: WorkspaceSidebar, tree: NSOutlineView, folder: WorkspaceEntry,
+                               inner: WorkspaceEntry, doc: WorkspaceEntry, file: WorkspaceEntry) {
+    let validate = #selector(NSOutlineViewDataSource.outlineView(_:validateDrop:proposedItem:proposedChildIndex:))
+    precondition(view.responds(to: validate))
+    let info = SidebarDrag()
+    info.draggingSource = tree
+    info.draggingDestinationWindow = tree.window
+    defer { info.draggingPasteboard.releaseGlobally() }
+    var moves: [(WorkspaceEntry, String?)] = []
+    view.onMove = { moves.append(($0, $1)) }
+    defer { view.onMove = nil }
+    func drag(_ row: Int) {
+        let writer = view.outlineView(tree, pasteboardWriterForItem: tree.item(atRow: row)!)!
+        info.draggingPasteboard.clearContents()
+        precondition(info.draggingPasteboard.writeObjects([writer]))
+        precondition(info.draggingPasteboard.availableType(from: tree.registeredDraggedTypes) != nil)
+    }
+    func hover(_ row: Int) -> NSDragOperation {
+        let rect = tree.rect(ofRow: row)
+        info.draggingLocation = tree.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+        return view.outlineView(tree, validateDrop: info, proposedItem: nil, proposedChildIndex: row)
+    }
+    func drop(_ row: Int) -> Bool {
+        view.outlineView(tree, acceptDrop: info, item: tree.item(atRow: row), childIndex: NSOutlineViewDropOnItemIndex)
+    }
+    drag(0)
+    precondition(!view.acceptsRootDrop(info) && !view.dropAtRoot(info))
+    precondition(hover(0).isEmpty && !drop(0))
+    precondition(hover(1).isEmpty && !drop(1))
+    drag(2)
+    precondition(hover(1).isEmpty && !drop(1))
+    precondition(hover(3).isEmpty && !drop(3))
+    precondition(!view.outlineView(tree, acceptDrop: info, item: tree.item(atRow: 0), childIndex: 0))
+    info.draggingSource = NSOutlineView()
+    precondition(!view.acceptsRootDrop(info) && !view.dropAtRoot(info) && !drop(0))
+    info.draggingSource = tree
+    precondition(moves.isEmpty)
+    precondition(hover(0) == .move && drop(0))
+    precondition(moves.count == 1 && moves[0] == (doc, folder.id))
+    drag(3)
+    precondition(hover(1) == .move && drop(1))
+    precondition(moves.count == 2 && moves[1] == (file, inner.id))
+    drag(1)
+    let blank = NSPoint(x: tree.visibleRect.midX, y: tree.visibleRect.midY)
+    precondition(tree.row(at: blank) == -1)
+    info.draggingLocation = tree.convert(blank, to: nil)
+    precondition(view.outlineView(tree, validateDrop: info, proposedItem: nil, proposedChildIndex: 2) == .move)
+    precondition(view.acceptsRootDrop(info) && view.dropAtRoot(info))
+    precondition(moves.count == 3 && moves[2] == (inner, nil))
+    let conflict = WorkspaceEntry(id: "conflict", parent: nil, name: inner.name, kind: .document)
+    view.reload([folder, inner, doc, file, conflict], currentID: doc.id, selectID: nil)
+    precondition(!view.acceptsRootDrop(info) && !view.dropAtRoot(info) && moves.count == 3)
+    view.reload([folder, inner, doc, file], currentID: doc.id, selectID: nil)
+}
+
+@MainActor
+final class SidebarDrag: NSObject, NSDraggingInfo {
+    var draggingSource: Any?
+    var draggingDestinationWindow: NSWindow?
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    var draggingLocation = NSPoint.zero
+    var draggingSourceOperationMask = NSDragOperation.move
+    let draggedImageLocation = NSPoint.zero
+    nonisolated var draggedImage: NSImage? { nil }
+    let draggingSequenceNumber = 1
+    var draggingFormation = NSDraggingFormation.none
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight = NSSpringLoadingHighlight.none
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+                                searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+                                using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
 }

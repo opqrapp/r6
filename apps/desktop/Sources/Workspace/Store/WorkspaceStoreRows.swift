@@ -5,6 +5,16 @@ extension WorkspaceStore {
         WorkspaceRow(depth: 0, content: [.init(type: .text, text: "")])
     }
 
+    // Resolve by the row's primary key. A branch can move to a different document.
+    func branchHeader(_ id: String) throws -> (documentID: String, row: WorkspaceRow)? {
+        let records = try db.query("SELECT document_id,content FROM rows WHERE id=?", [id]) {
+            try ($0.string(0), $0.string(1))
+        }
+        guard let (documentID, json) = records.first else { return nil }
+        let content = try JSONDecoder().decode([WorkspacePart].self, from: Data(json.utf8))
+        return (documentID, WorkspaceRow(id: id, depth: 0, content: content))
+    }
+
     private struct StoredRow {
         let id: String
         let parent: String?

@@ -121,8 +121,15 @@ outline.command("한 단계 위로", #selector(OutlineEditor.focusOutRow(_:)),
 outline.command("전체 개요 보기", #selector(OutlineEditor.goHome(_:)))
 
 outline.addItem(.separator())
+outline.command("이 가지를 바로가기에 추가", #selector(WorkspaceWindow.toggleBranchPin(_:)))
 outline.command("다른 문서로 가지 이동…", #selector(WorkspaceWindow.moveBranch(_:)))
 outline.command("다른 문서로 가지 복사…", #selector(WorkspaceWindow.copyBranch(_:)))
+
+let view = menu("보기")
+view.command("빠른 이동…", #selector(WorkspaceWindow.quickMove(_:)), "k")
+view.command("사이드바 가리기", #selector(WorkspaceWindow.toggleNavigation(_:)), "s", [.control, .command])
+view.command("이 문서 목차", #selector(WorkspaceWindow.toggleContents(_:)), "t", [.option, .command])
+view.command("탐색기에서 보기", #selector(WorkspaceWindow.revealCurrentDocument(_:)))
 
 let windows = menu("윈도우")
 windows.command("최소화", #selector(NSWindow.performMiniaturize(_:)), "m")

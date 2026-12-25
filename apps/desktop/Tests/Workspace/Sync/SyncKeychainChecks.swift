@@ -10,7 +10,7 @@ func checkSyncKeychain(_ fixture: SyncServerFixture, endpoint: SyncEndpoint,
     let key = SyncKeychain(store: copy, binding: endpoint.binding)
     defer {
         try? key.remove()
-        UserDefaults.standard.removeObject(forKey: "r6.document." + copy.id)
+        clearNavigationHistory(copy)
     }
     guard try key.read() == fixture.token, copy.id != sender.store.id,
           try copy.syncBinding() == endpoint.binding, try copy.syncCursor() == sender.store.syncCursor() else {
