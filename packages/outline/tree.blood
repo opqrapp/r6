@@ -29,85 +29,264 @@ priv fn insert_empty(mut tree: Tree, at: u64, depth: u64) -> u64 {
     if id == u64.MAX { return 0 }
     let .Ok(_) = try tree.rows.insert(at, Row { id, depth, text: "" }) else { return 0 }
     tree.next_id += 1
+    let n = tree.rows.len()
+    attach(mut tree.rows, at + 1, n)
     id
 }
 
-priv fn replace_rows(mut tree: Tree, start: u64, end: u64, text: str, split: bool) -> u64 {
+// Joining two preorder slices can leave several siblings without their parent.
+// Lift each orphaned branch as a unit so its siblings do not become its children.
+priv fn attach(mut rows: Vec<Row>, start: u64, stop: u64) {
+    let limit = if start == 0 { 0 } else { rows[start - 1].depth + 1 }
+    let i = start
+    while i < stop && rows[i].depth > limit {
+        let depth = rows[i].depth
+        while i < stop && rows[i].depth >= depth {
+            rows[i].depth -= depth - limit
+            i += 1
+        }
+    }
+}
+
+priv fn remove_rows(mut rows: Vec<Row>, first: u64, stop: u64) -> u64 {
+    let n = rows.len()
+    if stop - first == n {
+        if n == 1 && rows[0].text.is_empty() { return 0 }
+        rows.truncate(1)
+        rows[0].text = ""
+        return rows[0].id
+    }
+    rotate(mut rows, first, stop, n)
+    let remaining = n - (stop - first)
+    rows.truncate(remaining)
+    attach(mut rows, first, remaining)
+    rows[std.num.min(first, remaining - 1)].id
+}
+
+priv fn append_copies(mut tree: Tree, start: u64, stop: u64) -> u64 {
+    let first = tree.next_id
+    if stop - start > u64.MAX - first { return 0 }
+    for i in start..stop {
+        let row = tree.rows[i].clone()
+        row.id = tree.next_id
+        tree.rows.push(move row)
+        tree.next_id += 1
+    }
+    first
+}
+
+priv fn duplicate(mut tree: Tree, start: u64, stop: u64) -> u64 {
+    let n = tree.rows.len()
+    let first = append_copies(mut tree, start, stop)
+    if first == 0 { return 0 }
+    let last = tree.rows.len()
+    rotate(mut tree.rows, stop, n, last)
+    let next = stop + (stop - start)
+    attach(mut tree.rows, stop, next)
+    attach(mut tree.rows, next, last)
+    first
+}
+
+// Both indices refer to the original preorder, including folded descendants.
+pub fn place_branch(mut tree: Tree, source: u64, target: u64, placement: u64, copy: bool) -> u64 {
+    let n = tree.rows.len()
+    if source >= n || target >= n || tree.next_id == 0 { return 0 }
+    let stop = after(tree.rows, source)
+    if source <= target && target < stop { return 0 }
+    let at = match placement {
+        1 => target
+        2 => after(tree.rows, target)
+        3 => target + 1
+        _ => return 0
+    }
+    let base = tree.rows[source].depth
+    let depth = tree.rows[target].depth + if placement == 3 { 1 } else { 0 }
+    let first = source
+    if copy {
+        if append_copies(mut tree, source, stop) == 0 { return 0 }
+        first = n
+        stop = tree.rows.len()
+    } else if (at == source || at == stop) && depth == base {
+        return 0
+    }
+    let id = tree.rows[first].id
+    for i in first..stop { tree.rows[i].depth = depth + (tree.rows[i].depth - base) }
+    if at < first { rotate(mut tree.rows, at, first, stop) }
+    if at > stop { rotate(mut tree.rows, first, stop, at) }
+    id
+}
+
+// A partial group of spaces belongs to the body.
+priv fn paste_indent(text: str) -> (u64, u64) {
+    let bytes = 0u64
+    let levels = 0u64
+    while bytes < text.len() {
+        let rest: view str = text[bytes..text.len()]
+        if rest.starts_with("\t") {
+            bytes += 1
+        } else if rest.starts_with("    ") {
+            bytes += 4
+        } else {
+            break
+        }
+        levels += 1
+    }
+    (bytes, levels)
+}
+
+priv fn replace_rows(mut tree: Tree, op: u64, start: u64, end: u64, text: str) -> u64 {
     let id = tree.rows[start].id
-    if !split && start == end && !text.contains("\n") {
+    if op == 1 && start == end && !text.contains("\n") {
         if !valid_text(text) || tree.rows[start].text == text { return 0 }
         tree.rows[start].text = text.clone()
         return id
     }
 
     let depth = tree.rows[start].depth
-    if start != end {
-        for i in start..end + 1 {
-            if tree.rows[i].depth != depth { return 0 }
-        }
-        if after(tree.rows, end) != end + 1 { return 0 }
-    }
     let parts = std.text.split_views(text, "\n")
-    if split && parts.len() != 2 { return 0 }
+    if (op == 2 || op == 18) && parts.len() != 2 { return 0 }
     for part in parts {
         if !valid_text(part) { return 0 }
     }
-    if split && parts[0].is_empty() && !parts[1].is_empty() {
+    if op == 2 && parts[0].is_empty() && !parts[1].is_empty() {
         if insert_empty(mut tree, start, depth) == 0 { return 0 }
         tree.rows[start + 1].text = parts[1].to_owned()
         return id
     }
 
-    let count = end - start + 1
+    let paste_rows = op == 17
+    let paste = op == 16 || paste_rows
+    let count = if paste_rows { 0 } else { end - start + 1 }
     let keep = std.num.min(count, parts.len())
     let added = parts.len() - keep
-    if added > u64.MAX - tree.next_id { return 0 }
+    let first_id = tree.next_id
+    if added > u64.MAX - first_id { return 0 }
+    let n = tree.rows.len()
+    let at = if paste_rows { start }
+             else if op == 2 || op == 1 { after(tree.rows, end) }
+             else { end + 1 }
     let changed = false
-    for i in 0..keep {
-        if tree.rows[start + i].text != parts[i] {
-            tree.rows[start + i].text = parts[i].to_owned()
+    let level = depth
+    for i in 0..parts.len() {
+        let skip = 0u64
+        if paste && (i > 0 || paste_rows) {
+            let indent = paste_indent(parts[i])
+            skip = indent.0
+            level = if i == 0 { depth } else { std.num.min(depth + indent.1, level + 1) }
+        } else if op == 18 && i == 1 {
+            level = depth + 1
+        } else if i < keep {
+            level = tree.rows[start + i].depth
+        }
+        let body: view str = parts[i][skip..parts[i].len()]
+        if i >= keep {
+            tree.rows.push(Row { id: tree.next_id, depth: level, text: body.to_owned() })
+            tree.next_id += 1
+        } else if tree.rows[start + i].text != body || tree.rows[start + i].depth != level {
+            tree.rows[start + i].text = body.to_owned()
+            tree.rows[start + i].depth = level
             changed = true
         }
     }
-    if count == parts.len() { return if changed { tree.rows[end].id } else { 0 } }
-    let n = tree.rows.len()
     if count > keep {
-        rotate(mut tree.rows, start + keep, end + 1, n)
-        tree.rows.truncate(n - (count - keep))
-        return tree.rows[start + keep - 1].id
+        let _ = remove_rows(mut tree.rows, start + keep, end + 1)
+    } else if added > 0 {
+        rotate(mut tree.rows, at, n, n + added)
+        if paste_rows { attach(mut tree.rows, at, at + added) }
+        attach(mut tree.rows, at + added, n + added)
+        return if paste_rows { first_id } else { tree.next_id - 1 }
+    } else if !changed {
+        return 0
+    } else {
+        attach(mut tree.rows, end + 1, n)
     }
-    let at = after(tree.rows, end)
-    for i in keep..parts.len() {
-        tree.rows.push(Row { id: tree.next_id, depth, text: parts[i].to_owned() })
-        tree.next_id += 1
-    }
-    rotate(mut tree.rows, at, n, n + added)
-    tree.next_id - 1
+    tree.rows[start + keep - 1].id
 }
 
 priv fn backspace(mut rows: Vec<Row>, at: u64) -> u64 {
-    if rows.len() == 1 || after(rows, at) != at + 1 { return 0 }
-    if !rows[at].text.is_empty() {
-        if at == 0 || rows[at - 1].depth != rows[at].depth { return 0 }
-        let joined = "${rows[at - 1].text}${rows[at].text}"
-        rows[at - 1].text = move joined
+    if at == 0 {
+        if !rows[0].text.is_empty() { return 0 }
+        return remove_rows(mut rows, 0, 1)
     }
-    let _ = rows.try_remove(at)
-    rows[at.saturating_sub(1)].id
+    let previous = at - 1
+    let joined = "${rows[previous].text}${rows[at].text}"
+    rows[previous].text = move joined
+    let _ = remove_rows(mut rows, at, at + 1)
+    rows[previous].id
+}
+
+// Text-mode commands act on rows, even when the selection cuts across branches.
+priv fn move_rows(mut rows: Vec<Row>, op: u64, start: u64, stop: u64, neighbor: str) -> u64 {
+    let n = rows.len()
+    let id = rows[start].id
+    if op == 12 {
+        if start == 0 || rows[start - 1].depth < rows[start].depth { return 0 }
+        for i in start..stop { rows[i].depth += 1 }
+    } else if op == 13 {
+        let changed = false
+        for i in start..stop {
+            if rows[i].depth == 0 { continue }
+            rows[i].depth -= 1
+            changed = true
+        }
+        if !changed { return 0 }
+        attach(mut rows, stop, n)
+    } else {
+        // A folded neighbor occupies one visible line but may span many rows.
+        let width = 1u64
+        if !neighbor.is_empty() {
+            let parsed: Option<u64> = try std.num.parse_u64(neighbor)
+            let .Some(count) = parsed else { return 0 }
+            if count == 0 { return 0 }
+            width = count
+        }
+        let up = op == 14
+        if (up && width > start) || (!up && width > n - stop) { return 0 }
+        let first = if up { start - width } else { start }
+        let last = if up { stop } else { stop + width }
+        let pivot = if up { start } else { stop }
+        let middle = first + (last - pivot)
+        rotate(mut rows, first, pivot, last)
+        attach(mut rows, first, middle)
+        attach(mut rows, middle, last)
+        attach(mut rows, last, n)
+    }
+    id
 }
 
 // Indices are inclusive in full preorder. Zero means rejected or unchanged.
+// Operation numbers match the Swift Edit enum.
 pub fn edit(mut tree: Tree, op: u64, start: u64, end: u64, text: str) -> u64 {
     if start > end || end >= tree.rows.len() || tree.next_id == 0 { return 0 }
-    if start != end && op != 1 { return 0 }
-    if op == 1 || op == 2 { return replace_rows(mut tree, start, end, text, op == 2) }
-    if op == 4 { return backspace(mut tree.rows, start) }
+    if start != end && (op == 2 || op == 3 || op == 4 || op == 18) { return 0 }
+    let depth = tree.rows[start].depth
+    match op {
+        1 | 2 | 16 | 17 | 18 => return replace_rows(mut tree, op, start, end, text)
+        3 => return insert_empty(mut tree, start + 1, depth + 1)
+        4 => return backspace(mut tree.rows, start)
+        9 => return duplicate(mut tree, start, end + 1)
+        10 => return remove_rows(mut tree.rows, start, end + 1)
+        11 => return insert_empty(mut tree, end + 1, std.num.min(depth, tree.rows[end].depth + 1))
+        12 | 13 | 14 | 15 => return move_rows(mut tree.rows, op, start, end + 1, text)
+        19 => {
+            let level = depth
+            for i in start..end + 1 { level = std.num.min(level, tree.rows[i].depth) }
+            let parent = insert_empty(mut tree, start, level)
+            if parent == 0 { return 0 }
+            for i in start + 1..end + 2 { tree.rows[i].depth += 1 }
+            attach(mut tree.rows, start + 1, end + 2)
+            return parent
+        }
+        _ => {}
+    }
 
     let id = tree.rows[start].id
-    let depth = tree.rows[start].depth
     let stop = after(tree.rows, start)
+    while stop <= end {
+        if tree.rows[stop].depth != depth { return 0 }
+        stop = after(tree.rows, stop)
+    }
     match op {
-        3 => { return insert_empty(mut tree, start + 1, depth + 1) }
         5 => {
             if start == 0 || tree.rows[start - 1].depth < depth { return 0 }
             for i in start..stop { tree.rows[i].depth += 1 }

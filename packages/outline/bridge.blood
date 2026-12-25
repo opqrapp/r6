@@ -33,6 +33,13 @@ pub fn apply(handle: u64, op: u64, start: u64, end: u64, data: [u8]) -> u64 {
     } ?? 0
 }
 
+@export("r6_place_branch")
+pub fn place(handle: u64, source: u64, target: u64, placement: u64, copy: bool) -> u64 {
+    std.hot.try_with_box_mut<Tree, u64>(handle) { mut tree =>
+        place_branch(mut tree, source, target, placement, copy)
+    } ?? 0
+}
+
 priv fn write(text: str, mut out: [u8]) -> u64 {
     if text.len() <= out.len() {
         for i in 0..text.len() { out[i] = text.byte(i) }
