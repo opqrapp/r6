@@ -27,7 +27,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     init(defaults: UserDefaults = .standard, applicationSupport: URL = .applicationSupportDirectory) {
         self.defaults = defaults
         defaultWorkspace = applicationSupport
-            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.opqrapp.r6", isDirectory: true)
+            .appendingPathComponent(AppChannel.current.bundleIdentifier, isDirectory: true)
             .appendingPathComponent("나의 워크스페이스.r6workspace", isDirectory: true)
         super.init()
     }
@@ -140,6 +140,19 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         }
     }
 
+    static func leaseForEditing(_ store: WorkspaceStore) throws -> WorkspaceLease {
+        let lease = try WorkspaceLease(url: store.url)
+        // Even offline edits enter the outbox and could be sent by another build.
+        if let binding = try store.syncBinding() {
+            let saved = try SyncBinding.validated(server: binding.server, workspace: binding.workspace)
+            guard AppChannel.current.allows(server: saved.server) else {
+                let target = AppChannel.allCases.first { $0.allows(server: saved.server) }
+                throw WorkspaceIssue("이 워크스페이스는 다른 서버에 연결되어 있습니다. \(target?.name ?? "연결한 앱")에서 열어 주세요.")
+            }
+        }
+        return lease
+    }
+
     private func open(_ url: URL, create: Bool = false) {
         if !create && url.pathExtension.lowercased() == "r6" {
             NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { [weak self] _, _, error in
@@ -157,8 +170,10 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
             guard !windows.contains(where: { $0.store.id == store.id }) else {
                 throw WorkspaceIssue("같은 워크스페이스의 다른 사본이 열려 있습니다. 먼저 해당 창을 닫아 주세요.")
             }
+            let lease = try Self.leaseForEditing(store)
             if create { _ = try store.create(.document, name: "제목 없음", parent: nil) }
             let controller = WorkspaceWindow(store: store)
+            controller.lease = lease
             controller.onClose = { [weak self, weak controller] in
                 self?.windows.removeAll { $0 === controller }
             }

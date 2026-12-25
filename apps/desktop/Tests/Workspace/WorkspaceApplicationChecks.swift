@@ -9,8 +9,12 @@ func checkWorkspaceApplication() throws {
     let root = URL(fileURLWithPath: files.currentDirectoryPath).appendingPathComponent(".build/" + suite)
     try files.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: root) }
-    let package = root.appendingPathComponent("com.opqrapp.r6/나의 워크스페이스.r6workspace")
+    let package = root.appendingPathComponent("com.opqrapp.r6.dev/나의 워크스페이스.r6workspace")
     let recentKey = "r6.recentWorkspaces"
+    let legacy = root.appendingPathComponent("com.opqrapp.r6/나의 워크스페이스.r6workspace")
+    try files.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: false)
+    let previous = try WorkspaceStore(url: legacy, create: true)
+    try checkAppChannels(previous)
 
     func launch() -> WorkspaceWindow {
         let delegate = WorkspaceApplication(defaults: defaults, applicationSupport: root)
@@ -35,6 +39,7 @@ func checkWorkspaceApplication() throws {
     let first = launch()
     defer { clearNavigationHistory(first.store) }
     precondition(first.store.url.path == package.path && defaults.stringArray(forKey: recentKey) == [package.path])
+    precondition(first.store.id != previous.id && files.fileExists(atPath: legacy.path))
     precondition(first.entries.count == 1 && first.activeEntry?.name == "제목 없음")
     let editor = first.editor!
     precondition(first.window?.firstResponder === editor)
@@ -50,4 +55,37 @@ func checkWorkspaceApplication() throws {
         precondition(defaults.stringArray(forKey: recentKey) == [package.path])
     }
     print("워크스페이스 최근 기록 우선, 최초 생성, 입력 초점과 재실행 복원 통과")
+}
+
+@MainActor
+private func checkAppChannels(_ store: WorkspaceStore) throws {
+    precondition(AppChannel.current == .dev)
+    precondition(Set(AppChannel.allCases.map(\.bundleIdentifier)).count == 3)
+    precondition(Set(AppChannel.allCases.map(\.name)).count == 3)
+    for channel in AppChannel.allCases {
+        for destination in AppChannel.allCases {
+            precondition(channel.allows(server: destination.server) == (channel == destination))
+        }
+        precondition(channel.allows(server: "https://example.org/sync") == (channel == .dev))
+        precondition(channel.requiresVMToken == (channel != .dev))
+    }
+    precondition(AppChannel.dev.allows(server: "http://localhost:8080"))
+    for channel in [AppChannel.beta, .prod] {
+        let variant = channel.server.uppercased() + ".:443/path"
+        precondition(!AppChannel.dev.allows(server: variant))
+        precondition(!channel.allows(server: channel.server + "/path"))
+    }
+
+    try store.enableSync(server: AppChannel.beta.server, workspace: store.id, publish: true)
+    let pending = try store.pendingSync()
+    do {
+        _ = try WorkspaceApplication.leaseForEditing(store)
+        preconditionFailure("베타 서버에 연결된 워크스페이스를 개발 앱에서 편집할 수 없음")
+    } catch let error as WorkspaceIssue {
+        precondition(error.localizedDescription.contains(AppChannel.beta.name))
+    }
+    let remaining = try store.pendingSync()
+    precondition(remaining != nil && remaining == pending)
+    _ = try WorkspaceLease(url: store.url)
+    print("앱별 서버 제한과 다른 환경의 워크스페이스 편집 차단 통과")
 }

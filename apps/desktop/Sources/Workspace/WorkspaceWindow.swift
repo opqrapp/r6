@@ -25,6 +25,7 @@ private final class DocumentSession {
 @MainActor
 final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     let store: WorkspaceStore
+    var lease: WorkspaceLease?
     let syncUI = WorkspaceSyncUI()
     let navigation: WorkspaceNavigation
     let panel: NavigationSidebar
@@ -240,6 +241,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         autosave?.cancel()
         syncUI.stop()
+        lease = nil
         onClose?()
     }
 }

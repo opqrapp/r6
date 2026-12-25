@@ -34,14 +34,15 @@ func menu(_ title: String) -> NSMenu {
     return menu
 }
 
-let application = menu("r6")
-application.command("r6에 관하여", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+let appName = AppChannel.current.name
+let application = menu(appName)
+application.command("\(appName)에 관하여", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
 application.addItem(.separator())
-application.command("r6 가리기", #selector(NSApplication.hide(_:)), "h")
+application.command("\(appName) 가리기", #selector(NSApplication.hide(_:)), "h")
 application.command("다른 항목 가리기", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])
 application.command("모두 보기", #selector(NSApplication.unhideAllApplications(_:)))
 application.addItem(.separator())
-application.command("r6 종료", #selector(NSApplication.terminate(_:)), "q")
+application.command("\(appName) 종료", #selector(NSApplication.terminate(_:)), "q")
 
 let file = menu("파일")
 file.addItem(withTitle: "새 워크스페이스…", action: #selector(WorkspaceApplication.createWorkspace(_:)),

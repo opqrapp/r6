@@ -31,6 +31,13 @@ func checkWorkspaceSyncStore() throws {
     let workspace = UUID().uuidString
     let a = try WorkspaceStore(url: directory.appending(component: "A.r6workspace"), create: true)
     let b = try WorkspaceStore(url: directory.appending(component: "B.r6workspace"), create: true)
+    do {
+        let lease = try WorkspaceLease(url: a.url)
+        withExtendedLifetime(lease) {
+            reject { _ = try WorkspaceLease(url: a.url) }
+        }
+    }
+    _ = try WorkspaceLease(url: a.url)
     let original = directory.appending(component: "자료.txt")
     try Data("원본".utf8).write(to: original)
     let localA = try a.importAsset(original)
@@ -63,6 +70,13 @@ func checkWorkspaceSyncStore() throws {
     let copied = try b.load(doc.id).rows[0]
     precondition(localA != localB && copied.content[0].assetID == localB && copied.content[1].fileID == file.id)
     try check(b.pendingSync() == nil && b.syncCursor() == 1)
+
+    // A connection made by another build cannot queue or persist this build's edits.
+    try a.db.run("UPDATE sync_state SET server=?", [AppChannel.prod.server])
+    let originalRows = try a.load(doc.id).rows
+    reject { try edit(existingWriter, doc.id, 1, "다른 환경") }
+    try check(a.load(doc.id).rows == originalRows && a.pendingSync() == seed.payload)
+    try a.db.run("UPDATE sync_state SET server=?", [server])
 
     // A second connection must record writes even if it opened before sync was enabled.
     try edit(existingWriter, doc.id, 1, "초안")

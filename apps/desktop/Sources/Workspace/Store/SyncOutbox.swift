@@ -110,6 +110,10 @@ extension WorkspaceStore {
             var edits: [LocalEdit] = []
             let result = try write(&edits)
             if !edits.isEmpty, let binding = try syncBinding() {
+                // An older client may have connected a local package since this window opened.
+                guard AppChannel.current.allows(server: binding.server) else {
+                    throw WorkspaceIssue("워크스페이스가 다른 환경의 서버에 연결되어 저장을 중단했습니다.")
+                }
                 try enqueue(edits, workspace: binding.workspace, seed: false)
                 queued = true
             }
