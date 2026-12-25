@@ -854,9 +854,8 @@ class OutlineEditor: NSTextView {
             warn("접힌 내용을 펼쳤습니다. 내용을 확인한 뒤 다시 선택하세요.")
             return true
         }
-        let depth = outline.rows[lines[first].row].depth
-        if lines[first...last].contains(where: { hasChildren($0.row) || outline.rows[$0.row].depth != depth }) {
-            warn("자식이 없는 같은 단계의 행만 함께 바꿀 수 있습니다.")
+        if outline.rows[lines[first].row].id == focusID {
+            warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")
             return true
         }
         return false
@@ -1078,37 +1077,32 @@ class OutlineEditor: NSTextView {
         }
         let text = first.text[left] + replacement + last.text[right]
         let offset = (inserted.count > 1 ? 0 : start) + (inserted.last?.utf16.count ?? 0)
-        let op: Edit = newline && a.row == b.row ? .split : .replace
+        let split = newline && a.row == b.row
+        let child = start > 0 && a.controls.parent && !a.controls.collapsed
+        let op: Edit = split ? (child ? .splitChild : .split) : .replace
         perform(op, range: a.row...b.row, text: String(text), offset: offset)
     }
 
-    private func perform(_ op: Edit, range: ClosedRange<Int>, text: String = "", offset: Int? = nil) {
-        if focusID != nil {
-            let root = lines[0].row
-            let crossesRoot = range.lowerBound == root && op != .firstChild && !(op == .replace && !text.contains("\n"))
-            let leavesBranch = op == .outdent && outline.rows[range.lowerBound].depth == outline.rows[root].depth + 1
-            if crossesRoot || leavesBranch {
-                warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")
-                return
-            }
+    private func perform(_ op: Edit, range: ClosedRange<Int>, text: String = "", offset: Int) {
+        guard isEditable else { return }
+        if focusID != nil, range.lowerBound == lines[0].row,
+           op != .firstChild, op != .splitChild, !(op == .replace && !text.contains("\n")) {
+            warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")
+            return
         }
         do {
             guard let (tree, id) = try outline.editing(op, range, text) else { return }
-            let caret = offset.map { Selection(id, $0) } ?? selection()
             let motion: RowMotion.Change?
             switch op {
-            case .split, .firstChild:
-                // Return at the start inserts a blank above the row that keeps the caret.
+            case .split, .splitChild, .firstChild, .newRow:
                 let first = tree.rows[range.lowerBound].id
                 motion = .lineBreak(first == outline.rows[range.lowerBound].id ? id : first)
             case .backspace:
                 motion = .lineBreak(outline.rows[range.lowerBound].id)
-            case .indent, .outdent, .up, .down:
-                motion = .move
-            case .replace:
+            default:
                 motion = nil
             }
-            replaceTree(tree, at: caret, name: op == .split || op == .firstChild ? "줄 나누기" : "개요 편집",
+            replaceTree(tree, at: Selection(id, offset), name: op == .backspace ? "행 합치기" : "편집",
                         motion: motion)
         } catch {
             presentError(error)
@@ -1139,6 +1133,7 @@ class OutlineEditor: NSTextView {
 
     override func insertNewline(_ sender: Any?) {
         finishComposition()
+        if isOutlineMode { newRow(sender); return }
         let range = selectedRange()
         let line = lines[line(at: range.location)]
         let row = outline.rows[line.row]
@@ -1192,6 +1187,7 @@ class OutlineEditor: NSTextView {
         }
         var edits: [(rows: ClosedRange<Int>, text: String)] = []
         var deletion = Selection(outline.rows[first.row].id, 0)
+        var suffix = ""
         var index = 0
         while index < ranges.count {
             let start = lines[line(at: ranges[index].location)]
@@ -1209,11 +1205,22 @@ class OutlineEditor: NSTextView {
             deletion = Selection(outline.rows[start.row].id, text.utf16.count)
             let limit = end.start + outline.rows[end.row].text.utf16.count
             text += source.substring(with: NSRange(location: cursor, length: limit - cursor))
+            if edits.isEmpty && parts.count > 1 {
+                // Existing whitespace after the caret is body text, never pasted indentation.
+                let prefix = primary.location - start.start
+                let boundary = prefix + parts.joined(separator: "\n").utf16.count
+                suffix = (text as NSString).substring(from: boundary)
+                text = (text as NSString).substring(to: boundary)
+            }
             edits.append((start.row...end.row, text))
         }
         do {
-            guard let (tree, id) = try outline.replacing(edits) else { return }
-            let offset = (parts.count == 1 ? primary.location - first.start : 0) + (parts.last?.utf16.count ?? 0)
+            guard let (tree, id) = try outline.replacing(edits, pasting: parts.count > 1, suffix: suffix) else { return }
+            var offset = primary.location - first.start + (parts.last?.utf16.count ?? 0)
+            if parts.count > 1, let row = tree.rows.first(where: { $0.id == id }) {
+                offset = row.text.utf16.count - suffix.utf16.count
+                assert(offset >= 0)
+            }
             let caret = value == nil ? deletion : Selection(id, offset)
             if tree === outline {
                 typingEnd = nil
@@ -1227,7 +1234,20 @@ class OutlineEditor: NSTextView {
         }
     }
 
+    // A full paragraph includes its newline. Deleting it must retain the next
+    // row's ID, indentation and children, even if the removed row was its parent.
+    private var selectsWholeParagraphs: Bool {
+        guard !hasMarkedText(), pending == nil, selectedRanges.count == 1 else { return false }
+        let range = selectedRange()
+        guard range.length > 0, range.location == lines[line(at: range.location)].start else { return false }
+        return NSMaxRange(range) == lines[line(at: NSMaxRange(range))].start
+    }
+
     private func deleteSelectedRanges() -> Bool {
+        if isOutlineMode || selectsWholeParagraphs {
+            deleteRows(nil)
+            return true
+        }
         guard selectedRanges.count > 1 else { return false }
         finishComposition()
         let ranges = selectedParts
@@ -1253,8 +1273,9 @@ class OutlineEditor: NSTextView {
     }
 
     override func deleteBackward(_ sender: Any?) {
+        if deleteSelectedRanges() { return }
         if selectedRanges.count > 1 {
-            if !deleteSelectedRanges() { super.deleteBackward(sender) }
+            super.deleteBackward(sender)
             return
         }
         let selection = selectedRange()
@@ -1271,21 +1292,140 @@ class OutlineEditor: NSTextView {
         perform(.backspace, range: row...row, offset: i > 0 ? outline.rows[lines[i - 1].row].text.utf16.count : 0)
     }
 
-    private func move(_ op: Edit) {
+    @objc func newRow(_ sender: Any?) {
         finishComposition()
-        let selected = selectedRange()
-        let i = line(at: selected.location)
-        guard line(at: NSMaxRange(selected)) == i else { return }
-        let row = lines[i].row
-        perform(op, range: row...row)
+        let line = lines[selectedLines.upperBound]
+        if line.controls.focused || (line.controls.parent && !line.controls.collapsed) {
+            newChild(sender)
+        } else {
+            let last = line.controls.collapsed ? branch(line.row).upperBound - 1 : line.row
+            perform(.newRow, range: line.row...last, offset: 0)
+        }
+    }
+
+    @objc func newChild(_ sender: Any?) {
+        finishComposition()
+        let row = lines[selectedLines.upperBound].row
+        perform(.firstChild, range: row...row, offset: 0)
+    }
+
+    // Each visible line includes its hidden descendants. Outline commands also
+    // include the expanded descendants of every selected parent.
+    private func rowRange(_ group: ClosedRange<Int>) -> ClosedRange<Int> {
+        let last = isOutlineMode ? branchLines(group).upperBound : group.upperBound
+        let stop = last + 1 < lines.count ? lines[last + 1].row : branch(lines[last].row).upperBound
+        return lines[group.lowerBound].row...(stop - 1)
+    }
+
+    private var selectedRowGroups: [ClosedRange<Int>] {
+        var groups: [ClosedRange<Int>] = []
+        for group in selectedLineGroups {
+            let rows = rowRange(group)
+            if let last = groups.last, last.upperBound >= rows.lowerBound {
+                groups[groups.count - 1] = last.lowerBound...max(last.upperBound, rows.upperBound)
+            } else {
+                groups.append(rows)
+            }
+        }
+        return groups
+    }
+
+    // In text mode retain the original columns. In outline mode only the
+    // roots of copied branches are selected, even when their children are visible.
+    private func duplicateSelection(in tree: Outline, groups: [ClosedRange<Int>], ids: [UInt64]) -> Selection {
+        assert(groups.count == ids.count)
+        var positions: [UInt64: UInt64] = [:]
+        var copies: [Selection] = []
+        var inserted = 0
+        for (range, id) in zip(groups, ids) {
+            let first = range.upperBound + 1 + inserted
+            assert(tree.rows[first].id == id)
+            var last = first
+            for source in range {
+                let target = first + (source - range.lowerBound)
+                let oldID = outline.rows[source].id
+                let newID = tree.rows[target].id
+                positions[oldID] = newID
+                if folded.contains(oldID) { folded.insert(newID) }
+                if tree.rows[target].depth <= tree.rows[last].depth { last = target }
+            }
+            if isOutlineMode {
+                copies.append(Selection(id, 0, through: tree.rows[last].id, outline: true, reversed: false))
+            }
+            inserted += range.count
+        }
+        if !isOutlineMode {
+            let original = selection()
+            for part in [original] + original.additional {
+                guard let first = positions[part.first], let last = positions[part.last] else { continue }
+                copies.append(Selection(first, part.start, through: last, end: part.end))
+            }
+        }
+        guard var result = copies.first else { return selection() }
+        result.additional = Array(copies.dropFirst())
+        return result
+    }
+
+    private func editRows(_ op: Edit) {
+        finishComposition()
+        guard isEditable else { return }
+        let groups = selectedRowGroups
+        var edits: [(rows: ClosedRange<Int>, neighbor: String)] = []
+        for rows in groups {
+            let first = rows.lowerBound
+            let root = lines[0].row
+            if focusID != nil {
+                let outdent = op == .outdent || op == .outdentRows
+                let leaves = outdent && outline.rows[rows].contains { $0.depth <= outline.rows[root].depth + 1 }
+                if first == root || leaves || (op == .upRows && first == root + 1) {
+                    warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")
+                    return
+                }
+            }
+            var neighbor = ""
+            if op == .upRows {
+                guard let previous = lines.last(where: { $0.row < first }) else { return }
+                neighbor = String(first - previous.row)
+            } else if op == .downRows {
+                let next = rows.upperBound + 1
+                guard let last = lines.last, next <= last.row else { return }
+                if folded.contains(outline.rows[next].id) { neighbor = String(branch(next).count) }
+            }
+            edits.append((rows, neighbor))
+        }
+        do {
+            guard let (tree, ids) = try outline.editingRows(op, edits), let id = ids.first else { return }
+            switch op {
+            case .deleteRows:
+                // At the end of the view the core's neighbor may be folded or outside focus.
+                var target = id
+                if let first = groups.first, let last = lines.last, first.contains(last.row),
+                   let previous = lines.last(where: { $0.row < first.lowerBound }) {
+                    target = outline.rows[previous.row].id
+                }
+                replaceTree(tree, at: Selection(target, 0, outline: isOutlineMode), name: "행 삭제")
+            case .duplicate:
+                let copies = duplicateSelection(in: tree, groups: groups, ids: ids)
+                replaceTree(tree, at: copies, name: "행 복제")
+            case .groupRows:
+                replaceTree(tree, at: Selection(id, 0), name: "행 묶기", motion: .lineBreak(id))
+            default:
+                replaceTree(tree, at: selection(), name: "행 이동", motion: .move)
+            }
+        } catch {
+            presentError(error)
+        }
     }
 
     override func insertTab(_ sender: Any?) { indentRow(sender) }
     override func insertBacktab(_ sender: Any?) { outdentRow(sender) }
-    @objc func indentRow(_ sender: Any?) { move(.indent) }
-    @objc func outdentRow(_ sender: Any?) { move(.outdent) }
-    @objc func moveRowUp(_ sender: Any?) { move(.up) }
-    @objc func moveRowDown(_ sender: Any?) { move(.down) }
+    @objc func indentRow(_ sender: Any?) { editRows(isOutlineMode ? .indent : .indentRows) }
+    @objc func outdentRow(_ sender: Any?) { editRows(isOutlineMode ? .outdent : .outdentRows) }
+    @objc func moveRowUp(_ sender: Any?) { editRows(isOutlineMode ? .up : .upRows) }
+    @objc func moveRowDown(_ sender: Any?) { editRows(isOutlineMode ? .down : .downRows) }
+    @objc func groupRows(_ sender: Any?) { editRows(.groupRows) }
+    @objc func duplicateRows(_ sender: Any?) { editRows(.duplicate) }
+    @objc func deleteRows(_ sender: Any?) { editRows(.deleteRows) }
 
     @objc func collapseRow(_ sender: Any?) { fold(true) }
     @objc func expandRow(_ sender: Any?) { fold(false) }
@@ -1395,20 +1535,55 @@ class OutlineEditor: NSTextView {
 
     var editingPasteboard: NSPasteboard { .general }
 
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if isOutlineMode {
+            switch item.action {
+            case #selector(copy(_:)): return true
+            case #selector(cut(_:)), #selector(delete(_:)): return isEditable
+            default: break
+            }
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
     private func copySelection() -> Bool {
-        let ranges = selectedParts
-        guard let source = textStorage?.mutableString, validSelection(ranges, in: source) else { return false }
-        let base = outline.rows[lines[0].row].depth
-        let text = ranges.map { range -> String in
-            let value = source.substring(with: range)
-            let first = line(at: range.location)
-            guard first != line(at: NSMaxRange(range)) else { return value }
-            let parts = value.split(separator: "\n", omittingEmptySubsequences: false)
-            return parts.enumerated().map { i, text in
-                String(repeating: "\t", count: outline.rows[lines[first + i].row].depth - base) + text
+        let text: String
+        if isOutlineMode {
+            text = selectedRowGroups.map { rows in
+                let base = outline.rows[rows].map(\.depth).min() ?? 0
+                return outline.rows[rows].map {
+                    String(repeating: "\t", count: $0.depth - base) + $0.text
+                }.joined(separator: "\n")
             }.joined(separator: "\n")
-        }.joined()
-        guard !text.isEmpty else { return false }
+        } else {
+            let ranges = selectedParts
+            guard let source = textStorage?.mutableString, validSelection(ranges, in: source) else { return false }
+            text = ranges.map { range -> String in
+                let value = source.substring(with: range)
+                let first = line(at: range.location)
+                let last = line(at: NSMaxRange(range))
+                guard first != last else { return value }
+                let parts = value.split(separator: "\n", omittingEmptySubsequences: false)
+                let base = outline.rows[lines[first].row].depth
+                var result = [String]()
+                for (i, body) in parts.enumerated() {
+                    if first + i == last && body.isEmpty {
+                        result.append("")
+                        continue
+                    }
+                    let row = lines[first + i]
+                    let depth = outline.rows[row.row].depth
+                    result.append(String(repeating: "\t", count: max(0, depth - base)) + body)
+                    if row.controls.collapsed && first + i < last {
+                        for child in outline.rows[branch(row.row).dropFirst()] {
+                            result.append(String(repeating: "\t", count: max(0, child.depth - base)) + child.text)
+                        }
+                    }
+                }
+                return result.joined(separator: "\n")
+            }.joined()
+            guard !text.isEmpty else { return false }
+        }
         let board = editingPasteboard
         board.clearContents()
         return board.setString(text, forType: .string)
@@ -1421,27 +1596,46 @@ class OutlineEditor: NSTextView {
 
     override func cut(_ sender: Any?) {
         finishComposition()
-        guard isEditable, !selectedParts.contains(where: protect), copySelection() else { return }
-        delete(sender)
+        guard isEditable else { return }
+        if !isOutlineMode && !selectsWholeParagraphs && selectedParts.contains(where: protect) { return }
+        if copySelection() { delete(sender) }
+    }
+
+    private func pasteRows(_ text: String) -> Bool {
+        let at = lines[selectedLines.lowerBound].row
+        guard outline.rows[at].id != focusID else { return false }
+        let parts = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        do {
+            guard let (tree, id) = try outline.editing(.pasteRows, at...at, parts.joined(separator: "\n")) else {
+                return false
+            }
+            let depth = tree.rows[at].depth
+            let last = tree.rows[at..<(at + parts.count)].last { $0.depth == depth }
+            let selected = Selection(id, 0, through: last?.id, outline: true, reversed: false)
+            replaceTree(tree, at: selected, name: "행 붙여넣기")
+            return true
+        } catch {
+            presentError(error)
+            return false
+        }
     }
 
     override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        guard type == .string, selectedRanges.count > 1 else {
-            return super.readSelection(from: board, type: type)
-        }
-        guard let text = board.string(forType: type) else { return false }
+        guard type == .string else { return super.readSelection(from: board, type: type) }
+        guard isEditable, let text = board.string(forType: type) else { return false }
         finishComposition()
-        editSelections(selectedParts, pasting: text)
+        if isOutlineMode { return pasteRows(text) }
+        let parts = selectedParts
+        editSelections(parts.isEmpty ? [selectedRange()] : parts, pasting: text)
         return true
     }
 
     override func paste(_ sender: Any?) {
         finishComposition()
         typingEnd = nil
-        // AppKit's paste action can bypass readSelection(from:type:).
-        if selectedRanges.count > 1 {
+        if editingPasteboard.availableType(from: [.string]) != nil {
             _ = readSelection(from: editingPasteboard, type: .string)
-        } else {
+        } else if !isOutlineMode {
             super.paste(sender)
         }
         typingEnd = nil

@@ -20,6 +20,28 @@ func checkCore() throws {
     precondition(tryInvalidOpen(Data([0xff])))
     precondition(tryInvalidOpen(Data("{}".utf8)))
 
+    let (outline, last) = try original.editing(.paste, 0...0, "결정\n\t발송\n보류")!
+    precondition(outline.rows.map(\.depth) == [0, 1, 0] && outline.rows[2].id == last)
+    let (copy, copied) = try outline.editing(.duplicate, 0...1)!
+    precondition(copy.rows[2].id == copied && copy.rows.map(\.depth) == [0, 1, 0, 1, 0])
+    let (moved, _) = try copy.editing(.upRows, 2...3, "2")!
+    let (remainder, next) = try moved.editing(.deleteRows, 0...1)!
+    precondition(next == outline.rows[0].id)
+    let encoded = try outline.data()
+    let afterDelete = try remainder.data()
+    precondition(encoded == afterDelete && original.rows[0].text.utf8.elementsEqual(mixed.utf8))
+
+    let (pasted, childID) = try outline.replacing([(0...0, "회의\n    후속"), (2...2, "끝")], pasting: true)!
+    precondition(pasted.rows.map(\.text) == ["회의", "후속", "발송", "끝"])
+    precondition(pasted.rows.map(\.depth) == [0, 1, 1, 0] && pasted.rows[1].id == childID)
+
+    let (nested, movedID) = try outline.placingBranch(at: 0, .firstChild, target: 2)!
+    precondition(nested.rows.map(\.depth) == [0, 1, 2] && nested.rows[1].id == movedID)
+    let (cloned, cloneID) = try nested.placingBranch(at: 1, .before, target: 0, copy: true)!
+    precondition(cloned.rows[0].id == cloneID && cloned.rows.map(\.depth) == [0, 1, 0, 1, 2])
+    let invalid = try outline.placingBranch(at: 0, .after, target: 1)
+    precondition(invalid == nil && outline.rows.map(\.depth) == [0, 1, 0])
+
     let handle = r6_new()
     var short = [UInt8](repeating: 0, count: 1)
     precondition(r6_edit(handle, 1, 0, 0, [0xff], 1) == 0)

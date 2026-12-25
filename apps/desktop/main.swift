@@ -71,6 +71,12 @@ selection.command("선택 축소", #selector(OutlineEditor.contractSelection(_:)
 let outline = menu("개요")
 outline.command("텍스트 · 개요 모드 전환", #selector(OutlineEditor.toggleOutlineMode(_:)))
 outline.addItem(.separator())
+outline.command("새 행", #selector(OutlineEditor.newRow(_:)), "\r")
+outline.command("새 자식 행", #selector(OutlineEditor.newChild(_:)), "\r", [.shift, .command])
+outline.command("행 묶기", #selector(OutlineEditor.groupRows(_:)), "g", [.option, .command])
+outline.command("행 복제", #selector(OutlineEditor.duplicateRows(_:)), "d", [.shift, .command])
+outline.command("행 삭제", #selector(OutlineEditor.deleteRows(_:)), "k", [.shift, .command])
+outline.addItem(.separator())
 outline.command("들여쓰기", #selector(OutlineEditor.indentRow(_:)),
                 String(Unicode.Scalar(NSRightArrowFunctionKey)!), [.control, .command])
 outline.command("내어쓰기", #selector(OutlineEditor.outdentRow(_:)),

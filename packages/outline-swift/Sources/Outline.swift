@@ -2,6 +2,12 @@ import Foundation
 
 enum Edit: UInt64 {
     case replace = 1, split, firstChild, backspace, indent, outdent, up, down
+    case duplicate, deleteRows, newRow, indentRows, outdentRows, upRows, downRows
+    case paste, pasteRows, splitChild, groupRows
+}
+
+enum BranchPlacement: UInt64 {
+    case before = 1, after, firstChild
 }
 
 struct Row {
@@ -80,25 +86,59 @@ final class Outline {
         return (next, focus)
     }
 
+    func placingBranch(at source: Int, _ placement: BranchPlacement, target: Int,
+                       copy: Bool = false) throws -> (Outline, UInt64)? {
+        guard rows.indices.contains(source), rows.indices.contains(target) else { return nil }
+        let next = try Outline(handle: Self.checked(r6_copy(handle)))
+        let id = try Self.checked(r6_place_branch(next.handle, UInt64(source), UInt64(target), placement.rawValue, copy))
+        guard id != 0 else { return nil }
+        try next.readRows()
+        return (next, id)
+    }
+
+    // Work backwards so inserted or deleted rows do not shift pending ranges.
+    func editingRows(_ op: Edit, _ ranges: [(rows: ClosedRange<Int>, neighbor: String)]) throws -> (Outline, [UInt64])? {
+        guard !ranges.isEmpty else { return nil }
+        let next = try Outline(handle: Self.checked(r6_copy(handle)))
+        var limit = rows.count
+        var ids: [UInt64] = []
+        for (range, neighbor) in ranges.reversed() {
+            guard range.lowerBound >= 0, range.upperBound < limit else { return nil }
+            let id = try next.apply(op, range, neighbor)
+            guard id != 0 else { return nil }
+            ids.append(id)
+            limit = range.lowerBound
+        }
+        try next.readRows()
+        return (next, ids.reversed())
+    }
+
     // Edits cover disjoint rows in document order. Publish only the fully edited copy.
-    func replacing(_ edits: [(rows: ClosedRange<Int>, text: String)]) throws -> (Outline, UInt64)? {
+    func replacing(_ edits: [(rows: ClosedRange<Int>, text: String)], pasting: Bool = false,
+                   suffix: String = "") throws -> (Outline, UInt64)? {
+        assert(pasting || suffix.isEmpty)
         let next = try Outline(handle: Self.checked(r6_copy(handle)))
         var limit = rows.count
         var focus: UInt64 = 0
-        for edit in edits.reversed() {
+        for index in edits.indices.reversed() {
+            let edit = edits[index]
             guard edit.rows.lowerBound >= 0, edit.rows.upperBound < limit else { return nil }
             limit = edit.rows.lowerBound
-            focus = try next.apply(.replace, edit.rows, edit.text)
+            focus = try next.apply(pasting && index == 0 ? .paste : .replace, edit.rows, edit.text)
             if focus == 0 {
                 // The core also returns zero for a byte-identical replacement.
                 let original = rows[edit.rows].map(\.text).joined(separator: "\n")
                 guard original.utf8.elementsEqual(edit.text.utf8) else { return nil }
                 focus = rows[edit.rows.upperBound].id
-                if edits.count == 1 { return (self, focus) }
+                if edits.count == 1 && suffix.isEmpty { return (self, focus) }
             }
         }
         guard focus != 0 else { return nil }
         try next.readRows()
+        if !suffix.isEmpty {
+            guard let index = next.rows.firstIndex(where: { $0.id == focus }) else { return nil }
+            try next.setText(next.rows[index].text + suffix, at: index)
+        }
         return (next, focus)
     }
 

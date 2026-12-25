@@ -1,10 +1,16 @@
 import AppKit
 
+final class TestEditor: OutlineEditor {
+    private let board = NSPasteboard.withUniqueName()
+    override var editingPasteboard: NSPasteboard { board }
+}
+
 try checkCore()
 let app = NSApplication.shared
 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 480),
                       styleMask: .titled, backing: .buffered, defer: false)
-let editor = OutlineEditor(frame: window.contentView!.bounds)
+let editor = TestEditor(frame: window.contentView!.bounds)
+defer { editor.editingPasteboard.releaseGlobally() }
 editor.allowsMotion = !CommandLine.arguments.contains("--no-motion")
 window.contentView = editor
 window.makeFirstResponder(editor)
@@ -54,13 +60,17 @@ try check(meeting)
 precondition(editor.string == meeting)
 editor.collapseRow(nil)
 editor.setSelectedRange(NSRange(location: 0, length: 5))
-type("손실되면 안 됨")
+type("합친 제목")
+try check("합친 제목\n목요일 발송")
+editor.undo(nil)
 try check(meeting)
 print("한글 입력, 줄바꿈, 실행 취소, 접기, 이동 통과")
 
 // Editing through a folded gap must reveal the child without deleting anything.
 editor.setSelectedRange(NSRange(location: 3, length: 0))
+editor.toggleOutlineMode(nil)
 editor.moveRowUp(nil)
+editor.toggleOutlineMode(nil)
 editor.collapseRow(nil)
 precondition(editor.string == "결정\n보류")
 editor.setSelectedRange(NSRange(location: 1, length: 3))
@@ -70,7 +80,9 @@ precondition(editor.string == "결정\n목요일 발송\n보류")
 precondition(window.subtitle.contains("펼쳤습니다"))
 editor.setSelectedRange(NSRange(location: 3, length: 8))
 type("덮어쓰기")
-precondition(window.subtitle.contains("같은 단계"))
+try check("결정\n덮어쓰기류")
+editor.undo(nil)
+precondition(editor.selectedRange() == NSRange(location: 3, length: 8))
 try check("결정\n목요일 발송\n보류")
 editor.setSelectedRange(NSRange(location: 0, length: 0))
 editor.collapseRow(nil)

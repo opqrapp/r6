@@ -46,6 +46,7 @@ func benchmark() throws {
     window.orderBack(nil)
     defer { window.orderOut(nil) }
     window.displayIfNeeded()
+    editor.toggleOutlineMode(nil)
     for i in 0..<100 {
         autoreleasepool {
             let up = i.isMultiple(of: 2)
@@ -54,6 +55,7 @@ func benchmark() throws {
             CATransaction.flush()
         }
     }
+    editor.toggleOutlineMode(nil)
     report("자식 100개가 있는 가지 이동", moves)
     editor.setSelectedRange(NSRange(location: 40, length: 0))
     var returns: [Double] = [], deletions: [Double] = []

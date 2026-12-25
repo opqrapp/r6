@@ -128,26 +128,37 @@ private func checkRowMotion(in view: OutlineEditor, caret: CALayer) throws {
         surface()?.sublayers?.first { $0.name == "row.\(id)" }
     }
     let reduced = !view.motionEnabled
+    view.toggleOutlineMode(nil)
     view.moveRowUp(nil)
     precondition(view.string == "결정\n목요일 발송\n보류\n다음 주" && view.selectedRange().location == 1)
     if reduced {
         precondition(surface() == nil && animation(caret) == nil)
     } else {
-        guard let title = animation(row(2)), let child = animation(row(3)), let cursor = animation(caret),
+        guard let title = animation(row(2)), let child = animation(row(3)),
               let offset = title.fromValue as? CGPoint else { preconditionFailure("행 이동 효과 누락") }
-        precondition(offset.y > 0 && offset == child.fromValue as? CGPoint && offset == cursor.fromValue as? CGPoint)
-        precondition(title.beginTime == cursor.beginTime && title.duration == cursor.duration)
+        precondition(offset.y > 0 && offset == child.fromValue as? CGPoint)
+        precondition(title.beginTime == child.beginTime && title.duration == child.duration)
     }
+    view.toggleOutlineMode(nil)
     view.collapseRow(nil)
     precondition(view.string == "결정\n보류\n다음 주")
     if !reduced { precondition((animation(row(1))?.fromValue as? CGPoint)?.y ?? 0 > 0) }
     view.expandRow(nil)
     precondition(view.string == "결정\n목요일 발송\n보류\n다음 주")
+    // Text mode has a live caret and moves the whole branch when folded.
+    view.collapseRow(nil)
     view.moveRowDown(nil)
     try view.verifySaved(data)
+    if !reduced {
+        guard let title = animation(row(2)), let cursor = animation(caret),
+              let offset = title.fromValue as? CGPoint else { preconditionFailure("행 이동 중 커서 효과 누락") }
+        precondition(offset.y < 0 && offset == cursor.fromValue as? CGPoint)
+        precondition(title.beginTime == cursor.beginTime && title.duration == cursor.duration)
+    }
     view.setMarkedText("ㅅ", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
     precondition(view.hasMarkedText() && surface() == nil && animation(caret) == nil)
     view.insertText("송", replacementRange: here)
+    view.expandRow(nil)
     precondition(view.string == "보류\n결송정\n목요일 발송\n다음 주")
     print("가지·커서 동기화, 접기와 즉시 펼치기, 이동 중 한글 입력 통과")
 
