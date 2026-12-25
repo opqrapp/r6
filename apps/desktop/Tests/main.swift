@@ -230,3 +230,8 @@ try checkFocus()
 try checkBike()
 try checkCaret()
 if CommandLine.arguments.contains("--benchmark") { try benchmark() }
+
+try checkWorkspaceStore()
+try checkWorkspaceContent()
+try checkWorkspaceSidebar()
+try checkWorkspaceWindow()

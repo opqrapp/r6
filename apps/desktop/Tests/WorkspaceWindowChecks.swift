@@ -1,0 +1,107 @@
+import AppKit
+
+@MainActor
+func checkWorkspaceWindow() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try files.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: directory) }
+    let workspace = directory.appendingPathComponent("제품 출시.r6workspace")
+    let store = try WorkspaceStore(url: workspace, create: true)
+    defer { UserDefaults.standard.removeObject(forKey: "r6.document." + store.id) }
+    let folder = try store.create(.folder, name: "회의", parent: nil)
+    let a = try store.create(.document, name: "회의록", parent: folder.id)
+    let b = try store.create(.document, name: "후속 작업", parent: nil)
+    let controller = WorkspaceWindow(store: store)
+    try controller.start()
+    let window = controller.window!
+    defer { window.close() }
+    window.contentView?.layoutSubtreeIfNeeded()
+    precondition(controller.currentID == a.id && controller.sidebar.selection == a)
+    precondition(controller.path(a) == "회의  ›  회의록")
+    let first = controller.editor!
+    precondition(first.window == window && first.frame.width > 300)
+    first.allowsMotion = false
+    let here = NSRange(location: NSNotFound, length: 0)
+    first.insertText("견적 ", replacementRange: here)
+    first.setMarkedText("값", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
+    try controller.saveCurrent(commitInput: false)
+    let pending = try store.load(a.id)
+    precondition(pending.rows[0].content[0].text == "견적 ")
+    try controller.openDocument(b.id)
+    let saved = try store.load(a.id)
+    precondition(saved.rows[0].content[0].text == "견적 값")
+    let second = controller.editor!
+    second.allowsMotion = false
+    precondition(!window.undoManager!.canUndo)
+    second.insertText("확인", replacementRange: here)
+    try controller.openDocument(a.id)
+    precondition(controller.editor === first)
+    first.undo(nil)
+    precondition(first.string == "견적 " && second.string == "확인")
+    first.redo(nil)
+    first.insertNewline(nil)
+    first.insertTab(nil)
+    first.insertText("배송비", replacementRange: here)
+    first.setSelectedRange(NSRange(location: 0, length: 0))
+    let other = try WorkspaceStore(url: workspace, create: false)
+    let target = try other.entries().first { $0.id == b.id }!
+    try controller.transferBranch(to: target, copy: false)
+    let transferred = try other.load(b.id)
+    precondition(controller.currentID == b.id && transferred.rows.count == 3)
+    precondition(transferred.rows[1].id == saved.rows[0].id && transferred.rows[2].depth == 1)
+    let blank = try other.load(a.id)
+    precondition(blank.rows.count == 1 && blank.rows[0].content.first?.text == "")
+
+    let local = controller.editor!
+    local.insertText("초안 ", replacementRange: here)
+    var external = transferred.rows
+    external[0].content = [.init(type: .text, text: "외부 변경")]
+    _ = try other.save(b.id, revision: transferred.revision, rows: external)
+    do {
+        try controller.openDocument(a.id)
+        preconditionFailure("충돌이 있어도 문서 전환")
+    } catch WorkspaceStoreError.conflict {}
+    precondition(controller.editor === local && local.string.contains("초안") && window.isDocumentEdited)
+    try controller.saveCopy(named: "보존한 초안")
+    let recovered = try other.load(controller.currentID!)
+    let unchanged = try other.load(b.id)
+    precondition(recovered.rows[0].content[0].text?.contains("초안") == true && unchanged.rows == external)
+    let outline = try Outline()
+    try outline.setText("가가", at: 0)
+    let old = directory.appendingPathComponent("기존.r6")
+    try outline.data().write(to: old)
+    try controller.importDocument(old, named: "기존", parent: folder.id)
+    precondition(controller.editor!.string.utf8.elementsEqual("가가".utf8))
+    let file = directory.appendingPathComponent("견적서.txt")
+    try Data("A".utf8).write(to: file)
+    let asset = try store.importAsset(file)
+    let entry = try store.create(.file, name: file.lastPathComponent, parent: folder.id, assetID: asset)
+    controller.performAction(.attach, entry)
+    controller.performAction(.link, entry)
+    try Data("B".utf8).write(to: file)
+    try store.replaceFile(entry.id, assetID: store.importAsset(file))
+    let deadline = Date().addingTimeInterval(4)
+    while window.isDocumentEdited && Date() < deadline {
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+    }
+    precondition(!window.isDocumentEdited, "자동 저장 지연")
+    let reopened = WorkspaceWindow(store: other)
+    try reopened.start()
+    defer { reopened.window?.close() }
+    precondition(reopened.currentID == controller.currentID)
+    let parts = try reopened.editor!.workspaceRows()[0].content
+    precondition(parts.map(\.type) == [.file, .link, .text])
+    let pinned = try Data(contentsOf: reopened.attachmentURL(parts[0]))
+    let latest = try Data(contentsOf: reopened.attachmentURL(parts[1]))
+    precondition(pinned == Data("A".utf8) && latest == Data("B".utf8))
+    // A damaged last document must not prevent recovery of other documents.
+    try store.db.run("UPDATE rows SET content='[' WHERE document_id=?", [reopened.currentID])
+    let recovery = WorkspaceWindow(store: other)
+    try recovery.start()
+    defer { recovery.window?.close() }
+    precondition(recovery.currentID == nil && recovery.entries.contains(where: { $0.id == b.id }))
+    try recovery.openDocument(b.id)
+    precondition(recovery.editor?.string.hasPrefix("외부 변경") == true)
+    print("워크스페이스 창 전환, 한글 조합, 문서별 실행 취소, 이동, 충돌 복구와 자동 저장 통과")
+}

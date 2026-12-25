@@ -1,0 +1,127 @@
+import Foundation
+
+@MainActor func checkWorkspaceStore() throws {
+    func reject(_ action: () throws -> Void, line: UInt = #line) {
+        do {
+            try action()
+            preconditionFailure("저장소가 잘못된 작업을 허용함 (\(line))")
+        } catch {}
+    }
+    func check(_ condition: @autoclosure () throws -> Bool, line: UInt = #line) throws {
+        let valid = try condition()
+        precondition(valid, "워크스페이스 저장 검사 실패 (\(line))")
+    }
+
+    let files = FileManager.default
+    let build = URL(fileURLWithPath: files.currentDirectoryPath).appendingPathComponent(".build", isDirectory: true)
+    let directory = build.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try files.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("기록.r6workspace", isDirectory: true)
+    let original = directory.appendingPathComponent("견적서.pdf")
+    let bytes = Data(repeating: 65, count: (1 << 20) + 3)
+    try bytes.write(to: original)
+    reject { _ = try WorkspaceStore(url: directory, create: true) }
+    try check(try Data(contentsOf: original) == bytes)
+    reject { _ = try WorkspaceStore(url: url, create: false) }
+    try check(!files.fileExists(atPath: url.path))
+
+    let store = try WorkspaceStore(url: url, create: true)
+    try check(store.name == "기록" && store.entries().isEmpty)
+    let folder = try store.create(.folder, name: "회의", parent: nil)
+    let child = try store.create(.folder, name: "회의", parent: folder.id)
+    let target = try store.create(.document, name: "후속", parent: nil)
+    reject { _ = try store.create(.document, name: "회의", parent: nil) }
+    reject { _ = try store.create(.document, name: "자료", parent: target.id) }
+    reject { try store.update(folder.id, name: "이동", parent: child.id) }
+    reject { _ = try store.create(.document, name: "잘못된/경로", parent: nil) }
+    try check(try store.load(target.id).rows.count == 1)
+
+    let asset = try store.importAsset(original)
+    let alias = directory.appendingPathComponent("다른 이름.pdf")
+    try files.copyItem(at: original, to: alias)
+    try check(try store.importAsset(alias) == asset)
+    try check(try files.contentsOfDirectory(atPath: url.appendingPathComponent("assets").path).count == 1)
+    let file = try store.create(.file, name: "견적서.pdf", parent: folder.id, assetID: asset)
+    let pinned = WorkspacePart(type: .file, assetID: asset, name: "당시 견적.pdf")
+    let link = WorkspacePart(type: .link, fileID: file.id, name: "최신 견적")
+    let first = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "지난번 "), pinned, link])
+    let second = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "가")])
+    let third = WorkspaceRow(depth: 0, content: [.init(type: .image, assetID: asset, name: "그림", width: 100)])
+    let initial = [first, second, third]
+    let doc = try store.create(.document, name: "회의록", parent: folder.id, rows: initial)
+    try store.update(doc.id, name: "회의록 개정", parent: nil)
+    try store.update(file.id, name: "변경.pdf", parent: nil)
+    try Data("새 견적".utf8).write(to: original)
+    let replacement = try store.importAsset(original)
+    try store.replaceFile(file.id, assetID: replacement)
+    reject { try store.replaceFile(doc.id, assetID: asset) }
+    reject { _ = try WorkspaceStore(url: url, create: true) }
+    let other = try WorkspaceStore(url: url, create: false)
+    try check(other.id == store.id && other.entries().first { $0.id == file.id }?.assetID == replacement)
+    try check(try Data(contentsOf: other.assetURL(asset)) == bytes)
+    let firstLoad = try other.load(doc.id)
+    try check(firstLoad.rows == initial && firstLoad.revision == doc.revision)
+    try check(try store.save(doc.id, revision: doc.revision, rows: initial) == doc.revision)
+
+    var revision = doc.revision
+    var edited = initial
+    edited[1].content[0].text = "가"
+    revision = try store.save(doc.id, revision: revision, rows: edited)
+    try check(revision == doc.revision + 1)
+    try check(try other.load(doc.id).rows[1].content[0].text?.utf8.elementsEqual("가".utf8) == true)
+    do {
+        _ = try other.save(doc.id, revision: doc.revision, rows: initial)
+        preconditionFailure("충돌 감지 실패")
+    } catch WorkspaceStoreError.conflict {}
+    edited[2].content[0].width = 120
+    revision = try store.save(doc.id, revision: revision, rows: edited)
+    try check(revision == doc.revision + 2)
+    let missing = WorkspacePart(type: .file, assetID: UUID().uuidString)
+    for invalid in [[], [second], [first, first], [WorkspaceRow(depth: 0, content: [missing])],
+                    [WorkspaceRow(depth: 0, content: [.init(type: .link, fileID: doc.id)])]] {
+        reject { _ = try store.save(doc.id, revision: revision, rows: invalid) }
+    }
+    let targetBefore = try store.load(target.id)
+    reject { _ = try store.save(doc.id, revision: revision, rows: targetBefore.rows) }
+    func transfer(_ toRevision: Int64, copy: Bool) throws {
+        try store.transfer(row: first.id, from: doc.id, revision: revision,
+                           to: target.id, targetRevision: toRevision, copy: copy)
+    }
+    reject { try transfer(target.revision + 1, copy: false) }
+    reject {
+        try store.transfer(row: first.id, from: doc.id, revision: revision,
+                           to: target.id, targetRevision: target.revision, copy: false) { combined in
+            precondition(combined.count == 3)
+            throw WorkspaceIssue("대상 문서의 편집 한도 초과")
+        }
+    }
+    // Fail *after* the source rows were removed. Neither document may change.
+    try store.db.execute("""
+        CREATE TEMP TRIGGER reject_transfer BEFORE INSERT ON rows
+        BEGIN SELECT RAISE(ABORT, '중단'); END;
+        """)
+    reject { try transfer(target.revision, copy: false) }
+    try store.db.execute("DROP TRIGGER reject_transfer")
+    try check(try other.load(doc.id).rows == edited && other.load(doc.id).revision == revision)
+    try check(try other.load(target.id).rows == targetBefore.rows)
+    try transfer(target.revision, copy: true)
+    let copied = try other.load(target.id)
+    try check(copied.rows.count == 3 && copied.rows[1].id != first.id && copied.rows[2].id != second.id)
+    try check(copied.rows[1].content == first.content && copied.rows[2].depth == 1)
+    try transfer(copied.revision, copy: false)
+    try check(try other.load(doc.id).rows == [edited[2]])
+    let moved = try other.load(target.id)
+    try check(Array(moved.rows.suffix(2)) == Array(edited.prefix(2)))
+    try check(try store.db.one("SELECT count(*) FROM row_assets") { try $0.number(0) } == 3)
+
+    let assetLocation = try store.assetURL(asset)
+    try files.removeItem(at: assetLocation)
+    try files.createSymbolicLink(at: assetLocation, withDestinationURL: alias)
+    reject { _ = try store.assetURL(asset) }
+    try store.db.run("UPDATE assets SET path='../바깥' WHERE id=?", [replacement])
+    reject { _ = try store.assetURL(replacement) }
+    try store.db.run("UPDATE rows SET parent_id=id WHERE id=?", [first.id])
+    reject { _ = try other.load(target.id) }
+    print("워크스페이스 재열기, 계층, 원본·링크, 판 충돌과 가지 이동 원자성 통과")
+}
