@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkWorkspaceSidebar() throws {
+    checkSidebarSpaces()
     let view = WorkspaceSidebar(name: "회의")
     let window = NSWindow(contentRect: view.frame, styleMask: .titled, backing: .buffered, defer: false)
     window.contentView = view

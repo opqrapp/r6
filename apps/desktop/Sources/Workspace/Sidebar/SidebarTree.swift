@@ -7,6 +7,43 @@ final class SidebarTree: NSOutlineView {
     private var lastRightEdge: CGFloat = 0
     private var rightEdge: CGFloat { enclosingScrollView?.contentView.bounds.maxX ?? visibleRect.maxX }
 
+    func install(in owner: WorkspaceSidebar, scroll: NSScrollView) {
+        scroll.frame = owner.bounds
+        scroll.autoresizingMask = [.width, .height]
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = self
+        owner.addSubview(scroll)
+
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("entry"))
+        column.resizingMask = .autoresizingMask
+        column.minWidth = 0
+        addTableColumn(column)
+        outlineTableColumn = column
+        headerView = nil
+        style = .inset
+        backgroundColor = .clear
+        rowHeight = 26
+        indentationPerLevel = 13
+        allowsEmptySelection = true
+        setAccessibilityLabel("워크스페이스 탐색기")
+    }
+
+    func fitColumn() {
+        guard let scroll = enclosingScrollView, let column = outlineTableColumn else { return }
+        let depth = (0..<numberOfRows).reduce(0) { max($0, level(forRow: $1)) }
+        let width = 124 + CGFloat(depth) * indentationPerLevel
+        let shrinking = width < column.minWidth
+        column.minWidth = width
+        // Shrink the document view too, or a collapsed folder can leave every name offscreen.
+        if shrinking { frame.size.width = scroll.contentSize.width }
+        sizeLastColumnToFit()
+        tile()
+        window?.invalidateCursorRects(for: self)
+    }
+
     override func frameOfOutlineCell(atRow row: Int) -> NSRect {
         guard row >= 0, row < numberOfRows else { return .zero }
         var frame = super.frameOfOutlineCell(atRow: row)
