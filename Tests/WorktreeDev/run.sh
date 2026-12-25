@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+mkdir -p .build
+fixture=$(mktemp -d "$PWD/.build/worktree [dev].XXXXXXXX")
+trap 'find "$fixture" -depth -delete' EXIT
+mkdir -p "$fixture"/{script,bin,apps/desktop,apps/server}
+cp script/{build_and_run,dev_worktree,server,swift_sources}.sh "$fixture/script/"
+cp apps/desktop/Info.plist "$fixture/apps/desktop/"
+cd "$fixture"
+
+# Use real Git directory resolution without registering any worktree in the checkout.
+export GIT_COMMON_DIR="$PWD/repository" GIT_DIR="$PWD/repository"
+mkdir -p repository/{objects,refs} first second
+for dir in repository first second; do
+  printf 'ref: refs/heads/main\n' > "$dir/HEAD"
+done
+
+# Exercise packaging without starting an app, building the products or reading credentials.
+export PATH="$PWD/bin:$PATH"
+printf '#!/bin/bash\nexit 0\n' > script/build_core.sh
+cat > bin/tool <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+case "${0##*/}" in
+  xcrun)
+    if [[ $1 == swiftc ]]; then
+      touch .build/r6
+    else
+      [[ $1 == swift && $2 == -e && -f "$4/active" ]]
+      echo "$4" >> terminated
+      unlink "$4/active"
+    fi ;;
+  go) [[ $1 == build && $2 == -o ]]; touch "$3" ;;
+  codesign) [[ -e $4 ]]; echo "$4" >> signed ;;
+  fnox) exit 1 ;;
+esac
+EOF
+chmod +x script/build_core.sh bin/tool
+for tool in xcrun go codesign fnox; do ln -s tool "bin/$tool"; done
+
+expect_rejection() {
+  local status=0
+  "$@" 2>error || status=$?
+  [[ $status == 2 && -s error ]]
+}
+
+value() {
+  plutil -extract "$2" raw "$1/Contents/Info.plist"
+}
+
+build=./script/build_and_run.sh
+dev="$PWD/dist/dev/r6 Dev.app"
+sync="$PWD/dist/dev-sync/r6 Dev Sync.app"
+expect_rejection "$build" --build --with-sync
+expect_rejection "$build" --stop
+"$build" --build
+[[ $(value "$dev" CFBundleIdentifier) == com.opqrapp.r6.dev ]]
+[[ $(value "$dev" CFBundleDocumentTypes.0.LSHandlerRank) == Owner ]]
+[[ ! -e repository/r6-dev-id ]]
+
+GIT_DIR="$PWD/first"
+expect_rejection ./script/server.sh dev run
+expect_rejection "$build" --channel beta --build --with-sync
+expect_rejection "$build" --channel prod --stop
+expect_rejection "$build" --with-sync --stop
+"$build" --channel beta --build
+"$build" --channel prod --build
+[[ $(value "dist/beta/r6 Beta.app" CFBundleIdentifier) == com.opqrapp.r6.beta ]]
+[[ $(value dist/prod/r6.app CFBundleIdentifier) == com.opqrapp.r6.prod ]]
+"$build" --stop
+[[ ! -e first/r6-dev-id ]]
+"$build" --build
+id="com.opqrapp.r6.dev.$(cat first/r6-dev-id)"
+[[ $(value "$dev" CFBundleIdentifier) == "$id" ]]
+[[ $(value "$dev" CFBundleName) == "r6 Dev · ${PWD##*/}" ]]
+[[ ! -e "$dev/Contents/Helpers" ]]
+"$build" --with-sync --build
+[[ $(value "$sync" CFBundleIdentifier) == "$id.sync" ]]
+[[ $(value "$sync" CFBundleName) == "r6 Dev Sync · ${PWD##*/}" ]]
+[[ $(tail -n 2 signed) == "$sync/Contents/Helpers/r6-sync-server"$'\n'"$sync" ]]
+for bundle in "$dev" "$sync"; do
+  for type in 0 1; do
+    [[ $(value "$bundle" "CFBundleDocumentTypes.$type.LSHandlerRank") == Alternate ]]
+  done
+done
+
+# Mimic a running app in each bundle and a third one in another checkout.
+cat > bin/ps <<'EOF'
+#!/bin/bash
+echo "  41 $PWD/other/dist/dev/r6 Dev.app/Contents/MacOS/r6"
+for app in dist/*/*.app; do
+  if [[ -f "$app/active" ]]; then echo "  42 $PWD/$app/Contents/MacOS/r6"; fi
+done
+EOF
+chmod +x bin/ps
+touch "$dev/active" "$sync/active"
+"$build" --stop > stopped
+[[ $(cat terminated) == "$dev"$'\n'"$sync" ]]
+grep -Fxq "$HOME/Library/Application Support/$id" stopped
+grep -Fxq "$HOME/Library/Application Support/$id.sync" stopped
+
+GIT_DIR="$PWD/second"
+source ./script/dev_worktree.sh
+worktree_dev_id > first-id &
+other=$!
+worktree_dev_id > other-id
+wait "$other"
+cmp first-id other-id
+"$build" --build
+[[ $(value "$dev" CFBundleIdentifier) != "$id" ]]
+echo broken > second/r6-dev-id
+if "$build" --build 2>error; then exit 1; fi
+grep -Fq '워크트리 식별자' error
+echo '개발 워크트리별 앱과 서버 격리 검사 통과'
