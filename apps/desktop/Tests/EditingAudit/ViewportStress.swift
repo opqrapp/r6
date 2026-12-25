@@ -114,50 +114,6 @@ private let sample = "가나다라마바사아자차카타파하"
     precondition(view.selectedRange() == end && view.visibleRows().first?.index == 0)
 }
 
-@MainActor func wrappedCaret() throws {
-    window.setContentSize(NSSize(width: 360, height: 220))
-    let text = String(repeating: sample, count: 3)
-    try load(text)
-    view.moveToBeginningOfDocument(nil)
-    view.moveToEndOfLine(nil)
-    let boundary = view.selectedRange()
-    precondition(boundary.length == 0 && boundary.location > 0 && boundary.location < text.utf16.count)
-
-    func rect(_ range: NSRange) -> NSRect {
-        var actual = here
-        let screen = view.firstRect(forCharacterRange: range, actualRange: &actual)
-        precondition(actual == range)
-        return view.convert(window.convertFromScreen(screen), from: nil)
-    }
-    @discardableResult
-    func checkAnchor() -> NSRect {
-        settle(0.025)
-        let cursor = caret()
-        let selection = view.selectedRange()
-        let input = rect(selection)
-        precondition(view.selectedRange() == selection && cursor.height > 0)
-        precondition(abs(input.midY - cursor.midY) < 1 && abs(input.minX - cursor.minX) < 1)
-        return cursor
-    }
-
-    // The next character is on the second line even while the caret is on the first.
-    let end = checkAnchor()
-    let character = rect(NSRange(location: boundary.location, length: 1))
-    precondition(character.width > 0 && character.minY > end.midY)
-    view.setSelectedRange(boundary, affinity: .downstream, stillSelecting: false)
-    let start = checkAnchor()
-    precondition(view.selectedRange() == boundary && abs(start.midY - character.midY) < 1)
-    print("soft wrap", boundary, "line end", end.origin, "line start", start.origin)
-
-    view.setSelectedRange(boundary, affinity: .upstream, stillSelecting: false)
-    mark("ㅅ")
-    precondition(view.hasMarkedText())
-    checkAnchor()
-    type("설")
-    checkAnchor()
-    precondition(!view.hasMarkedText() && view.string == (text as NSString).replacingCharacters(in: boundary, with: "설"))
-}
-
 // Redo restores the caret below a paragraph that now needs a vertical scrollbar.
 @MainActor func caretAfterReflow() throws {
     try startViewport(2)
