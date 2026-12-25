@@ -1,0 +1,22 @@
+# Keep the sync points recorded by attachment backups after L1 compaction.
+l0-retention: 24h
+snapshot:
+  retention: 48h
+
+socket:
+  enabled: true
+  path: /run/r6-litestream/control.sock
+
+dbs:
+  - dir: /var/lib/r6-sync/v2
+    pattern: "*.sqlite"
+    recursive: true
+    watch: true
+    meta-dir: /var/lib/r6-litestream
+    replica:
+      type: s3
+      bucket: "${R2_BACKUP_BUCKET}"
+      endpoint: "${R2_ENDPOINT}"
+      region: auto
+      force-path-style: true
+      path: "${R6_BACKUP_PREFIX}/v2"
