@@ -26,6 +26,7 @@ private final class DocumentSession {
 final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     let store: WorkspaceStore
     let sidebar: WorkspaceSidebar
+    let syncUI = WorkspaceSyncUI()
     private let body = NSView()
     private let title = NSTextField(labelWithString: "")
     private let status = WorkspaceButton(title: "", target: nil, action: nil)
@@ -88,7 +89,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         attach.toolTip = "파일 첨부"
         attach.target = self
         attach.action = #selector(attachFile(_:))
-        let bar = NSStackView(views: [title, status, attach])
+        let bar = NSStackView(views: [title, status, syncUI.button, attach])
         bar.distribution = .fill
         bar.spacing = 14
         let line = NSBox()
@@ -116,6 +117,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     func start() throws {
         entries = try store.entries()
+        syncUI.start(in: self)
         let preferred = UserDefaults.standard.string(forKey: lastDocumentKey)
         let documents = entries.filter { $0.kind == .document }
         var message = "왼쪽에서 문서를 만들거나 기존 개요를 가져오세요."
@@ -278,6 +280,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         autosave?.cancel()
+        syncUI.stop()
         onClose?()
     }
 }
