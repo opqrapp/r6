@@ -47,6 +47,7 @@ func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
             throw WorkspaceIssue("다시 연 창에서 같은 사본의 문서와 본문, 입력 위치를 복원하지 못했습니다.")
         }
 
+        try await checkWorkspaceExplorer(application, first: restored)
         application.logout(nil)
         for _ in 0..<200 {
             try await Task.sleep(for: .milliseconds(25))
