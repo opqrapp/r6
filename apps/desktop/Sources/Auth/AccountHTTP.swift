@@ -1,0 +1,102 @@
+import Foundation
+
+enum AccountError: LocalizedError, Equatable {
+    case authentication, notFound, invalid, size, configuration, browser, timeout, differentUser
+    case rejected(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .authentication: "로그인 정보를 확인할 수 없습니다. Google로 다시 로그인하세요."
+        case .notFound: "워크스페이스를 찾을 수 없거나 접근 권한이 없습니다."
+        case .invalid: "서버의 응답을 확인할 수 없습니다."
+        case .size: "계정 정보가 너무 큽니다."
+        case .configuration: "서버의 Google 로그인이 설정되지 않았습니다. OAuth 설정을 확인하세요."
+        case .browser: "로그인 브라우저를 열 수 없습니다. 기본 브라우저와 네트워크 설정을 확인하세요."
+        case .timeout: "로그인 시간이 지났습니다. 다시 시도하세요."
+        case .differentUser: "이전에 열어 둔 문서가 있습니다. 같은 Google 계정으로 다시 로그인하세요."
+        case .rejected(409): "요청한 워크스페이스의 등록 정보가 일치하지 않습니다."
+        case .rejected(429): "요청이 너무 많습니다. 잠시 후 다시 시도하세요."
+        case .rejected(507): "서버의 저장 공간이 부족합니다."
+        case .rejected(let status): "서버에서 요청을 처리하지 못했습니다 (\(status))."
+        }
+    }
+}
+
+private final class AccountTransfer: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+enum AccountHTTP {
+    static let limit = 2 << 20
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 35
+        return URLSession(configuration: config, delegate: AccountTransfer(), delegateQueue: nil)
+    }()
+
+    static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { value in
+            let text = try value.singleValueContainer().decode(String.self)
+            let format = Date.ISO8601FormatStyle(includingFractionalSeconds: text.contains("."))
+            return try format.parse(text)
+        }
+        do { return try decoder.decode(type, from: data) }
+        catch { throw AccountError.invalid }
+    }
+
+    static func send(_ method: String, server: String, path: String, token: String? = nil,
+                     query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
+        try Task.checkCancellation()
+        guard let base = URL(string: server), server == AppChannel.current.server else {
+            throw AccountError.invalid
+        }
+        let url = base.appending(path: "v1/" + path)
+        var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query))
+        request.httpMethod = method
+        if let profile = WorktreeProfile.current {
+            guard let helper = profile.server, helper.isRunning else { throw AccountError.configuration }
+            request.setValue(helper.token, forHTTPHeaderField: "X-R6-Worktree")
+        }
+        if let token {
+            guard (1...4096).contains(token.utf8.count), token.utf8.allSatisfy({ (33...126).contains($0) })
+            else { throw AccountError.authentication }
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        }
+        if let body {
+            guard body.count <= 64 << 10 else { throw AccountError.size }
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AccountError.invalid }
+        switch http.statusCode {
+        case 401: throw AccountError.authentication
+        case 404: throw AccountError.notFound
+        case 200...299, 503: break
+        default: throw AccountError.rejected(http.statusCode)
+        }
+        guard response.expectedContentLength <= limit else { throw AccountError.size }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw AccountError.size }
+            data.append(byte)
+        }
+        try Task.checkCancellation()
+        if http.statusCode == 503 {
+            if let value = try? decode([String: String].self, from: data), value["error"] == "google-not-configured" {
+                throw AccountError.configuration
+            }
+            throw AccountError.rejected(503)
+        }
+        return data
+    }
+}
