@@ -125,8 +125,8 @@ private let sample = "가나다라마바사아자차카타파하"
     return found
 }
 
-// Keep every observation from the exploratory run. Check caret disappearance
-// separately from soft-wrap affinity, partial clipping and exact paint coordinates.
+// Count each defect once per trial. A paint-only difference can be a subpixel
+// rounding error in the cached fragment and stays visible in the diagnostics.
 @MainActor func viewportStress(seed: UInt64) throws -> Int {
     let pool = Array("UUUDDNNTOudBBFZZYLRllrrsqeiXAX가나bfkvPQCCEIHHppggjjWVmmhtw")
     var random = EditRandom(state: seed)
@@ -154,7 +154,7 @@ private let sample = "가나다라마바사아자차카타파하"
                     seen.insert(issue)
                 }
             }
-            if !seen.subtracting(["anchor", "outsideY", "paint"]).isEmpty { failed += 1 }
+            if !seen.subtracting(["paint"]).isEmpty { failed += 1 }
         }
     }
     print("viewport", seed, "84 × 25 failed", failed, counts.sorted { $0.key < $1.key })
