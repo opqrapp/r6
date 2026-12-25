@@ -29,12 +29,15 @@ export R6_SYNC_TOKEN
 
 종료 신호를 받으면 이미 빈 결과를 확인한 대기 조회는 빈 페이지로 정상 응답합니다. 앱은 동일한 커서로 다음 요청을 보냅니다. 인증된 `HEAD /changes`의 `X-R6-Transfer-Active` 값이 `1`이면 전송이 진행 중이므로 교체를 보류합니다.
 
-저장소 루트에서 아래 명령으로 실제 VM에 접속하지 않고 검사합니다. 첫 명령은 실제 서버 프로세스 두 개를 차례로 실행하고, 나머지는 설치 환경과 배포 API를 모사합니다.
+[GitHub Actions 자동 배포](../../docs/sync-environments.md#github-actions-자동-배포)는 베타와 운영에서 각각 서버를 빌드합니다. 운영은 베타에서 검증한 서버 코드와 일치하는 정식 릴리스 태그를 사용합니다. 각 환경은 새로 빌드한 실행 파일로 소켓 인계를 검사한 뒤 그 파일을 배포합니다.
+
+저장소 루트에서 아래 명령으로 실제 VM에 접속하지 않고 검사합니다. 첫 명령은 실제 서버 프로세스 두 개를 차례로 실행합니다. 나머지는 설치 환경과 배포 API를 모사하고 임시 Git 저장소에서 릴리스 대상을 확인합니다.
 
 ```sh
 ./script/test.sh --sync --no-motion
 apps/server/deploy/test.sh
 uv run --script script/ops/test_ops.py
+python3 script/ops/test_promotion.py
 ```
 
 ## 데이터와 복구
