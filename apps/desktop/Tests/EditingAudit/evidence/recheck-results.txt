@@ -1,0 +1,182 @@
+== 동일한 네 경로 · abaebcb ==
+motion true
+FAIL 271828183/260 reduced EGFABCD expected EFGACBD
+FAIL 161803399/43 tbsUTi ["anchor", "outsideY"] caret (106.14, 630.0, 0.0, 24.0) bottom 640.0
+FAIL 161803399/81 jljhq ["outsideY"] caret (147.0, 5232.0, 0.0, 24.0) bottom 5250.0
+FAIL 244948973/53 BjjBtNw가jZ ["anchor", "hidden", "outsideY", "paint", "wrongLine"] caret (0.0, 0.0, 0.0, 0.0) bottom 4074.0
+failed 4
+motion false
+FAIL 271828183/260 reduced EGFABCD expected EFGACBD
+FAIL 161803399/43 tbsUTi ["anchor", "outsideY"] caret (106.14, 630.0, 0.0, 24.0) bottom 640.0
+FAIL 161803399/81 jljhq ["outsideY"] caret (147.0, 5232.0, 0.0, 24.0) bottom 5250.0
+FAIL 244948973/53 BjjBtNw가jZ ["anchor", "hidden", "outsideY", "paint", "wrongLine"] caret (0.0, 0.0, 0.0, 0.0) bottom 4074.0
+failed 4
+exit 1
+
+== 동일한 네 경로 · 수정 후 ==
+motion true
+PASS 271828183/260 reduced EFGACBD expected EFGACBD
+PASS 161803399/43 tbsUTi [] caret (106.14, 630.0, 0.0, 24.0) bottom 714.0
+PASS 161803399/81 jljhq [] caret (147.0, 5466.0, 0.0, 24.0) bottom 5526.0
+PASS 244948973/53 BjjBtNw가jZ [] caret (138.57, 4036.5947611710326, 0.0, 24.0) bottom 4074.0
+failed 0
+motion false
+PASS 271828183/260 reduced EFGACBD expected EFGACBD
+PASS 161803399/43 tbsUTi [] caret (106.14, 630.0, 0.0, 24.0) bottom 714.0
+PASS 161803399/81 jljhq [] caret (147.0, 5466.0, 0.0, 24.0) bottom 5526.0
+PASS 244948973/53 BjjBtNw가jZ [] caret (138.57, 4036.5947611710326, 0.0, 24.0) bottom 4074.0
+failed 0
+
+== 다중 선택 · 모션별 구조 검사 및 별도 SQLite 확인 ==
+동일한 시드에 대한 모션 켬·끔 수치가 일치함. 아래는 설정 한 가지 기준.
+seed trials changed-before changed-after invalid-order-before invalid-order-after expanded-on-undo
+618033989 300 210 210 1 0 18
+271828183 300 205 204 1 0 9
+314159269 300 217 217 0 0 11
+141421357 300 200 200 0 0 14
+161803399 300 207 207 0 0 6
+173205083 300 204 204 0 0 13
+223606797 300 198 198 1 0 12
+244948973 300 205 205 0 0 13
+264575131 300 210 210 0 0 10
+316227767 300 219 219 1 0 9
+3886826713 300 219 219 0 0 16
+9876543201 300 227 227 0 0 14
+565685425 300 218 217 1 0 8
+11235813213455 300 202 201 1 0 16
+7046029254386353131 300 213 212 1 0 11
+total 4500 3154 3150 7 0 180
+이전 기준의 방향 경보 2건. A와 F 모두 형제 중 한 칸 내려감.
+316227767 91 ["direction"] folded ["B", "H"] selected ["A", "F"] outline true down after ["0E", "1G", "1F", "0A", "1B", "2C", "1D", "0H", "1I", "0J"]
+9876543201 267 ["direction"] folded ["A"] selected ["A", "F"] outline true down after ["0E", "1G", "1F", "0A", "1B", "2C", "1D", "0H", "1I", "0J"]
+on
+pairs up motion true ["expected": 40]
+pairs down motion true ["expected": 40]
+motion true reduced CE outline shortcut true before 0A 1B 1C 1D 0E 1F 1G after 0E 1F 1G 0A 1C 1B 1D id+sqlite+reopen+history=OK
+motion true original CE outline shortcut true before 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J after 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J id+sqlite+reopen+history=OK
+after mouse selection 0E 1F 1G 0A 1C 1B 1D
+guards and returned IDs OK
+off
+pairs up motion false ["expected": 40]
+pairs down motion false ["expected": 40]
+motion false reduced CE outline shortcut true before 0A 1B 1C 1D 0E 1F 1G after 0E 1F 1G 0A 1C 1B 1D id+sqlite+reopen+history=OK
+motion false original CE outline shortcut true before 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J after 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J id+sqlite+reopen+history=OK
+after mouse selection 0E 1F 1G 0A 1C 1B 1D
+guards and returned IDs OK
+
+== 회귀 검사 · 최종 실행 ==
+ok listed=0 picked=19 executed=19 passed=19 failed=0 skipped=0 refused=0
+script/test.sh  exit 0
+motion on
+first scrollbar caret (60.45142328739166, 252.0, 0.0, 24.0) bottom 312.0 []
+reflow during input caret (106.14, 630.0, 0.0, 24.0) bottom 714.0 []
+reopen trailing blank caret (147.0, 5466.0, 0.0, 24.0) bottom 5526.0 []
+undo multiline input caret (138.57, 4036.5947611710326, 0.0, 24.0) bottom 4074.0 []
+undo character deletion caret (160.6821048259735, 1410.0, 0.0, 24.0) bottom 1500.0 []
+editing-audit  exit 0
+reader 0 {5231, 0} (0.0, 0.0, 743.0, 640.0)
+matrix 0 true 225 0
+reader 1 {5231, 0} (0.0, 0.0, 760.0, 640.0)
+matrix 1 true 225 0
+motion off
+first scrollbar caret (60.45142328739166, 252.0, 0.0, 24.0) bottom 312.0 []
+reflow during input caret (106.14, 630.0, 0.0, 24.0) bottom 714.0 []
+reopen trailing blank caret (147.0, 5466.0, 0.0, 24.0) bottom 5526.0 []
+undo multiline input caret (138.57, 4036.5947611710326, 0.0, 24.0) bottom 4074.0 []
+undo character deletion caret (160.6821048259735, 1410.0, 0.0, 24.0) bottom 1500.0 []
+editing-audit  exit 0
+reader 0 {5231, 0} (0.0, 0.0, 743.0, 640.0)
+matrix 0 false 225 0
+reader 1 {5231, 0} (0.0, 0.0, 760.0, 640.0)
+matrix 1 false 225 0
+
+== 시드 검사 · 모션 및 스크롤바별로 실행 수 집계 ==
+로그의 0은 실패가 없음을 표시한다. 위 구조 검사 표의 시드 15개를 모두 확인했다.
+motion on
+legacy stress seeds 15 steps 75000 failed 0
+legacy viewport seeds 15 steps 31500 failed 0
+overlay viewport seeds 15 steps 31500 failed 0
+edges cases 165 failed 0
+probes cases 360 failed 0
+ranges cases 3750 failed 0
+composition cases 15000 failed 0
+file reopens 11250 failed 0
+SQLite steps 10800 failed 0
+extra composition cases 15000 failed 0
+motion off
+legacy stress seeds 15 steps 75000 failed 0
+legacy viewport seeds 15 steps 31500 failed 0
+overlay viewport seeds 15 steps 31500 failed 0
+edges cases 165 failed 0
+probes cases 360 failed 0
+ranges cases 3750 failed 0
+composition cases 15000 failed 0
+file reopens 11250 failed 0
+SQLite steps 10800 failed 0
+extra composition cases 15000 failed 0
+
+== 화면 검사 · 전체 시드별 결과 ==
+legacy on
+viewport 618033989 84 × 25 failed 0 []
+viewport 271828183 84 × 25 failed 0 []
+viewport 314159269 84 × 25 failed 0 []
+viewport 141421357 84 × 25 failed 0 []
+viewport 161803399 84 × 25 failed 0 []
+viewport 173205083 84 × 25 failed 0 []
+viewport 223606797 84 × 25 failed 0 []
+viewport 244948973 84 × 25 failed 0 []
+viewport 264575131 84 × 25 failed 0 []
+viewport 316227767 84 × 25 failed 0 []
+viewport 3886826713 84 × 25 failed 0 []
+viewport 9876543201 84 × 25 failed 0 []
+viewport 565685425 84 × 25 failed 0 []
+viewport 11235813213455 84 × 25 failed 0 []
+viewport 7046029254386353131 84 × 25 failed 0 []
+overlay on
+viewport 618033989 84 × 25 failed 0 []
+viewport 271828183 84 × 25 failed 0 []
+viewport 314159269 84 × 25 failed 0 []
+viewport 141421357 84 × 25 failed 0 []
+viewport 161803399 84 × 25 failed 0 []
+viewport 173205083 84 × 25 failed 0 []
+viewport 223606797 84 × 25 failed 0 []
+viewport 244948973 84 × 25 failed 0 []
+viewport 264575131 84 × 25 failed 0 []
+viewport 316227767 84 × 25 failed 0 []
+viewport 3886826713 84 × 25 failed 0 []
+viewport 9876543201 84 × 25 failed 0 []
+viewport 565685425 84 × 25 failed 0 []
+viewport 11235813213455 84 × 25 failed 0 []
+viewport 7046029254386353131 84 × 25 failed 0 []
+legacy off
+viewport 618033989 84 × 25 failed 0 []
+viewport 271828183 84 × 25 failed 0 []
+viewport 314159269 84 × 25 failed 0 []
+viewport 141421357 84 × 25 failed 0 []
+viewport 161803399 84 × 25 failed 0 []
+viewport 173205083 84 × 25 failed 0 []
+viewport 223606797 84 × 25 failed 0 []
+viewport 244948973 84 × 25 failed 0 []
+viewport 264575131 84 × 25 failed 0 []
+viewport 316227767 84 × 25 failed 0 []
+viewport 3886826713 84 × 25 failed 0 []
+viewport 9876543201 84 × 25 failed 0 []
+viewport 565685425 84 × 25 failed 0 []
+viewport 11235813213455 84 × 25 failed 0 []
+viewport 7046029254386353131 84 × 25 failed 0 []
+overlay off
+viewport 618033989 84 × 25 failed 0 []
+viewport 271828183 84 × 25 failed 0 []
+viewport 314159269 84 × 25 failed 0 []
+viewport 141421357 84 × 25 failed 0 []
+viewport 161803399 84 × 25 failed 0 []
+viewport 173205083 84 × 25 failed 0 []
+viewport 223606797 84 × 25 failed 0 []
+viewport 244948973 84 × 25 failed 0 []
+viewport 264575131 84 × 25 failed 0 []
+viewport 316227767 84 × 25 failed 0 []
+viewport 3886826713 84 × 25 failed 0 []
+viewport 9876543201 84 × 25 failed 0 []
+viewport 565685425 84 × 25 failed 0 []
+viewport 11235813213455 84 × 25 failed 0 []
+viewport 7046029254386353131 84 × 25 failed 0 []
