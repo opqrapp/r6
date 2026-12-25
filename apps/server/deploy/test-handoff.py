@@ -1,5 +1,5 @@
 """Exercise socket activation on macOS and Linux without a VM, systemd or user data."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 from http.client import HTTPConnection, HTTPResponse
 import json
@@ -179,6 +179,9 @@ def exercise(binary, listener, data):
     seed = request(port, "POST", body=SEED)
     with server(binary, listener, data) as process:
         assert payload(seed) == {"seq": 1}
+        for path in (data / "v2/catalog.sqlite", data / "v2" / SPACE / "workspace.sqlite"):
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",), path
         receive(request(port, "HEAD", token=PROBE), 401)
         receive(request(port, "HEAD", STATUS), 401)
         probe = request(port, "GET", STATUS + "?wait=20", token=PROBE)

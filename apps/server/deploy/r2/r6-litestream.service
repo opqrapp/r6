@@ -1,0 +1,26 @@
+[Unit]
+Description=r6 SQLite replication to R2
+After=network-online.target r6-sync.service
+Wants=network-online.target
+
+[Service]
+User=r6-sync
+Group=r6-sync
+EnvironmentFile=/etc/r6-r2.env
+RuntimeDirectory=r6-litestream
+RuntimeDirectoryMode=0700
+StateDirectory=r6-litestream
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -I /opt/r6/r2/backup.py replicate
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=120s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/r6-sync/v2
+
+[Install]
+WantedBy=multi-user.target

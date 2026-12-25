@@ -16,7 +16,11 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "apps/server"
 RECEIPT = ROOT / ".build/release/verified-beta"
 BACKUPS = Path.home() / "Library/Application Support/r6-backups"
-FILES = ("r6-server", "r6-backup", "r6-data", "r6-sync.service", "r6-sync.socket", "install.sh")
+FILES = (
+    "r6-server", "r6-backup", "r6-data", "r6-sync.service", "r6-sync.socket", "install.sh",
+    "r2/assets.py", "r2/backup.py", "r2/configure.py", "r2/restore.py", "r2/setup.sh",
+    "r2/install-litestream.sh", "r2/litestream.yml", "r2/r6-litestream.service", "r2/r6-r2@.service", "r2/r6-r2.timer",
+)
 PADDING = ["-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256"]
 
 
@@ -57,6 +61,7 @@ def staged(vm, bundle, token):
     if not re.fullmatch(r"/tmp/r6\.[A-Za-z0-9]{10}", stage):
         raise SystemExit("VM 임시 폴더를 확인할 수 없습니다.")
     try:
+        vm.run(["mkdir", "r2"], cwd=stage, check=True)
         for name, data in bundle.items():
             vm.write_file(f"{stage}/{name}", data, mode=0o600)
         checks = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in bundle.items())

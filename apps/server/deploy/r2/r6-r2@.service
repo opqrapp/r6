@@ -1,0 +1,19 @@
+[Unit]
+Description=r6 R2 attachments and database verification (%i)
+After=network-online.target r6-litestream.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=r6-sync
+Group=r6-sync
+EnvironmentFile=/etc/r6-r2.env
+StateDirectory=r6-litestream
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -I /opt/r6/r2/backup.py %i
+TimeoutStartSec=2h
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict

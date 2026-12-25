@@ -32,6 +32,14 @@ environment=/etc/r6-sync.env
 backup=/usr/local/sbin/r6-backup
 data_tool=/usr/local/sbin/r6-data
 targets=("$service" "$socket" "$environment" "$backup" "$data_tool")
+r2_targets=("$base/r2/"{assets.py,backup.py,configure.py,restore.py,setup.sh,install-litestream.sh,litestream.yml}
+            /etc/systemd/system/{r6-litestream.service,r6-r2@.service,r6-r2.timer})
+targets+=("${r2_targets[@]}")
+for target in "${r2_targets[@]}"; do
+    file=r2/${target##*/}
+    [[ -f $file && ! -L $file && -s $file ]] || { echo "$file 파일을 확인하세요." >&2; exit 1; }
+done
+r2_changed=no
 rollback=no
 
 # Replace each file or symlink by rename on its own filesystem.
@@ -45,6 +53,12 @@ replace_file() {
 link_release() {
     ln -sfn "$1" "$base/.next"
     mv -Tf "$base/.next" "$base/$2"
+}
+
+refresh_r2() {
+    if [[ $r2_changed == yes && -f /etc/r6-r2.env ]]; then
+        systemctl try-restart r6-litestream.service r6-r2.timer
+    fi
 }
 
 # Only installed executables in digest directories belong to this installer.
@@ -124,6 +138,7 @@ restore() {
         fi
     done
     systemctl daemon-reload
+    refresh_r2
     systemctl reset-failed "$unit" || true
     systemctl restart "$unit"
     verify "$old/r6-server"
@@ -189,7 +204,15 @@ fi
 rollback=yes
 replace_file r6-data "$data_tool" 0755
 replace_file r6-backup "$backup" 0755
-if ! cmp -s r6-sync.service "$service" || ! cmp -s r6-sync.socket "$socket"; then
+install -d -m 0755 "$base/r2"
+for target in "${r2_targets[@]}"; do
+    file=r2/${target##*/}
+    if ! cmp -s "$file" "$target"; then
+        replace_file "$file" "$target" 0644
+        r2_changed=yes
+    fi
+done
+if [[ $r2_changed == yes ]] || ! cmp -s r6-sync.service "$service" || ! cmp -s r6-sync.socket "$socket"; then
     replace_file r6-sync.service "$service" 0644
     replace_file r6-sync.socket "$socket" 0644
     systemctl daemon-reload >&2
@@ -203,6 +226,7 @@ else
 fi
 systemctl is-active --quiet "$socket_unit"
 verify "$release/r6-server"
+refresh_r2
 if [[ $mode == transition ]]; then systemctl enable "$socket_unit" "$unit" >&2; fi
 rollback=no
 prune_releases

@@ -49,6 +49,8 @@ jobs:
         run: go test ./...
       - name: 설치와 복구 및 운영 배포 조건 검사
         run: |
+          export LITESTREAM_BIN="$RUNNER_TEMP/r6-litestream"
+          bash apps/server/deploy/r2/install-litestream.sh "$LITESTREAM_BIN"
           apps/server/deploy/test.sh
           uv run --script script/ops/test_ops.py
           python3 script/ops/test_promotion.py
