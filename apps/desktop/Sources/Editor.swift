@@ -418,6 +418,13 @@ class OutlineEditor: NSTextView {
     // A split in a parent inserts its later parts after its children. Keep the live
     // position as a stable row ID, a part number and a UTF-16 column until commit.
     private typealias InputPoint = (id: UInt64, part: Int, column: Int)
+    private typealias InputRange = (first: InputPoint, last: InputPoint?)
+
+    private func inputRange(_ range: NSRange, in storage: NSTextStorage) -> InputRange {
+        let first = inputPoint(at: range.location, in: storage)
+        let last = range.length == 0 ? nil : inputPoint(at: NSMaxRange(range), in: storage)
+        return (first, last)
+    }
 
     private func inputPoint(at position: Int, in storage: NSTextStorage) -> InputPoint {
         let line = lines[displayLine(at: position)]
@@ -431,26 +438,35 @@ class OutlineEditor: NSTextView {
         return (id, parts.count - 1, parts.last?.utf16.count ?? 0)
     }
 
-    private func resolve(_ point: InputPoint, in tree: Outline) -> Selection? {
+    private func resolve(_ range: InputRange, in tree: Outline) -> Selection? {
+        guard let first = rowID(for: range.first, in: tree) else { return nil }
+        guard let end = range.last else { return Selection(first, range.first.column) }
+        guard let last = rowID(for: end, in: tree) else { return nil }
+        return Selection(first, range.first.column, through: last, end: end.column)
+    }
+
+    private func rowID(for point: InputPoint, in tree: Outline) -> UInt64? {
         guard let first = tree.rows.firstIndex(where: { $0.id == point.id }) else { return nil }
         let depth = tree.rows[first].depth
         let siblings = tree.rows[first...].lazy.prefix { $0.depth >= depth }.filter { $0.depth == depth }
         let row = siblings.dropFirst(point.part).first
         guard let row, point.column >= 0, point.column <= row.text.utf16.count else { return nil }
-        return Selection(row.id, point.column)
+        return row.id
     }
 
     private func commitRange(_ range: NSRange, in storage: NSTextStorage) -> NSRange? {
-        let first = inputPoint(at: range.location, in: storage)
-        let last = inputPoint(at: NSMaxRange(range), in: storage)
+        let target = inputRange(range, in: storage)
+        let selected = inputRange(selectedRange(), in: storage)
         let original = storage.mutableString.substring(with: range)
         unmarkText()
         guard !hasMarkedText(), pending == nil,
-              let a = resolve(first, in: outline), let b = resolve(last, in: outline),
-              let left = lines.first(where: { outline.rows[$0.row].id == a.first }),
-              let right = lines.first(where: { outline.rows[$0.row].id == b.first }) else { return nil }
-        let start = left.start + a.start
-        let end = right.start + b.start
+              let mapped = resolve(target, in: outline),
+              let left = lines.first(where: { outline.rows[$0.row].id == mapped.first }),
+              let right = lines.first(where: { outline.rows[$0.row].id == mapped.last }) else { return nil }
+        // unmarkText moves to the end of the mark. A redirected edit starts with the original selection.
+        if let cursor = resolve(selected, in: outline) { restore(cursor) }
+        let start = left.start + mapped.start
+        let end = right.start + mapped.end
         // A parent split may have moved one end past the other or inserted intervening rows.
         let expected = original.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: "\n")
         guard end <= storage.length, end - start == expected.utf16.count else { return nil }
@@ -632,12 +648,12 @@ class OutlineEditor: NSTextView {
             changeText(text, at: line.row, before: before, typing: typing)
             if lines.last?.start == storage.length { repairTrailingBlank() }
         } else {
-            let point = inputPoint(at: selectedRange().location, in: storage)
+            let selected = inputRange(selectedRange(), in: storage)
             pending = nil
             let parts = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             if outline.rows[line.row...lastRow].elementsEqual(parts, by: { $0.text.utf8.elementsEqual($1.utf8) }) {
                 // The composition ended without changing the tree. Keep its final caret, not the old selection.
-                present(outline, at: resolve(point, in: outline) ?? before)
+                present(outline, at: resolve(selected, in: outline) ?? before)
                 return
             }
             do {
@@ -646,7 +662,7 @@ class OutlineEditor: NSTextView {
                     present(outline, at: before)
                     return
                 }
-                let caret = resolve(point, in: tree) ?? Selection(id, parts.last?.utf16.count ?? 0)
+                let caret = resolve(selected, in: tree) ?? Selection(id, parts.last?.utf16.count ?? 0)
                 replaceTree(tree, at: caret, name: "입력", original: before)
             } catch {
                 present(outline, at: before)
@@ -672,7 +688,8 @@ class OutlineEditor: NSTextView {
                     replace(target, with: value)
                     return false
                 }
-            } else if hasMarkedText() {
+            } else if hasMarkedText() || (inputDepth > 0 && affected != selectedRange()) {
+                // Let TextKit adjust a selection outside the replacement before rebuilding the tree.
                 guard !protect(affected) else { return false }
             } else {
                 if caseSelection != nil {

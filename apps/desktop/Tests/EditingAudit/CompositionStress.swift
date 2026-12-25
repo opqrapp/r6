@@ -145,3 +145,30 @@ private enum CompositionCommand: String, CaseIterable {
     print("summary", seed, trials, counts.sorted { $0.key < $1.key })
     return counts.values.reduce(0, +)
 }
+
+@MainActor func selectedMarkBeforeReplacement() throws {
+    try loadRows([(0, "A"), (0, "B")])
+    select(1)
+    view.setMarkedText("한글", selectedRange: NSRange(location: 0, length: 1), replacementRange: here)
+    precondition(view.hasMarkedText() && view.selectedRange() == NSRange(location: 1, length: 1))
+    type("X\nY", replacing: NSRange(location: 4, length: 1))
+    precondition(!view.hasMarkedText() && view.string == "A한글\nX\nY")
+    precondition(view.selectedRange() == NSRange(location: 1, length: 1))
+    type("!")
+    let stored = try Outline(data: view.fileData()).rows
+    precondition(view.string == "A!글\nX\nY" && stored.map(\.text) == ["A!글", "X", "Y"])
+}
+
+@MainActor func selectedMarkAfterReplacement() throws {
+    try loadRows([(0, "A"), (0, "B")])
+    select(3)
+    mark("ㄱ")
+    view.setMarkedText("가\r\n나", selectedRange: NSRange(location: 0, length: 4), replacementRange: here)
+    precondition(view.hasMarkedText() && view.selectedRange() == NSRange(location: 3, length: 4))
+    type("앞\n뒤", replacing: NSRange(location: 0, length: 1))
+    precondition(!view.hasMarkedText() && view.string == "앞\n뒤\nB가\n나")
+    precondition(view.selectedRange() == NSRange(location: 5, length: 3))
+    type("!")
+    let stored = try Outline(data: view.fileData()).rows
+    precondition(view.string == "앞\n뒤\nB!" && stored.map(\.text) == ["앞", "뒤", "B!"])
+}

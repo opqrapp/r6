@@ -637,6 +637,8 @@ case "--composition", "--stress", "--edges", "--probes", "--ranges":
     guard seeds.count == arguments.count - 1 else { usage() }
     var failures = 0
     if arguments.first == "--composition" {
+        try selectedMarkBeforeReplacement()
+        try selectedMarkAfterReplacement()
         let original: [UInt64] = [1408, 661, 345067, 770077, 247, 8128, 65537, 15, 29, 20261225]
         for seed in seeds.isEmpty ? original : seeds { failures += try compositionStress(seed: seed) }
     } else if arguments.first == "--probes" {
