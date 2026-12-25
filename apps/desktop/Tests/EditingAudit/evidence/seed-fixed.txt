@@ -1,0 +1,72 @@
+최소 입력 · 모션 켬과 끔
+PASS S1-return selection {2, 0} stored "A\n한B"
+PASS S1-paste selection {3, 0} stored "A\nB한"
+PASS S1-marked selection {2, 0} stored "A\nB"
+PASS S2-protect backward true stored "A\nB\nCD"
+PASS S3-undo forward true deleted "x" undo "AxB"
+PASS S4-selection selection {2, 0} stored "AB한"
+PASS S5-marked stored "A가B"
+PASS S6-resize width 360.0 centers [48.0, 78.0, 108.0] middle hit 2 caret 108.0 anchor 108.0
+PASS S7-scroll lines 14 viewport (0.0, 236.0, 343.0, 220.0) caret (51.0, 396.0, 0.0, 24.0) selection {38, 0}
+PASS S8-indent depth 11 width 360.0 caret 201.0 row 201.0 widened 315.0
+PASS S8-marked width 360.0 row 201.0 committed 한국
+
+반복 편집 · 모션 켬
+--edges 0 1 7 42 55 103 234 777 1407 2026 8103 8675309 | 132 PASS
+seed 0 | 200 × 25 | flagged 0 [:]
+seed 7 | 200 × 25 | flagged 0 [:]
+seed 1024 | 200 × 25 | flagged 0 [:]
+seed 65535 | 200 × 25 | flagged 0 [:]
+seed 1 | 200 × 25 | flagged 0 [:]
+seed 99991 | 200 × 25 | flagged 0 [:]
+seed 314159 | 200 × 25 | flagged 0 [:]
+seed 4294967295 | 200 × 25 | flagged 0 [:]
+seed 103 | 200 × 25 | flagged 0 [:]
+seed 42 | 200 × 25 | flagged 0 [:]
+seed 777 | 200 × 25 | flagged 0 [:]
+seed 2026 | 200 × 25 | flagged 0 [:]
+
+창 크기와 스크롤바
+V5 resize line 200 caret y 5932.363636363637 anchor y 5932.363636363637 viewport 5346.5 5986.5 line and next y [5932.363636363637]
+V5 shrink height line 200 caret y 5932.363636363637 anchor y 5932.363636363637 viewport 5772.5 5992.5 line and next y [5932.363636363637]
+V5 resize line 200 caret y 5390.909090909091 anchor y 5390.909090909091 viewport 4805.0 5445.0 line and next y [5390.909090909091]
+V5 shrink height line 200 caret y 5390.909090909091 anchor y 5390.909090909091 viewport 5231.0 5451.0 line and next y [5390.909090909091]
+V6 outdent past wrapped rows line 5 caret y 228.0 anchor y 228.0 viewport 130.0 350.0 line and next y [228.0, 258.0]
+V7 scrollbar disappears [48.0, 78.0, 108.0, 138.0, 168.0]
+V8 blank after resize 291.0 291.0 273.0
+V8 blank after resize 315.0 315.0 297.0
+
+반복 편집 · 모션 끔
+--edges 0 1 7 42 55 103 234 777 1407 2026 8103 8675309 | 132 PASS
+seed 0 | 200 × 25 | flagged 0 [:]
+seed 7 | 200 × 25 | flagged 0 [:]
+seed 1024 | 200 × 25 | flagged 0 [:]
+seed 65535 | 200 × 25 | flagged 0 [:]
+seed 1 | 200 × 25 | flagged 0 [:]
+seed 99991 | 200 × 25 | flagged 0 [:]
+seed 314159 | 200 × 25 | flagged 0 [:]
+seed 4294967295 | 200 × 25 | flagged 0 [:]
+seed 103 | 200 × 25 | flagged 0 [:]
+seed 42 | 200 × 25 | flagged 0 [:]
+seed 777 | 200 × 25 | flagged 0 [:]
+seed 2026 | 200 × 25 | flagged 0 [:]
+
+임시 .r6 파일을 저장하고 다시 열어 확인한 본문
+paste disk "A\nB한"
+return disk "A\n한B"
+click disk "가\n오\n"
+click-live disk "가\n오\n"
+
+창 크기 변경 전후 배치와 입력 기준점
+wide caret (51.0, 96.0, 0.0, 24.0) centers [48.0, 78.0, 108.0] anchor (51.0, 96.0, 0.0, 24.0)
+narrow caret (51.0, 96.0, 0.0, 24.0) centers [48.0, 78.0, 108.0] anchor (51.0, 96.0, 0.0, 24.0)
+depth caret (201.0, 366.0, 0.0, 24.0) centers [48.0, 78.0, 108.0, 138.0, 168.0, 198.0, 228.0, 258.0, 288.0, 318.0, 348.0, 378.0] anchor (201.0, 366.0, 0.0, 24.0)
+reloaded caret (201.0, 366.0, 0.0, 24.0) centers [48.0, 78.0, 108.0, 138.0, 168.0, 198.0, 228.0, 258.0, 288.0, 318.0, 348.0, 378.0] anchor (201.0, 366.0, 0.0, 24.0)
+
+한글·교체 시드 검사
+SUMMARY regular 1 360 12 4320 [:]
+SUMMARY regular 400 700 16 11200 [:]
+
+자동 줄바꿈 경계에서 ⌘→를 누른 뒤 기본 NSTextView와 대조
+native {15, 0} 0 cursor (284.54999999999995, 36.0, 0.0, 21.0) firstRect (51.0, 57.0, 0.0, 21.0)
+r6 {15, 0} 0 cursor (284.54999999999995, 36.0, 0.0, 24.0) firstRect (51.0, 60.0, 0.0, 24.0)

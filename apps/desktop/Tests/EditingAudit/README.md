@@ -1,6 +1,6 @@
 # r6 편집 회귀 검사
 
-**[시드 검사에서 찾은 미해결 증상 8가지](SeedFindings.md)** · `apps/desktop/Tests/EditingAudit/run.sh --edges`로 최소 사례를 재현한다. 기존 회귀 검사와 별도로 실행하며 불일치가 하나라도 있으면 종료 코드 1을 반환한다.
+**[S1~S8 수정 결과와 재현 방법](SeedFindings.md)** · `apps/desktop/Tests/EditingAudit/run.sh --edges`로 선택 교체·다중 삭제·한글 조합·창 크기 변경을 검사한다. 기존 회귀 검사와 별도로 실행하며 불일치가 하나라도 있으면 종료 코드 1을 반환한다.
 
 ## 마지막 두 삼각형이 붙는 사례
 
