@@ -172,3 +172,19 @@ private enum CompositionCommand: String, CaseIterable {
     let stored = try Outline(data: view.fileData()).rows
     precondition(view.string == "앞\n뒤\nB!" && stored.map(\.text) == ["앞", "뒤", "B!"])
 }
+
+// AppKit determines the destination before it unmarks the CRLF. Selection and
+// movement must still target the fox after the line break becomes a single LF.
+@MainActor func movePastMarkedBreak() throws {
+    for extend in [false, true] {
+        try loadRows([(0, "🦊"), (0, "나"), (0, "")])
+        mark("ㄱ")
+        mark("\r\n")
+        if extend { view.moveRightAndModifySelection(nil) } else { view.moveRight(nil) }
+        view.finishComposition()
+        let expected = extend ? NSRange(location: 1, length: 2) : NSRange(location: 3, length: 0)
+        precondition(view.selectedRange() == expected)
+        type("!")
+        try document("CRLF move", expected: extend ? "\n!\n나\n" : "\n🦊!\n나\n")
+    }
+}

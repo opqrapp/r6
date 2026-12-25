@@ -511,6 +511,19 @@ class OutlineEditor: NSTextView {
         commitInput()
     }
 
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting flag: Bool) {
+        guard pending != nil, inputDepth == 0, hasMarkedText() else {
+            super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: flag)
+            return
+        }
+        // AppKit unmarks inside this call. Keep its original UTF-16 offsets valid
+        // until it has applied the selection, then map CRLF to the saved LF.
+        inputDepth += 1
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: flag)
+        inputDepth -= 1
+        commitInput()
+    }
+
     func finishComposition() {
         if hasMarkedText() {
             unmarkText()
