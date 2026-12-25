@@ -1,0 +1,166 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"math"
+	"net/url"
+	"os"
+	"path/filepath"
+
+	_ "modernc.org/sqlite"
+)
+
+const schema = `
+CREATE TABLE IF NOT EXISTS assets (hash TEXT PRIMARY KEY, size INTEGER NOT NULL, format TEXT NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS events (
+    seq INTEGER PRIMARY KEY CHECK (seq > 0), operation TEXT NOT NULL UNIQUE,
+    digest TEXT NOT NULL, payload TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS entries (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, parent TEXT, name TEXT NOT NULL,
+    asset TEXT, version TEXT NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS sibling_names ON entries(ifnull(parent,''),name);
+CREATE TABLE IF NOT EXISTS rows (
+    id TEXT PRIMARY KEY, document TEXT NOT NULL, parent TEXT, position INTEGER NOT NULL,
+    content TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS row_order ON rows(document,parent,position);
+`
+
+// Open only for the duration of one transaction. Subscribers hold no SQLite state.
+func openDB(ctx context.Context, dir string) (*sql.DB, error) {
+	path := filepath.Join(dir, "workspace.sqlite")
+	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path),
+		RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.ExecContext(ctx, schema); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func commit(ctx context.Context, dir string, op operation, e event) (int64, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return 0, err
+	}
+	db, err := openDB(ctx, dir)
+	if err != nil {
+		return 0, err
+	}
+	defer db.Close()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	// Lost replies must be replayed before comparing versions or applying a move.
+	var seq int64
+	var digest string
+	err = tx.QueryRowContext(ctx, "SELECT seq,digest FROM events WHERE operation=?", op.ID).Scan(&seq, &digest)
+	if err == nil {
+		if digest != e.Digest {
+			return 0, errConflict
+		}
+		return seq, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(seq),0) FROM events").Scan(&seq); err != nil {
+		return 0, err
+	}
+	if *op.Seed != (seq == 0) || seq == math.MaxInt64 {
+		return 0, errConflict
+	}
+	if err := op.apply(ctx, tx, dir); err != nil {
+		return 0, err
+	}
+	seq++
+	_, err = tx.ExecContext(ctx, "INSERT INTO events(seq,operation,digest,payload) VALUES(?,?,?,?)",
+		seq, op.ID, e.Digest, e.Payload)
+	if err != nil {
+		return 0, err
+	}
+	return seq, tx.Commit()
+}
+
+func existingDB(ctx context.Context, dir string) (*sql.DB, error) {
+	if _, err := os.Stat(filepath.Join(dir, "workspace.sqlite")); err != nil {
+		return nil, err
+	}
+	return openDB(ctx, dir)
+}
+
+// An asset upload or failed first operation can leave an unpublished workspace.
+func published(ctx context.Context, dir string) (bool, error) {
+	db, err := existingDB(ctx, dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	var exists bool
+	err = db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM events)").Scan(&exists)
+	return exists, err
+}
+
+func readPage(ctx context.Context, dir string, after int64) (page, error) {
+	var batch page
+	db, err := existingDB(ctx, dir)
+	if errors.Is(err, os.ErrNotExist) {
+		if after > 0 {
+			return batch, errConflict
+		}
+		return batch, nil
+	}
+	if err != nil {
+		return batch, err
+	}
+	defer db.Close()
+	var latest int64
+	if err := db.QueryRowContext(ctx, "SELECT coalesce(max(seq),0) FROM events").Scan(&latest); err != nil {
+		return batch, err
+	}
+	if after > latest {
+		return batch, errConflict
+	}
+	// Entries are immutable. Pin the prefix while newer writers append.
+	result, err := db.QueryContext(ctx, "SELECT seq,payload,digest FROM events WHERE seq>? AND seq<=? ORDER BY seq LIMIT 64", after, latest)
+	if err != nil {
+		return batch, err
+	}
+	defer result.Close()
+	const pageBytes = 2 << 20
+	total := 0
+	for result.Next() {
+		var e event
+		if err := result.Scan(&e.Seq, &e.Payload, &e.Digest); err != nil {
+			return batch, err
+		}
+		if len(e.Payload) > maxPayload || e.Seq-after != 1 {
+			return batch, errors.New("invalid event log")
+		}
+		if total > 0 && len(e.Payload) > pageBytes-total {
+			break
+		}
+		batch.Events = append(batch.Events, e)
+		total += len(e.Payload)
+		after = e.Seq
+		if total >= pageBytes {
+			break
+		}
+	}
+	batch.HasMore = after < latest
+	return batch, result.Err()
+}

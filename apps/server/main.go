@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -31,7 +32,10 @@ var (
 )
 
 type server struct {
-	root string
+	root      string
+	mu        sync.Mutex
+	waiters   map[string]*watch
+	transfers chan struct{}
 }
 
 func main() {
@@ -66,12 +70,16 @@ func newHandler(root, token string) (http.Handler, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
-	s := &server{root: root}
+	s := &server{root: root, waiters: make(map[string]*watch), transfers: make(chan struct{}, 4)}
 	mux := http.NewServeMux()
 	const prefix = "/v1/workspaces/{workspace}/"
+	mux.HandleFunc("HEAD "+prefix+"changes", s.head)
+	mux.HandleFunc("GET "+prefix+"changes", s.pull)
+	mux.HandleFunc("POST "+prefix+"changes", s.push)
 	mux.HandleFunc("GET "+prefix+"assets/{hash}", s.download)
 	mux.HandleFunc("PUT "+prefix+"assets/{hash}", s.upload)
 	auth := []byte("Bearer " + token)
+	// Idle long polls never hold a database connection.
 	active := make(chan struct{}, 128)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

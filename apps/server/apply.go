@@ -1,0 +1,212 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"golang.org/x/text/unicode/norm"
+)
+
+// Bound validation of accumulated state as well as individual requests.
+const (
+	maxEntries = 100_000
+	maxRows    = 250_000
+)
+
+func (op operation) apply(ctx context.Context, tx *sql.Tx, dir string) error {
+	assets := make(map[string]bool)
+	for _, a := range op.Assets {
+		info, err := os.Lstat(filepath.Join(dir, "assets", a.Hash))
+		if errors.Is(err, os.ErrNotExist) {
+			return errMissing
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() != *a.Size {
+			return errMissing
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO assets(hash,size,format) VALUES(?,?,?) ON CONFLICT(hash) DO NOTHING",
+			a.Hash, *a.Size, a.Format); err != nil {
+			return err
+		}
+		assets[a.Hash] = false
+	}
+	for _, c := range op.Changes {
+		if c.Asset != nil {
+			assets[*c.Asset] = true
+		}
+		if err := c.saveEntry(ctx, tx, op.ID); err != nil {
+			return err
+		}
+	}
+	// A seed can refer to folders and files later in the same batch.
+	files, err := checkEntries(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for _, c := range op.Changes {
+		if c.Kind == "document" {
+			if err := c.saveRows(ctx, tx, assets, files); err != nil {
+				return err
+			}
+		}
+	}
+	for _, referenced := range assets {
+		if !referenced {
+			return errInvalid
+		}
+	}
+	return nil
+}
+
+func requireChange(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errConflict
+	}
+	return nil
+}
+
+func (c change) saveEntry(ctx context.Context, tx *sql.Tx, version string) error {
+	// Swift compares canonically equivalent sibling names as equal.
+	name := norm.NFC.String(c.Name)
+	if c.Base == nil {
+		return requireChange(tx.ExecContext(ctx, `INSERT INTO entries(id,kind,parent,name,asset,version)
+			VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, c.ID, c.Kind, c.Parent, name, c.Asset, version))
+	}
+	return requireChange(tx.ExecContext(ctx, `UPDATE OR IGNORE entries SET parent=?,name=?,asset=?,version=?
+		WHERE id=? AND kind=? AND version=?`, c.Parent, name, c.Asset, version, c.ID, c.Kind, *c.Base))
+}
+
+func checkEntries(ctx context.Context, tx *sql.Tx) (map[string]bool, error) {
+	result, err := tx.QueryContext(ctx, "SELECT id,kind,coalesce(parent,'') FROM entries LIMIT ?", maxEntries+1)
+	if err != nil {
+		return nil, err
+	}
+	defer result.Close()
+	parents := make(map[string]string)
+	files := make(map[string]bool)
+	folders := make(map[string]bool)
+	for result.Next() {
+		var id, kind, parent string
+		if err := result.Scan(&id, &kind, &parent); err != nil {
+			return nil, err
+		}
+		parents[id] = parent
+		files[id] = kind == "file"
+		folders[id] = kind == "folder"
+	}
+	if err := result.Err(); err != nil {
+		return nil, err
+	}
+	if len(parents) > maxEntries {
+		return nil, errTooLarge
+	}
+	for _, parent := range parents {
+		if parent != "" && !folders[parent] {
+			return nil, errConflict
+		}
+	}
+	return files, checkTree(parents)
+}
+
+// Every parent chain must end at a root. Walking each edge once avoids recursion on deep outlines.
+func checkTree(parents map[string]string) error {
+	const (
+		visiting = 1
+		complete = 2
+	)
+	state := make(map[string]uint8, len(parents))
+	for start := range parents {
+		id := start
+		for id != "" && state[id] != complete {
+			parent, exists := parents[id]
+			if !exists || state[id] == visiting {
+				return errConflict
+			}
+			state[id] = visiting
+			id = parent
+		}
+		for id = start; id != "" && state[id] == visiting; id = parents[id] {
+			state[id] = complete
+		}
+	}
+	return nil
+}
+
+func (c change) saveRows(ctx context.Context, tx *sql.Tx, assets, files map[string]bool) error {
+	// A move removes the source before the destination can take the same IDs.
+	seen := make(map[string]bool)
+	for _, id := range c.Removed {
+		if !uuid.MatchString(id) || seen[id] {
+			return errInvalid
+		}
+		seen[id] = true
+		if err := requireChange(tx.ExecContext(ctx, "DELETE FROM rows WHERE id=? AND document=?", id, c.ID)); err != nil {
+			return err
+		}
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO rows(id,document,parent,position,content) VALUES(?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET parent=excluded.parent,position=excluded.position,content=excluded.content
+		WHERE rows.document=excluded.document`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, r := range c.Rows {
+		if seen[r.ID] || !r.valid(assets, files) {
+			return errInvalid
+		}
+		seen[r.ID] = true
+		if err := requireChange(stmt.ExecContext(ctx, r.ID, c.ID, r.Parent, *r.Position, string(r.Content))); err != nil {
+			return err
+		}
+	}
+	return checkRows(ctx, tx, c.ID)
+}
+
+func checkRows(ctx context.Context, tx *sql.Tx, doc string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id,coalesce(parent,''),position FROM rows
+		WHERE document=? ORDER BY parent,position LIMIT ?`, doc, maxRows+1)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	parents := make(map[string]string)
+	previous, next := "", 0
+	for rows.Next() {
+		var id, parent string
+		var position int
+		if err := rows.Scan(&id, &parent, &position); err != nil {
+			return err
+		}
+		if previous != parent {
+			previous, next = parent, 0
+		}
+		if position != next {
+			return errConflict
+		}
+		next++ // SQL limits this pass to maxRows+1.
+		parents[id] = parent
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(parents) == 0 {
+		return errConflict
+	}
+	if len(parents) > maxRows {
+		return errTooLarge
+	}
+	return checkTree(parents)
+}
