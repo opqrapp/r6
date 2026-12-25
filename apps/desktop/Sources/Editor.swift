@@ -26,6 +26,7 @@ class OutlineEditor: NSTextView {
     private var outline = try! Outline()
     private var lines = [Line(row: 0, start: 0, controls: .init(parent: false, collapsed: false, focused: false))]
     private var styledWidth: CGFloat = 0
+    private var keepCaretOnLiveResize = false
     private var deepestLevel = 0
     private var folded: Set<UInt64> = []
     private var focusPath: [(id: UInt64, wasFolded: Bool)] = []
@@ -147,6 +148,9 @@ class OutlineEditor: NSTextView {
         let style = NSMutableParagraphStyle()
         style.firstLineHeadIndent = indent(for: depth)
         style.headIndent = style.firstLineHeadIndent
+        // Continue AppKit's 28pt tab stops past the twelfth. A deeper indent can
+        // otherwise leave no stop for a pasted tab and collapse the text layout.
+        style.defaultTabInterval = 28
         style.minimumLineHeight = 24
         style.paragraphSpacing = RowLayout.lineHeight - style.minimumLineHeight
         return style
@@ -172,7 +176,12 @@ class OutlineEditor: NSTextView {
         manager.enumerateTextSegments(in: NSTextRange(location: location), type: .selection,
                                       options: .rangeNotRequired) { _, rect, _, _ in
             let local = rect.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
-            result.origin.x = window.convertToScreen(self.convert(local, to: nil)).minX
+            let segment = window.convertToScreen(self.convert(local, to: nil))
+            result.origin.x = segment.minX
+            // A tab ending exactly at the right margin can leave AppKit's IME rect empty.
+            if result.height == 0, self.visibleRect.contains(NSPoint(x: local.midX, y: local.midY)) {
+                result = segment
+            }
             return false
         }
         return result
@@ -503,19 +512,29 @@ class OutlineEditor: NSTextView {
         commitInput()
     }
 
+    // Preserve a visible caret without pulling the user back after scrolling away.
+    private func caretVisible(inHeight height: CGFloat) -> Bool {
+        guard !restoringTree, window != nil else { return false }
+        let top = visibleRect.minY
+        return subviews.contains { $0 is NSTextInsertionIndicator && !$0.isHidden &&
+            top <= $0.frame.midY && $0.frame.midY <= top + height }
+    }
+
+    private func revealCaretAfterResize() {
+        // A taller clip can extend past the document. Constrain it before TextKit
+        // measures the newly exposed paragraphs and revises the document height.
+        if visibleRect.maxY > bounds.maxY { scroll(visibleRect.origin) }
+        layoutSubtreeIfNeeded()
+        scrollRangeToVisible(selectedRange())
+        layoutSubtreeIfNeeded()
+        updateInsertionPointStateAndRestartTimer(false)
+    }
+
     override func resize(withOldSuperviewSize oldSize: NSSize) {
-        // Preserve a visible caret without pulling the user back after scrolling away.
-        let clipChanged = oldSize.width != visibleRect.width || oldSize.height > visibleRect.height
-        let keepCaret = clipChanged && !restoringTree && window != nil &&
-            subviews.contains { $0 is NSTextInsertionIndicator && !$0.isHidden &&
-                visibleRect.minY <= $0.frame.midY && $0.frame.midY <= visibleRect.minY + oldSize.height }
+        let keepCaret = oldSize != visibleRect.size && caretVisible(inHeight: oldSize.height)
         super.resize(withOldSuperviewSize: oldSize)
         if !restoringTree, inputDepth == 0, styledWidth != bounds.width { refreshIndents() }
-        if keepCaret {
-            layoutSubtreeIfNeeded()
-            scrollRangeToVisible(selectedRange())
-            updateInsertionPointStateAndRestartTimer(false)
-        }
+        if keepCaret { revealCaretAfterResize() }
     }
 
     override func layout() {
@@ -1088,17 +1107,16 @@ class OutlineEditor: NSTextView {
               let visible = manager.textViewportLayoutController.viewportRange else { return [] }
         var result: [RowLayout] = []
         var start = visible.location
-        var options: NSTextLayoutFragment.EnumerationOptions = .ensuresExtraLineFragment
         if padding > 0 {
-            // Include the rows that cross a viewport edge during a line edit.
-            options.insert(.ensuresLayout)
+            // Capture adjacent rows only if already laid out. Forcing layout above the
+            // viewport can move the visible fragments away from their hit-test positions.
             let i = displayLine(at: manager.offset(from: manager.documentRange.location, to: start))
             if i > 0, let previous = manager.location(manager.documentRange.location, offsetBy: lines[i - 1].start) {
                 start = previous
             }
         }
         let bottom = visibleRect.maxY + padding - textContainerOrigin.y
-        manager.enumerateTextLayoutFragments(from: start, options: options) { fragment in
+        manager.enumerateTextLayoutFragments(from: start, options: .ensuresExtraLineFragment) { fragment in
             guard fragment.layoutFragmentFrame.minY < bottom, let fragment = fragment as? OutlineFragment else { return false }
             result.append(contentsOf: self.rows(in: fragment))
             return true
@@ -1148,12 +1166,21 @@ class OutlineEditor: NSTextView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        keepCaretOnLiveResize = false
         stopMotion()
         super.scrollWheel(with: event)
     }
 
     override func viewWillStartLiveResize() {
         stopMotion()
+        keepCaretOnLiveResize = caretVisible(inHeight: visibleRect.height)
         super.viewWillStartLiveResize()
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        // TextKit may replace its estimated paragraph heights once more after the drag.
+        if keepCaretOnLiveResize { revealCaretAfterResize() }
+        keepCaretOnLiveResize = false
     }
 }
