@@ -5,9 +5,7 @@ final class WorkspaceDetail: NSView {
     let body = NSView()
     let status = WorkspaceButton()
     private let title = NSTextField(labelWithString: "")
-    private let sidebar = WorkspaceButton()
     private let star = WorkspaceButton()
-    private let contents = WorkspaceButton()
     private let attach = WorkspaceButton()
 
     func install(in window: NSWindow, for owner: WorkspaceWindow) -> NSSplitViewItem {
@@ -34,9 +32,7 @@ final class WorkspaceDetail: NSView {
             button.widthAnchor.constraint(equalToConstant: 25).isActive = true
             button.heightAnchor.constraint(equalToConstant: 26).isActive = true
         }
-        button(sidebar, "sidebar.left", "사이드바 표시 전환 (⌃⌘S)", #selector(owner.toggleNavigation(_:)))
         button(star, "star", "바로가기에 추가", #selector(owner.toggleCurrentPin(_:)))
-        button(contents, "list.bullet", "이 문서 목차 (⌥⌘T)", #selector(owner.toggleContents(_:)))
         button(attach, "paperclip", "파일 첨부", #selector(owner.attachFile(_:)))
         title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
         title.lineBreakMode = .byTruncatingHead
@@ -46,7 +42,7 @@ final class WorkspaceDetail: NSView {
         status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         status.target = owner
         status.action = #selector(owner.saveWorkspace(_:))
-        let bar = NSStackView(views: [sidebar, title, star, contents, status, owner.syncUI.button, attach])
+        let bar = NSStackView(views: [title, star, status, owner.syncUI.button, attach])
         bar.distribution = .fill
         bar.spacing = 7
         let line = NSBox()
@@ -73,11 +69,30 @@ final class WorkspaceDetail: NSView {
         let editor = NSSplitViewItem(viewController: right)
         editor.minimumThickness = 320
         split.addSplitViewItem(editor)
-        window.contentViewController = split
+        // Keep the icons reachable even when AppKit collapses the entire sidebar item.
+        let root = NSViewController()
+        root.addChild(split)
+        root.view = NSView(frame: window.contentLayoutRect)
+        let rail = owner.rail
+        for view in [rail, split.view] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            root.view.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            rail.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
+            rail.topAnchor.constraint(equalTo: root.view.topAnchor),
+            rail.bottomAnchor.constraint(equalTo: root.view.bottomAnchor),
+            rail.widthAnchor.constraint(equalToConstant: 48),
+            split.view.leadingAnchor.constraint(equalTo: rail.trailingAnchor),
+            split.view.topAnchor.constraint(equalTo: root.view.topAnchor),
+            split.view.bottomAnchor.constraint(equalTo: root.view.bottomAnchor),
+            split.view.trailingAnchor.constraint(equalTo: root.view.trailingAnchor)
+        ])
+        window.contentViewController = root
         return item
     }
 
-    func show(path: String?, pinned: Bool, showingContents: Bool) {
+    func show(path: String?, pinned: Bool) {
         title.stringValue = path ?? "문서를 선택하세요"
         title.toolTip = title.stringValue
         star.isEnabled = path != nil
@@ -85,10 +100,6 @@ final class WorkspaceDetail: NSView {
         star.contentTintColor = pinned ? .controlAccentColor : .secondaryLabelColor
         star.toolTip = pinned ? "바로가기에서 해제" : "바로가기에 추가"
         star.setAccessibilityLabel(star.toolTip)
-        contents.isEnabled = path != nil
-        contents.contentTintColor = showingContents ? .controlAccentColor : .secondaryLabelColor
-        contents.toolTip = showingContents ? "폴더와 문서로 돌아가기 (⌥⌘T)" : "이 문서 목차 (⌥⌘T)"
-        contents.setAccessibilityLabel(contents.toolTip)
         attach.isEnabled = path != nil
     }
 }

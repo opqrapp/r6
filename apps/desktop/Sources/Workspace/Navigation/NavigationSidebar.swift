@@ -28,11 +28,12 @@ final class NavigationSidebar: NSVisualEffectView {
     let list = NavigationList()
     private let scroll = NSScrollView()
     private let header = WorkspaceRootButton()
+    private let title = NSTextField(labelWithString: "")
     private let add = WorkspaceButton()
     private let section = WorkspaceButton()
     private let disclosure = NSImageView()
     private let hint = NSTextField(labelWithString: "경로 옆 별표로 추가하세요")
-    private let folders = NSTextField(labelWithString: "폴더와 문서")
+    private let listHeading = NSTextField(labelWithString: "")
     private let empty = NSTextField(wrappingLabelWithString: "")
     private var collapsed = false
     private(set) var isSearching = false
@@ -58,6 +59,7 @@ final class NavigationSidebar: NSVisualEffectView {
         header.registerForDraggedTypes([WorkspaceSidebar.dragType])
         header.target = self
         header.action = #selector(selectRoot)
+        title.font = header.font
         add.isBordered = false
         add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         add.imagePosition = .imageOnly
@@ -70,7 +72,7 @@ final class NavigationSidebar: NSVisualEffectView {
         section.isBordered = false
         section.font = .systemFont(ofSize: 12, weight: .semibold)
         section.alignment = .left
-        section.imagePosition = .imageLeading
+        section.title = "바로가기"
         section.contentTintColor = .secondaryLabelColor
         section.target = self
         section.action = #selector(toggleSection)
@@ -79,8 +81,9 @@ final class NavigationSidebar: NSVisualEffectView {
         disclosure.setAccessibilityElement(false)
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = .secondaryLabelColor
-        folders.font = section.font
-        folders.textColor = .secondaryLabelColor
+        listHeading.font = section.font
+        listHeading.textColor = .secondaryLabelColor
+        listHeading.lineBreakMode = .byTruncatingTail
         empty.font = .systemFont(ofSize: 13)
         empty.textColor = .secondaryLabelColor
         empty.alignment = .center
@@ -89,7 +92,7 @@ final class NavigationSidebar: NSVisualEffectView {
         scroll.autohidesScrollers = true
         scroll.documentView = list
         // The full-width button above the decorative chevron handles both clicks.
-        for view in [header, add, search, disclosure, section, scroll, hint, empty, folders, tree] {
+        for view in [header, title, add, search, disclosure, section, scroll, hint, empty, listHeading, tree] {
             addSubview(view)
         }
         tree.onSelect = { [weak self] in self?.list.deselectAll(nil) }
@@ -102,13 +105,15 @@ final class NavigationSidebar: NSVisualEffectView {
         let w = bounds.width
         let h = bounds.height
         header.frame = NSRect(x: 16, y: 9, width: max(0, w - 58), height: 26)
+        title.frame = NSRect(x: 14, y: 12, width: max(0, w - 28), height: 20)
         add.frame = NSRect(x: w - 36, y: 9, width: 26, height: 26)
         search.frame = NSRect(x: 12, y: 42, width: max(0, w - 24), height: 26)
-        section.frame = NSRect(x: 16, y: 75, width: max(0, w - 28), height: 24)
+        section.frame = NSRect(x: 16, y: 42, width: max(0, w - 28), height: 24)
         disclosure.frame = NSRect(x: w - SidebarTree.disclosureInset - 8, y: section.frame.midY - 8,
                                   width: 16, height: 16)
         let inTree = list.mode == .pins
-        var y = section.frame.maxY
+        listHeading.frame = NSRect(x: 14, y: isSearching ? 79 : 45, width: max(0, w - 28), height: 19)
+        var y = inTree ? section.frame.maxY : listHeading.frame.maxY + 3
         var height = max(0, h - y)
         if inTree {
             let needed = list.numberOfRows > 0
@@ -124,7 +129,7 @@ final class NavigationSidebar: NSVisualEffectView {
             y += 26
         }
         if inTree {
-            folders.frame = NSRect(x: 14, y: y + 7, width: max(0, w - 28), height: 19)
+            listHeading.frame.origin.y = y + 7
             y += 28
         }
         // A hidden tree keeps its previous viewport so switching modes won't lose the scroll position.
@@ -146,38 +151,41 @@ final class NavigationSidebar: NSVisualEffectView {
         guard let controller else { return }
         let mode: NavigationList.Mode
         let items: [SidebarDestination]
-        section.image = nil
-        section.isEnabled = true
         if isSearching {
             mode = .search
+            title.stringValue = "빠른 이동"
             let term = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             items = controller.navigation.results(term, entries: controller.entries, pins: pins)
-            section.title = term.isEmpty ? "최근 문서" : "검색 결과"
-            section.isEnabled = false
+            listHeading.stringValue = term.isEmpty ? "최근 문서" : "검색 결과"
             empty.stringValue = term.isEmpty ? "최근에 연 문서가 없습니다." : "일치하는 제목이 없습니다."
         } else if let contents {
             mode = .contents
             items = contents
-            section.title = "  폴더와 문서로 돌아가기"
-            section.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)
+            title.stringValue = "이 문서 목차"
+            listHeading.stringValue = controller.activeEntry?.name ?? ""
             empty.stringValue = "목차에 표시할 행이 없습니다."
         } else {
             mode = .pins
             items = pins
-            section.title = "바로가기"
+            listHeading.stringValue = "폴더와 문서"
             let symbol = collapsed ? "chevron.right" : "chevron.down"
             disclosure.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         }
+        header.isHidden = mode != .pins
+        add.isHidden = mode != .pins
+        title.isHidden = mode == .pins
+        search.isHidden = !isSearching
+        section.isHidden = mode != .pins
         disclosure.isHidden = mode != .pins
         hint.isHidden = mode != .pins || !pins.isEmpty || collapsed
         section.toolTip = mode == .pins ? (collapsed ? "바로가기 펼치기" : "바로가기 접기") : nil
         section.setAccessibilityLabel(section.title)
         section.setAccessibilityExpanded(mode == .pins && !collapsed)
         tree.isHidden = mode != .pins
-        folders.isHidden = mode != .pins
         scroll.isHidden = items.isEmpty || (mode == .pins && collapsed)
         empty.isHidden = mode == .pins || !items.isEmpty
         list.show(items, mode: mode, current: controller.currentTarget, narrow: frame.width < 230)
+        controller.rail.refresh()
         needsLayout = true
     }
 
@@ -191,12 +199,8 @@ final class NavigationSidebar: NSVisualEffectView {
     }
 
     @objc private func toggleSection() {
-        if contents != nil {
-            controller?.returnToTree()
-        } else {
-            collapsed.toggle()
-            render()
-        }
+        collapsed.toggle()
+        render()
     }
 
     func revealPin(_ target: SidebarTarget) {

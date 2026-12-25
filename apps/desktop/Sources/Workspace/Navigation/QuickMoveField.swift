@@ -43,7 +43,7 @@ final class QuickMoveField: NSSearchField, NSSearchFieldDelegate {
 
     init() {
         super.init(frame: .zero)
-        placeholderString = "빠른 이동"
+        placeholderString = "문서 또는 바로가기 검색"
         font = .systemFont(ofSize: 13)
         toolTip = "빠른 이동 (⌘K)"
         setAccessibilityLabel("문서와 고정한 가지로 빠른 이동")

@@ -3,6 +3,7 @@ import AppKit
 extension WorkspaceWindow {
     func connectNavigation() {
         panel.controller = self
+        rail.connect(to: self)
         sidebar.isPinned = { [weak self] id in self?.navigation.pins.contains(.document(id)) == true }
         sidebar.onTogglePin = { [weak self] entry in self?.togglePin(.document(entry.id)) }
         sidebar.onMove = { [weak self] entry, parent in
@@ -23,7 +24,7 @@ extension WorkspaceWindow {
         var location = activeEntry.map(path)
         if let row = editor?.focusedWorkspaceRow { location?.append("  ›  " + row.navigationTitle) }
         let pinned = currentTarget.map(navigation.pins.contains) == true
-        detail.show(path: location, pinned: pinned, showingContents: panel.contents != nil)
+        detail.show(path: location, pinned: pinned)
         panel.render()
     }
 
@@ -124,6 +125,28 @@ extension WorkspaceWindow {
         if let id = currentID { revealDocument(id) }
     }
 
+    var visiblePanel: NavigationList.Mode? {
+        sidebarItem?.isCollapsed == false ? panel.list.mode : nil
+    }
+
+    func selectPanel(_ mode: NavigationList.Mode) {
+        if visiblePanel == mode {
+            toggleNavigation(nil)
+            return
+        }
+        temporarilyRevealed = false
+        sidebarItem?.isCollapsed = false
+        switch mode {
+        case .pins:
+            returnToTree()
+            window?.makeFirstResponder(editor)
+        case .search:
+            quickMove(nil)
+        case .contents:
+            showContents()
+        }
+    }
+
     @objc func toggleNavigation(_ sender: Any?) {
         guard let sidebarItem else { return }
         temporarilyRevealed = false
@@ -137,11 +160,11 @@ extension WorkspaceWindow {
         if sidebarItem?.isCollapsed == true {
             temporarilyRevealed = true
             sidebarItem?.isCollapsed = false
-            window?.contentView?.layoutSubtreeIfNeeded()
         }
+        panel.beginSearch()
+        window?.contentView?.layoutSubtreeIfNeeded()
         window?.makeFirstResponder(panel.search)
         panel.search.selectText(nil)
-        panel.beginSearch()
     }
 
     func restoreAfterSearch() {
@@ -152,21 +175,22 @@ extension WorkspaceWindow {
     }
 
     @objc func toggleContents(_ sender: Any?) {
+        if visiblePanel == .contents {
+            selectPanel(.pins)
+        } else {
+            selectPanel(.contents)
+        }
+    }
+
+    private func showContents() {
         guard let editor else { return }
         editor.finishComposition()
-        temporarilyRevealed = false
         panel.endSearch()
-        sidebarItem?.isCollapsed = false
-        if panel.contents != nil {
-            returnToTree()
-            window?.makeFirstResponder(editor)
-            return
-        }
         do {
             let contents = try documentContents()
             panel.update(panel.pins, contents: contents)
             updateLocation()
-            panel.layoutSubtreeIfNeeded()
+            window?.contentView?.layoutSubtreeIfNeeded()
             if let selected = editor.selectedHeadingID,
                let index = contents.firstIndex(where: { $0.target == .branch(selected) }) {
                 panel.list.select(index)

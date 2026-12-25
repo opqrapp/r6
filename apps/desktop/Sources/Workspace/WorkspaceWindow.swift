@@ -28,6 +28,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     var lease: WorkspaceLease?
     let syncUI = WorkspaceSyncUI()
     let navigation: WorkspaceNavigation
+    let rail = NavigationRail()
     let panel: NavigationSidebar
     let detail = WorkspaceDetail()
     var sidebar: WorkspaceSidebar { panel.tree }
@@ -252,7 +253,7 @@ extension WorkspaceWindow: NSMenuItemValidation {
         case #selector(toggleNavigation(_:)):
             item.title = sidebarItem?.isCollapsed == true ? "사이드바 보기" : "사이드바 가리기"
         case #selector(toggleContents(_:)):
-            item.title = panel.contents == nil ? "이 문서 목차" : "폴더와 문서로 돌아가기"
+            item.title = visiblePanel == .contents ? "폴더와 문서로 돌아가기" : "이 문서 목차"
             return editor != nil
         case #selector(toggleBranchPin(_:)):
             guard let row = editor?.workspaceRowID else { return false }

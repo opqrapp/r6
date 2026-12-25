@@ -54,6 +54,7 @@ func checkWorkspaceNavigationWindow() throws {
     tree.collapseItem(tree.item(atRow: 0))
     let origin = scroll.documentVisibleRect.origin
     list.activate(1)
+    checkNavigationRail(controller)
     precondition(controller.editor === editor && controller.currentTarget == first)
     precondition(tree.numberOfRows == 2 && tree.selectedRow == -1 && scroll.documentVisibleRect.origin == origin)
     precondition(sidebar.addMenu().items.first?.title == "추가 위치 · 회의")
@@ -118,7 +119,54 @@ func checkWorkspaceNavigationWindow() throws {
     } catch WorkspaceStoreError.conflict {}
     precondition(controller.editor === local && local.string.contains("초안") && local.selectedRange() == selection)
     precondition(window.isDocumentEdited && controller.currentID == b.id && controller.currentTarget == first)
-    print("바로가기 순서와 원본 보존, 목차, 패널 복귀, 한글 검색, 가지 이동과 저장 충돌 통과")
+    print("사이드바 아이콘 전환, 바로가기 순서와 원본 보존, 목차, 패널 복귀, 한글 검색, 가지 이동과 저장 충돌 통과")
+}
+
+@MainActor
+private func checkNavigationRail(_ controller: WorkspaceWindow) {
+    let window = controller.window!
+    let rail = controller.rail
+    let panel = controller.panel
+    let buttons = [rail.explorer, rail.search, rail.contents]
+    let selection = controller.editor!.selectedRange()
+    func checkActive(_ active: NSButton?) {
+        window.contentView?.layoutSubtreeIfNeeded()
+        precondition(controller.sidebarItem?.isCollapsed == (active == nil))
+        for button in buttons {
+            precondition(button.state == (button === active ? .on : .off))
+            precondition(!button.isHiddenOrHasHiddenAncestor && !button.visibleRect.isEmpty)
+        }
+    }
+
+    checkActive(rail.explorer)
+    let frames = buttons.map { $0.convert($0.bounds, to: nil) }
+    precondition(frames[0].minY >= frames[1].maxY && frames[1].minY >= frames[2].maxY)
+    precondition(rail.convert(rail.bounds, to: nil).maxX <= panel.convert(panel.bounds, to: nil).minX)
+    let width = controller.detail.bounds.width
+    rail.explorer.performClick(nil)
+    checkActive(nil)
+    precondition(controller.detail.bounds.width > width)
+    rail.contents.performClick(nil)
+    checkActive(rail.contents)
+    precondition(panel.list.mode == .contents && window.firstResponder === panel.list)
+    rail.contents.performClick(nil)
+    checkActive(nil)
+    rail.contents.performClick(nil)
+    checkActive(rail.contents)
+    rail.search.performClick(nil)
+    checkActive(rail.search)
+    precondition(panel.isSearching && !panel.search.isHidden && panel.search.currentEditor() === panel.search.input)
+    rail.search.performClick(nil)
+    checkActive(nil)
+    precondition(panel.search.isHidden && window.firstResponder === controller.editor)
+    controller.quickMove(nil)
+    checkActive(rail.search)
+    rail.contents.performClick(nil)
+    checkActive(rail.contents)
+    precondition(panel.list.mode == .contents && panel.search.isHidden && !controller.temporarilyRevealed)
+    rail.explorer.performClick(nil)
+    checkActive(rail.explorer)
+    precondition(!panel.tree.isHidden && controller.editor?.selectedRange() == selection)
 }
 
 @MainActor
@@ -131,7 +179,7 @@ private func checkPinHeader(_ controller: WorkspaceWindow) {
     let point = NSPoint(x: arrow.frame.midX, y: arrow.frame.midY)
     let selected = panel.tree.selection
     let editor = controller.editor
-    precondition(!header.isHidden && !arrow.isHidden && !hint.isHidden && frame.minY >= panel.search.frame.maxY)
+    precondition(!header.isHidden && !arrow.isHidden && !hint.isHidden && panel.search.isHidden)
     precondition(panel.bounds.maxX - point.x == SidebarTree.disclosureInset)
     precondition(panel.hitTest(panel.convert(point, to: panel.superview)) === header)
     header.performClick(nil)
@@ -217,6 +265,7 @@ private func checkQuickMove(_ controller: WorkspaceWindow, to targets: [SidebarT
     precondition(panel.list.items.map(\.target) == targets)
     field.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     precondition(!panel.isSearching && controller.sidebarItem?.isCollapsed == true)
+    precondition(controller.rail.search.state == .off && search.isHidden)
     controller.quickMove(nil)
     let input = search.currentEditor() as! NSTextView
     precondition(input.string.isEmpty)

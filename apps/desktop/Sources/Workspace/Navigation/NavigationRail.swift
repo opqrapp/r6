@@ -1,0 +1,79 @@
+import AppKit
+
+/// The visible panel owns selection. A collapsed panel leaves all three buttons off.
+final class NavigationRail: NSVisualEffectView {
+    let explorer = WorkspaceButton()
+    let search = WorkspaceButton()
+    let contents = WorkspaceButton()
+    private let selection = NSBox()
+    private let divider = NSBox()
+    private weak var controller: WorkspaceWindow?
+    private var collapseObservation: NSKeyValueObservation?
+
+    override var isFlipped: Bool { true }
+
+    func connect(to controller: WorkspaceWindow) {
+        self.controller = controller
+        material = .sidebar
+        blendingMode = .behindWindow
+        selection.boxType = .custom
+        selection.borderWidth = 0
+        selection.cornerRadius = 9
+        selection.fillColor = .controlAccentColor.withAlphaComponent(0.15)
+        selection.setAccessibilityElement(false)
+        divider.boxType = .separator
+        addSubview(selection)
+        addSubview(divider)
+        func add(_ button: NSButton, _ symbol: String, _ title: String) {
+            button.setButtonType(.toggle)
+            button.isBordered = false
+            button.imagePosition = .imageOnly
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            button.symbolConfiguration = .init(pointSize: 15, weight: .medium)
+            button.toolTip = title
+            button.setAccessibilityLabel(title)
+            button.target = self
+            button.action = #selector(activate(_:))
+            addSubview(button)
+        }
+        add(explorer, "folder", "탐색기")
+        add(search, "magnifyingglass", "빠른 이동 (⌘K)")
+        add(contents, "list.bullet", "이 문서 목차 (⌥⌘T)")
+        // Dragging the split divider can collapse the panel without a menu or button action.
+        collapseObservation = controller.sidebarItem?.observe(\.isCollapsed, options: [.initial]) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        divider.frame = NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height)
+        var y: CGFloat = 6
+        for button in [explorer, search, contents] {
+            button.frame = NSRect(x: bounds.midX - 17, y: y, width: 34, height: 34)
+            if button.state == .on { selection.frame = button.frame }
+            y += 40
+        }
+    }
+
+    func refresh() {
+        guard let controller else { return }
+        let mode = controller.visiblePanel
+        contents.isEnabled = controller.editor != nil
+        selection.isHidden = mode == nil
+        func update(_ button: NSButton, _ selected: Bool) {
+            button.state = selected ? .on : .off
+            button.contentTintColor = selected ? .controlAccentColor : .secondaryLabelColor
+            if selected { selection.frame = button.frame }
+        }
+        update(explorer, mode == .pins)
+        update(search, mode == .search)
+        update(contents, mode == .contents)
+    }
+
+    @objc private func activate(_ sender: NSButton) {
+        if sender === search { controller?.selectPanel(.search) }
+        else if sender === contents { controller?.selectPanel(.contents) }
+        else { controller?.selectPanel(.pins) }
+    }
+}

@@ -33,6 +33,7 @@ func checkWorkspaceApplication() throws {
     defaults.set([other.url.path], forKey: recentKey)
     let recent = launch()
     precondition(recent.store.id == other.id && !files.fileExists(atPath: package.path))
+    precondition(recent.editor == nil && !recent.rail.contents.isEnabled)
     recent.window?.close()
 
     defaults.removeObject(forKey: recentKey)
