@@ -1,4 +1,5 @@
 """Build once for beta. Promote only the files verified on that VM."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -17,14 +18,21 @@ SOURCE = ROOT / "apps/server"
 BUILD = ROOT / ".build/release"
 RECEIPT = BUILD / "verified-beta"
 BACKUPS = Path.home() / "Library/Application Support/r6-backups"
-FILES = ("r6-server", "r6-backup", "r6-sync.service", "install.sh")
+FILES = ("r6-server", "r6-backup", "r6-sync.service", "r6-sync.socket", "install.sh")
 PADDING = ["-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256"]
+
+
+def record_handoff(digest):
+    with tempfile.NamedTemporaryFile(mode="w", dir=BUILD, delete=False) as receipt:
+        receipt.write(f"handoff-v1 {digest}\n")
+    Path(receipt.name).replace(RECEIPT)
 
 
 def release(channel):
     BUILD.mkdir(parents=True, exist_ok=True)
     binary = BUILD / FILES[0]
     if channel == "beta":
+        RECEIPT.unlink(missing_ok=True)
         subprocess.run(["go", "build", "-trimpath", "-ldflags=-s -w", "-o", binary, "."],
                        check=True, cwd=SOURCE, env=dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH="amd64"))
     if not binary.is_file():
@@ -32,12 +40,13 @@ def release(channel):
     bundle = {name: (binary if name == FILES[0] else SOURCE / "deploy" / name).read_bytes()
               for name in FILES}
     digest = hashlib.sha256(b"".join(hashlib.sha256(data).digest() for data in bundle.values())).hexdigest()
-    if channel == "prod" and (not RECEIPT.is_file() or RECEIPT.read_text().strip() != digest):
+    if channel == "prod" and (not RECEIPT.is_file() or RECEIPT.read_text().strip() != f"handoff-v1 {digest}"):
         raise SystemExit("현재 배포 파일의 베타 검증 기록이 없습니다. beta부터 배포하세요.")
     return bundle, digest
 
 
-def install(vm, bundle, token):
+@contextmanager
+def staged(vm, bundle, token):
     if vm.run(["uname", "-m"], check=True).stdout.strip() != "x86_64":
         raise SystemExit("이 배포 파일은 Linux x86_64 VM용입니다.")
     stage = vm.run("mktemp -d /tmp/r6.XXXXXXXXXX", check=True).stdout.strip()
@@ -60,7 +69,8 @@ def install(vm, bundle, token):
                                        stdout=subprocess.PIPE, check=True).stdout
         vm.write_file(f"{stage}/sealed", encrypted, mode=0o600)
         vm.run("umask 077 && openssl pkeyutl -decrypt -inkey key -in sealed -out token "
-               + " ".join(PADDING) + " && sudo -n bash install.sh", cwd=stage, check=True, timeout=300)
+               + " ".join(PADDING), cwd=stage, check=True)
+        yield stage
     finally:
         vm.run(["rm", "-r", "--", stage], check=True)
 

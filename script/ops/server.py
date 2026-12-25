@@ -13,7 +13,7 @@ import sys
 
 import exedev
 import httpx
-from release import RECEIPT, backup, install, release, verify, test_beta
+from release import backup, record_handoff, release, verify, test_beta
 
 WORKKIT = Path.home() / "prjs/personal/workkit/workkit"
 KEYS = ("EXE_TOKEN", "EXE_VM_TOKEN", "R6_SYNC_TOKEN")
@@ -46,7 +46,7 @@ def private_vm(client, channel, create):
         if not create:
             raise SystemExit(f"{name} VM이 없습니다. 먼저 server.sh {channel} init을 실행하세요.")
         vm = client.new(name=name, tags=[tag], wait_until="created", keep_on_failure=True)
-    if tag not in vm.tags or vm.https_url.rstrip("/") != f"https://{name}.exe.xyz":
+    if vm.name != name or tag not in vm.tags or vm.https_url.rstrip("/") != f"https://{name}.exe.xyz":
         raise SystemExit(f"{name}의 주소나 {tag} 태그가 다릅니다. 기존 VM을 변경하지 않습니다.")
     route = vm.share.show()
     if route["status"] != "private":
@@ -63,10 +63,14 @@ def run(client, channel, action):
     vm = private_vm(client, channel, action == "init")
     print(f"{channel} · {vm.https_url}", flush=True)
     if action == "status":
-        print(vm.run("systemctl is-active r6-sync", check=True).stdout.strip())
+        for unit in ("r6-sync.socket", "r6-sync.service"):
+            state = vm.run(["systemctl", "is-active", unit])
+            print(unit, state.stdout.strip())
+            if state.exit_code != 0:
+                raise SystemExit(f"{unit} 실행 상태를 확인하세요.")
         return
     if action == "logs":
-        print(vm.run("sudo journalctl -u r6-sync -n 60 --no-pager", check=True).stdout)
+        print(vm.run("sudo journalctl -u r6-sync.service -u r6-sync.socket -n 60 --no-pager", check=True).stdout)
         return
     if action == "backup":
         print(backup(vm, channel))
@@ -91,15 +95,17 @@ def run(client, channel, action):
     if action == "exercise" and channel != "beta":
         raise SystemExit("시험 데이터는 beta에서만 생성할 수 있습니다.")
     if action == "deploy":
+        # The standalone daily backup only ships server.py and release.py.
+        from handoff import deploy
         bundle, digest = release(channel)
-        install(vm, bundle, token)
+        deploy(vm, bundle, proxy, token)
     with httpx.Client(base_url=vm.https_url, timeout=45, follow_redirects=False) as http:
         verify(http, proxy, token)
         if action == "exercise":
             test_beta(http, vm)
     if action == "deploy":
         if channel == "beta":
-            RECEIPT.write_text(digest + "\n")
+            record_handoff(digest)
         print(f"배포 및 인증 검사 통과 · {digest}")
 
 
