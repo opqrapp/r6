@@ -1,12 +1,25 @@
 # r6
 
-한글로 회의 메모를 쓰고, 결정 사항을 하위 항목과 함께 옮기는 macOS 아웃라이너입니다. [MVP 기획 문서](output/pdf/r6-mvp.pdf)
+r6는 한글로 메모를 쓰고, 하위 항목을 묶어 옮길 수 있는 아웃라이너입니다. 현재 macOS 데스크톱 앱을 실행할 수 있습니다.
 
-[데스크톱 앱 사용법과 단축키](apps/desktop/README.md)
+[데스크톱 앱 사용법과 단축키](apps/desktop/README.md) · [MVP 기획 문서](output/pdf/r6-mvp.pdf)
+
+## 저장소 구조
+
+| 경로 | 역할 |
+| --- | --- |
+| [apps/desktop](apps/desktop) | macOS 앱의 시작점, AppKit 편집기, 문서 관리와 테스트 |
+| [apps/mobile](apps/mobile) | 모바일 앱 예정 |
+| [apps/server](apps/server) | 서버 예정 |
+| [packages/outline](packages/outline) | Blood로 구현한 개요 트리, 편집 규칙, `.r6` 파일 형식과 테스트 |
+| [packages/outline-swift](packages/outline-swift) | Swift에서 Blood 코어를 호출하는 Foundation 기반 코드와 연동 테스트 |
+| [script](script) | 저장소 루트에서 실행하는 빌드와 검사 명령 |
+
+제품별 코드와 테스트는 해당 `apps` 폴더에 둡니다. 여러 제품에서 쓰는 문서 규칙은 `packages/outline`에서 관리합니다. 현재 데스크톱 빌드는 Swift 연결 코드를 앱과 함께 컴파일하고 Blood 정적 라이브러리를 연결합니다.
 
 ## macOS 앱 실행
 
-Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Swift 6.2 이상을 지원하는 Xcode 또는 Command Line Tools와 [Blood](https://blood-lang.org/)가 필요합니다. Blood 버전은 [packages/outline/package.blood](packages/outline/package.blood)에서 고정합니다.
+Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Swift 6.2 이상을 지원하는 Xcode 또는 Command Line Tools와 [Blood](https://blood-lang.org/)가 필요합니다. Blood 버전은 [코어의 패키지 설정](packages/outline/package.blood)에서 고정합니다.
 
 ```sh
 ~/.blood/bin/blood toolchain install 0.0.22
@@ -28,6 +41,8 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 첫 명령은 Blood 테스트와 Swift 연동, 조합·편집, 로컬 저장·재열기 검사를 실행합니다. Blood 0.0.22 테스트 링커가 macOS 27 SDK의 일부 타깃을 읽지 못해, 설치되어 있으면 Command Line Tools의 26.5 SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
 
 [편집 회귀 검사](apps/desktop/Tests/EditingAudit/README.md)는 한글 조합과 저장, 실행 취소, 빈 행 들여쓰기, 작은 창에서의 커서 위치와 자동 줄바꿈 후 삼각형 정렬을 확인합니다. `--stress`는 같은 순서로 5,000번 편집해 화면과 저장값, 커서와 입력 기준점, 마지막으로 그린 삼각형과 현재 행의 위치를 비교합니다. 두 검사 스크립트에 `--no-motion`을 붙이면 시스템 설정을 바꾸지 않고 이동 효과를 끌 수 있습니다.
+
+이전 검사 기록의 `Tests/EditingAudit/run.sh`도 같은 데스크톱 검사를 실행합니다.
 
 성능 검사는 한 행 40자, 1만 행에서 글자 삽입과 조합 갱신 각 1,000회, 자식 100개를 둔 가지 이동 100회, Return과 Backspace로 행 추가와 삭제 각 100회의 95백분위 시간을 출력합니다. 메인 스레드의 동기 처리 시간을 재며, 행 편집 검사에는 투명한 시험 창에서 애니메이션을 준비하는 시간이 포함됩니다. 실제 화면의 갱신 지연은 별도 측정 대상입니다.
 
