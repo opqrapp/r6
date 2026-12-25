@@ -10,7 +10,7 @@ r6는 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS
 | --- | --- |
 | [apps/desktop](apps/desktop) | macOS 앱의 시작점, AppKit 편집기, 문서 관리와 테스트 |
 | [apps/mobile](apps/mobile) | 모바일 앱 예정 |
-| [apps/server](apps/server/README.md) | 여러 Mac에서 한 사용자의 워크스페이스를 동기화하는 Go·SQLite 서버 |
+| [apps/server](apps/server/README.md) | Google 로그인과 조직별 워크스페이스를 관리하는 Go·SQLite 서버 |
 | [packages/outline](packages/outline) | Blood로 구현한 개요 트리, 편집 규칙, `.r6` 파일 형식과 테스트 |
 | [packages/outline-swift](packages/outline-swift) | Swift에서 Blood 코어를 호출하는 Foundation 기반 코드와 연동 테스트 |
 | [script](script) | 저장소 루트에서 실행하는 빌드와 검사 명령 |
@@ -30,6 +30,8 @@ Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Swift 6
 ./script/build_and_run.sh
 ```
 
+워크스페이스와 단독 `.r6` 파일 모두 Google 로그인이 필요합니다. 개발용 Desktop OAuth JSON은 `~/.config/r6/google-oauth-dev.json`에 본인만 읽을 수 있도록 보관하세요. Go 1.27이 필요합니다. 원본 체크아웃에서 개발할 때는 별도 터미널에서 `./script/server.sh dev run`으로 인증·동기화 서버를 시작하세요. 추가 워크트리에서는 앱이 전용 서버를 실행합니다.
+
 Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으로 최적화를 끄고 최대 8개 작업을 병렬로 실행합니다. 다음 빌드부터는 `.build/swift/`의 결과물을 재사용해 변경의 영향을 받는 파일만 다시 컴파일합니다. Blood 코어는 기존처럼 최적화해서 빌드합니다.
 
 기본 빌드는 **r6 Dev**입니다. 같은 경로에서 실행 중인 해당 채널 앱에만 정상 종료를 요청합니다. 저장 확인 창이 뜨면 응답한 뒤 다시 실행하세요. 이 스크립트로 만든 세 채널 모두 로컬 개발용 서명을 사용하며 자체 업데이트를 포함하지 않습니다.
@@ -37,22 +39,22 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으�
 | 앱 | 빌드 및 실행 | 앱 위치 | 기본 동기화 서버 |
 | --- | --- | --- | --- |
 | r6 Dev (원본 체크아웃) | `./script/build_and_run.sh` | `dist/dev/r6 Dev.app` | `http://127.0.0.1:8787` |
-| r6 Dev · 워크트리명 | `./script/build_and_run.sh` | `dist/dev/r6 Dev.app` | 로컬 전용 |
+| r6 Dev · 워크트리명 | `./script/build_and_run.sh` | `dist/dev/r6 Dev.app` | 전용 서버에서 로그인, 로컬 편집 |
 | r6 Dev Sync · 워크트리명 | `./script/build_and_run.sh --with-sync` | `dist/dev-sync/r6 Dev Sync.app` | 앱이 실행한 전용 서버 |
 | r6 Beta | `./script/build_and_run.sh --channel beta` | `dist/beta/r6 Beta.app` | `https://r6-beta.exe.xyz` |
 | r6 | `./script/build_and_run.sh --channel prod` | `dist/prod/r6.app` | `https://r6-prod.exe.xyz` |
 
-빌드만 하려면 `--build`를 추가합니다. [앱별 데이터와 서버 운영](docs/sync-environments.md)에서 workkit 인증과 배포·백업 방법을 확인하세요.
+빌드만 하려면 `--build`를 추가합니다. [앱별 데이터와 서버 운영](docs/sync-environments.md)에서 Google 인증과 배포·백업 방법을 확인하세요.
 
 ### 여러 워크트리에서 개발하기
 
-추가 워크트리에서는 **Run**으로 해당 워크트리의 로컬 전용 앱을 엽니다. 동기화까지 확인하려면 같은 디렉터리에서 `./script/build_and_run.sh --with-sync`를 실행하세요. Go 1.27이 필요합니다. 두 앱을 동시에 열 수 있으며 워크스페이스, 최근 목록, 설정이 분리됩니다.
+추가 워크트리에서는 **Run**으로 해당 워크트리의 로컬 전용 앱을 엽니다. 동기화까지 확인하려면 같은 디렉터리에서 `./script/build_and_run.sh --with-sync`를 실행하세요. 두 앱을 동시에 열 수 있으며 워크스페이스, 최근 목록, 설정이 분리됩니다.
 
-동기화 앱에서 **파일 → 동기화 설정… → 동기화 시작**을 누르세요. 연결 후 같은 설정에서 **서버판 따로 가져오기…**로 사본을 열면 두 창의 변경 사항을 비교할 수 있습니다. 워크트리를 제거하기 전에 `./script/build_and_run.sh --stop`으로 이 워크트리의 두 앱과 서버를 종료하세요. [자료 보관 위치와 격리 범위](docs/sync-environments.md#추가-워크트리에서-개발할-때)를 확인하세요.
+동기화 앱에서 Google로 로그인하면 개인 기본 워크스페이스가 바로 열립니다. 첫 동기화가 끝나면 **파일 → 동기화 설정…**에서 **서버판 따로 가져오기…**로 사본을 열면 두 창의 변경 사항을 비교할 수 있습니다. 워크트리를 제거하기 전에 `./script/build_and_run.sh --stop`으로 이 워크트리의 두 앱과 서버를 종료하세요. [자료 보관 위치와 격리 범위](docs/sync-environments.md#추가-워크트리에서-개발할-때)를 확인하세요.
 
 ## 여러 Mac에서 동기화
 
-각 워크스페이스는 처음에 이 Mac에만 저장합니다. [서버를 실행](apps/server/README.md)한 뒤 첫 번째 Mac에서 **파일 → 동기화 설정…**을 열어 원하는 워크스페이스를 연결하세요. 다른 Mac에서는 **파일 → 서버에서 워크스페이스 가져오기…**로 새 사본을 만듭니다. [연결과 충돌 복구](apps/desktop/README.md#다른-mac과-동기화)를 참고하세요.
+같은 채널과 서버를 사용하는 두 Mac에서 Google 계정으로 로그인합니다. 처음 가입하면 개인 조직과 관리자 멤버십이 생성됩니다. 개인 조직의 기본 워크스페이스가 자동으로 열립니다. 두 번째 Mac에서도 같은 계정으로 로그인하면 해당 공간을 자동으로 내려받습니다. 기존 파일은 [가져오기와 충돌 복구](apps/desktop/README.md#다른-mac과-동기화)를 확인하세요.
 
 ## 검증
 
@@ -69,7 +71,7 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 
 `--sync`를 붙이면 Go 1.27로 서버 테스트와 빌드를 실행하고 Python 3으로 [소켓 인계와 요청 처리](apps/server/deploy/test-handoff.py)를 검사합니다. 임시 포트와 임시 워크스페이스로 [Swift와 Go의 왕복 동기화](apps/desktop/Tests/Workspace/Sync/SyncRoundTrip.swift)를 검사합니다. 실행 중인 서버나 개인 인증 토큰은 필요하지 않습니다.
 
-키체인 연동을 검사하려면 `./script/test.sh --sync --sync-keychain --no-motion`을 실행합니다. 무작위 시험용 토큰을 임시 사본의 키체인 항목에 저장하고 창을 다시 열어 자동 연결과 화면 갱신을 확인한 뒤 해당 항목을 삭제합니다.
+키체인 연동을 검사하려면 `./script/test.sh --sync --sync-keychain --no-motion`을 실행합니다. 임시 계정의 세션과 조직 정보를 키체인에 저장하고 다시 읽은 뒤 해당 시험 항목을 삭제합니다.
 
 [편집 회귀 검사](apps/desktop/Tests/EditingAudit/README.md)는 한글 조합과 저장, 실행 취소, 빈 행 들여쓰기, 작은 창에서의 커서 위치와 자동 줄바꿈 후 행 왼쪽 점의 정렬을 확인합니다. `--stress`는 같은 순서로 5,000번 편집해 화면과 저장값, 커서와 입력 기준점, 마지막으로 그린 점과 현재 행의 위치를 비교합니다. 두 검사 스크립트에 `--no-motion`을 붙이면 시스템 설정을 바꾸지 않고 이동 효과를 끌 수 있습니다.
 
