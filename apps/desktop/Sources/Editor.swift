@@ -659,7 +659,14 @@ class OutlineEditor: NSTextView {
         if lastRow == line.row && !text.contains(where: \.isNewline) {
             pending = nil
             changeText(text, at: line.row, before: before, typing: typing)
-            if lines.last?.start == storage.length { repairTrailingBlank() }
+            if lines.last?.start == storage.length {
+                repairTrailingBlank()
+            } else if suffix == 0, !typing || before.start == 0,
+                      visibleRect.maxY >= bounds.maxY - textContainerInset.height {
+                // Measure the final paragraph before AppKit sizes the scroll view. A stale
+                // height can hide the caret while wrapping or toggling the scrollbar.
+                textLayoutManager?.textViewportLayoutController.layoutViewport()
+            }
         } else {
             let selected = inputRange(selectedRange(), in: storage)
             pending = nil
