@@ -615,7 +615,7 @@ let here = NSRange(location: NSNotFound, length: 0)
 }
 
 func usage() -> Never {
-    print("usage: apps/desktop/Tests/EditingAudit/run.sh [--no-motion] [--stress [SEED ...] | --trial SEED NUMBER | --edges [SEED ...] | --probes [SEED ...] | --ranges [SEED ...] | --crash]")
+    print("usage: apps/desktop/Tests/EditingAudit/run.sh [--no-motion] [--composition [SEED ...] | --stress [SEED ...] | --trial SEED NUMBER | --edges [SEED ...] | --probes [SEED ...] | --ranges [SEED ...] | --crash]")
     exit(2)
 }
 
@@ -632,11 +632,14 @@ case nil:
     try viewport()
 case "--crash" where arguments.count == 1:
     try replaceEarlierRow()
-case "--stress", "--edges", "--probes", "--ranges":
+case "--composition", "--stress", "--edges", "--probes", "--ranges":
     let seeds = arguments.dropFirst().compactMap { UInt64($0) }
     guard seeds.count == arguments.count - 1 else { usage() }
     var failures = 0
-    if arguments.first == "--probes" {
+    if arguments.first == "--composition" {
+        let original: [UInt64] = [1408, 661, 345067, 770077, 247, 8128, 65537, 15, 29, 20261225]
+        for seed in seeds.isEmpty ? original : seeds { failures += try compositionStress(seed: seed) }
+    } else if arguments.first == "--probes" {
         for seed in seeds.isEmpty ? [nil] : seeds.map(Optional.some) {
             print("probes", seed.map(String.init) ?? "minimal", "motion", view.motionEnabled)
             failures += try windowProbes(seed: seed)
