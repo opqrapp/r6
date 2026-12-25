@@ -1,8 +1,8 @@
 import AppKit
 
-/// One list occupies the same space for pins, search results and document contents.
+/// Pins and search results share the same list.
 final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDelegate {
-    enum Mode { case pins, search, contents }
+    enum Mode { case pins, search }
     private static let dragType = NSPasteboard.PasteboardType("com.opqrapp.r6.pin")
     private(set) var mode = Mode.pins
     private(set) var items: [SidebarDestination] = []
@@ -39,7 +39,7 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         self.items = items
         self.current = current
         self.narrow = narrow
-        setAccessibilityLabel(mode == .search ? "빠른 이동 결과" : mode == .pins ? "바로가기" : "이 문서 목차")
+        setAccessibilityLabel(mode == .search ? "빠른 이동 결과" : "바로가기")
         reloadData()
         if mode == .search && !items.isEmpty {
             select(0)
@@ -72,15 +72,14 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
             NSSound.beep()
             return
         }
-        panel?.activate(item, mode: mode)
+        panel?.activate(item)
     }
 
     @objc private func clicked() {
         guard let item = item(at: clickedRow), item.documentID != nil else { return }
         // AppKit finishes assigning table focus after the mouse action. Open with the original result.
-        let source = mode
         Task { @MainActor [weak self] in
-            self?.panel?.activate(item, mode: source)
+            self?.panel?.activate(item)
         }
     }
 
@@ -103,7 +102,7 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         if mode == .search { return items[row].path.isEmpty ? 30 : 41 }
-        if mode == .pins && narrow && !items[row].path.isEmpty { return 41 }
+        if narrow && !items[row].path.isEmpty { return 41 }
         return 27
     }
 
@@ -144,7 +143,7 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
 
     @objc private func openItem(_ sender: NSMenuItem) {
         guard let item = sender.representedObject as? SidebarDestination else { return }
-        panel?.activate(item, mode: mode)
+        panel?.activate(item)
     }
 
     @objc private func reveal(_ sender: NSMenuItem) {

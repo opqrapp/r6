@@ -162,7 +162,6 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window?.makeFirstResponder(next.editor)
         UserDefaults.standard.set(id, forKey: lastDocumentKey)
         navigation.visit(id)
-        if !reload || reveal { panel.update(panel.pins) }
         refreshChrome(selectID: reveal ? id : nil)
         updateStatus()
     }
@@ -252,9 +251,6 @@ extension WorkspaceWindow: NSMenuItemValidation {
         switch item.action {
         case #selector(toggleNavigation(_:)):
             item.title = sidebarItem?.isCollapsed == true ? "사이드바 보기" : "사이드바 가리기"
-        case #selector(toggleContents(_:)):
-            item.title = visiblePanel == .contents ? "폴더와 문서로 돌아가기" : "이 문서 목차"
-            return editor != nil
         case #selector(toggleBranchPin(_:)):
             guard let row = editor?.workspaceRowID else { return false }
             item.title = navigation.pins.contains(.branch(row)) ? "이 가지를 바로가기에서 해제" : "이 가지를 바로가기에 추가"

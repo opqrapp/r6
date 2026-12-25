@@ -1,10 +1,9 @@
 import AppKit
 
-/// The visible panel owns selection. A collapsed panel leaves all three buttons off.
+/// The visible panel owns selection. A collapsed panel leaves no button selected.
 final class NavigationRail: NSVisualEffectView {
     let explorer = WorkspaceButton()
     let search = WorkspaceButton()
-    let contents = WorkspaceButton()
     private let selection = NSBox()
     private let divider = NSBox()
     private weak var controller: WorkspaceWindow?
@@ -38,7 +37,6 @@ final class NavigationRail: NSVisualEffectView {
         }
         add(explorer, "folder", "탐색기")
         add(search, "magnifyingglass", "빠른 이동 (⌘K)")
-        add(contents, "list.bullet", "이 문서 목차 (⌥⌘T)")
         // Dragging the split divider can collapse the panel without a menu or button action.
         collapseObservation = controller.sidebarItem?.observe(\.isCollapsed, options: [.initial]) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.refresh() }
@@ -49,7 +47,7 @@ final class NavigationRail: NSVisualEffectView {
         super.layout()
         divider.frame = NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height)
         var y: CGFloat = 6
-        for button in [explorer, search, contents] {
+        for button in [explorer, search] {
             button.frame = NSRect(x: bounds.midX - 17, y: y, width: 34, height: 34)
             if button.state == .on { selection.frame = button.frame }
             y += 40
@@ -59,7 +57,6 @@ final class NavigationRail: NSVisualEffectView {
     func refresh() {
         guard let controller else { return }
         let mode = controller.visiblePanel
-        contents.isEnabled = controller.editor != nil
         selection.isHidden = mode == nil
         func update(_ button: NSButton, _ selected: Bool) {
             button.state = selected ? .on : .off
@@ -68,12 +65,9 @@ final class NavigationRail: NSVisualEffectView {
         }
         update(explorer, mode == .pins)
         update(search, mode == .search)
-        update(contents, mode == .contents)
     }
 
     @objc private func activate(_ sender: NSButton) {
-        if sender === search { controller?.selectPanel(.search) }
-        else if sender === contents { controller?.selectPanel(.contents) }
-        else { controller?.selectPanel(.pins) }
+        controller?.selectPanel(sender === search ? .search : .pins)
     }
 }

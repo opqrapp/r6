@@ -6,7 +6,6 @@ final class NavigationCell: NSTableCellView {
     private let icon = NSImageView()
     private let name = NSTextField(labelWithString: "")
     private let path = NSTextField(labelWithString: "")
-    private var indent: CGFloat = 0
 
     init() {
         super.init(frame: .zero)
@@ -18,6 +17,7 @@ final class NavigationCell: NSTableCellView {
         }
         path.textColor = .secondaryLabelColor
         path.font = .systemFont(ofSize: 11)
+        icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
         addSubview(icon)
     }
 
@@ -31,15 +31,13 @@ final class NavigationCell: NSTableCellView {
             symbol = "doc.text"
             kind = "문서"
         case .branch:
-            symbol = mode == .contents ? "circle.fill" : "arrow.triangle.branch"
+            symbol = "arrow.triangle.branch"
             kind = "가지"
         }
-        indent = CGFloat(min(item.depth, 6)) * 10
         let missing = item.documentID == nil
         icon.image = NSImage(systemSymbolName: missing ? "exclamationmark.triangle" : symbol,
                              accessibilityDescription: nil)
         icon.contentTintColor = missing ? .systemOrange : current ? .controlAccentColor : .secondaryLabelColor
-        icon.symbolConfiguration = .init(pointSize: mode == .contents ? 5 : 13, weight: .regular)
         name.font = .systemFont(ofSize: 13, weight: current ? .semibold : .regular)
         name.textColor = missing ? .secondaryLabelColor : .labelColor
         name.stringValue = item.title
@@ -52,9 +50,8 @@ final class NavigationCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let start = min(indent, bounds.width * 0.35)
-        icon.frame = NSRect(x: start, y: bounds.midY - 9, width: 17, height: 18)
-        let left = start + 23
+        icon.frame = NSRect(x: 0, y: bounds.midY - 9, width: 17, height: 18)
+        let left: CGFloat = 23
         let width = max(0, bounds.width - left - 3)
         let twoLines = !path.stringValue.isEmpty && bounds.height >= 36
         if twoLines {

@@ -30,25 +30,10 @@ extension WorkspaceWindow {
 
     func updateNavigation() {
         do {
-            let pins = try navigation.destinations(entries: entries)
-            let contents = panel.contents == nil ? nil : try documentContents()
-            panel.update(pins, contents: contents)
+            panel.update(try navigation.destinations(entries: entries))
             updateLocation()
         } catch {
             window?.subtitle = "탐색 목록을 갱신할 수 없습니다. " + error.localizedDescription
-        }
-    }
-
-    private func documentContents() throws -> [SidebarDestination] {
-        guard let id = currentID, let editor, let workspace = editor.workspace else { return [] }
-        let rows = editor.outline.rows
-        // Root entries and parents form the contents. A long list of leaves stays in the editor.
-        let headings = rows.enumerated().compactMap { index, row in
-            row.depth == 0 || editor.hasChildren(index) ? row : nil
-        }
-        return try workspace.rows(headings).map {
-            SidebarDestination(target: .branch($0.id), documentID: id, title: $0.navigationTitle,
-                               path: "", depth: $0.depth)
         }
     }
 
@@ -73,14 +58,8 @@ extension WorkspaceWindow {
         if let id = editor?.workspaceRowID { togglePin(.branch(id)) }
     }
 
-    func openDestination(_ destination: SidebarDestination, from mode: NavigationList.Mode) throws {
+    func openDestination(_ destination: SidebarDestination) throws {
         guard let id = destination.documentID else { throw WorkspaceIssue("바로가기 대상이 없습니다.") }
-        if mode == .contents {
-            guard case .branch(let row) = destination.target, id == currentID else { return }
-            try editor?.navigate(to: row, focus: false)
-            window?.makeFirstResponder(editor)
-            return
-        }
         try saveCurrent()
         if case .branch(let row) = destination.target {
             guard let header = try store.branchHeader(row) else {
@@ -88,13 +67,13 @@ extension WorkspaceWindow {
                 throw WorkspaceIssue("바로가기 대상이 없습니다.")
             }
             try openDocument(header.documentID, reveal: false)
-            try editor?.navigate(to: row, focus: true)
+            try editor?.navigate(to: row)
         } else {
             try openDocument(id, reveal: false)
             editor?.goHome(nil)
         }
         sidebar.shortcutDocument = activeEntry
-        returnToTree()
+        panel.endSearch()
         if let index = panel.pins.firstIndex(where: { $0.target == destination.target }) {
             panel.list.select(index)
         } else {
@@ -103,17 +82,9 @@ extension WorkspaceWindow {
         window?.makeFirstResponder(editor)
     }
 
-    func returnToTree() {
-        panel.endSearch()
-        if panel.contents != nil {
-            panel.update(panel.pins)
-            updateLocation()
-        }
-    }
-
     func revealDocument(_ id: String) {
         temporarilyRevealed = false
-        returnToTree()
+        panel.endSearch()
         sidebarItem?.isCollapsed = false
         panel.list.deselectAll(nil)
         panel.layoutSubtreeIfNeeded()
@@ -138,12 +109,10 @@ extension WorkspaceWindow {
         sidebarItem?.isCollapsed = false
         switch mode {
         case .pins:
-            returnToTree()
+            panel.endSearch()
             window?.makeFirstResponder(editor)
         case .search:
             quickMove(nil)
-        case .contents:
-            showContents()
         }
     }
 
@@ -172,30 +141,5 @@ extension WorkspaceWindow {
             temporarilyRevealed = false
             sidebarItem?.isCollapsed = true
         }
-    }
-
-    @objc func toggleContents(_ sender: Any?) {
-        if visiblePanel == .contents {
-            selectPanel(.pins)
-        } else {
-            selectPanel(.contents)
-        }
-    }
-
-    private func showContents() {
-        guard let editor else { return }
-        editor.finishComposition()
-        panel.endSearch()
-        do {
-            let contents = try documentContents()
-            panel.update(panel.pins, contents: contents)
-            updateLocation()
-            window?.contentView?.layoutSubtreeIfNeeded()
-            if let selected = editor.selectedHeadingID,
-               let index = contents.firstIndex(where: { $0.target == .branch(selected) }) {
-                panel.list.select(index)
-            }
-            window?.makeFirstResponder(panel.list)
-        } catch { showError(error) }
     }
 }

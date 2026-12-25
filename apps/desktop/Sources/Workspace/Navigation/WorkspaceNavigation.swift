@@ -27,7 +27,6 @@ struct SidebarDestination: Equatable {
     let documentID: String?
     let title: String
     let path: String
-    var depth: Int = 0
     var pinSubtitle: String?
 }
 

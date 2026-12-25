@@ -28,14 +28,6 @@ extension OutlineEditor {
         focusID == nil ? nil : workspaceRow(at: lines[0].row)
     }
 
-    var selectedHeadingID: String? {
-        let index = lines[selectedLines.lowerBound].row
-        let row = outline.rows[index]
-        if row.depth == 0 || hasChildren(index) { return workspace?.ids[row.id] }
-        guard let parent = outline.rows[..<index].last(where: { $0.depth < row.depth }) else { return nil }
-        return workspace?.ids[parent.id]
-    }
-
     private func workspaceRow(at index: Int) -> WorkspaceRow? {
         guard let workspace else { return nil }
         let row = try? workspace.rows([outline.rows[index]]).first
@@ -43,17 +35,13 @@ extension OutlineEditor {
         return row
     }
 
-    func navigate(to rowID: String, focus: Bool) throws {
+    func navigate(to rowID: String) throws {
         finishComposition()
         guard let workspace, let row = outline.rows.firstIndex(where: { workspace.ids[$0.id] == rowID }) else {
             throw WorkspaceIssue("이 문서에서 해당 행을 찾을 수 없습니다.")
         }
         visibility.leaveAllFocus()
-        if focus {
-            self.focus(on: row)
-        } else {
-            present(outline, at: Selection(outline.rows[row].id, 0), motion: .focus)
-        }
+        focus(on: row)
         assert(workspaceRowID == rowID)
     }
 

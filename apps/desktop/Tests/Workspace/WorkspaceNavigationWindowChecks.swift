@@ -16,7 +16,7 @@ func checkWorkspaceNavigationWindow() throws {
     let store = try WorkspaceStore(url: url, create: true)
     defer { clearNavigationHistory(store) }
     let folder = try store.create(.folder, name: "회의", parent: nil)
-    let rows = [(0, "안건"), (1, "결정"), (2, "배송비"), (0, "다음 주")].map {
+    let rows = [(0, "안건"), (1, "결정"), (2, "배송비")].map {
         WorkspaceRow(depth: $0.0, content: [.init(type: .text, text: $0.1)])
     }
     let a = try store.create(.document, name: "회의록", parent: folder.id, rows: rows)
@@ -38,7 +38,7 @@ func checkWorkspaceNavigationWindow() throws {
     try controller.openDocument(a.id)
     let editor = controller.editor!
     editor.allowsMotion = false
-    try editor.navigate(to: rows[1].id, focus: true)
+    try editor.navigate(to: rows[1].id)
     controller.toggleCurrentPin(nil)
     try controller.openDocument(b.id)
     controller.toggleBranchPin(nil)
@@ -58,14 +58,6 @@ func checkWorkspaceNavigationWindow() throws {
     precondition(controller.editor === editor && controller.currentTarget == first)
     precondition(tree.numberOfRows == 2 && tree.selectedRow == -1 && scroll.documentVisibleRect.origin == origin)
     precondition(sidebar.addMenu().items.first?.title == "추가 위치 · 회의")
-    controller.toggleContents(nil)
-    precondition(list.mode == .contents && list.selectedRow == 1 && sidebar.isHidden)
-    precondition(list.items.map(\.title) == ["안건", "결정", "다음 주"])
-    precondition(list.tableView(list, pasteboardWriterForRow: 0) == nil)
-    list.activate(2)
-    precondition(editor.focusID == nil && editor.workspaceRowID == rows[3].id)
-    controller.toggleContents(nil)
-    precondition(!sidebar.isHidden && list.mode == .pins && tree.numberOfRows == 2)
     checkQuickMove(controller, to: [second, first])
     precondition(controller.currentTarget == first && tree.numberOfRows == 2)
     controller.revealCurrentDocument(nil)
@@ -114,12 +106,12 @@ func checkWorkspaceNavigationWindow() throws {
     local.insertText("초안", replacementRange: NSRange(location: NSNotFound, length: 0))
     let selection = local.selectedRange()
     do {
-        try controller.openDestination(panel.pins.last!, from: .pins)
+        try controller.openDestination(panel.pins.last!)
         preconditionFailure("저장 실패 후 바로가기를 열었습니다.")
     } catch WorkspaceStoreError.conflict {}
     precondition(controller.editor === local && local.string.contains("초안") && local.selectedRange() == selection)
     precondition(window.isDocumentEdited && controller.currentID == b.id && controller.currentTarget == first)
-    print("사이드바 아이콘 전환, 바로가기 순서와 원본 보존, 목차, 패널 복귀, 한글 검색, 가지 이동과 저장 충돌 통과")
+    print("사이드바 아이콘 전환, 바로가기 순서와 원본 보존, 패널 복귀, 한글 검색, 가지 이동과 저장 충돌 통과")
 }
 
 @MainActor
@@ -127,7 +119,8 @@ private func checkNavigationRail(_ controller: WorkspaceWindow) {
     let window = controller.window!
     let rail = controller.rail
     let panel = controller.panel
-    let buttons = [rail.explorer, rail.search, rail.contents]
+    let buttons = [rail.explorer, rail.search]
+    precondition(rail.subviews.filter { $0 is NSButton }.count == buttons.count)
     let selection = controller.editor!.selectedRange()
     func checkActive(_ active: NSButton?) {
         window.contentView?.layoutSubtreeIfNeeded()
@@ -140,19 +133,14 @@ private func checkNavigationRail(_ controller: WorkspaceWindow) {
 
     checkActive(rail.explorer)
     let frames = buttons.map { $0.convert($0.bounds, to: nil) }
-    precondition(frames[0].minY >= frames[1].maxY && frames[1].minY >= frames[2].maxY)
+    precondition(frames[0].minY >= frames[1].maxY)
     precondition(rail.convert(rail.bounds, to: nil).maxX <= panel.convert(panel.bounds, to: nil).minX)
     let width = controller.detail.bounds.width
     rail.explorer.performClick(nil)
     checkActive(nil)
     precondition(controller.detail.bounds.width > width)
-    rail.contents.performClick(nil)
-    checkActive(rail.contents)
-    precondition(panel.list.mode == .contents && window.firstResponder === panel.list)
-    rail.contents.performClick(nil)
-    checkActive(nil)
-    rail.contents.performClick(nil)
-    checkActive(rail.contents)
+    rail.explorer.performClick(nil)
+    checkActive(rail.explorer)
     rail.search.performClick(nil)
     checkActive(rail.search)
     precondition(panel.isSearching && !panel.search.isHidden && panel.search.currentEditor() === panel.search.input)
@@ -161,11 +149,9 @@ private func checkNavigationRail(_ controller: WorkspaceWindow) {
     precondition(panel.search.isHidden && window.firstResponder === controller.editor)
     controller.quickMove(nil)
     checkActive(rail.search)
-    rail.contents.performClick(nil)
-    checkActive(rail.contents)
-    precondition(panel.list.mode == .contents && panel.search.isHidden && !controller.temporarilyRevealed)
     rail.explorer.performClick(nil)
     checkActive(rail.explorer)
+    precondition(panel.list.mode == .pins && panel.search.isHidden && !controller.temporarilyRevealed)
     precondition(!panel.tree.isHidden && controller.editor?.selectedRange() == selection)
 }
 
@@ -193,9 +179,6 @@ private func checkPinHeader(_ controller: WorkspaceWindow) {
     controller.quickMove(nil)
     precondition(arrow.isHidden && hint.isHidden)
     panel.cancel()
-    controller.toggleContents(nil)
-    precondition(arrow.isHidden && hint.isHidden)
-    controller.toggleContents(nil)
     precondition(!arrow.isHidden && panel.list.isHiddenOrHasHiddenAncestor)
     header.performClick(nil)
     controller.toggleCurrentPin(nil)
@@ -242,6 +225,7 @@ private func checkQuickMove(_ controller: WorkspaceWindow, to targets: [SidebarT
     controller.quickMove(nil)
     precondition(controller.sidebarItem?.isCollapsed == false && panel.isSearching)
     precondition(panel.list.items.map(\.title) == ["회의록", "후속 작업"])
+    precondition(panel.list.tableView(panel.list, pasteboardWriterForRow: 0) == nil)
     let field = search.currentEditor() as! NSTextView
     precondition(field === search.input)
     let here = NSRange(location: NSNotFound, length: 0)

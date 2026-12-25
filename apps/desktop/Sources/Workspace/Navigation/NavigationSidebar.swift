@@ -28,7 +28,7 @@ final class NavigationSidebar: NSVisualEffectView {
     let list = NavigationList()
     private let scroll = NSScrollView()
     private let header = WorkspaceRootButton()
-    private let title = NSTextField(labelWithString: "")
+    private let title = NSTextField(labelWithString: "빠른 이동")
     private let add = WorkspaceButton()
     private let section = WorkspaceButton()
     private let disclosure = NSImageView()
@@ -38,7 +38,6 @@ final class NavigationSidebar: NSVisualEffectView {
     private var collapsed = false
     private(set) var isSearching = false
     private(set) var pins: [SidebarDestination] = []
-    private(set) var contents: [SidebarDestination]?
     weak var controller: WorkspaceWindow?
 
     override var isFlipped: Bool { true }
@@ -112,7 +111,7 @@ final class NavigationSidebar: NSVisualEffectView {
         disclosure.frame = NSRect(x: w - SidebarTree.disclosureInset - 8, y: section.frame.midY - 8,
                                   width: 16, height: 16)
         let inTree = list.mode == .pins
-        listHeading.frame = NSRect(x: 14, y: isSearching ? 79 : 45, width: max(0, w - 28), height: 19)
+        listHeading.frame = NSRect(x: 14, y: 79, width: max(0, w - 28), height: 19)
         var y = inTree ? section.frame.maxY : listHeading.frame.maxY + 3
         var height = max(0, h - y)
         if inTree {
@@ -142,55 +141,43 @@ final class NavigationSidebar: NSVisualEffectView {
         if changedDensity && controller != nil { render() }
     }
 
-    func update(_ pins: [SidebarDestination], contents: [SidebarDestination]? = nil) {
+    func update(_ pins: [SidebarDestination]) {
         self.pins = pins
-        self.contents = contents
     }
 
     func render() {
         guard let controller else { return }
-        let mode: NavigationList.Mode
         let items: [SidebarDestination]
         if isSearching {
-            mode = .search
-            title.stringValue = "빠른 이동"
             let term = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             items = controller.navigation.results(term, entries: controller.entries, pins: pins)
             listHeading.stringValue = term.isEmpty ? "최근 문서" : "검색 결과"
             empty.stringValue = term.isEmpty ? "최근에 연 문서가 없습니다." : "일치하는 제목이 없습니다."
-        } else if let contents {
-            mode = .contents
-            items = contents
-            title.stringValue = "이 문서 목차"
-            listHeading.stringValue = controller.activeEntry?.name ?? ""
-            empty.stringValue = "목차에 표시할 행이 없습니다."
         } else {
-            mode = .pins
             items = pins
             listHeading.stringValue = "폴더와 문서"
             let symbol = collapsed ? "chevron.right" : "chevron.down"
             disclosure.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         }
-        header.isHidden = mode != .pins
-        add.isHidden = mode != .pins
-        title.isHidden = mode == .pins
+        header.isHidden = isSearching
+        add.isHidden = isSearching
+        title.isHidden = !isSearching
         search.isHidden = !isSearching
-        section.isHidden = mode != .pins
-        disclosure.isHidden = mode != .pins
-        hint.isHidden = mode != .pins || !pins.isEmpty || collapsed
-        section.toolTip = mode == .pins ? (collapsed ? "바로가기 펼치기" : "바로가기 접기") : nil
+        section.isHidden = isSearching
+        disclosure.isHidden = isSearching
+        hint.isHidden = isSearching || !pins.isEmpty || collapsed
+        section.toolTip = isSearching ? nil : (collapsed ? "바로가기 펼치기" : "바로가기 접기")
         section.setAccessibilityLabel(section.title)
-        section.setAccessibilityExpanded(mode == .pins && !collapsed)
-        tree.isHidden = mode != .pins
-        scroll.isHidden = items.isEmpty || (mode == .pins && collapsed)
-        empty.isHidden = mode == .pins || !items.isEmpty
-        list.show(items, mode: mode, current: controller.currentTarget, narrow: frame.width < 230)
+        section.setAccessibilityExpanded(!isSearching && !collapsed)
+        tree.isHidden = isSearching
+        scroll.isHidden = items.isEmpty || (!isSearching && collapsed)
+        empty.isHidden = !isSearching || !items.isEmpty
+        list.show(items, mode: isSearching ? .search : .pins, current: controller.currentTarget, narrow: frame.width < 230)
         controller.rail.refresh()
         needsLayout = true
     }
 
     @objc private func selectRoot() {
-        controller?.returnToTree()
         tree.selectRoot()
     }
 
@@ -234,15 +221,14 @@ final class NavigationSidebar: NSVisualEffectView {
     }
 
     func cancel() {
-        if isSearching { endSearch() }
-        else if contents != nil { controller?.returnToTree() }
+        endSearch()
         window?.makeFirstResponder(controller?.editor)
     }
 
-    func activate(_ item: SidebarDestination, mode: NavigationList.Mode) {
+    func activate(_ item: SidebarDestination) {
         guard let controller else { return }
         do {
-            try controller.openDestination(item, from: mode)
+            try controller.openDestination(item)
         } catch {
             controller.showError(error)
         }
