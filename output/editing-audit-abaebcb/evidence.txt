@@ -1,0 +1,404 @@
+r6 · abaebcb · 2026-12-24 PST · macOS 27.2.1 · Swift 6.4.4 · Blood 0.0.22
+측정 로그 발췌. on은 모션 켬, off는 모션 끔. 두 조건에서 같은 무작위 입력을 재생함.
+viewport와 replay에서 exit 1은 불일치 검출을 뜻함. quiet와 confirm은 관측값을 기록하며 화면 경보로 종료하지 않음.
+pairs는 원본 빌드, control은 임시로 개요 위 이동의 처리 순서만 바꾼 대조군.
+id+sqlite+reopen+history=OK는 결과가 저장과 재열기, 취소와 다시 실행에서 일관됨을 뜻하며 순서의 정답 여부는 after로 확인.
+
+--- core.log ---
+  pass cases=8
+ok listed=0 picked=19 executed=19 passed=19 failed=0 skipped=0 refused=0
+한글 입력, 줄바꿈, 실행 취소, 접기, 이동 통과
+한자 교체, 조합 확정, 여러 행 편집 보호 통과
+연속 입력을 묶고 줄바꿈과 저장 경계에서 실행 취소 분리 통과
+로컬 파일 저장과 재열기, 손상 파일 거부 통과
+중첩 집중, 접힘 복원, 숨은 형제 보호와 실행 취소 통과
+개요 모드 선택과 접기, 행 생성·이동·복제·삭제, 부모 행 분할·병합, 계층 붙여넣기 통과
+가지·커서 동기화, 접기와 즉시 펼치기, 이동 중 한글 입력 통과
+행 생성·삭제와 커서 동기화, 첫머리 삽입, 실행 취소, 새 자식 한글 입력 통과
+점 호버와 접기·펼치기 기호 클릭, 가지 이동·복사와 취소, 접기와 집중 상태의 드래그 검사 통과
+커서 연속 이동, 조합·확정 위치, 선택과 줄 경계 검사 통과
+워크스페이스 재열기, 계층, 원본·링크, 판 충돌과 가지 이동 원자성 통과
+워크스페이스 첨부, 행 ID, 한글 조합, 잘라내기와 실행 취소 통과
+워크스페이스 탐색기 접기 유지, 문서 선택, 파일 메뉴 통과
+워크스페이스 창 전환, 한글 조합, 문서별 실행 취소, 이동, 충돌 복구와 자동 저장 통과
+
+--- default-on.log ---
+P3 adjacent blanks layout [168.0, 198.0] pixels [168.0, 198.0]
+reopen + Return caret (147.0, 5610.0, 0.0, 24.0) bottom 5670.0
+multiline UCjBUj visible 7 unpainted []
+multiline jsWjUENlhj visible 14 unpainted []
+exit 0
+edges-on.log   PASS 55  FAIL 0   exit 0
+probes-on.log   PASS 120  FAIL 0   exit 0
+
+--- stress-on.log ---
+seed 618033989 | 200 × 25 | flagged 0 [:]
+seed 271828183 | 200 × 25 | flagged 0 [:]
+seed 314159269 | 200 × 25 | flagged 0 [:]
+seed 141421357 | 200 × 25 | flagged 0 [:]
+seed 161803399 | 200 × 25 | flagged 0 [:]
+exit 0
+
+--- ranges-on.log ---
+ranges 618033989 trials 250 reopened 0 failed 0 []
+ranges 271828183 trials 250 reopened 0 failed 0 []
+ranges 314159269 trials 250 reopened 0 failed 0 []
+ranges 141421357 trials 250 reopened 0 failed 0 []
+ranges 161803399 trials 250 reopened 0 failed 0 []
+exit 0
+
+--- composition-on.log ---
+summary 618033989 1000 []
+summary 271828183 1000 []
+summary 314159269 1000 []
+summary 141421357 1000 []
+summary 161803399 1000 []
+exit 0
+
+--- workspace-on.log ---
+workspace 618033989 steps 720 failed 0 motion true
+workspace 271828183 steps 720 failed 0 motion true
+workspace 314159269 steps 720 failed 0 motion true
+workspace 141421357 steps 720 failed 0 motion true
+workspace 161803399 steps 720 failed 0 motion true
+exit 0
+
+--- ranges/disk-on.log ---
+ranges 618033989 trials 250 reopened 750 failed 0 []
+ranges 271828183 trials 250 reopened 750 failed 0 []
+ranges 314159269 trials 250 reopened 750 failed 0 []
+ranges 141421357 trials 250 reopened 750 failed 0 []
+ranges 161803399 trials 250 reopened 750 failed 0 []
+exit 0
+
+--- ime/tail-on.log ---
+summary 618033989 1000 updated 605 nonempty secondary selection 350 []
+summary 271828183 1000 updated 592 nonempty secondary selection 348 []
+summary 314159269 1000 updated 554 nonempty secondary selection 329 []
+summary 141421357 1000 updated 563 nonempty secondary selection 325 []
+summary 161803399 1000 updated 581 nonempty secondary selection 332 []
+exit 0
+
+--- viewport-on.log ---
+viewport 618033989 84 × 25 failed 0 []
+viewport 271828183 84 × 25 failed 0 []
+viewport 314159269 84 × 25 failed 0 []
+viewport 141421357 84 × 25 failed 0 []
+viewport 161803399 trial 43 1 anchor tbsUTi
+viewport 161803399 trial 43 1 outsideY tbsUTi
+clip (0.0, 0.0, 343.0, 640.0) caret (106.14, 630.0, 0.0, 24.0)
+viewport 161803399 trial 81 11 outsideY 나UCrdHXjljebNReEvgglhq
+clip (0.0, 5028.0, 433.0, 480.0) caret (123.0, 5490.0, 0.0, 24.0)
+viewport 161803399 84 × 25 failed 2 [(key: "anchor", value: 1), (key: "outsideY", value: 2)]
+exit 1
+
+--- viewport-extra-on.log ---
+viewport 173205083 84 × 25 failed 0 []
+viewport 223606797 84 × 25 failed 0 []
+viewport 244948973 trial 53 11 anchor CBjEqZjLBtNeidwHijZ
+viewport 244948973 trial 53 11 hidden CBjEqZjLBtNeidwHijZ
+viewport 244948973 trial 53 11 outsideY CBjEqZjLBtNeidwHijZ
+clip (0.0, 3428.0, 743.0, 640.0) caret (0.0, 0.0, 0.0, 0.0)
+viewport 244948973 trial 53 11 paint CBjEqZjLBtNeidwHijZ
+viewport 244948973 trial 53 11 wrongLine CBjEqZjLBtNeidwHijZ
+viewport 244948973 84 × 25 failed 1 [(key: "anchor", value: 1), (key: "hidden", value: 1), (key: "outsideY", value: 1), (key: "paint", value: 1), (key: "wrongLine", value: 1)]
+viewport 264575131 84 × 25 failed 0 []
+viewport 316227767 84 × 25 failed 0 []
+exit 1
+
+--- critic/undo/on.log ---
+summary 618033989 300 trials, changed 210 undo/redo 210 suspect 18 operations ["group": 35, "down": 27, "up": 31, "indent": 18, "outdent": 25, "delete": 30, "duplicate": 44]
+271828183 260 ["direction"] folded ["H"] selected ["C", "E"] outline true up after ["0E", "1G", "1F", "0A", "1B", "2C", "1D", "0H", "1I", "0J"]
+summary 271828183 300 trials, changed 205 undo/redo 205 suspect 10 operations ["delete": 43, "indent": 11, "down": 24, "up": 25, "outdent": 15, "duplicate": 46, "group": 41]
+summary 314159269 300 trials, changed 217 undo/redo 217 suspect 11 operations ["delete": 41, "indent": 22, "down": 29, "up": 19, "outdent": 20, "duplicate": 48, "group": 38]
+summary 141421357 300 trials, changed 200 undo/redo 200 suspect 14 operations ["delete": 36, "indent": 15, "down": 27, "up": 20, "outdent": 21, "duplicate": 47, "group": 34]
+summary 161803399 300 trials, changed 207 undo/redo 207 suspect 6 operations ["delete": 46, "indent": 9, "down": 18, "outdent": 25, "up": 16, "duplicate": 42, "group": 51]
+Expanded only = 58
+
+--- structure/mouse/on.log ---
+repro motion true selection ["C"] before 0A 1B 1C 1D 0E 1F 1G result 0A 1C 1B 1D 0E 1F 1G selection ["C"] undo/redo ok
+repro motion true selection ["E"] before 0A 1B 1C 1D 0E 1F 1G result 0E 1F 1G 0A 1B 1C 1D selection ["E"] undo/redo ok
+repro motion true selection ["C", "E"] before 0A 1B 1C 1D 0E 1F 1G result 0E 1G 1F 0A 1B 1C 1D selection ["E", "C"] undo/redo ok
+mouse 3 [NSRange: {4, 1}] ["C"]
+mouse 5 [NSRange: {4, 1}, NSRange: {8, 1}] ["C", "E"]
+after mouse selection 0E 1G 1F 0A 1B 1C 1D
+
+--- critic/on.log ---
+motion true reduced C outline shortcut true before 0A 1B 1C 1D 0E 1F 1G after 0A 1C 1B 1D 0E 1F 1G id+sqlite+reopen+history=OK
+motion true reduced E outline shortcut true before 0A 1B 1C 1D 0E 1F 1G after 0E 1F 1G 0A 1B 1C 1D id+sqlite+reopen+history=OK
+motion true reduced CE text shortcut true before 0A 1B 1C 1D 0E 1F 1G after 0A 1C 1B 0E 1D 1F 1G id+sqlite+reopen+history=OK
+motion true reduced CE outline shortcut true before 0A 1B 1C 1D 0E 1F 1G after 0E 1G 1F 0A 1B 1C 1D id+sqlite+reopen+history=OK
+motion true original C outline shortcut true before 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J after 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J id+sqlite+reopen+history=OK
+motion true original E outline shortcut true before 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J after 0E 1F 1G 0A 1B 2C 1D 0H 1I 0J id+sqlite+reopen+history=OK
+motion true original CE text shortcut true before 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J after 0A 1C 1B 0E 1D 1F 1G 0H 1I 0J id+sqlite+reopen+history=OK
+motion true original CE outline shortcut true before 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J after 0E 1G 1F 0A 1B 2C 1D 0H 1I 0J id+sqlite+reopen+history=OK
+
+--- pairs/on.log ---
+up 6 2 4 other-order actual E o1 o2 A i2 i1 i3 i4 i5 i6
+pairs up motion true ["outer-order": 30, "unchanged": 9, "other-order": 1]
+pairs down motion true ["expected": 40]
+
+--- control/on.log ---
+pairs up motion true ["expected": 40]
+pairs down motion true ["expected": 40]
+motion true reduced CE outline shortcut true before 0A 1B 1C 1D 0E 1F 1G after 0E 1F 1G 0A 1C 1B 1D id+sqlite+reopen+history=OK
+motion true original CE outline shortcut true before 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J after 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J id+sqlite+reopen+history=OK
+
+--- geometry/keys-on.log ---
+before selected {68, 0} clip 0.0 220.0 caret (284.54999999999995, 156.0, 0.0, 24.0) anchor (284.54999999999995, 156.0, 0.0, 24.0) issues [] text "가가가가\n가가가가가가가가가가가가가가가가\n가\n가가가가가가가가가가가가가가가가"
+530ms selected {69, 0} clip 0.0 220.0 caret (0.0, 0.0, 0.0, 0.0) anchor (0.0, 640.0, 0.0, 0.0) issues ["missing", "hidden", "anchor"] text "가가가\n가가가가가가가가가가가가가가가가\n가\n가가가가가가가가가가가가가가가a가"
+motion true visible (0.0, 0.0, 343.0, 220.0) stored "\n가\n가가가가가가가가가가가가가가가a가"
+before selected {80, 0} clip 0.0 220.0 caret (237.83999999999995, 156.0, 0.0, 24.0) anchor (237.83999999999995, 156.0, 0.0, 24.0) issues [] text "가가가가가가\n가가가가가가가가가가가가가가가가\n가가가가가가가가가가가가가가가가"
+530ms selected {81, 0} clip 0.0 220.0 caret (0.0, 0.0, 0.0, 0.0) anchor (0.0, 640.0, 0.0, 0.0) issues ["hidden", "anchor", "missing"] text "가가가가가\n가가가가가가가가가가가가가가가가\n가가가가가가가가가가가가a가가가가"
+motion true visible (0.0, 0.0, 343.0, 220.0) stored "가가\n가가가가가가가가가가가가a가가가가"
+
+--- quiet/on.log ---
+path CBjEqZjLBtNeidwHijZ motion true stepTime 0.18
+1090ms selection {5253, 0} endY 4068.0 caret (0.0, 0.0, 0.0, 0.0) input (178.14, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (178.14, 3717.7257318952234, 0.0, 24.0)"]
+after typing selection {5254, 0} endY 4068.0 caret (193.70999999999998, 4036.5947611710326, 0.0, 24.0) input (193.70999999999998, 4036.5947611710326, 0.0, 24.0) staleRowIDs [] indicators ["visible (193.70999999999998, 4036.5947611710326, 0.0, 24.0)"]
+saved and next input OK
+path BjjBtNw가jZ motion true stepTime 0.18
+1090ms selection {5241, 0} endY 4074.0 caret (0.0, 0.0, 0.0, 0.0) input (138.57, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (138.57, 3717.7257318952234, 0.0, 24.0)"]
+after typing selection {5242, 0} endY 4074.0 caret (154.14, 4036.5947611710326, 0.0, 24.0) input (154.14, 4036.5947611710326, 0.0, 24.0) staleRowIDs [] indicators ["visible (154.14, 4036.5947611710326, 0.0, 24.0)"]
+saved and next input OK
+path jljhq motion true stepTime 0.18
+1090ms selection {5241, 0} endY 5250.0 caret (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) staleRowIDs [] indicators ["visible (147.0, 5232.0, 0.0, 24.0)"]
+after typing selection {5242, 0} endY 5292.0 caret (162.57, 5232.0, 0.0, 24.0) input (162.57, 5232.0, 0.0, 24.0) staleRowIDs [] indicators ["visible (162.57, 5232.0, 0.0, 24.0)"]
+saved and next input OK
+path tbsUTi motion true stepTime 0.18
+1090ms selection {260, 0} endY 640.0 caret (106.14, 630.0, 0.0, 24.0) input (106.14, 630.0, 0.0, 10.0) staleRowIDs [] indicators ["visible (106.14, 630.0, 0.0, 24.0)"]
+after typing selection {261, 0} endY 714.0 caret (121.71, 630.0, 0.0, 24.0) input (121.71, 630.0, 0.0, 24.0) staleRowIDs [] indicators ["visible (121.71, 630.0, 0.0, 24.0)"]
+saved and next input OK
+exit 0
+
+--- reopen/verify-on.log ---
+last jljhq pos {5241, 0} length 5241 clip (0.0, 4770.0, 433.0, 480.0) cursor (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) ["outsideY"]
+1.05s pos {5241, 0} length 5241 clip (0.0, 4770.0, 433.0, 480.0) cursor (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) ["outsideY"]
+last jljhq pos {5241, 0} length 5241 clip (0.0, 4770.0, 433.0, 480.0) cursor (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) ["outsideY"]
+1.05s pos {5241, 0} length 5241 clip (0.0, 4770.0, 433.0, 480.0) cursor (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) ["outsideY"]
+last 나UCrdHXjljebNReEvgglhq pos {5243, 0} length 5243 clip (0.0, 5028.0, 433.0, 480.0) cursor (123.0, 5490.0, 0.0, 24.0) input (123.0, 5490.0, 0.0, 24.0) ["outsideY"]
+1.05s pos {5243, 0} length 5243 clip (0.0, 5028.0, 433.0, 480.0) cursor (123.0, 5490.0, 0.0, 24.0) input (123.0, 5490.0, 0.0, 24.0) ["outsideY"]
+last 나UCrdHXjljebNReEvgglhq pos {5243, 0} length 5243 clip (0.0, 5028.0, 433.0, 480.0) cursor (123.0, 5490.0, 0.0, 24.0) input (123.0, 5490.0, 0.0, 24.0) ["outsideY"]
+1.05s pos {5243, 0} length 5243 clip (0.0, 5028.0, 433.0, 480.0) cursor (123.0, 5490.0, 0.0, 24.0) input (123.0, 5490.0, 0.0, 24.0) ["outsideY"]
+exit 0
+
+--- confirm/on.log ---
+path CBjEqZjLBtNeidwHijZ motion true stepTime 0.001
+1090ms selection {5253, 0} endY 4068.0 caret (0.0, 0.0, 0.0, 0.0) input (178.14, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (178.14, 3717.7257318952234, 0.0, 24.0)"]
+path BjjBtNwijZ motion true stepTime 0.001
+1090ms selection {5241, 0} endY 4074.0 caret (0.0, 0.0, 0.0, 0.0) input (138.57, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (138.57, 3717.7257318952234, 0.0, 24.0)"]
+path BjjBtNw가jZ motion true stepTime 0.001
+1090ms selection {5241, 0} endY 4074.0 caret (0.0, 0.0, 0.0, 0.0) input (138.57, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (138.57, 3717.7257318952234, 0.0, 24.0)"]
+path jljhq motion true stepTime 0.001
+1090ms selection {5241, 0} endY 5250.0 caret (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) staleRowIDs [] indicators ["visible (147.0, 5232.0, 0.0, 24.0)"]
+path tbsUTi motion true stepTime 0.001
+1090ms selection {260, 0} endY 640.0 caret (106.14, 630.0, 0.0, 24.0) input (106.14, 630.0, 0.0, 10.0) staleRowIDs [] indicators ["visible (106.14, 630.0, 0.0, 24.0)"]
+path CBjEqZjLBtNeidwHijZ motion true stepTime 0.18
+1090ms selection {5253, 0} endY 4068.0 caret (0.0, 0.0, 0.0, 0.0) input (178.14, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (178.14, 3717.7257318952234, 0.0, 24.0)"]
+path BjjBtNwijZ motion true stepTime 0.18
+1090ms selection {5241, 0} endY 4074.0 caret (0.0, 0.0, 0.0, 0.0) input (138.57, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (138.57, 3717.7257318952234, 0.0, 24.0)"]
+path BjjBtNw가jZ motion true stepTime 0.18
+1090ms selection {5241, 0} endY 4074.0 caret (0.0, 0.0, 0.0, 0.0) input (138.57, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (138.57, 3717.7257318952234, 0.0, 24.0)"]
+path jljhq motion true stepTime 0.18
+1090ms selection {5241, 0} endY 5250.0 caret (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) staleRowIDs [] indicators ["visible (147.0, 5232.0, 0.0, 24.0)"]
+path tbsUTi motion true stepTime 0.18
+1090ms selection {260, 0} endY 640.0 caret (106.14, 630.0, 0.0, 24.0) input (106.14, 630.0, 0.0, 10.0) staleRowIDs [] indicators ["visible (106.14, 630.0, 0.0, 24.0)"]
+exit 0
+
+--- default-off.log ---
+P3 adjacent blanks layout [168.0, 198.0] pixels [168.0, 198.0]
+reopen + Return caret (147.0, 5610.0, 0.0, 24.0) bottom 5670.0
+multiline UCjBUj visible 7 unpainted []
+multiline jsWjUENlhj visible 14 unpainted []
+exit 0
+edges-off.log   PASS 55  FAIL 0   exit 0
+probes-off.log   PASS 120  FAIL 0   exit 0
+
+--- stress-off.log ---
+seed 618033989 | 200 × 25 | flagged 0 [:]
+seed 271828183 | 200 × 25 | flagged 0 [:]
+seed 314159269 | 200 × 25 | flagged 0 [:]
+seed 141421357 | 200 × 25 | flagged 0 [:]
+seed 161803399 | 200 × 25 | flagged 0 [:]
+exit 0
+
+--- ranges-off.log ---
+ranges 618033989 trials 250 reopened 0 failed 0 []
+ranges 271828183 trials 250 reopened 0 failed 0 []
+ranges 314159269 trials 250 reopened 0 failed 0 []
+ranges 141421357 trials 250 reopened 0 failed 0 []
+ranges 161803399 trials 250 reopened 0 failed 0 []
+exit 0
+
+--- composition-off.log ---
+summary 618033989 1000 []
+summary 271828183 1000 []
+summary 314159269 1000 []
+summary 141421357 1000 []
+summary 161803399 1000 []
+exit 0
+
+--- workspace-off.log ---
+workspace 618033989 steps 720 failed 0 motion false
+workspace 271828183 steps 720 failed 0 motion false
+workspace 314159269 steps 720 failed 0 motion false
+workspace 141421357 steps 720 failed 0 motion false
+workspace 161803399 steps 720 failed 0 motion false
+exit 0
+
+--- ranges/disk-off.log ---
+ranges 618033989 trials 250 reopened 750 failed 0 []
+ranges 271828183 trials 250 reopened 750 failed 0 []
+ranges 314159269 trials 250 reopened 750 failed 0 []
+ranges 141421357 trials 250 reopened 750 failed 0 []
+ranges 161803399 trials 250 reopened 750 failed 0 []
+exit 0
+
+--- ime/tail-off.log ---
+summary 618033989 1000 updated 605 nonempty secondary selection 350 []
+summary 271828183 1000 updated 592 nonempty secondary selection 348 []
+summary 314159269 1000 updated 554 nonempty secondary selection 329 []
+summary 141421357 1000 updated 563 nonempty secondary selection 325 []
+summary 161803399 1000 updated 581 nonempty secondary selection 332 []
+exit 0
+
+--- viewport-off.log ---
+viewport 618033989 84 × 25 failed 0 []
+viewport 271828183 84 × 25 failed 0 []
+viewport 314159269 84 × 25 failed 0 []
+viewport 141421357 84 × 25 failed 0 []
+viewport 161803399 trial 43 1 anchor tbsUTi
+viewport 161803399 trial 43 1 outsideY tbsUTi
+clip (0.0, 0.0, 343.0, 640.0) caret (106.14, 630.0, 0.0, 24.0)
+viewport 161803399 trial 81 11 outsideY 나UCrdHXjljebNReEvgglhq
+clip (0.0, 5028.0, 433.0, 480.0) caret (123.0, 5490.0, 0.0, 24.0)
+viewport 161803399 84 × 25 failed 2 [(key: "anchor", value: 1), (key: "outsideY", value: 2)]
+exit 1
+
+--- viewport-extra-off.log ---
+viewport 173205083 84 × 25 failed 0 []
+viewport 223606797 84 × 25 failed 0 []
+viewport 244948973 trial 53 11 anchor CBjEqZjLBtNeidwHijZ
+viewport 244948973 trial 53 11 hidden CBjEqZjLBtNeidwHijZ
+viewport 244948973 trial 53 11 outsideY CBjEqZjLBtNeidwHijZ
+clip (0.0, 3428.0, 743.0, 640.0) caret (0.0, 0.0, 0.0, 0.0)
+viewport 244948973 trial 53 11 paint CBjEqZjLBtNeidwHijZ
+viewport 244948973 trial 53 11 wrongLine CBjEqZjLBtNeidwHijZ
+viewport 244948973 84 × 25 failed 1 [(key: "anchor", value: 1), (key: "hidden", value: 1), (key: "outsideY", value: 1), (key: "paint", value: 1), (key: "wrongLine", value: 1)]
+viewport 264575131 84 × 25 failed 0 []
+viewport 316227767 84 × 25 failed 0 []
+exit 1
+
+--- critic/undo/off.log ---
+summary 618033989 300 trials, changed 210 undo/redo 210 suspect 18 operations ["outdent": 25, "delete": 30, "duplicate": 44, "down": 27, "up": 31, "indent": 18, "group": 35]
+271828183 260 ["direction"] folded ["H"] selected ["C", "E"] outline true up after ["0E", "1G", "1F", "0A", "1B", "2C", "1D", "0H", "1I", "0J"]
+summary 271828183 300 trials, changed 205 undo/redo 205 suspect 10 operations ["outdent": 15, "duplicate": 46, "delete": 43, "up": 25, "down": 24, "indent": 11, "group": 41]
+summary 314159269 300 trials, changed 217 undo/redo 217 suspect 11 operations ["outdent": 20, "duplicate": 48, "delete": 41, "up": 19, "down": 29, "indent": 22, "group": 38]
+summary 141421357 300 trials, changed 200 undo/redo 200 suspect 14 operations ["outdent": 21, "delete": 36, "duplicate": 47, "down": 27, "up": 20, "indent": 15, "group": 34]
+summary 161803399 300 trials, changed 207 undo/redo 207 suspect 6 operations ["outdent": 25, "delete": 46, "duplicate": 42, "down": 18, "up": 16, "indent": 9, "group": 51]
+Expanded only = 58
+
+--- structure/mouse/off.log ---
+repro motion false selection ["C"] before 0A 1B 1C 1D 0E 1F 1G result 0A 1C 1B 1D 0E 1F 1G selection ["C"] undo/redo ok
+repro motion false selection ["E"] before 0A 1B 1C 1D 0E 1F 1G result 0E 1F 1G 0A 1B 1C 1D selection ["E"] undo/redo ok
+repro motion false selection ["C", "E"] before 0A 1B 1C 1D 0E 1F 1G result 0E 1G 1F 0A 1B 1C 1D selection ["E", "C"] undo/redo ok
+mouse 3 [NSRange: {4, 1}] ["C"]
+mouse 5 [NSRange: {4, 1}, NSRange: {8, 1}] ["C", "E"]
+after mouse selection 0E 1G 1F 0A 1B 1C 1D
+
+--- critic/off.log ---
+motion false reduced C outline shortcut true before 0A 1B 1C 1D 0E 1F 1G after 0A 1C 1B 1D 0E 1F 1G id+sqlite+reopen+history=OK
+motion false reduced E outline shortcut true before 0A 1B 1C 1D 0E 1F 1G after 0E 1F 1G 0A 1B 1C 1D id+sqlite+reopen+history=OK
+motion false reduced CE text shortcut true before 0A 1B 1C 1D 0E 1F 1G after 0A 1C 1B 0E 1D 1F 1G id+sqlite+reopen+history=OK
+motion false reduced CE outline shortcut true before 0A 1B 1C 1D 0E 1F 1G after 0E 1G 1F 0A 1B 1C 1D id+sqlite+reopen+history=OK
+motion false original C outline shortcut true before 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J after 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J id+sqlite+reopen+history=OK
+motion false original E outline shortcut true before 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J after 0E 1F 1G 0A 1B 2C 1D 0H 1I 0J id+sqlite+reopen+history=OK
+motion false original CE text shortcut true before 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J after 0A 1C 1B 0E 1D 1F 1G 0H 1I 0J id+sqlite+reopen+history=OK
+motion false original CE outline shortcut true before 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J after 0E 1G 1F 0A 1B 2C 1D 0H 1I 0J id+sqlite+reopen+history=OK
+
+--- pairs/off.log ---
+up 6 2 4 other-order actual E o1 o2 A i2 i1 i3 i4 i5 i6
+pairs up motion false ["other-order": 1, "outer-order": 30, "unchanged": 9]
+pairs down motion false ["expected": 40]
+
+--- control/off.log ---
+pairs up motion false ["expected": 40]
+pairs down motion false ["expected": 40]
+motion false reduced CE outline shortcut true before 0A 1B 1C 1D 0E 1F 1G after 0E 1F 1G 0A 1C 1B 1D id+sqlite+reopen+history=OK
+motion false original CE outline shortcut true before 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J after 0A 1B 2C 1D 0E 1F 1G 0H 1I 0J id+sqlite+reopen+history=OK
+
+--- geometry/keys-off.log ---
+before selected {68, 0} clip 0.0 220.0 caret (284.54999999999995, 156.0, 0.0, 24.0) anchor (284.54999999999995, 156.0, 0.0, 24.0) issues [] text "가가가가\n가가가가가가가가가가가가가가가가\n가\n가가가가가가가가가가가가가가가가"
+530ms selected {69, 0} clip 0.0 220.0 caret (0.0, 0.0, 0.0, 0.0) anchor (0.0, 640.0, 0.0, 0.0) issues ["anchor", "missing", "hidden"] text "가가가\n가가가가가가가가가가가가가가가가\n가\n가가가가가가가가가가가가가가가a가"
+motion false visible (0.0, 0.0, 343.0, 220.0) stored "\n가\n가가가가가가가가가가가가가가가a가"
+before selected {80, 0} clip 0.0 220.0 caret (237.83999999999995, 156.0, 0.0, 24.0) anchor (237.83999999999995, 156.0, 0.0, 24.0) issues [] text "가가가가가가\n가가가가가가가가가가가가가가가가\n가가가가가가가가가가가가가가가가"
+530ms selected {81, 0} clip 0.0 220.0 caret (0.0, 0.0, 0.0, 0.0) anchor (0.0, 640.0, 0.0, 0.0) issues ["anchor", "hidden", "missing"] text "가가가가가\n가가가가가가가가가가가가가가가가\n가가가가가가가가가가가가a가가가가"
+motion false visible (0.0, 0.0, 343.0, 220.0) stored "가가\n가가가가가가가가가가가가a가가가가"
+
+--- quiet/off.log ---
+path CBjEqZjLBtNeidwHijZ motion false stepTime 0.18
+1090ms selection {5253, 0} endY 4068.0 caret (0.0, 0.0, 0.0, 0.0) input (178.14, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (178.14, 3717.7257318952234, 0.0, 24.0)"]
+after typing selection {5254, 0} endY 4068.0 caret (193.70999999999998, 4036.5947611710326, 0.0, 24.0) input (193.70999999999998, 4036.5947611710326, 0.0, 24.0) staleRowIDs [] indicators ["visible (193.70999999999998, 4036.5947611710326, 0.0, 24.0)"]
+saved and next input OK
+path BjjBtNw가jZ motion false stepTime 0.18
+1090ms selection {5241, 0} endY 4074.0 caret (0.0, 0.0, 0.0, 0.0) input (138.57, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (138.57, 3717.7257318952234, 0.0, 24.0)"]
+after typing selection {5242, 0} endY 4074.0 caret (154.14, 4036.5947611710326, 0.0, 24.0) input (154.14, 4036.5947611710326, 0.0, 24.0) staleRowIDs [] indicators ["visible (154.14, 4036.5947611710326, 0.0, 24.0)"]
+saved and next input OK
+path jljhq motion false stepTime 0.18
+1090ms selection {5241, 0} endY 5250.0 caret (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) staleRowIDs [] indicators ["visible (147.0, 5232.0, 0.0, 24.0)"]
+after typing selection {5242, 0} endY 5292.0 caret (162.57, 5232.0, 0.0, 24.0) input (162.57, 5232.0, 0.0, 24.0) staleRowIDs [] indicators ["visible (162.57, 5232.0, 0.0, 24.0)"]
+saved and next input OK
+path tbsUTi motion false stepTime 0.18
+1090ms selection {260, 0} endY 640.0 caret (106.14, 630.0, 0.0, 24.0) input (106.14, 630.0, 0.0, 10.0) staleRowIDs [] indicators ["visible (106.14, 630.0, 0.0, 24.0)"]
+after typing selection {261, 0} endY 714.0 caret (121.71, 630.0, 0.0, 24.0) input (121.71, 630.0, 0.0, 24.0) staleRowIDs [] indicators ["visible (121.71, 630.0, 0.0, 24.0)"]
+saved and next input OK
+exit 0
+
+--- reopen/verify-off.log ---
+last jljhq pos {5241, 0} length 5241 clip (0.0, 4770.0, 433.0, 480.0) cursor (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) ["outsideY"]
+1.05s pos {5241, 0} length 5241 clip (0.0, 4770.0, 433.0, 480.0) cursor (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) ["outsideY"]
+last jljhq pos {5241, 0} length 5241 clip (0.0, 4770.0, 433.0, 480.0) cursor (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) ["outsideY"]
+1.05s pos {5241, 0} length 5241 clip (0.0, 4770.0, 433.0, 480.0) cursor (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) ["outsideY"]
+last 나UCrdHXjljebNReEvgglhq pos {5243, 0} length 5243 clip (0.0, 5028.0, 433.0, 480.0) cursor (123.0, 5490.0, 0.0, 24.0) input (123.0, 5490.0, 0.0, 24.0) ["outsideY"]
+1.05s pos {5243, 0} length 5243 clip (0.0, 5028.0, 433.0, 480.0) cursor (123.0, 5490.0, 0.0, 24.0) input (123.0, 5490.0, 0.0, 24.0) ["outsideY"]
+last 나UCrdHXjljebNReEvgglhq pos {5243, 0} length 5243 clip (0.0, 5028.0, 433.0, 480.0) cursor (123.0, 5490.0, 0.0, 24.0) input (123.0, 5490.0, 0.0, 24.0) ["outsideY"]
+1.05s pos {5243, 0} length 5243 clip (0.0, 5028.0, 433.0, 480.0) cursor (123.0, 5490.0, 0.0, 24.0) input (123.0, 5490.0, 0.0, 24.0) ["outsideY"]
+exit 0
+
+--- confirm/off.log ---
+path CBjEqZjLBtNeidwHijZ motion false stepTime 0.001
+1090ms selection {5253, 0} endY 4068.0 caret (0.0, 0.0, 0.0, 0.0) input (178.14, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (178.14, 3717.7257318952234, 0.0, 24.0)"]
+path BjjBtNwijZ motion false stepTime 0.001
+1090ms selection {5241, 0} endY 4074.0 caret (0.0, 0.0, 0.0, 0.0) input (138.57, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (138.57, 3717.7257318952234, 0.0, 24.0)"]
+path BjjBtNw가jZ motion false stepTime 0.001
+1090ms selection {5241, 0} endY 4074.0 caret (0.0, 0.0, 0.0, 0.0) input (138.57, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (138.57, 3717.7257318952234, 0.0, 24.0)"]
+path jljhq motion false stepTime 0.001
+1090ms selection {5241, 0} endY 5250.0 caret (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) staleRowIDs [] indicators ["visible (147.0, 5232.0, 0.0, 24.0)"]
+path tbsUTi motion false stepTime 0.001
+1090ms selection {260, 0} endY 640.0 caret (106.14, 630.0, 0.0, 24.0) input (106.14, 630.0, 0.0, 10.0) staleRowIDs [] indicators ["visible (106.14, 630.0, 0.0, 24.0)"]
+path CBjEqZjLBtNeidwHijZ motion false stepTime 0.18
+1090ms selection {5253, 0} endY 4068.0 caret (0.0, 0.0, 0.0, 0.0) input (178.14, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (178.14, 3717.7257318952234, 0.0, 24.0)"]
+path BjjBtNwijZ motion false stepTime 0.18
+1090ms selection {5241, 0} endY 4074.0 caret (0.0, 0.0, 0.0, 0.0) input (138.57, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (138.57, 3717.7257318952234, 0.0, 24.0)"]
+path BjjBtNw가jZ motion false stepTime 0.18
+1090ms selection {5241, 0} endY 4074.0 caret (0.0, 0.0, 0.0, 0.0) input (138.57, 4036.5947611710326, 0.0, 24.0) staleRowIDs [155, 157] indicators ["hidden (138.57, 3717.7257318952234, 0.0, 24.0)"]
+path jljhq motion false stepTime 0.18
+1090ms selection {5241, 0} endY 5250.0 caret (147.0, 5232.0, 0.0, 24.0) input (147.0, 5232.0, 0.0, 24.0) staleRowIDs [] indicators ["visible (147.0, 5232.0, 0.0, 24.0)"]
+path tbsUTi motion false stepTime 0.18
+1090ms selection {260, 0} endY 640.0 caret (106.14, 630.0, 0.0, 24.0) input (106.14, 630.0, 0.0, 10.0) staleRowIDs [] indicators ["visible (106.14, 630.0, 0.0, 24.0)"]
+exit 0
+
+--- replay.log ---
+motion true
+FAIL 271828183/260 reduced EGFABCD expected EFGACBD
+FAIL 161803399/43 tbsUTi ["anchor", "outsideY"] caret (106.14, 630.0, 0.0, 24.0) bottom 640.0
+FAIL 161803399/81 jljhq ["outsideY"] caret (147.0, 5232.0, 0.0, 24.0) bottom 5250.0
+FAIL 244948973/53 BjjBtNw가jZ ["anchor", "hidden", "outsideY", "paint", "wrongLine"] caret (0.0, 0.0, 0.0, 0.0) bottom 4074.0
+failed 4
+motion false
+FAIL 271828183/260 reduced EGFABCD expected EFGACBD
+FAIL 161803399/43 tbsUTi ["anchor", "outsideY"] caret (106.14, 630.0, 0.0, 24.0) bottom 640.0
+FAIL 161803399/81 jljhq ["outsideY"] caret (147.0, 5232.0, 0.0, 24.0) bottom 5250.0
+FAIL 244948973/53 BjjBtNw가jZ ["anchor", "hidden", "outsideY", "paint", "wrongLine"] caret (0.0, 0.0, 0.0, 0.0) bottom 4074.0
+failed 4
+exit 1
