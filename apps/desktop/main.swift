@@ -2,6 +2,7 @@ import AppKit
 
 final class R6Application: NSApplication {
     override func terminate(_ sender: Any?) {
+        guard workspaceApp.prepareToQuit() else { return }
         // AppKit checks for unsaved edits before calling applicationShouldTerminate.
         let pending = DispatchGroup()
         for case let document as OutlineDocument in NSDocumentController.shared.documents {
@@ -20,6 +21,8 @@ extension NSMenu {
 }
 
 let app = R6Application.shared
+let workspaceApp = WorkspaceApplication()
+app.delegate = workspaceApp
 app.setActivationPolicy(.regular)
 NSDocumentController.shared.autosavingDelay = 2
 let menus = NSMenu()
@@ -41,8 +44,21 @@ application.addItem(.separator())
 application.command("r6 종료", #selector(NSApplication.terminate(_:)), "q")
 
 let file = menu("파일")
-file.command("새로운 문서", #selector(NSDocumentController.newDocument(_:)), "n")
-file.command("열기…", #selector(NSDocumentController.openDocument(_:)), "o")
+file.addItem(withTitle: "새 워크스페이스…", action: #selector(WorkspaceApplication.createWorkspace(_:)),
+             keyEquivalent: "n").keyEquivalentModifierMask = [.command, .shift]
+file.items.last?.target = workspaceApp
+file.addItem(withTitle: "열기…", action: #selector(WorkspaceApplication.chooseWorkspace(_:)), keyEquivalent: "o").target = workspaceApp
+let recent = NSMenu(title: "최근 워크스페이스")
+recent.delegate = workspaceApp
+file.addItem(withTitle: recent.title, action: nil, keyEquivalent: "").submenu = recent
+file.addItem(.separator())
+file.addItem(withTitle: "새 문서", action: #selector(WorkspaceApplication.newDocumentHere(_:)), keyEquivalent: "n").target = workspaceApp
+file.command("새 폴더…", #selector(WorkspaceWindow.newWorkspaceFolder(_:)), "n", [.option, .command])
+file.command("파일 추가…", #selector(WorkspaceWindow.addFile(_:)))
+file.command("문서 가져오기…", #selector(WorkspaceWindow.importOutline(_:)))
+file.command("파일 첨부…", #selector(WorkspaceWindow.attachFile(_:)))
+file.addItem(.separator())
+file.command("새 개요 파일", #selector(NSDocumentController.newDocument(_:)))
 file.addItem(.separator())
 file.command("닫기", #selector(NSWindow.performClose(_:)), "w")
 file.command("저장…", #selector(NSDocument.save(_:)), "s")
@@ -97,6 +113,10 @@ outline.command("이 가지에 집중", #selector(OutlineEditor.focusInRow(_:)),
 outline.command("한 단계 위로", #selector(OutlineEditor.focusOutRow(_:)),
                 String(Unicode.Scalar(NSLeftArrowFunctionKey)!), [.option, .command])
 outline.command("전체 개요 보기", #selector(OutlineEditor.goHome(_:)))
+
+outline.addItem(.separator())
+outline.command("다른 문서로 가지 이동…", #selector(WorkspaceWindow.moveBranch(_:)))
+outline.command("다른 문서로 가지 복사…", #selector(WorkspaceWindow.copyBranch(_:)))
 
 let windows = menu("윈도우")
 windows.command("최소화", #selector(NSWindow.performMiniaturize(_:)), "m")
