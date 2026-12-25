@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ./script/check_structure.sh
+if [[ " $* " == *" --sync "* ]]; then
+  mkdir -p .build
+  (cd apps/server && go test ./... && go build -o ../../.build/r6-sync-server .)
+fi
 ./script/build_core.sh --test
 source ./script/swift_sources.sh
 collect_swift_sources checks

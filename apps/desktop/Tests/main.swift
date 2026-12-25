@@ -238,3 +238,16 @@ try checkWorkspaceWindow()
 try checkWorkspaceApplication()
 try checkWorkspaceSyncUI()
 try checkWorkspaceSyncStore()
+try checkSyncEndpoint()
+if CommandLine.arguments.contains("--sync") {
+    Task { @MainActor in
+        do {
+            try await checkSyncRoundTrip()
+            exit(EXIT_SUCCESS)
+        } catch {
+            FileHandle.standardError.write(Data("동기화 검사 실패 \(error)\n".utf8))
+            exit(EXIT_FAILURE)
+        }
+    }
+    RunLoop.main.run()
+}
