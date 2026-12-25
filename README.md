@@ -2,7 +2,7 @@
 
 r6는 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS 아웃라이너입니다. 하나의 워크스페이스에 폴더와 개요 문서, 일반 파일을 모아 관리합니다.
 
-[데스크톱 앱 사용법과 단축키](apps/desktop/README.md) · [워크스페이스 저장 설계](docs/workspace-storage.md) · [MVP 기획 문서](output/pdf/r6-mvp.pdf)
+[데스크톱 앱 사용법과 단축키](apps/desktop/README.md) · [워크스페이스 저장 설계](docs/workspace-storage.md) · [코드 구성 원칙](docs/engineering.md) · [MVP 기획 문서](output/pdf/r6-mvp.pdf)
 
 ## 저장소 구조
 
@@ -40,7 +40,7 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 ./script/build_and_run.sh --verify
 ```
 
-첫 명령은 Blood 테스트와 Swift 연동, 조합·편집, 파일 저장·재열기 검사를 실행합니다. 워크스페이스에서는 문서 전환, 첨부와 링크, 저장 충돌과 문서 간 가지 이동도 검사합니다. Blood 0.0.22 테스트 링커가 macOS 27 SDK의 일부 타깃을 읽지 못해, 설치되어 있으면 Command Line Tools의 26.5 SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
+첫 명령은 [파일 길이 검사](script/check_structure.sh) 후 Blood 테스트와 Swift 연동, 조합·편집, 파일 저장·재열기 검사를 실행합니다. 워크스페이스에서는 문서 전환, 첨부와 링크, 저장 충돌과 문서 간 가지 이동도 검사합니다. Blood 0.0.22 테스트 링커가 macOS 27 SDK의 일부 타깃을 읽지 못해, 설치되어 있으면 Command Line Tools의 26.5 SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
 
 [편집 회귀 검사](apps/desktop/Tests/EditingAudit/README.md)는 한글 조합과 저장, 실행 취소, 빈 행 들여쓰기, 작은 창에서의 커서 위치와 자동 줄바꿈 후 행 왼쪽 점의 정렬을 확인합니다. `--stress`는 같은 순서로 5,000번 편집해 화면과 저장값, 커서와 입력 기준점, 마지막으로 그린 점과 현재 행의 위치를 비교합니다. 두 검사 스크립트에 `--no-motion`을 붙이면 시스템 설정을 바꾸지 않고 이동 효과를 끌 수 있습니다.
 

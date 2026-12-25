@@ -2,7 +2,7 @@
 
 수정 전 `62145ca`에서 얻은 시드와 회차를 수정 후 `d314939`에서 그대로 재생했다. **조합 중 위치 차이 107건과 커서 사라짐 2건은 편집기에서 수정했다.** 나머지 2건은 글꼴이 다른 편집기의 가로 위치를 비교한 결과여서 비교용 NSTextView에 r6와 같은 글꼴을 적용했다.
 
-[109건의 시드·회차·명령과 분류](evidence/cursor-trials.tsv) · [수정 전후 실측](evidence/cursor-results.txt) · [조합 검사](CompositionStress.swift) · [화면 검사](ViewportStress.swift) · [편집기](../../Sources/Editor.swift)
+[109건의 시드·회차·명령과 분류](evidence/cursor-trials.tsv) · [수정 전후 실측](evidence/cursor-results.txt) · [조합 검사](CompositionStress.swift) · [화면 검사](ViewportStress.swift) · [편집기](../../Sources/Editor/Composition.swift)
 
 ## 조합 중 커서 위치가 달라진 원인
 

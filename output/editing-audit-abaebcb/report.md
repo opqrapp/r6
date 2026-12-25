@@ -26,7 +26,7 @@
 
 ### 어떻게 원인을 좁혔나
 
-[편집기](../../apps/desktop/Sources/Editor.swift#L1481)가 선택 범위를 넘기면 [Swift 연결 코드](../../packages/outline-swift/Sources/Outline.swift#L99)가 아래 범위부터 처리한다. [개요 코어](../../packages/outline/tree.blood#L301)가 E 전체를 A 앞으로 옮긴 직후 세 번째 자리는 C에서 G로 바뀐다. 원래 C의 행 번호를 다시 사용해 G를 F 위로 이동시킨다.
+[편집기](../../apps/desktop/Sources/Editor/RowEditing.swift#L61)가 선택 범위를 넘기면 [Swift 연결 코드](../../packages/outline-swift/Sources/Outline.swift#L99)가 아래 범위부터 처리한다. [개요 코어](../../packages/outline/tree.blood#L214)가 E 전체를 A 앞으로 옮긴 직후 세 번째 자리는 C에서 G로 바뀐다. 원래 C의 행 번호를 다시 사용해 G를 F 위로 이동시킨다.
 
 선택의 절대 위치만으로 판정하면 다른 가지가 앞을 지나갔을 때 오판할 수 있다. 그래서 자식을 직접 선택하지 않은 E 안에서 F와 G의 순서가 유지되는지를 대조했다. 두 부모 중 한쪽의 자식 수는 3~6개, 다른 쪽은 2~5개로 바꾸고, 앞쪽 가지에서 첫째와 마지막을 제외한 자식 하나와 뒤쪽 부모를 골랐다.
 
@@ -59,7 +59,7 @@
 - 81번은 여러 줄 삽입 → ← → 여러 줄 삽입 → 450×480pt로 확대 → 같은 편집기에 저장 데이터를 다시 넣고 끝으로 이동하는 순서다. 새 창으로 파일을 여는 동작은 별도다.
 - 53번은 ⌫ → 여러 줄 두 번 삽입 → ⌫ → 360×640pt로 확대 → Return → 760×640pt로 확대 → ‘가’ 입력 → 여러 줄 삽입 → ⌘Z 순서다. 커서가 숨었을 때 검사기가 기록한 0 사각형은 실제 커서 위치를 뜻하지 않는다. 두 행의 점이 실제 화면에서 빠졌는지는 픽셀로 판정하지 않았다.
 
-화면 문제는 [입력 확정](../../apps/desktop/Sources/Editor.swift#L839), [창 크기 변경 후 커서 표시](../../apps/desktop/Sources/Editor.swift#L719), [문서 교체 후 스크롤과 그리기](../../apps/desktop/Sources/Editor.swift#L452)를 우선 조사할 만하다. 세 경로의 원인이 같은지는 확인하지 않았다.
+화면 문제는 [입력 확정](../../apps/desktop/Sources/Editor/Composition.swift#L149), [창 크기 변경 후 커서 표시](../../apps/desktop/Sources/Editor/Viewport.swift#L36), [문서 교체 후 스크롤과 그리기](../../apps/desktop/Sources/Editor/Viewport.swift#L136)를 우선 조사할 만하다. 세 경로의 원인이 같은지는 확인하지 않았다.
 
 ## 범위와 교차 검토
 

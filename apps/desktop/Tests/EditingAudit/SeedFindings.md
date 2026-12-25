@@ -54,7 +54,7 @@ apps/desktop/Tests/EditingAudit/run.sh --edges
 | S4 | `가\n나다`에서 줄바꿈과 다를 동시 선택 → ⌫ → 한 | 삭제 직후 `가나`의 가운데에 커서가 남아 `가한나`로 저장 | 기본 NSTextView는 끝에 입력해 `가나한`. `--edges` 기본 문자는 A와 B |
 | S5 | `A\nB`의 A 뒤에 가를 조합 중인 상태로 ⌦ 호출 → 조합 해제 | 줄바꿈을 남겨 `A가\nB` 저장 | 기본 NSTextView는 `A가B`. 다음 행 시작에서 반대 방향으로도 재현 |
 
-S1에서 [Blood의 행 교체](../../../../packages/outline/tree.blood)는 원문이 같으면 0을 반환한다. [편집기](../../Sources/Editor.swift)의 `perform`은 이때 선택을 갱신하기 전에 반환한다. 수정할 때 변경이 없는 교체와 보호 규칙으로 거절한 편집을 구분해야 한다. S2~S4는 서로 다른 범위를 한 번에 지울 때 보호 검사, 취소 묶음, 최종 커서 위치를 각각 확인해야 한다.
+S1에서 [Blood의 행 교체](../../../../packages/outline/replace_rows.blood)는 원문이 같으면 0을 반환한다. [편집기](../../Sources/Editor/TextEditing.swift)의 `perform`은 이때 선택을 갱신하기 전에 반환한다. 수정할 때 변경이 없는 교체와 보호 규칙으로 거절한 편집을 구분해야 한다. S2~S4는 서로 다른 범위를 한 번에 지울 때 보호 검사, 취소 묶음, 최종 커서 위치를 각각 확인해야 한다.
 
 S4와 S5의 기대값은 기본 NSTextView를 기준으로 정했다. S5는 `setMarkedText`와 삭제 메서드를 직접 호출한 결과다. 실제 두벌식 입력기가 같은 순서로 앱에 넘기는지는 확인하지 않았다.
 

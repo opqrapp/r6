@@ -2,7 +2,7 @@
 
 수정 전 `960b553`에서 나온 6건을 같은 시드, 문서 순서와 명령으로 재현했다. **2건은 실제 그리기 누락, 4건은 검사기의 좌표 계산 오차**였다. 수정 후 `47d4f91`에서 모션 켬·끔 각각 36개 시드, 3,024개 순서, 75,600단계를 재생했다. 두 조건 모두 그리기 경보와 기타 실패가 없었다.
 
-[시드별 결과와 표시 레이어 대조](evidence/paint-results.txt) · [편집기](../../Sources/Editor.swift) · [그리기 기록](main.swift) · [화면 검사](ViewportStress.swift)
+[시드별 결과와 표시 레이어 대조](evidence/paint-results.txt) · [편집기](../../Sources/Editor/RowDrawing.swift) · [그리기 기록](main.swift) · [화면 검사](ViewportStress.swift)
 
 ## 실제로 삼각형이 빠진 두 행
 

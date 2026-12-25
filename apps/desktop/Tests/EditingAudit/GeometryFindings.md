@@ -2,7 +2,7 @@
 
 원래 10개 시드를 `58b1f9f`와 `7f65ef5`에서 재생했다. 모션을 켜고 끈 조건에서 각각 840개 순서, 21,000단계를 실행했다. **기준점 차이는 107건에서 0건으로, 잘림은 5건에서 0건으로 줄었다.** 잘린 5건은 모두 기준점 차이에도 포함됐다.
 
-[107건의 명령과 수정 전후 좌표](evidence/geometry-trials.tsv) · [모션별 결과](evidence/geometry-results.txt) · [화면 검사](ViewportStress.swift) · [편집기](../../Sources/Editor.swift)
+[107건의 명령과 수정 전후 좌표](evidence/geometry-trials.tsv) · [모션별 결과](evidence/geometry-results.txt) · [화면 검사](ViewportStress.swift) · [편집기](../../Sources/Editor/Viewport.swift)
 
 ## 원인별 분류
 
