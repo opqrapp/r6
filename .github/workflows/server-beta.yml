@@ -69,6 +69,7 @@ jobs:
           UV_OFFLINE: 'true'
           R6_CI_DEPLOY: beta
           EXE_TOKEN: ${{ secrets.EXE_TOKEN }}
+          R6_VM_VISIBILITY: ${{ vars.R6_VM_VISIBILITY }}
           EXE_VM_TOKEN: ${{ secrets.EXE_VM_TOKEN }}
-          R6_SYNC_TOKEN: ${{ secrets.R6_SYNC_TOKEN }}
+          R6_PROBE_TOKEN: ${{ secrets.R6_PROBE_TOKEN }}
         run: ./script/deploy.sh beta

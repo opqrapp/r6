@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["exedev==0.7.0", "httpx>=0.27,<1"]
 # ///
-"""Manage the two private r6 VMs with workkit or deploy from GitHub Actions."""
+"""Manage the two r6 VMs with workkit or deploy from GitHub Actions."""
 import argparse
 import json
 import os
@@ -16,7 +16,7 @@ import httpx
 from release import backup, record_handoff, release, verify, test_beta
 
 WORKKIT = Path.home() / "prjs/personal/workkit/workkit"
-KEYS = ("EXE_TOKEN", "EXE_VM_TOKEN", "R6_SYNC_TOKEN")
+KEYS = ("EXE_TOKEN", "EXE_VM_TOKEN", "R6_PROBE_TOKEN")
 
 
 def workkit(*args, value=None):
@@ -37,7 +37,7 @@ def credentials(channel):
     return json.loads(data)
 
 
-def private_vm(client, channel, create):
+def target_vm(client, channel, create, visibility):
     name = f"r6-{channel}"
     tag = f"r6-sync-{channel}"
     try:
@@ -49,18 +49,22 @@ def private_vm(client, channel, create):
     if vm.name != name or tag not in vm.tags or vm.https_url.rstrip("/") != f"https://{name}.exe.xyz":
         raise SystemExit(f"{name}의 주소나 {tag} 태그가 다릅니다. 기존 VM을 변경하지 않습니다.")
     route = vm.share.show()
-    if route["status"] != "private":
-        raise SystemExit("비공개 VM만 사용할 수 있습니다.")
+    if visibility not in ("private", "public") or route["status"] != visibility:
+        raise SystemExit("VM의 예상 공개 상태와 실제 상태가 다릅니다.")
+    if create and visibility != "private":
+        raise SystemExit("최초 초기화는 비공개 VM에서만 수행하세요.")
     if create and route["port"] != 8787:
         vm.share.port(8787)
         route = vm.share.show()
-    if (route["status"], route["port"]) != ("private", 8787):
-        raise SystemExit("VM의 비공개 HTTPS 포트 설정을 확인하세요.")
+    if (route["status"], route["port"]) != (visibility, 8787):
+        raise SystemExit("VM의 HTTPS 공개 상태와 포트 설정을 확인하세요.")
     return vm
 
 
-def run(client, channel, action, *, ci_tokens=None):
-    vm = private_vm(client, channel, action == "init")
+def run(client, channel, action, *, ci_tokens=None, visibility="private"):
+    if action in ("init", "transition") and visibility != "private":
+        raise SystemExit("최초 설치와 전환은 비공개 VM에서만 가능합니다.")
+    vm = target_vm(client, channel, action == "init", visibility)
     print(f"{channel} · {vm.https_url}", flush=True)
     if action == "status":
         for unit in ("r6-sync.socket", "r6-sync.service"):
@@ -77,7 +81,7 @@ def run(client, channel, action, *, ci_tokens=None):
         return
     proxy, token = credentials(channel) if ci_tokens is None else ci_tokens
     if not token or not re.fullmatch("[a-f0-9]{64}", token):
-        raise SystemExit(f"r6/{channel}의 R6_SYNC_TOKEN을 확인하세요.")
+        raise SystemExit(f"r6/{channel}의 R6_PROBE_TOKEN을 확인하세요.")
     if action == "init" and not proxy:
         # SDK 0.7's typed method does not yet expose --ports.
         proxy = client.exec(f"ssh-key generate-api-key --vm={vm.name} --ports=8787 "
@@ -87,14 +91,16 @@ def run(client, channel, action, *, ci_tokens=None):
         workkit("set", "r6", "EXE_VM_TOKEN", "-e", channel, value=proxy + "\n")
         if credentials(channel) != [proxy, token]:
             raise SystemExit("인증 정보 저장 검증에 실패했습니다.")
-    if not proxy:
+    if visibility == "public":
+        proxy = None
+    elif not proxy:
         raise SystemExit(f"server.sh {channel} init으로 VM 접속 토큰을 준비하세요.")
     if action == "init":
         print("비공개 8787 포트와 workkit 인증 정보를 확인했습니다.")
         return
     if action == "exercise" and channel != "beta":
         raise SystemExit("시험 데이터는 beta에서만 생성할 수 있습니다.")
-    if action == "deploy":
+    if action in ("deploy", "transition"):
         # The standalone daily backup only ships server.py and release.py.
         from handoff import deploy
         if ci_tokens is not None:
@@ -102,12 +108,17 @@ def run(client, channel, action, *, ci_tokens=None):
             with httpx.Client(base_url=vm.https_url, timeout=45, follow_redirects=False) as http:
                 verify(http, proxy, token)
         bundle, digest = release(channel, ci=ci_tokens is not None)
-        deploy(vm, bundle, proxy, token)
+        if action == "transition":
+            deploy(vm, bundle, proxy, token, transition=True)
+        else:
+            deploy(vm, bundle, proxy, token)
     with httpx.Client(base_url=vm.https_url, timeout=45, follow_redirects=False) as http:
         verify(http, proxy, token)
         if action == "exercise":
-            test_beta(http, vm)
-    if action == "deploy":
+            from beta_login import exercise_session
+            with exercise_session(http):
+                test_beta(http, vm)
+    if action in ("deploy", "transition"):
         if channel == "beta" and ci_tokens is None:
             record_handoff(digest)
         print(f"배포 및 인증 검사 통과 · {digest}")
@@ -116,7 +127,8 @@ def run(client, channel, action, *, ci_tokens=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("channel", choices=("beta", "prod"))
-    parser.add_argument("action", choices=("init", "deploy", "status", "logs", "verify", "backup", "exercise"))
+    parser.add_argument("action", choices=("init", "transition", "deploy", "status", "logs", "verify", "backup", "exercise"))
+    parser.add_argument("--visibility", choices=("private", "public"), default="private")
     args = parser.parse_args()
     os.umask(0o077)
     actions = os.getenv("GITHUB_ACTIONS") == "true"
@@ -126,16 +138,20 @@ def main():
         if not actions or args.action != "deploy" or target != args.channel:
             raise SystemExit("GitHub Actions의 R6_CI_DEPLOY와 배포 명령을 확인하세요.")
         # Keep credentials out of the Go build and other subprocesses.
-        token, proxy, sync = (os.environ.pop(key, "") for key in KEYS)
-        if not all(re.fullmatch("[!-~]+", value) for value in (token, proxy, sync)):
-            raise SystemExit("GitHub 환경의 EXE_TOKEN, EXE_VM_TOKEN, R6_SYNC_TOKEN을 확인하세요.")
-        ci_tokens = (proxy, sync)
+        token, proxy, probe = (os.environ.pop(key, "") for key in KEYS)
+        args.visibility = os.getenv("R6_VM_VISIBILITY")
+        if args.visibility not in ("private", "public"):
+            raise SystemExit("GitHub 환경의 R6_VM_VISIBILITY를 확인하세요.")
+        required = (token, probe) if args.visibility == "public" else (token, proxy, probe)
+        if not all(re.fullmatch("[!-~]+", value) for value in required):
+            raise SystemExit("GitHub 환경의 EXE_TOKEN, EXE_VM_TOKEN, R6_PROBE_TOKEN을 확인하세요.")
+        ci_tokens = (proxy, probe)
     else:
         (token,) = credentials("infra")
         if not token:
             raise SystemExit("workkit r6/infra에서 EXE_TOKEN을 등록하세요.")
     with exedev.Client(token=token) as client:
-        run(client, args.channel, args.action, ci_tokens=ci_tokens)
+        run(client, args.channel, args.action, ci_tokens=ci_tokens, visibility=args.visibility)
 
 
 if __name__ == "__main__":

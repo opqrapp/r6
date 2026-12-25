@@ -4,11 +4,17 @@ set -euo pipefail
 cd "$(dirname "$0")"
 source ./r6-backup
 
-for file in r6-server r6-sync.service r6-sync.socket token; do
+if [[ $# != 2 || ! $1 =~ ^(beta|prod)$ || ! $2 =~ ^(transition|handoff)$ ]]; then
+    echo "usage: install.sh beta|prod transition|handoff" >&2
+    exit 2
+fi
+channel=$1
+mode=$2
+for file in r6-server r6-sync.service r6-sync.socket r6-data token /etc/r6-google-oauth.json; do
     [[ -f $file && ! -L $file && -s $file ]] || { echo "$file 파일을 확인하세요." >&2; exit 1; }
 done
 if ! IFS= read -r secret < token || [[ ! $secret =~ ^[0-9a-fA-F]{64}$ || $(wc -c < token) -ne 65 ]]; then
-    echo '동기화 토큰 형식이 올바르지 않습니다.' >&2
+    echo '점검 토큰 형식이 올바르지 않습니다.' >&2
     exit 1
 fi
 unset secret
@@ -24,9 +30,8 @@ service=/etc/systemd/system/$unit
 socket=/etc/systemd/system/$socket_unit
 environment=/etc/r6-sync.env
 backup=/usr/local/sbin/r6-backup
-targets=("$service" "$socket" "$environment" "$backup")
-mode=bootstrap
-was_active=no
+data_tool=/usr/local/sbin/r6-data
+targets=("$service" "$socket" "$environment" "$backup" "$data_tool")
 rollback=no
 
 # Replace each file or symlink by rename on its own filesystem.
@@ -59,14 +64,14 @@ prune_releases() {
 probe() {
     local line status
     IFS= read -r line < "$environment" || return 1
-    [[ $line =~ ^R6_SYNC_TOKEN=[0-9a-fA-F]{64}$ ]] || return 1
+    [[ $line =~ ^R6_PROBE_TOKEN=[0-9a-fA-F]{64}$ ]] || return 1
     status=$(
         printf 'Authorization: Bearer %s\n' "${line#*=}" |
             curl -q "$@" --silent --show-error --noproxy '*' --head --header @- --output /dev/null \
                 --dump-header "$previous/headers" --max-time 3 --write-out '%{http_code}' \
-                http://127.0.0.1:8787/v1/workspaces/00000000-0000-4000-8000-000000000000/changes
+                http://127.0.0.1:8787/internal/status
     ) || return 1
-    [[ $status == 204 || $status == 404 ]]
+    [[ $status == 204 ]]
 }
 
 idle() {
@@ -101,13 +106,13 @@ verify() {
 
 restore() {
     local target saved
-    echo '설치에 실패해 이전 서버 설정을 복원합니다.' >&2
-    if [[ $mode == bootstrap ]]; then
-        systemctl stop "$socket_unit" "$unit" || true
-        rm -f "$base/current"
-    else
-        link_release "$old" current
+    if [[ $mode == transition ]]; then
+        echo '전환 실패로 서비스를 중지합니다. 이전 서버를 재개하지 않습니다.' >&2
+        systemctl stop "$socket_unit" "$unit"
+        return
     fi
+    echo '설치에 실패해 직전 인증 서버를 복원합니다.' >&2
+    link_release "$old" current
     for target in "${targets[@]}"; do
         saved="$previous/${target##*/}"
         rm -f "$target.next"
@@ -119,12 +124,9 @@ restore() {
         fi
     done
     systemctl daemon-reload
-    if [[ $was_active == yes ]]; then
-        # A cleanly stopped legacy unit may have been unloaded by daemon-reload.
-        systemctl reset-failed "$unit" || true
-        systemctl restart "$unit"
-        verify "$old/r6-server"
-    fi
+    systemctl reset-failed "$unit" || true
+    systemctl restart "$unit"
+    verify "$old/r6-server"
 }
 
 finish_install() (
@@ -137,7 +139,7 @@ trap finish_install EXIT
 for target in "${targets[@]}"; do
     if [[ -f $target ]]; then cp -p "$target" "$previous/"; fi
 done
-{ printf 'R6_SYNC_TOKEN='; cat token; } > "$previous/new.env"
+{ printf 'R6_PROBE_TOKEN='; cat token; } > "$previous/new.env"
 
 hash=$(sha256sum r6-server)
 release=$base/releases/${hash%% *}
@@ -148,12 +150,32 @@ else
     replace_file r6-server "$release/r6-server" 0755
 fi
 
-if systemctl is-active --quiet "$unit"; then was_active=yes; fi
-if [[ -f $socket || -L $base/current ]]; then
-    mode=handoff
-    if [[ $was_active != yes || ! -L $base/current || ! -x $base/current/r6-server || ! -f $socket ]] ||
-        ! systemctl is-active --quiet "$socket_unit"; then
-        echo '기존 서버와 소켓 상태를 확인할 수 없어 배포를 보류합니다.' >&2
+if [[ $mode == transition ]]; then
+    # Hold the backup/install lock across the final snapshot, quarantine and first start.
+    if [[ -f $environment ]] && grep -q '^R6_PROBE_TOKEN=' "$environment" &&
+       systemctl is-active --quiet "$unit"; then
+        echo '이미 인증 서버가 실행 중입니다. 일반 배포를 사용하세요.' >&2
+        exit 1
+    fi
+    if [[ -L $data || -L $data/.writer.lock || -L $data/.channel || -L $data/legacy ]]; then
+        echo '서버 데이터 경로에 링크가 있습니다.' >&2
+        exit 1
+    fi
+    if [[ -f $socket ]]; then systemctl disable "$socket_unit" >&2; fi
+    if [[ -f $service ]]; then systemctl disable "$unit" >&2; fi
+    stop_service
+    mkdir -p "$data"
+    touch "$data/.writer.lock"
+    archive=$(archive_data)
+    echo "전환 전 백업 $archive" >&2
+    python3 -I ./r6-data "$channel" "$data" prepare "$archive"
+    chown r6-sync:r6-sync "$data" "$data/.writer.lock" "$data/legacy" "$data/.channel"
+else
+    # Never point a multi-user server at a previous single-token release on rollback.
+    if [[ ! -f $data/.channel || $(<"$data/.channel") != "$channel" ||
+          ! -f $environment || ! -L $base/current || ! -x $base/current/r6-server || ! -f $socket ]] ||
+        ! systemctl is-active --quiet "$socket_unit" || ! systemctl is-active --quiet "$unit"; then
+        echo '이 채널의 인증 서버와 소켓 상태를 확인할 수 없어 배포를 보류합니다.' >&2
         exit 75
     fi
     old=$(readlink "$base/current")
@@ -162,12 +184,10 @@ if [[ -f $socket || -L $base/current ]]; then
         exit 75
     fi
     if [[ $old != "$release" ]]; then link_release "$old" previous; fi
-else
-    old=/usr/local/bin
 fi
 
 rollback=yes
-if [[ $mode == bootstrap && $was_active == yes ]]; then systemctl stop "$unit" >&2; fi
+replace_file r6-data "$data_tool" 0755
 replace_file r6-backup "$backup" 0755
 if ! cmp -s r6-sync.service "$service" || ! cmp -s r6-sync.socket "$socket"; then
     replace_file r6-sync.service "$service" 0644
@@ -176,14 +196,14 @@ if ! cmp -s r6-sync.service "$service" || ! cmp -s r6-sync.socket "$socket"; the
 fi
 replace_file "$previous/new.env" "$environment" 0600
 link_release "$release" current
-if [[ $mode == bootstrap ]]; then
+if [[ $mode == transition ]]; then
     systemctl start "$socket_unit" "$unit" >&2
 else
     systemctl restart "$unit" >&2
 fi
 systemctl is-active --quiet "$socket_unit"
 verify "$release/r6-server"
-if [[ $mode == bootstrap ]]; then systemctl enable "$socket_unit" "$unit" >&2; fi
+if [[ $mode == transition ]]; then systemctl enable "$socket_unit" "$unit" >&2; fi
 rollback=no
 prune_releases
 printf 'installed %s\n' "$mode"

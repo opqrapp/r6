@@ -5,7 +5,6 @@ import re
 from threading import Event
 import time
 from typing import NamedTuple
-import uuid
 
 import httpx
 
@@ -39,29 +38,32 @@ def running(vm):
     return Running(*fields[:3])
 
 
-def activate(vm, stage, before, binary):
-    result = vm.run("sudo -n bash install.sh", cwd=stage, timeout=300)
+def activate(vm, stage, before, binary, *, transition=False):
+    mode = "transition" if transition else "handoff"
+    channel = vm.name.removeprefix("r6-")
+    if channel not in ("beta", "prod"):
+        raise SystemExit("서버 채널을 확인하세요.")
+    command = ["sudo", "-n", "bash", "install.sh", channel, mode]
+    result = vm.run(command, cwd=stage, timeout=3600 if transition else 300)
     if result.exit_code == 75:
         raise SystemExit("전송 중이거나 상태를 확인할 수 없어 배포를 보류했습니다. 기존 서버를 유지합니다.")
     if result.exit_code != 0:
         raise SystemExit(f"설치 실패 (종료 코드 {result.exit_code}). 서버 상태와 로그를 확인하세요.")
-    mode = "handoff" if before else "bootstrap"
     after = running(vm)
     if result.stdout.strip() != f"installed {mode}" or not after or after.binary != binary:
         raise SystemExit("설치한 서버와 실행 중인 서버가 다릅니다.")
-    if before and (after.socket != before.socket or after.service == before.service):
+    if not transition and before and (after.socket != before.socket or after.service == before.service):
         raise SystemExit("기존 소켓을 유지한 서버 교체를 확인하지 못했습니다.")
     return after
 
 
 def observe(http, switch):
-    # An unknown workspace lets us test both paths without publishing data.
-    path = "/v1/workspaces/" + str(uuid.uuid4()).upper() + "/changes"
+    path = "/internal/status"
     done = Event()
 
     def head():
         start = time.monotonic()
-        expect(http.head(path, timeout=5), 404)
+        expect(http.head(path, timeout=5), 204)
         if time.monotonic() - start > 5:
             raise SystemExit("서버 교체 중 응답이 5초를 넘었습니다.")
 
@@ -71,7 +73,7 @@ def observe(http, switch):
             done.wait(0.2)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        poll = pool.submit(http.get, path + "?after=0&wait=20", timeout=35)
+        poll = pool.submit(http.get, path + "?wait=20", timeout=35)
         head()
         if poll.done():
             poll.result()
@@ -88,26 +90,34 @@ def observe(http, switch):
 
 
 def token_changed(vm, stage):
-    result = vm.run("{ printf 'R6_SYNC_TOKEN='; cat token; } | sudo -n cmp -s - /etc/r6-sync.env",
+    result = vm.run("{ printf 'R6_PROBE_TOKEN='; cat token; } | sudo -n cmp -s - /etc/r6-sync.env",
                     cwd=stage)
     if result.exit_code not in (0, 1):
         raise SystemExit("현재 서버 설정을 확인할 수 없습니다.")
     return result.exit_code == 1
 
 
-def deploy(vm, bundle, proxy, token):
+def deploy(vm, bundle, proxy, token, *, transition=False):
     if vm.name not in ("r6-beta", "r6-prod"):
         raise SystemExit("배포 대상 VM을 확인하세요.")
     binary = hashlib.sha256(bundle["r6-server"]).hexdigest()
     with staged(vm, bundle, token) as stage:
-        before = running(vm)
+        if transition:
+            before = activate(vm, stage, None, binary, transition=True)
+        else:
+            before = running(vm)
+            if not before:
+                raise SystemExit("기존 인증 서버를 확인할 수 없습니다. 비공개 전환 상태를 확인하세요.")
         if vm.name == "r6-prod":
-            activate(vm, stage, before, binary)
+            if not transition:
+                activate(vm, stage, before, binary)
             return
         # Bootstrapping or changing credentials needs a second, observable restart.
-        if not before or token_changed(vm, stage):
+        if not transition and token_changed(vm, stage):
             before = activate(vm, stage, before, binary)
-        headers = {"X-Exedev-Authorization": "Bearer " + proxy, "Authorization": "Bearer " + token}
+        headers = {"Authorization": "Bearer " + token}
+        if proxy:
+            headers["X-Exedev-Authorization"] = "Bearer " + proxy
         with httpx.Client(base_url=vm.https_url, headers=headers, follow_redirects=False) as http:
             observe(http, lambda: activate(vm, stage, before, binary))
         print("베타 소켓 인계와 HTTPS 연속 요청 검사 통과")

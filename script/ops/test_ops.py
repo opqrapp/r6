@@ -13,6 +13,7 @@ from unittest.mock import Mock, call, patch
 
 import httpx
 
+from test_beta_login import ExerciseLogin
 import handoff
 import release
 import server
@@ -28,20 +29,20 @@ def mock_go(command, **kwargs):
 class DeployCredentials(unittest.TestCase):
     def setUp(self):
         env = dict(GITHUB_ACTIONS="true", R6_CI_DEPLOY="beta", EXE_TOKEN="infra",
-                   EXE_VM_TOKEN="proxy", R6_SYNC_TOKEN="a"*64)
+                   R6_VM_VISIBILITY="private", EXE_VM_TOKEN="proxy", R6_PROBE_TOKEN="a"*64)
         self.enterContext(patch.dict(os.environ, env, clear=True))
         self.enterContext(patch.object(server.sys, "argv", ["server.py", "beta", "deploy"]))
         self.enterContext(patch.object(os, "umask"))
         self.client = self.enterContext(patch.object(server.exedev, "Client"))
         self.workkit = self.enterContext(patch.object(server, "workkit", side_effect=AssertionError))
         self.vm = Mock(https_url="https://test.invalid")
-        self.enterContext(patch.object(server, "private_vm", return_value=self.vm))
+        self.enterContext(patch.object(server, "target_vm", return_value=self.vm))
         self.build = self.enterContext(patch.object(server, "release", return_value=({}, "hash")))
         self.deploy = self.enterContext(patch.object(handoff, "deploy"))
         self.receipt = self.enterContext(patch.object(server, "record_handoff"))
 
     def test_ci_requires_explicit_matching_deploy_and_all_secrets(self):
-        for key in ("GITHUB_ACTIONS", "R6_CI_DEPLOY", *server.KEYS):
+        for key in ("GITHUB_ACTIONS", "R6_CI_DEPLOY", "R6_VM_VISIBILITY", *server.KEYS):
             with self.subTest(missing=key), patch.dict(os.environ), self.assertRaises(SystemExit):
                 del os.environ[key]
                 server.main()
@@ -81,12 +82,13 @@ class DeployCredentials(unittest.TestCase):
 
         def check(request):
             probes.append((request.headers.get("X-Exedev-Authorization"), request.headers.get("Authorization")))
-            return httpx.Response(404 if "Authorization" in request.headers else 401)
+            return httpx.Response(204 if "Authorization" in request.headers and
+                                  request.url.path == "/internal/status" else 401)
 
         def release_files(channel, *, ci):
             self.assertTrue(ci)
             self.assertEqual(channel, "prod")
-            self.assertEqual(len(probes), 3)
+            self.assertEqual(len(probes), 4)
             self.assertTrue(set(server.KEYS).isdisjoint(os.environ))
             return {}, "hash"
 
@@ -98,7 +100,7 @@ class DeployCredentials(unittest.TestCase):
         self.client.assert_called_once_with(token="infra")
         self.deploy.assert_called_once_with(self.vm, {}, "proxy", "a"*64)
         expected = [(None, None), ("Bearer proxy", None), ("Bearer proxy", "Bearer " + "a"*64)]
-        self.assertEqual(probes, expected * 2)
+        self.assertEqual(probes, (expected + expected[-1:]) * 2)
         self.receipt.assert_not_called()
 
     def test_ci_checks_new_binary_without_local_receipt(self):
@@ -150,19 +152,40 @@ class Operations(unittest.TestCase):
         vm.https_url = "https://r6-prod.exe.xyz"
         vm.tags = ["r6-sync-beta"]
         with self.assertRaises(SystemExit):
-            server.private_vm(client, "prod", True)
+            server.target_vm(client, "prod", True, "private")
         vm.share.port.assert_not_called()
         vm.tags = ["r6-sync-prod"]
         vm.share.show.return_value = {"status": "public", "port": 8000}
         with self.assertRaises(SystemExit):
-            server.private_vm(client, "prod", True)
+            server.target_vm(client, "prod", True, "private")
         vm.share.port.assert_not_called()
         vm.share.show.return_value = {"status": "private", "port": 8787}
-        self.assertIs(server.private_vm(client, "prod", True), vm)
+        self.assertIs(server.target_vm(client, "prod", True, "private"), vm)
+
+    def test_public_deploy_is_explicit_and_never_changes_visibility(self):
+        client = Mock()
+        vm = client.vm.return_value
+        vm.name = "r6-beta"
+        vm.https_url = "https://r6-beta.exe.xyz"
+        vm.tags = ["r6-sync-beta"]
+        vm.share.show.return_value = {"status": "public", "port": 8787}
+        with self.assertRaises(SystemExit):
+            server.target_vm(client, "beta", False, "private")
+        with self.assertRaises(SystemExit):
+            server.run(client, "beta", "transition", visibility="public")
+        with (patch.object(server, "credentials", return_value=["proxy", "a"*64]),
+              patch.object(server, "release", return_value=({}, "digest")),
+              patch.object(handoff, "deploy") as deploy,
+              patch.object(server, "verify") as verify,
+              patch.object(server, "record_handoff")):
+            server.run(client, "beta", "deploy", visibility="public")
+            deploy.assert_called_once_with(vm, {}, None, "a"*64)
+            self.assertIsNone(verify.call_args.args[1])
+        self.assertTrue(all(c == call.show() for c in vm.share.mock_calls))
 
     def test_init_does_not_rotate_credentials(self):
         client = Mock()
-        with patch.object(server, "private_vm"), patch.object(server, "credentials", return_value=["vm", "a"*64]):
+        with patch.object(server, "target_vm"), patch.object(server, "credentials", return_value=["vm", "a"*64]):
             server.run(client, "beta", "init")
         client.exec.assert_not_called()
 
@@ -202,6 +225,7 @@ class Operations(unittest.TestCase):
 
     def test_activation_must_keep_socket_and_change_service(self):
         vm = Mock()
+        vm.name = "r6-beta"
         old = handoff.Running("a"*32, "b"*32, "c"*64)
         new = handoff.Running(old.socket, "d"*32, "e"*64)
         for after in (new, new._replace(socket="f"*32), new._replace(service=old.service),
@@ -231,7 +255,7 @@ class Operations(unittest.TestCase):
                   patch.object(handoff, "activate") as switch,
                   patch.object(handoff.httpx, "Client"),
                   patch.object(handoff, "observe", side_effect=lambda http, action: action()) as probe):
-                handoff.deploy(vm, {"r6-server": b"tested"}, "proxy", "token")
+                handoff.deploy(vm, {"r6-server": b"tested"}, "proxy", "token", transition=not before)
                 self.assertEqual(switch.call_count, restarts)
                 self.assertEqual(probe.call_count, int(channel == "beta"))
 
@@ -239,8 +263,8 @@ class Operations(unittest.TestCase):
         started, restarted = Event(), Event()
         def request(req):
             if req.method == "HEAD":
-                return httpx.Response(503 if fail and restarted.is_set() else 404)
-            self.assertEqual(req.url.query, b"after=0&wait=20")
+                return httpx.Response(503 if fail and restarted.is_set() else 204)
+            self.assertEqual(req.url.query, b"wait=20")
             started.set()
             self.assertTrue(restarted.wait(2))
             return httpx.Response(200, json={"events": [], "hasMore": False})
@@ -261,7 +285,7 @@ class Operations(unittest.TestCase):
     def test_early_poll_failure_prevents_switch(self):
         switch = Mock()
         http = Mock()
-        http.head.return_value.status_code = 404
+        http.head.return_value.status_code = 204
         with patch.object(handoff, "ThreadPoolExecutor") as pool:
             poll = pool.return_value.__enter__.return_value.submit.return_value
             poll.done.return_value = True
@@ -271,7 +295,7 @@ class Operations(unittest.TestCase):
 
     def test_failed_beta_does_not_authorize_production(self):
         vm = Mock(https_url="https://r6-beta.exe.xyz")
-        with (patch.object(server, "private_vm", return_value=vm),
+        with (patch.object(server, "target_vm", return_value=vm),
               patch.object(server, "credentials", return_value=["proxy", "a"*64]),
               patch.object(server, "release", return_value=({}, "digest")),
               patch.object(handoff, "deploy") as deploy,
@@ -295,11 +319,12 @@ class Operations(unittest.TestCase):
 
         def handle(request):
             headers.append((request.headers.get("X-Exedev-Authorization"), request.headers.get("Authorization")))
-            return httpx.Response(404 if len(headers) == 3 else 401)
+            return httpx.Response(204 if len(headers) == 3 and request.url.path == "/internal/status" else 401)
 
         with httpx.Client(transport=httpx.MockTransport(handle), base_url="https://test.invalid") as client:
             release.verify(client, "outer", "inner")
-        self.assertEqual(headers, [(None, None), ("Bearer outer", None), ("Bearer outer", "Bearer inner")])
+        self.assertEqual(headers, [(None, None), ("Bearer outer", None), ("Bearer outer", "Bearer inner"),
+                                   ("Bearer outer", "Bearer inner")])
 
     def test_backup_only_removes_verified_temporary_archive(self):
         data = b"sample"

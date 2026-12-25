@@ -1,15 +1,13 @@
 """Build a fresh Linux server for each deployment and verify the release bundle."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import sqlite3
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import uuid
@@ -18,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "apps/server"
 RECEIPT = ROOT / ".build/release/verified-beta"
 BACKUPS = Path.home() / "Library/Application Support/r6-backups"
-FILES = ("r6-server", "r6-backup", "r6-sync.service", "r6-sync.socket", "install.sh")
+FILES = ("r6-server", "r6-backup", "r6-data", "r6-sync.service", "r6-sync.socket", "install.sh")
 PADDING = ["-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256"]
 
 
@@ -109,19 +107,27 @@ def expect(response, code):
 
 
 def verify(http, proxy, token):
-    probe = "/v1/workspaces/" + str(uuid.uuid4()).upper() + "/changes"
+    probe = "/internal/status"
     expect(http.head(probe), 401)
-    http.headers["X-Exedev-Authorization"] = "Bearer " + proxy
-    expect(http.head(probe), 401)
+    if proxy:
+        http.headers["X-Exedev-Authorization"] = "Bearer " + proxy
+        expect(http.head(probe), 401)
     http.headers["Authorization"] = "Bearer " + token
-    expect(http.head(probe), 404)
-    print("비공개 프록시 및 r6 인증 검사 통과")
+    expect(http.head(probe), 204)
+    expect(http.get("/v1/me"), 401)
+    print("관리용 상태 검사와 사용자 권한 분리 확인")
 
 
 def test_beta(http, vm):
     if vm.name != "r6-beta":
         raise SystemExit("beta VM에서만 검사할 수 있습니다.")
-    workspace = str(uuid.uuid4()).upper()
+    me = expect(http.get("/v1/me"), 200).json()
+    registration = {"name": "r6 동기화 검사", "organizationID": me["personalOrganizationID"],
+                    "requestID": str(uuid.uuid4()).upper()}
+    result = expect(http.post("/v1/workspaces", json=registration), 200).json()
+    workspace = result["id"]
+    if workspace != str(uuid.UUID(workspace)).upper():
+        raise SystemExit("워크스페이스 ID를 확인하세요.")
     root = f"/v1/workspaces/{workspace}"
     chunk = bytes(1024 * 1024)
     digest = hashlib.sha256()
@@ -142,26 +148,36 @@ def test_beta(http, vm):
     seed = {"workspace": workspace, "operation": str(uuid.uuid4()).upper(),
             "seed": True, "changes": [file], "assets": [metadata]}
     path = f"{root}/changes"
+    raw = json.dumps(seed).encode().ljust(64 * 1024 * 1024)
     for _ in range(2):
-        if expect(http.post(path, json=seed), 200).json()["seq"] != 1:
+        response = http.post(path, content=raw, headers={"Content-Type": "application/json"}, timeout=300)
+        if expect(response, 200).json()["seq"] != 1:
             raise SystemExit("재전송 순번이 다릅니다.")
     events = expect(http.get(path + "?after=0&wait=0"), 200).json()["events"]
-    if len(events) != 1 or json.loads(events[0]["payload"]) != seed:
+    if len(events) != 1 or events[0]["payload"].encode() != raw:
         raise SystemExit("수신 기록이 다릅니다.")
     start = time.monotonic()
     page = expect(http.get(path + "?after=1&wait=20"), 200).json()
     if page["events"] or time.monotonic() - start < 19:
         raise SystemExit("20초 대기 조회 결과가 다릅니다.")
     archive = backup(vm, "beta")
-    with tarfile.open(archive) as tar, tempfile.TemporaryDirectory() as scratch:
-        db = Path(scratch) / "workspace.sqlite"
-        with tar.extractfile(f"./{workspace}/workspace.sqlite") as stream, db.open("xb") as output:
-            shutil.copyfileobj(stream, output)
-        with sqlite3.connect(db.as_uri() + "?mode=ro", uri=True) as connection:
-            if connection.execute("SELECT operation FROM events WHERE seq=1").fetchone() != (seed["operation"],):
+    with tempfile.TemporaryDirectory() as scratch:
+        restored = Path(scratch).resolve() / "restored"
+        subprocess.run([sys.executable, "-I", SOURCE / "deploy/r6-data",
+                        "beta", restored, "restore", archive], check=True)
+        v2 = restored / "v2"
+        with closing(sqlite3.connect((v2 / "catalog.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("SELECT 1 FROM sessions LIMIT 1").fetchone():
+                raise SystemExit("백업에서 세션이 복원됐습니다.")
+            target = db.execute("SELECT organization_id FROM workspaces WHERE id=?", (workspace,)).fetchone()
+            if target != (registration["organizationID"],):
+                raise SystemExit("백업의 조직이 다릅니다.")
+        path_db = v2 / workspace / "workspace.sqlite"
+        with closing(sqlite3.connect(path_db.as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("SELECT operation FROM events WHERE seq=1").fetchone() != (seed["operation"],):
                 raise SystemExit("백업 데이터베이스의 작업을 복구하지 못했습니다.")
-        with tar.extractfile(f"./{workspace}/assets/{digest.hexdigest()}") as stream:
+        with (v2 / workspace / "assets" / digest.hexdigest()).open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").digest() != digest.digest():
                 raise SystemExit("백업 첨부를 복구하지 못했습니다.")
     expect(http.head(path), 204)
-    print(f"128 MiB 첨부, 변경 재전송, 20초 대기, 백업 복원 통과 · {archive}")
+    print(f"128 MiB 첨부, 64 MiB 변경 재전송, 20초 대기, 백업 복원 통과 · {archive}")
