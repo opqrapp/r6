@@ -23,9 +23,21 @@ if pgrep -fx "$binary" >/dev/null; then
   fi
 fi
 ./script/build_core.sh
-xcrun swiftc -O -swift-version 6 -target arm64-apple-macos15.0 -module-name R6 \
-  -import-objc-header .build/outline.h packages/outline-swift/Sources/*.swift \
-  apps/desktop/Sources/*.swift apps/desktop/main.swift .build/liboutline.a -o .build/r6
+
+sources=(packages/outline-swift/Sources/*.swift apps/desktop/Sources/*.swift apps/desktop/main.swift)
+mkdir -p .build/swift
+# swiftc needs stable paths for the module build record and each source's outputs.
+/usr/bin/jq -n --args '
+  reduce $ARGS.positional[] as $source (
+    {"": {"swift-dependencies": ".build/swift/R6.swiftdeps"}};
+    (".build/swift/" + ($source | split("/") | last)) as $base |
+    .[$source] = {"object": "\($base).o", "swift-dependencies": "\($base).swiftdeps"}
+  )
+' "${sources[@]}" > .build/swift/outputs.json
+xcrun swiftc -Onone -j 8 -incremental -output-file-map .build/swift/outputs.json \
+  -swift-version 6 -target arm64-apple-macos15.0 -module-name R6 \
+  -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o .build/r6
+
 mkdir -p "$bundle/Contents/MacOS"
 cp apps/desktop/Info.plist "$bundle/Contents/"
 cp .build/r6 "$binary"
