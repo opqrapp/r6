@@ -185,6 +185,21 @@ class Operations(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 release.release("prod")
 
+    def test_missing_socket_bootstraps_even_if_login_shell_logout_fails(self):
+        with tempfile.TemporaryDirectory() as home:
+            # An explicit exit in a non-interactive login shell runs .bash_logout.
+            (Path(home) / ".bash_logout").write_text("false\n")
+
+            def run(command, *, check):
+                return subprocess.run(
+                    ["bash", "--noprofile", "--norc", "--login", "-c",
+                     "systemctl() { return 4; }\n" + command],
+                    env={"HOME": home, "PATH": "/usr/bin:/bin"},
+                    check=check, text=True, capture_output=True,
+                )
+
+            self.assertIsNone(handoff.running(Mock(run=run)))
+
     def test_activation_must_keep_socket_and_change_service(self):
         vm = Mock()
         old = handoff.Running("a"*32, "b"*32, "c"*64)

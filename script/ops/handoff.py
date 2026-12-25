@@ -21,11 +21,14 @@ class Running(NamedTuple):
 def running(vm):
     result = vm.run("""
         set -e
-        if ! systemctl is-active --quiet r6-sync.socket; then echo inactive; exit; fi
-        systemctl is-active --quiet r6-sync.service
-        systemctl show --value -p InvocationID r6-sync.socket r6-sync.service
-        pid=$(systemctl show --value -p MainPID r6-sync.service)
-        sudo -n sha256sum "/proc/$pid/exe"
+        if systemctl is-active --quiet r6-sync.socket; then
+            systemctl is-active --quiet r6-sync.service
+            systemctl show --value -p InvocationID r6-sync.socket r6-sync.service
+            pid=$(systemctl show --value -p MainPID r6-sync.service)
+            sudo -n sha256sum "/proc/$pid/exe"
+        else
+            echo inactive
+        fi
     """, check=True)
     if result.stdout.strip() == "inactive":
         return None
