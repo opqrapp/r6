@@ -24,7 +24,7 @@ if pgrep -fx "$binary" >/dev/null; then
 fi
 ./script/build_core.sh
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macos15.0 -module-name R6 \
-  -import-objc-header .build/outline.h App/*.swift .build/liboutline.a -o .build/r6
+  -import-objc-header .build/outline.h packages/outline-swift/Sources/*.swift App/*.swift .build/liboutline.a -o .build/r6
 mkdir -p "$bundle/Contents/MacOS"
 cp App/Info.plist "$bundle/Contents/"
 cp .build/r6 "$binary"

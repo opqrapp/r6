@@ -4,7 +4,7 @@
 
 ## 실행
 
-Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Swift 6.2 이상을 지원하는 Xcode 또는 Command Line Tools와 [Blood](https://blood-lang.org/)가 필요합니다. Blood 버전은 [Core/package.blood](Core/package.blood)에서 고정합니다.
+Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Swift 6.2 이상을 지원하는 Xcode 또는 Command Line Tools와 [Blood](https://blood-lang.org/)가 필요합니다. Blood 버전은 [packages/outline/package.blood](packages/outline/package.blood)에서 고정합니다.
 
 ```sh
 ~/.blood/bin/blood toolchain install 0.0.22
@@ -44,8 +44,8 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. 이미 실행 중인
 
 ## 문서와 입력
 
-- [Blood 코어](Core)는 행 ID, 순서, 계층과 원문을 관리합니다. `.r6`는 각 행의 ID, 부모 ID, 본문을 순서대로 담은 UTF-8 JSON입니다. 접은 상태는 창에서만 유지합니다.
-- [Swift와 AppKit](App)은 TextKit 2 편집기 하나로 선택과 한글 조합을 처리합니다. 확정된 글만 Blood로 넘깁니다. 구조 편집은 이전 문서 사본을 보존하며 일반 입력은 바뀐 행만 기록합니다. 실행 취소는 최대 100단계입니다.
+- [Blood 코어](packages/outline)는 행 ID, 순서, 계층과 원문을 관리합니다. `.r6`는 각 행의 ID, 부모 ID, 본문을 순서대로 담은 UTF-8 JSON입니다. 접은 상태는 창에서만 유지합니다.
+- [Swift와 AppKit](App)은 TextKit 2 편집기 하나로 선택과 한글 조합을 처리합니다. [Swift 연결 코드](packages/outline-swift)를 통해 확정된 글만 Blood로 넘깁니다. 구조 편집은 이전 문서 사본을 보존하며 일반 입력은 바뀐 행만 기록합니다. 실행 취소는 최대 100단계입니다.
 - [TextKit 2 문단](App/RowLayout.swift)이 글자와 삼각형, 계층선, 집중 화살표를 함께 그립니다. 클릭 영역과 이동 애니메이션도 같은 행 좌표를 씁니다. 마지막 빈 행이 앞 문단에 포함될 때에도 두 행의 ID와 들여쓰기는 따로 유지합니다.
 - Return으로 행을 만들거나 행 첫머리에서 Backspace로 지우면 커서와 아래 행이 함께 움직입니다. 키를 연달아 누르면 화면에 보이는 위치에서 다음 이동이 시작됩니다. 가지를 옮기거나 접고 펼칠 때도 같은 방식으로 움직입니다.
 - 글을 입력할 위치는 즉시 바뀝니다. 이동 중 입력을 시작하면 바로 새 위치에서 글을 받습니다. macOS의 **시스템 설정 → 손쉬운 사용 → 디스플레이 → 동작 줄이기**를 켜면 이동 효과가 꺼집니다.
