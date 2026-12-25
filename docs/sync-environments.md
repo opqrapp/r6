@@ -38,10 +38,12 @@ Python 3.11 이상과 uv, Go 1.27, OpenSSL, workkit의 fnox + age 환경을 사�
 
 ### GitHub Actions 자동 배포
 
+[릴리스 버전 규칙](../AGENTS.md#릴리스-버전)에 따라 서버의 최신 정식 버전에서 기본적으로 패치를 1 올립니다. 메이저나 마이너는 사용자가 명시적으로 요청할 때만 올립니다. 예를 들어 `server-v0.1.0` 다음은 `server-v0.1.1`입니다. `main`에서 자동 배포하는 서버 베타에는 버전 태그를 붙이지 않습니다.
+
 | 대상 | 배포 조건 | 실행 내용 |
 | --- | --- | --- |
 | [베타](../.github/workflows/server-beta.yml) | `main`에 서버 또는 배포 코드가 머지되거나 직접 푸시됨 | 서버와 배포 도구를 검사하고 푸시된 커밋에서 빌드해 베타에 배포합니다. |
-| [운영](../.github/workflows/server-prod.yml) | `server-v1.2.3`처럼 메이저·마이너·패치 번호를 붙인 정식 GitHub Release 발행 | 베타에서 검증한 서버 코드와 일치하는지 확인하고 릴리스 태그의 커밋에서 새로 빌드해 운영에 배포합니다. |
+| [운영](../.github/workflows/server-prod.yml) | `server-v0.1.1` 같은 태그로 정식 GitHub Release 발행 | 베타에서 검증한 서버 코드와 일치하는지 확인하고 릴리스 태그의 커밋에서 새로 빌드해 운영에 배포합니다. |
 
 베타는 `apps/server/`의 소스와 설치 파일, `script/deploy.sh`, `script/server.sh`, `script/ops/`의 Python 파일과 두 워크플로를 감시합니다. 데스크톱, 문서, 서버의 `.gitignore` 또는 `daily_backup.py`만 바뀌면 건너뜁니다. 경로를 바꿀 때는 [운영 승격 검사](../script/ops/promotion.py)의 `SERVER_PATHS`도 맞춰 주세요.
 

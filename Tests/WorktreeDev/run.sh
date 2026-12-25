@@ -67,6 +67,10 @@ expect_rejection "$build" --with-sync --stop
 "$build" --channel beta --build
 "$build" --channel prod --build
 [[ $(value "dist/beta/r6 Beta.app" CFBundleIdentifier) == com.opqrapp.r6.beta ]]
+for type in 0 1; do
+  [[ $(value "dist/beta/r6 Beta.app" "CFBundleDocumentTypes.$type.LSHandlerRank") == Alternate ]]
+  [[ $(value dist/prod/r6.app "CFBundleDocumentTypes.$type.LSHandlerRank") == Owner ]]
+done
 [[ $(value dist/prod/r6.app CFBundleIdentifier) == com.opqrapp.r6.prod ]]
 "$build" --stop
 [[ ! -e first/r6-dev-id ]]

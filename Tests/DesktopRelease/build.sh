@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -P "$(dirname "$0")/../.."
+mkdir -p .build
+fixture=$(mktemp -d "$PWD/.build/desktop release.XXXXXXXX")
+trap 'rm -rf "$fixture"' EXIT
+mkdir -p "$fixture"/{script/desktop,apps,.build}
+cp script/{build_core,swift_sources}.sh "$fixture/script/"
+cp script/desktop/{build.sh,sparkle.sh,package.py,verify.py} "$fixture/script/desktop/"
+cp -R apps/desktop "$fixture/apps/"
+cp -R packages "$fixture/"
+for file in .build/Sparkle-*.tar.xz; do
+  if [[ -f "$file" ]]; then cp "$file" "$fixture/.build/"; fi
+done
+cd "$fixture"
+
+# Build the real bundles without launching an app or touching a user's keychain.
+keys=$(xcrun swift -e 'import CryptoKit
+let key = Curve25519.Signing.PrivateKey()
+print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentation.base64EncodedString())')
+read -r secret key <<< "$keys"
+unset GITHUB_EVENT_PATH
+build=./script/desktop/build.sh
+reject() {
+  local status=0
+  "$build" "$@" 2>error || status=$?
+  [[ $status == 2 && -s error ]]
+}
+reject dev 1.2.3 1 "$key"
+reject beta 1.2.3-beta.1 1 "$key"
+reject prod 1.2.3 0 "$key"
+reject prod 1.2.3 1 invalid
+[[ ! -e dist ]]
+
+check_bundle() {
+  local channel=$1 name=$2 rank=$3
+  local tag=desktop-v1.2.3
+  if [[ $channel == beta ]]; then tag+=-beta.1; fi
+  SPARKLE_PUBLIC_KEY="$key" python3 script/desktop/package.py build "$tag" 42
+  SPARKLE_PRIVATE_KEY="$secret" python3 script/desktop/package.py sign "$tag" 42
+  (cd dist/release/assets && shasum -a 256 -c SHA256SUMS)
+  ditto -x -k dist/release/assets/*.zip "$channel"
+  codesign --verify --strict --deep "$channel/$name.app"
+  local contents="dist/release/$name.app/Contents"
+  local info="$contents/Info.plist"
+  [[ $(plutil -extract CFBundleName raw "$info") == "$name" ]]
+  [[ $(plutil -extract CFBundleIdentifier raw "$info") == "com.opqrapp.r6.$channel" ]]
+  [[ $(plutil -extract CFBundleShortVersionString raw "$info") == 1.2.3 ]]
+  [[ $(plutil -extract CFBundleVersion raw "$info") == 42 ]]
+  [[ $(plutil -extract SUFeedURL raw "$info") == "https://opqrapp.github.io/r6/$channel/appcast.xml" ]]
+  [[ $(plutil -extract SUPublicEDKey raw "$info") == "$key" ]]
+  [[ $(plutil -extract SUSignedFeedFailureExpirationInterval raw "$info") == 0 ]]
+  for setting in SUEnableAutomaticChecks SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do
+    [[ $(plutil -extract "$setting" raw "$info") == true ]]
+  done
+  for setting in SUAutomaticallyUpdate SUAllowsPackageUpdates; do
+    [[ $(plutil -extract "$setting" raw "$info") == false ]]
+  done
+  for type in 0 1; do
+    [[ $(plutil -extract "CFBundleDocumentTypes.$type.LSHandlerRank" raw "$info") == "$rank" ]]
+  done
+  cmp .build/sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE.txt"
+  otool -L "$contents/MacOS/r6" | grep -F '@rpath/Sparkle.framework/' >/dev/null
+}
+check_bundle beta 'r6 Beta' Alternate
+check_bundle prod r6 Owner
+for file in .build/Sparkle-*.tar.xz; do echo broken > "$file"; done
+if ./script/desktop/sparkle.sh >result 2>&1; then exit 1; fi
+grep -q FAILED result
+echo '데스크톱 배포 앱, 업데이트 채널 및 Sparkle 무결성 검사 통과'

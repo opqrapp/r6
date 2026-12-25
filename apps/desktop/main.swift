@@ -47,6 +47,11 @@ func menu(_ title: String) -> NSMenu {
 let appName = AppChannel.current.name
 let application = menu(appName)
 application.command("\(appName)에 관하여", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+#if R6_RELEASE
+if AppChannel.current != .dev {
+    AppUpdates.shared.addMenuItems(to: application)
+}
+#endif
 application.addItem(.separator())
 application.command("\(appName) 가리기", #selector(NSApplication.hide(_:)), "h")
 application.command("다른 항목 가리기", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option])

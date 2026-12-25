@@ -17,6 +17,10 @@ r6는 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS
 
 제품별 코드와 테스트는 해당 `apps` 폴더에 둡니다. 여러 제품에서 쓰는 문서 규칙은 `packages/outline`에서 관리합니다. 현재 데스크톱 빌드는 Swift 연결 코드를 앱과 함께 컴파일하고 Blood 정적 라이브러리를 연결합니다.
 
+## macOS 앱 설치
+
+[GitHub Releases](https://github.com/opqrapp/r6/releases)에서 `desktop-v*` 태그의 ZIP을 받습니다. **r6 Beta**와 **r6**를 함께 설치할 수 있으며, 각 앱은 자기 채널의 업데이트를 확인합니다. Apple 배포 서명과 공증을 적용하기 전에는 macOS가 첫 실행을 차단할 수 있습니다. [설치·업데이트 및 릴리스 발행](docs/desktop-release.md)을 참고하세요.
+
 ## macOS 앱 실행
 
 Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Swift 6.2 이상을 지원하는 Xcode 또는 Command Line Tools와 [Blood](https://blood-lang.org/)가 필요합니다. Blood 버전은 [코어의 패키지 설정](packages/outline/package.blood)에서 고정합니다.
@@ -28,7 +32,7 @@ Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Swift 6
 
 Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으로 최적화를 끄고 최대 8개 작업을 병렬로 실행합니다. 다음 빌드부터는 `.build/swift/`의 결과물을 재사용해 변경의 영향을 받는 파일만 다시 컴파일합니다. Blood 코어는 기존처럼 최적화해서 빌드합니다.
 
-기본 빌드는 **r6 Dev**입니다. 같은 경로에서 실행 중인 해당 채널 앱에만 정상 종료를 요청합니다. 저장 확인 창이 뜨면 응답한 뒤 다시 실행하세요. 세 채널 모두 로컬 개발용 서명을 사용합니다.
+기본 빌드는 **r6 Dev**입니다. 같은 경로에서 실행 중인 해당 채널 앱에만 정상 종료를 요청합니다. 저장 확인 창이 뜨면 응답한 뒤 다시 실행하세요. 이 스크립트로 만든 세 채널 모두 로컬 개발용 서명을 사용하며 자체 업데이트를 포함하지 않습니다.
 
 | 앱 | 빌드 및 실행 | 앱 위치 | 기본 동기화 서버 |
 | --- | --- | --- | --- |

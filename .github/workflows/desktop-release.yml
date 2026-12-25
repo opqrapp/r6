@@ -1,0 +1,143 @@
+name: Desktop release
+run-name: Desktop release ${{ github.ref_name }}
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+# Each Pages deployment replaces both channels.
+concurrency:
+  group: desktop-release
+  queue: max
+
+jobs:
+  verify:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'desktop-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      channel: ${{ steps.release.outputs.channel }}
+      build: ${{ steps.release.outputs.build }}
+      checked_attempt: ${{ github.run_attempt }}
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - &verify
+        name: 릴리스와 main 이력 및 베타 배포 결과 확인
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git show refs/remotes/origin/main:script/desktop/verify.py > "$RUNNER_TEMP/verify.py"
+          python3 -I "$RUNNER_TEMP/verify.py"
+
+  build:
+    needs: verify
+    runs-on: macos-26
+    timeout-minutes: 30
+    environment: desktop-${{ needs.verify.outputs.channel }}
+    env:
+      BUILD_NUMBER: ${{ needs.verify.outputs.build }}
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+    outputs:
+      artifact: ${{ steps.assets.outputs.artifact-id }}
+    steps:
+      - name: 빌드 전 이번 실행에서 검증했는지 확인
+        if: needs.verify.outputs.checked_attempt != github.run_attempt
+        run: |
+          echo "::error::검증부터 다시 진행하도록 Re-run all jobs를 실행하세요."
+          exit 1
+      - *checkout
+      - name: macOS 26.5 SDK와 Blood 0.0.22 준비
+        working-directory: ${{ runner.temp }}
+        run: |
+          [[ $(xcrun --sdk macosx --show-sdk-version) == 26.5 ]]
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+          archive=blood-0.0.22-macos-arm64.tar.gz
+          curl --fail --location --silent --show-error --proto '=https' --retry 3 --max-time 120 \
+            "https://github.com/anomalyco/blood/releases/download/v0.0.22/$archive" -o "$archive"
+          sha256=c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
+          echo "$sha256  $archive" | shasum -a 256 -c -
+          mkdir blood
+          tar -xzf "$archive" -C blood
+          chmod +x blood/blood
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: 데스크톱과 릴리스 절차 검사
+        run: |
+          git branch main refs/remotes/origin/main
+          python3 -m unittest discover -s Tests/DesktopRelease
+          ./script/test.sh --no-motion
+      - name: 앱과 업데이트 파일 빌드
+        env:
+          SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
+        run: python3 script/desktop/package.py build "$GITHUB_REF_NAME" "$BUILD_NUMBER"
+      - name: Sparkle 업데이트 서명
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: python3 script/desktop/package.py sign "$GITHUB_REF_NAME" "$BUILD_NUMBER"
+      - name: 서명된 배포 파일 보관
+        id: assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ github.ref_name }}-${{ github.run_attempt }}
+          path: dist/release/assets/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      published_attempt: ${{ github.run_attempt }}
+    steps:
+      - *checkout
+      - *verify
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: dist/release/assets/
+      - name: 릴리스 배포 파일 대조 및 두 채널의 피드 생성
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_NUMBER: ${{ steps.release.outputs.build }}
+        run: python3 script/desktop/publish.py "$GITHUB_REF_NAME" "$BUILD_NUMBER"
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: dist/release/pages/
+
+  pages:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: 과거 피드로 되돌리는 재배포 차단
+        if: needs.publish.outputs.published_attempt != github.run_attempt
+        run: |
+          echo "::error::두 채널의 최신 피드를 준비하도록 publish 작업부터 다시 실행하세요."
+          exit 1
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deploy
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
