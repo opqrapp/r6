@@ -40,7 +40,7 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 
 첫 명령은 Blood 테스트와 Swift 연동, 조합·편집, 로컬 저장·재열기 검사를 실행합니다. Blood 0.0.22 테스트 링커가 macOS 27 SDK의 일부 타깃을 읽지 못해, 설치되어 있으면 Command Line Tools의 26.5 SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
 
-[편집 회귀 검사](apps/desktop/Tests/EditingAudit/README.md)는 한글 조합과 저장, 실행 취소, 빈 행 들여쓰기, 작은 창에서의 커서 위치와 자동 줄바꿈 후 삼각형 정렬을 확인합니다. `--stress`는 같은 순서로 5,000번 편집해 화면과 저장값, 커서와 입력 기준점, 마지막으로 그린 삼각형과 현재 행의 위치를 비교합니다. 두 검사 스크립트에 `--no-motion`을 붙이면 시스템 설정을 바꾸지 않고 이동 효과를 끌 수 있습니다.
+[편집 회귀 검사](apps/desktop/Tests/EditingAudit/README.md)는 한글 조합과 저장, 실행 취소, 빈 행 들여쓰기, 작은 창에서의 커서 위치와 자동 줄바꿈 후 행 왼쪽 점의 정렬을 확인합니다. `--stress`는 같은 순서로 5,000번 편집해 화면과 저장값, 커서와 입력 기준점, 마지막으로 그린 점과 현재 행의 위치를 비교합니다. 두 검사 스크립트에 `--no-motion`을 붙이면 시스템 설정을 바꾸지 않고 이동 효과를 끌 수 있습니다.
 
 이전 검사 기록의 `Tests/EditingAudit/run.sh`도 같은 데스크톱 검사를 실행합니다.
 
