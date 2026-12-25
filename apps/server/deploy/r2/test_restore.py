@@ -112,6 +112,34 @@ class Recovery(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.recover()
 
+    def test_v2_preserves_renamed_and_trashed_workspaces(self):
+        metadata = [(SPACE, "휴지통으로 옮긴 공간", 1, 2), (NEW, "변경한 이름", 0, 1)]
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.executescript((HERE.parents[1] / "internal/catalog/workspace_metadata.sql").read_text())
+            db.executemany("INSERT INTO workspace_metadata VALUES(?,?,?,?)", metadata)
+        self.index = restore.backup_index(self.v2, "beta")
+        self.assertEqual(self.index["workspaces"][SPACE], 1)
+        self.assertEqual(self.recover(), (3, 1))
+        copy = self.target / "v2"
+        with closing(sqlite3.connect(copy / "catalog.sqlite")) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertEqual(db.execute("SELECT workspace_id,display_name,deleted,revision "
+                                        "FROM workspace_metadata ORDER BY workspace_id").fetchall(), metadata)
+            self.assertEqual(db.execute("SELECT name FROM workspaces WHERE id=?", (SPACE,)).fetchone(), ("test",))
+            self.assertIsNone(db.execute("SELECT 1 FROM sessions").fetchone())
+        self.assertEqual((copy / SPACE / "assets" / ASSET).read_bytes(), b"asset")
+
+    def test_v2_missing_workspace_metadata_cannot_publish(self):
+        with closing(sqlite3.connect(self.catalog)) as db:
+            db.execute("PRAGMA user_version=2")
+        self.rejected(sqlite3.DatabaseError)
+
+    def test_unknown_catalog_version_cannot_publish(self):
+        for version in (0, 3):
+            with closing(sqlite3.connect(self.catalog)) as db:
+                db.execute(f"PRAGMA user_version={version}")
+            self.rejected()
+
     def test_explicit_checkpoint_can_precede_pending_attachment(self):
         self.index["txids"] = TXIDS
         shutil.copyfile(self.workspace, self.workspace.with_suffix(".previous"))

@@ -62,6 +62,26 @@ class Migration(unittest.TestCase):
         result = subprocess.run(command, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode == 0, success, result.stderr + result.stdout)
 
+    def test_restore_retains_workspace_metadata(self):
+        self.tool(*self.mapping, "--apply")
+        db = sqlite3.connect(self.catalog)
+        with db:
+            db.executescript((HERE.parent / "internal/catalog/workspace_metadata.sql").read_text())
+            db.execute("INSERT INTO workspace_metadata VALUES(?, '새 이름', 1, 2)", (SPACE,))
+        db.close()
+        self.tool(*self.mapping, "--apply")
+        self.backup()
+        target = self.root / "restored"
+        self.tool("restore", self.archive, root=target)
+        db = sqlite3.connect(target / "v2/catalog.sqlite")
+        try:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (2,))
+            self.assertEqual(db.execute("SELECT * FROM workspace_metadata").fetchall(),
+                             [(SPACE, "새 이름", 1, 2)])
+            self.assertFalse(db.execute("SELECT 1 FROM sessions").fetchone())
+        finally:
+            db.close()
+
     def test_preview_resume_repeat_and_restore(self):
         self.tool(*self.mapping)
         self.assertFalse(self.destination.exists())
