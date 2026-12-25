@@ -1,11 +1,15 @@
 import Foundation
 
 extension WorkspaceLibrary {
+    static func isValidName(_ name: String) -> Bool {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !title.isEmpty && title.utf8.count <= 180 && !title.contains("/") && !title.contains(":") &&
+            !title.hasPrefix(".") && !title.contains("\\") && title.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
     func create(name: String, organizationID: String, source: URL? = nil) async throws -> OpenWorkspace {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, title.utf8.count <= 180, !title.contains("/"), !title.contains(":"),
-              !title.hasPrefix("."), !title.contains("\\"), title.rangeOfCharacter(from: .controlCharacters) == nil,
-              profile.organizations.contains(where: { $0.id == organizationID }) else {
+        guard Self.isValidName(title), profile.organizations.contains(where: { $0.id == organizationID }) else {
             throw WorkspaceStoreError.invalidEntry
         }
         let url = try destination(title)
@@ -27,13 +31,14 @@ extension WorkspaceLibrary {
         }
         if WorktreeProfile.current?.isSync != false { try store.checkSeedSize() }
         let item = WorkspaceCopy(name: title, path: store.url.path, localID: store.id, organizationID: organizationID,
-                                 requestID: UUID().uuidString, remoteID: nil)
+                                 requestID: UUID().uuidString, remoteID: nil, isRecovery: false)
         // Persist before POST. A lost reply must not create a second remote workspace.
         try remember(item)
         return try await resume(item)
     }
 
-    func open(_ url: URL, asDefault remoteDefault: AccountWorkspace? = nil, confirm: (String) -> Bool) async throws -> OpenWorkspace {
+    func open(_ url: URL, asDefault remoteDefault: AccountWorkspace? = nil,
+              asRecovery: Bool? = nil, confirm: (String) -> Bool) async throws -> OpenWorkspace {
         try Task.checkCancellation()
         try WorktreeProfile.checkWorkspace(url)
         let lease = try WorkspaceLease(url: url)
@@ -48,6 +53,7 @@ extension WorkspaceLibrary {
             }
         }
         let known = copies.first { $0.path == path && $0.remoteID == existing.workspace }
+        var title = remoteDefault?.name ?? known?.name
         let target: SyncBinding
         if let remoteDefault {
             target = try binding(for: remoteDefault)
@@ -61,6 +67,7 @@ extension WorkspaceLibrary {
             let remote = try await verifiedWorkspace(existing.workspace)
             try Task.checkCancellation()
             target = try binding(for: remote)
+            title = remote.name
             if existing.account == nil {
                 guard remote.published, remote.canMigrateLocalV2 else {
                     throw WorkspaceIssue("이 사본의 이전 계정을 확인할 수 없습니다. 미전송 편집은 보존됩니다.")
@@ -87,9 +94,13 @@ extension WorkspaceLibrary {
                 throw CancellationError()
             }
         }
-        try remember(WorkspaceCopy(name: store.name, path: store.url.path, localID: store.id,
+        let recovery = asRecovery ?? known?.isRecovery ?? copies.contains {
+            $0.remoteID == existing.workspace && $0.path != path && $0.isRecovery != true
+        }
+        try remember(WorkspaceCopy(name: title ?? store.name, path: store.url.path, localID: store.id,
                                    organizationID: account.organizationID, requestID: known?.requestID ?? UUID().uuidString,
-                                   remoteID: existing.workspace, isDefault: remoteDefault == nil ? known?.isDefault : true))
+                                   remoteID: existing.workspace, isDefault: remoteDefault == nil ? known?.isDefault : true,
+                                   isRecovery: remoteDefault == nil ? recovery : false))
         return OpenWorkspace(store: store, lease: lease, binding: target)
     }
 }

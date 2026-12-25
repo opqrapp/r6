@@ -27,10 +27,16 @@ struct AccountWorkspace: Decodable, Equatable, Sendable {
     let name: String
     let published: Bool
     let canMigrateLocalV2: Bool
+    // Servers predating workspace management allow reading and registration only.
+    var revision: Int64?
+    var deleted: Bool?
+    var isDefault: Bool?
+    var canManage: Bool?
 
-    func validate(organizationID: String?) throws {
+    func validate(organizationID: String?, inTrash: Bool = false) throws {
         guard UUID(uuidString: id)?.uuidString == id, UUID(uuidString: self.organizationID) != nil,
               organizationID == nil || self.organizationID == organizationID,
+              (deleted ?? false) == inTrash, (revision ?? 0) >= 0,
               !name.isEmpty else { throw AccountError.invalid }
     }
 }
@@ -64,7 +70,7 @@ struct AccountAPI: Sendable, Equatable {
         return profile
     }
 
-    func workspaces(organizationID: String? = nil) async throws -> [AccountWorkspace] {
+    func workspaces(organizationID: String? = nil, trash: Bool = false) async throws -> [AccountWorkspace] {
         struct Page: Decodable {
             let workspaces: [AccountWorkspace]
             let nextCursor: String?
@@ -76,12 +82,14 @@ struct AccountAPI: Sendable, Equatable {
         for _ in 0..<512 {
             var query = [URLQueryItem]()
             if let organizationID { query.append(URLQueryItem(name: "organization", value: organizationID)) }
+            if trash { query.append(URLQueryItem(name: "trash", value: "1")) }
             if let after { query.append(URLQueryItem(name: "after", value: after)) }
             let data = try await send("GET", path: "workspaces", query: query)
             let page = try AccountHTTP.decode(Page.self, from: data)
             for workspace in page.workspaces {
-                try workspace.validate(organizationID: organizationID)
-                guard workspace.published, seen.insert(workspace.id).inserted else { throw AccountError.invalid }
+                try workspace.validate(organizationID: organizationID, inTrash: trash)
+                guard workspace.published || WorktreeProfile.current?.isSync == false,
+                      seen.insert(workspace.id).inserted else { throw AccountError.invalid }
                 guard result.count < 10_000 else { throw AccountError.size }
                 result.append(workspace)
             }
@@ -113,6 +121,25 @@ struct AccountAPI: Sendable, Equatable {
         let data = try await send("POST", path: "workspaces", body: body)
         let value = try AccountHTTP.decode(AccountWorkspace.self, from: data)
         try value.validate(organizationID: organizationID)
+        return value
+    }
+
+    func updateWorkspace(_ workspace: AccountWorkspace, name: String? = nil,
+                         deleted: Bool? = nil) async throws -> AccountWorkspace {
+        struct Update: Encodable {
+            let revision: Int64
+            let name: String?
+            let deleted: Bool?
+        }
+        guard UUID(uuidString: workspace.id)?.uuidString == workspace.id,
+              workspace.canManage == true, let revision = workspace.revision,
+              (name == nil) != (deleted == nil) else { throw AccountError.invalid }
+        let body = try JSONEncoder().encode(Update(revision: revision, name: name, deleted: deleted))
+        let data = try await send("PATCH", path: "workspaces/" + workspace.id, body: body)
+        let value = try AccountHTTP.decode(AccountWorkspace.self, from: data)
+        try value.validate(organizationID: workspace.organizationID, inTrash: deleted == true)
+        guard value.id == workspace.id, let next = value.revision, next >= revision,
+              name == nil || value.name == name else { throw AccountError.invalid }
         return value
     }
 

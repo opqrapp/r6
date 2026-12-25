@@ -93,15 +93,25 @@ final class WorkspaceStore {
     func entries(onCycle: WorkspaceStoreError = .corrupt) throws -> [WorkspaceEntry] {
         let result = try db.query("SELECT id,parent,name,kind,revision,asset_id FROM entries ORDER BY rowid") { row in
             guard let kind = WorkspaceEntry.Kind(rawValue: try row.string(3)) else { throw WorkspaceStoreError.corrupt }
-            return try WorkspaceEntry(id: row.string(0), parent: row.optional(1), name: row.string(2),
-                                      kind: kind, revision: row.number(4), assetID: row.optional(5))
+            let entry = try WorkspaceEntry(id: row.string(0), parent: row.optional(1), name: row.string(2),
+                                           kind: kind, revision: row.number(4), assetID: row.optional(5))
+            guard (entry.kind == .file) == (entry.assetID != nil),
+                  entry.kind == .document ? entry.revision > 0 : entry.revision == 0 else {
+                throw WorkspaceStoreError.corrupt
+            }
+            return entry
         }
+        try Self.validateTree(result, onCycle: onCycle)
+        return result
+    }
+
+    // Remote previews omit document versions and file contents.
+    nonisolated static func validateTree(_ result: [WorkspaceEntry], onCycle: WorkspaceStoreError = .corrupt) throws {
         var folders: [String: WorkspaceEntry] = [:]
         var ids: Set<String> = []
         for entry in result {
             guard UUID(uuidString: entry.id) != nil, ids.insert(entry.id).inserted,
-                  Self.validName(entry.name), (entry.kind == .file) == (entry.assetID != nil),
-                  entry.kind == .document ? entry.revision > 0 : entry.revision == 0 else {
+                  Self.validName(entry.name) else {
                 throw WorkspaceStoreError.corrupt
             }
             if entry.kind == .folder { folders[entry.id] = entry }
@@ -118,10 +128,9 @@ final class WorkspaceStore {
             }
             checked.formUnion(path)
         }
-        return result
     }
 
-    private static func validName(_ name: String) -> Bool {
+    nonisolated private static func validName(_ name: String) -> Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name != "." && name != ".." &&
         !name.contains("/") && !name.contains("\\") && name.rangeOfCharacter(from: .controlCharacters) == nil
     }

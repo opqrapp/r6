@@ -1,13 +1,14 @@
 import Foundation
 
 struct WorkspaceCopy: Codable, Equatable {
-    let name: String
+    var name: String
     let path: String
     let localID: String
     let organizationID: String
     let requestID: String
     var remoteID: String?
     var isDefault: Bool?
+    var isRecovery: Bool?
     var url: URL { URL(fileURLWithPath: path, isDirectory: true) }
 }
 
@@ -31,7 +32,9 @@ final class WorkspaceLibrary {
     }
     private var index: URL { root.appending(component: "copies.json") }
     private var items: [WorkspaceCopy] = []
+    private var opening = Set<String>()
     private(set) var available: [AccountWorkspace] = []
+    private(set) var trash: [AccountWorkspace] = []
     private(set) var offline: Bool
 
     init(api: AccountAPI, profile: AccountProfile, offline: Bool,
@@ -52,6 +55,12 @@ final class WorkspaceLibrary {
             let size = try index.resourceValues(forKeys: [.fileSizeKey]).fileSize
             guard let size, size <= 16 << 20 else { throw AccountError.size }
             items = try JSONDecoder().decode([WorkspaceCopy].self, from: Data(contentsOf: index))
+            // Older indexes identified the default copy but never marked its comparison copies.
+            if let id = items.first(where: { $0.isDefault == true })?.remoteID {
+                for i in items.indices where items[i].remoteID == id && items[i].isRecovery == nil {
+                    items[i].isRecovery = items[i].isDefault != true
+                }
+            }
         }
     }
 
@@ -78,6 +87,10 @@ final class WorkspaceLibrary {
             for index in updated.indices { updated[index].isDefault = nil }
         }
         updated.insert(item, at: 0)
+        try saveIndex(updated)
+    }
+
+    private func saveIndex(_ updated: [WorkspaceCopy]) throws {
         let data = try JSONEncoder().encode(updated)
         guard data.count <= 16 << 20 else { throw AccountError.size }
         try data.write(to: index, options: .atomic)
@@ -107,7 +120,7 @@ final class WorkspaceLibrary {
 
         // A separately downloaded copy for conflict recovery must not replace the primary copy.
         let existing = cached?.remoteID == remote.id ? cached : copies.first {
-            $0.organizationID == org && $0.remoteID == remote.id
+            $0.organizationID == org && $0.remoteID == remote.id && $0.isRecovery != true
         }
         if let existing {
             return try await open(existing.url, asDefault: remote, confirm: { _ in false })
@@ -131,17 +144,77 @@ final class WorkspaceLibrary {
             let current = try await api.me()
             try Task.checkCancellation()
             profile = current
-            available = []
-            let remote = try await api.workspaces()
-            try Task.checkCancellation()
             let allowed = Set(current.organizations.map(\.id))
-            available = remote.filter { allowed.contains($0.organizationID) }
+            available.removeAll { !allowed.contains($0.organizationID) }
+            trash.removeAll { !allowed.contains($0.organizationID) }
+            let remote = try await api.workspaces()
+            let deleted: [AccountWorkspace]
+            do { deleted = try await api.workspaces(trash: true) }
+            catch AccountError.rejected(400) where remote.allSatisfy({ $0.revision == nil }) {
+                // Older servers reject the trash query.
+                deleted = []
+            }
+            try Task.checkCancellation()
+            trash = deleted.filter { allowed.contains($0.organizationID) }
+            let removed = Set(trash.map(\.id))
+            denied.formUnion(items.compactMap(\.remoteID).filter { removed.contains($0) })
+            available = remote.filter { allowed.contains($0.organizationID) && !removed.contains($0.id) }
             denied.subtract(available.map(\.id))
             offline = false
+            try cacheNames()
         } catch let error as URLError where AuthSession.connectionLost(error) {
             try Task.checkCancellation()
             offline = true
             available = []
+            trash = []
+        }
+    }
+
+    private func cacheNames() throws {
+        let names = Dictionary(uniqueKeysWithValues: available.map { ($0.id, $0.name) })
+        var updated = items
+        for index in updated.indices {
+            guard let id = updated[index].remoteID, let name = names[id] else { continue }
+            updated[index].name = name
+        }
+        if updated != items { try saveIndex(updated) }
+    }
+
+    func rename(_ remote: AccountWorkspace, to name: String) async throws {
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.isValidName(title) else { throw WorkspaceStoreError.invalidEntry }
+        try await change(remote, name: title)
+    }
+
+    func moveToTrash(_ remote: AccountWorkspace) async throws {
+        guard remote.isDefault != true else { throw WorkspaceIssue("기본 워크스페이스는 삭제할 수 없습니다.") }
+        try await change(remote, deleted: true)
+    }
+
+    func restore(_ remote: AccountWorkspace) async throws {
+        try await change(remote, deleted: false)
+    }
+
+    private func change(_ remote: AccountWorkspace, name: String? = nil, deleted: Bool? = nil) async throws {
+        guard !offline, (deleted == false ? trash : available).contains(remote) else { throw AccountError.notFound }
+        let changed: AccountWorkspace
+        do { changed = try await api.updateWorkspace(remote, name: name, deleted: deleted) }
+        catch AccountError.rejected(409) {
+            throw WorkspaceIssue("기본 워크스페이스이거나 다른 기기에서 변경되었습니다. 목록을 다시 열어 확인하세요.")
+        }
+        try Task.checkCancellation()
+        if changed.deleted == true {
+            revoke(changed.id)
+            trash.append(changed)
+        } else {
+            denied.remove(changed.id)
+            trash.removeAll { $0.id == changed.id }
+            if let index = available.firstIndex(where: { $0.id == changed.id }) {
+                available[index] = changed
+            } else {
+                available.append(changed)
+            }
+            try cacheNames()
         }
     }
 
@@ -160,12 +233,13 @@ final class WorkspaceLibrary {
         if items.contains(where: { $0.remoteID == id }) { denied.insert(id) }
     }
 
-    func verifiedWorkspace(_ id: String) async throws -> AccountWorkspace {
+    func verifiedWorkspace(_ id: String, restoreAccess: Bool = true) async throws -> AccountWorkspace {
         do {
             let remote = try await api.workspace(id)
             try Task.checkCancellation()
             _ = try binding(for: remote)
-            denied.remove(id)
+            // A preview response may arrive after a newer revocation.
+            if restoreAccess { denied.remove(id) }
             return remote
         } catch AccountError.notFound, AccountError.rejected(403) {
             try Task.checkCancellation()
@@ -174,11 +248,28 @@ final class WorkspaceLibrary {
         }
     }
 
-    func download(_ workspace: AccountWorkspace, to url: URL) async throws -> OpenWorkspace {
+    func download(_ workspace: AccountWorkspace, to url: URL, asRecovery: Bool = true) async throws -> OpenWorkspace {
         let endpoint = try SyncEndpoint(api: api, binding: binding(for: workspace))
         try await SyncDownload.save(endpoint, to: url)
         try Task.checkCancellation()
-        return try await open(url, confirm: { _ in true })
+        return try await open(url, asRecovery: asRecovery, confirm: { _ in true })
+    }
+
+    func openChoice(_ choice: WorkspaceChoice) async throws -> OpenWorkspace {
+        try Task.checkCancellation()
+        guard opening.insert(choice.id).inserted else { throw SyncFailure.busy }
+        defer { opening.remove(choice.id) }
+        let current = try currentChoice(choice)
+        if let copy = current.copy {
+            guard copy.remoteID != nil || !offline else { throw WorkspaceIssue("연결 후 등록을 다시 시도하세요.") }
+            return try await resume(copy)
+        }
+        guard current.remote?.published == true, !offline else {
+            throw WorkspaceIssue("이 Mac에서 열 수 있는 사본이 없습니다.")
+        }
+        let remote = try await verifiedWorkspace(current.id)
+        guard remote.organizationID == current.organizationID, remote.published else { throw AccountError.notFound }
+        return try await download(remote, to: destination(remote.name), asRecovery: false)
     }
 
     func resume(_ item: WorkspaceCopy) async throws -> OpenWorkspace {
@@ -197,6 +288,7 @@ final class WorkspaceLibrary {
         try store.enableSync(server: target.server, workspace: registered.id, publish: true, account: target.account)
         var finished = item
         finished.remoteID = registered.id
+        finished.name = registered.name
         try remember(finished)
         return OpenWorkspace(store: store, lease: lease, binding: target)
     }

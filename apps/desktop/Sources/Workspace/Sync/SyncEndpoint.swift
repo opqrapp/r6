@@ -138,6 +138,31 @@ struct SyncEndpoint: Sendable {
         return true
     }
 
+    func previewEntries() async throws -> [WorkspaceEntry] {
+        struct Snapshot: Decodable {
+            struct Entry: Decodable {
+                let id: String
+                let kind: String
+                let parent: String?
+                let name: String
+            }
+            let workspace: String
+            let entries: [Entry]
+        }
+        // At most 100,000 records plus 8 MiB of names with JSON escaping.
+        let url = try await download(request("GET", "entries"), maximum: 32 << 20)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let snapshot = try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: url, options: .mappedIfSafe))
+        guard snapshot.workspace == binding.workspace else { throw SyncFailure.invalid }
+        guard snapshot.entries.count <= SyncOperation.maxEntries else { throw SyncFailure.size }
+        let entries = try snapshot.entries.map { entry in
+            guard let kind = WorkspaceEntry.Kind(rawValue: entry.kind) else { throw SyncFailure.invalid }
+            return WorkspaceEntry(id: entry.id, parent: entry.parent, name: entry.name, kind: kind)
+        }
+        try WorkspaceStore.validateTree(entries)
+        return entries
+    }
+
     func changes(after cursor: Int64, wait: Bool = false) async throws -> SyncPage {
         guard cursor >= 0 else { throw SyncFailure.invalid }
         let query = [URLQueryItem(name: "after", value: String(cursor)),
