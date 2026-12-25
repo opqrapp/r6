@@ -167,21 +167,19 @@ class OutlineEditor: NSTextView {
         }
     }
 
-    // The IME can inherit the trailing blank's indent. Use the selection segment for the caret's x.
+    // At a soft wrap one UTF-16 position can belong to either visual line.
     override func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
         var result = super.firstRect(forCharacterRange: range, actualRange: actualRange)
         guard range.length == 0, range == selectedRange(), range.location != NSNotFound, let window,
               let manager = textLayoutManager,
               let location = manager.location(manager.documentRange.location, offsetBy: range.location) else { return result }
+        var options: NSTextLayoutManager.SegmentOptions = .rangeNotRequired
+        if selectionAffinity == .upstream { options.insert(.upstreamAffinity) }
         manager.enumerateTextSegments(in: NSTextRange(location: location), type: .selection,
-                                      options: .rangeNotRequired) { _, rect, _, _ in
+                                      options: options) { _, rect, _, _ in
             let local = rect.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
-            let segment = window.convertToScreen(self.convert(local, to: nil))
-            result.origin.x = segment.minX
-            // A tab ending exactly at the right margin can leave AppKit's IME rect empty.
-            if result.height == 0, self.visibleRect.contains(NSPoint(x: local.midX, y: local.midY)) {
-                result = segment
-            }
+            guard self.visibleRect.contains(NSPoint(x: local.midX, y: local.midY)) else { return false }
+            result = window.convertToScreen(self.convert(local, to: nil))
             return false
         }
         return result
