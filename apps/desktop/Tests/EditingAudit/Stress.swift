@@ -1,8 +1,17 @@
 import AppKit
 
+struct EditRandom {
+    var state: UInt64
+
+    mutating func pick<T>(_ choices: [T]) -> T {
+        state = 2862933555777941757 &* state &+ 3037000493
+        return choices[Int(state >> 32) % choices.count]
+    }
+}
+
 // Repeatable exploration, not a failure rate for normal usage. Each counter counts
 // sequences with at least one occurrence, so a sequence can affect several counters.
-@MainActor func stress() throws {
+@MainActor func stress(seed: UInt64, trial selected: Int? = nil) throws -> Int {
     let fixtures = [
         [(0, "가"), (0, "나"), (0, "")],
         [(0, "가"), (1, "나"), (0, "")],
@@ -12,13 +21,16 @@ import AppKit
     ]
     let operations = ["가", "나", "😀", "아", "↵", "↵", "↵", "↵", "⌫", "⌫", "⌫", "⌦", "⇥", "⇤",
                       "⌃⌘↑", "⌃⌘↓", "↑", "↑", "↑", "↓", "↓", "←", "→", "⌘←", "⌘→", "⌘Z", "⇧⌘Z", "⌘↑", "⌘↓"]
-    var seed: UInt64 = 103
+    var random = EditRandom(state: seed)
     var counts: [String: Int] = [:]
     var flagged = 0
     settle(0.02)
-    for trial in 0..<200 {
+    for trial in 1...200 {
+        let sequence = (0..<25).map { _ in random.pick(operations) }
+        if let selected, selected != trial { continue }
+        if selected != nil { print("seed", seed, "trial", trial, sequence.joined(separator: " ")) }
         try autoreleasepool {
-            let index = trial % fixtures.count
+            let index = (trial - 1) % fixtures.count
             let rows = fixtures[index].enumerated().map { i, pair in
                 ["id": i + 1, "parent": pair.0, "text": pair.1] as [String: Any]
             }
@@ -28,13 +40,12 @@ import AppKit
             var seen: Set<String> = []
             func record(_ issue: String) {
                 if seen.insert(issue).inserted {
-                    if counts[issue] == nil { print(issue, "fixture", index, actions.joined(separator: " ")) }
+                    print("seed", seed, "trial", trial, "step", actions.count, issue,
+                          "fixture", index, actions.joined(separator: " "))
                     counts[issue, default: 0] += 1
                 }
             }
-            for _ in 0..<25 {
-                seed = 2862933555777941757 &* seed &+ 3037000493
-                let op = operations[Int(seed >> 32) % operations.count]
+            for op in sequence {
                 actions.append(op)
                 switch op {
                 case "↵": view.insertNewline(nil)
@@ -71,6 +82,18 @@ import AppKit
                 let c = caret()
                 let a = anchor()
                 if c.height == 0 { record("hidden caret") }
+                let position = view.selectedRange().location
+                if position > view.string.utf16.count {
+                    record("selection")
+                } else {
+                    let line = (view.string as NSString).substring(to: position).filter { $0 == "\n" }.count
+                    if let active = layout.first(where: { $0.index == line }) {
+                        if c.midY < active.first.minY || c.midY > active.last.maxY { record("caret row") }
+                        if active.first.width == 0, abs(c.minX - active.first.minX) >= 1 { record("blank caret") }
+                    } else {
+                        record("missing caret row")
+                    }
+                }
                 if let last = stored.last, last.text.isEmpty,
                    view.selectedRange().location == view.string.utf16.count,
                    abs(c.minX - (51 + 24 * CGFloat(last.depth))) > 0.5 { record("trailing caret") }
@@ -82,8 +105,8 @@ import AppKit
             }
             if !seen.isEmpty { flagged += 1 }
         }
-        if trial.isMultiple(of: 5) { settle(0.001) }
+        if (trial - 1).isMultiple(of: 5) { settle(0.001) }
     }
-    print("seed 103 | 200 × 25 | flagged", flagged, counts)
-    precondition(flagged == 0, "반복 편집 중 화면과 저장 원문 또는 커서 위치가 어긋남")
+    print("seed", seed, "|", selected == nil ? 200 : 1, "× 25 | flagged", flagged, counts)
+    return flagged
 }

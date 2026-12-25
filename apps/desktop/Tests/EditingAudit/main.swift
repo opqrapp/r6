@@ -530,7 +530,13 @@ let here = NSRange(location: NSNotFound, length: 0)
     try document("Q1 redo")
 }
 
-switch CommandLine.arguments.dropFirst().first(where: { $0 != "--no-motion" }) {
+func usage() -> Never {
+    print("usage: apps/desktop/Tests/EditingAudit/run.sh [--no-motion] [--stress [SEED ...] | --trial SEED NUMBER | --crash]")
+    exit(2)
+}
+
+let arguments = CommandLine.arguments.dropFirst().filter { $0 != "--no-motion" }
+switch arguments.first {
 case nil:
     try levels()
     try input()
@@ -540,11 +546,17 @@ case nil:
     try deleteNearDocumentEnd()
     try indentBlanks()
     try viewport()
-case "--crash":
+case "--crash" where arguments.count == 1:
     try replaceEarlierRow()
 case "--stress":
-    try stress()
+    let seeds = arguments.dropFirst().compactMap { UInt64($0) }
+    guard seeds.count == arguments.count - 1 else { usage() }
+    var failures = 0
+    for seed in seeds.isEmpty ? [103] : seeds { failures += try stress(seed: seed) }
+    if failures > 0 { exit(1) }
+case "--trial" where arguments.count == 3:
+    guard let seed = UInt64(arguments[1]), let trial = Int(arguments[2]), (1...200).contains(trial) else { usage() }
+    if try stress(seed: seed, trial: trial) > 0 { exit(1) }
 default:
-    print("usage: apps/desktop/Tests/EditingAudit/run.sh [--no-motion] [--stress | --crash]")
-    exit(2)
+    usage()
 }
