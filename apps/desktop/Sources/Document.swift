@@ -56,6 +56,7 @@ final class OutlineDocument: NSDocument, NSWindowDelegate {
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.delegate = self
+        if let profile = WorktreeProfile.current { window.subtitle = profile.name }
         window.contentMinSize = NSSize(width: 360, height: 220)
         let scroll = NSScrollView(frame: Self.initialFrame)
         scroll.hasVerticalScroller = true

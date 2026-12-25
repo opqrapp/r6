@@ -32,6 +32,9 @@ extension WorkspaceStore {
 
     func enableSync(server: String, workspace: String, publish: Bool) throws {
         let binding = try SyncBinding.validated(server: server, workspace: workspace)
+        if WorktreeProfile.current != nil, !AppChannel.current.allows(server: binding.server) {
+            throw WorkspaceIssue("이 워크트리에서 사용할 수 없는 동기화 서버입니다.")
+        }
         try db.transaction {
             if let current = try syncBinding() {
                 guard current == binding else { throw WorkspaceStoreError.conflict }

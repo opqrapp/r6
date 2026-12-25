@@ -19,9 +19,10 @@ extension SyncCredentials {
     }
 }
 
-/// A copied or moved package must not inherit permission to contact a server.
+/// Persistent credentials belong to one package location. A worktree uses only its own live server.
 struct SyncKeychain {
     let account: String
+    private let server: String
 
     @MainActor
     init(store: WorkspaceStore, binding: SyncBinding) {
@@ -29,6 +30,7 @@ struct SyncKeychain {
     }
 
     init(url: URL, localID: String, binding: SyncBinding) {
+        server = binding.server
         let directory = url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
         let path = directory.appendingPathComponent(url.lastPathComponent).path
         account = SyncEvent.hash([path, localID, binding.server, binding.workspace].joined(separator: "\0"))
@@ -47,7 +49,11 @@ struct SyncKeychain {
     }
 
     func read() throws -> SyncCredentials? {
-        try readData().map(SyncCredentials.init(keychainData:))
+        if let profile = WorktreeProfile.current {
+            guard profile.isSync, server == AppChannel.current.server else { return nil }
+            return profile.credentials
+        }
+        return try readData().map(SyncCredentials.init(keychainData:))
     }
 
     private func readData() throws -> Data? {
@@ -65,6 +71,12 @@ struct SyncKeychain {
     }
 
     func replace(_ credentials: SyncCredentials?, committing commit: () throws -> Void) throws {
+        if WorktreeProfile.current != nil {
+            guard let active = try read(), credentials == nil || credentials == active else {
+                throw SyncFailure.authentication
+            }
+            return try commit()
+        }
         let previous = try readData()
         try write(credentials?.keychainData)
         do { try commit() }
@@ -88,6 +100,7 @@ struct SyncKeychain {
     }
 
     func remove() throws {
+        guard WorktreeProfile.current == nil else { return }
         let status = SecItemDelete(item as CFDictionary)
         if status != errSecItemNotFound { try check(status) }
     }

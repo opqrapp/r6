@@ -101,9 +101,16 @@ struct SyncEndpoint: Sendable {
         binding = validated
         root = url.appending(path: "v1/workspaces").appending(component: binding.workspace)
         credentials = try SyncCredentials(token: token, vmToken: vmToken)
+        if let profile = WorktreeProfile.current, profile.credentials != credentials {
+            throw SyncFailure.authentication
+        }
     }
 
-    func request(_ method: String, _ path: String, query: [URLQueryItem] = []) -> URLRequest {
+    func request(_ method: String, _ path: String, query: [URLQueryItem] = []) throws -> URLRequest {
+        // A different process could listen on this port after the helper exits.
+        if let profile = WorktreeProfile.current, profile.server?.isRunning != true {
+            throw WorkspaceIssue("워크트리 동기화 서버가 종료되었습니다. 앱을 다시 실행하세요.")
+        }
         let url = root.appending(path: path)
         var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query))
         request.httpMethod = method
@@ -178,7 +185,7 @@ struct SyncEndpoint: Sendable {
     func submit(_ payload: String) async throws -> Int64 {
         struct Receipt: Decodable { let seq: Int64 }
         guard payload.utf8.count <= SyncOperation.maxBytes else { throw SyncFailure.size }
-        var post = request("POST", "changes")
+        var post = try request("POST", "changes")
         post.setValue("application/json", forHTTPHeaderField: "Content-Type")
         post.httpBody = Data(payload.utf8)
         let url = try await download(post, maximum: 4096)
@@ -198,7 +205,7 @@ struct SyncEndpoint: Sendable {
             try check(response)
             return
         }
-        var put = request("PUT", path)
+        var put = try request("PUT", path)
         put.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         let (_, result) = try await Self.session.upload(for: put, fromFile: file,
                                                        delegate: SyncTransfer(maximum: 4096))

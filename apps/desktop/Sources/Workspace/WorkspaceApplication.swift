@@ -26,13 +26,17 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
 
     init(defaults: UserDefaults = .standard, applicationSupport: URL = .applicationSupportDirectory) {
         self.defaults = defaults
-        defaultWorkspace = applicationSupport
+        let directory = WorktreeProfile.current?.workspaceDirectory ?? applicationSupport
             .appendingPathComponent(AppChannel.current.bundleIdentifier, isDirectory: true)
-            .appendingPathComponent("나의 워크스페이스.r6workspace", isDirectory: true)
+        defaultWorkspace = directory.appendingPathComponent("나의 워크스페이스.r6workspace", isDirectory: true)
         super.init()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        WorktreeProfile.current?.server?.stop()
+    }
 
     // AppKit opens .r6 documents itself, without sending their URLs to this delegate.
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
@@ -76,6 +80,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     @objc func createWorkspace(_ sender: Any?) {
         let panel = NSSavePanel()
         panel.title = "새 워크스페이스"
+        if let profile = WorktreeProfile.current { panel.directoryURL = profile.workspaceDirectory }
         panel.prompt = "만들기"
         panel.nameFieldStringValue = defaultWorkspace.lastPathComponent
         panel.allowedContentTypes = [.r6Workspace]
@@ -88,6 +93,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     @objc func chooseWorkspace(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.title = "워크스페이스 또는 개요 열기"
+        if let profile = WorktreeProfile.current { panel.directoryURL = profile.workspaceDirectory }
         panel.allowedContentTypes = [.r6Workspace, UTType(filenameExtension: "r6") ?? .json]
         panel.treatsFilePackagesAsDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -95,11 +101,12 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     }
 
     @objc func downloadWorkspace(_ sender: Any?) {
-        guard downloading == nil else { return }
+        guard downloading == nil, WorktreeProfile.current?.isSync != false else { return }
         do {
             guard let endpoint = try SyncDialog.download(sender as? SyncBinding).prompt() else { return }
             let panel = NSSavePanel()
             panel.title = "서버에서 가져올 워크스페이스의 저장 위치"
+            if let profile = WorktreeProfile.current { panel.directoryURL = profile.workspaceDirectory }
             panel.nameFieldStringValue = "서버 사본.r6workspace"
             panel.prompt = "가져오기"
             panel.allowedContentTypes = [.r6Workspace]
@@ -146,6 +153,9 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         if let binding = try store.syncBinding() {
             let saved = try SyncBinding.validated(server: binding.server, workspace: binding.workspace)
             guard AppChannel.current.allows(server: saved.server) else {
+                if WorktreeProfile.current != nil {
+                    throw WorkspaceIssue("이 워크트리에서 사용할 수 없는 서버에 연결된 워크스페이스입니다.")
+                }
                 let target = AppChannel.allCases.first { $0.allows(server: saved.server) }
                 throw WorkspaceIssue("이 워크스페이스는 다른 서버에 연결되어 있습니다. \(target?.name ?? "연결한 앱")에서 열어 주세요.")
             }

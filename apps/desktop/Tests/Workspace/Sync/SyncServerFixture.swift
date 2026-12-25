@@ -57,7 +57,8 @@ func checkSyncEndpoint() throws {
     let accepted = try SyncEndpoint(server: "https://example.org/sync/", workspace: id.lowercased(), token: " hello ")
     precondition(accepted.binding.server == "https://example.org/sync" && accepted.binding.workspace == id)
     precondition(accepted.credentials.token == "hello")
-    precondition(accepted.request("GET", "changes").value(forHTTPHeaderField: "X-Exedev-Authorization") == nil)
+    let request = try accepted.request("GET", "changes")
+    precondition(request.value(forHTTPHeaderField: "X-Exedev-Authorization") == nil)
     for server in ["http://example.org", "https://user@example.org", "file:///tmp",
                    "http://localhost@example.org", "https://example.org?token=x", "https://example.org/#x"] {
         do {
@@ -101,7 +102,7 @@ private func checkChannelCredentials(_ id: String) throws {
         let endpoint = try SyncEndpoint(server: channel.server, workspace: id, token: restored.token,
                                         vmToken: restored.vmToken, channel: channel)
         for (method, path) in [("HEAD", "changes"), ("GET", "changes"), ("POST", "changes"), ("PUT", "assets/hash")] {
-            let request = endpoint.request(method, path)
+            let request = try endpoint.request(method, path)
             precondition(request.url?.absoluteString == channel.server + "/v1/workspaces/" + id + "/" + path)
             precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer r6-token")
             precondition(request.value(forHTTPHeaderField: "X-Exedev-Authorization") == "Bearer vm-token")

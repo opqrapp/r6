@@ -3,9 +3,15 @@ import Foundation
 /// An explicit alternative to pasting tokens into the connection dialog on a developer's Mac.
 enum WorkkitSync {
     private static let home = FileManager.default.homeDirectoryForCurrentUser
-    static let tool = home.appending(path: "prjs/personal/workkit/workkit")
+    private static let tool = home.appending(path: "prjs/personal/workkit/workkit")
+    static var isAvailable: Bool {
+        WorktreeProfile.current == nil && FileManager.default.isExecutableFile(atPath: tool.path)
+    }
 
     static func endpoint(channel: AppChannel, server: String, workspace: String) throws -> SyncEndpoint {
+        guard WorktreeProfile.current == nil else {
+            throw WorkspaceIssue("워크트리에서는 workkit 인증 정보를 사용하지 않습니다.")
+        }
         guard server == channel.server else {
             throw WorkspaceIssue("workkit 인증 정보는 이 앱의 기본 서버에만 사용할 수 있습니다.")
         }

@@ -56,7 +56,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         window.isReleasedWhenClosed = false
-        window.title = store.name
+        window.title = WorktreeProfile.current == nil ? store.name : "\(AppChannel.current.name) · \(store.name)"
         window.contentMinSize = NSSize(width: 630, height: 340)
         sidebarItem = detail.install(in: window, for: self)
         connectNavigation()

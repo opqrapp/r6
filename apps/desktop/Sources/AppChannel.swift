@@ -6,6 +6,7 @@ enum AppChannel: String, CaseIterable, Sendable {
     static let current: AppChannel = {
         // Command-line tests run outside an app bundle.
         guard let id = Bundle.main.bundleIdentifier else { return .dev }
+        if WorktreeProfile.current != nil { return .dev }
         guard let channel = allCases.first(where: { $0.bundleIdentifier == id }) else {
             preconditionFailure("알 수 없는 r6 앱 식별자입니다. \(id)")
         }
@@ -16,7 +17,7 @@ enum AppChannel: String, CaseIterable, Sendable {
 
     var name: String {
         switch self {
-        case .dev: "r6 Dev"
+        case .dev: WorktreeProfile.current?.name ?? "r6 Dev"
         case .beta: "r6 Beta"
         case .prod: "r6"
         }
@@ -31,6 +32,9 @@ enum AppChannel: String, CaseIterable, Sendable {
     }
 
     var server: String {
+        if self == .dev, let profile = WorktreeProfile.current {
+            return profile.server?.address ?? ""
+        }
         guard let vmHost else { return "http://127.0.0.1:8787" }
         return "https://" + vmHost
     }
@@ -39,6 +43,9 @@ enum AppChannel: String, CaseIterable, Sendable {
 
     // The URL must already have passed SyncBinding.validated.
     func allows(server: String) -> Bool {
+        if let profile = WorktreeProfile.current {
+            return self == .dev && profile.server?.address == server
+        }
         if requiresVMToken { return server == self.server }
         guard let host = URLComponents(string: server)?.host else { return false }
         let normalized = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))

@@ -60,6 +60,20 @@ func checkWorkspaceApplication() throws {
 @MainActor
 private func checkAppChannels(_ store: WorkspaceStore) throws {
     precondition(AppChannel.current == .dev)
+    let linked = "com.opqrapp.r6.dev." + UUID().uuidString
+    precondition(WorktreeProfile.mode(for: linked) == .local)
+    precondition(WorktreeProfile.mode(for: linked + ".sync") == .sync)
+    for id in ["com.opqrapp.r6.dev.", "com.opqrapp.r6.dev.invalid", linked + ".sync.extra",
+               "com.opqrapp.r6.prod." + UUID().uuidString] {
+        precondition(WorktreeProfile.mode(for: id) == nil)
+    }
+    for id in [linked, linked + ".sync"] {
+        let other = URL.applicationSupportDirectory.appending(path: id + "/Workspaces/원고.r6workspace")
+        do {
+            try WorktreeProfile.checkWorkspace(other)
+            preconditionFailure("원본 앱에서 다른 워크트리의 자료에 접근할 수 없음")
+        } catch is WorkspaceIssue {}
+    }
     precondition(Set(AppChannel.allCases.map(\.bundleIdentifier)).count == 3)
     precondition(Set(AppChannel.allCases.map(\.name)).count == 3)
     for channel in AppChannel.allCases {

@@ -20,6 +20,12 @@ final class WorkspaceSyncUI: NSObject {
     }
 
     func start(in owner: WorkspaceWindow) {
+        if WorktreeProfile.current?.isSync == false {
+            button.title = "로컬 전용"
+            button.toolTip = "동기화를 시험하려면 이 워크트리에서 ./script/build_and_run.sh --with-sync를 실행하세요."
+            button.isEnabled = false
+            return
+        }
         self.owner = owner
         do {
             binding = try owner.store.syncBinding()
@@ -38,6 +44,9 @@ final class WorkspaceSyncUI: NSObject {
                 let credentials = try await Task.detached { try key.read() }.value
                 guard !Task.isCancelled, let self else { return }
                 guard let credentials else {
+                    if WorktreeProfile.current != nil {
+                        throw WorkspaceIssue("이 워크스페이스의 서버와 워크트리 전용 서버가 다릅니다.")
+                    }
                     throw WorkspaceIssue("이 위치에 연결된 토큰이 없습니다. ‘토큰 설정’에서 인증하세요.")
                 }
                 run(try SyncEndpoint(server: binding.server, workspace: binding.workspace,
@@ -189,8 +198,9 @@ final class WorkspaceSyncUI: NSObject {
     }
 
     private func detach(_ binding: SyncBinding, from owner: WorkspaceWindow) throws {
+        let removed = WorktreeProfile.current == nil ? "미전송 작업의 대기 기록과 이 위치의 토큰을" : "미전송 작업의 대기 기록을"
         guard SyncDialog.confirm("동기화 연결을 해제할까요?",
-                message: "이 기기의 문서와 첨부는 그대로 남습니다. 미전송 작업의 대기 기록과 이 위치의 토큰을 지웁니다. 서버의 내용은 바뀌지 않습니다.",
+                message: "이 기기의 문서와 첨부는 그대로 남습니다. \(removed) 지웁니다. 서버의 내용은 바뀌지 않습니다.",
                 button: "연결 해제") else { return }
         try owner.saveCurrent()
         stop()
