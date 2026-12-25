@@ -227,5 +227,6 @@ try check("앞\n부모\n끝")
 precondition(storage.attribute(tag, at: 5, effectiveRange: nil) as? Int == 2)
 
 try checkFocus()
+try checkBike()
 try checkCaret()
 if CommandLine.arguments.contains("--benchmark") { try benchmark() }
