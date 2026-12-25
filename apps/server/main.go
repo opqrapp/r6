@@ -41,21 +41,28 @@ type server struct {
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8787", "listen address")
 	data := flag.String("data", "r6-data", "workspace directory")
+	worktree := flag.Bool("worktree", false, "serve a private loopback address until stdin closes")
 	flag.Parse()
 	handler, err := newHandler(*data, os.Getenv("R6_SYNC_TOKEN"))
 	if err != nil {
 		log.Fatal(err)
+	}
+	httpServer := &http.Server{
+		Handler: handler, ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 5 * time.Minute, WriteTimeout: 6 * time.Minute,
+		IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
+	}
+	if *worktree {
+		if err := serveWorktree(httpServer, *data, os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatal(err)
 	}
 	fmt.Printf("http://%s\n", listener.Addr())
-	httpServer := &http.Server{
-		Handler: handler, ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout: 5 * time.Minute, WriteTimeout: 6 * time.Minute,
-		IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
-	}
 	log.Fatal(httpServer.Serve(listener))
 }
 
