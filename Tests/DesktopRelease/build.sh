@@ -37,7 +37,19 @@ check_bundle() {
   local tag=desktop-v1.2.3
   if [[ $channel == beta ]]; then tag+=-beta.1; fi
   SPARKLE_PUBLIC_KEY="$key" python3 script/desktop/package.py build "$tag" 42
-  SPARKLE_PRIVATE_KEY="$secret" python3 script/desktop/package.py sign "$tag" 42
+  # Exercise Sparkle on both ad-hoc bundles without requiring Apple credentials.
+  SPARKLE_PRIVATE_KEY="$secret" python3 - "$tag" <<'PY'
+import sys
+from unittest.mock import patch
+
+sys.path.insert(0, "script/desktop")
+import package
+
+tag = sys.argv[1]
+(package.ASSETS / package.installer_name(tag)).write_bytes(b"fixture")
+with patch("package.verify_archive"):
+    package.sign(tag, 42)
+PY
   (cd dist/release/assets && shasum -a 256 -c SHA256SUMS)
   ditto -x -k dist/release/assets/*.zip "$channel"
   codesign --verify --strict --deep "$channel/$name.app"

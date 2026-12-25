@@ -1,4 +1,4 @@
-"""Build a desktop archive, then sign it in a separate step with Sparkle."""
+"""Build the app, then package the notarized app for Sparkle updates."""
 import hashlib
 import html
 import json
@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -22,6 +23,21 @@ def archive_name(tag):
     return f"r6-{tag.removeprefix('desktop-v')}-macos-arm64.zip"
 
 
+def installer_name(tag):
+    return Path(archive_name(tag)).with_suffix(".pkg").name
+
+
+def checksums(archive, installer):
+    lines = []
+    for path in (archive, installer):
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise SystemExit(f"릴리스 파일이 없거나 유효하지 않습니다. {path.name}")
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        lines.append(f"{digest}  {path.name}\n")
+    return "".join(lines)
+
+
 def release_notes(tag):
     body = ""
     if event := os.environ.get("GITHUB_EVENT_PATH"):
@@ -35,14 +51,18 @@ def build(tag, number):
     channel, version, _ = parse_tag(tag)
     subprocess.run(["script/desktop/build.sh", channel, version, number,
                     os.environ["SPARKLE_PUBLIC_KEY"]], check=True)
-    app = RELEASE / ("r6 Beta.app" if channel == "beta" else "r6.app")
     if ASSETS.exists():
         shutil.rmtree(ASSETS)
     ASSETS.mkdir()
-    archive = ASSETS / archive_name(tag)
-    subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, archive],
-                   check=True)
-    archive.with_suffix(".html").write_text(release_notes(tag), encoding="utf-8")
+
+
+def verify_archive(archive, app_name):
+    with tempfile.TemporaryDirectory(dir=RELEASE) as directory:
+        app = Path(directory) / app_name
+        subprocess.run(["ditto", "-x", "-k", archive, directory], check=True)
+        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+        subprocess.run(["xcrun", "stapler", "validate", app], check=True)
+        subprocess.run(["spctl", "--assess", "--type", "execute", "--verbose=4", app], check=True)
 
 
 def check_feed(data, tag, size):
@@ -71,19 +91,28 @@ def sign(tag, number):
         subprocess.run([SPARKLE / tool, "--ed-key-file", "-", *args],
                        input=key + "\n", text=True, check=True)
 
-    archive = ASSETS / archive_name(tag)
-    feed = ASSETS / "appcast.xml"
-    # generate_appcast can exit successfully with an unsigned enclosure for a mismatched key.
-    sparkle("generate_appcast", "--download-url-prefix", f"{DOWNLOAD}/{tag}/",
-            "--embed-release-notes", "--maximum-deltas", "0", ASSETS)
-    actual, signature = check_feed(feed.read_bytes(), tag, archive.stat().st_size)
-    if actual != int(number):
-        raise ValueError("앱 빌드 번호가 요청한 번호와 다릅니다.")
-    sparkle("sign_update", "--verify", feed)
-    sparkle("sign_update", "--verify", archive, signature)
-    archive.with_suffix(".html").unlink()
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    (ASSETS / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+    channel, _, _ = parse_tag(tag)
+    app = RELEASE / ("r6 Beta.app" if channel == "beta" else "r6.app")
+    # generate_appcast scans every package in its input. Keep the installer out of the feed.
+    with tempfile.TemporaryDirectory(dir=RELEASE) as directory:
+        archive = Path(directory) / archive_name(tag)
+        feed = Path(directory) / "appcast.xml"
+        subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, archive],
+                       check=True)
+        verify_archive(archive, app.name)
+        archive.with_suffix(".html").write_text(release_notes(tag), encoding="utf-8")
+        # generate_appcast may exit successfully with an unsigned enclosure for a mismatched key.
+        sparkle("generate_appcast", "--download-url-prefix", f"{DOWNLOAD}/{tag}/",
+                "--embed-release-notes", "--maximum-deltas", "0", directory)
+        actual, signature = check_feed(feed.read_bytes(), tag, archive.stat().st_size)
+        if actual != int(number):
+            raise ValueError("앱 빌드 번호가 요청한 번호와 다릅니다.")
+        sparkle("sign_update", "--verify", feed)
+        sparkle("sign_update", "--verify", archive, signature)
+        manifest = checksums(archive, ASSETS / installer_name(tag))
+        archive.replace(ASSETS / archive.name)
+        feed.replace(ASSETS / feed.name)
+    (ASSETS / "SHA256SUMS").write_text(manifest, encoding="ascii")
 
 
 if __name__ == "__main__":

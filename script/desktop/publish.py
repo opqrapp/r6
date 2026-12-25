@@ -1,12 +1,11 @@
 """Publish verified release assets, then assemble both channels for a single Pages deployment."""
-import hashlib
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-from package import ASSETS, DOWNLOAD, RELEASE, archive_name, check_feed
+from package import ASSETS, DOWNLOAD, RELEASE, archive_name, check_feed, checksums, installer_name
 from verify import api, check_release, parse_tag
 
 REPO = "opqrapp/r6"
@@ -59,13 +58,13 @@ def prepare(tag, number, releases):
     channel, version, beta = parse_tag(tag)
     current = next(rel for rel in releases if rel["tag_name"] == tag)
     check_release(current, tag, channel)
-    name = archive_name(tag)
-    archive = ASSETS / name
+    archive = ASSETS / archive_name(tag)
+    installer = ASSETS / installer_name(tag)
+    manifest = checksums(archive, installer)
     data = (ASSETS / FEED).read_bytes()
     build, _ = check_feed(data, tag, archive.stat().st_size)
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    if build != number or (ASSETS / "SHA256SUMS").read_text() != f"{digest}  {name}\n":
-        raise SystemExit("릴리스의 빌드 번호 또는 ZIP 체크섬이 다릅니다.")
+    if build != number or (ASSETS / "SHA256SUMS").read_text(encoding="ascii") != manifest:
+        raise SystemExit("릴리스의 빌드 번호 또는 ZIP, PKG 체크섬이 다릅니다.")
 
     feeds = {channel: data}
     for previous_channel, (order, release) in latest_releases(releases).items():
@@ -82,7 +81,7 @@ def prepare(tag, number, releases):
             feeds[previous_channel] = published
 
     existing = asset_sizes(current)
-    for filename in (name, "SHA256SUMS", FEED):
+    for filename in (archive.name, installer.name, "SHA256SUMS", FEED):
         publish_file(tag, filename, existing)
     if PAGES.exists():
         shutil.rmtree(PAGES)
