@@ -83,13 +83,4 @@ extension OutlineEditor {
         NSRect(x: row.first.minX, y: row.top, width: max(0, textRight - row.first.minX),
                height: row.bottom - row.top).intersection(rect).fill()
     }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        if !isOutlineMode, focusID == nil, textStorage?.length == 0 && outline.rows.count == 1 {
-            let hint = "새 줄은 Return, 들여쓰기는 Tab"
-            hint.draw(at: NSPoint(x: textContainerOrigin.x + 34, y: textContainerOrigin.y),
-                      withAttributes: [.font: rowFont, .foregroundColor: NSColor.placeholderTextColor])
-        }
-    }
 }
