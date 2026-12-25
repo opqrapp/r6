@@ -96,21 +96,24 @@ final class Outline {
         return (next, id)
     }
 
-    // Work backwards so inserted or deleted rows do not shift pending ranges.
+    // An upward move can cross a selected child of the preceding branch.
+    // Move that child first. Insertions and deletions still work backwards.
     func editingRows(_ op: Edit, _ ranges: [(rows: ClosedRange<Int>, neighbor: String)]) throws -> (Outline, [UInt64])? {
         guard !ranges.isEmpty else { return nil }
         let next = try Outline(handle: Self.checked(r6_copy(handle)))
-        var limit = rows.count
-        var ids: [UInt64] = []
-        for (range, neighbor) in ranges.reversed() {
-            guard range.lowerBound >= 0, range.upperBound < limit else { return nil }
+        var pending = ranges.indices
+        var ids = [UInt64](repeating: 0, count: ranges.count)
+        while let index = op == .up ? pending.popFirst() : pending.popLast() {
+            let (range, neighbor) = ranges[index]
+            guard range.lowerBound >= 0, range.upperBound < rows.count,
+                  index == ranges.startIndex || ranges[ranges.index(before: index)].rows.upperBound < range.lowerBound
+            else { return nil }
             let id = try next.apply(op, range, neighbor)
             guard id != 0 else { return nil }
-            ids.append(id)
-            limit = range.lowerBound
+            ids[index] = id
         }
         try next.readRows()
-        return (next, ids.reversed())
+        return (next, ids)
     }
 
     // Edits cover disjoint rows in document order. Publish only the fully edited copy.

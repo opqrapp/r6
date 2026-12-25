@@ -238,5 +238,39 @@ func checkBike() throws {
     editor.deleteRows(nil)
     try expect("A\nC\nE", [0, 0, 0])
     try undoParts()
+
+    // Seed 271828183/260. Moving E over A first would leave G at C's old index.
+    let (tree, _) = try Outline().editing(.paste, 0...0, "A\n\tB\n\tC\n\tD\nE\n\tF\n\tG\nH")!
+    let branches = try tree.data()
+    try editor.load(branches)
+    editor.toggleOutlineMode(nil)
+    // Neither a blocked first move (B) nor a blocked second move (F) can publish a partial edit.
+    for blocked in [parts(2, 8), parts(4, 10)] {
+        editor.setSelectedRanges(blocked, affinity: .downstream, stillSelecting: false)
+        editor.moveRowUp(nil)
+        try editor.verifySaved(branches)
+        precondition(editor.selectedRanges == blocked && window.undoManager?.canUndo == false)
+    }
+    let cAndE = parts(4, 8)
+    editor.setSelectedRanges(cAndE, affinity: .downstream, stillSelecting: false)
+    editor.moveRowUp(nil)
+    try expect("E\nF\nG\nA\nC\nB\nD\nH", [0, 1, 1, 0, 1, 1, 1, 0])
+    let moved = try editor.fileData()
+    let movedRows = try Outline(data: moved).rows
+    precondition(movedRows.map(\.id) == [5, 6, 7, 1, 3, 2, 4, 8])
+    precondition(editor.selectedRanges == parts(0, 8))
+    editor.undo(nil)
+    try editor.verifySaved(branches)
+    precondition(editor.isOutlineMode && editor.selectedRanges == cAndE && window.undoManager?.canUndo == false)
+    editor.redo(nil)
+    try editor.verifySaved(moved)
+    precondition(editor.selectedRanges == parts(0, 8))
+
+    // E and H are adjacent siblings even though F and G separate the selections.
+    editor.undo(nil)
+    editor.setSelectedRanges(parts(8, 14), affinity: .downstream, stillSelecting: false)
+    editor.moveRowUp(nil)
+    try expect("E\nF\nG\nH\nA\nB\nC\nD", [0, 1, 1, 0, 0, 1, 1, 1])
+    precondition(editor.selectedRanges == parts(0, 6))
     print("개요 모드 선택과 접기, 행 생성·이동·복제·삭제, 부모 행 분할·병합, 계층 붙여넣기 통과")
 }
