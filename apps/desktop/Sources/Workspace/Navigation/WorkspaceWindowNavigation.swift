@@ -83,6 +83,9 @@ extension WorkspaceWindow {
     }
 
     func revealDocument(_ id: String) {
+        if let org = panel.activeOrganizationID, panel.organizationID != org {
+            panel.onExplorerAction?(.organization(org))
+        }
         temporarilyRevealed = false
         panel.endSearch()
         sidebarItem?.isCollapsed = false

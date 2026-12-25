@@ -6,6 +6,7 @@ final class WorkspaceSyncUI: NSObject {
     private weak var owner: WorkspaceWindow?
     private var worker: WorkspaceSync?
     private var endpoint: SyncEndpoint?
+    var onFirstSync: (() -> Void)?
     var onAccessFailure: ((SyncFailure) -> Void)?
     private var conflict = false
     private(set) var paused = false
@@ -22,6 +23,11 @@ final class WorkspaceSyncUI: NSObject {
 
     func start(in owner: WorkspaceWindow) {
         self.owner = owner
+        onFirstSync = nil
+        paused = false
+        conflict = false
+        binding = nil
+        button.isEnabled = true
         do {
             binding = try owner.store.syncBinding()
             guard let binding else {
@@ -41,6 +47,17 @@ final class WorkspaceSyncUI: NSObject {
         stop()
         endpoint = next
         if !paused { run(next) }
+    }
+
+    func detachPendingWorker() -> WorkspaceSync? {
+        guard !paused, !conflict, let active = worker else { return nil }
+        worker = nil
+        endpoint = nil
+        active.canApply = nil
+        active.onApplied = nil
+        active.onAccessFailure = nil
+        active.onStatus = nil
+        return active
     }
 
     func stop() {
@@ -115,6 +132,8 @@ final class WorkspaceSyncUI: NSObject {
             button.title = "동기화 대기"
             button.toolTip = "로컬 변경 사항이나 원격 변경 사항이 반영되기를 기다립니다."
         case .synced:
+            onFirstSync?()
+            onFirstSync = nil
             button.title = "동기화됨"
             button.toolTip = "저장된 변경 사항을 서버와 동기화했습니다."
         case .offline:
@@ -134,7 +153,7 @@ final class WorkspaceSyncUI: NSObject {
     @objc func configure() {
         guard let owner, let binding, endpoint != nil else { return }
         let alert = NSAlert()
-        alert.messageText = owner.store.name + " · " + button.title
+        alert.messageText = owner.displayName + " · " + button.title
         alert.informativeText = button.toolTip ?? ""
         alert.addButton(withTitle: "닫기")
         alert.addButton(withTitle: paused ? "동기화 재개" : "동기화 일시 정지")

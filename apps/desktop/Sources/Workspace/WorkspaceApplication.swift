@@ -6,9 +6,11 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     private let session: AuthSession
     private let documents: AuthDocumentController
     private var library: WorkspaceLibrary?
-    private var windows: [WorkspaceWindow] = []
+    private(set) var windows: [WorkspaceWindow] = []
     private var queued: [URL] = []
-    private var operation: Task<Void, Never>?
+    let outgoing = WorkspaceOutgoing()
+    var catalogRefresh: Task<Void, Never>?
+    private(set) var operation: Task<Void, Never>?
     private var signingOut = false
 
     var current: WorkspaceLibrary? {
@@ -59,6 +61,9 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     }
 
     private func cancelPending() {
+        catalogRefresh?.cancel()
+        outgoing.cancelAll()
+        for owner in windows { owner.previews.cancelAll() }
         operation?.cancel()
         operation = nil
         queued.removeAll()
@@ -102,13 +107,22 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     func openDefault() {
         guard windows.isEmpty else { return }
         runOperation { [weak self] library in
-            let opened = try await library.openDefault()
-            try self?.present(opened, library: library)
+            guard let self else { return }
+            let opened = try await defaultWorkspace(library)
+            try present(opened, library: library)
         }
+    }
+
+    func defaultWorkspace(_ library: WorkspaceLibrary) async throws -> OpenWorkspace {
+        if let copy = library.copies.first(where: { $0.isDefault == true }) {
+            outgoing.cancel(path: copy.path)
+        }
+        return try await library.openDefault()
     }
 
     func runOperation(_ action: @escaping @MainActor (WorkspaceLibrary) async throws -> Void) {
         guard operation == nil, let library = current else { return }
+        catalogRefresh?.cancel()
         operation = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             do { try await action(library) }
@@ -146,6 +160,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
 
     func activate(_ url: URL) -> Bool {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        outgoing.cancel(path: path)
         guard let window = windows.first(where: { $0.store.url.path == path }) else { return false }
         if window.window?.isExcludedFromWindowsMenu == true {
             runOperation { [weak self] library in
@@ -153,7 +168,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
                 do { try await unlock(window, library: library) }
                 catch AccountError.notFound { revoke(window) }
             }
-        } else if window.window?.isVisible == true || window.window?.isMiniaturized == true {
+        } else {
             window.window?.makeKeyAndOrderFront(nil)
         }
         return true
@@ -167,6 +182,8 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         }
         let controller = WorkspaceWindow(store: store)
         controller.lease = opened.lease
+        controller.remoteID = opened.binding.workspace
+        connectExplorer(controller, library: library)
         controller.onClose = { [weak self, weak controller] in
             guard let self else { return }
             windows.removeAll { $0 === controller }
@@ -176,12 +193,21 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         windows.append(controller)
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
+        refreshExplorer(library)
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    private func authorize(_ window: WorkspaceWindow, library: WorkspaceLibrary) throws {
+    func authorize(_ window: WorkspaceWindow, library: WorkspaceLibrary) throws {
         guard let binding = try window.store.syncBinding() else { return }
         let api = library.api
+        if try window.store.syncCursor() == 0 {
+            // The catalog omits new spaces until the first upload has committed.
+            window.syncUI.onFirstSync = { [weak self, weak library] in
+                guard let self, let library, current === library,
+                      !library.available.contains(where: { $0.id == binding.workspace }) else { return }
+                refreshExplorer(library)
+            }
+        }
         window.syncUI.onAccessFailure = { [weak self, weak window] failure in
             guard let self, let window, session.api == api else { return }
             if case .authentication = failure { session.expire(api) }
@@ -190,14 +216,23 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         try window.syncUI.authorize(SyncEndpoint(api: api, binding: binding))
     }
 
-    private func revoke(_ controller: WorkspaceWindow) {
-        if let binding = controller.syncUI.binding { current?.revoke(binding.workspace) }
-        controller.syncUI.stop()
-        hideEditor(controller.window)
-        if controller.prepareToClose() { controller.close() }
-        if let current, windows.isEmpty {
-            cancelPending()
-            retryOpening(AccountError.notFound, library: current)
+    func revoke(_ controller: WorkspaceWindow) {
+        guard let id = controller.remoteID else { return }
+        current?.revoke(id)
+        outgoing.cancel(remoteID: id)
+        for target in windows where target.remoteID == id {
+            target.syncUI.stop()
+            target.previews.cancelAll()
+            hideEditor(target.window)
+            if target.prepareToClose() { target.close() }
+        }
+        if let current {
+            if windows.isEmpty {
+                cancelPending()
+                openDefault()
+            } else {
+                updateExplorers(current)
+            }
         }
     }
 
@@ -210,7 +245,9 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         guard try library.binding(for: remote) == binding else { throw AccountError.notFound }
         try authorize(window, library: library)
         window.window?.isExcludedFromWindowsMenu = false
+        connectExplorer(window, library: library)
         window.showWindow(nil)
+        refreshExplorer(library)
     }
 
     private func hideEditor(_ window: NSWindow?) {

@@ -92,7 +92,7 @@ final class WorkspaceSync {
             schedule(delay: 1)
         case is URLError, SyncFailure.temporary:
             onStatus?(.offline)
-            schedule(delay: retrySeconds)
+            if path != nil { schedule(delay: retrySeconds) }
             retrySeconds = min(60, retrySeconds * 2)
         case WorkspaceStoreError.conflict:
             blocked = true

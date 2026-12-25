@@ -57,10 +57,19 @@ extension WorkspaceWindow {
         }
     }
 
-    @objc func newWorkspaceDocument(_ sender: Any?) { performAction(.newDocument, sidebar.selection) }
-    @objc func newWorkspaceFolder(_ sender: Any?) { performAction(.newFolder, sidebar.selection) }
-    @objc func addFile(_ sender: Any?) { performAction(.addFile, sidebar.selection) }
-    @objc func importOutline(_ sender: Any?) { performAction(.importOutline, sidebar.selection) }
+    @objc func newWorkspaceDocument(_ sender: Any?) { addToSelection(.newDocument) }
+    @objc func newWorkspaceFolder(_ sender: Any?) { addToSelection(.newFolder) }
+    @objc func addFile(_ sender: Any?) { addToSelection(.addFile) }
+    @objc func importOutline(_ sender: Any?) { addToSelection(.importOutline) }
+
+    private func addToSelection(_ action: WorkspaceAction) {
+        guard sidebar.selectedSpace == nil,
+              panel.organizationID == nil || panel.organizationID == panel.activeOrganizationID else {
+            showError(WorkspaceIssue("항목을 추가할 워크스페이스의 문서를 먼저 열어 주세요."))
+            return
+        }
+        performAction(action, sidebar.selection)
+    }
 
     func performAction(_ action: WorkspaceAction, _ entry: WorkspaceEntry?) {
         let parent = entry?.kind == .folder ? entry?.id : entry?.parent
@@ -126,7 +135,7 @@ extension WorkspaceWindow {
         var options = folders.map(path)
         var ids = folders.map { Optional($0.id) }
         if entry.parent != nil {
-            options.insert(store.name + " (최상위)", at: 0)
+            options.insert(displayName + " (최상위)", at: 0)
             ids.insert(nil, at: 0)
         }
         guard !options.isEmpty else { throw WorkspaceIssue("옮길 수 있는 다른 폴더가 없습니다.") }

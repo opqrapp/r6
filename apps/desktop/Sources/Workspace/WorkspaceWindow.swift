@@ -1,33 +1,14 @@
 import AppKit
 
-/// A cached editor keeps its own undo targets, selection and collapsed branches.
-@MainActor
-private final class DocumentSession {
-    let id: String
-    var revision: Int64
-    let editor = OutlineEditor(frame: NSRect(x: 0, y: 0, width: 680, height: 540))
-    let undo = UndoManager()
-    let scroll = NSScrollView()
-    var dirty = false
-
-    init(id: String, snapshot: WorkspaceSnapshot, store: WorkspaceStore) throws {
-        self.id = id
-        revision = snapshot.revision
-        editor.workspaceID = store.id
-        editor.resolveAsset = { [weak store] id in try? store?.assetURL(id) }
-        try editor.loadWorkspace(snapshot.rows)
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.documentView = editor
-    }
-}
-
 @MainActor
 final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
-    let store: WorkspaceStore
+    private(set) var store: WorkspaceStore
     var lease: WorkspaceLease?
+    let previews = WorkspacePreviews()
+    var remoteID: String?
+    private(set) var displayName: String
     let syncUI = WorkspaceSyncUI()
-    let navigation: WorkspaceNavigation
+    private(set) var navigation: WorkspaceNavigation
     let rail = NavigationRail()
     let panel: NavigationSidebar
     let detail = WorkspaceDetail()
@@ -39,7 +20,10 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     private var sessions: [DocumentSession] = []
     var importing = false
     private var autosave: Task<Void, Never>?
-    private var current: DocumentSession? { sessions.last }
+    private var current: DocumentSession? {
+        guard let session = sessions.last, session.editor.workspaceID == store.id else { return nil }
+        return session
+    }
     var currentID: String? { current?.id }
     var editor: OutlineEditor? { current?.editor }
     var onClose: (() -> Void)?
@@ -49,6 +33,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     init(store: WorkspaceStore) {
         self.store = store
+        displayName = store.name
         navigation = WorkspaceNavigation(store: store)
         panel = NavigationSidebar(name: store.name)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 690),
@@ -57,7 +42,8 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         super.init(window: window)
         window.delegate = self
         window.isReleasedWhenClosed = false
-        window.title = WorktreeProfile.current == nil ? store.name : "\(AppChannel.current.name) · \(store.name)"
+        window.tabbingMode = .disallowed
+        updateName(store.name)
         window.contentMinSize = NSSize(width: 630, height: 340)
         sidebarItem = detail.install(in: window, for: self)
         connectNavigation()
@@ -68,6 +54,12 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    func updateName(_ name: String) {
+        displayName = name
+        window?.title = WorktreeProfile.current == nil ? name : "\(AppChannel.current.name) · \(name)"
+        panel.updateName(name)
+    }
 
     func start() throws {
         entries = try store.entries()
@@ -84,6 +76,12 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
                 message = "‘\(first.name)’ 문서를 열 수 없습니다.\n\(error.localizedDescription)\n왼쪽에서 다른 문서를 선택하세요."
             }
         }
+        showEmpty(message)
+    }
+
+    private func showEmpty(_ message: String) {
+        body.subviews.forEach { $0.removeFromSuperview() }
+        window?.initialFirstResponder = nil
         refreshChrome(selectID: nil)
         updateStatus()
         let label = NSTextField(wrappingLabelWithString: message)
@@ -129,28 +127,39 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         }
         try saveCurrent()
         let list = try store.entries()
-        guard let entry = list.first(where: { $0.id == id && $0.kind == .document }) else {
+        let next = try document(id, in: store, entries: list, reload: reload)
+        show(next, entries: list, reveal: reveal)
+    }
+
+    private func document(_ id: String, in store: WorkspaceStore, entries: [WorkspaceEntry],
+                          reload: Bool = false) throws -> DocumentSession {
+        guard let entry = entries.first(where: { $0.id == id && $0.kind == .document }) else {
             throw WorkspaceIssue("문서를 찾을 수 없습니다.")
         }
-        let next: DocumentSession
-        if !reload, let cached = sessions.first(where: { $0.id == id && $0.revision == entry.revision }) {
-            next = cached
-        } else {
-            // Validate the destination before detaching the current editing and undo context.
-            next = try DocumentSession(id: id, snapshot: store.load(id), store: store)
-            next.editor.onWorkspaceChange = { [weak self, weak next] in
-                guard let self, let next, self.current === next else { return }
-                self.changed(next)
-            }
-            next.editor.onFocusChange = { [weak self, weak next] in
-                guard let self, let next, self.current === next else { return }
-                self.updateLocation()
-            }
-            next.editor.onOpenPart = { [weak self] part in self?.openAttachment(part) }
+        if !reload, let cached = sessions.first(where: {
+            $0.editor.workspaceID == store.id && $0.id == id && $0.revision == entry.revision
+        }) {
+            cached.editor.resolveAsset = { [weak store] id in try? store?.assetURL(id) }
+            return cached
         }
+        let next = try DocumentSession(id: id, snapshot: store.load(id), store: store)
+        next.editor.onWorkspaceChange = { [weak self, weak next] in
+            guard let self, let next, self.current === next else { return }
+            self.changed(next)
+        }
+        next.editor.onFocusChange = { [weak self, weak next] in
+            guard let self, let next, self.current === next else { return }
+            self.updateLocation()
+        }
+        next.editor.onOpenPart = { [weak self] part in self?.openAttachment(part) }
+        return next
+    }
+
+    private func show(_ next: DocumentSession, entries list: [WorkspaceEntry], reveal: Bool) {
+        let id = next.id
         window?.makeFirstResponder(nil)
         body.subviews.forEach { $0.removeFromSuperview() }
-        sessions.removeAll { $0.id == id }
+        sessions.removeAll { $0.id == id && $0.editor.workspaceID == store.id }
         sessions.append(next)
         // Only clean inactive documents may be evicted.
         if sessions.count > 8 { sessions.removeFirst() }
@@ -164,6 +173,40 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         navigation.visit(id)
         refreshChrome(selectID: reveal ? id : nil)
         updateStatus()
+    }
+
+    // The old editor stays attached until both the destination and the current save are valid.
+    func changeWorkspace(to opened: OpenWorkspace, entry: WorkspaceEntry?, name: String,
+                         leaving: () throws -> Void, configure: () -> Void) throws {
+        guard !importing, window?.attachedSheet == nil else {
+            throw WorkspaceIssue("가져오기나 편집 작업을 마친 뒤 다시 시도하세요.")
+        }
+        let destination = opened.store
+        let list = try destination.entries()
+        if let entry, !list.contains(where: { $0.id == entry.id && $0.kind == entry.kind }) {
+            throw WorkspaceIssue("선택한 항목을 찾을 수 없습니다. 탐색기를 새로 고쳐 주세요.")
+        }
+        let preferred = entry?.kind == .document ? entry?.id
+            : UserDefaults.standard.string(forKey: "r6.document." + destination.id)
+        let documents = list.filter { $0.kind == .document }
+        let selected = documents.first { $0.id == preferred } ?? documents.first
+        let next = try selected.map { try document($0.id, in: destination, entries: list) }
+        try saveCurrent()
+        try leaving()
+        window?.makeFirstResponder(nil)
+        sidebar.shortcutDocument = nil
+        navigation = WorkspaceNavigation(store: destination)
+        store = destination
+        lease = opened.lease
+        remoteID = opened.binding.workspace
+        entries = list
+        updateName(name)
+        window?.subtitle = ""
+        syncUI.start(in: self)
+        configure()
+        if let next { show(next, entries: list, reveal: true) }
+        else { showEmpty("왼쪽에서 문서를 만들거나 기존 개요를 가져오세요.") }
+        if let entry, entry.kind == .file { performAction(.open, entry) }
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { current?.undo }
@@ -240,29 +283,9 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         autosave?.cancel()
+        previews.cancelAll()
         syncUI.stop()
         lease = nil
         onClose?()
-    }
-}
-
-extension WorkspaceWindow: NSMenuItemValidation {
-    func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        switch item.action {
-        case #selector(toggleNavigation(_:)):
-            item.title = sidebarItem?.isCollapsed == true ? "사이드바 보기" : "사이드바 가리기"
-        case #selector(toggleBranchPin(_:)):
-            guard let row = editor?.workspaceRowID else { return false }
-            item.title = navigation.pins.contains(.branch(row)) ? "이 가지를 바로가기에서 해제" : "이 가지를 바로가기에 추가"
-        case #selector(revealCurrentDocument(_:)):
-            return currentID != nil
-        case #selector(toggleSync(_:)):
-            item.title = syncUI.paused ? "동기화 재개" : "동기화 일시 정지"
-            return syncUI.binding != nil
-        case #selector(retrySync(_:)):
-            return syncUI.binding != nil && !syncUI.paused
-        default: break
-        }
-        return true
     }
 }
