@@ -17,32 +17,52 @@ final class WorkspaceButton: NSButton {
 @MainActor
 final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     private var windows: [WorkspaceWindow] = []
-    private var welcome: NSWindow?
-    private var openedByFinder = false
+    private let defaults: UserDefaults
+    private let defaultWorkspace: URL
     private let recentKey = "r6.recentWorkspaces"
-    private var recent: [String] { UserDefaults.standard.stringArray(forKey: recentKey) ?? [] }
+    private var recent: [String] { defaults.stringArray(forKey: recentKey) ?? [] }
     private var workspace: WorkspaceWindow? { NSApp.mainWindow?.windowController as? WorkspaceWindow }
 
-    func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
+    init(defaults: UserDefaults = .standard, applicationSupport: URL = .applicationSupportDirectory) {
+        self.defaults = defaults
+        defaultWorkspace = applicationSupport
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.opqrapp.r6", isDirectory: true)
+            .appendingPathComponent("나의 워크스페이스.r6workspace", isDirectory: true)
+        super.init()
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        guard !openedByFinder else { return }
-        if let last = recent.first, FileManager.default.fileExists(atPath: last) {
+    // AppKit opens .r6 documents itself, without sending their URLs to this delegate.
+    func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
+        if let last = recent.first {
             open(URL(fileURLWithPath: last))
         } else {
-            showWelcome()
+            openDefaultWorkspace()
+        }
+        return !windows.isEmpty
+    }
+
+    private func openDefaultWorkspace() {
+        let files = FileManager.default
+        do {
+            try files.createDirectory(at: defaultWorkspace.deletingLastPathComponent(), withIntermediateDirectories: true)
+        } catch {
+            report(error)
+            return
+        }
+        do {
+            _ = try files.attributesOfItem(atPath: defaultWorkspace.path)
+            open(defaultWorkspace)
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+                                            error.code == NSFileReadNoSuchFileError {
+            open(defaultWorkspace, create: true)
+        } catch {
+            report(error)
         }
     }
 
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows visible: Bool) -> Bool {
-        if !visible { showWelcome() }
-        return false
-    }
-
     func application(_ sender: NSApplication, open urls: [URL]) {
-        openedByFinder = true
         for url in urls { open(url) }
     }
 
@@ -54,7 +74,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         let panel = NSSavePanel()
         panel.title = "새 워크스페이스"
         panel.prompt = "만들기"
-        panel.nameFieldStringValue = "나의 워크스페이스.r6workspace"
+        panel.nameFieldStringValue = defaultWorkspace.lastPathComponent
         panel.allowedContentTypes = [.r6Workspace]
         panel.isExtensionHidden = true
         panel.canCreateDirectories = true
@@ -84,7 +104,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     private func open(_ url: URL, create: Bool = false) {
         if !create && url.pathExtension.lowercased() == "r6" {
             NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { [weak self] _, _, error in
-                if let error { self?.report(error) } else { self?.welcome?.orderOut(nil) }
+                if let error { self?.report(error) }
             }
             return
         }
@@ -92,7 +112,6 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
             let path = url.standardizedFileURL.resolvingSymlinksInPath().path
             if let existing = windows.first(where: { $0.store.url.path == path }) {
                 existing.showWindow(nil)
-                welcome?.orderOut(nil)
                 return
             }
             let store = try WorkspaceStore(url: url, create: create)
@@ -106,67 +125,34 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
             }
             try controller.start()
             windows.append(controller)
-            welcome?.orderOut(nil)
             controller.showWindow(nil)
             controller.window?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            UserDefaults.standard.set([path] + recent.filter { $0 != path }.prefix(9), forKey: recentKey)
+            defaults.set([path] + recent.filter { $0 != path }.prefix(9), forKey: recentKey)
         } catch {
             report(error)
         }
     }
 
     private func report(_ error: Error) {
-        NSAlert(error: error).runModal()
-        if windows.isEmpty, NSDocumentController.shared.documents.isEmpty { showWelcome() }
+        guard windows.isEmpty, NSDocumentController.shared.documents.isEmpty else {
+            NSAlert(error: error).runModal()
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = error.localizedDescription
+        alert.addButton(withTitle: "다른 파일 열기…")
+        alert.addButton(withTitle: "새 워크스페이스…")
+        alert.addButton(withTitle: "취소")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: chooseWorkspace(nil)
+        case .alertSecondButtonReturn: createWorkspace(nil)
+        default: break
+        }
     }
 
     @objc func openRecent(_ sender: NSMenuItem) {
         if let path = sender.representedObject as? String { open(URL(fileURLWithPath: path)) }
-    }
-
-    private func showWelcome() {
-        if let welcome { welcome.makeKeyAndOrderFront(nil); return }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 448, height: 338),
-                              styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
-                              backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.title = "r6"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
-        guard let content = window.contentView else { return }
-        let mark = NSImageView()
-        mark.image = NSImage(systemSymbolName: "list.bullet.indent", accessibilityDescription: nil)
-        mark.symbolConfiguration = .init(pointSize: 46, weight: .medium)
-        mark.contentTintColor = .systemOrange
-        let name = NSTextField(labelWithString: "r6")
-        name.font = .systemFont(ofSize: 32, weight: .bold)
-        let label = NSTextField(labelWithString: "워크스페이스에 폴더와 개요 문서를 모아 보세요.")
-        label.textColor = .secondaryLabelColor
-        let new = WorkspaceButton(title: "새 워크스페이스 만들기…", target: self, action: #selector(createWorkspace(_:)))
-        new.keyEquivalent = "\r"
-        let open = WorkspaceButton(title: "워크스페이스 또는 개요 열기…", target: self, action: #selector(chooseWorkspace(_:)))
-        for button in [new, open] {
-            button.controlSize = .large
-            button.bezelStyle = .rounded
-            button.widthAnchor.constraint(equalToConstant: 245).isActive = true
-        }
-        let column = NSStackView(views: [mark, name, label, new, open])
-        column.orientation = .vertical
-        column.alignment = .centerX
-        column.spacing = 9
-        column.setCustomSpacing(26, after: label)
-        column.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(column)
-        NSLayoutConstraint.activate([
-            column.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            column.centerYAnchor.constraint(equalTo: content.centerYAnchor, constant: 6)
-        ])
-        window.center()
-        welcome = window
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
     }
 }
 
