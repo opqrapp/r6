@@ -70,23 +70,23 @@ func checkWorkspaceSyncUI() throws {
     precondition(host.editor?.selectedRange() == NSRange(location: 0, length: 0))
 
     let binding = SyncBinding(server: "https://example.invalid", workspace: store.id)
-    let secret = SyncKeychain(store: store, binding: binding)
+    let secret = SyncLocation(store: store, binding: binding)
     let copyURL = directory.appendingPathComponent("사본.r6workspace")
     let alias = directory.appendingPathComponent("링크")
     try files.createSymbolicLink(at: alias, withDestinationURL: directory)
     let finalURL = alias.appendingPathComponent(copyURL.lastPathComponent)
-    let beforeMove = SyncKeychain(url: finalURL, localID: store.id, binding: binding)
+    let beforeMove = SyncLocation(url: finalURL, localID: store.id, binding: binding)
     try files.copyItem(at: store.url, to: copyURL)
     let copy = try WorkspaceStore(url: copyURL, create: false)
-    precondition(beforeMove.account == SyncKeychain(store: copy, binding: binding).account)
-    precondition(secret.account != SyncKeychain(store: copy, binding: binding).account)
+    precondition(beforeMove.account == SyncLocation(store: copy, binding: binding).account)
+    precondition(secret.account != SyncLocation(store: copy, binding: binding).account)
     let changed = SyncBinding(server: "https://other.invalid", workspace: store.id)
-    precondition(secret.account != SyncKeychain(store: store, binding: changed).account)
+    precondition(secret.account != SyncLocation(store: store, binding: changed).account)
     let remote = SyncBinding(server: binding.server, workspace: UUID().uuidString)
-    precondition(secret.account != SyncKeychain(store: store, binding: remote).account)
+    precondition(secret.account != SyncLocation(store: store, binding: remote).account)
 
     try copy.enableSync(server: binding.server, workspace: binding.workspace, publish: true)
-    let pause = SyncKeychain(store: copy, binding: binding).pauseKey
+    let pause = SyncLocation(store: copy, binding: binding).pauseKey
     UserDefaults.standard.set(true, forKey: pause)
     defer { UserDefaults.standard.removeObject(forKey: pause) }
     let paused = WorkspaceWindow(store: copy)

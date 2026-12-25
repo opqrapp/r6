@@ -12,11 +12,13 @@ final class WorktreeSyncServer: Sendable {
 
     var isRunning: Bool { process.isRunning }
 
-    init(executable: URL, directory: URL) throws {
+    init(executable: URL, directory: URL, localOnly: Bool) throws {
         let output = Pipe()
         process.executableURL = executable
         process.arguments = ["-worktree", "-data", directory.path]
-        process.environment = ["R6_SYNC_TOKEN": token]
+        if localOnly { process.arguments?.append("-local-only") }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        process.environment = ["R6_SYNC_TOKEN": token, "HOME": home.path]
         process.standardInput = input
         process.standardOutput = output
         process.terminationHandler = { [finished] _ in finished.leave() }

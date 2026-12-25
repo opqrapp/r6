@@ -23,21 +23,18 @@ enum SyncDownload {
         }
         defer { try? files.removeItem(at: directory) }
         let temporary = directory.appendingPathComponent(url.lastPathComponent, isDirectory: true)
-        let localID = try await populate(temporary, from: endpoint)
+        _ = try await populate(temporary, from: endpoint)
         try Task.checkCancellation()
 
-        // Only the final location may resume automatically when opened.
-        let key = SyncKeychain(url: url, localID: localID, binding: endpoint.binding)
-        try key.replace(endpoint.credentials) {
-            try WorktreeProfile.checkWorkspace(url)
-            try files.moveItem(at: temporary, to: url)
-        }
+        try WorktreeProfile.checkWorkspace(url)
+        try files.moveItem(at: temporary, to: url)
     }
 
     // Close the SQLite handle before moving the complete workspace into place.
     static func populate(_ temporary: URL, from endpoint: SyncEndpoint) async throws -> String {
         let store = try WorkspaceStore(url: temporary, create: true)
-        try store.enableSync(server: endpoint.binding.server, workspace: endpoint.binding.workspace, publish: false)
+        try store.enableSync(server: endpoint.binding.server, workspace: endpoint.binding.workspace,
+                             publish: false, account: endpoint.binding.account)
         try await WorkspaceSync(store: store, endpoint: endpoint).synchronize()
         return store.id
     }

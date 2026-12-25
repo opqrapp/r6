@@ -39,14 +39,12 @@ enum AppChannel: String, CaseIterable, Sendable {
         return "https://" + vmHost
     }
 
-    var requiresVMToken: Bool { vmHost != nil }
-
     // The URL must already have passed SyncBinding.validated.
     func allows(server: String) -> Bool {
         if let profile = WorktreeProfile.current {
             return self == .dev && profile.server?.address == server
         }
-        if requiresVMToken { return server == self.server }
+        if vmHost != nil { return server == self.server }
         guard let host = URLComponents(string: server)?.host else { return false }
         let normalized = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
         return !normalized.isEmpty && !Self.allCases.contains { $0.vmHost == normalized }

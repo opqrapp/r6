@@ -36,8 +36,7 @@ struct WorktreeProfile: Sendable {
     let name: String
     let workspaceDirectory: URL
     let server: WorktreeSyncServer?
-    let credentials: SyncCredentials?
-    var isSync: Bool { server != nil }
+    let isSync: Bool
 
     private static let support = URL.applicationSupportDirectory.resolvingSymlinksInPath()
 
@@ -47,17 +46,12 @@ struct WorktreeProfile: Sendable {
         workspaceDirectory = root.appending(component: "Workspaces", directoryHint: .isDirectory)
         try Self.prepare(root)
         try Self.prepare(workspaceDirectory)
-        if mode == .sync {
-            let directory = root.appending(component: "Server", directoryHint: .isDirectory)
-            try Self.prepare(directory)
-            let process = try WorktreeSyncServer(
-                executable: bundle.appending(path: "Contents/Helpers/r6-sync-server"), directory: directory)
-            server = process
-            credentials = try SyncCredentials(token: process.token)
-        } else {
-            server = nil
-            credentials = nil
-        }
+        isSync = mode == .sync
+        let directory = root.appending(component: "Server", directoryHint: .isDirectory)
+        try Self.prepare(directory)
+        server = try WorktreeSyncServer(
+            executable: bundle.appending(path: "Contents/Helpers/r6-sync-server"),
+            directory: directory, localOnly: !isSync)
     }
 
     private static func prepare(_ directory: URL) throws {

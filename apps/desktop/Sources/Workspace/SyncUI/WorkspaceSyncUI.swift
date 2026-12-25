@@ -5,7 +5,8 @@ final class WorkspaceSyncUI: NSObject {
     let button = WorkspaceButton(title: "동기화 설정", target: nil, action: nil)
     private weak var owner: WorkspaceWindow?
     private var worker: WorkspaceSync?
-    private var setup: Task<Void, Never>?
+    private var endpoint: SyncEndpoint?
+    var onAccessFailure: ((SyncFailure) -> Void)?
     private var conflict = false
     private(set) var paused = false
     private(set) var binding: SyncBinding?
@@ -20,46 +21,30 @@ final class WorkspaceSyncUI: NSObject {
     }
 
     func start(in owner: WorkspaceWindow) {
-        if WorktreeProfile.current?.isSync == false {
-            button.title = "로컬 전용"
-            button.toolTip = "동기화를 시험하려면 이 워크트리에서 ./script/build_and_run.sh --with-sync를 실행하세요."
-            button.isEnabled = false
-            return
-        }
         self.owner = owner
         do {
             binding = try owner.store.syncBinding()
-            guard let binding else { return }
-            let key = SyncKeychain(store: owner.store, binding: binding)
+            guard let binding else {
+                button.title = "이 Mac에만 저장됨"
+                button.toolTip = "이 워크스페이스는 로컬에서 편집합니다."
+                button.isEnabled = false
+                return
+            }
+            let key = SyncLocation(store: owner.store, binding: binding)
             paused = UserDefaults.standard.bool(forKey: key.pauseKey)
-            if paused { showPause() } else { restore(key, binding: binding) }
+            if paused { showPause() } else { display(.checking) }
         } catch { display(.stopped(error.localizedDescription)) }
     }
 
-    private func restore(_ key: SyncKeychain, binding: SyncBinding) {
+    func authorize(_ next: SyncEndpoint) throws {
+        guard binding == next.binding else { throw SyncFailure.invalid }
         stop()
-        display(.checking)
-        setup = Task { [weak self] in
-            do {
-                let credentials = try await Task.detached { try key.read() }.value
-                guard !Task.isCancelled, let self else { return }
-                guard let credentials else {
-                    if WorktreeProfile.current != nil {
-                        throw WorkspaceIssue("이 워크스페이스의 서버와 워크트리 전용 서버가 다릅니다.")
-                    }
-                    throw WorkspaceIssue("이 위치에 연결된 토큰이 없습니다. ‘토큰 설정’에서 인증하세요.")
-                }
-                run(try SyncEndpoint(server: binding.server, workspace: binding.workspace,
-                                     token: credentials.token, vmToken: credentials.vmToken))
-            } catch {
-                if !Task.isCancelled { self?.display(.stopped(error.localizedDescription)) }
-            }
-        }
+        endpoint = next
+        if !paused { run(next) }
     }
 
     func stop() {
-        setup?.cancel()
-        setup = nil
+        endpoint = nil
         worker?.stop()
         worker = nil
     }
@@ -68,6 +53,10 @@ final class WorkspaceSyncUI: NSObject {
         guard let owner, binding == endpoint.binding else { return }
         let next = WorkspaceSync(store: owner.store, endpoint: endpoint)
         worker = next
+        next.onAccessFailure = { [weak self, weak next] failure in
+            guard let self, let next, worker === next else { return }
+            self.onAccessFailure?(failure)
+        }
         next.onStatus = { [weak self, weak next] status in
             guard let self, let next, worker === next else { return }
             display(status)
@@ -93,16 +82,17 @@ final class WorkspaceSyncUI: NSObject {
             worker.wake()
             return
         }
-        let key = SyncKeychain(store: owner.store, binding: binding)
+        let key = SyncLocation(store: owner.store, binding: binding)
         UserDefaults.standard.removeObject(forKey: key.pauseKey)
         paused = false
-        restore(key, binding: binding)
+        if let endpoint { run(endpoint) }
     }
 
     func pause() {
         guard let owner, let binding else { return }
-        stop()
-        let key = SyncKeychain(store: owner.store, binding: binding)
+        worker?.stop()
+        worker = nil
+        let key = SyncLocation(store: owner.store, binding: binding)
         UserDefaults.standard.set(true, forKey: key.pauseKey)
         paused = true
         showPause()
@@ -133,7 +123,7 @@ final class WorkspaceSyncUI: NSObject {
         case .conflict:
             button.title = "동기화 충돌"
             button.contentTintColor = .systemOrange
-            button.toolTip = "서버판과 로컬 변경이 겹쳐 동기화를 멈췄습니다. 서버판을 따로 가져와 비교한 뒤 로컬 연결을 해제할 수 있습니다."
+            button.toolTip = "서버판과 로컬 변경이 겹쳐 동기화를 멈췄습니다. 서버판을 따로 가져와 비교하세요."
         case .stopped(let message):
             button.title = "동기화 중단"
             button.contentTintColor = .systemRed
@@ -142,76 +132,18 @@ final class WorkspaceSyncUI: NSObject {
     }
 
     @objc func configure() {
-        guard let owner else { return }
-        do {
-            guard let binding = try owner.store.syncBinding() else {
-                if let endpoint = try SyncDialog.publish(owner.store.id).prompt() {
-                    try owner.saveCurrent()
-                    verify(endpoint, publish: true)
-                }
-                return
-            }
-            switch SyncDialog.settings(binding: binding, message: button.toolTip ?? "", conflict: conflict) {
-            case .download:
-                (NSApp.delegate as? WorkspaceApplication)?.downloadWorkspace(binding)
-            case .replaceToken:
-                if let endpoint = try SyncDialog.replaceToken(binding).prompt() {
-                    verify(endpoint, publish: false)
-                }
-            case .detach:
-                try detach(binding, from: owner)
-            case nil: break
-            }
-        } catch { owner.showError(error) }
-    }
-
-    private func verify(_ endpoint: SyncEndpoint, publish: Bool) {
-        stop()
-        display(.checking)
-        setup = Task { [weak self] in
-            do {
-                let exists = try await endpoint.exists()
-                guard !Task.isCancelled, let self, let owner else { return }
-                var target = endpoint
-                if publish && exists {
-                    guard SyncDialog.confirm("서버에 같은 ID의 워크스페이스가 있습니다",
-                        message: "서버의 기존 내용은 그대로 두고 이 워크스페이스를 새 ID로 올릴 수 있습니다.",
-                        button: "별도로 올리기") else {
-                        button.title = "동기화 설정"
-                        button.toolTip = "워크스페이스 동기화 설정"
-                        return
-                    }
-                    target = try SyncEndpoint(server: endpoint.binding.server, workspace: UUID().uuidString,
-                                              token: endpoint.credentials.token, vmToken: endpoint.credentials.vmToken)
-                }
-                try Task.checkCancellation()
-                try SyncKeychain.connect(target, to: owner.store, publish: publish)
-                binding = target.binding
-                paused = false
-                run(target)
-            } catch {
-                guard !Task.isCancelled, let self else { return }
-                display(.stopped(error.localizedDescription))
-                self.owner?.showError(error)
-            }
+        guard let owner, let binding, endpoint != nil else { return }
+        let alert = NSAlert()
+        alert.messageText = owner.store.name + " · " + button.title
+        alert.informativeText = button.toolTip ?? ""
+        alert.addButton(withTitle: "닫기")
+        alert.addButton(withTitle: paused ? "동기화 재개" : "동기화 일시 정지")
+        alert.addButton(withTitle: "서버판 따로 가져오기…")
+        switch alert.runModal() {
+        case .alertSecondButtonReturn: if paused { retry() } else { pause() }
+        case .alertThirdButtonReturn:
+            (NSApp.delegate as? WorkspaceApplication)?.downloadWorkspace(binding)
+        default: break
         }
-    }
-
-    private func detach(_ binding: SyncBinding, from owner: WorkspaceWindow) throws {
-        let removed = WorktreeProfile.current == nil ? "미전송 작업의 대기 기록과 이 위치의 토큰을" : "미전송 작업의 대기 기록을"
-        guard SyncDialog.confirm("동기화 연결을 해제할까요?",
-                message: "이 기기의 문서와 첨부는 그대로 남습니다. \(removed) 지웁니다. 서버의 내용은 바뀌지 않습니다.",
-                button: "연결 해제") else { return }
-        try owner.saveCurrent()
-        stop()
-        let key = SyncKeychain(store: owner.store, binding: binding)
-        try key.replace(nil) { try owner.store.detachSync() }
-        UserDefaults.standard.removeObject(forKey: key.pauseKey)
-        self.binding = nil
-        paused = false
-        conflict = false
-        button.title = "동기화 설정"
-        button.toolTip = "워크스페이스 동기화 설정"
-        button.contentTintColor = .secondaryLabelColor
     }
 }

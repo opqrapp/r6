@@ -7,6 +7,7 @@ import Network
 final class WorkspaceSync {
     let store: WorkspaceStore
     let endpoint: SyncEndpoint
+    var onAccessFailure: ((SyncFailure) -> Void)?
     var onStatus: ((SyncStatus) -> Void)?
     var canApply: ((Set<String>) -> Bool)?
     var onApplied: ((Set<String>) -> Void)?
@@ -82,6 +83,10 @@ final class WorkspaceSync {
         task = nil
         waiting = false
         switch error {
+        case SyncFailure.authentication, SyncFailure.rejected(404), SyncFailure.rejected(403):
+            blocked = true
+            onStatus?(.stopped(error.localizedDescription))
+            if let failure = error as? SyncFailure { onAccessFailure?(failure) }
         case SyncFailure.busy:
             onStatus?(.pending)
             schedule(delay: 1)
