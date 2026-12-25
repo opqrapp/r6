@@ -30,6 +30,39 @@ class OutlineEditor: NSTextView {
     }
 
     private var outline = try! Outline()
+    private var workspace: WorkspaceContent?
+    var workspaceID: String?
+    var onWorkspaceChange: (() -> Void)?
+    var onOpenPart: ((WorkspacePart) -> Void)?
+    var resolveAsset: ((String) -> URL?)?
+    var workspaceRowID: String? { workspace?.ids[outline.rows[lines[selectedLines.lowerBound].row].id] }
+
+    func loadWorkspace(_ rows: [WorkspaceRow]) throws {
+        let content = WorkspaceContent()
+        try install(content.load(rows), workspace: content)
+    }
+
+    func workspaceRows() throws -> [WorkspaceRow] {
+        guard let workspace else { throw CocoaError(.fileWriteUnknown) }
+        typingEnd = nil
+        return try workspace.rows(outline.rows)
+    }
+
+    func insertPart(_ part: WorkspacePart) throws {
+        guard let workspace, isEditable, part.type != .text else { throw CocoaError(.fileWriteUnknown) }
+        finishComposition()
+        let token = try workspace.encode([part])
+        let old = outline
+        if isOutlineMode {
+            _ = pasteRows(token)
+        } else {
+            let range = selectedRange()
+            if range.length == 1, let storage = textStorage, sourceText(storage, range) == token { return }
+            replace(range, with: token)
+        }
+        guard old !== outline else { throw WorkspaceIssue("선택한 위치에 첨부를 삽입할 수 없습니다.") }
+    }
+
     private var lines = [Line(row: 0, start: 0, controls: .init(parent: false, collapsed: false, focused: false))]
     private var styledWidth: CGFloat = 0
     private var keepCaretOnLiveResize = false
@@ -156,8 +189,12 @@ class OutlineEditor: NSTextView {
     }
 
     func load(_ data: Data) throws {
-        let new = try Outline(data: data)
+        try install(Outline(data: data), workspace: nil)
+    }
+
+    private func install(_ new: Outline, workspace: WorkspaceContent?) {
         finishComposition()
+        self.workspace = workspace
         window?.undoManager?.removeAllActions()
         folded.removeAll()
         focusPath.removeAll()
@@ -165,6 +202,7 @@ class OutlineEditor: NSTextView {
     }
 
     func fileData() throws -> Data {
+        guard workspace == nil else { throw CocoaError(.fileWriteUnknown) }
         // An edit after a save must register a new change with NSDocument.
         typingEnd = nil
         return try outline.data()
@@ -400,6 +438,7 @@ class OutlineEditor: NSTextView {
             if i + 1 < lines.count { run += "\n" }
         }
         appendRun()
+        workspace?.decorate(body, resolve: resolveAsset)
         // AppKit briefly puts the insertion point at the end while replacing the document.
         styledWidth = bounds.width
         restoringTree = true
@@ -498,11 +537,14 @@ class OutlineEditor: NSTextView {
     }
 
     private func replaceTree(_ tree: Outline, at caret: Selection, name: String, original: Selection? = nil,
-                             motion: RowMotion.Change? = nil) {
+                             motion: RowMotion.Change? = nil, restoringIDs: [UInt64: String]? = nil) {
         let previous = outline
         let before = original ?? selection()
-        record(name) { $0.replaceTree(previous, at: before, name: name, motion: motion) }
+        let ids = workspace?.ids
+        if let restoringIDs { workspace?.ids = restoringIDs } else { workspace?.updateIDs(tree.rows) }
+        record(name) { $0.replaceTree(previous, at: before, name: name, motion: motion, restoringIDs: ids) }
         present(tree, at: caret, motion: motion)
+        onWorkspaceChange?()
     }
 
     private func changeText(_ text: String, at row: Int, before: Selection, typing: Bool = false,
@@ -531,6 +573,7 @@ class OutlineEditor: NSTextView {
                     }
                 }
             }
+            onWorkspaceChange?()
         } catch {
             present(outline, at: before)
             presentError(error)
@@ -773,6 +816,10 @@ class OutlineEditor: NSTextView {
         updateInsertionPointStateAndRestartTimer(false)
     }
 
+    private func sourceText(_ storage: NSTextStorage, _ range: NSRange) -> String {
+        workspace?.source(storage, range: range) ?? storage.mutableString.substring(with: range)
+    }
+
     private func commitInput() {
         guard inputDepth == 0, !hasMarkedText(), let (line, lastRow, suffix, before, typing) = pending,
               let storage = textStorage else { return }
@@ -783,7 +830,7 @@ class OutlineEditor: NSTextView {
             present(outline, at: before)
             return
         }
-        let text = storage.mutableString.substring(with: NSRange(location: line.start, length: end - line.start))
+        let text = sourceText(storage, NSRange(location: line.start, length: end - line.start))
         if lastRow == line.row && !text.contains(where: \.isNewline) {
             pending = nil
             changeText(text, at: line.row, before: before, typing: typing)
@@ -827,6 +874,9 @@ class OutlineEditor: NSTextView {
         // Marked text can already have shifted the start of the following line.
         guard let storage = textStorage, (0...storage.length).contains(affected.location),
               (0...(storage.length - affected.location)).contains(affected.length) else { return false }
+        let encoded: String
+        do { encoded = try workspace?.literal(value) ?? value }
+        catch { warn(error.localizedDescription); return false }
         let crossesLine = storage.mutableString.rangeOfCharacter(from: .newlines, range: affected).location != NSNotFound
         let insertsLine = value.contains(where: { $0.isNewline })
         if crossesLine || insertsLine {
@@ -835,7 +885,7 @@ class OutlineEditor: NSTextView {
                 if affected.location < pending.line.start || NSMaxRange(affected) > storage.length - pending.suffix {
                     guard inputDepth == 0, let target = commitRange(affected, in: storage) else { return false }
                     inputContext?.discardMarkedText()
-                    replace(target, with: value)
+                    replace(target, with: encoded)
                     return false
                 }
             } else if hasMarkedText() || (inputDepth > 0 && affected != selectedRange()) {
@@ -845,7 +895,7 @@ class OutlineEditor: NSTextView {
                 if caseSelection != nil {
                     caseSelection = NSRange(location: affected.location, length: value.utf16.count)
                 }
-                replace(affected, with: value)
+                replace(affected, with: encoded)
                 return false
             }
         }
@@ -1088,7 +1138,7 @@ class OutlineEditor: NSTextView {
         let replacement = inserted.joined(separator: "\n")
         // A successful identical replacement still consumes the selection. A rejected edit must not.
         if range.length == replacement.utf16.count, let storage = textStorage,
-           storage.mutableString.substring(with: range).utf8.elementsEqual(replacement.utf8) {
+           sourceText(storage, range).utf8.elementsEqual(replacement.utf8) {
             typingEnd = nil
             let caret = NSRange(location: NSMaxRange(range), length: 0)
             setSelectedRange(caret)
@@ -1131,9 +1181,23 @@ class OutlineEditor: NSTextView {
 
     // AppKit expands the selection to whole words. When we handle the multiline
     // replacement ourselves, AppKit reselects those words using their old length.
-    private func changeCase(_ action: () -> Void) {
+    private func changeCase(_ transform: (String) -> String, _ action: () -> Void) {
         finishComposition()
         let range = selectedRange()
+        // AppKit's plain-string case conversion would drop attachment attributes.
+        if let workspace, let storage = textStorage {
+            let target = range.length == 0 ? wordRange(range) : range
+            let source = sourceText(storage, target)
+            if workspace.parts(in: source).contains(where: { $0.type != .text }) {
+                let changed = transform(source)
+                let old = outline
+                replace(target, with: changed)
+                if old !== outline {
+                    selectRange(NSRange(location: target.location, length: changed.utf16.count))
+                }
+                return
+            }
+        }
         guard line(at: range.location) != line(at: NSMaxRange(range)), let storage = textStorage else {
             action()
             return
@@ -1147,9 +1211,9 @@ class OutlineEditor: NSTextView {
         }
     }
 
-    override func uppercaseWord(_ sender: Any?) { changeCase { super.uppercaseWord(sender) } }
-    override func lowercaseWord(_ sender: Any?) { changeCase { super.lowercaseWord(sender) } }
-    override func capitalizeWord(_ sender: Any?) { changeCase { super.capitalizeWord(sender) } }
+    override func uppercaseWord(_ sender: Any?) { changeCase({ $0.uppercased() }) { super.uppercaseWord(sender) } }
+    override func lowercaseWord(_ sender: Any?) { changeCase({ $0.lowercased() }) { super.lowercaseWord(sender) } }
+    override func capitalizeWord(_ sender: Any?) { changeCase({ $0.capitalized }) { super.capitalizeWord(sender) } }
 
     override func insertNewline(_ sender: Any?) {
         finishComposition()
@@ -1197,8 +1261,8 @@ class OutlineEditor: NSTextView {
     // A paste inserts once at the first selection. Delete leaves the caret at the last.
     // Build each affected paragraph from the original UTF-16 buffer before changing the tree.
     private func editSelections(_ ranges: [NSRange], pasting value: String? = nil) {
-        guard isEditable, pending == nil, let primary = ranges.first, let source = textStorage?.mutableString,
-              validSelection(ranges, in: source), !ranges.contains(where: protect) else { return }
+        guard isEditable, pending == nil, let primary = ranges.first, let storage = textStorage,
+              validSelection(ranges, in: storage.mutableString), !ranges.contains(where: protect) else { return }
         let parts = (value ?? "").split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         let first = lines[line(at: primary.location)]
         if parts.count > 1 && outline.rows[first.row].id == focusID {
@@ -1216,7 +1280,7 @@ class OutlineEditor: NSTextView {
             var end = start
             repeat {
                 let range = ranges[index]
-                text += source.substring(with: NSRange(location: cursor, length: range.location - cursor))
+                text += sourceText(storage, NSRange(location: cursor, length: range.location - cursor))
                 if index == 0 { text += parts.joined(separator: "\n") }
                 cursor = NSMaxRange(range)
                 end = lines[line(at: cursor)]
@@ -1224,7 +1288,7 @@ class OutlineEditor: NSTextView {
             } while index < ranges.count && lines[line(at: ranges[index].location)].row == end.row
             deletion = Selection(outline.rows[start.row].id, text.utf16.count)
             let limit = end.start + outline.rows[end.row].text.utf16.count
-            text += source.substring(with: NSRange(location: cursor, length: limit - cursor))
+            text += sourceText(storage, NSRange(location: cursor, length: limit - cursor))
             if edits.isEmpty && parts.count > 1 {
                 // Existing whitespace after the caret is body text, never pasted indentation.
                 let prefix = primary.location - start.start
@@ -1577,9 +1641,9 @@ class OutlineEditor: NSTextView {
             }.joined(separator: "\n")
         } else {
             let ranges = selectedParts
-            guard let source = textStorage?.mutableString, validSelection(ranges, in: source) else { return false }
+            guard let storage = textStorage, validSelection(ranges, in: storage.mutableString) else { return false }
             text = ranges.map { range -> String in
-                let value = source.substring(with: range)
+                let value = sourceText(storage, range)
                 let first = line(at: range.location)
                 let last = line(at: NSMaxRange(range))
                 guard first != last else { return value }
@@ -1606,6 +1670,7 @@ class OutlineEditor: NSTextView {
         }
         let board = editingPasteboard
         board.clearContents()
+        if let workspace { return workspace.copy(text, to: board, workspace: workspaceID) }
         return board.setString(text, forType: .string)
     }
 
@@ -1642,8 +1707,11 @@ class OutlineEditor: NSTextView {
 
     override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         guard type == .string else { return super.readSelection(from: board, type: type) }
-        guard isEditable, let text = board.string(forType: type) else { return false }
+        guard isEditable, let value = board.string(forType: type) else { return false }
         finishComposition()
+        let text: String
+        do { text = try workspace?.pasted(value, from: board, workspace: workspaceID) ?? value }
+        catch { warn(error.localizedDescription); return false }
         if isOutlineMode { return pasteRows(text) }
         let parts = selectedParts
         editSelections(parts.isEmpty ? [selectedRange()] : parts, pasting: text)
@@ -1790,10 +1858,54 @@ class OutlineEditor: NSTextView {
         hoveredRow = nil
     }
 
+    private func attachment(at point: NSPoint) -> (Int, WorkspacePart)? {
+        guard let workspace, let storage = textStorage, let window else { return nil }
+        let index = characterIndexForInsertion(at: point)
+        let screen = window.convertPoint(toScreen: convert(point, to: nil))
+        for i in [index, index - 1] {
+            guard let part = workspace.part(in: storage, at: i) else { continue }
+            let frame = firstRect(forCharacterRange: NSRange(location: i, length: 1), actualRange: nil)
+            if frame.contains(screen) { return (i, part) }
+        }
+        return nil
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let (index, _) = attachment(at: convert(event.locationInWindow, from: nil)) else {
+            return super.menu(for: event)
+        }
+        finishComposition()
+        let menu = NSMenu()
+        for (title, action) in [("첨부 열기", #selector(openPart(_:))), ("표시 설정…", #selector(editPart(_:)))] {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.tag = index
+        }
+        return menu
+    }
+
+    @objc private func openPart(_ sender: NSMenuItem) {
+        guard let storage = textStorage, let part = workspace?.part(in: storage, at: sender.tag) else { return }
+        onOpenPart?(part)
+    }
+
+    @objc private func editPart(_ sender: NSMenuItem) {
+        guard isEditable, let storage = textStorage, let part = workspace?.part(in: storage, at: sender.tag),
+              let replacement = part.editDisplay() else { return }
+        isOutlineMode = false
+        setSelectedRange(NSRange(location: sender.tag, length: 1))
+        do { try insertPart(replacement) } catch { presentError(error) }
+    }
+
     override func mouseDown(with event: NSEvent) {
         hoveredRow = nil
         rowDrag = nil
         let point = convert(event.locationInWindow, from: nil)
+        if event.clickCount == 2, let (_, part) = attachment(at: point) {
+            finishComposition()
+            onOpenPart?(part)
+            return
+        }
         for row in visibleRows() {
             let arrow = row.arrow?.contains(point) == true
             guard arrow || row.grip.contains(point) else { continue }
