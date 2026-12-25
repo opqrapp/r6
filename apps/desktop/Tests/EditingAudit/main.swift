@@ -260,7 +260,7 @@ let here = NSRange(location: NSNotFound, length: 0)
     let image = view.bitmapImageRepForCachingDisplay(in: strip)!
     view.cacheDisplay(in: strip, to: image)
     let scale = CGFloat(image.pixelsWide) / strip.width
-    // Scan the left edge of each triangle against the adjacent background in either appearance.
+    // Scan the left side of each bullet against the adjacent background in either appearance.
     let ink = (0..<image.pixelsHigh).map { y in
         let background = image.colorAt(x: 0, y: y)!.brightnessComponent
         return abs(image.colorAt(x: Int(4 * scale), y: y)!.brightnessComponent - background) > 0.08
@@ -268,9 +268,9 @@ let here = NSRange(location: NSNotFound, length: 0)
     let marks = ink.split(separator: false)
     let centers = marks.map { strip.minY + CGFloat($0.startIndex + $0.endIndex) / (2 * scale) }
     print("P3 adjacent blanks", "layout", expected, "pixels", centers)
-    precondition(centers.count == 2 && centers[1] - centers[0] >= 22, "P3 overlapping triangles")
-    precondition(marks.allSatisfy { CGFloat($0.count) <= 11 * scale }, "P3 merged triangles")
-    precondition(zip(expected, centers).allSatisfy { abs($0 - $1) < 1 }, "P3 stale triangles")
+    precondition(centers.count == 2 && centers[1] - centers[0] >= 22, "P3 overlapping bullets")
+    precondition(marks.allSatisfy { CGFloat($0.count) <= 11 * scale }, "P3 merged bullets")
+    precondition(zip(expected, centers).allSatisfy { abs($0 - $1) < 1 }, "P3 stale bullets")
     precondition(abs(caret().midY - centers[0]) < 1 && abs(anchor().midY - centers[0]) < 1)
     view.moveDown(nil)
     settle(0.03)

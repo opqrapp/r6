@@ -26,17 +26,17 @@ func checkRowDrag(in view: OutlineEditor) throws {
         let target = row(id)
         return NSPoint(x: target.handle.midX, y: target.handle.midY + 6)
     }
+    func event(_ type: NSEvent.EventType, _ position: NSPoint, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: view.convert(position, to: nil),
+                           modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+                           clickCount: 1, pressure: 1)!
+    }
     func drag(_ id: UInt64, to point: NSPoint, flags: NSEvent.ModifierFlags = [], cancel: Bool = false,
               marker: NSPoint? = nil, hold: Bool = false) {
-        func event(_ type: NSEvent.EventType, _ position: NSPoint) -> NSEvent {
-            NSEvent.mouseEvent(with: type, location: view.convert(position, to: nil),
-                               modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
-                               windowNumber: window.windowNumber, context: nil, eventNumber: 1,
-                               clickCount: 1, pressure: 1)!
-        }
-        view.mouseDown(with: event(.leftMouseDown, handle(id)))
-        let release = event(.leftMouseUp, point)
-        view.mouseDragged(with: event(.leftMouseDragged, point))
+        view.mouseDown(with: event(.leftMouseDown, handle(id), flags))
+        let release = event(.leftMouseUp, point, flags)
+        view.mouseDragged(with: event(.leftMouseDragged, point, flags))
         if hold { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.20)) }
         if let marker {
             guard let line = view.layer?.sublayers?.first(where: { $0.name == "r6.drop" }) as? CAShapeLayer else {
@@ -86,6 +86,12 @@ func checkRowDrag(in view: OutlineEditor) throws {
 
     // The pressed handle determines the branch even when other rows are selected.
     view.setSelectedRange(NSRange(location: 2, length: 3))
+    view.mouseMoved(with: event(.mouseMoved, handle(5)))
+    precondition(view.hoveredRow?.handle == row(5).handle)
+    let text = row(5).first
+    view.mouseMoved(with: event(.mouseMoved, NSPoint(x: text.midX, y: text.midY)))
+    precondition(view.hoveredRow?.handle == nil)
+    precondition(!view.isOutlineMode && view.selectedRange() == NSRange(location: 2, length: 3))
     drag(5, to: before(1))
     try moved([5, 1, 2, 3, 4], [0, 0, 0, 1, 1], "E\nA\nB\nC\nD")
     try view.load(original)
@@ -151,6 +157,17 @@ func checkRowDrag(in view: OutlineEditor) throws {
 
     try view.load(original)
     let parent = handle(2)
+    let symbol = NSPoint(x: parent.x - 15, y: parent.y)
+    for visible in ["A\nB\nE", "A\nB\nC\nD\nE"] {
+        let target = row(2).handle
+        for point in [parent, NSPoint(x: target.minX, y: parent.y), symbol] {
+            view.mouseMoved(with: event(.mouseMoved, point))
+            precondition(view.hoveredRow?.handle == target)
+        }
+        view.mouseDown(with: event(.leftMouseDown, symbol))
+        view.mouseUp(with: event(.leftMouseUp, symbol))
+        try unchanged(visible)
+    }
     drag(2, to: NSPoint(x: parent.x + 7, y: parent.y))
     try unchanged("A\nB\nE")
     drag(2, to: NSPoint(x: parent.x + 9, y: parent.y))
@@ -179,7 +196,10 @@ func checkRowDrag(in view: OutlineEditor) throws {
     // Finishing an IME composition inserts a row before the pressed handle.
     try view.load(original)
     view.setMarkedText("한\n글", selectedRange: NSRange(location: 3, length: 0), replacementRange: here)
-    precondition(view.hasMarkedText())
+    let selection = view.selectedRange()
+    view.mouseMoved(with: event(.mouseMoved, handle(2)))
+    precondition(view.hoveredRow?.handle == row(2).handle)
+    precondition(view.hasMarkedText() && view.selectedRange() == selection)
     drag(2, to: before(1))
     precondition(!view.hasMarkedText() && view.string == "B\nC\nD\n한\n글A\nE")
     view.undo(nil)
@@ -203,5 +223,5 @@ func checkRowDrag(in view: OutlineEditor) throws {
     precondition(reordered[1].id == 3 && reordered.map(\.id).sorted() == Array(1...50))
     view.undo(nil)
     try view.verifySaved(long)
-    print("삼각형 클릭, 가지 이동·복사와 취소, 접기와 집중 상태의 드래그 검사 통과")
+    print("점 호버와 접기·펼치기 기호 클릭, 가지 이동·복사와 취소, 접기와 집중 상태의 드래그 검사 통과")
 }

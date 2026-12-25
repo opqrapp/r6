@@ -27,6 +27,29 @@ struct RowLayout {
         CGRect(x: first.minX - 29, y: first.midY - 11, width: 22, height: 22)
     }
 
+    // Keep the space between the bullet and the disclosure sign interactive.
+    var grip: CGRect {
+        parent ? handle.union(handle.offsetBy(dx: -10, dy: 0)) : handle
+    }
+
+    func drawHover() {
+        NSColor.labelColor.withAlphaComponent(0.14).setFill()
+        NSBezierPath(ovalIn: handle.insetBy(dx: 2, dy: 2)).fill()
+        guard parent else { return }
+        let x = handle.midX - 15, y = handle.midY
+        let sign = NSBezierPath()
+        sign.move(to: CGPoint(x: x - 3.5, y: y))
+        sign.line(to: CGPoint(x: x + 3.5, y: y))
+        if collapsed {
+            sign.move(to: CGPoint(x: x, y: y - 3.5))
+            sign.line(to: CGPoint(x: x, y: y + 3.5))
+        }
+        sign.lineCapStyle = .round
+        sign.lineWidth = 1.5
+        NSColor.secondaryLabelColor.setStroke()
+        sign.stroke()
+    }
+
     var arrow: CGRect? {
         guard parent || focused else { return nil }
         return CGRect(x: first.maxX + 2, y: first.midY - 11, width: 22, height: 22)
@@ -51,19 +74,8 @@ struct RowLayout {
         NSColor.labelColor.withAlphaComponent(0.12).setStroke()
         guides.stroke()
 
-        let triangle = NSBezierPath()
-        if parent && !collapsed {
-            triangle.move(to: CGPoint(x: x - 5, y: y - 3))
-            triangle.line(to: CGPoint(x: x + 5, y: y - 3))
-            triangle.line(to: CGPoint(x: x, y: y + 3.5))
-        } else {
-            triangle.move(to: CGPoint(x: x - 3, y: y - 5))
-            triangle.line(to: CGPoint(x: x + 3.5, y: y))
-            triangle.line(to: CGPoint(x: x - 3, y: y + 5))
-        }
-        triangle.close()
-        (collapsed ? NSColor.labelColor : .tertiaryLabelColor).setFill()
-        triangle.fill()
+        NSColor.labelColor.withAlphaComponent(collapsed ? 0.9 : 0.58).setFill()
+        NSBezierPath(ovalIn: handle.insetBy(dx: 7.5, dy: 7.5)).fill()
 
         if let arrow {
             let delta: CGFloat = focused ? -4 : 4
