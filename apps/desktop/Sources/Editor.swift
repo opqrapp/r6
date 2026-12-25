@@ -659,13 +659,40 @@ class OutlineEditor: NSTextView {
         }
     }
 
+    private func deleteSelectedRanges() -> Bool {
+        let selected = selectedRanges
+        guard selected.count > 1, let storage = textStorage else { return false }
+        // With one insertion point and only one selection the two delete keys act on the caret.
+        let ranges = selected.compactMap { $0.rangeValue.length > 0 ? $0.rangeValue : nil }
+        guard ranges.count > 1, let last = ranges.last else { return false }
+
+        // AppKit deletes from the end. Reject the whole command before it edits a single range.
+        if ranges.contains(where: protect) { return true }
+        guard NSMaxRange(last) <= storage.length else { return true }
+        let suffix = storage.length - NSMaxRange(last)
+        let manager = window?.undoManager
+        manager?.beginUndoGrouping()
+        defer { manager?.endUndoGrouping() }
+        super.delete(nil)
+
+        // Rebuilding the tree at a line break can leave the caret at the first deletion.
+        if suffix <= storage.length {
+            setSelectedRange(NSRange(location: storage.length - suffix, length: 0))
+        }
+        return true
+    }
+
+    override func delete(_ sender: Any?) {
+        if !deleteSelectedRanges() { super.delete(sender) }
+    }
+
+    override func deleteForward(_ sender: Any?) {
+        if !deleteSelectedRanges() { super.deleteForward(sender) }
+    }
+
     override func deleteBackward(_ sender: Any?) {
         if selectedRanges.count > 1 {
-            // AppKit reports a separate edit for each range in one deletion.
-            let manager = window?.undoManager
-            manager?.beginUndoGrouping()
-            defer { manager?.endUndoGrouping() }
-            super.deleteBackward(sender)
+            if !deleteSelectedRanges() { super.deleteBackward(sender) }
             return
         }
         let selection = selectedRange()

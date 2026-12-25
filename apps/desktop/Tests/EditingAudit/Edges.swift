@@ -64,7 +64,8 @@ import AppKit
     let backward = pick([true, false])
     if backward { view.deleteBackward(nil) } else { view.deleteForward(nil) }
     let folded = try stored()
-    check("S2-protect", folded == text + "\nCD", "backward \(backward) stored \(folded.debugDescription)")
+    check("S2-protect", folded == text + "\nCD" && view.string == folded && window.undoManager?.canUndo == false,
+          "backward \(backward) stored \(folded.debugDescription)")
 
     let source = a + "x" + b
     try load(source)
@@ -74,7 +75,10 @@ import AppKit
     let deleted = view.string
     view.undo(nil)
     let restored = try stored()
-    check("S3-undo", deleted == "x" && restored == source,
+    let complete = restored == source && window.undoManager?.canUndo == false
+    view.redo(nil)
+    let redone = try stored()
+    check("S3-undo", deleted == "x" && complete && redone == deleted,
           "forward \(forward) deleted \(deleted.debugDescription) undo \(restored.debugDescription)")
 
     try load(a + "\n" + b + "다")
@@ -83,7 +87,8 @@ import AppKit
     let afterDelete = view.selectedRange()
     type("한")
     let inserted = try stored()
-    check("S4-selection", inserted == a + b + "한", "selection \(afterDelete) stored \(inserted.debugDescription)")
+    check("S4-selection", afterDelete == NSRange(location: (a + b).utf16.count, length: 0) && inserted == a + b + "한",
+          "selection \(afterDelete) stored \(inserted.debugDescription)")
 
     try load(text)
     select(n)
