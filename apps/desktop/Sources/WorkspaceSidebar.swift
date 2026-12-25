@@ -13,6 +13,13 @@ private final class SidebarItem: NSObject {
 private final class SidebarTree: NSOutlineView {
     weak var sidebar: WorkspaceSidebar?
 
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        guard numberOfRows > 0 else { return }
+        let rows = rect(ofRow: 0).union(rect(ofRow: numberOfRows - 1)).intersection(visibleRect)
+        if !rows.isEmpty { addCursorRect(rows, cursor: .pointingHand) }
+    }
+
     override func keyDown(with event: NSEvent) {
         if event.charactersIgnoringModifiers == "\r" || event.charactersIgnoringModifiers == "\u{3}" {
             sidebar?.activate(row: selectedRow, openFile: true)
@@ -44,7 +51,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         background.blendingMode = .behindWindow
         addSubview(background)
 
-        let title = NSButton(title: name, target: self, action: #selector(selectRoot))
+        let title = WorkspaceButton(title: name, target: self, action: #selector(selectRoot))
         title.isBordered = false
         title.font = .systemFont(ofSize: 14, weight: .semibold)
         title.alignment = .left
@@ -53,7 +60,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         title.toolTip = "\(name) 최상위 선택"
         title.setAccessibilityLabel(title.toolTip)
 
-        let add = NSButton(title: "", target: self, action: #selector(showAddMenu(_:)))
+        let add = WorkspaceButton(title: "", target: self, action: #selector(showAddMenu(_:)))
         add.isBordered = false
         add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         add.imagePosition = .imageOnly
@@ -197,6 +204,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         column.minWidth = 120 + CGFloat(depth) * tree.indentationPerLevel
         tree.sizeLastColumnToFit()
         tree.tile()
+        tree.window?.invalidateCursorRects(for: tree)
     }
 
     func outlineView(_ outlineView: NSOutlineView, objectValueFor tableColumn: NSTableColumn?, byItem item: Any?) -> Any? {

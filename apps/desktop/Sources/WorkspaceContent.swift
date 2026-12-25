@@ -139,7 +139,7 @@ final class WorkspaceContent {
             let attachment = attachments.object(forKey: key) ?? part.attachment(resolve: resolve)
             attachments.setObject(attachment, forKey: key)
             body.replaceCharacters(in: range, with: "\u{fffc}")
-            body.addAttributes([.attachment: attachment, Self.token: key], range: range)
+            body.addAttributes([.attachment: attachment, .cursor: NSCursor.pointingHand, Self.token: key], range: range)
         }
     }
 

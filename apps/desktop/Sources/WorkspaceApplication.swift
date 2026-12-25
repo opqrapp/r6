@@ -1,6 +1,19 @@
 import AppKit
 import UniformTypeIdentifiers
 
+final class WorkspaceButton: NSButton {
+    override var isEnabled: Bool {
+        didSet {
+            if isEnabled != oldValue { window?.invalidateCursorRects(for: self) }
+        }
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if isEnabled { addCursorRect(visibleRect, cursor: .pointingHand) }
+    }
+}
+
 @MainActor
 final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     private var windows: [WorkspaceWindow] = []
@@ -129,9 +142,9 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         name.font = .systemFont(ofSize: 32, weight: .bold)
         let label = NSTextField(labelWithString: "워크스페이스에 폴더와 개요 문서를 모아 보세요.")
         label.textColor = .secondaryLabelColor
-        let new = NSButton(title: "새 워크스페이스 만들기…", target: self, action: #selector(createWorkspace(_:)))
+        let new = WorkspaceButton(title: "새 워크스페이스 만들기…", target: self, action: #selector(createWorkspace(_:)))
         new.keyEquivalent = "\r"
-        let open = NSButton(title: "워크스페이스 또는 개요 열기…", target: self, action: #selector(chooseWorkspace(_:)))
+        let open = WorkspaceButton(title: "워크스페이스 또는 개요 열기…", target: self, action: #selector(chooseWorkspace(_:)))
         for button in [new, open] {
             button.controlSize = .large
             button.bezelStyle = .rounded

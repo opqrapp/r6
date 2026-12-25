@@ -28,8 +28,8 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     let sidebar: WorkspaceSidebar
     private let body = NSView()
     private let title = NSTextField(labelWithString: "")
-    private let status = NSButton(title: "", target: nil, action: nil)
-    private let attach = NSButton()
+    private let status = WorkspaceButton(title: "", target: nil, action: nil)
+    private let attach = WorkspaceButton()
     private var sessions: [DocumentSession] = []
     var importing = false
     private var autosave: Task<Void, Never>?
@@ -133,7 +133,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         let label = NSTextField(wrappingLabelWithString: message)
         label.alignment = .center
         label.textColor = .secondaryLabelColor
-        let button = NSButton(title: "새 문서 만들기", target: self, action: #selector(newWorkspaceDocument(_:)))
+        let button = WorkspaceButton(title: "새 문서 만들기", target: self, action: #selector(newWorkspaceDocument(_:)))
         let hint = NSStackView(views: [label, button])
         hint.orientation = .vertical
         hint.spacing = 16
