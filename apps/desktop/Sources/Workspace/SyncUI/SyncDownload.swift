@@ -21,11 +21,8 @@ enum SyncDownload {
 
         // Only the final location may resume automatically when opened.
         let key = SyncKeychain(url: url, localID: localID, binding: endpoint.binding)
-        try key.write(endpoint.token)
-        do { try files.moveItem(at: temporary, to: url) }
-        catch {
-            try key.remove()
-            throw error
+        try key.replace(endpoint.credentials) {
+            try files.moveItem(at: temporary, to: url)
         }
     }
 

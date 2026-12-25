@@ -35,12 +35,13 @@ final class WorkspaceSyncUI: NSObject {
         display(.checking)
         setup = Task { [weak self] in
             do {
-                let token = try await Task.detached { try key.read() }.value
+                let credentials = try await Task.detached { try key.read() }.value
                 guard !Task.isCancelled, let self else { return }
-                guard let token else {
+                guard let credentials else {
                     throw WorkspaceIssue("이 위치에 연결된 토큰이 없습니다. ‘토큰 설정’에서 인증하세요.")
                 }
-                run(try SyncEndpoint(server: binding.server, workspace: binding.workspace, token: token))
+                run(try SyncEndpoint(server: binding.server, workspace: binding.workspace,
+                                     token: credentials.token, vmToken: credentials.vmToken))
             } catch {
                 if !Task.isCancelled { self?.display(.stopped(error.localizedDescription)) }
             }
@@ -172,7 +173,7 @@ final class WorkspaceSyncUI: NSObject {
                         return
                     }
                     target = try SyncEndpoint(server: endpoint.binding.server, workspace: UUID().uuidString,
-                                              token: endpoint.token)
+                                              token: endpoint.credentials.token, vmToken: endpoint.credentials.vmToken)
                 }
                 try Task.checkCancellation()
                 try SyncKeychain.connect(target, to: owner.store, publish: publish)
@@ -194,8 +195,7 @@ final class WorkspaceSyncUI: NSObject {
         try owner.saveCurrent()
         stop()
         let key = SyncKeychain(store: owner.store, binding: binding)
-        try key.remove()
-        try owner.store.detachSync()
+        try key.replace(nil) { try owner.store.detachSync() }
         UserDefaults.standard.removeObject(forKey: key.pauseKey)
         self.binding = nil
         paused = false

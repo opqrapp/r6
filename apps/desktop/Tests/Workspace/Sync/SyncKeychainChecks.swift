@@ -12,7 +12,7 @@ func checkSyncKeychain(_ fixture: SyncServerFixture, endpoint: SyncEndpoint,
         try? key.remove()
         clearNavigationHistory(copy)
     }
-    guard try key.read() == fixture.token, copy.id != sender.store.id,
+    guard try key.read() == endpoint.credentials, copy.id != sender.store.id,
           try copy.syncBinding() == endpoint.binding, try copy.syncCursor() == sender.store.syncCursor() else {
         throw SyncFailure.invalid
     }
@@ -34,8 +34,13 @@ func checkSyncKeychain(_ fixture: SyncServerFixture, endpoint: SyncEndpoint,
           try copy.syncCursor() == sender.store.syncCursor() else {
         throw WorkspaceIssue("키체인 자동 연결 후 화면 갱신에 실패했습니다.")
     }
-    let replacement = UUID().uuidString
-    try key.write(replacement)
+    let replacement = try SyncCredentials(token: UUID().uuidString, vmToken: UUID().uuidString)
+    try key.replace(replacement) {}
+    guard try key.read() == replacement else { throw SyncFailure.authentication }
+    do {
+        try key.replace(endpoint.credentials) { throw WorkspaceStoreError.conflict }
+        throw SyncFailure.invalid
+    } catch WorkspaceStoreError.conflict {}
     guard try key.read() == replacement else { throw SyncFailure.authentication }
     try key.remove()
     guard try key.read() == nil else { throw SyncFailure.authentication }

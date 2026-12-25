@@ -1,6 +1,24 @@
 import Foundation
 import Security
 
+extension SyncCredentials {
+    // Neither token can contain a newline. One Keychain item keeps rotations atomic
+    // and a single line remains compatible with the original r6 token format.
+    var keychainData: Data {
+        Data([token, vmToken].compactMap { $0 }.joined(separator: "\n").utf8)
+    }
+
+    init(keychainData: Data) throws {
+        guard keychainData.count <= Self.maxTokenBytes + Self.maxVMTokenBytes + 1,
+              let value = String(data: keychainData, encoding: .utf8) else {
+            throw SyncFailure.authentication
+        }
+        let lines = value.components(separatedBy: "\n")
+        guard lines.count <= 2 else { throw SyncFailure.authentication }
+        try self.init(token: lines[0], vmToken: lines.count == 2 ? lines[1] : nil)
+    }
+}
+
 /// A copied or moved package must not inherit permission to contact a server.
 struct SyncKeychain {
     let account: String
@@ -18,7 +36,7 @@ struct SyncKeychain {
 
     private var item: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: "com.opqrapp.r6.workspace-sync",
+         kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "com.opqrapp.r6.tests") + ".workspace-sync",
          kSecAttrAccount as String: account]
     }
 
@@ -28,7 +46,11 @@ struct SyncKeychain {
         }
     }
 
-    func read() throws -> String? {
+    func read() throws -> SyncCredentials? {
+        try readData().map(SyncCredentials.init(keychainData:))
+    }
+
+    private func readData() throws -> Data? {
         var query = item
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -36,16 +58,26 @@ struct SyncKeychain {
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         try check(status)
-        guard let data = result as? Data, let token = String(data: data, encoding: .utf8), !token.isEmpty else {
+        guard let data = result as? Data else {
             throw WorkspaceIssue("키체인에 저장된 동기화 토큰을 읽을 수 없습니다.")
         }
-        return token
+        return data
     }
 
-    func write(_ token: String) throws {
-        let data = Data(token.utf8)
+    func replace(_ credentials: SyncCredentials?, committing commit: () throws -> Void) throws {
+        let previous = try readData()
+        try write(credentials?.keychainData)
+        do { try commit() }
+        catch {
+            try write(previous)
+            throw error
+        }
+    }
+
+    private func write(_ data: Data?) throws {
+        guard let data else { return try remove() }
         var query = item
-        query[kSecAttrLabel as String] = "r6 워크스페이스 동기화"
+        query[kSecAttrLabel as String] = AppChannel.current.name + " 워크스페이스 동기화"
         query[kSecValueData as String] = data
         let status = SecItemAdd(query as CFDictionary, nil)
         if status == errSecDuplicateItem {
@@ -70,12 +102,9 @@ extension SyncKeychain {
         let key = SyncKeychain(store: store, binding: binding)
         let existing = try store.syncBinding()
         guard existing == nil || existing == binding else { throw SyncFailure.invalid }
-        try key.write(endpoint.token)
-        if existing == nil {
-            do { try store.enableSync(server: binding.server, workspace: binding.workspace, publish: publish) }
-            catch {
-                try key.remove()
-                throw error
+        try key.replace(endpoint.credentials) {
+            if existing == nil {
+                try store.enableSync(server: binding.server, workspace: binding.workspace, publish: publish)
             }
         }
         UserDefaults.standard.removeObject(forKey: key.pauseKey)

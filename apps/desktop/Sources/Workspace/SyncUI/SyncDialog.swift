@@ -7,14 +7,21 @@ enum SyncDialog {
     case replaceToken(SyncBinding)
 
     func prompt() throws -> SyncEndpoint? {
+        let channel = AppChannel.current
         let alert = NSAlert()
-        let server = NSTextField()
-        server.placeholderString = "https://sync.example.com"
+        let server = NSTextField(string: channel.server)
+        server.isEditable = channel == .dev
+        server.isSelectable = true
         let workspace = NSTextField()
         workspace.placeholderString = "다른 기기의 동기화 설정에서 복사한 ID"
         let token = NSSecureTextField()
         token.placeholderString = "서버에서 설정한 인증 토큰"
-        var fields: [(String, NSTextField)] = [("서버 주소", server), ("워크스페이스 ID", workspace), ("인증 토큰", token)]
+        let vmToken = channel.requiresVMToken ? NSSecureTextField() : nil
+        var fields: [(String, NSTextField)] = [("서버 주소", server), ("워크스페이스 ID", workspace), ("r6 인증 토큰", token)]
+        if let vmToken {
+            vmToken.placeholderString = "이 서버의 8787 포트 전용 토큰"
+            fields.append(("exe.dev VM 토큰", vmToken))
+        }
         switch self {
         case .publish(let id):
             alert.messageText = "이 워크스페이스 동기화"
@@ -25,7 +32,7 @@ enum SyncDialog {
         case .download(let binding):
             alert.messageText = "서버에서 워크스페이스 가져오기"
             alert.informativeText = "새 위치에 서버의 문서와 파일을 내려받고 동기화합니다. 기존 워크스페이스는 그대로 둡니다."
-            server.stringValue = binding?.server ?? ""
+            server.stringValue = binding?.server ?? channel.server
             workspace.stringValue = binding?.workspace ?? ""
             alert.addButton(withTitle: "저장 위치 선택…")
         case .replaceToken(let binding):
@@ -37,13 +44,22 @@ enum SyncDialog {
             workspace.isEditable = false
             alert.addButton(withTitle: "연결")
         }
+        alert.messageText = channel.name + " · " + alert.messageText
         alert.addButton(withTitle: "취소")
+        if server.stringValue == channel.server && FileManager.default.isExecutableFile(atPath: WorkkitSync.tool.path) {
+            let action = alert.buttons[0].title
+            alert.addButton(withTitle: "workkit으로 " + action)
+        }
         alert.accessoryView = Self.form(fields)
-        alert.window.initialFirstResponder = server.stringValue.isEmpty ? server : token
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return try SyncEndpoint(server: server.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
-                                workspace: workspace.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
-                                token: token.stringValue)
+        alert.window.initialFirstResponder = workspace.stringValue.isEmpty ? workspace : token
+        let result = alert.runModal()
+        let id = workspace.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if result == .alertThirdButtonReturn {
+            return try WorkkitSync.endpoint(channel: channel, server: server.stringValue, workspace: id)
+        }
+        guard result == .alertFirstButtonReturn else { return nil }
+        return try SyncEndpoint(server: server.stringValue, workspace: id,
+                                token: token.stringValue, vmToken: vmToken?.stringValue)
     }
 
     private static func form(_ fields: [(String, NSTextField)]) -> NSView {
@@ -65,8 +81,10 @@ enum SyncDialog {
 
     static func settings(binding: SyncBinding, message: String, conflict: Bool) -> Action? {
         let alert = NSAlert()
-        alert.messageText = "워크스페이스 동기화 설정"
-        alert.informativeText = message + "\n\n다른 기기에서 파일 메뉴의 ‘서버에서 워크스페이스 가져오기…’를 선택하고 아래 주소와 ID를 입력하세요."
+        let channel = AppChannel.current
+        alert.messageText = channel.name + " · 워크스페이스 동기화 설정"
+        let fields = channel.requiresVMToken ? "아래 ID와 해당 기기의 인증 토큰을" : "아래 주소와 ID, 인증 토큰을"
+        alert.informativeText = message + "\n\n다른 기기의 \(channel.name)에서 ‘파일 → 서버에서 워크스페이스 가져오기…’를 선택하고 \(fields) 입력하세요."
         let server = NSTextField(string: binding.server)
         let workspace = NSTextField(string: binding.workspace)
         for field in [server, workspace] {

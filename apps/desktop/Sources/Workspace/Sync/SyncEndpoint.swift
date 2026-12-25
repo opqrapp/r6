@@ -46,6 +46,29 @@ extension SyncBinding {
     }
 }
 
+struct SyncCredentials: Equatable, Sendable {
+    static let maxTokenBytes = 4096
+    static let maxVMTokenBytes = 8192
+    let token: String
+    let vmToken: String?
+
+    init(token: String, vmToken: String? = nil) throws {
+        self.token = try Self.checked(token, maximum: Self.maxTokenBytes)
+        self.vmToken = try vmToken.map { try Self.checked($0, maximum: Self.maxVMTokenBytes) }
+        guard self.vmToken != self.token else {
+            throw WorkspaceIssue("r6 인증 토큰과 exe.dev VM 토큰에는 서로 다른 값을 입력하세요.")
+        }
+    }
+
+    private static func checked(_ value: String, maximum: Int) throws -> String {
+        let secret = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...maximum).contains(secret.utf8.count), secret.utf8.allSatisfy({ (33...126).contains($0) }) else {
+            throw SyncFailure.authentication
+        }
+        return secret
+    }
+}
+
 struct SyncEndpoint: Sendable {
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -59,25 +82,35 @@ struct SyncEndpoint: Sendable {
 
     let binding: SyncBinding
     private let root: URL
-    let token: String
+    let credentials: SyncCredentials
 
-    init(server: String, workspace: String, token: String) throws {
+    init(server: String, workspace: String, token: String, vmToken: String? = nil,
+         channel: AppChannel = .current) throws {
         let validated = try SyncBinding.validated(server: server, workspace: workspace)
-        guard let url = URL(string: validated.server) else { throw SyncFailure.invalid }
-        let secret = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...4096).contains(secret.utf8.count), secret.utf8.allSatisfy({ (33...126).contains($0) }) else {
-            throw SyncFailure.authentication
+        guard channel.allows(server: validated.server), let url = URL(string: validated.server) else {
+            throw WorkspaceIssue("\(channel.name)에서 사용할 수 없는 동기화 서버입니다.")
+        }
+        if channel.requiresVMToken {
+            guard validated.server == channel.server, let vmToken,
+                  !vmToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw WorkspaceIssue("\(channel.name)의 exe.dev VM 토큰을 입력하세요.")
+            }
+        } else if vmToken != nil {
+            throw WorkspaceIssue("개발 서버에는 exe.dev VM 토큰을 보낼 수 없습니다.")
         }
         binding = validated
         root = url.appending(path: "v1/workspaces").appending(component: binding.workspace)
-        self.token = secret
+        credentials = try SyncCredentials(token: token, vmToken: vmToken)
     }
 
-    private func request(_ method: String, _ path: String, query: [URLQueryItem] = []) -> URLRequest {
+    func request(_ method: String, _ path: String, query: [URLQueryItem] = []) -> URLRequest {
         let url = root.appending(path: path)
         var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query))
         request.httpMethod = method
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer " + credentials.token, forHTTPHeaderField: "Authorization")
+        if let vmToken = credentials.vmToken {
+            request.setValue("Bearer " + vmToken, forHTTPHeaderField: "X-Exedev-Authorization")
+        }
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         return request
     }
@@ -86,7 +119,12 @@ struct SyncEndpoint: Sendable {
         guard let http = response as? HTTPURLResponse else { throw SyncFailure.invalid }
         switch http.statusCode {
         case 200...299: return
-        case 401, 403: throw SyncFailure.authentication
+        case 401, 403:
+            if credentials.vmToken != nil,
+               http.value(forHTTPHeaderField: "WWW-Authenticate")?.contains("realm=\"exe.dev\"") == true {
+                throw WorkspaceIssue("exe.dev VM 토큰의 대상 서버, 허용 포트와 만료일을 확인하세요.")
+            }
+            throw SyncFailure.authentication
         case 409: throw WorkspaceStoreError.conflict
         case 413: throw SyncFailure.size
         case 408, 429, 500...599: throw SyncFailure.temporary
