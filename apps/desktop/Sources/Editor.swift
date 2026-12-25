@@ -584,14 +584,26 @@ class OutlineEditor: NSTextView {
         let crossesLine = storage.mutableString.rangeOfCharacter(from: .newlines, range: affected).location != NSNotFound
         let insertsLine = value.contains(where: { $0.isNewline })
         if crossesLine || insertsLine {
-            if !hasMarkedText() {
+            if inputDepth > 0, let pending {
+                // AppKit removes and reinserts the marked range while unmarking it.
+                guard affected.location >= pending.line.start,
+                      NSMaxRange(affected) <= storage.length - pending.suffix else { return false }
+            } else if !hasMarkedText() {
                 replace(affected, with: value)
                 return false
-            }
-            if pending == nil {
-                guard !insertsLine, !protect(affected) else { return false }
-            } else if crossesLine {
+            } else if let pending {
+                // Commit before deleting a bordering newline. A CRLF inside the mark can shrink.
+                let forward = affected.location == storage.length - pending.suffix
+                guard affected.length == 1, value.isEmpty,
+                      forward || NSMaxRange(affected) == pending.line.start else { return false }
+                finishComposition()
+                let target = forward ? storage.length - pending.suffix : affected.location
+                if target >= 0, target < storage.length, storage.mutableString.character(at: target) == 10 {
+                    replace(NSRange(location: target, length: 1), with: value)
+                }
                 return false
+            } else {
+                guard !insertsLine, !protect(affected) else { return false }
             }
         }
         guard super.shouldChangeText(in: affected, replacementString: value) else { return false }
