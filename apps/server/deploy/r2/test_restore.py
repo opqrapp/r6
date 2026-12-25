@@ -1,0 +1,207 @@
+"""Verify R2 recovery with real SQLite and in-memory replicas."""
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import restore
+from test_assets import FakeS3
+
+USER, ORG, SPACE, NEW, EMPTY = [f"00000000-0000-4000-8000-{n:012}" for n in range(5)]
+ASSET = hashlib.sha256(b"asset").hexdigest()
+BUCKET, PREFIX = "test", "r6/beta"
+ENDPOINT = "https://example.invalid"
+TXIDS = {"catalog": 22, SPACE: 49, EMPTY: 1000}
+
+
+class Recovery(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.target = self.root / "restored"
+        self.v2 = self.root / "v2"
+        self.v2.mkdir()
+        self.catalog = self.v2 / "catalog.sqlite"
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.executescript((HERE.parents[1] / "internal/catalog/schema.sql").read_text())
+            db.execute("INSERT INTO users VALUES(?, 'test', '')", (USER,))
+            db.execute("INSERT INTO sessions VALUES(?,?,8888888888,NULL)", (bytes(32), USER))
+            db.execute("INSERT INTO organizations VALUES(?, 'test', ?)", (ORG, USER))
+            db.execute("INSERT INTO memberships VALUES(?, ?, 'admin')", (USER, ORG))
+            for space in (SPACE, NEW, EMPTY):
+                db.execute("INSERT INTO workspaces VALUES(?,?,'test',?,?)", (space, ORG, USER, space))
+
+        self.workspace = self.v2 / SPACE / "workspace.sqlite"
+        for space in (SPACE, EMPTY):
+            folder = self.v2 / space
+            folder.mkdir()
+            with closing(sqlite3.connect(folder / "workspace.sqlite")) as db:
+                db.executescript("""CREATE TABLE events(seq, operation, digest, payload);
+                    CREATE TABLE assets(hash, size);
+                    CREATE TABLE rows(id);""")
+        with closing(sqlite3.connect(self.workspace)) as db, db:
+            raw = json.dumps({"workspace": SPACE, "operation": NEW, "seed": True})
+            db.execute("INSERT INTO events VALUES(1,?,?,?)", (NEW, hashlib.sha256(raw.encode()).hexdigest(), raw))
+            db.execute("INSERT INTO assets VALUES(?,5)", (ASSET,))
+
+        self.s3 = FakeS3()
+        self.asset_key = f"{PREFIX}/assets/{SPACE}/{ASSET}"
+        self.s3.objects[self.asset_key] = b"asset"
+        self.index = restore.backup_index(self.v2, "beta")
+        self.enterContext(patch.dict(os.environ, R2_ENDPOINT=ENDPOINT))
+        self.reported_txid = None
+        self.command = self.enterContext(patch.object(subprocess, "run", side_effect=self.litestream))
+
+    def litestream(self, args, *, input, check, text, timeout, stdout):
+        self.assertEqual(args[:5], [restore.LITESTREAM, "restore", "-config", "-", "-no-expand-env"])
+        output = args[-1]
+        relative = "v2/catalog.sqlite" if output.name == "catalog.sqlite" else f"v2/{output.parent.name}/workspace.sqlite"
+        self.assertTrue(str(output).endswith("/" + relative))
+        replica = {"type": "s3", "region": "auto", "force-path-style": True,
+                   "endpoint": ENDPOINT, "bucket": BUCKET, "path": f"{PREFIX}/{relative}"}
+        self.assertEqual(json.loads(input), {"dbs": [{"path": str(output), "replica": replica}]})
+        self.assertTrue(check and text and timeout > 0)
+        source = self.root / relative
+        if "-txid" in args:
+            key = "catalog" if output.name == "catalog.sqlite" else output.parent.name
+            txid = f"{TXIDS[key]:016x}"
+            self.assertEqual(args[5:-1], ["-txid", txid, "-json"])
+            self.assertEqual(stdout, subprocess.PIPE)
+            previous = source.with_suffix(".previous")
+            shutil.copyfile(previous if previous.exists() else source, output)
+            result = {"txid": self.reported_txid or txid}
+            return subprocess.CompletedProcess(args, 0, stdout=json.dumps(result))
+        if source.is_file():
+            shutil.copyfile(source, output)
+        elif "-if-replica-exists" not in args:
+            raise subprocess.CalledProcessError(1, args)
+
+    def recover(self, *, checkpoint=False):
+        restore.save_index(self.s3, BUCKET, PREFIX, self.index)
+        return restore.restore(self.s3, BUCKET, PREFIX, self.target, "beta", checkpoint=checkpoint)
+
+    def rejected(self, error=ValueError, *, checkpoint=False):
+        with self.assertRaises(error):
+            self.recover(checkpoint=checkpoint)
+        self.assertEqual(list(self.root.iterdir()), [self.v2])
+
+    def test_published_absent_and_empty(self):
+        self.assertEqual(self.index, {"channel": "beta", "workspaces": {SPACE: 1, NEW: 0, EMPTY: 0}})
+        self.assertFalse((self.v2 / NEW).exists())
+        self.assertEqual(self.recover(), (3, 1))
+        self.assertEqual((self.target / ".channel").read_text(), "beta")
+        lock = self.target / ".writer.lock"
+        self.assertEqual(lock.read_bytes(), b"")
+        self.assertEqual(lock.stat().st_mode & 0o777, 0o600)
+        copy = self.target / "v2"
+        self.assertEqual((copy / SPACE / "assets" / ASSET).read_bytes(), b"asset")
+        self.assertFalse((copy / NEW / "workspace.sqlite").exists())
+        self.assertTrue((copy / EMPTY / "workspace.sqlite").is_file())
+        for path, count in [(self.catalog, 1), (copy / "catalog.sqlite", 0)]:
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM sessions").fetchone(), (count,))
+        with self.assertRaises(ValueError):
+            self.recover()
+
+    def test_explicit_checkpoint_can_precede_pending_attachment(self):
+        self.index["txids"] = TXIDS
+        shutil.copyfile(self.workspace, self.workspace.with_suffix(".previous"))
+        with closing(sqlite3.connect(self.workspace)) as db, db:
+            db.execute("INSERT INTO assets VALUES(?,3)", (hashlib.sha256(b"new").hexdigest(),))
+        self.rejected(FileNotFoundError)
+        self.command.reset_mock()
+        self.assertEqual(self.recover(checkpoint=True), (3, 1))
+        self.assertEqual(self.command.call_count, 3)
+        self.assertTrue(all("-txid" in call.args[0] for call in self.command.call_args_list))
+
+    def test_checkpoint_rejects_missing_unknown_and_malformed_txids(self):
+        self.rejected(checkpoint=True)
+        for txids in ({"catalog": 1}, {SPACE: 1}, {**TXIDS, "../escape": 1},
+                      {**TXIDS, SPACE: 0}, {**TXIDS, SPACE: 1 << 64}, {**TXIDS, SPACE: True}):
+            self.index["txids"] = txids
+            self.rejected(checkpoint=True)
+        self.command.assert_not_called()
+
+    def test_checkpoint_needs_exact_history_and_catalog(self):
+        self.index["txids"] = TXIDS
+        self.reported_txid = "0000000000000001"
+        self.rejected(checkpoint=True)
+        self.reported_txid = None
+        del self.index["workspaces"][NEW]
+        self.rejected(checkpoint=True)
+
+    def test_wrong_channel_invalid_inventory_or_target(self):
+        self.index["channel"] = "prod"
+        self.rejected()
+        self.index["channel"] = "beta"
+        for seq in (-1, False, "0"):
+            self.index["workspaces"][SPACE] = seq
+            self.rejected()
+        self.target.symlink_to(self.root / "missing")
+        with self.assertRaises(ValueError):
+            self.recover()
+        self.command.assert_not_called()
+
+    def test_catalog_and_history_must_reach_recorded_minimum(self):
+        self.index["workspaces"][SPACE] = 2
+        self.rejected()
+        self.index["workspaces"][SPACE] = 1
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("DELETE FROM workspaces WHERE id=?", (NEW,))
+        self.rejected()
+
+    def test_uncertain_or_migrated_space_requires_replica(self):
+        del self.index["workspaces"][NEW]
+        self.rejected(subprocess.CalledProcessError)
+        self.index["workspaces"][NEW] = 0
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("INSERT INTO legacy_bindings VALUES('test',?,?,?)", (NEW, NEW, USER))
+        self.rejected(subprocess.CalledProcessError)
+        with self.assertRaises(ValueError):
+            restore.backup_index(self.v2, "beta")
+
+    def test_newer_replica_wins_even_if_previously_empty(self):
+        self.index["workspaces"][SPACE] = 0
+        self.assertEqual(self.recover(), (3, 1))
+        self.assertTrue((self.target / "v2" / SPACE / "workspace.sqlite").is_file())
+
+    def test_missing_asset_and_corrupt_history_never_publish(self):
+        del self.s3.objects[self.asset_key]
+        self.rejected(FileNotFoundError)
+        self.s3.objects[self.asset_key] = b"asset"
+        with closing(sqlite3.connect(self.workspace)) as db, db:
+            db.execute("UPDATE events SET digest='bad'")
+        self.rejected()
+        self.workspace.write_bytes(b"corrupt")
+        self.rejected(sqlite3.DatabaseError)
+
+    def test_corrupt_catalog_cannot_publish(self):
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("PRAGMA foreign_keys=OFF")
+            db.execute("DELETE FROM users")
+        self.rejected()
+
+    def test_backup_rejects_workspace_symlink(self):
+        (self.v2 / NEW).symlink_to(self.v2 / SPACE)
+        with self.assertRaises(ValueError):
+            restore.backup_index(self.v2, "beta")
+
+    def test_invalid_workspace_id_cannot_escape(self):
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.execute("UPDATE workspaces SET id='../outside' WHERE id=?", (NEW,))
+        self.rejected()
+        with self.assertRaises(ValueError):
+            restore.backup_index(self.v2, "beta")
+
+
+if __name__ == "__main__":
+    unittest.main()
