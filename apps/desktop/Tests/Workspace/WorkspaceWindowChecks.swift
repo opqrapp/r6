@@ -8,7 +8,7 @@ func checkWorkspaceWindow() throws {
     defer { try? files.removeItem(at: directory) }
     let workspace = directory.appendingPathComponent("제품 출시.r6workspace")
     let store = try WorkspaceStore(url: workspace, create: true)
-    defer { UserDefaults.standard.removeObject(forKey: "r6.document." + store.id) }
+    defer { clearNavigationHistory(store) }
     let folder = try store.create(.folder, name: "회의", parent: nil)
     let a = try store.create(.document, name: "회의록", parent: folder.id)
     let b = try store.create(.document, name: "후속 작업", parent: nil)

@@ -233,6 +233,9 @@ if CommandLine.arguments.contains("--benchmark") { try benchmark() }
 
 try checkWorkspaceStore()
 try checkWorkspaceContent()
+try checkEditorNavigation()
+try checkWorkspaceNavigation()
 try checkWorkspaceSidebar()
+try checkWorkspaceNavigationWindow()
 try checkWorkspaceWindow()
 try checkWorkspaceApplication()

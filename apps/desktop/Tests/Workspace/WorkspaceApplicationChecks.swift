@@ -25,7 +25,7 @@ func checkWorkspaceApplication() throws {
     }
 
     let other = try WorkspaceStore(url: root.appendingPathComponent("회의.r6workspace"), create: true)
-    defer { UserDefaults.standard.removeObject(forKey: "r6.document." + other.id) }
+    defer { clearNavigationHistory(other) }
     defaults.set([other.url.path], forKey: recentKey)
     let recent = launch()
     precondition(recent.store.id == other.id && !files.fileExists(atPath: package.path))
@@ -33,7 +33,7 @@ func checkWorkspaceApplication() throws {
 
     defaults.removeObject(forKey: recentKey)
     let first = launch()
-    defer { UserDefaults.standard.removeObject(forKey: "r6.document." + first.store.id) }
+    defer { clearNavigationHistory(first.store) }
     precondition(first.store.url.path == package.path && defaults.stringArray(forKey: recentKey) == [package.path])
     precondition(first.entries.count == 1 && first.activeEntry?.name == "제목 없음")
     let editor = first.editor!
