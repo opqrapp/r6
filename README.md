@@ -19,7 +19,7 @@ r6는 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS
 
 ## macOS 앱 설치
 
-[GitHub Releases](https://github.com/opqrapp/r6/releases)에서 `desktop-v*` 태그의 ZIP을 받습니다. **r6 Beta**와 **r6**를 함께 설치할 수 있으며, 각 앱은 자기 채널의 업데이트를 확인합니다. Apple 배포 서명과 공증을 적용하기 전에는 macOS가 첫 실행을 차단할 수 있습니다. [설치·업데이트 및 릴리스 발행](docs/desktop-release.md)을 참고하세요.
+[GitHub Releases](https://github.com/opqrapp/r6/releases)에서 **Desktop release**가 완료된 버전의 `.pkg`를 열어 설치합니다. **r6 Beta**와 **r6**는 함께 설치할 수 있습니다. 설치 프로그램은 앱을 응용 프로그램 폴더에 넣고, 이후 각 앱은 자기 채널의 업데이트를 확인합니다. [설치·업데이트 및 릴리스 발행](docs/desktop-release.md)을 참고하세요.
 
 ## macOS 앱 실행
 
