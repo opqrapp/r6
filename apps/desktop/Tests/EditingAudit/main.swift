@@ -8,6 +8,9 @@ final class AuditWindow: NSWindow {
 
 // A forced snapshot repaints stale controls and hides the bug. Observe normal draws instead.
 final class AuditEditor: OutlineEditor {
+    private let board = NSPasteboard.withUniqueName()
+    override var editingPasteboard: NSPasteboard { board }
+
     // AppKit can move a cached fragment after a reflow without repainting it.
     private struct Paint {
         weak var fragment: OutlineFragment?
@@ -49,7 +52,10 @@ scroll.documentView = view
 window.contentView = scroll
 window.makeFirstResponder(view)
 window.orderBack(nil)
-defer { window.orderOut(nil) }
+defer {
+    view.editingPasteboard.releaseGlobally()
+    window.orderOut(nil)
+}
 
 let here = NSRange(location: NSNotFound, length: 0)
 @MainActor func type(_ text: String, replacing range: NSRange = here) {
@@ -609,7 +615,7 @@ let here = NSRange(location: NSNotFound, length: 0)
 }
 
 func usage() -> Never {
-    print("usage: apps/desktop/Tests/EditingAudit/run.sh [--no-motion] [--stress [SEED ...] | --trial SEED NUMBER | --edges [SEED ...] | --crash]")
+    print("usage: apps/desktop/Tests/EditingAudit/run.sh [--no-motion] [--stress [SEED ...] | --trial SEED NUMBER | --edges [SEED ...] | --probes [SEED ...] | --ranges [SEED ...] | --crash]")
     exit(2)
 }
 
@@ -626,11 +632,22 @@ case nil:
     try viewport()
 case "--crash" where arguments.count == 1:
     try replaceEarlierRow()
-case "--stress", "--edges":
+case "--stress", "--edges", "--probes", "--ranges":
     let seeds = arguments.dropFirst().compactMap { UInt64($0) }
     guard seeds.count == arguments.count - 1 else { usage() }
     var failures = 0
-    if arguments.first == "--stress" {
+    if arguments.first == "--probes" {
+        for seed in seeds.isEmpty ? [nil] : seeds.map(Optional.some) {
+            print("probes", seed.map(String.init) ?? "minimal", "motion", view.motionEnabled)
+            failures += try windowProbes(seed: seed)
+            failures += try inputProbes(seed: seed)
+            failures += try treeProbes(seed: seed)
+            failures += try multiProbes(seed: seed)
+        }
+        print("probes failed", failures)
+    } else if arguments.first == "--ranges" {
+        for seed in seeds.isEmpty ? [92000] : seeds { failures += try rangeStress(seed: seed, board: view.editingPasteboard) }
+    } else if arguments.first == "--stress" {
         for seed in seeds.isEmpty ? [103] : seeds { failures += try stress(seed: seed) }
     } else if seeds.isEmpty {
         failures = try edges()
