@@ -72,7 +72,7 @@ final class WorkspaceStore {
             let (id, name, version) = try db.one("SELECT id,name,version FROM workspace") {
                 try ($0.string(0), $0.string(1), $0.number(2))
             }
-            guard (1...2).contains(version), UUID(uuidString: id) != nil, !name.isEmpty else {
+            guard (1...3).contains(version), UUID(uuidString: id) != nil, !name.isEmpty else {
                 throw WorkspaceStoreError.corrupt
             }
             self.url = root

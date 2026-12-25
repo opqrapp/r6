@@ -1,9 +1,22 @@
 import CryptoKit
 import Foundation
 
+struct WorkspaceAccount: Equatable, Sendable {
+    let userID: String
+    let organizationID: String
+    let localOnly: Bool
+}
+
 struct SyncBinding: Equatable, Sendable {
     let server: String
     let workspace: String
+    let account: WorkspaceAccount?
+
+    init(server: String, workspace: String, account: WorkspaceAccount? = nil) {
+        self.server = server
+        self.workspace = workspace
+        self.account = account
+    }
 }
 
 struct SyncAsset: Codable, Equatable, Sendable {
@@ -112,14 +125,15 @@ enum SyncStatus: Equatable {
 }
 
 enum SyncFailure: LocalizedError {
-    case invalid, authentication, size, temporary, busy
+    case invalid, authentication, size, storage, temporary, busy
     case rejected(Int)
 
     var errorDescription: String? {
         switch self {
         case .invalid: "서버의 응답이나 동기화 기록이 올바르지 않습니다."
-        case .authentication: "서버 주소와 인증 토큰을 확인하세요."
+        case .authentication: "로그인이 만료되었습니다. Google로 다시 로그인하세요."
         case .size: "동기화 한도는 작업당 64 MiB, 원본당 128 MiB, 공간당 항목 10만 개, 문서당 행 25만 개입니다."
+        case .storage: "서버의 저장 한도를 초과했습니다. 이 Mac에 미전송 작업을 보관합니다."
         case .temporary: "서버에 연결할 수 없습니다. 다시 시도합니다."
         case .busy: "편집이 끝난 후 원격 변경을 반영합니다."
         case .rejected(let status): "서버가 변경을 거부했습니다 (HTTP \(status))."

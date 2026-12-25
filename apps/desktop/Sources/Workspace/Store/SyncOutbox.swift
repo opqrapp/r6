@@ -22,30 +22,28 @@ extension WorkspaceStore {
         """
 
     func syncBinding() throws -> SyncBinding? {
-        let version = try db.one("SELECT version FROM workspace") { try $0.number(0) }
-        if version == 1 { return nil }
-        guard version == 2 else { throw WorkspaceStoreError.corrupt }
-        return try db.one("SELECT server,workspace FROM sync_state") {
-            try SyncBinding(server: $0.string(0), workspace: $0.string(1))
-        }
+        let binding = try Self.readBinding(db)
+        return binding?.account?.localOnly == true ? nil : binding
     }
 
-    func enableSync(server: String, workspace: String, publish: Bool) throws {
-        let binding = try SyncBinding.validated(server: server, workspace: workspace)
+    func enableSync(server: String, workspace: String, publish: Bool, account: WorkspaceAccount? = nil) throws {
+        let target = try SyncBinding.validated(server: server, workspace: workspace)
+        let binding = SyncBinding(server: target.server, workspace: target.workspace, account: account)
         if WorktreeProfile.current != nil, !AppChannel.current.allows(server: binding.server) {
             throw WorkspaceIssue("이 워크트리에서 사용할 수 없는 동기화 서버입니다.")
         }
         try db.transaction {
-            if let current = try syncBinding() {
+            if let current = try Self.readBinding(db) {
                 guard current == binding else { throw WorkspaceStoreError.conflict }
                 return
             }
-            if publish { try checkSeedSize() }
+            if publish, account?.localOnly != true { try checkSeedSize() }
             let all = try entries()
             guard publish || all.isEmpty else { throw WorkspaceStoreError.conflict }
             try db.execute(Self.syncSchema)
             try db.run("INSERT INTO sync_state VALUES(?,?,0)", [binding.server, binding.workspace])
-            if publish {
+            if let account { try installAccount(account) }
+            if publish, account?.localOnly != true {
                 let edits = try all.map { entry in
                     var edit = LocalEdit(id: entry.id)
                     if entry.kind == .document {
@@ -61,7 +59,7 @@ extension WorkspaceStore {
 
     // Each encoded row carries at least 64 bytes of keys and UUID in addition
     // to the content array. Check the full encoded size again before insertion.
-    private func checkSeedSize() throws {
+    func checkSeedSize() throws {
         let (entries, rows, bytes) = try db.one("""
             SELECT (SELECT count(*) FROM entries), coalesce(max(n),0), coalesce(sum(bytes),0)
             FROM (SELECT count(*) AS n, sum(length(CAST(content AS BLOB))+64) AS bytes
@@ -73,7 +71,8 @@ extension WorkspaceStore {
 
     func detachSync() throws {
         try db.transaction {
-            guard try syncBinding() != nil else { return }
+            guard let binding = try Self.readBinding(db) else { return }
+            guard binding.account == nil else { throw WorkspaceStoreError.conflict }
             try db.execute("""
                 DROP TABLE sync_pending;
                 DROP TABLE sync_outbox;

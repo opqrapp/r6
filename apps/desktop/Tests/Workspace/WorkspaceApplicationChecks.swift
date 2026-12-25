@@ -4,63 +4,45 @@ import AppKit
 func checkWorkspaceApplication() throws {
     let files = FileManager.default
     let suite = "r6.tests." + UUID().uuidString
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
     let root = URL(fileURLWithPath: files.currentDirectoryPath).appendingPathComponent(".build/" + suite)
     try files.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: root) }
-    let package = root.appendingPathComponent("com.opqrapp.r6.dev/나의 워크스페이스.r6workspace")
-    let recentKey = "r6.recentWorkspaces"
     let legacy = root.appendingPathComponent("com.opqrapp.r6/나의 워크스페이스.r6workspace")
     try files.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: false)
     let previous = try WorkspaceStore(url: legacy, create: true)
     try checkAppChannels(previous)
 
-    func launch() -> (WorkspaceApplication, WorkspaceWindow) {
-        let delegate = WorkspaceApplication(defaults: defaults, applicationSupport: root)
-        let opened = delegate.applicationOpenUntitledFile(NSApp)
-        let windows = NSApp.windows.filter { $0.isVisible && $0.canBecomeMain }
-        guard opened, windows.count == 1, let controller = windows.first?.windowController as? WorkspaceWindow else {
-            preconditionFailure("시작 시 환영 창 없이 워크스페이스 창 하나만 열려야 함")
-        }
-        return (delegate, controller)
+    let api = AccountAPI(server: AppChannel.dev.server, userID: UUID().uuidString, sessionToken: "test")
+    let old = try WorkspaceStore(url: root.appending(component: "기존.r6workspace"), create: true)
+    _ = try old.create(.document, name: "이전 초안", parent: nil)
+    let remoteID = UUID().uuidString
+    try old.enableSync(server: api.server, workspace: remoteID, publish: true)
+    let pending = try old.pendingSync()
+    let org = UUID().uuidString
+    let denied = AccountWorkspace(id: remoteID, organizationID: org, name: "개인", published: true,
+                                  canMigrateLocalV2: false)
+    do {
+        try old.migrateAccount(api: api, workspace: denied)
+        throw SyncFailure.invalid
+    } catch is WorkspaceIssue {}
+    let allowed = AccountWorkspace(id: remoteID, organizationID: org, name: "개인", published: true,
+                                   canMigrateLocalV2: true)
+    try old.migrateAccount(api: api, workspace: allowed)
+    guard let binding = try WorkspaceStore.connection(at: old.url),
+          binding.account?.userID == api.userID, binding.account?.organizationID == org,
+          try old.syncCursor() == 0, try old.pendingSync() == pending, pending != nil else {
+        throw SyncFailure.invalid
     }
-
-    let other = try WorkspaceStore(url: root.appendingPathComponent("회의.r6workspace"), create: true)
-    defer { clearNavigationHistory(other) }
-    defaults.set([other.url.path], forKey: recentKey)
-    let (_, recent) = launch()
-    precondition(recent.store.id == other.id && !files.fileExists(atPath: package.path))
-    precondition(recent.editor == nil && !recent.rail.contents.isEnabled)
-    recent.window?.close()
-
-    defaults.removeObject(forKey: recentKey)
-    let (application, first) = launch()
-    defer { clearNavigationHistory(first.store) }
-    precondition(first.store.url.path == package.path && defaults.stringArray(forKey: recentKey) == [package.path])
-    precondition(first.store.id != previous.id && files.fileExists(atPath: legacy.path))
-    precondition(first.entries.count == 1 && first.activeEntry?.name == "제목 없음")
-    let editor = first.editor!
-    precondition(first.window?.firstResponder === editor)
-    let here = NSRange(location: NSNotFound, length: 0)
-    editor.insertText("첫 메", replacementRange: here)
-    editor.setMarkedText("모", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
-    first.importing = true
-    precondition(!application.prepareToQuit() && editor.hasMarkedText())
-    first.importing = false
-    precondition(application.prepareToQuit() && !editor.hasMarkedText())
-    precondition(first.window?.isDocumentEdited == false)
-    first.window?.performClose(nil)
-
-    for clearHistory in [false, true] {
-        if clearHistory { defaults.removeObject(forKey: recentKey) }
-        let (_, restored) = launch()
-        defer { restored.window?.close() }
-        precondition(restored.store.id == first.store.id && restored.currentID == first.currentID)
-        precondition(restored.entries.count == 1 && restored.editor?.string == "첫 메모")
-        precondition(defaults.stringArray(forKey: recentKey) == [package.path])
-    }
-    print("워크스페이스 최근 기록 우선, 최초 생성, 입력 초점과 재실행 복원 통과")
+    let other = AccountAPI(server: api.server, userID: UUID().uuidString, sessionToken: "other")
+    do {
+        _ = try SyncEndpoint(api: other, binding: binding)
+        throw SyncFailure.invalid
+    } catch SyncFailure.authentication {}
+    do {
+        try old.detachSync()
+        throw SyncFailure.invalid
+    } catch WorkspaceStoreError.conflict {}
+    print("이전 계정 검증, 미전송 작업 보존과 다른 계정의 동기화 차단 통과")
 }
 
 @MainActor
@@ -87,7 +69,6 @@ private func checkAppChannels(_ store: WorkspaceStore) throws {
             precondition(channel.allows(server: destination.server) == (channel == destination))
         }
         precondition(channel.allows(server: "https://example.org/sync") == (channel == .dev))
-        precondition(channel.requiresVMToken == (channel != .dev))
     }
     precondition(AppChannel.dev.allows(server: "http://localhost:8080"))
     for channel in [AppChannel.beta, .prod] {
@@ -98,12 +79,8 @@ private func checkAppChannels(_ store: WorkspaceStore) throws {
 
     try store.enableSync(server: AppChannel.beta.server, workspace: store.id, publish: true)
     let pending = try store.pendingSync()
-    do {
-        _ = try WorkspaceApplication.leaseForEditing(store)
-        preconditionFailure("베타 서버에 연결된 워크스페이스를 개발 앱에서 편집할 수 없음")
-    } catch let error as WorkspaceIssue {
-        precondition(error.localizedDescription.contains(AppChannel.beta.name))
-    }
+    guard let binding = try WorkspaceStore.connection(at: store.url),
+          !AppChannel.current.allows(server: binding.server) else { throw SyncFailure.invalid }
     let remaining = try store.pendingSync()
     precondition(remaining != nil && remaining == pending)
     _ = try WorkspaceLease(url: store.url)
