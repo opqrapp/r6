@@ -545,6 +545,6 @@ case "--crash":
 case "--stress":
     try stress()
 default:
-    print("usage: Tests/EditingAudit/run.sh [--no-motion] [--stress | --crash]")
+    print("usage: apps/desktop/Tests/EditingAudit/run.sh [--no-motion] [--stress | --crash]")
     exit(2)
 }

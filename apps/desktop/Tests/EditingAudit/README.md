@@ -14,11 +14,11 @@
 3. 두 번째 Return 직후 ↑로 올라가 `머`를 넣고 Backspace로 지운다. 두 빈 행이 각각 삼각형 하나를 유지해야 한다.
 4. ↓로 마지막 행에 들어가 커서와 입력 기준점을 확인한다. ↑를 두 번 눌러 ‘멋지게’ 끝에 `xy`를 입력한 뒤 한 글자를 지워도 빈 행이 겹치지 않아야 한다.
 
-[편집기](../../App/Editor.swift)는 화면에 보이는 마지막 문단에서 두 줄이 겹치거나 문단 간격이 빠지면 마지막 줄을 다시 측정한다. 24pt 줄 높이와 6pt 문단 간격을 유지하도록 측정용 스타일에만 빠진 간격을 반영한다. 이때 TextKit 레이아웃 관리자의 선택을 잠시 바꿨다가 복원한다. 본문이나 실행 취소 기록은 건드리지 않는다. 스크롤 영역 크기를 정하기 전에 이 작업을 마친다.
+[편집기](../../Sources/Editor.swift)는 화면에 보이는 마지막 문단에서 두 줄이 겹치거나 문단 간격이 빠지면 마지막 줄을 다시 측정한다. 24pt 줄 높이와 6pt 문단 간격을 유지하도록 측정용 스타일에만 빠진 간격을 반영한다. 이때 TextKit 레이아웃 관리자의 선택을 잠시 바꿨다가 복원한다. 본문이나 실행 취소 기록은 건드리지 않는다. 스크롤 영역 크기를 정하기 전에 이 작업을 마친다.
 
 ## 무엇을 검사하는가
 
-[시험 편집기](main.swift)는 [문단](../../App/RowLayout.swift)이 실제로 그린 삼각형의 상대 위치와 접힘·집중 상태를 기록한다. 줄바꿈 뒤 AppKit이 문단을 통째로 옮기면 그 이동도 반영한다. P3는 다시 그리기 전에 이 기록을 확인한 다음, 마지막 두 행의 픽셀을 읽어 삼각형 개수와 중심 간격을 검사한다.
+[시험 편집기](main.swift)는 [문단](../../Sources/RowLayout.swift)이 실제로 그린 삼각형의 상대 위치와 접힘·집중 상태를 기록한다. 줄바꿈 뒤 AppKit이 문단을 통째로 옮기면 그 이동도 반영한다. P3는 다시 그리기 전에 이 기록을 확인한 다음, 마지막 두 행의 픽셀을 읽어 삼각형 개수와 중심 간격을 검사한다.
 
 | 검사 | 수정 전 | 수정 후 |
 | --- | --- | --- |
@@ -118,13 +118,13 @@
 
 ## 재실행
 
-저장소 루트에서 실행한다. [기본 빌드 환경](../../README.md)이 필요하다. 투명한 시험 창과 임시 문서만 사용한다. 기본 검사는 기존 12건과 I4, P1~P6를 자동 판정한다. 반복 검사는 원문·행 ID·들여쓰기·커서·삼각형 위치에 불일치가 있거나 인접한 행과 클릭 영역이 겹치면 실패한다. Q1은 관찰값만 출력한다.
+저장소 루트에서 실행한다. [기본 빌드 환경](../../../../README.md)이 필요하다. 투명한 시험 창과 임시 문서만 사용한다. 기본 검사는 기존 12건과 I4, P1~P6를 자동 판정한다. 반복 검사는 원문·행 ID·들여쓰기·커서·삼각형 위치에 불일치가 있거나 인접한 행과 클릭 영역이 겹치면 실패한다. Q1은 관찰값만 출력한다.
 
 ```sh
-Tests/EditingAudit/run.sh --no-motion
-Tests/EditingAudit/run.sh --no-motion --stress
-Tests/EditingAudit/run.sh
-Tests/EditingAudit/run.sh --stress
+apps/desktop/Tests/EditingAudit/run.sh --no-motion
+apps/desktop/Tests/EditingAudit/run.sh --no-motion --stress
+apps/desktop/Tests/EditingAudit/run.sh
+apps/desktop/Tests/EditingAudit/run.sh --stress
 ```
 
-I1만 실행하려면 `Tests/EditingAudit/run.sh --crash`를 사용한다. 한글과 이모지 두 사례 모두 정상 종료해야 한다.
+I1만 실행하려면 `apps/desktop/Tests/EditingAudit/run.sh --crash`를 사용한다. 한글과 이모지 두 사례 모두 정상 종료해야 한다.
