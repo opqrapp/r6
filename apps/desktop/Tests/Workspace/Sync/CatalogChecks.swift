@@ -1,0 +1,109 @@
+import AppKit
+
+@MainActor
+func checkWorktreeCredentials(library: WorkspaceLibrary, directory: URL) async throws {
+    guard let profile = WorktreeProfile.current, let server = profile.server else { throw SyncFailure.invalid }
+    let firstAPI = library.api
+    let firstOrg = library.profile.personalOrganizationID
+    let otherToken = UUID().uuidString
+    let second = try SyncServerFixture.seed(directory: directory, token: otherToken, account: "B")
+    let secondAPI = AccountAPI(server: server.address, userID: second.userID, sessionToken: otherToken)
+    let invitee = try WorkspaceLibrary(api: secondAPI, profile: second, offline: false)
+    try await invitee.refresh()
+    guard invitee.copies.isEmpty, second.userID != firstAPI.userID, invitee.available.isEmpty,
+          second.personalOrganizationID != firstOrg else { throw SyncFailure.invalid }
+    let request = UUID().uuidString
+    let item = try await firstAPI.register(organizationID: firstOrg, name: "등록 복구", requestID: request)
+    let replay = try await firstAPI.register(organizationID: firstOrg, name: "등록 복구", requestID: request)
+    guard item == replay, !item.published else { throw SyncFailure.invalid }
+    do {
+        _ = try await secondAPI.workspace(item.id)
+        throw SyncFailure.invalid
+    } catch AccountError.notFound {}
+    let forged = AccountAPI(server: server.address, userID: second.userID, sessionToken: server.token)
+    do {
+        _ = try await forged.me()
+        throw SyncFailure.invalid
+    } catch AccountError.authentication {}
+
+    var opened: OpenWorkspace? = try await library.create(name: "시험 공간", organizationID: firstOrg)
+    guard let copy = library.copies.first, let store = opened?.store,
+          let doc = try store.entries().first else { throw SyncFailure.invalid }
+    let window = WorkspaceWindow(store: store)
+    try window.start()
+    precondition(window.window?.title.contains(profile.name) == true)
+    precondition(window.syncUI.button.isEnabled == profile.isSync)
+    window.close()
+    opened = nil
+    try await library.refresh()
+    guard library.available.isEmpty else { throw SyncFailure.invalid }
+    do {
+        _ = try await invitee.open(store.url, confirm: { _ in true })
+        throw SyncFailure.invalid
+    } catch AccountError.notFound {}
+    let restored = try await library.resume(copy)
+    guard restored.binding.account?.userID == firstAPI.userID,
+          restored.binding.account?.organizationID == firstOrg else { throw SyncFailure.invalid }
+    if profile.isSync {
+        let endpoint = try SyncEndpoint(api: firstAPI, binding: restored.binding)
+        let sender = WorkspaceSync(store: restored.store, endpoint: endpoint)
+        try await sender.synchronize()
+        try await library.refresh()
+        try await invitee.refresh()
+        guard library.available.count == 1, invitee.available.isEmpty,
+              let published = library.available.first, published.id == restored.binding.workspace else {
+            throw SyncFailure.invalid
+        }
+        library.revoke(published.id)
+        let offline = try WorkspaceLibrary(api: firstAPI, profile: library.profile, offline: true)
+        guard library.available.isEmpty, library.copies.isEmpty, offline.copies.isEmpty else {
+            throw SyncFailure.invalid
+        }
+        try await library.refresh()
+        guard library.copies == [copy] else { throw SyncFailure.invalid }
+        let target = try library.destination("사본")
+        let downloaded = try await library.download(published, to: target)
+        guard downloaded.store.id != store.id, downloaded.binding == restored.binding else {
+            throw SyncFailure.invalid
+        }
+        try await checkWorktreeResume(downloaded.store, sender: sender, document: doc.id)
+    } else {
+        guard try restored.store.pendingSync() == nil, restored.binding.account?.localOnly == true else {
+            throw SyncFailure.invalid
+        }
+    }
+    try await checkDefaultCopy(invitee, sync: profile.isSync)
+    try await secondAPI.logout()
+    do {
+        _ = try await secondAPI.me()
+        throw SyncFailure.invalid
+    } catch AccountError.authentication {}
+    print("두 계정의 개인 조직·목록·로컬 사본 격리와 등록 재시도·로그아웃 통과")
+}
+
+@MainActor
+private func checkDefaultCopy(_ library: WorkspaceLibrary, sync: Bool) async throws {
+    let profile = library.profile
+    let org = profile.personalOrganizationID
+    let api = library.api
+    let remote = try await api.defaultWorkspace(organizationID: org)
+    guard library.copies.isEmpty, remote.published == sync else { throw SyncFailure.invalid }
+    let primary = try await library.openDefault().store
+    guard let document = try primary.entries().first, document.name == "제목 없음",
+          try WorkspaceStore.connection(at: primary.url)?.workspace == remote.id else { throw SyncFailure.invalid }
+    if sync {
+        let copy = try await library.download(remote, to: library.destination("비교용 사본"))
+        guard copy.store.id != primary.id else { throw SyncFailure.invalid }
+    }
+    _ = try await library.create(name: "나중에 만든 공간", organizationID: org)
+    guard library.copies.first?.localID != primary.id else { throw SyncFailure.invalid }
+    for offline in [true, false] {
+        let fresh = try WorkspaceLibrary(api: api, profile: profile, offline: offline)
+        let opened = try await fresh.openDefault()
+        guard opened.store.id == primary.id, opened.binding.workspace == remote.id,
+              try opened.store.entries().first?.id == document.id else {
+            throw WorkspaceIssue("최근에 연 다른 공간이나 비교용 사본이 기본 공간을 대신했습니다.")
+        }
+    }
+    print("기본 공간 첫 수신과 온라인·오프라인에서 같은 사본 복원 통과")
+}
