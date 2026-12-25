@@ -13,6 +13,7 @@ class OutlineEditor: NSTextView {
     private(set) var workspace: WorkspaceContent?
     var workspaceID: String?
     var onWorkspaceChange: (() -> Void)?
+    var onFocusChange: (() -> Void)?
     var onOpenPart: ((WorkspacePart) -> Void)?
     var resolveAsset: ((String) -> URL?)?
     var workspaceRowID: String? { workspace?.ids[outline.rows[lines[selectedLines.lowerBound].row].id] }
@@ -170,6 +171,8 @@ class OutlineEditor: NSTextView {
         typingEnd = nil
         let oldRows = outline.rows
         let oldLines = lines
+        // Explicit navigation already changed the path. Undo can still change it in scope().
+        let previousFocus = oldLines[0].controls.focused ? oldRows[oldLines[0].row].id : nil
         outline = new
         let range = scope(containing: caret)
         let base = new.rows[range.lowerBound].depth
@@ -197,7 +200,10 @@ class OutlineEditor: NSTextView {
         // AppKit briefly puts the insertion point at the end while replacing the document.
         styledWidth = bounds.width
         restoringTree = true
-        defer { restoringTree = false }
+        defer {
+            restoringTree = false
+            if previousFocus != focusID { onFocusChange?() }
+        }
         // TextKit lays out the final empty paragraph using typing attributes.
         if let last = lines.last { useTypingStyle(of: last) }
         if let storage = textStorage {
