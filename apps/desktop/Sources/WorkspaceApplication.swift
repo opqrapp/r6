@@ -25,6 +25,8 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard !openedByFinder else { return }
         if let last = recent.first, FileManager.default.fileExists(atPath: last) {
