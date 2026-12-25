@@ -1,0 +1,173 @@
+import Darwin
+import Foundation
+
+@MainActor
+final class WorkspaceStore {
+    let url: URL
+    let id: String
+    let name: String
+    let db: WorkspaceSQL
+
+    private static let schema = """
+        CREATE TABLE workspace (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, version INTEGER NOT NULL
+        ) STRICT;
+        CREATE TABLE assets (
+            id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, format TEXT NOT NULL,
+            size INTEGER NOT NULL CHECK(size >= 0), hash TEXT NOT NULL UNIQUE
+        ) STRICT;
+        CREATE TABLE entries (
+            id TEXT PRIMARY KEY, parent TEXT REFERENCES entries(id), name TEXT NOT NULL,
+            kind TEXT NOT NULL CHECK(kind IN ('folder','document','file')),
+            revision INTEGER NOT NULL, asset_id TEXT REFERENCES assets(id),
+            CHECK((kind='document' AND revision>0) OR (kind!='document' AND revision=0)),
+            CHECK((kind='file') = (asset_id IS NOT NULL))
+        ) STRICT;
+        CREATE UNIQUE INDEX sibling_names ON entries(ifnull(parent,''),name);
+        CREATE TABLE rows (
+            id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES entries(id),
+            parent_id TEXT, position INTEGER NOT NULL CHECK(position>=0), content TEXT NOT NULL,
+            UNIQUE(document_id,id),
+            FOREIGN KEY(document_id,parent_id) REFERENCES rows(document_id,id) DEFERRABLE INITIALLY DEFERRED
+        ) STRICT;
+        CREATE INDEX row_order ON rows(document_id,parent_id,position);
+        CREATE TABLE row_assets (
+            row_id TEXT REFERENCES rows(id) ON DELETE CASCADE,
+            asset_id TEXT REFERENCES assets(id), PRIMARY KEY(row_id,asset_id)
+        ) STRICT;
+        CREATE TABLE row_links (
+            row_id TEXT REFERENCES rows(id) ON DELETE CASCADE,
+            file_id TEXT REFERENCES entries(id), PRIMARY KEY(row_id,file_id)
+        ) STRICT;
+        """
+
+    init(url: URL, create: Bool) throws {
+        guard url.isFileURL, !url.lastPathComponent.isEmpty else { throw WorkspaceStoreError.invalidEntry }
+        // Foundation preserves /var aliases. SQLite NOFOLLOW needs the physical parent path.
+        guard let parent = realpath(url.deletingLastPathComponent().path, nil) else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ENOENT)
+        }
+        defer { free(parent) }
+        let root = URL(fileURLWithFileSystemRepresentation: parent, isDirectory: true, relativeTo: nil)
+            .appendingPathComponent(url.lastPathComponent, isDirectory: true)
+        let assets = root.appendingPathComponent("assets", isDirectory: true)
+        let database = root.appendingPathComponent("workspace.sqlite")
+        let files = FileManager.default
+        if create && mkdir(root.path, 0o700) != 0 {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        do {
+            if create { try files.createDirectory(at: assets, withIntermediateDirectories: false) }
+            guard try Self.isDirectory(root), try Self.isDirectory(assets) else { throw WorkspaceStoreError.corrupt }
+            let db = try WorkspaceSQL(url: database, create: create)
+            if create {
+                let name = root.deletingPathExtension().lastPathComponent
+                try db.transaction {
+                    try db.execute(Self.schema)
+                    try db.run("INSERT INTO workspace VALUES(?,?,1)", [UUID().uuidString, name])
+                }
+            }
+            let (id, name, version) = try db.one("SELECT id,name,version FROM workspace") {
+                try ($0.string(0), $0.string(1), $0.number(2))
+            }
+            guard version == 1, UUID(uuidString: id) != nil, !name.isEmpty else { throw WorkspaceStoreError.corrupt }
+            self.url = root
+            self.db = db
+            self.id = id
+            self.name = name
+            _ = try entries()
+        } catch {
+            if create { try? files.removeItem(at: root) }
+            throw error
+        }
+    }
+
+    static func isDirectory(_ url: URL) throws -> Bool {
+        try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeDirectory
+    }
+
+    func entries() throws -> [WorkspaceEntry] {
+        let result = try db.query("SELECT id,parent,name,kind,revision,asset_id FROM entries ORDER BY rowid") { row in
+            guard let kind = WorkspaceEntry.Kind(rawValue: try row.string(3)) else { throw WorkspaceStoreError.corrupt }
+            return try WorkspaceEntry(id: row.string(0), parent: row.optional(1), name: row.string(2),
+                                      kind: kind, revision: row.number(4), assetID: row.optional(5))
+        }
+        var folders: [String: WorkspaceEntry] = [:]
+        var ids: Set<String> = []
+        for entry in result {
+            guard UUID(uuidString: entry.id) != nil, ids.insert(entry.id).inserted,
+                  Self.validName(entry.name), (entry.kind == .file) == (entry.assetID != nil),
+                  entry.kind == .document ? entry.revision > 0 : entry.revision == 0 else {
+                throw WorkspaceStoreError.corrupt
+            }
+            if entry.kind == .folder { folders[entry.id] = entry }
+        }
+        // A corrupt hierarchy must never reach the outline view. Visit each folder once.
+        var checked: Set<String> = []
+        for entry in result {
+            var path: Set<String> = []
+            var parent = entry.parent
+            while let id = parent, !checked.contains(id) {
+                guard let folder = folders[id], path.insert(id).inserted else { throw WorkspaceStoreError.corrupt }
+                parent = folder.parent
+            }
+            checked.formUnion(path)
+        }
+        return result
+    }
+
+    private static func validName(_ name: String) -> Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name != "." && name != ".." &&
+        !name.contains("/") && !name.contains("\\") && name.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
+    private func validate(_ id: String?, name: String, parent: String?) throws {
+        let all = try entries()
+        guard Self.validName(name), id == nil || all.contains(where: { $0.id == id }),
+              !all.contains(where: { $0.id != id && $0.parent == parent && $0.name == name }) else {
+            throw WorkspaceStoreError.invalidEntry
+        }
+        let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+        var next = parent
+        while let current = next {
+            guard current != id, let folder = byID[current], folder.kind == .folder else {
+                throw WorkspaceStoreError.invalidEntry
+            }
+            next = folder.parent
+        }
+    }
+
+    func create(_ kind: WorkspaceEntry.Kind, name: String, parent: String?,
+                rows: [WorkspaceRow]? = nil, assetID: String? = nil) throws -> WorkspaceEntry {
+        try db.transaction {
+            try validate(nil, name: name, parent: parent)
+            guard kind == .document || rows == nil, (kind == .file) == (assetID != nil) else {
+                throw WorkspaceStoreError.invalidEntry
+            }
+            if let assetID { _ = try assetURL(assetID) }
+            let item = WorkspaceEntry(id: UUID().uuidString, parent: parent, name: name, kind: kind,
+                                      revision: kind == .document ? 1 : 0, assetID: assetID)
+            try db.run("INSERT INTO entries(id,parent,name,kind,revision,asset_id) VALUES(?,?,?,?,?,?)",
+                       [item.id, item.parent, item.name, kind.rawValue, String(item.revision), assetID])
+            if kind == .document { try writeRows(item.id, rows: rows ?? [Self.blankRow()]) }
+            return item
+        }
+    }
+
+    func update(_ id: String, name: String, parent: String?) throws {
+        try db.transaction {
+            try validate(id, name: name, parent: parent)
+            try db.run("UPDATE entries SET name=?,parent=? WHERE id=?", [name, parent, id])
+        }
+    }
+
+    func replaceFile(_ id: String, assetID: String) throws {
+        try db.transaction {
+            _ = try assetURL(assetID)
+            guard try db.one("SELECT kind FROM entries WHERE id=?", [id], { try $0.string(0) }) == "file" else {
+                throw WorkspaceStoreError.invalidEntry
+            }
+            try db.run("UPDATE entries SET asset_id=? WHERE id=?", [assetID, id])
+        }
+    }
+}
