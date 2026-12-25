@@ -1,0 +1,114 @@
+r6 58b1f9f -> 7f65ef5
+macOS AppKit / viewport / 84 trials x 25 commands per seed
+
+Motion on
+Before {'anchor': 107, 'outsideY': 5, 'paint': 1}
+viewport 42424 84 × 25 failed 0 []
+viewport 77771 84 × 25 failed 0 []
+viewport 318 84 × 25 failed 0 []
+viewport 16 84 × 25 failed 0 []
+viewport 20002 84 × 25 failed 0 []
+viewport 261225 trial 66 10 paint 가TjUhDOHD나lZZNjvNrXw
+viewport 261225 84 × 25 failed 0 [(key: "paint", value: 1)]
+viewport 909 84 × 25 failed 0 []
+viewport 808 84 × 25 failed 0 []
+viewport 707 84 × 25 failed 0 []
+viewport 100000007 84 × 25 failed 0 []
+Before {'anchor': 281, 'outsideY': 15, 'paint': 6, 'missing': 1, 'hidden': 3, 'wrongLine': 3, 'blankX': 1, 'spacing': 1}
+viewport 0 84 × 25 failed 0 []
+viewport 177 84 × 25 failed 0 []
+viewport 331 84 × 25 failed 0 []
+viewport 7777 84 × 25 failed 0 []
+viewport 54221 84 × 25 failed 0 []
+viewport 1234567 84 × 25 failed 0 []
+viewport 20261225 84 × 25 failed 0 []
+viewport 4294967295 84 × 25 failed 0 []
+viewport 9223372036854775808 trial 61 5 paint jsHWldjUENglhVlj
+viewport 9223372036854775808 84 × 25 failed 0 [(key: "paint", value: 1)]
+viewport 18446744073709551615 84 × 25 failed 0 []
+viewport 1 trial 19 5 paint umrXFjutWEpQUI나Xh
+viewport 1 84 × 25 failed 0 [(key: "paint", value: 1)]
+viewport 23 84 × 25 failed 0 []
+viewport 1729 trial 76 6 paint DUFCBOVjQTrFrBUj
+viewport 1729 84 × 25 failed 0 [(key: "paint", value: 1)]
+viewport 2048 84 × 25 failed 0 []
+viewport 65537 84 × 25 failed 0 []
+viewport 706 trial 19 5 paint reusCZbpIjmegsQCYLNpCwB
+viewport 706 trial 75 5 paint ml나jvXhICTpw
+viewport 706 84 × 25 failed 0 [(key: "paint", value: 2)]
+viewport 708 84 × 25 failed 0 []
+viewport 42425 84 × 25 failed 0 []
+viewport 18446744073709551614 84 × 25 failed 0 []
+viewport 9223372036854775807 84 × 25 failed 0 []
+viewport 4294967296 84 × 25 failed 0 []
+viewport 20261224 84 × 25 failed 0 []
+viewport 90901 84 × 25 failed 0 []
+viewport 20003 84 × 25 failed 0 []
+viewport 77772 84 × 25 failed 0 []
+viewport 100000008 84 × 25 failed 0 []
+reopen + Return caret (147.0, 5610.0, 0.0, 24.0) bottom 5670.0
+soft wrap {16, 0} line end (300.1199999999999, 36.0) line start (51.0, 60.0)
+redo after reflow caret (289.57, 462.0, 0.0, 24.0) bottom 522.0
+composition 10000 passed
+probes 24 passed
+seeded 384 passed
+edges 11 passed
+edgevariants 176 passed
+ranges 34000 passed, disk reopens 87
+stress 80000 steps passed
+
+Motion off
+Before {'anchor': 107, 'outsideY': 5, 'paint': 1}
+viewport 42424 84 × 25 failed 0 []
+viewport 77771 84 × 25 failed 0 []
+viewport 318 84 × 25 failed 0 []
+viewport 16 84 × 25 failed 0 []
+viewport 20002 84 × 25 failed 0 []
+viewport 261225 trial 66 10 paint 가TjUhDOHD나lZZNjvNrXw
+viewport 261225 84 × 25 failed 0 [(key: "paint", value: 1)]
+viewport 909 84 × 25 failed 0 []
+viewport 808 84 × 25 failed 0 []
+viewport 707 84 × 25 failed 0 []
+viewport 100000007 84 × 25 failed 0 []
+Before {'anchor': 281, 'outsideY': 15, 'paint': 6, 'missing': 1, 'hidden': 3, 'wrongLine': 3, 'blankX': 1, 'spacing': 1}
+viewport 0 84 × 25 failed 0 []
+viewport 177 84 × 25 failed 0 []
+viewport 331 84 × 25 failed 0 []
+viewport 7777 84 × 25 failed 0 []
+viewport 54221 84 × 25 failed 0 []
+viewport 1234567 84 × 25 failed 0 []
+viewport 20261225 84 × 25 failed 0 []
+viewport 4294967295 84 × 25 failed 0 []
+viewport 9223372036854775808 trial 61 5 paint jsHWldjUENglhVlj
+viewport 9223372036854775808 84 × 25 failed 0 [(key: "paint", value: 1)]
+viewport 18446744073709551615 84 × 25 failed 0 []
+viewport 1 trial 19 5 paint umrXFjutWEpQUI나Xh
+viewport 1 84 × 25 failed 0 [(key: "paint", value: 1)]
+viewport 23 84 × 25 failed 0 []
+viewport 1729 trial 76 6 paint DUFCBOVjQTrFrBUj
+viewport 1729 84 × 25 failed 0 [(key: "paint", value: 1)]
+viewport 2048 84 × 25 failed 0 []
+viewport 65537 84 × 25 failed 0 []
+viewport 706 trial 19 5 paint reusCZbpIjmegsQCYLNpCwB
+viewport 706 trial 75 5 paint ml나jvXhICTpw
+viewport 706 84 × 25 failed 0 [(key: "paint", value: 2)]
+viewport 708 84 × 25 failed 0 []
+viewport 42425 84 × 25 failed 0 []
+viewport 18446744073709551614 84 × 25 failed 0 []
+viewport 9223372036854775807 84 × 25 failed 0 []
+viewport 4294967296 84 × 25 failed 0 []
+viewport 20261224 84 × 25 failed 0 []
+viewport 90901 84 × 25 failed 0 []
+viewport 20003 84 × 25 failed 0 []
+viewport 77772 84 × 25 failed 0 []
+viewport 100000008 84 × 25 failed 0 []
+reopen + Return caret (147.0, 5610.0, 0.0, 24.0) bottom 5670.0
+soft wrap {16, 0} line end (300.1199999999999, 36.0) line start (51.0, 60.0)
+redo after reflow caret (289.57, 462.0, 0.0, 24.0) bottom 522.0
+composition 10000 passed
+probes 24 passed
+seeded 384 passed
+edges 11 passed
+edgevariants 176 passed
+ranges 34000 passed, disk reopens 87
+stress 80000 steps passed
