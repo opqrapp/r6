@@ -182,6 +182,24 @@ private let sample = "가나다라마바사아자차카타파하"
     precondition(cursor.height > 0 && cursor.minY >= view.visibleRect.minY && cursor.maxY <= view.visibleRect.maxY)
 }
 
+// Shortened from 1729/76 and 9223372036854775808/61. Inspect the natural
+// draw before scrolling or taking a snapshot can refresh the last visible row.
+@MainActor func multilineHandles() throws {
+    for (scenario, path) in [(6, "UCjBUj"), (5, "jsWjUENlhj")] {
+        try startViewport(scenario)
+        for op in path {
+            try performViewport(op)
+            settle(0.001)
+        }
+        settle(0.025)
+        let visible = view.visibleRect
+        let rows = view.visibleRows().filter { visible.contains($0.handle) }
+        let missing = rows.filter { view.paintedHandle(for: $0) != $0.handle }
+        print("multiline", path, "visible", rows.count, "unpainted", missing.map(\.index))
+        precondition(!rows.isEmpty && missing.isEmpty, path)
+    }
+}
+
 @MainActor private func viewportObservations() -> Set<String> {
     let position = view.selectedRange().location
     let visible = view.visibleRect
@@ -216,8 +234,7 @@ private let sample = "가나다라마바사아자차카타파하"
     return found
 }
 
-// Count each defect once per trial. A paint-only difference can be a subpixel
-// rounding error in the cached fragment and stays visible in the diagnostics.
+// Count each confirmed defect once per trial, including missing or stale controls.
 @MainActor func viewportStress(seed: UInt64) throws -> Int {
     let pool = Array("UUUDDNNTOudBBFZZYLRllrrsqeiXAX가나bfkvPQCCEIHHppggjjWVmmhtw")
     var random = EditRandom(state: seed)
@@ -245,7 +262,7 @@ private let sample = "가나다라마바사아자차카타파하"
                     seen.insert(issue)
                 }
             }
-            if !seen.subtracting(["paint"]).isEmpty { failed += 1 }
+            if !seen.isEmpty { failed += 1 }
         }
     }
     print("viewport", seed, "84 × 25 failed", failed, counts.sorted { $0.key < $1.key })
