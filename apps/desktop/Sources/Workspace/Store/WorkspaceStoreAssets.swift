@@ -112,3 +112,50 @@ extension WorkspaceStore {
         return stored
     }
 }
+
+extension WorkspaceStore {
+    private func syncAssetID(_ asset: SyncAsset) throws -> String? {
+        try asset.validate()
+        return try db.query("SELECT id,size FROM assets WHERE hash=?", [asset.hash]) {
+            guard try $0.number(1) == asset.size else { throw WorkspaceStoreError.missingAsset }
+            return try $0.string(0)
+        }.first
+    }
+
+    func syncAssetURL(_ asset: SyncAsset) throws -> URL? {
+        try syncAssetID(asset).map(assetURL)
+    }
+
+    // The worker verified the digest off the main thread. Never derive a local
+    // path or UUID from a remote filename, hash or replica-specific identifier.
+    func installSyncAssets(_ assets: [SyncAsset], files: [String: URL],
+                           installed: inout [URL]) throws -> [String: String] {
+        var ids: [String: String] = [:]
+        for asset in assets {
+            if let existing = try syncAssetID(asset) {
+                _ = try assetURL(existing)
+                ids[asset.hash] = existing
+                continue
+            }
+            guard let source = files[asset.hash], source.isFileURL else { throw WorkspaceStoreError.missingAsset }
+            let manager = FileManager.default
+            let attributes = try manager.attributesOfItem(atPath: source.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular,
+                  (attributes[.size] as? NSNumber)?.int64Value == asset.size else {
+                throw WorkspaceStoreError.missingAsset
+            }
+            let id = UUID().uuidString
+            let target = try assetPath(id)
+            try manager.moveItem(at: source, to: target)
+            installed.append(target)
+            let file = try FileHandle(forWritingTo: target)
+            try file.synchronize()
+            try file.close()
+            try db.run("INSERT INTO assets(id,path,format,size,hash) VALUES(?,?,?,?,?)",
+                       [id, "assets/\(id)", asset.format, String(asset.size), asset.hash])
+            _ = try assetURL(id)
+            ids[asset.hash] = id
+        }
+        return ids
+    }
+}

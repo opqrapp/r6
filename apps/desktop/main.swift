@@ -52,6 +52,12 @@ let recent = NSMenu(title: "최근 워크스페이스")
 recent.delegate = workspaceApp
 file.addItem(withTitle: recent.title, action: nil, keyEquivalent: "").submenu = recent
 file.addItem(.separator())
+file.command("동기화 설정…", #selector(WorkspaceWindow.configureSync(_:)))
+file.command("지금 동기화", #selector(WorkspaceWindow.retrySync(_:)))
+file.command("동기화 일시 정지", #selector(WorkspaceWindow.toggleSync(_:)))
+file.addItem(withTitle: "서버에서 워크스페이스 가져오기…", action: #selector(WorkspaceApplication.downloadWorkspace(_:)),
+             keyEquivalent: "").target = workspaceApp
+file.addItem(.separator())
 file.addItem(withTitle: "새 문서", action: #selector(WorkspaceApplication.newDocumentHere(_:)), keyEquivalent: "n").target = workspaceApp
 file.command("새 폴더…", #selector(WorkspaceWindow.newWorkspaceFolder(_:)), "n", [.option, .command])
 file.command("파일 추가…", #selector(WorkspaceWindow.addFile(_:)))

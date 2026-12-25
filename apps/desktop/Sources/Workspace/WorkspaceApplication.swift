@@ -17,6 +17,7 @@ final class WorkspaceButton: NSButton {
 @MainActor
 final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     private var windows: [WorkspaceWindow] = []
+    private var downloading: Task<Void, Never>?
     private let defaults: UserDefaults
     private let defaultWorkspace: URL
     private let recentKey = "r6.recentWorkspaces"
@@ -67,7 +68,9 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     }
 
     func prepareToQuit() -> Bool {
-        windows.allSatisfy { $0.prepareToClose() }
+        guard windows.allSatisfy({ $0.prepareToClose() }) else { return false }
+        downloading?.cancel()
+        return true
     }
 
     @objc func createWorkspace(_ sender: Any?) {
@@ -89,6 +92,42 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         panel.treatsFilePackagesAsDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         open(url)
+    }
+
+    @objc func downloadWorkspace(_ sender: Any?) {
+        guard downloading == nil else { return }
+        do {
+            guard let endpoint = try SyncDialog.download(sender as? SyncBinding).prompt() else { return }
+            let panel = NSSavePanel()
+            panel.title = "서버에서 가져올 워크스페이스의 저장 위치"
+            panel.nameFieldStringValue = "서버 사본.r6workspace"
+            panel.prompt = "가져오기"
+            panel.allowedContentTypes = [.r6Workspace]
+            panel.canCreateDirectories = true
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            let progress = NSAlert()
+            progress.messageText = "서버에서 워크스페이스를 가져오는 중…"
+            progress.addButton(withTitle: "취소")
+            let parent = NSApp.mainWindow
+            downloading = Task { [weak self] in
+                guard let self else { return }
+                var failure: Error?
+                do { try await SyncDownload.save(endpoint, to: url) }
+                catch { failure = error }
+                downloading = nil
+                if let parent, parent.attachedSheet === progress.window {
+                    parent.endSheet(progress.window, returnCode: .stop)
+                }
+                guard !Task.isCancelled else { return }
+                if let failure { report(failure) } else { open(url) }
+            }
+            if let parent {
+                let task = downloading
+                progress.beginSheetModal(for: parent) { result in
+                    if result != .stop { task?.cancel() }
+                }
+            }
+        } catch { report(error) }
     }
 
     @objc func newDocumentHere(_ sender: Any?) {

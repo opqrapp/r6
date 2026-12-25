@@ -78,7 +78,7 @@ extension WorkspaceStore {
         try db.transaction(write: false) { try snapshot(id) }
     }
 
-    private func snapshot(_ id: String) throws -> WorkspaceSnapshot {
+    func snapshot(_ id: String, collect: ((SyncRow) -> Void)? = nil) throws -> WorkspaceSnapshot {
         let revision = try revision(of: id)
         let records = try storedRows(id)
         guard revision > 0, !records.isEmpty else { throw WorkspaceStoreError.corrupt }
@@ -100,6 +100,7 @@ extension WorkspaceStore {
             var expected = References()
             try expected.collect(content)
             guard expected == (refs[record.id] ?? References()) else { throw WorkspaceStoreError.corrupt }
+            collect?(SyncRow(id: record.id, parent: record.parent, position: record.position, content: content))
             rows.append(WorkspaceRow(id: record.id, depth: depth, content: content))
             if let branch = children.removeValue(forKey: record.id) {
                 for child in branch.reversed() { pending.append((child, depth + 1)) }
@@ -124,10 +125,26 @@ extension WorkspaceStore {
         }
     }
 
+    // Incoming IDs may move between documents only after an explicit source removal.
+    func applyRemoteRow(_ row: SyncRow, document: String) throws {
+        var refs = References()
+        try refs.collect(row.content)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let json = String(decoding: try encoder.encode(row.content), as: UTF8.self)
+        try db.run("""
+            INSERT INTO rows(id,document_id,parent_id,position,content) VALUES(?,?,?,?,?)
+            ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id,
+                position=excluded.position,content=excluded.content
+            WHERE rows.document_id=excluded.document_id
+            """, [row.id, document, row.parent, String(row.position), json])
+        guard db.changed() else { throw WorkspaceStoreError.conflict }
+        try updateReferences(row.id, refs)
+    }
+
     // Only called inside a transaction. An INSERT (never an upsert) cannot take
     // ownership of another document's row, even if an old undo stack refers to it.
-    @discardableResult
-    func writeRows(_ document: String, rows: [WorkspaceRow]) throws -> Bool {
+    func writeRows(_ document: String, rows: [WorkspaceRow]) throws -> LocalEdit {
         guard !rows.isEmpty else { throw WorkspaceStoreError.invalidRows }
         var existing: [String: StoredRow] = [:]
         for record in try storedRows(document) { existing[record.id] = record }
@@ -136,7 +153,7 @@ extension WorkspaceStore {
         var path: [String] = []
         var positions: [String?: Int] = [:]
         var seen = Set<String>()
-        var changed = false
+        var edit = LocalEdit(id: document)
         for row in rows {
             guard UUID(uuidString: row.id) != nil, seen.insert(row.id).inserted,
                   (0...path.count).contains(row.depth) else { throw WorkspaceStoreError.invalidRows }
@@ -161,13 +178,15 @@ extension WorkspaceStore {
             if contentChanged && (old != nil || !refs.assets.isEmpty || !refs.links.isEmpty) {
                 try updateReferences(row.id, refs)
             }
-            changed = true
+            edit.rows.append(SyncRow(id: row.id, parent: parent, position: position, content: row.content))
+            if old == nil || old?.parent != parent || old?.position != position { edit.layoutChanged = true }
         }
         for id in existing.keys { try db.run("DELETE FROM rows WHERE id=? AND document_id=?", [id, document]) }
-        return changed || !existing.isEmpty
+        edit.removed = existing.keys.sorted()
+        return edit
     }
 
-    private func advance(_ id: String, _ current: Int64) throws -> Int64 {
+    func advance(_ id: String, _ current: Int64) throws -> Int64 {
         let (next, overflow) = current.addingReportingOverflow(1)
         guard !overflow else { throw WorkspaceStoreError.corrupt }
         try db.run("UPDATE entries SET revision=? WHERE id=?", [String(next), id])
@@ -175,9 +194,11 @@ extension WorkspaceStore {
     }
 
     func save(_ id: String, revision: Int64, rows: [WorkspaceRow]) throws -> Int64 {
-        try db.transaction {
+        try localWrite { edits in
             guard try self.revision(of: id) == revision else { throw WorkspaceStoreError.conflict }
-            guard try writeRows(id, rows: rows) else { return revision }
+            let edit = try writeRows(id, rows: rows)
+            guard !edit.rows.isEmpty || !edit.removed.isEmpty else { return revision }
+            edits.append(edit)
             return try advance(id, revision)
         }
     }
@@ -186,7 +207,7 @@ extension WorkspaceStore {
                   targetRevision: Int64, copy: Bool,
                   validateTarget: ([WorkspaceRow]) throws -> Void = { _ in }) throws {
         guard from != to else { throw WorkspaceStoreError.invalidRows }
-        try db.transaction {
+        try localWrite { edits in
             let source = try snapshot(from)
             let target = try snapshot(to)
             guard source.revision == revision, target.revision == targetRevision else {
@@ -207,10 +228,10 @@ extension WorkspaceStore {
             if !copy {
                 remaining.removeSubrange(start..<end)
                 if remaining.isEmpty { remaining.append(Self.blankRow()) }
-                try writeRows(from, rows: remaining)
+                edits.append(try writeRows(from, rows: remaining))
                 _ = try advance(from, revision)
             }
-            try writeRows(to, rows: combined)
+            edits.append(try writeRows(to, rows: combined))
             _ = try advance(to, targetRevision)
         }
     }

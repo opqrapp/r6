@@ -7,6 +7,7 @@ final class WorkspaceStore {
     let id: String
     let name: String
     let db: WorkspaceSQL
+    var onSyncQueued: (() -> Void)?
 
     private static let schema = """
         CREATE TABLE workspace (
@@ -70,7 +71,9 @@ final class WorkspaceStore {
             let (id, name, version) = try db.one("SELECT id,name,version FROM workspace") {
                 try ($0.string(0), $0.string(1), $0.number(2))
             }
-            guard version == 1, UUID(uuidString: id) != nil, !name.isEmpty else { throw WorkspaceStoreError.corrupt }
+            guard (1...2).contains(version), UUID(uuidString: id) != nil, !name.isEmpty else {
+                throw WorkspaceStoreError.corrupt
+            }
             self.url = root
             self.db = db
             self.id = id
@@ -86,7 +89,7 @@ final class WorkspaceStore {
         try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeDirectory
     }
 
-    func entries() throws -> [WorkspaceEntry] {
+    func entries(onCycle: WorkspaceStoreError = .corrupt) throws -> [WorkspaceEntry] {
         let result = try db.query("SELECT id,parent,name,kind,revision,asset_id FROM entries ORDER BY rowid") { row in
             guard let kind = WorkspaceEntry.Kind(rawValue: try row.string(3)) else { throw WorkspaceStoreError.corrupt }
             return try WorkspaceEntry(id: row.string(0), parent: row.optional(1), name: row.string(2),
@@ -108,7 +111,8 @@ final class WorkspaceStore {
             var path: Set<String> = []
             var parent = entry.parent
             while let id = parent, !checked.contains(id) {
-                guard let folder = folders[id], path.insert(id).inserted else { throw WorkspaceStoreError.corrupt }
+                guard let folder = folders[id] else { throw WorkspaceStoreError.corrupt }
+                guard path.insert(id).inserted else { throw onCycle }
                 parent = folder.parent
             }
             checked.formUnion(path)
@@ -139,7 +143,7 @@ final class WorkspaceStore {
 
     func create(_ kind: WorkspaceEntry.Kind, name: String, parent: String?,
                 rows: [WorkspaceRow]? = nil, assetID: String? = nil) throws -> WorkspaceEntry {
-        try db.transaction {
+        try localWrite { edits in
             try validate(nil, name: name, parent: parent)
             guard kind == .document || rows == nil, (kind == .file) == (assetID != nil) else {
                 throw WorkspaceStoreError.invalidEntry
@@ -149,25 +153,29 @@ final class WorkspaceStore {
                                       revision: kind == .document ? 1 : 0, assetID: assetID)
             try db.run("INSERT INTO entries(id,parent,name,kind,revision,asset_id) VALUES(?,?,?,?,?,?)",
                        [item.id, item.parent, item.name, kind.rawValue, String(item.revision), assetID])
-            if kind == .document { try writeRows(item.id, rows: rows ?? [Self.blankRow()]) }
+            let edit = kind == .document ? try writeRows(item.id, rows: rows ?? [Self.blankRow()]) : LocalEdit(id: item.id)
+            edits.append(edit)
             return item
         }
     }
 
     func update(_ id: String, name: String, parent: String?) throws {
-        try db.transaction {
+        try localWrite { edits in
             try validate(id, name: name, parent: parent)
-            try db.run("UPDATE entries SET name=?,parent=? WHERE id=?", [name, parent, id])
+            try db.run("UPDATE entries SET name=?,parent=? WHERE id=? AND (name!=? OR parent IS NOT ?)",
+                       [name, parent, id, name, parent])
+            if db.changed() { edits.append(LocalEdit(id: id)) }
         }
     }
 
     func replaceFile(_ id: String, assetID: String) throws {
-        try db.transaction {
+        try localWrite { edits in
             _ = try assetURL(assetID)
             guard try db.one("SELECT kind FROM entries WHERE id=?", [id], { try $0.string(0) }) == "file" else {
                 throw WorkspaceStoreError.invalidEntry
             }
-            try db.run("UPDATE entries SET asset_id=? WHERE id=?", [assetID, id])
+            try db.run("UPDATE entries SET asset_id=? WHERE id=? AND asset_id!=?", [assetID, id, assetID])
+            if db.changed() { edits.append(LocalEdit(id: id)) }
         }
     }
 }
