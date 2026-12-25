@@ -8,8 +8,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const schema = `
@@ -33,14 +35,26 @@ CREATE INDEX IF NOT EXISTS row_order ON rows(document,parent,position);
 // Open only for the duration of one transaction. Subscribers hold no SQLite state.
 func openDB(ctx context.Context, dir string) (*sql.DB, error) {
 	path := filepath.Join(dir, "workspace.sqlite")
+	// Start in WAL mode so Litestream can attach during the first write.
 	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path),
-		RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)"}
+		RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"}
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.ExecContext(ctx, schema); err != nil {
+	// Simultaneous creators can hit SQLITE_BUSY immediately during the WAL
+	// transition. Only retry idempotent setup, never the user's transaction.
+	_, err = db.ExecContext(ctx, schema)
+	if code, ok := errors.AsType[*sqlite.Error](err); ok && code.Code() == sqlite3.SQLITE_BUSY {
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+			_, err = db.ExecContext(ctx, schema)
+		}
+	}
+	if err != nil {
 		db.Close()
 		return nil, err
 	}
