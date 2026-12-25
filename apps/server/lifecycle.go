@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"runtime"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -57,11 +58,21 @@ func (s *server) run(httpServer *http.Server, addr string, activated bool) error
 		return err
 	}
 	fmt.Printf("http://%s\n", listener.Addr())
+	var connections sync.WaitGroup
 	if activated {
 		// Only new backend connections can wait on the shared socket during a restart.
 		httpServer.SetKeepAlivesEnabled(false)
+		httpServer.ConnState = func(_ net.Conn, state http.ConnState) {
+			switch state {
+			case http.StateNew:
+				connections.Add(1)
+			case http.StateClosed, http.StateHijacked:
+				connections.Done()
+			}
+		}
+	} else {
+		httpServer.RegisterOnShutdown(func() { close(s.stopping) })
 	}
-	httpServer.RegisterOnShutdown(func() { close(s.stopping) })
 	done := make(chan error, 1)
 	go func() { done <- httpServer.Serve(listener) }()
 	select {
@@ -78,5 +89,34 @@ func (s *server) run(httpServer *http.Server, addr string, activated bool) error
 	for s.transfers.Load() != 0 && time.Now().Before(until) {
 		time.Sleep(25 * time.Millisecond)
 	}
-	return httpServer.Shutdown(deadline)
+	if !activated {
+		return httpServer.Shutdown(deadline)
+	}
+
+	// Shutdown would discard accepted requests still reading their headers.
+	// Close only our copy of the listener. systemd queues new connections.
+	if err := listener.Close(); err != nil {
+		return err
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, net.ErrClosed) {
+			return fmt.Errorf("stopping socket listener: %w", err)
+		}
+	case <-deadline.Done():
+		return deadline.Err()
+	}
+	// Serve calls StateNew synchronously, so no more connections can join.
+	close(s.stopping)
+	drained := make(chan struct{})
+	go func() {
+		connections.Wait()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+		return nil
+	case <-deadline.Done():
+		return deadline.Err()
+	}
 }

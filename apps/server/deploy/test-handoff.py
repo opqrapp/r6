@@ -1,7 +1,7 @@
 """Exercise socket activation on macOS and Linux without a VM, systemd or user data."""
 from contextlib import contextmanager
 import hashlib
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPResponse
 import json
 import os
 from pathlib import Path
@@ -143,6 +143,22 @@ def stop_during_upload(port, process):
     receive(upload, 204)
 
 
+def stop_during_headers(port, process):
+    probe = request(port, "GET", STATUS + "?wait=20", token=PROBE)
+    with socket.create_connection(("127.0.0.1", port), timeout=6) as delayed:
+        headers = f"HEAD {STATUS} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {PROBE}\r\n"
+        delayed.sendall(headers.encode())
+        # A later HEAD confirms the server accepted the incomplete request before SIGTERM.
+        receive(request(port, "HEAD", STATUS, token=PROBE), 204)
+        assert not select.select([probe.sock], [], [], 0)[0], "probe returned before shutdown"
+        process.terminate()
+        assert payload(probe) == EMPTY
+        delayed.sendall(b"\r\n")
+        with HTTPResponse(delayed, method="HEAD") as response:
+            response.begin()
+            assert response.status == 204 and response.will_close, response.status
+
+
 def exercise(binary, listener, data):
     listener.bind(("127.0.0.1", 0))
     listener.listen(512)
@@ -191,7 +207,7 @@ def exercise(binary, listener, data):
             "events": [event(1, SEED), event(2, EDIT)], "hasMore": False,
         }
         assert receive(request(port, "GET", ASSET))[0] == b"abc"
-        process.terminate()
+        stop_during_headers(port, process)
         assert process.wait(timeout=7) == 0
     check_lock(data, False)
 
