@@ -32,11 +32,19 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으�
 
 | 앱 | 빌드 및 실행 | 앱 위치 | 기본 동기화 서버 |
 | --- | --- | --- | --- |
-| r6 Dev | `./script/build_and_run.sh` | `dist/dev/r6 Dev.app` | `http://127.0.0.1:8787` |
+| r6 Dev (원본 체크아웃) | `./script/build_and_run.sh` | `dist/dev/r6 Dev.app` | `http://127.0.0.1:8787` |
+| r6 Dev · 워크트리명 | `./script/build_and_run.sh` | `dist/dev/r6 Dev.app` | 로컬 전용 |
+| r6 Dev Sync · 워크트리명 | `./script/build_and_run.sh --with-sync` | `dist/dev-sync/r6 Dev Sync.app` | 앱이 실행한 전용 서버 |
 | r6 Beta | `./script/build_and_run.sh --channel beta` | `dist/beta/r6 Beta.app` | `https://r6-beta.exe.xyz` |
 | r6 | `./script/build_and_run.sh --channel prod` | `dist/prod/r6.app` | `https://r6-prod.exe.xyz` |
 
 빌드만 하려면 `--build`를 추가합니다. [앱별 데이터와 서버 운영](docs/sync-environments.md)에서 workkit 인증과 배포·백업 방법을 확인하세요.
+
+### 여러 워크트리에서 개발하기
+
+추가 워크트리에서는 **Run**으로 해당 워크트리의 로컬 전용 앱을 엽니다. 동기화까지 확인하려면 같은 디렉터리에서 `./script/build_and_run.sh --with-sync`를 실행하세요. Go 1.27이 필요합니다. 두 앱을 동시에 열 수 있으며 워크스페이스, 최근 목록, 설정이 분리됩니다.
+
+동기화 앱에서 **파일 → 동기화 설정… → 동기화 시작**을 누르세요. 연결 후 같은 설정에서 **서버판 따로 가져오기…**로 사본을 열면 두 창의 변경 사항을 비교할 수 있습니다. 워크트리를 제거하기 전에 `./script/build_and_run.sh --stop`으로 이 워크트리의 두 앱과 서버를 종료하세요. [자료 보관 위치와 격리 범위](docs/sync-environments.md#추가-워크트리에서-개발할-때)를 확인하세요.
 
 ## 여러 Mac에서 동기화
 
@@ -53,7 +61,7 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 ./script/build_and_run.sh --verify
 ```
 
-첫 명령은 [파일 길이 검사](script/check_structure.sh) 후 Blood 테스트와 Swift 연동, 조합·편집, 파일 저장·재열기 검사를 실행합니다. 워크스페이스에서는 문서 전환, 첨부와 링크, 저장 충돌과 문서 간 가지 이동도 검사합니다. Blood 0.0.22 테스트 링커가 macOS 27 SDK의 일부 타깃을 읽지 못해, 설치되어 있으면 Command Line Tools의 26.5 SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
+첫 명령은 [파일 길이 검사](script/check_structure.sh) 후 Blood 테스트와 Swift 연동, 조합·편집, 파일 저장·재열기, [워크트리별 앱 격리 검사](Tests/WorktreeDev)를 실행합니다. 워크스페이스에서는 문서 전환, 첨부와 링크, 저장 충돌과 문서 간 가지 이동도 검사합니다. Blood 0.0.22 테스트 링커가 macOS 27 SDK의 일부 타깃을 읽지 못해, 설치되어 있으면 Command Line Tools의 26.5 SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
 
 `--sync`를 붙이면 Go 1.27로 서버 테스트와 빌드를 실행하고, 임시 포트와 임시 워크스페이스로 [Swift와 Go의 왕복 동기화](apps/desktop/Tests/Workspace/Sync/SyncRoundTrip.swift)를 검사합니다. 실행 중인 서버나 개인 인증 토큰은 필요하지 않습니다.
 

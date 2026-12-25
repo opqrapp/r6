@@ -2,11 +2,21 @@
 
 | 채널 | 번들 ID | 데이터 | 접속 주소 |
 | --- | --- | --- | --- |
-| dev | `com.opqrapp.r6.dev` | 로컬 테스트 | `http://127.0.0.1:8787` 또는 직접 지정한 서버 |
+| 원본 dev | `com.opqrapp.r6.dev` | 로컬 테스트 | `http://127.0.0.1:8787` 또는 직접 지정한 서버 |
+| 워크트리 dev | `com.opqrapp.r6.dev.<UUID>` | 워크트리별 로컬 편집 | 연결 불가 |
+| 워크트리 dev 동기화 | `com.opqrapp.r6.dev.<UUID>.sync` | 동기화 실험 | 전용 루프백 주소 |
 | beta | `com.opqrapp.r6.beta` | 시험 데이터 | `https://r6-beta.exe.xyz` |
 | prod | `com.opqrapp.r6.prod` | 개인 실사용 | `https://r6-prod.exe.xyz` |
 
-## 처음 연결할 때
+## 추가 워크트리에서 개발할 때
+
+- 기본 실행과 `--with-sync`는 각각 `~/Library/Application Support/<번들 ID>/Workspaces/`에 독립된 공간을 만듭니다. 워크트리 전용 앱은 해당 폴더에서만 워크스페이스를 열거나 만들 수 있습니다. 기존 자료는 자동으로 가져오지 않습니다. 별도로 여는 단일 `.r6` 파일은 기존처럼 원본에 저장되므로 실험에는 복사본을 쓰세요.
+- 워크트리의 Git 관리 디렉터리에 처음 발급한 `r6-dev-id`를 보관합니다. 브랜치를 바꾸거나 빌드 캐시를 비워도 유지됩니다. 워크트리를 제거한 뒤 같은 경로에 다시 만들면 새 ID를 발급합니다. 베타와 운영 채널은 어디서 빌드해도 기존 채널의 데이터를 사용합니다.
+- `./script/build_and_run.sh --with-sync`는 전용 서버를 앱과 함께 시작합니다. 첫 실행에 빈 포트를 할당하고 서버 데이터와 포트를 해당 앱의 `Server/`에 보존합니다. 인증 토큰은 실행할 때마다 새로 만들며 workkit이나 키체인을 사용하지 않습니다. 처음에는 **동기화 시작**을 눌러 연결하고, 재실행 때는 연결된 공간의 동기화를 이어갑니다.
+- 서버는 앱이 종료되면 함께 멈춥니다. 저장한 포트가 사용 중이면 다른 서버에 접속하지 않고 시작을 중단합니다. 포트 사용이 끝난 뒤 다시 실행하세요. 기존 연결 정보에 주소가 들어 있으므로 `Server/port`를 변경하지 마세요.
+- `./script/build_and_run.sh --stop`은 이 워크트리의 개발 앱 두 개만 종료하고 보관 경로를 출력합니다. 워크트리를 지워도 두 앱의 자료와 미전송 변경은 남습니다.
+
+## 원본 dev와 베타·운영 앱을 처음 연결할 때
 
 앱은 채널별로 `~/Library/Application Support/<번들 ID>/` 아래에 기본 워크스페이스를 만듭니다. 기존 `com.opqrapp.r6` 폴더와 키체인은 자동 이전하지 않습니다. 예전 앱의 창을 모두 닫은 뒤 필요한 파일을 직접 여세요. 개발·베타 실험에는 별도 사본을 사용하세요. 로컬 파일은 첫 연결까지 업로드하지 않습니다.
 
@@ -18,7 +28,7 @@
 
 Python 3.11 이상과 uv, Go 1.27, OpenSSL, workkit의 fnox + age 환경을 사용합니다. `~/prjs/personal/workkit`에서 `./workkit env setup r6` 후 `./workkit env check r6`로 확인합니다. 새 Mac은 workkit의 age 개인키가 별도로 필요합니다.
 
-- `dev`가 개발 워크트리에 연결됩니다. `./script/server.sh dev run`은 이 Mac의 8787 포트에서 실행합니다. Control-C로 종료합니다.
+- 원본 체크아웃에서만 `./script/server.sh dev run`으로 이 Mac의 8787 포트에 개발 서버를 띄웁니다. Control-C로 종료합니다.
 - `infra`의 `EXE_TOKEN`은 [관리용 API 키](https://exe.dev/docs/https-api)입니다. `./workkit env set r6 EXE_TOKEN -e infra`의 숨김 입력으로 교체합니다. VM 생성 때 `new`, 준비 때 `share port`와 `ssh-key generate-api-key`, 평소에는 `ls`, `share show`, `ssh r6-beta`, `ssh r6-prod` 권한이 필요합니다. 삭제 권한은 필요 없습니다.
 - `dev`, `beta`, `prod` 각각 독립적인 64자리 16진수 `R6_SYNC_TOKEN`을 저장합니다. VM에는 해당 채널 동기화 토큰만 설치합니다. 변경하면 서버도 다시 배포하세요.
 - `init`은 누락된 `EXE_VM_TOKEN`만 [VM의 8787 포트로 제한](https://exe.dev/docs/https-tokens-for-vms)해 1년 기한으로 발급합니다. 만료 전 같은 제한의 새 값을 `./workkit env set r6 EXE_VM_TOKEN -e beta` 또는 `-e prod`로 교체하고 모든 Mac에서 재인증한 뒤 이전 키를 폐기합니다.
