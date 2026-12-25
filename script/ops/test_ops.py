@@ -3,17 +3,143 @@
 # dependencies = ["exedev==0.7.0", "httpx>=0.27,<1"]
 # ///
 import hashlib
+import os
 from pathlib import Path
+import subprocess
 import tempfile
 from threading import Event
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import httpx
 
 import handoff
 import release
 import server
+
+
+def mock_go(command, **kwargs):
+    assert command[:2] == ["go", "build"] and kwargs["check"]
+    binary = command[command.index("-o") + 1]
+    assert binary.is_absolute() and not binary.exists()
+    binary.write_bytes(b"new build")
+
+
+class DeployCredentials(unittest.TestCase):
+    def setUp(self):
+        env = dict(GITHUB_ACTIONS="true", R6_CI_DEPLOY="beta", EXE_TOKEN="infra",
+                   EXE_VM_TOKEN="proxy", R6_SYNC_TOKEN="a"*64)
+        self.enterContext(patch.dict(os.environ, env, clear=True))
+        self.enterContext(patch.object(server.sys, "argv", ["server.py", "beta", "deploy"]))
+        self.enterContext(patch.object(os, "umask"))
+        self.client = self.enterContext(patch.object(server.exedev, "Client"))
+        self.workkit = self.enterContext(patch.object(server, "workkit", side_effect=AssertionError))
+        self.vm = Mock(https_url="https://test.invalid")
+        self.enterContext(patch.object(server, "private_vm", return_value=self.vm))
+        self.build = self.enterContext(patch.object(server, "release", return_value=({}, "hash")))
+        self.deploy = self.enterContext(patch.object(handoff, "deploy"))
+        self.receipt = self.enterContext(patch.object(server, "record_handoff"))
+
+    def test_ci_requires_explicit_matching_deploy_and_all_secrets(self):
+        for key in ("GITHUB_ACTIONS", "R6_CI_DEPLOY", *server.KEYS):
+            with self.subTest(missing=key), patch.dict(os.environ), self.assertRaises(SystemExit):
+                del os.environ[key]
+                server.main()
+        for args in (["prod", "deploy"], ["beta", "init"], ["beta", "backup"]):
+            with (self.subTest(args=args), patch.object(server.sys, "argv", ["server.py", *args]),
+                  self.assertRaises(SystemExit)):
+                server.main()
+        with patch.dict(os.environ, EXE_VM_TOKEN="invalid\n"), self.assertRaises(SystemExit):
+            server.main()
+        self.client.assert_not_called()
+        self.workkit.assert_not_called()
+
+    def test_local_deploy_ignores_parent_tokens(self):
+        del os.environ["GITHUB_ACTIONS"], os.environ["R6_CI_DEPLOY"]
+        with (patch.object(server, "credentials", side_effect=[["local"], ["vm", "b"*64]]) as keys,
+              patch.object(httpx, "Client"), patch.object(server, "verify") as verify):
+            server.main()
+            self.client.assert_called_once_with(token="local")
+            self.assertEqual(keys.call_args_list, [call("infra"), call("beta")])
+            self.deploy.assert_called_once_with(self.vm, {}, "vm", "b"*64)
+            self.receipt.assert_called_once_with("hash")
+            verify.assert_called_once()
+
+    def test_bad_ci_auth_stops_before_build_or_install(self):
+        with (patch.object(httpx, "Client"),
+              patch.object(server, "verify", side_effect=SystemExit("rejected")),
+              self.assertRaisesRegex(SystemExit, "rejected")):
+            server.main()
+        self.build.assert_not_called()
+        self.deploy.assert_not_called()
+        self.receipt.assert_not_called()
+
+    def test_ci_checks_auth_before_and_after_deploy_with_fresh_clients(self):
+        os.environ["R6_CI_DEPLOY"] = "prod"
+        server.sys.argv[1] = "prod"
+        probes = []
+
+        def check(request):
+            probes.append((request.headers.get("X-Exedev-Authorization"), request.headers.get("Authorization")))
+            return httpx.Response(404 if "Authorization" in request.headers else 401)
+
+        def release_files(channel, *, ci):
+            self.assertTrue(ci)
+            self.assertEqual(channel, "prod")
+            self.assertEqual(len(probes), 3)
+            self.assertTrue(set(server.KEYS).isdisjoint(os.environ))
+            return {}, "hash"
+
+        clients = [httpx.Client(base_url="https://test.invalid", transport=httpx.MockTransport(check))
+                   for _ in range(2)]
+        self.build.side_effect = release_files
+        with patch.object(httpx, "Client", side_effect=clients):
+            server.main()
+        self.client.assert_called_once_with(token="infra")
+        self.deploy.assert_called_once_with(self.vm, {}, "proxy", "a"*64)
+        expected = [(None, None), ("Bearer proxy", None), ("Bearer proxy", "Bearer " + "a"*64)]
+        self.assertEqual(probes, expected * 2)
+        self.receipt.assert_not_called()
+
+    def test_ci_checks_new_binary_without_local_receipt(self):
+        checked = []
+
+        def build_or_check(command, **kwargs):
+            if command[0] == "go":
+                return mock_go(command, **kwargs)
+            self.assertTrue(kwargs["check"])
+            self.assertEqual(command[-2], release.SOURCE / "deploy/test-handoff.py")
+            self.assertEqual(command[-1].read_bytes(), b"new build")
+            checked.append(command[-1])
+
+        self.build.side_effect = release.release
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(release, "RECEIPT", Path(folder) / "verified-beta"),
+              patch.object(subprocess, "run", side_effect=build_or_check),
+              patch.object(httpx, "Client"), patch.object(server, "verify")):
+            (Path(folder) / "r6-server").write_bytes(b"stale")
+            for channel in ("beta", "prod"):
+                server.run(Mock(), channel, "deploy", ci_tokens=("proxy", "a"*64))
+            self.assertEqual(len(set(checked)), 2)
+            self.assertTrue(all(not binary.exists() for binary in checked))
+            self.assertEqual(self.deploy.call_count, 2)
+            for install in self.deploy.call_args_list:
+                self.assertEqual(install.args[1]["r6-server"], b"new build")
+            self.receipt.assert_not_called()
+            self.assertFalse(release.RECEIPT.exists())
+
+    def test_ci_build_or_handoff_failure_blocks_install(self):
+        def fail_handoff(command, **kwargs):
+            if command[0] == "go":
+                return mock_go(command, **kwargs)
+            raise subprocess.CalledProcessError(1, command)
+
+        self.build.side_effect = release.release
+        for step, fail in [("build", subprocess.CalledProcessError(1, "go")), ("handoff", fail_handoff)]:
+            with (self.subTest(step=step), patch.object(httpx, "Client"), patch.object(server, "verify"),
+                  patch.object(subprocess, "run", side_effect=fail), self.assertRaises(subprocess.CalledProcessError)):
+                server.run(Mock(), "prod", "deploy", ci_tokens=("proxy", "a"*64))
+        self.deploy.assert_not_called()
 
 
 class Operations(unittest.TestCase):
@@ -40,26 +166,24 @@ class Operations(unittest.TestCase):
             server.run(client, "beta", "init")
         client.exec.assert_not_called()
 
-    def test_production_requires_same_bundle(self):
-        with tempfile.TemporaryDirectory() as folder:
-            build = Path(folder)
-            (build / "r6-server").write_bytes(b"tested")
-            with patch.object(release, "BUILD", build), patch.object(release, "RECEIPT", build / "receipt"):
-                with patch.object(release.subprocess, "run"):
-                    _, digest = release.release("beta")
-                self.assertIn("r6-sync.socket", release.FILES)
-                release.RECEIPT.write_text(digest)
-                with self.assertRaises(SystemExit):
-                    release.release("prod")
-                release.record_handoff(digest)
-                self.assertEqual(release.release("prod")[1], digest)
-                with patch.object(release.subprocess, "run"):
-                    release.release("beta")
-                self.assertFalse(release.RECEIPT.exists())
-                release.record_handoff(digest)
-                (build / "r6-server").write_bytes(b"changed")
-                with self.assertRaises(SystemExit):
-                    release.release("prod")
+    def test_local_production_rebuild_requires_same_bundle(self):
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(release, "RECEIPT", Path(folder) / "verified-beta"),
+              patch.object(subprocess, "run", side_effect=mock_go) as build):
+            _, digest = release.release("beta")
+            self.assertIn("r6-sync.socket", release.FILES)
+            release.RECEIPT.write_text(digest)
+            with self.assertRaises(SystemExit):
+                release.release("prod")
+            release.record_handoff(digest)
+            self.assertEqual(release.release("prod")[1], digest)
+            self.assertEqual(build.call_count, 3)
+            release.release("beta")
+            self.assertFalse(release.RECEIPT.exists())
+            release.record_handoff(digest)
+            build.side_effect = lambda command, **kw: command[-2].write_bytes(b"changed")
+            with self.assertRaises(SystemExit):
+                release.release("prod")
 
     def test_activation_must_keep_socket_and_change_service(self):
         vm = Mock()
