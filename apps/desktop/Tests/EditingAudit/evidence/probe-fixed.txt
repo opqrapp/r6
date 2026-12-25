@@ -1,0 +1,321 @@
+r6 editing audit, baseline 66e281d + working tree fixes
+macOS 27.2.1 · Apple Silicon · Swift 6.4.4 · Blood 0.0.22
+
+--- motion on ---
+probes minimal motion true
+PASS V9-grow selection {1621, 0} line 19 visible (0.0, 986.0, 743.0, 640.0) caret (667.0, 1566.0, 0.0, 24.0) anchor (667.0, 1566.0, 0.0, 24.0) rows [14, 15, 16, 17, 18, 19] centers [996.0, 1098.0, 1200.0, 1302.0, 1428.0, 1578.0]
+PASS V10-shrink selection {60, 0} line 4 visible (0.0, 154.0, 343.0, 220.0) caret (224.85, 252.0, 0.0, 24.0) anchor (224.85, 252.0, 0.0, 24.0) rows [0, 1, 2, 3, 4, 5] centers [48.0, 78.0, 132.0, 210.0, 240.0, 294.0]
+last row expected 299 hit 299
+PASS V11-hit selection {298, 0} line 17 visible (0.0, 416.0, 343.0, 220.0) caret (66.57, 546.0, 0.0, 24.0) anchor (66.57, 546.0, 0.0, 24.0) rows [12, 13, 14, 15, 16, 17, 18] centers [408.0, 438.0, 468.0, 498.0, 528.0, 558.0, 588.0]
+PASS V12-join selection {33, 0} line 10 visible (0.0, 200.0, 343.0, 220.0) caret (85.34262532711028, 300.0, 0.0, 24.0) anchor (85.34262532711028, 300.0, 0.0, 24.0) rows [6, 7, 8, 9, 10, 11, 12] centers [192.0, 222.0, 252.0, 282.0, 312.0, 342.0, 372.0]
+PASS I5-replace expected "A가\n나\nXC" view "A가\n나\nXC" stored "A가\n나\nXC" selection {4, 0}
+PASS I5-fold expected "A가\n나\nP\nH\nBC" view "A가\n나\nP\nH\nBC" stored "A가\n나\nP\nH\nBC" selection {6, 0}
+PASS I6-word expected "A가" view "A가" stored "A가" selection {2, 0}
+PASS I7-break expected "A가나" view "A가나" stored "A가나" selection {2, 0}
+PASS I8-caret expected "A!\n나" view "A!\n나" stored "A!\n나" selection {2, 0}
+case "ß\nb" converted "SS\nB" selected {0, 4}
+PASS C1-uppercase expected "!" view "!" stored "!" selection {1, 0}
+PASS T1-fold mark "가\n끝" target 3 expected "가\n끝A\nB\nP" view "가\n끝A\nB\nP" stored "가\n끝A\nB\nP\nC"
+PASS T2-focus mark "가\n끝" target 3 expected "XP\nC" view "XP\nC" stored "가\n끝A\nB\nXP\nC"
+PASS T3-replace expected ["A가", "X", "CD", "끝"] view "A가\nX\nCD\n끝" undo true redo true stored {"version":1,"rows":[{"id":1,"parent":0,"text":"A가"},{"id":2,"parent":1,"text":"X"},{"id":3,"parent":1,"text":"CD"},{"id":4,"parent":0,"text":"끝"}]}
+PASS T4-delete expected ["A가", "B", "CD", "끝"] view "A가\nB\nCD\n끝" undo true redo true stored {"version":1,"rows":[{"id":1,"parent":0,"text":"A가"},{"id":2,"parent":1,"text":"B"},{"id":3,"parent":1,"text":"CD"},{"id":4,"parent":0,"text":"끝"}]}
+multi minimal ["A", "B", "x", "Z", "🍎", "AB", "X\nY"]
+PASS M1-paste-save expected "\nx🍎" view "\nx🍎" stored "\nx🍎" canUndo true
+PASS M2-paste-text expected "X\nYx" view "X\nYx" stored "X\nYx" canUndo true
+PASS M3-paste-undo expected "AxB" view "AxB" stored "AxB" canUndo false
+PASS M4-paste-caret expected "Z한BD" view "Z한BD" stored "Z한BD" canUndo true
+PASS M5-paste-fold expected "AxB\nC\nD" view "AxB\nC\nD" stored "AxB\nC\nD" canUndo false
+multi delete to beginning
+PASS M6-delete-fold expected "A\nB\nCD" view "A\nB\nCD" stored "A\nB\nCD" canUndo false
+PASS M7-delete-undo expected "AxB" view "AxB" stored "AxB" canUndo false
+PASS M8-delete-caret expected "B한" view "B한" stored "B한" canUndo true
+PASS M9-return-paste expected "\nAZ" view "\nAZ" stored "\nAZ" canUndo true
+PASS M10-cut clipboard Optional("A\nC") view "B" stored "B" undo "A\nBC" protected true
+probes failed 0
+
+16 seeds × 24 probes = 384 passed
+11 edges × 17 runs = 187 passed
+seed 17 | 200 × 25 | flagged 0 [:]
+seed 91 | 200 × 25 | flagged 0 [:]
+seed 211 | 200 × 25 | flagged 0 [:]
+seed 509 | 200 × 25 | flagged 0 [:]
+seed 1729 | 200 × 25 | flagged 0 [:]
+seed 4093 | 200 × 25 | flagged 0 [:]
+seed 8191 | 200 × 25 | flagged 0 [:]
+seed 31415 | 200 × 25 | flagged 0 [:]
+seed 65537 | 200 × 25 | flagged 0 [:]
+seed 123456 | 200 × 25 | flagged 0 [:]
+seed 20261225 | 200 × 25 | flagged 0 [:]
+seed 8675310 | 200 × 25 | flagged 0 [:]
+seed 4294967295 | 200 × 25 | flagged 0 [:]
+seed 4294967296 | 200 × 25 | flagged 0 [:]
+seed 9223372036854775808 | 200 × 25 | flagged 0 [:]
+seed 18446744073709551615 | 200 × 25 | flagged 0 [:]
+136 seeds × 250 trials = 34000 passed, 87 disk reopens
+92000 92001 92002 92003 92004 92005 92006 92007 92008 92009 92010 92011 92012 92013 92014 92015 92016 92017 92018 92019 92020 92021 92022 92023 92024 92025 92026 92027 92028 92029 92030 92031 92032 92033 92034 92035 92036 92037 92038 92039 7 1016 2025 3034 4043 5052 6061 7070 8079 9088 10097 11106 12115 13124 14133 15142 16151 17160 18169 19178 20187 21196 22205 23214 24223 25232 26241 27250 28259 29268 30277 31286 32295 33304 34313 35322 36331 37340 38349 39358 40367 41376 42385 43394 44403 45412 46421 47430 48439 49448 50457 51466 52475 53484 54493 55502 56511 57520 58529 59538 60547 61556 62565 63574 64583 65592 66601 67610 68619 69628 70637 71646 72655 73664 74673 75682 76691 77700 78709 79718 80727 81736 82745 83754 84763 85772 86781 87790 88799 89808 90817 91826 92835 93844 94853 95862
+ranges 92000 trials 250 reopened 6 failed 0 []
+ranges 92005 trials 250 reopened 3 failed 0 []
+ranges 92013 trials 250 reopened 3 failed 0 []
+ranges 92021 trials 250 reopened 3 failed 0 []
+ranges 92023 trials 250 reopened 3 failed 0 []
+ranges 92031 trials 250 reopened 3 failed 0 []
+ranges 92038 trials 250 reopened 6 failed 0 []
+ranges 3034 trials 250 reopened 3 failed 0 []
+ranges 4043 trials 250 reopened 3 failed 0 []
+ranges 10097 trials 250 reopened 3 failed 0 []
+ranges 12115 trials 250 reopened 3 failed 0 []
+ranges 15142 trials 250 reopened 3 failed 0 []
+ranges 23214 trials 250 reopened 3 failed 0 []
+ranges 28259 trials 250 reopened 6 failed 0 []
+ranges 29268 trials 250 reopened 3 failed 0 []
+ranges 30277 trials 250 reopened 3 failed 0 []
+ranges 36331 trials 250 reopened 3 failed 0 []
+ranges 43394 trials 250 reopened 3 failed 0 []
+ranges 63574 trials 250 reopened 3 failed 0 []
+ranges 73664 trials 250 reopened 3 failed 0 []
+ranges 77700 trials 250 reopened 3 failed 0 []
+ranges 81736 trials 250 reopened 3 failed 0 []
+ranges 83754 trials 250 reopened 3 failed 0 []
+ranges 84763 trials 250 reopened 3 failed 0 []
+ranges 86781 trials 250 reopened 3 failed 0 []
+ranges 88799 trials 250 reopened 3 failed 0 []
+
+query-v2 test scope=workspace release=true
+outline.random edits keep preorder, unique IDs and a valid focus (depth 0, Direct) release
+  pass cases=8
+ok listed=0 picked=12 executed=12 passed=12 failed=0 skipped=0 refused=0
+ok: built outline -> /Users/popopome/prjs/personal/r6-edit-seeds/.build/liboutline.a
+한글 입력, 줄바꿈, 실행 취소, 접기, 이동 통과
+한자 교체, 조합 확정, 여러 행 편집 보호 통과
+연속 입력을 묶고 줄바꿈과 저장 경계에서 실행 취소 분리 통과
+로컬 파일 저장과 재열기, 손상 파일 거부 통과
+중첩 집중, 접힘 복원, 숨은 형제 보호와 실행 취소 통과
+가지·커서 동기화, 접기와 즉시 펼치기, 이동 중 한글 입력 통과
+행 생성·삭제와 커서 동기화, 첫머리 삽입, 실행 취소, 새 자식 한글 입력 통과
+커서 연속 이동, 조합·확정 위치, 선택과 줄 경계 검사 통과
+
+--- motion off ---
+probes minimal motion false
+PASS V9-grow selection {1621, 0} line 19 visible (0.0, 986.0, 743.0, 640.0) caret (667.0, 1566.0, 0.0, 24.0) anchor (667.0, 1566.0, 0.0, 24.0) rows [14, 15, 16, 17, 18, 19] centers [996.0, 1098.0, 1200.0, 1302.0, 1428.0, 1578.0]
+PASS V10-shrink selection {60, 0} line 4 visible (0.0, 154.0, 343.0, 220.0) caret (224.85, 252.0, 0.0, 24.0) anchor (224.85, 252.0, 0.0, 24.0) rows [0, 1, 2, 3, 4, 5] centers [48.0, 78.0, 132.0, 210.0, 240.0, 294.0]
+last row expected 299 hit 299
+PASS V11-hit selection {298, 0} line 17 visible (0.0, 416.0, 343.0, 220.0) caret (66.57, 546.0, 0.0, 24.0) anchor (66.57, 546.0, 0.0, 24.0) rows [12, 13, 14, 15, 16, 17, 18] centers [408.0, 438.0, 468.0, 498.0, 528.0, 558.0, 588.0]
+PASS V12-join selection {33, 0} line 10 visible (0.0, 200.0, 343.0, 220.0) caret (85.34262532711028, 300.0, 0.0, 24.0) anchor (85.34262532711028, 300.0, 0.0, 24.0) rows [6, 7, 8, 9, 10, 11, 12] centers [192.0, 222.0, 252.0, 282.0, 312.0, 342.0, 372.0]
+PASS I5-replace expected "A가\n나\nXC" view "A가\n나\nXC" stored "A가\n나\nXC" selection {4, 0}
+PASS I5-fold expected "A가\n나\nP\nH\nBC" view "A가\n나\nP\nH\nBC" stored "A가\n나\nP\nH\nBC" selection {6, 0}
+PASS I6-word expected "A가" view "A가" stored "A가" selection {2, 0}
+PASS I7-break expected "A가나" view "A가나" stored "A가나" selection {2, 0}
+PASS I8-caret expected "A!\n나" view "A!\n나" stored "A!\n나" selection {2, 0}
+case "ß\nb" converted "SS\nB" selected {0, 4}
+PASS C1-uppercase expected "!" view "!" stored "!" selection {1, 0}
+PASS T1-fold mark "가\n끝" target 3 expected "가\n끝A\nB\nP" view "가\n끝A\nB\nP" stored "가\n끝A\nB\nP\nC"
+PASS T2-focus mark "가\n끝" target 3 expected "XP\nC" view "XP\nC" stored "가\n끝A\nB\nXP\nC"
+PASS T3-replace expected ["A가", "X", "CD", "끝"] view "A가\nX\nCD\n끝" undo true redo true stored {"version":1,"rows":[{"id":1,"parent":0,"text":"A가"},{"id":2,"parent":1,"text":"X"},{"id":3,"parent":1,"text":"CD"},{"id":4,"parent":0,"text":"끝"}]}
+PASS T4-delete expected ["A가", "B", "CD", "끝"] view "A가\nB\nCD\n끝" undo true redo true stored {"version":1,"rows":[{"id":1,"parent":0,"text":"A가"},{"id":2,"parent":1,"text":"B"},{"id":3,"parent":1,"text":"CD"},{"id":4,"parent":0,"text":"끝"}]}
+multi minimal ["A", "B", "x", "Z", "🍎", "AB", "X\nY"]
+PASS M1-paste-save expected "\nx🍎" view "\nx🍎" stored "\nx🍎" canUndo true
+PASS M2-paste-text expected "X\nYx" view "X\nYx" stored "X\nYx" canUndo true
+PASS M3-paste-undo expected "AxB" view "AxB" stored "AxB" canUndo false
+PASS M4-paste-caret expected "Z한BD" view "Z한BD" stored "Z한BD" canUndo true
+PASS M5-paste-fold expected "AxB\nC\nD" view "AxB\nC\nD" stored "AxB\nC\nD" canUndo false
+multi delete to beginning
+PASS M6-delete-fold expected "A\nB\nCD" view "A\nB\nCD" stored "A\nB\nCD" canUndo false
+PASS M7-delete-undo expected "AxB" view "AxB" stored "AxB" canUndo false
+PASS M8-delete-caret expected "B한" view "B한" stored "B한" canUndo true
+PASS M9-return-paste expected "\nAZ" view "\nAZ" stored "\nAZ" canUndo true
+PASS M10-cut clipboard Optional("A\nC") view "B" stored "B" undo "A\nBC" protected true
+probes failed 0
+
+16 seeds × 24 probes = 384 passed
+11 edges × 17 runs = 187 passed
+seed 17 | 200 × 25 | flagged 0 [:]
+seed 91 | 200 × 25 | flagged 0 [:]
+seed 211 | 200 × 25 | flagged 0 [:]
+seed 509 | 200 × 25 | flagged 0 [:]
+seed 1729 | 200 × 25 | flagged 0 [:]
+seed 4093 | 200 × 25 | flagged 0 [:]
+seed 8191 | 200 × 25 | flagged 0 [:]
+seed 31415 | 200 × 25 | flagged 0 [:]
+seed 65537 | 200 × 25 | flagged 0 [:]
+seed 123456 | 200 × 25 | flagged 0 [:]
+seed 20261225 | 200 × 25 | flagged 0 [:]
+seed 8675310 | 200 × 25 | flagged 0 [:]
+seed 4294967295 | 200 × 25 | flagged 0 [:]
+seed 4294967296 | 200 × 25 | flagged 0 [:]
+seed 9223372036854775808 | 200 × 25 | flagged 0 [:]
+seed 18446744073709551615 | 200 × 25 | flagged 0 [:]
+136 seeds × 250 trials = 34000 passed, 87 disk reopens
+92000 92001 92002 92003 92004 92005 92006 92007 92008 92009 92010 92011 92012 92013 92014 92015 92016 92017 92018 92019 92020 92021 92022 92023 92024 92025 92026 92027 92028 92029 92030 92031 92032 92033 92034 92035 92036 92037 92038 92039 7 1016 2025 3034 4043 5052 6061 7070 8079 9088 10097 11106 12115 13124 14133 15142 16151 17160 18169 19178 20187 21196 22205 23214 24223 25232 26241 27250 28259 29268 30277 31286 32295 33304 34313 35322 36331 37340 38349 39358 40367 41376 42385 43394 44403 45412 46421 47430 48439 49448 50457 51466 52475 53484 54493 55502 56511 57520 58529 59538 60547 61556 62565 63574 64583 65592 66601 67610 68619 69628 70637 71646 72655 73664 74673 75682 76691 77700 78709 79718 80727 81736 82745 83754 84763 85772 86781 87790 88799 89808 90817 91826 92835 93844 94853 95862
+ranges 92000 trials 250 reopened 6 failed 0 []
+ranges 92005 trials 250 reopened 3 failed 0 []
+ranges 92013 trials 250 reopened 3 failed 0 []
+ranges 92021 trials 250 reopened 3 failed 0 []
+ranges 92023 trials 250 reopened 3 failed 0 []
+ranges 92031 trials 250 reopened 3 failed 0 []
+ranges 92038 trials 250 reopened 6 failed 0 []
+ranges 3034 trials 250 reopened 3 failed 0 []
+ranges 4043 trials 250 reopened 3 failed 0 []
+ranges 10097 trials 250 reopened 3 failed 0 []
+ranges 12115 trials 250 reopened 3 failed 0 []
+ranges 15142 trials 250 reopened 3 failed 0 []
+ranges 23214 trials 250 reopened 3 failed 0 []
+ranges 28259 trials 250 reopened 6 failed 0 []
+ranges 29268 trials 250 reopened 3 failed 0 []
+ranges 30277 trials 250 reopened 3 failed 0 []
+ranges 36331 trials 250 reopened 3 failed 0 []
+ranges 43394 trials 250 reopened 3 failed 0 []
+ranges 63574 trials 250 reopened 3 failed 0 []
+ranges 73664 trials 250 reopened 3 failed 0 []
+ranges 77700 trials 250 reopened 3 failed 0 []
+ranges 81736 trials 250 reopened 3 failed 0 []
+ranges 83754 trials 250 reopened 3 failed 0 []
+ranges 84763 trials 250 reopened 3 failed 0 []
+ranges 86781 trials 250 reopened 3 failed 0 []
+ranges 88799 trials 250 reopened 3 failed 0 []
+
+query-v2 test scope=workspace release=true
+outline.random edits keep preorder, unique IDs and a valid focus (depth 0, Direct) release
+  pass cases=8
+ok listed=0 picked=12 executed=12 passed=12 failed=0 skipped=0 refused=0
+ok: built outline -> /Users/popopome/prjs/personal/r6-edit-seeds/.build/liboutline.a
+한글 입력, 줄바꿈, 실행 취소, 접기, 이동 통과
+한자 교체, 조합 확정, 여러 행 편집 보호 통과
+연속 입력을 묶고 줄바꿈과 저장 경계에서 실행 취소 분리 통과
+로컬 파일 저장과 재열기, 손상 파일 거부 통과
+중첩 집중, 접힘 복원, 숨은 형제 보호와 실행 취소 통과
+가지·커서 동기화, 접기와 즉시 펼치기, 이동 중 한글 입력 통과
+행 생성·삭제와 커서 동기화, 첫머리 삽입, 실행 취소, 새 자식 한글 입력 통과
+커서 연속 이동, 조합·확정 위치, 선택과 줄 경계 검사 통과
+
+--- OutlineDocument write + new document read, isolated pasteboard ---
+total 29 writes/reopens 87 failed 0 motion true []
+total 29 writes/reopens 87 failed 0 motion false []
+edges on paste
+total 39 writes/reopens 77 failed 0 motion true
+edges on read
+total 39 writes/reopens 77 failed 0 motion true
+edges off paste
+total 39 writes/reopens 77 failed 0 motion false
+edges off read
+total 39 writes/reopens 77 failed 0 motion false
+direct on paste
+total 29 writes/reopens 87 failed 0 motion true []
+direct off paste
+total 29 writes/reopens 87 failed 0 motion false []
+
+--- Actions via paste/cut and AppKit reference ---
+save paste ctrl seen "\nx🍎" sel [NSRange: {1, 0}] saved "\nx🍎" follow "\nx🍎" undo "\nx🍎" board "\n"
+save paste r6 seen "\nx🍎" sel [NSRange: {1, 0}] saved "\nx🍎" follow "\nx🍎" undo "ABx🍎\n🍎" board "\n"
+bad paste ctrl seen "X\nYx" sel [NSRange: {3, 0}] saved "X\nYx" follow "X\nYx" undo "X\nYx" board "X\nY"
+bad paste r6 seen "X\nYx" sel [NSRange: {3, 0}] saved "X\nYx" follow "X\nYx" undo "AxB" board "X\nY"
+undo paste ctrl seen "Zx" sel [NSRange: {1, 0}] saved "Zx" follow "Zx" undo "Zx" board "Z"
+undo paste r6 seen "Zx" sel [NSRange: {1, 0}] saved "Zx" follow "Zx" undo "AxB" board "Z"
+caret paste ctrl seen "ZBD" sel [NSRange: {1, 0}] saved "ZBD" follow "Z한BD" undo "Z한BD" board "Z"
+caret paste r6 seen "ZBD" sel [NSRange: {1, 0}] saved "ZBD" follow "Z한BD" undo "ZBD" board "Z"
+return paste ctrl seen "\nAZ" sel [NSRange: {3, 0}] saved "\nAZ" follow "\nAZ" undo "\nAZ" board "Z"
+return paste r6 seen "\nAZ" sel [NSRange: {3, 0}] saved "\nAZ" follow "\nAZ" undo "\nAx" board "Z"
+protect paste ctrl seen "ZxD" sel [NSRange: {1, 0}] saved "ZxD" follow "ZxD" undo "ZxD" board "Z"
+protect paste r6 seen "AxB\nC\nD" sel [NSRange: {3, 0}] saved "AxB\nC\nD" follow "AxB\nC\nD" undo "AxB\nC\nD" board "Z"
+delProtect cmd ctrl seen "C" sel [NSRange: {1, 0}] saved "C" follow "C" undo "C" board ""
+delProtect cmd r6 seen "A\nB\nCD" sel [NSRange: {1, 0}] saved "A\nB\nCD" follow "A\nB\nCD" undo "A\nB\nCD" board ""
+delUndo cmd ctrl seen "x" sel [NSRange: {1, 0}] saved "x" follow "x" undo "x" board ""
+delUndo cmd r6 seen "x" sel [NSRange: {1, 0}] saved "x" follow "x" undo "AxB" board ""
+delCaret cmd ctrl seen "B" sel [NSRange: {1, 0}] saved "B" follow "B한" undo "B한" board ""
+delCaret cmd r6 seen "B" sel [NSRange: {1, 0}] saved "B" follow "B한" undo "B" board ""
+cut cmd ctrl seen "B" sel [NSRange: {1, 0}] saved "B" follow "B" undo "B" board "A\nC"
+cut cmd r6 seen "B" sel [NSRange: {1, 0}] saved "B" follow "B" undo "A\nBC" board "A\nC"
+
+--- V11 mouse events and subsequent input ---
+on anchor-wait-click before [528.0, 558.0, 588.0] last (52.0, 588.0) target 299 caret (66.57, 546.0, 0.0, 24.0)
+anchor (66.57, 546.0, 0.0, 24.0)
+selection {299, 0}
+after [528.0, 558.0, 588.0]
+["", "가", "X나"]
+off anchor-wait-click before [528.0, 558.0, 588.0] last (52.0, 588.0) target 299 caret (66.57, 546.0, 0.0, 24.0)
+anchor (66.57, 546.0, 0.0, 24.0)
+selection {299, 0}
+after [528.0, 558.0, 588.0]
+["", "가", "X나"]
+
+--- Separate exploratory runs ---
+settled --no-motion 99403 1995 555 372021 19881224 140442902 18446744073709551615 40812 | 800 x 40 = 32000 | flagged 0
+commandsettled --no-motion 20019 6327 1234 1001 83 1912 19880505 7236 | 800 x 40 = 32000 | flagged 0
+history2 --no-motion 333 765 23 1919 2222 1417 785 510 | 800 x 40 = 32000 | flagged 0
+24 seeds | 2400 x 40 = 96000 | flagged 0
+compare --no-motion 1408 661 345067 770077 247 8128 65537 15 29 20261225 | 10 x 1000 | text 0 | desync 0 | caret 109 {'caret-redirect': 95, 'caret-down': 4, 'caret-end': 2, 'caret-right': 6, 'caret-up': 2}
+redirect --no-motion | 128 | flagged 0
+SUMMARY 17 700 [:]
+SUMMARY 91 1400 [:]
+SUMMARY 211 2100 [:]
+SUMMARY 509 2800 [:]
+SUMMARY 1729 3500 [:]
+SUMMARY 4093 4200 [:]
+SUMMARY 8191 4900 [:]
+SUMMARY 31415 5600 [:]
+SUMMARY 65537 6300 [:]
+SUMMARY 123456 7000 [:]
+SUMMARY 20261225 7700 [:]
+SUMMARY 8675310 8400 [:]
+SUMMARY 4294967295 9100 [:]
+SUMMARY 4294967296 9800 [:]
+SUMMARY 9223372036854775808 10500 [:]
+SUMMARY 18446744073709551615 11200 [:]
+96500…96539 × 250, equal selections 8367 passed, 1633 skipped (selection mismatch at setup)
+summary 1408 1000 [(key: "caret-redirect", value: 13)]
+summary 661 1000 [(key: "caret-down", value: 1), (key: "caret-end", value: 1), (key: "caret-redirect", value: 10)]
+summary 345067 1000 [(key: "caret-redirect", value: 7)]
+summary 770077 1000 [(key: "caret-redirect", value: 8), (key: "caret-right", value: 2)]
+summary 247 1000 [(key: "caret-down", value: 1), (key: "caret-redirect", value: 9), (key: "caret-up", value: 1)]
+summary 8128 1000 [(key: "caret-redirect", value: 15), (key: "caret-right", value: 2)]
+summary 65537 1000 [(key: "caret-down", value: 1), (key: "caret-redirect", value: 7), (key: "caret-right", value: 1)]
+summary 15 1000 [(key: "caret-down", value: 1), (key: "caret-redirect", value: 7)]
+summary 29 1000 [(key: "caret-redirect", value: 10), (key: "caret-up", value: 1)]
+summary 20261225 1000 [(key: "caret-end", value: 1), (key: "caret-redirect", value: 9), (key: "caret-right", value: 1)]
+
+--- Additional window exploration, 84 sequences per seed × 25 steps ---
+Seeds 42424 77771 318 16 20002 261225 909 808 707 100000007
+Warnings can overlap within a sequence. Counts: {'anchor': 66, 'outsideY': 7, 'paint': 1, 'hidden': 2, 'wrongLine': 2}
+The paint observation at 261225/66 differs by less than 0.001pt.
+FOUND 42424 14 0 outsideY wUDIPTNIQWjNDDvXhTUXmRjpZ
+FOUND 42424 78 8 outsideY LhHeBuXhkQDjwlghiXQgCXqEN
+FOUND 261225 50 8 outsideY EANZL나UXYembmUIfBhQCjON
+FOUND 261225 66 10 paint 가TjUhDOHD나lZZNjvNrXw
+FOUND 909 51 9 hidden HEVpwqgBDDTHlXOeesCOweXtv
+FOUND 909 51 9 outsideY HEVpwqgBDDTHlXOeesCOweXtv
+FOUND 909 51 9 wrongLine HEVpwqgBDDTHlXOeesCOweXtv
+FOUND 909 67 11 outsideY qN
+FOUND 707 48 6 hidden HgvDDuhNTfiBW
+FOUND 707 48 6 outsideY HgvDDuhNTfiBW
+FOUND 707 48 6 wrongLine HgvDDuhNTfiBW
+FOUND 100000007 23 9 outsideY rUb나NOEdQDRUjXXrDN
+
+--- I/O trial IDs, paste, undo and redo reopened successfully in both modes ---
+result 92000 53 []
+result 92000 196 []
+result 92005 49 []
+result 92013 153 []
+result 92021 29 []
+result 92023 106 []
+result 92031 113 []
+result 92038 84 []
+result 92038 169 []
+result 3034 190 []
+result 4043 75 []
+result 10097 236 []
+result 12115 20 []
+result 15142 245 []
+result 23214 69 []
+result 28259 129 []
+result 28259 223 []
+result 29268 245 []
+result 30277 207 []
+result 36331 210 []
+result 43394 215 []
+result 63574 138 []
+result 73664 174 []
+result 77700 152 []
+result 81736 9 []
+result 83754 30 []
+result 84763 245 []
+result 86781 195 []
+result 88799 178 []

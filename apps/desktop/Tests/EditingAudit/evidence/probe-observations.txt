@@ -1,0 +1,238 @@
+r6 66e281d · macOS 27.2.1 · Swift 6.4.4 · Blood 0.0.22
+
+## --probes · motion on
+probes minimal motion true
+FAIL V9-grow selection {1615, 0} line 19 visible (0.0, 1184.0, 343.0, 640.0) caret (0.0, 0.0, 0.0, 0.0) anchor (184.0, 1824.0, 0.0, 0.0) rows [13, 14, 15] centers [1170.0, 1416.0, 1662.0]
+FAIL V10-shrink selection {60, 0} line 4 visible (0.0, 154.0, 343.0, 220.0) caret (0.0, 0.0, 0.0, 0.0) anchor (224.85, 252.0, 0.0, 24.0) rows [3, 4, 5] centers [210.0, 240.0, 294.0]
+last row expected 299 hit 297
+FAIL V11-hit selection {298, 0} line 17 visible (0.0, 416.0, 343.0, 220.0) caret (66.57, 576.0, 0.0, 24.0) anchor (66.57, 606.0, 0.0, 24.0) rows [11, 12, 13, 14, 15, 16, 17, 18] centers [390.0, 468.0, 498.0, 528.0, 558.0, 588.0, 618.0, 618.0]
+FAIL V12-join selection {33, 0} line 10 visible (0.0, 200.0, 343.0, 220.0) caret (85.34262532711028, 300.0, 0.0, 24.0) anchor (85.34262532711028, 306.0, 0.0, 24.0) rows [6, 7, 8, 9, 10, 11, 12] centers [198.0, 228.0, 258.0, 288.0, 318.0, 342.0, 372.0]
+FAIL I5-replace expected "A가\n나\nXC" view "A가\n나\nBX" stored "A가\n나\nBX" selection {4, 0}
+FAIL I5-fold expected "A가\n나\nP\nH\nBC" view "A가\n나\nP\nXC" stored "A가\n나\nP\nH\nXC" selection {4, 0}
+FAIL I6-word expected "A가" view "A가\nBC" stored "A가\nBC" selection {2, 0}
+FAIL I7-break expected "A가나" view "A가\n나" stored "A가\n나" selection {4, 0}
+FAIL I8-caret expected "A!\n나" view "A\n!나" stored "A\n!나" selection {3, 0}
+case "ß\nb" converted "SS\nB" selected {0, 3}
+FAIL C1-uppercase expected "!" view "!B" stored "!B" selection {1, 0}
+FAIL T1-fold mark "가\n끝" target 3 expected "가\n끝A\nB\nP" view "가\n끝A\nB" stored "가\n끝A\nB\nP\nC"
+FAIL T2-focus mark "가\n끝" target 3 expected "XP\nC" view "XB\nP\nC" stored "가\n끝A\nXB\nP\nC"
+FAIL T3-replace expected ["A가", "X", "CD", "끝"] view "A가\nABXD\n끝" stored {"version":1,"rows":[{"id":1,"parent":0,"text":"A가"},{"id":2,"parent":1,"text":"ABXD"},{"id":4,"parent":0,"text":"끝"}]}
+FAIL T4-delete expected ["A가", "B", "CD", "끝"] view "A가\nBCD\n끝" stored {"version":1,"rows":[{"id":1,"parent":0,"text":"A가"},{"id":2,"parent":1,"text":"BCD"},{"id":4,"parent":0,"text":"끝"}]}
+multi minimal ["A", "B", "x", "Z", "🍎", "AB", "X\nY"]
+FAIL M1-paste-save expected "\nx🍎" view "\nx🍎" stored "\n\n🍎" canUndo true
+FAIL M2-paste-text expected "X\nYx" view "X\nxB" stored "X\nxB" canUndo true
+FAIL M3-paste-undo expected "AxB" view "ZxB" stored "ZxB" canUndo true
+FAIL M4-paste-caret expected "Z한BD" view "ZB한D" stored "ZB한D" canUndo true
+FAIL M5-paste-fold expected "AxB\nC\nD" view "ZxB\nC\nD" stored "ZxB\nC\nD" canUndo true
+multi delete to beginning
+FAIL M6-delete-fold expected "A\nB\nCD" view "A\nB\nC" stored "A\nB\nC" canUndo true
+FAIL M7-delete-undo expected "AxB" view "Ax" stored "Ax" canUndo true
+FAIL M8-delete-caret expected "B한" view "한B" stored "한B" canUndo true
+FAIL M9-return-paste expected "\nAZ" view "\nZAx" stored "\nZAx" canUndo true
+probes failed 23
+
+## 16개 시드 변형 · motion on
+probes 17 motion true
+probes 91 motion true
+PASS M2-paste-text expected "X\nY사이" view "X\nY사이" stored "X\nY사이" canUndo true
+probes 211 motion true
+probes 509 motion true
+probes 1729 motion true
+probes 4093 motion true
+probes 8191 motion true
+PASS M1-paste-save expected "\n문👩🏽‍💻" view "\n문👩🏽‍💻" stored "\n문👩🏽‍💻" canUndo true
+probes 31415 motion true
+probes 65537 motion true
+probes 123456 motion true
+PASS M1-paste-save expected "\n사이👩🏽‍💻" view "\n사이👩🏽‍💻" stored "\n사이👩🏽‍💻" canUndo true
+probes 20261225 motion true
+probes 8675310 motion true
+probes 4294967295 motion true
+probes 4294967296 motion true
+probes 9223372036854775808 motion true
+probes 18446744073709551615 motion true
+PASS M2-paste-text expected "X\nY사이" view "X\nY사이" stored "X\nY사이" canUndo true
+probes failed 364
+
+## --probes · motion off
+probes minimal motion false
+FAIL V9-grow selection {1615, 0} line 19 visible (0.0, 1184.0, 343.0, 640.0) caret (0.0, 0.0, 0.0, 0.0) anchor (184.0, 1824.0, 0.0, 0.0) rows [13, 14, 15] centers [1170.0, 1416.0, 1662.0]
+FAIL V10-shrink selection {60, 0} line 4 visible (0.0, 154.0, 343.0, 220.0) caret (0.0, 0.0, 0.0, 0.0) anchor (224.85, 252.0, 0.0, 24.0) rows [3, 4, 5] centers [210.0, 240.0, 294.0]
+last row expected 299 hit 299
+PASS V11-hit selection {298, 0} line 17 visible (0.0, 416.0, 343.0, 220.0) caret (66.57, 546.0, 0.0, 24.0) anchor (66.57, 546.0, 0.0, 24.0) rows [12, 13, 14, 15, 16, 17, 18] centers [408.0, 438.0, 468.0, 498.0, 528.0, 558.0, 588.0]
+PASS V12-join selection {33, 0} line 10 visible (0.0, 200.0, 343.0, 220.0) caret (85.34262532711028, 300.0, 0.0, 24.0) anchor (85.34262532711028, 300.0, 0.0, 24.0) rows [6, 7, 8, 9, 10, 11, 12] centers [192.0, 222.0, 252.0, 282.0, 312.0, 342.0, 372.0]
+FAIL I5-replace expected "A가\n나\nXC" view "A가\n나\nBX" stored "A가\n나\nBX" selection {4, 0}
+FAIL I5-fold expected "A가\n나\nP\nH\nBC" view "A가\n나\nP\nXC" stored "A가\n나\nP\nH\nXC" selection {4, 0}
+FAIL I6-word expected "A가" view "A가\nBC" stored "A가\nBC" selection {2, 0}
+FAIL I7-break expected "A가나" view "A가\n나" stored "A가\n나" selection {4, 0}
+FAIL I8-caret expected "A!\n나" view "A\n!나" stored "A\n!나" selection {3, 0}
+case "ß\nb" converted "SS\nB" selected {0, 3}
+FAIL C1-uppercase expected "!" view "!B" stored "!B" selection {1, 0}
+FAIL T1-fold mark "가\n끝" target 3 expected "가\n끝A\nB\nP" view "가\n끝A\nB" stored "가\n끝A\nB\nP\nC"
+FAIL T2-focus mark "가\n끝" target 3 expected "XP\nC" view "XB\nP\nC" stored "가\n끝A\nXB\nP\nC"
+FAIL T3-replace expected ["A가", "X", "CD", "끝"] view "A가\nABXD\n끝" stored {"version":1,"rows":[{"id":1,"parent":0,"text":"A가"},{"id":2,"parent":1,"text":"ABXD"},{"id":4,"parent":0,"text":"끝"}]}
+FAIL T4-delete expected ["A가", "B", "CD", "끝"] view "A가\nBCD\n끝" stored {"version":1,"rows":[{"id":1,"parent":0,"text":"A가"},{"id":2,"parent":1,"text":"BCD"},{"id":4,"parent":0,"text":"끝"}]}
+multi minimal ["A", "B", "x", "Z", "🍎", "AB", "X\nY"]
+FAIL M1-paste-save expected "\nx🍎" view "\nx🍎" stored "\n\n🍎" canUndo true
+FAIL M2-paste-text expected "X\nYx" view "X\nxB" stored "X\nxB" canUndo true
+FAIL M3-paste-undo expected "AxB" view "ZxB" stored "ZxB" canUndo true
+FAIL M4-paste-caret expected "Z한BD" view "ZB한D" stored "ZB한D" canUndo true
+FAIL M5-paste-fold expected "AxB\nC\nD" view "ZxB\nC\nD" stored "ZxB\nC\nD" canUndo true
+multi delete to beginning
+FAIL M6-delete-fold expected "A\nB\nCD" view "A\nB\nC" stored "A\nB\nC" canUndo true
+FAIL M7-delete-undo expected "AxB" view "Ax" stored "Ax" canUndo true
+FAIL M8-delete-caret expected "B한" view "한B" stored "한B" canUndo true
+FAIL M9-return-paste expected "\nAZ" view "\nZAx" stored "\nZAx" canUndo true
+probes failed 21
+
+## 16개 시드 변형 · motion off
+probes 17 motion false
+probes 91 motion false
+PASS M2-paste-text expected "X\nY사이" view "X\nY사이" stored "X\nY사이" canUndo true
+probes 211 motion false
+probes 509 motion false
+probes 1729 motion false
+probes 4093 motion false
+probes 8191 motion false
+PASS M1-paste-save expected "\n문👩🏽‍💻" view "\n문👩🏽‍💻" stored "\n문👩🏽‍💻" canUndo true
+probes 31415 motion false
+probes 65537 motion false
+probes 123456 motion false
+PASS M1-paste-save expected "\n사이👩🏽‍💻" view "\n사이👩🏽‍💻" stored "\n사이👩🏽‍💻" canUndo true
+probes 20261225 motion false
+probes 8675310 motion false
+probes 4294967295 motion false
+probes 4294967296 motion false
+probes 9223372036854775808 motion false
+probes 18446744073709551615 motion false
+PASS M2-paste-text expected "X\nY사이" view "X\nY사이" stored "X\nY사이" canUndo true
+probes failed 332
+
+## M1·M2 · 임시 파일 쓰기와 새 문서에서 다시 읽기
+case "ABx🍎\n🍎" [{0, 2}, {3, 3}] "\n"
+ctrl "\nx🍎" seen "\nx🍎" stored "\n\n🍎" data {"version":1,"rows":[{"id":1,"parent":0,"text":""},{"id":3,"parent":0,"text":""},{"id":2,"parent":0,"text":"🍎"}]}
+after "\nx🍎"
+case "가나사🍎\n🍎" [{0, 2}, {3, 3}] "\n"
+ctrl "\n사🍎" seen "\n사🍎" stored "\n\n🍎" data {"version":1,"rows":[{"id":1,"parent":0,"text":""},{"id":3,"parent":0,"text":""},{"id":2,"parent":0,"text":"🍎"}]}
+after "\n사🍎"
+case "가나사𠮷\n𠮷" [{0, 2}, {3, 3}] "\n"
+ctrl "\n사𠮷" seen "\n사𠮷" stored "\n\n𠮷" data {"version":1,"rows":[{"id":1,"parent":0,"text":""},{"id":3,"parent":0,"text":""},{"id":2,"parent":0,"text":"𠮷"}]}
+after "\n사𠮷"
+case "가나사𝄞\n𝄞" [{0, 2}, {3, 3}] "\n"
+ctrl "\n사𝄞" seen "\n사𝄞" stored "\n\n𝄞" data {"version":1,"rows":[{"id":1,"parent":0,"text":""},{"id":3,"parent":0,"text":""},{"id":2,"parent":0,"text":"𝄞"}]}
+after "\n사𝄞"
+case "가나다" [{0, 1}, {2, 1}] "한\n🙂"
+ctrl "한\n🙂나" seen "한\n�나다" stored "한\n�나다" data {"version":1,"rows":[{"id":1,"parent":0,"text":"한"},{"id":2,"parent":0,"text":"�나다"}]}
+after "한\n�나다"
+case "가𠮷다" [{0, 1}, {3, 1}] "한\n국"
+ctrl "한\n국𠮷" seen "한\n국�다" stored "한\n국�다" data {"version":1,"rows":[{"id":1,"parent":0,"text":"한"},{"id":2,"parent":0,"text":"국�다"}]}
+after "한\n국�다"
+case "가🙂다" [{0, 1}, {3, 1}] "한\n국"
+ctrl "한\n국🙂" seen "한\n국�다" stored "한\n국�다" data {"version":1,"rows":[{"id":1,"parent":0,"text":"한"},{"id":2,"parent":0,"text":"국�다"}]}
+after "한\n국�다"
+case "가나다" [{0, 1}, {2, 1}] "한\n국"
+ctrl "한\n국나" seen "한\n나다" stored "한\n나다" data {"version":1,"rows":[{"id":1,"parent":0,"text":"한"},{"id":2,"parent":0,"text":"나다"}]}
+after "한\n나다"
+
+## M10 · 격리 클립보드
+cut cmd ctrl seen "B" sel [NSRange: {1, 0}] saved "B" follow "B" undo "B" board "A\nC"
+cut cmd r6 seen "B" sel [NSRange: {1, 0}] saved "B" follow "B" undo "A\nBC" board "A\n"
+
+## I5~I8 · 기본 NSTextView 대조
+before 0 r6 "A가\n나\nBX" {4, 0} {7, 0} stored "A가\n나\nBX" AppKit "A가\r\n나\nXC" {5, 0} {8, 0}
+commit r6 "A가\n나\nBX" {4, 0} {7, 0} stored "A가\n나\nBX" AppKit "A가\r\n나\nXC" {5, 0} {8, 0}
+followup r6 "A가\n나!\nBX" {5, 0} {8, 0} stored "A가\n나!\nBX" AppKit "A가\r\n나!\nXC" {6, 0} {9, 0}
+before 1 r6 "A가\nBC" {2, 0} {1, 1} stored "A\nBC" AppKit "A가" {2, 0} {2, 0}
+commit r6 "A가\nBC" {2, 0} {5, 0} stored "A가\nBC" AppKit "A가" {2, 0} {2, 0}
+followup r6 "A가!\nBC" {3, 0} {6, 0} stored "A가!\nBC" AppKit "A가!" {3, 0} {3, 0}
+before 2 r6 "A가\n나\nBC" {3, 0} {1, 3} stored "A\nBC" AppKit "A가나\nBC" {2, 0} {6, 0}
+commit r6 "A가\n나\nBC" {4, 0} {7, 0} stored "A가\n나\nBC" AppKit "A가나\nBC" {2, 0} {6, 0}
+followup r6 "A가\n나!\nBC" {5, 0} {8, 0} stored "A가\n나!\nBC" AppKit "A가!나\nBC" {3, 0} {7, 0}
+before 3 r6 "A\n나\nBC" {2, 0} {6, 0} stored "A\n나\nBC" AppKit "A\n나\nBC" {1, 0} {6, 0}
+commit r6 "A\n나\nBC" {2, 0} {6, 0} stored "A\n나\nBC" AppKit "A\n나\nBC" {1, 0} {6, 0}
+followup r6 "A\n!나\nBC" {3, 0} {7, 0} stored "A\n!나\nBC" AppKit "A!\n나\nBC" {2, 0} {7, 0}
+
+## C1 · 기본 NSTextView 대조
+uppercase r6 "SS\nB" {0, 3} {4, 0} stored "SS\nB" AppKit "SS\nB" {0, 4} {4, 0}
+after r6 "!B" {1, 0} {2, 0} stored "!B" AppKit "!" {1, 0} {1, 0}
+
+## V11 · 입력 기준점 조회 후 0.5초 뒤 합성 클릭과 X 입력
+on anchor-wait-click before [558.0, 588.0, 618.0] last (52.0, 618.0) target 299 caret (66.57, 576.0, 0.0, 24.0)
+anchor (66.57, 606.0, 0.0, 24.0)
+selection {297, 0}
+after [558.0, 588.0, 618.0]
+["", "X가", "나"]
+off anchor-wait-click before [528.0, 558.0, 588.0] last (52.0, 588.0) target 299 caret (66.57, 546.0, 0.0, 24.0)
+anchor (66.57, 546.0, 0.0, 24.0)
+selection {299, 0}
+after [528.0, 558.0, 588.0]
+["", "가", "X나"]
+
+## V9·V10 · 창 크기 변경 시작과 종료 호출 대조
+on V9 selection {1615, 0} text "여름 여름 여름 여름 여름 여름 \n" visible (0.0, 1286.0, 343.0, 640.0) caret (0.0, 0.0, 0.0, 0.0) anchor (184.0, 1926.0, 0.0, 0.0)
+on V10 selection {60, 0} text "카타파하가나다라마바사아자차카타파하가" visible (0.0, 154.0, 343.0, 220.0) caret (0.0, 0.0, 0.0, 0.0) anchor (224.85, 252.0, 0.0, 24.0)
+on V9-live selection {1615, 0} text "여름 여름 여름 여름 여름 여름 \n" visible (0.0, 2084.0, 343.0, 640.0) caret (184.0, 2664.0, 0.0, 24.0) anchor (184.0, 2664.0, 0.0, 24.0)
+on V10-live selection {60, 0} text "카타파하가나다라마바사아자차카타파하가" visible (0.0, 120.0, 343.0, 220.0) caret (224.85, 252.0, 0.0, 24.0) anchor (224.85, 252.0, 0.0, 24.0)
+
+## --ranges · 136개 시드 · 각 모션 설정에서 같은 결과
+34000 trials, 11030 flagged, {'redo': 29, 'selection': 3104, 'storage': 29, 'text': 3879, 'undo': 10000}
+
+## 저장 불일치 · seed는 검사 입력과 결과, disk는 같은 시드·순서의 저장 직전 화면과 재열기 원문
+seed 92000 trial 53 paste ["text", "storage", "undo", "redo"] "나🍎🙂 🇰🇷🍎\nB" [NSRange: {1, 4}, NSRange: {10, 3}] "Z\nY" AppKit "나Z\nY 🇰🇷B" [NSRange: {4, 0}] view "나Z\nY 🇰🇷�" [NSRange: {4, 0}] stored "나Z\nY 🇰�\nB"
+disk 92000 53 "나Z\nY 🇰🇷�" "나Z\nY 🇰�\nB"
+seed 92000 trial 196 paste ["text", "storage", "undo", "redo"] "👍🏻🙂🇰🇷\n한글 🇰🇷" [NSRange: {0, 4}, NSRange: {6, 4}, NSRange: {11, 3}] "\n" AppKit "\n🙂\n🇰🇷" [NSRange: {1, 0}] view "\n🙂🇰� �" [NSRange: {1, 0}] stored "\n🙂\n�� �"
+disk 92000 196 "\n🙂🇰� �" "\n🙂\n�� �"
+seed 92005 trial 49 paste ["text", "selection", "storage", "undo", "redo"] "한B\n🙂é나" [NSRange: {0, 4}, NSRange: {5, 2}, NSRange: {9, 1}] "한\n🇰🇷" AppKit "한\n🇰🇷\né" [NSRange: {6, 0}] view "한\n🇰�🙂́나" [NSRange: {5, 0}] stored "한\n🇰\n🙂́나"
+disk 92005 49 "한\n🇰�🙂́나" "한\n🇰\n🙂́나"
+seed 92013 trial 153 paste ["text", "storage", "undo", "redo"] "한éB👩🏽‍💻 👍🏻\nA🇰🇷나\nx🇰🇷한A" [NSRange: {1, 3}, NSRange: {17, 5}, NSRange: {29, 3}] "ABC\n가\n끝" AppKit "한ABC\n가\n끝👩🏽‍💻 👍🏻\n나\nx🇰🇷A" [NSRange: {8, 0}] view "한ABC\n가\n끝👩🏽‍💻 �🇰🇷나\nx�한A" [NSRange: {8, 0}] stored "한ABC\n가\n끝👩🏽‍💻\nA🇰🇷나\nx�한A"
+disk 92013 153 "한ABC\n가\n끝👩🏽‍💻 �🇰🇷나\nx�한A" "한ABC\n가\n끝👩🏽‍💻\nA🇰🇷나\nx�한A"
+seed 92021 trial 29 paste ["text", "storage", "undo", "redo"] "🇰🇷🙂👍🏻é한👍🏻\n한x👩🏽‍💻" [NSRange: {0, 4}, NSRange: {13, 5}] "\n" AppKit "\n🙂👍🏻é한한x👩🏽‍💻" [NSRange: {1, 0}] view "\n🙂👍🏻é한👍🁩🏽‍💻" [NSRange: {1, 0}] stored "\n🙂👍🏻é\n한x👩🏽‍💻"
+disk 92021 29 "\n🙂👍🏻é한👍🁩🏽‍💻" "\n🙂👍🏻é\n한x👩🏽‍💻"
+seed 92023 trial 106 paste ["text", "storage", "undo", "redo"] "🇰🇷👩🏽‍💻B🇰🇷\n" [NSRange: {4, 7}, NSRange: {12, 4}] "한\n🇰🇷" AppKit "🇰🇷한\n🇰🇷B\n" [NSRange: {10, 0}] view "🇰🇷한\n🇰🇷B�" [NSRange: {10, 0}] stored "🇰🇷한\n🇰🇷B\n"
+disk 92023 106 "🇰🇷한\n🇰🇷B�" "🇰🇷한\n🇰🇷B\n"
+seed 92031 trial 113 paste ["text", "selection", "storage", "undo", "redo"] "\nA🍎👍🏻👍🏻\n🙂\n  " [NSRange: {0, 2}, NSRange: {4, 8}, NSRange: {13, 5}] "한\n🇰🇷" AppKit "한\n🇰🇷🍎\n" [NSRange: {6, 0}] view "한\n🇰🙂\n  " [NSRange: {4, 0}] stored "한\n�\n🙂\n  "
+disk 92031 113 "한\n🇰🙂\n  " "한\n�\n🙂\n  "
+seed 92038 trial 84 paste ["storage", "undo", "redo"] "🍎\n🙂🇰🇷한A한 한나🇰🇷\n🇰🇷👩🏽‍💻🇰🇷" [NSRange: {2, 10}, NSRange: {17, 5}] "👩🏽‍💻" AppKit "🍎👩🏽‍💻A한 한나🇰🇷👩🏽‍💻🇰🇷" [NSRange: {9, 0}] view "🍎👩🏽‍💻A한 한나🇰🇷👩🏽‍💻🇰🇷" [NSRange: {9, 0}] stored "🍎👩🏽‍💻A한 한\n🇰🇷👩🏽‍💻🇰🇷"
+disk 92038 84 "🍎👩🏽‍💻A한 한나🇰🇷👩🏽‍💻🇰🇷" "🍎👩🏽‍💻A한 한\n🇰🇷👩🏽‍💻🇰🇷"
+seed 92038 trial 169 paste ["text", "storage", "undo", "redo"] "🙂글👩🏽‍💻\n글xx글" [NSRange: {0, 2}, NSRange: {10, 5}] "Z\nY" AppKit "Z\nY글👩🏽‍💻" [NSRange: {3, 0}] view "Z\nY글👩🏽‍�글" [NSRange: {3, 0}] stored "Z\nY글👩\n글xx글"
+disk 92038 169 "Z\nY글👩🏽‍�글" "Z\nY글👩\n글xx글"
+seed 3034 trial 190 paste ["text", "storage", "undo", "redo"] "🙂é🇰🇷\né" [NSRange: {0, 2}, NSRange: {4, 5}] "\n" AppKit "\néé" [NSRange: {1, 0}] view "\né�́" [NSRange: {1, 0}] stored "\ne\né"
+disk 3034 190 "\né�́" "\ne\né"
+seed 4043 trial 75 paste ["text", "storage", "undo", "redo"] "B🙂한\nx나한x🍎🇰🇷👍🏻\n👍🏻🙂🍎" [NSRange: {8, 1}, NSRange: {24, 6}] "ABC\n가\n끝" AppKit "B🙂한\nxABC\n가\n끝한x🍎🇰🇷👍🏻\n🍎" [NSRange: {15, 0}] view "B🙂한\nxABC\n가\n끝한x🍎🇰�👍🏻🙂🍎" [NSRange: {15, 0}] stored "B🙂한\nxABC\n가\n끝한x🍎🇰\n👍🏻🙂🍎"
+disk 4043 75 "B🙂한\nxABC\n가\n끝한x🍎🇰�👍🏻🙂🍎" "B🙂한\nxABC\n가\n끝한x🍎🇰\n👍🏻🙂🍎"
+seed 10097 trial 236 paste ["text", "storage", "undo", "redo"] "\n\n\n🇰🇷x한나👍🏻\nx" [NSRange: {7, 4}, NSRange: {12, 4}, NSRange: {17, 1}] "Z\nY" AppKit "\n\n\n🇰🇷Z\nY나\n" [NSRange: {10, 0}] view "\n\n\n🇰🇷Z\nY나�x" [NSRange: {10, 0}] stored "\n\n\n🇰🇷Z\nY나\nx"
+disk 10097 236 "\n\n\n🇰🇷Z\nY나�x" "\n\n\n🇰🇷Z\nY나\nx"
+seed 12115 trial 20 paste ["text", "selection", "storage", "undo", "redo"] "B한\nx나" [NSRange: {0, 4}, NSRange: {5, 2}] "한\n🇰🇷" AppKit "한\n🇰🇷\n" [NSRange: {6, 0}] view "한\n🇰�x나" [NSRange: {5, 0}] stored "한\n🇰\nx나"
+disk 12115 20 "한\n🇰�x나" "한\n🇰\nx나"
+seed 15142 trial 245 paste ["text", "storage", "undo", "redo"] "🍎\n나🇰🇷🙂\nA\néé글B" [NSRange: {2, 1}, NSRange: {15, 3}] "ABC\n가\n끝" AppKit "🍎ABC\n가\n끝나🇰🇷🙂\nA\néB" [NSRange: {9, 0}] view "🍎ABC\n가\n끝나🇰🇷�\néé글B" [NSRange: {9, 0}] stored "🍎ABC\n가\n끝나🇰�\nA\néé글B"
+disk 15142 245 "🍎ABC\n가\n끝나🇰🇷�\néé글B" "🍎ABC\n가\n끝나🇰�\nA\néé글B"
+seed 23214 trial 69 paste ["text", "storage", "undo", "redo"] "\nB글🙂\nB" [NSRange: {1, 2}, NSRange: {5, 2}] "Z\nY" AppKit "\nZ\nY🙂" [NSRange: {4, 0}] view "\nZ\nY�B" [NSRange: {4, 0}] stored "\nZ\nY\nB"
+disk 23214 69 "\nZ\nY�B" "\nZ\nY\nB"
+seed 28259 trial 129 paste ["text", "storage", "undo", "redo"] "é🙂\n글" [NSRange: {0, 2}, NSRange: {4, 2}] "Z\nY" AppKit "Z\nY🙂" [NSRange: {3, 0}] view "Z\nY�글" [NSRange: {3, 0}] stored "Z\nY\n글"
+disk 28259 129 "Z\nY�글" "Z\nY\n글"
+seed 28259 trial 223 paste ["text", "storage", "undo", "redo"] "글\n👍🏻\n🍎🇰🇷" [NSRange: {1, 1}, NSRange: {9, 4}] "👩🏽‍💻" AppKit "글👩🏽‍💻👍🏻\n🍎" [NSRange: {8, 0}] view "글👩🏽‍💻�🍎🇰🇷" [NSRange: {8, 0}] stored "글👩🏽‍💻\n🍎🇰🇷"
+disk 28259 223 "글👩🏽‍💻�🍎🇰🇷" "글👩🏽‍💻\n🍎🇰🇷"
+seed 29268 trial 245 paste ["text", "selection", "storage", "undo", "redo"] "🙂\néB\nx글🇰🇷\n 나BA👍🏻👩🏽‍💻" [NSRange: {0, 3}, NSRange: {5, 3}, NSRange: {9, 6}] "é한" AppKit "é한é글나BA👍🏻👩🏽‍💻" [NSRange: {3, 0}] view "é한é글🇰�👍🏻👩🏽‍💻" [NSRange: {5, 0}] stored "é한e\n 나BA👍🏻👩🏽‍💻"
+disk 29268 245 "é한é글🇰�👍🏻👩🏽‍💻" "é한e\n 나BA👍🏻👩🏽‍💻"
+seed 30277 trial 207 paste ["text", "storage", "undo", "redo"] "A나B나👩🏽‍💻\n  나한" [NSRange: {1, 1}, NSRange: {12, 1}, NSRange: {15, 3}] "한\n🇰🇷" AppKit "A한\n🇰🇷B나👩🏽‍💻\n 나" [NSRange: {7, 0}] view "A한\n🇰🇷B나👩�‍� 나한" [NSRange: {7, 0}] stored "A한\n🇰🇷B나👩�\n  나한"
+disk 30277 207 "A한\n🇰🇷B나👩�‍� 나한" "A한\n🇰🇷B나👩�\n  나한"
+seed 36331 trial 210 paste ["text", "storage", "undo", "redo"] "🙂x🙂x글한\nB\nB👍🏻한\n👍🏻\n" [NSRange: {7, 7}, NSRange: {18, 4}] "XY" AppKit "🙂x🙂x글XY👍🏻👍🏻\n" [NSRange: {9, 0}] view "🙂x🙂x글XY👍🏻한\n�" [NSRange: {9, 0}] stored "🙂x🙂x글XY👍🏻한\n\n"
+disk 36331 210 "🙂x🙂x글XY👍🏻한\n�" "🙂x🙂x글XY👍🏻한\n\n"
+seed 43394 trial 215 paste ["text", "storage", "undo", "redo"] "👍🏻🙂B🙂A글🍎👍🏻\nA" [NSRange: {4, 2}, NSRange: {13, 6}] "Z\nY" AppKit "👍🏻Z\nYB🙂A글🍎" [NSRange: {7, 0}] view "👍🏻Z\nYB🙂A글�A" [NSRange: {7, 0}] stored "👍🏻Z\nYB🙂A글\nA"
+disk 43394 215 "👍🏻Z\nYB🙂A글�A" "👍🏻Z\nYB🙂A글\nA"
+seed 63574 trial 138 paste ["text", "storage", "undo", "redo"] "🍎한한 한👍🏻\n👩🏽‍💻" [NSRange: {0, 5}, NSRange: {7, 1}, NSRange: {13, 7}] "ABC\n가\n끝" AppKit "ABC\n가\n끝한 👍🏻\n" [NSRange: {7, 0}] view "ABC\n가\n끝 한👍�💻" [NSRange: {7, 0}] stored "ABC\n가\n\n👩🏽‍💻"
+disk 63574 138 "ABC\n가\n끝 한👍�💻" "ABC\n가\n\n👩🏽‍💻"
+seed 73664 trial 174 paste ["text", "selection", "storage", "undo", "redo"] " 🙂\n\n👍🏻\n" [NSRange: {0, 1}, NSRange: {3, 1}, NSRange: {5, 4}] "X" AppKit "X🙂\n\n" [NSRange: {1, 0}] view "X🙂\n�" [NSRange: {3, 0}] stored "X🙂\n\n"
+disk 73664 174 "X🙂\n�" "X🙂\n\n"
+seed 77700 trial 152 paste ["text", "storage", "undo", "redo"] "한x🙂🇰🇷 👩🏽‍💻👍🏻👍🏻\n 👩🏽‍💻\n👩🏽‍💻👩🏽‍💻글" [NSRange: {0, 10}, NSRange: {27, 8}] "Z\nY" AppKit "Z\nY 👩🏽‍💻👍🏻👍🏻\n\n👩🏽‍💻👩🏽‍💻글" [NSRange: {3, 0}] view "Z\nY 👩🏽‍💻👍🏻👍🏻\n 👩🏽‍💻👩🏽‍💻글" [NSRange: {3, 0}] stored "Z\nY 👩🏽‍💻👍🏻👍🏻\n\n👩🏽‍💻👩🏽‍💻글"
+disk 77700 152 "Z\nY 👩🏽‍💻👍🏻👍🏻\n 👩🏽‍💻👩🏽‍💻글" "Z\nY 👩🏽‍💻👍🏻👍🏻\n\n👩🏽‍💻👩🏽‍💻글"
+seed 81736 trial 9 paste ["text", "storage", "undo", "redo"] "\nxA🙂글\n👩🏽‍💻한 🍎🙂🍎\n🇰🇷👩🏽‍💻" [NSRange: {1, 6}, NSRange: {16, 4}, NSRange: {27, 7}] "X" AppKit "\nX👩🏽‍💻한 🍎\n🇰🇷" [NSRange: {2, 0}] view "\nX👩🏽‍💻한 🍎🙂�🇷👩🏽‍💻" [NSRange: {2, 0}] stored "\nX👩🏽‍💻한 🍎\n🇰🇷👩🏽‍💻"
+disk 81736 9 "\nX👩🏽‍💻한 🍎🙂�🇷👩🏽‍💻" "\nX👩🏽‍💻한 🍎\n🇰🇷👩🏽‍💻"
+seed 83754 trial 30 paste ["text", "storage", "undo", "redo"] " 글한\n👍🏻\nBx👩🏽‍💻👩🏽‍💻" [NSRange: {0, 2}, NSRange: {4, 4}, NSRange: {10, 8}] "\n" AppKit "\n한\n\nB👩🏽‍💻" [NSRange: {1, 0}] view "\n한\n�Bx�🏽‍💻" [NSRange: {1, 0}] stored "\n한\n\nBx�🏽‍💻"
+disk 83754 30 "\n한\n�Bx�🏽‍💻" "\n한\n\nBx�🏽‍💻"
+seed 84763 trial 245 paste ["text", "storage", "undo", "redo"] "x한\n 👩🏽‍💻\n👩🏽‍💻x" [NSRange: {1, 1}, NSRange: {12, 7}] "Z\nY" AppKit "xZ\nY\n 👩🏽‍💻\nx" [NSRange: {4, 0}] view "xZ\nY\n 👩🏽‍�💻x" [NSRange: {4, 0}] stored "xZ\nY\n \n👩🏽‍💻x"
+disk 84763 245 "xZ\nY\n 👩🏽‍�💻x" "xZ\nY\n \n👩🏽‍💻x"
+seed 86781 trial 195 paste ["text", "storage", "undo", "redo"] "한🇰🇷\n한x한🇰🇷한" [NSRange: {0, 1}, NSRange: {6, 2}] "Z\nY" AppKit "Z\nY🇰🇷\n한🇰🇷한" [NSRange: {3, 0}] view "Z\nY🇰�한x한🇰🇷한" [NSRange: {3, 0}] stored "Z\nY🇰\n한x한🇰🇷한"
+disk 86781 195 "Z\nY🇰�한x한🇰🇷한" "Z\nY🇰\n한x한🇰🇷한"
+seed 88799 trial 178 paste ["text", "storage", "undo", "redo"] "x\nA🙂\n👩🏽‍💻\n🇰🇷🍎B글한" [NSRange: {5, 1}, NSRange: {14, 6}] "é한" AppKit "x\nA🙂é한👩🏽‍💻\nB글한" [NSRange: {8, 0}] view "x\nA🙂é한👩🏽‍�🍎B글한" [NSRange: {8, 0}] stored "x\nA🙂é한�\n🇰🇷🍎B글한"
+disk 88799 178 "x\nA🙂é한👩🏽‍�🍎B글한" "x\nA🙂é한�\n🇰🇷🍎B글한"
