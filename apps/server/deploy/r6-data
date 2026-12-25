@@ -1,0 +1,235 @@
+#!/usr/bin/python3 -I
+"""Offline transition, verified import and restore. No network or service changes."""
+import argparse
+from contextlib import closing
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import tarfile
+import tempfile
+import unicodedata
+import uuid
+
+CHANNELS = ("beta", "prod")
+ID = re.compile(r"[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}")
+HASH = re.compile("[a-f0-9]{64}")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def database(path, *, write=False):
+    require(path.is_file() and not path.is_symlink(), "SQLite 파일이 없습니다.")
+    db = sqlite3.connect(path.as_uri() + ("?mode=rw" if write else "?mode=ro"), uri=True)
+    try:
+        db.execute("PRAGMA foreign_keys=ON")
+        require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "SQLite 무결성 오류")
+        require(db.execute("PRAGMA foreign_key_check").fetchone() is None, "외래 키 오류")
+        return db
+    except BaseException:
+        db.close()
+        raise
+
+
+def digest(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def files(root):
+    for item in root.iterdir():
+        require(not item.is_symlink(), "링크가 있는 경로는 처리하지 않습니다.")
+        if item.is_dir():
+            yield from files(item)
+        else:
+            require(item.is_file(), "일반 파일이 아닌 항목이 있습니다.")
+            yield item
+
+
+def check_space(folder, *, published):
+    total = count = 0
+    require(not folder.is_symlink(), "공간이 링크입니다.")
+    assets = folder / "assets"
+    if assets.exists():
+        require(not assets.is_symlink(), "원본 경로가 링크입니다.")
+        for item in assets.iterdir():
+            require(item.is_file() and not item.is_symlink(), "원본 파일 오류")
+            total += item.stat().st_size
+            if not item.name.startswith(".upload-"):
+                require(HASH.fullmatch(item.name) and digest(item) == item.name, "원본 해시 오류")
+    db_path = folder / "workspace.sqlite"
+    if not published and not db_path.exists():
+        return total, 0, 0
+    with closing(database(db_path)) as db:
+        for seq, operation, checksum, raw in db.execute(
+                "SELECT seq,operation,digest,payload FROM events ORDER BY seq"):
+            encoded = raw.encode()
+            total += len(encoded)
+            require(seq == count + 1 and hashlib.sha256(encoded).hexdigest() == checksum, "작업 순번 또는 해시 오류")
+            op = json.loads(raw)
+            require(op["workspace"] == folder.name and op["operation"] == operation and
+                    op["seed"] is (count == 0), "워크스페이스 또는 작업 ID 오류")
+            count += 1
+        require(not published or count, "최초 게시가 완료되지 않았습니다.")
+        for name, size in db.execute("SELECT hash,size FROM assets"):
+            require(HASH.fullmatch(name) and (assets / name).stat().st_size == size, "원본 누락 또는 크기 오류")
+        rows, = db.execute("SELECT count(*) FROM rows").fetchone()
+    return total, count, rows
+
+
+def unpack(archive, target):
+    # Extract regular files only into a new, private directory. Never overlay a live tree.
+    with tarfile.open(archive, "r|gz") as tar:
+        for member in tar:
+            entry = Path(member.name)
+            require(not entry.is_absolute() and ".." not in entry.parts, "백업 경로 오류")
+            output = target / entry
+            if member.isdir():
+                output.mkdir(parents=True, exist_ok=True)
+                continue
+            require(member.isfile(), "일반 파일 이외의 백업 항목")
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with tar.extractfile(member) as src, output.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+
+
+def prepare(root, channel, archive):
+    marker = root / ".channel"
+    require(not marker.is_symlink() and not (root / "legacy").is_symlink(), "잘못된 서버 경로")
+    if marker.exists():
+        require(marker.read_text() == channel, "이전 전환의 대상이 다릅니다.")
+        return
+    require(not (root / "v2").exists(), "기존 v2 데이터의 채널을 확인하세요.")
+    with tempfile.TemporaryDirectory(dir=archive.parent) as scratch:
+        copy = Path(scratch)
+        unpack(archive, copy)
+        for item in files(root):
+            restored = copy / item.relative_to(root)
+            require(digest(item) == digest(restored), "백업 복원 파일 불일치")
+            if restored.name == "workspace.sqlite":
+                with closing(database(restored)):
+                    pass
+    legacy = root / "legacy"
+    legacy.mkdir(mode=0o700, exist_ok=True)
+    for item in root.iterdir():
+        if ID.fullmatch(item.name):
+            require(item.is_dir() and not (legacy / item.name).exists(), "기존 자료 중복")
+            item.rename(legacy / item.name)
+    with marker.open("x") as stream:
+        stream.write(channel)
+
+
+def restore(target, channel, archive):
+    require(not target.exists() and not target.is_symlink(), "새 복원 경로를 지정하세요.")
+    with tempfile.TemporaryDirectory(dir=target.parent) as scratch:
+        copy = Path(scratch) / "restore"
+        copy.mkdir()
+        unpack(archive, copy)
+        require((copy / ".channel").read_text() == channel, "백업 채널 불일치")
+        v2 = copy / "v2"
+        with closing(database(v2 / "catalog.sqlite", write=True)) as db, db:
+            for space, old in db.execute("""SELECT w.id,b.legacy_id FROM workspaces w
+                    LEFT JOIN legacy_bindings b ON w.id=b.workspace_id"""):
+                require(ID.fullmatch(space), "공간 ID 오류")
+                check_space(v2 / space, published=old is not None)
+            # Login attempts only live in memory. Restored devices must sign in again.
+            db.execute("DELETE FROM sessions")
+        copy.rename(target)
+
+
+def migrate(root, args):
+    v2 = root / "v2"
+    space, user, org, name = args.workspace, args.user, args.organization, args.name
+    require((root / ".channel").read_text() == args.channel, "서버 채널 불일치")
+    require(all(ID.fullmatch(value) for value in (space, user, org)), "대문자 UUID를 확인하세요.")
+    require(0 < len(name.encode()) <= 255 and name == name.strip() and name not in (".", "..") and
+            not any(c in "/\\" or unicodedata.category(c) in ("Cc", "Cf") for c in name), "표시 이름 오류")
+    server = f"https://r6-{args.channel}.exe.xyz"
+    print(f"{server} · 공간 {space} → 조직 {org} · 기존 사용자 {user} · {name}")
+    old, new = root / "legacy" / space, v2 / space
+    with closing(database(v2 / "catalog.sqlite", write=args.apply)) as db, db:
+        if args.apply:
+            db.execute("BEGIN IMMEDIATE")
+        require(db.execute("SELECT 1 FROM memberships WHERE user_id=? AND organization_id=?",
+                           (user, org)).fetchone(), "기존 사용자가 대상 조직의 멤버가 아닙니다.")
+        existing = db.execute("""SELECT w.organization_id,w.name,w.registered_by,b.server,b.user_id
+                FROM workspaces w LEFT JOIN legacy_bindings b ON w.id=b.workspace_id
+                WHERE w.id=?""", (space,)).fetchone()
+        if existing:
+            require(existing == (org, name, user, server, user), "기존 공간의 매핑과 다릅니다.")
+            check_space(new, published=True)
+            print("이미 이관한 공간입니다.")
+            return
+        require(not (root / "legacy").is_symlink() and old.is_dir(), "격리된 원본이 없습니다.")
+        expected = check_space(old, published=True)
+        size, events, rows = expected
+        ids = db.execute("SELECT id FROM workspaces WHERE organization_id=?", (org,)).fetchall()
+        require(len(ids) < 256, "조직의 공간 수 한도 초과")
+        for (key,) in ids:
+            require(ID.fullmatch(key), "공간 ID 오류")
+            size += check_space(v2 / key, published=False)[0]
+        require(size <= 10 << 30, "조직의 저장 한도 초과")
+        print(f"작업 {events}개 · 행 {rows}개 · 적용 후 조직 사용량 {size}바이트")
+        if not args.apply:
+            print("미리보기입니다. 적용하려면 --apply를 추가하세요.")
+            return
+
+        # A crash after rename but before commit leaves an unpublished copy.
+        # Resume only if it matches every original byte.
+        original = {p.relative_to(old): digest(p) for p in files(old)}
+        with tempfile.TemporaryDirectory(dir=v2) as temp:
+            candidate = new
+            if not new.exists():
+                require(shutil.disk_usage(v2).free >= (512 << 20) + sum((old / p).stat().st_size for p in original),
+                        "서버 디스크 공간 부족")
+                candidate = shutil.copytree(old, Path(temp) / space)
+            require(not candidate.is_symlink() and
+                    {p.relative_to(candidate): digest(p) for p in files(candidate)} == original and
+                    check_space(candidate, published=True) == expected, "이관 사본이 원본과 다릅니다.")
+            if candidate != new:
+                candidate.rename(new)
+        db.execute("INSERT INTO workspaces(id,organization_id,name,registered_by,request_id) VALUES(?,?,?,?,?)",
+                   (space, org, name, user, str(uuid.uuid4()).upper()))
+        db.execute("INSERT INTO legacy_bindings(server,legacy_id,workspace_id,user_id) VALUES(?,?,?,?)",
+                   (server, space, space, user))
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("channel", choices=CHANNELS)
+    parser.add_argument("root", type=Path)
+    actions = parser.add_subparsers(dest="action", required=True)
+    for command in ("prepare", "restore"):
+        actions.add_parser(command).add_argument("archive", type=Path)
+    transfer = actions.add_parser("import")
+    for key in ("workspace", "user", "organization", "name"):
+        transfer.add_argument(key)
+    transfer.add_argument("--apply", action="store_true")
+    args = parser.parse_args()
+    root = args.root.absolute()
+    if args.action == "restore":
+        restore(root, args.channel, args.archive)
+        return
+    require(root.is_dir() and not root.is_symlink(), "서버 데이터 경로 오류")
+    require(not (root / "v2").is_symlink(), "v2 저장 경로 오류")
+    with open(root / ".writer.lock", "a", opener=lambda path, mode: os.open(path, mode | os.O_NOFOLLOW)) as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.action == "prepare":
+            prepare(root, args.channel, args.archive)
+        else:
+            migrate(root, args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, sqlite3.Error, tarfile.TarError, KeyError, TypeError) as exc:
+        raise SystemExit(f"자료 처리 중단 · {exc}") from exc

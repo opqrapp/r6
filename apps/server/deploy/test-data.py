@@ -1,0 +1,117 @@
+"""Exercise the actual offline tool on isolated SQLite and archive fixtures."""
+import fcntl
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+USER, ORG, SPACE, OTHER = [f"00000000-0000-4000-8000-{number:012}" for number in range(4)]
+ASSET = hashlib.sha256(b"asset").hexdigest()
+
+
+class Migration(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.data = self.root / "data"
+        self.data.mkdir()
+        (self.data / ".writer.lock").touch()
+        original = self.data / SPACE
+        (original / "assets").mkdir(parents=True)
+        (original / "assets" / ASSET).write_bytes(b"asset")
+        db = sqlite3.connect(original / "workspace.sqlite")
+        with db:
+            db.executescript("""CREATE TABLE events(seq, operation, digest, payload);
+                CREATE TABLE assets(hash, size);
+                CREATE TABLE rows(id);
+                INSERT INTO rows VALUES(1);""")
+            raw = json.dumps({"workspace": SPACE, "seed": True, "operation": OTHER})
+            db.execute("INSERT INTO events VALUES(1,?,?,?)", (OTHER, hashlib.sha256(raw.encode()).hexdigest(), raw))
+            db.execute("INSERT INTO assets VALUES(?,5)", (ASSET,))
+        db.close()
+        self.backup()
+        self.tool("prepare", self.archive)
+        self.source = self.data / "legacy" / SPACE
+        self.v2 = self.data / "v2"
+        self.v2.mkdir()
+        self.destination = self.v2 / SPACE
+        self.catalog = self.v2 / "catalog.sqlite"
+        db = sqlite3.connect(self.catalog)
+        with db:
+            db.executescript((HERE.parent / "internal/catalog/schema.sql").read_text())
+            db.execute("INSERT INTO users VALUES(?, 'test', '')", (USER,))
+            db.execute("INSERT INTO organizations VALUES(?, 'test', ?)", (ORG, USER))
+            db.execute("INSERT INTO memberships VALUES(?, ?, 'admin')", (USER, ORG))
+            db.execute("INSERT INTO sessions VALUES(?,?,8888888888,NULL)", (bytes(32), USER))
+        db.close()
+        self.mapping = ("import", SPACE, USER, ORG, "내 공간")
+
+    def backup(self):
+        self.archive = self.root / "archive.tar.gz"
+        with tarfile.open(self.archive, "w:gz") as tar:
+            tar.add(self.data, arcname=".")
+
+    def tool(self, *args, success=True, channel="beta", root=None):
+        command = [sys.executable, "-I", HERE / "r6-data", channel, root or self.data, *args]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode == 0, success, result.stderr + result.stdout)
+
+    def test_preview_resume_repeat_and_restore(self):
+        self.tool(*self.mapping)
+        self.assertFalse(self.destination.exists())
+        # Simulate interruption after file rename, before catalog commit.
+        shutil.copytree(self.source, self.destination)
+        self.tool(*self.mapping, "--apply")
+        self.tool(*self.mapping, "--apply")
+        self.tool("import", SPACE, USER, ORG, "다른 이름", "--apply", success=False)
+        self.backup()
+        restored = self.root / "restored"
+        self.tool("restore", self.archive, root=restored, channel="prod", success=False)
+        self.tool("restore", self.archive, root=restored)
+        self.tool("restore", self.archive, root=restored, success=False)
+        for root, sessions in ((self.data, 1), (restored, 0)):
+            db = sqlite3.connect(root / "v2/catalog.sqlite")
+            self.assertEqual(db.execute("SELECT count(*) FROM sessions").fetchone(), (sessions,))
+            self.assertEqual(db.execute("SELECT id,organization_id FROM workspaces").fetchall(), [(SPACE, ORG)])
+            self.assertEqual(db.execute("SELECT * FROM legacy_bindings").fetchall(),
+                             [("https://r6-beta.exe.xyz", SPACE, SPACE, USER)])
+            db.close()
+            for name in ("workspace.sqlite", "assets/" + ASSET):
+                self.assertEqual((self.source / name).read_bytes(), (root / "v2" / SPACE / name).read_bytes())
+
+    def test_refuse_wrong_target_corruption_and_busy_server(self):
+        self.tool(*self.mapping, "--apply", channel="prod", success=False)
+        self.tool("import", SPACE, OTHER, ORG, "test", "--apply", success=False)
+        self.tool("import", OTHER, USER, ORG, "test", "--apply", success=False)
+        with (self.data / ".writer.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.tool(*self.mapping, "--apply", success=False)
+        asset = self.source / "assets" / ASSET
+        asset.write_bytes(b"bad")
+        self.tool(*self.mapping, "--apply", success=False)
+        asset.write_bytes(b"asset")
+        db = sqlite3.connect(self.source / "workspace.sqlite")
+        with db:
+            db.execute("UPDATE events SET digest='invalid'")
+        db.close()
+        self.tool(*self.mapping, "--apply", success=False)
+        self.assertFalse(self.destination.exists())
+
+    def test_verified_copy_and_invalid_restore(self):
+        self.tool(*self.mapping, "--apply")
+        self.assertTrue(self.source.is_dir())
+        (self.destination / "assets" / ASSET).unlink()
+        self.backup()
+        target = self.root / "restored"
+        self.tool("restore", self.archive, root=target, success=False)
+        self.assertFalse(target.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

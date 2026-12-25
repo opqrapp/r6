@@ -32,11 +32,13 @@ resume_service() {
 
 # Copy the complete tree, including SQLite journals and original assets.
 archive_data() (
+    # Also fail fast inside command substitutions in the transition installer.
+    set -e
     install -d -m 0700 "$backups"
     temporary=$(mktemp "$backups/.r6-sync-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX")
     trap 'rm -f "$temporary"' EXIT
     archive="$backups/${temporary##*/.}.tar.gz"
-    tar -czf "$temporary" -C "$data" .
+    COPYFILE_DISABLE=1 tar -czf "$temporary" -C "$data" .
     tar -tzf "$temporary" >/dev/null
     mv "$temporary" "$archive"
     printf '%s\n' "$archive"
