@@ -13,7 +13,8 @@ import (
 )
 
 // The lock covers the first port selection as well as the entire server lifetime.
-func serveWorktree(server *http.Server, root string, input io.Reader, output io.Writer) error {
+func (s *server) serveWorktree(server *http.Server, input io.Reader, output io.Writer) error {
+	root := filepath.Dir(s.root)
 	dir, err := os.OpenFile(root, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
@@ -27,6 +28,10 @@ func serveWorktree(server *http.Server, root string, input io.Reader, output io.
 		return err
 	}
 	defer listener.Close()
+	if err := s.open(); err != nil {
+		return err
+	}
+	defer s.catalog.Close()
 	if _, err := fmt.Fprintf(output, "http://%s\n", listener.Addr()); err != nil {
 		return err
 	}

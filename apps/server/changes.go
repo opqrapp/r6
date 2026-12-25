@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -31,11 +32,6 @@ func (s *server) head(w http.ResponseWriter, r *http.Request) {
 		fault(w, err)
 		return
 	}
-	active := "0"
-	if s.transfers.Load() != 0 {
-		active = "1"
-	}
-	w.Header().Set("X-R6-Transfer-Active", active)
 	if !exists {
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -68,16 +64,37 @@ func (s *server) push(w http.ResponseWriter, r *http.Request) {
 		fault(w, err)
 		return
 	}
-	sum := sha256.Sum256(body)
-	seq, err := commit(r.Context(), dir, op, event{
-		Payload: string(body), Digest: hex.EncodeToString(sum[:]),
-	})
+	if !s.recheck(w, r) {
+		return
+	}
+	seq, err := s.appendChange(r, dir, op, body)
 	if err != nil {
 		fault(w, err)
 		return
 	}
-	s.notify(dir)
 	writeJSON(w, http.StatusOK, map[string]int64{"seq": seq})
+}
+
+func (s *server) appendChange(r *http.Request, dir string, op operation, body []byte) (int64, error) {
+	sum := sha256.Sum256(body)
+	size := int64(len(body))
+	release, limit := s.reserveWrite(r, size)
+	if limit != nil && !errors.Is(limit, errStorage) {
+		return 0, limit
+	}
+	seq, added, err := commit(r.Context(), dir, op, event{
+		Payload: string(body), Digest: hex.EncodeToString(sum[:]),
+	}, limit)
+	if release != nil {
+		if !added {
+			size = 0
+		}
+		release(size)
+	}
+	if err == nil && added {
+		s.notify(dir)
+	}
+	return seq, err
 }
 
 func (s *server) reserve(w http.ResponseWriter, r *http.Request) bool {
@@ -120,6 +137,12 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 
 	// Subscribe before reading so a commit in between cannot be missed.
 	if wait > 0 {
+		done := s.limits.poll(current(r))
+		if done == nil {
+			limited(w)
+			return
+		}
+		defer done()
 		timer := time.NewTimer(time.Duration(wait) * time.Second)
 		defer timer.Stop()
 		change, cancel := s.watch(dir)
@@ -136,6 +159,9 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-change:
 		case <-timer.C:
+		}
+		if !s.recheck(w, r) {
+			return
 		}
 	}
 	s.sendPage(w, r, dir, after, true)

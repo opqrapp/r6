@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/subtle"
+	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"flag"
@@ -14,6 +15,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"r6/server/internal/auth"
+	"r6/server/internal/catalog"
 )
 
 const (
@@ -31,15 +35,19 @@ var (
 )
 
 type server struct {
-	root      string
-	auth      []byte
-	mux       *http.ServeMux
-	requests  chan struct{}
-	slots     chan struct{}
-	stopping  chan struct{}
-	transfers atomic.Int32 // At most one per admitted request, excluding idle polls and HEAD.
-	mu        sync.Mutex
-	waiters   map[string]*watch
+	root                  string
+	catalog               *catalog.Store
+	google                *auth.Google
+	worktreeKey, probeKey string
+	limits                admission
+	quota                 quota
+	mux                   *http.ServeMux
+	requests              chan struct{}
+	slots                 chan struct{}
+	stopping              chan struct{}
+	transfers             atomic.Int32 // At most one per admitted request, excluding idle polls and HEAD.
+	mu                    sync.Mutex
+	waiters               map[string]*watch
 }
 
 func main() {
@@ -47,11 +55,32 @@ func main() {
 	activated := flag.Bool("systemd-socket", false, "use the listening socket passed by systemd at -addr")
 	data := flag.String("data", "r6-data", "workspace directory")
 	worktree := flag.Bool("worktree", false, "serve a private loopback address until stdin closes")
+	localOnly := flag.Bool("local-only", false, "disable changes and assets in the local worktree app")
+	config := flag.String("google-oauth", "", "path to a Google Desktop OAuth JSON file")
 	flag.Parse()
 	if *worktree && *activated {
 		log.Fatal("-worktree and -systemd-socket cannot be combined")
 	}
-	handler, err := newHandler(*data, os.Getenv("R6_SYNC_TOKEN"))
+	if *localOnly && !*worktree {
+		log.Fatal("-local-only requires -worktree")
+	}
+	handler, err := newHandler(*data, *localOnly)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if *worktree {
+		handler.worktreeKey = os.Getenv("R6_SYNC_TOKEN")
+		if !validToken(handler.worktreeKey) {
+			log.Fatal("invalid worktree identity")
+		}
+	}
+	if *activated {
+		handler.probeKey = os.Getenv("R6_PROBE_TOKEN")
+		if !validToken(handler.probeKey) || *config == "" {
+			log.Fatal("set R6_PROBE_TOKEN and -google-oauth")
+		}
+	}
+	handler.google, err = googleConfig(*config)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -61,20 +90,45 @@ func main() {
 		IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 	}
 	if *worktree {
-		if err := serveWorktree(httpServer, *data, os.Stdin, os.Stdout); err != nil {
+		if err := handler.serveWorktree(httpServer, os.Stdin, os.Stdout); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
+	if err := handler.open(); err != nil {
+		log.Fatal(err)
+	}
+	defer handler.catalog.Close()
 	if err := handler.run(httpServer, *addr, *activated); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func newHandler(root, token string) (*server, error) {
-	if token == "" || len(token) > 4096 || strings.IndexFunc(token, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
-		return nil, errors.New("set R6_SYNC_TOKEN to a non-empty ASCII token without whitespace")
+func googleConfig(path string) (*auth.Google, error) {
+	if path != "" {
+		return auth.Load(path)
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	g, err := auth.Load(filepath.Join(home, ".config", "r6", "google-oauth-dev.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return g, err
+}
+
+func (s *server) open() error {
+	db, err := catalog.Open(filepath.Dir(s.root))
+	if err != nil {
+		return err
+	}
+	s.catalog = db
+	return nil
+}
+
+func newHandler(root string, localOnly bool) (*server, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -83,9 +137,19 @@ func newHandler(root, token string) (*server, error) {
 		return nil, err
 	}
 	s := &server{
-		root: root, auth: []byte("Bearer " + token), mux: http.NewServeMux(),
+		root: filepath.Join(root, "v2"), mux: http.NewServeMux(),
 		requests: make(chan struct{}, 128), slots: make(chan struct{}, 4),
 		stopping: make(chan struct{}), waiters: make(map[string]*watch),
+	}
+	s.mux.HandleFunc("POST /v1/auth/google/start", s.start)
+	s.mux.HandleFunc("POST /v1/auth/google/finish", s.finish)
+	s.mux.HandleFunc("GET /v1/me", s.me)
+	s.mux.HandleFunc("DELETE /v1/session", s.logout)
+	s.mux.HandleFunc("GET /v1/workspaces", s.list)
+	s.mux.HandleFunc("POST /v1/workspaces", s.register)
+	s.mux.HandleFunc("GET /v1/workspaces/{workspace}", s.details)
+	if localOnly {
+		return s, nil
 	}
 	const prefix = "/v1/workspaces/{workspace}/"
 	s.mux.HandleFunc("HEAD "+prefix+"changes", s.head)
@@ -99,9 +163,13 @@ func newHandler(root, token string) (*server, error) {
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), s.auth) != 1 {
+	if s.worktreeKey != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-R6-Worktree")), []byte(s.worktreeKey)) != 1 {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		fail(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	if r.URL.Path == "/internal/status" {
+		s.probe(w, r)
 		return
 	}
 	select {
@@ -111,16 +179,27 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusServiceUnavailable, "busy")
 		return
 	}
+	if r.URL.Path == "/v1/auth/google/start" || r.URL.Path == "/v1/auth/google/finish" {
+		if !s.limits.accept("login", 120) {
+			limited(w)
+			return
+		}
+	} else {
+		user := s.session(w, r)
+		if user == "" {
+			return
+		}
+		if !s.limits.accept(user, 1800) {
+			limited(w)
+			return
+		}
+		r = r.WithContext(withUser(r.Context(), user))
+	}
 	s.mux.ServeHTTP(w, r)
 }
 
-func (s *server) directory(w http.ResponseWriter, r *http.Request) string {
-	ws := r.PathValue("workspace")
-	if !uuid.MatchString(ws) {
-		fault(w, errInvalid)
-		return ""
-	}
-	return filepath.Join(s.root, ws)
+func validToken(token string) bool {
+	return len(token) >= 32 && len(token) <= 128 && strings.IndexFunc(token, func(r rune) bool { return r < 33 || r > 126 }) < 0
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -138,6 +217,12 @@ func fail(w http.ResponseWriter, status int, code string) {
 func fault(w http.ResponseWriter, err error) {
 	var tooLarge *http.MaxBytesError
 	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		fail(w, 404, "not-found")
+	case errors.Is(err, catalog.ErrLimit), errors.Is(err, errStorage):
+		fail(w, 507, err.Error())
+	case errors.Is(err, catalog.ErrConflict):
+		fail(w, 409, err.Error())
 	case errors.As(err, &tooLarge), errors.Is(err, errTooLarge):
 		fail(w, http.StatusRequestEntityTooLarge, "too-large")
 	case errors.Is(err, errInvalid):

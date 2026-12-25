@@ -1,0 +1,164 @@
+package main
+
+import (
+	"context"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"r6/server/internal/auth"
+)
+
+type accountKey struct{}
+
+func withUser(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, accountKey{}, id)
+}
+func current(r *http.Request) string { return r.Context().Value(accountKey{}).(string) }
+
+func bearer(r *http.Request) string {
+	if len(r.Header.Values("Authorization")) != 1 {
+		return ""
+	}
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || !validToken(token) {
+		return ""
+	}
+	return token
+}
+
+func (s *server) session(w http.ResponseWriter, r *http.Request) string {
+	token := bearer(r)
+	if token != "" {
+		id, err := s.catalog.Authenticate(r.Context(), token, time.Now())
+		if err == nil {
+			return id
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			fault(w, err)
+			return ""
+		}
+	}
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	fail(w, 401, "unauthorized")
+	return ""
+}
+
+func (s *server) probe(w http.ResponseWriter, r *http.Request) {
+	if s.probeKey == "" || subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(s.probeKey)) != 1 {
+		fail(w, 401, "unauthorized")
+		return
+	}
+	if r.Method == "HEAD" {
+		active := "0"
+		if s.transfers.Load() != 0 {
+			active = "1"
+		}
+		w.Header().Set("X-R6-Transfer-Active", active)
+		w.WriteHeader(204)
+		return
+	}
+	wait, ok := number(r, "wait")
+	if r.Method != "GET" || !ok || wait > 20 {
+		fault(w, errInvalid)
+		return
+	}
+	select {
+	case <-r.Context().Done():
+		return
+	case <-s.stopping:
+	case <-time.After(time.Duration(wait) * time.Second):
+	}
+	writeJSON(w, 200, page{})
+}
+
+func readRequest(w http.ResponseWriter, r *http.Request, dest any) bool {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
+	if err != nil {
+		fault(w, err)
+		return false
+	}
+	if err = json.Unmarshal(data, dest, json.RejectUnknownMembers(true)); err != nil {
+		fault(w, errInvalid)
+		return false
+	}
+	return true
+}
+
+func (s *server) start(w http.ResponseWriter, r *http.Request) {
+	if s.google == nil {
+		fail(w, 503, "google-not-configured")
+		return
+	}
+	var in auth.Start
+	if !readRequest(w, r, &in) {
+		return
+	}
+	challenge, err := s.google.Start(in, time.Now())
+	if errors.Is(err, auth.ErrLimit) {
+		limited(w)
+		return
+	}
+	if err != nil {
+		fault(w, errInvalid)
+		return
+	}
+	writeJSON(w, 200, challenge)
+}
+
+type sessionResponse struct {
+	UserID       string    `json:"userID"`
+	SessionToken string    `json:"sessionToken"`
+	ExpiresAt    time.Time `json:"expiresAt"`
+}
+
+func (s *server) finish(w http.ResponseWriter, r *http.Request) {
+	if s.google == nil {
+		fail(w, 503, "google-not-configured")
+		return
+	}
+	var in auth.Finish
+	if !readRequest(w, r, &in) {
+		return
+	}
+	identity, err := s.google.Finish(r.Context(), in, time.Now())
+	if errors.Is(err, auth.ErrUnavailable) {
+		fail(w, 503, err.Error())
+		return
+	}
+	if err != nil {
+		fail(w, 401, "login-rejected")
+		return
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	token := auth.Secret()
+	expiry := now.Add(30 * 24 * time.Hour)
+	user, err := s.catalog.Login(r.Context(), identity.Subject, identity.Email, token, now, expiry)
+	if err != nil {
+		fault(w, err)
+		return
+	}
+	writeJSON(w, 200, sessionResponse{user, token, expiry})
+}
+
+func (s *server) logout(w http.ResponseWriter, r *http.Request) {
+	if err := s.catalog.Logout(r.Context(), bearer(r), time.Now()); err != nil {
+		fault(w, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+func (s *server) me(w http.ResponseWriter, r *http.Request) {
+	profile, err := s.catalog.Profile(r.Context(), current(r))
+	if err != nil {
+		fault(w, err)
+		return
+	}
+	writeJSON(w, 200, profile)
+}

@@ -23,6 +23,8 @@ func (s *server) assetPath(w http.ResponseWriter, r *http.Request) string {
 	return filepath.Join(dir, "assets", id)
 }
 
+var errResponded = errors.New("response already written")
+
 func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 	path := s.assetPath(w, r)
 	if path == "" {
@@ -34,8 +36,22 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	s.transfers.Add(1)
 	defer s.transfers.Add(-1)
-	body := http.MaxBytesReader(w, r.Body, maxAsset)
-	if err := storeAsset(path, body); err != nil {
+	size := r.ContentLength
+	if size < 0 {
+		size = maxAsset
+	}
+	release, err := s.reserveWrite(r, size)
+	if err != nil {
+		fault(w, err)
+		return
+	}
+	body := http.MaxBytesReader(w, r.Body, size)
+	committed, err := storeAsset(path, body, func() bool { return s.recheck(w, r) })
+	release(committed)
+	if errors.Is(err, errResponded) {
+		return
+	}
+	if err != nil {
 		fault(w, err)
 		return
 	}
@@ -43,18 +59,18 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 // Only a completely written, verified file becomes visible at its hash.
-func storeAsset(path string, src io.Reader) error {
+func storeAsset(path string, src io.Reader, allowed func() bool) (int64, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
+		return 0, err
 	}
 	f, err := os.CreateTemp(dir, ".upload-")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer os.Remove(f.Name())
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, h), src)
+	size, err := io.Copy(io.MultiWriter(f, h), src)
 	if err == nil && hex.EncodeToString(h.Sum(nil)) != filepath.Base(path) {
 		err = errInvalid
 	}
@@ -63,9 +79,19 @@ func storeAsset(path string, src io.Reader) error {
 	}
 	closeErr := f.Close()
 	if err != nil || closeErr != nil {
-		return errors.Join(err, closeErr)
+		return 0, errors.Join(err, closeErr)
 	}
-	return os.Rename(f.Name(), path)
+	if !allowed() {
+		return 0, errResponded
+	}
+	// Concurrent uploads of the same content count only once.
+	if err := os.Link(f.Name(), path); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return size, nil
 }
 
 func (s *server) download(w http.ResponseWriter, r *http.Request) {

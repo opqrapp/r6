@@ -47,18 +47,18 @@ func openDB(ctx context.Context, dir string) (*sql.DB, error) {
 	return db, nil
 }
 
-func commit(ctx context.Context, dir string, op operation, e event) (int64, error) {
+func commit(ctx context.Context, dir string, op operation, e event, limit error) (int64, bool, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	db, err := openDB(ctx, dir)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer db.Close()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer tx.Rollback()
 
@@ -68,29 +68,33 @@ func commit(ctx context.Context, dir string, op operation, e event) (int64, erro
 	err = tx.QueryRowContext(ctx, "SELECT seq,digest FROM events WHERE operation=?", op.ID).Scan(&seq, &digest)
 	if err == nil {
 		if digest != e.Digest {
-			return 0, errConflict
+			return 0, false, errConflict
 		}
-		return seq, nil
+		return seq, false, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return 0, err
+		return 0, false, err
+	}
+	if limit != nil {
+		return 0, false, limit
 	}
 	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(seq),0) FROM events").Scan(&seq); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if *op.Seed != (seq == 0) || seq == math.MaxInt64 {
-		return 0, errConflict
+		return 0, false, errConflict
 	}
 	if err := op.apply(ctx, tx, dir); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	seq++
 	_, err = tx.ExecContext(ctx, "INSERT INTO events(seq,operation,digest,payload) VALUES(?,?,?,?)",
 		seq, op.ID, e.Digest, e.Payload)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return seq, tx.Commit()
+	err = tx.Commit()
+	return seq, err == nil, err
 }
 
 func existingDB(ctx context.Context, dir string) (*sql.DB, error) {
