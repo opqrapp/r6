@@ -1,0 +1,179 @@
+import AppKit
+
+extension OutlineEditor {
+    struct BranchVisibility {
+        fileprivate(set) var folded: Set<UInt64> = []
+        fileprivate var focusPath: [(id: UInt64, wasFolded: Bool)] = []
+
+        mutating func copyFold(from source: UInt64, to copy: UInt64) {
+            if folded.contains(source) { folded.insert(copy) }
+        }
+
+        fileprivate mutating func enterFocus(_ id: UInt64) {
+            focusPath.append((id, folded.remove(id) != nil))
+        }
+
+        fileprivate mutating func leaveFocus() {
+            if let level = focusPath.popLast(), level.wasFolded { folded.insert(level.id) }
+        }
+    }
+
+    var focusID: UInt64? { visibility.focusPath.last?.id }
+
+    func hasChildren(_ row: Int) -> Bool {
+        row + 1 < outline.rows.count && outline.rows[row + 1].depth > outline.rows[row].depth
+    }
+
+    func branch(_ index: Int) -> Range<Int> {
+        let rows = outline.rows
+        let end = rows[(index + 1)...].firstIndex { $0.depth <= rows[index].depth } ?? rows.count
+        return index..<end
+    }
+
+    func scope(containing caret: Selection) -> Range<Int> {
+        let rows = outline.rows
+        // Undo may remove the focused row or restore a selection outside it.
+        while let focusID {
+            if let root = rows.firstIndex(where: { $0.id == focusID }), rows[root].depth == visibility.focusPath.count - 1 {
+                let range = branch(root)
+                if rows[range].contains(where: { $0.id == caret.first }),
+                   caret.last == caret.first || rows[range].contains(where: { $0.id == caret.last }) {
+                    return range
+                }
+            }
+            visibility.leaveFocus()
+        }
+        return rows.indices
+    }
+
+    func reveal(_ id: UInt64) {
+        guard !visibility.folded.isEmpty, let index = outline.rows.firstIndex(where: { $0.id == id }) else { return }
+        var depth = outline.rows[index].depth
+        for row in outline.rows[..<index].reversed() {
+            if depth == 0 { break }
+            if row.depth < depth {
+                visibility.folded.remove(row.id)
+                depth = row.depth
+            }
+        }
+    }
+
+    func protect(_ range: NSRange) -> Bool {
+        let first = line(at: range.location)
+        let last = line(at: NSMaxRange(range))
+        guard first < last else { return false }
+        for i in first..<last where lines[i + 1].row > lines[i].row + 1 {
+            let id = outline.rows[lines[i].row].id
+            visibility.folded.remove(id)
+            present(outline, at: Selection(id, outline.rows[lines[i].row].text.utf16.count))
+            protectedKey = NSApp.currentEvent?.type == .keyDown ? NSApp.currentEvent?.keyCode : nil
+            warn("접힌 내용을 펼쳤습니다. 내용을 확인한 뒤 다시 선택하세요.")
+            return true
+        }
+        if outline.rows[lines[first].row].id == focusID {
+            warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")
+            return true
+        }
+        return false
+    }
+
+    @objc func collapseRow(_ sender: Any?) { fold(true) }
+    @objc func expandRow(_ sender: Any?) { fold(false) }
+    @objc func collapseCompletely(_ sender: Any?) { fold(true, completely: true) }
+    @objc func expandCompletely(_ sender: Any?) { fold(false, completely: true) }
+
+    // The last selected row at minimum depth contains the entire remaining selection.
+    func branchLines(_ range: ClosedRange<Int>) -> ClosedRange<Int> {
+        let depth = lines[range].reduce(Int.max) { min($0, outline.rows[$1.row].depth) }
+        var end = range.upperBound
+        while end < lines.count - 1 && outline.rows[lines[end + 1].row].depth > depth { end += 1 }
+        return range.lowerBound...end
+    }
+
+    func fold(_ collapse: Bool, at index: Int? = nil, completely: Bool = false) {
+        finishComposition()
+        let ranges = index.map { [$0...$0] } ?? selectedLineGroups
+        var changed: UInt64?
+        func apply(_ row: Int) {
+            let id = outline.rows[row].id
+            guard hasChildren(row), visibility.folded.contains(id) != collapse else { return }
+            if collapse { visibility.folded.insert(id) } else { visibility.folded.remove(id) }
+            if changed == nil { changed = id }
+        }
+        for range in ranges {
+            if completely {
+                let last = lines[branchLines(range).upperBound].row
+                for row in lines[range.lowerBound].row..<branch(last).upperBound { apply(row) }
+            } else {
+                for line in lines[range] { apply(line.row) }
+            }
+        }
+        guard let changed else { return }
+        var caret = selection()
+        if collapse {
+            // Keep endpoints visible so restoring the selection does not reopen a branch.
+            func visibleAncestor(_ index: Int) -> UInt64 {
+                var row = lines[index].row
+                var depth = outline.rows[row].depth
+                for i in outline.rows.indices[..<row].reversed() {
+                    if depth == 0 { break }
+                    guard outline.rows[i].depth < depth else { continue }
+                    depth = outline.rows[i].depth
+                    if visibility.folded.contains(outline.rows[i].id) { row = i }
+                }
+                return outline.rows[row].id
+            }
+            let parts = [caret] + caret.additional
+            var kept: [Selection] = []
+            for (part, value) in zip(parts, selectedRanges) {
+                let range = lineRange(value.rangeValue)
+                let first = visibleAncestor(range.lowerBound)
+                let last = visibleAncestor(range.upperBound)
+                if first != part.first && kept.last?.last == first { continue }
+                kept.append(Selection(first, first == part.first ? part.start : 0,
+                                      through: last, end: last == part.last ? part.end : 0,
+                                      outline: isOutlineMode, reversed: selectingUp))
+            }
+            if let first = kept.first {
+                caret = first
+                caret.additional = Array(kept.dropFirst())
+            }
+        }
+        present(outline, at: caret, motion: .fold(changed, collapse: collapse))
+    }
+
+    @objc func focusInRow(_ sender: Any?) {
+        finishComposition()
+        focus(on: lines[line(at: selectedRange().location)].row)
+    }
+
+    func focus(on row: Int) {
+        let target = outline.rows[row]
+        guard target.id != focusID else { return }
+        var path = [target.id]
+        var depth = target.depth
+        for parent in outline.rows[..<row].reversed() {
+            if depth <= visibility.focusPath.count { break }
+            if parent.depth < depth {
+                path.append(parent.id)
+                depth = parent.depth
+            }
+        }
+        for id in path.reversed() { visibility.enterFocus(id) }
+        present(outline, at: Selection(target.id, 0), motion: .focus)
+    }
+
+    @objc func focusOutRow(_ sender: Any?) {
+        finishComposition()
+        guard let focusID else { return }
+        visibility.leaveFocus()
+        present(outline, at: Selection(focusID, 0), motion: .focus)
+    }
+
+    @objc func goHome(_ sender: Any?) {
+        finishComposition()
+        guard let root = visibility.focusPath.first else { return }
+        while !visibility.focusPath.isEmpty { visibility.leaveFocus() }
+        present(outline, at: Selection(root.id, 0), motion: .focus)
+    }
+}

@@ -1,0 +1,159 @@
+import AppKit
+
+extension OutlineEditor {
+    // At a soft wrap one UTF-16 position can belong to either visual line.
+    override func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        var result = super.firstRect(forCharacterRange: range, actualRange: actualRange)
+        guard range.length == 0, range == selectedRange(), range.location != NSNotFound, let window,
+              let manager = textLayoutManager,
+              let location = manager.location(manager.documentRange.location, offsetBy: range.location) else { return result }
+        var options: NSTextLayoutManager.SegmentOptions = .rangeNotRequired
+        if selectionAffinity == .upstream { options.insert(.upstreamAffinity) }
+        manager.enumerateTextSegments(in: NSTextRange(location: location), type: .selection,
+                                      options: options) { _, rect, _, _ in
+            let local = rect.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
+            guard self.visibleRect.contains(NSPoint(x: local.midX, y: local.midY)) else { return false }
+            result = window.convertToScreen(self.convert(local, to: nil))
+            return false
+        }
+        return result
+    }
+
+    // Preserve a visible caret without pulling the user back after scrolling away.
+    private func caretVisible(inHeight height: CGFloat) -> Bool {
+        guard !restoringTree, window != nil else { return false }
+        let top = visibleRect.minY
+        return subviews.contains { $0 is NSTextInsertionIndicator && !$0.isHidden &&
+            top <= $0.frame.midY && $0.frame.midY <= top + height }
+    }
+
+    private func refreshViewportAndCaret() {
+        // TextKit can leave the insertion point hidden even after drawing the new fragments.
+        textLayoutManager?.textViewportLayoutController.layoutViewport()
+        updateInsertionPointStateAndRestartTimer(false)
+    }
+
+    private func revealCaretAfterResize() {
+        // A taller clip can extend past the document. Constrain it before TextKit
+        // measures the newly exposed paragraphs and revises the document height.
+        if visibleRect.maxY > bounds.maxY { scroll(visibleRect.origin) }
+        layoutSubtreeIfNeeded()
+        scrollRangeToVisible(selectedRange())
+        // Newly visible paragraphs can change height. Reveal the final position
+        // and let TextKit place the caret in the updated viewport.
+        layoutSubtreeIfNeeded()
+        scrollRangeToVisible(selectedRange())
+        textLayoutManager?.textViewportLayoutController.layoutViewport()
+    }
+
+    override func resize(withOldSuperviewSize oldSize: NSSize) {
+        let keepCaret = oldSize != visibleRect.size && caretVisible(inHeight: oldSize.height)
+        super.resize(withOldSuperviewSize: oldSize)
+        if !restoringTree, composition.depth == 0, styledWidth != bounds.width { refreshIndents() }
+        if keepCaret { revealCaretAfterResize() }
+    }
+
+    override func layout() {
+        if !restoringTree, composition.depth == 0, styledWidth != bounds.width {
+            refreshIndents()
+        }
+        let previous = bounds.size
+        super.layout()
+        guard !restoringTree else { return }
+        // A long document can reach its last paragraph for the first time while scrolling.
+        if composition.depth == 0, composition.pending == nil, lines.last?.start == textStorage?.length {
+            repairTrailingBlank()
+        }
+        // When the first scrollbar appears, the nested resize sees the caret before rewrapping.
+        if bounds.width < previous.width, previous.height <= visibleRect.height {
+            scrollRangeToVisible(selectedRange())
+            refreshViewportAndCaret()
+        }
+    }
+
+    // The extra line can overlap the preceding paragraph or lose its spacing after an indent.
+    func repairTrailingBlank() {
+        // The viewport and document height can lag by one edit. Include a partially
+        // visible last line even when the estimated bottom still lies below the clip.
+        guard textStorage?.mutableString.hasSuffix("\n") == true,
+              let manager = textLayoutManager,
+              let newline = manager.location(manager.documentRange.endLocation, offsetBy: -1),
+              manager.textViewportLayoutController.viewportRange?.contains(newline) == true ||
+                visibleRect.maxY >= bounds.maxY - textContainerInset.height - RowLayout.lineHeight else { return }
+        let range = NSTextRange(location: newline)
+        manager.ensureLayout(for: range)
+        guard let parts = manager.textLayoutFragment(for: newline)?.textLineFragments,
+              let extra = parts.last, extra.characterRange.length == 0,
+              let previous = parts.dropLast().last,
+              extra.typographicBounds.minY - previous.typographicBounds.minY < RowLayout.lineHeight else { return }
+
+        // Only follow a caret that was fully visible before the paragraph gap was restored.
+        let visible = visibleRect
+        let caret = subviews.first { $0 is NSTextInsertionIndicator && !$0.isHidden &&
+            $0.frame.minY >= visible.minY && $0.frame.maxY <= visible.maxY }
+
+        // Measure with the final paragraph's typing style without changing NSTextView's selection.
+        let current = manager.textSelections
+        let tail = NSTextSelection(manager.documentRange.endLocation, affinity: .downstream)
+        var attributes = typingAttributes
+        // Apply the missing gap to this measurement only, never to the next keystroke.
+        if let style = (attributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
+            style.paragraphSpacingBefore = style.paragraphSpacing
+            attributes[.paragraphStyle] = style
+        }
+        tail.typingAttributes = attributes
+        manager.textSelections = [tail]
+        manager.ensureLayout(for: range)
+        manager.textSelections = current
+        // Restoring the real selection can reset the final fragment to the document origin.
+        manager.ensureLayout(for: range)
+        updateInsertionPointStateAndRestartTimer(false)
+        if !restoringTree, let caret, caret.frame.maxY > visibleRect.maxY {
+            scrollRangeToVisible(selectedRange())
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        keepCaretOnLiveResize = false
+        stopMotion()
+        super.scrollWheel(with: event)
+        updateRowDrag()
+    }
+
+    override func viewWillStartLiveResize() {
+        stopMotion()
+        keepCaretOnLiveResize = caretVisible(inHeight: visibleRect.height)
+        super.viewWillStartLiveResize()
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        // TextKit may replace its estimated paragraph heights once more after the drag.
+        if keepCaretOnLiveResize { revealCaretAfterResize() }
+        keepCaretOnLiveResize = false
+    }
+
+    func finishLayout(scrollToCaret: Bool) {
+        layoutSubtreeIfNeeded()
+        // A scrollbar can narrow the text and wrap it again after the indents change.
+        if styledWidth != bounds.width {
+            refreshIndents()
+            layoutSubtreeIfNeeded()
+        }
+        // Restoring paragraph spacing can move the caret below the visible bottom edge.
+        repairTrailingBlank()
+        // Dropping far from the caret should leave the viewport at the destination.
+        if scrollToCaret { scrollRangeToVisible(selectedRange()) }
+        // Even a single-character undo can leave the viewport short of a visible row.
+        // Only refresh if the next fragment is already on screen.
+        if let manager = textLayoutManager,
+           let end = manager.textViewportLayoutController.viewportRange?.endLocation,
+           end.compare(manager.documentRange.endLocation) == .orderedAscending,
+           let next = manager.textLayoutFragment(for: end),
+           next.layoutFragmentFrame.minY + textContainerOrigin.y < visibleRect.maxY {
+            refreshViewportAndCaret()
+        }
+        window?.invalidateCursorRects(for: self)
+        needsDisplay = true
+    }
+}

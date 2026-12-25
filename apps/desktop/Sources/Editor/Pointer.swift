@@ -1,0 +1,208 @@
+import AppKit
+
+extension OutlineEditor {
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        for row in visibleRows() {
+            if let grip = row.gripRect { addCursorRect(grip, cursor: .pointingHand) }
+            if let arrow = row.arrow { addCursorRect(arrow, cursor: .pointingHand) }
+        }
+        // A scroll or reflow can move handles under a stationary pointer.
+        if let window, window.isKeyWindow {
+            updateHover(at: window.mouseLocationOutsideOfEventStream)
+        }
+    }
+
+    // NSTextView sets the I-beam both on entry and on subsequent moves within a cursor rect.
+    @discardableResult
+    private func updateHover(at location: NSPoint) -> Bool {
+        let point = convert(location, from: nil)
+        let position = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        guard rowDrag == nil, visibleRect.contains(point),
+              let fragment = textLayoutManager?.textLayoutFragment(for: position) as? OutlineFragment else {
+            setHoveredRow(nil)
+            return false
+        }
+        let rows = rows(in: fragment)
+        setHoveredRow(rows.first { $0.grip(at: point) != nil })
+        return hoveredRow != nil || rows.contains { $0.arrow?.contains(point) == true }
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        guard rowDrag == nil else { return }
+        if updateHover(at: event.locationInWindow) { NSCursor.pointingHand.set() }
+        else { super.cursorUpdate(with: event) }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        if updateHover(at: event.locationInWindow) { NSCursor.pointingHand.set() }
+        else { super.mouseMoved(with: event) }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        if event.trackingArea !== hoverArea { return super.mouseEntered(with: event) }
+        updateHover(at: event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if event.trackingArea !== hoverArea { return super.mouseExited(with: event) }
+        setHoveredRow(nil)
+    }
+
+    private func attachment(at point: NSPoint) -> (Int, WorkspacePart)? {
+        guard let workspace, let storage = textStorage, let window else { return nil }
+        let index = characterIndexForInsertion(at: point)
+        let screen = window.convertPoint(toScreen: convert(point, to: nil))
+        for i in [index, index - 1] {
+            guard let part = workspace.part(in: storage, at: i) else { continue }
+            let frame = firstRect(forCharacterRange: NSRange(location: i, length: 1), actualRange: nil)
+            if frame.contains(screen) { return (i, part) }
+        }
+        return nil
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let (index, _) = attachment(at: convert(event.locationInWindow, from: nil)) else {
+            return super.menu(for: event)
+        }
+        finishComposition()
+        let menu = NSMenu()
+        for (title, action) in [("첨부 열기", #selector(openPart(_:))), ("표시 설정…", #selector(editPart(_:)))] {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.tag = index
+        }
+        return menu
+    }
+
+    @objc private func openPart(_ sender: NSMenuItem) {
+        guard let storage = textStorage, let part = workspace?.part(in: storage, at: sender.tag) else { return }
+        onOpenPart?(part)
+    }
+
+    @objc private func editPart(_ sender: NSMenuItem) {
+        guard isEditable, let storage = textStorage, let part = workspace?.part(in: storage, at: sender.tag),
+              let replacement = part.editDisplay() else { return }
+        isOutlineMode = false
+        setSelectedRange(NSRange(location: sender.tag, length: 1))
+        do { try insertPart(replacement) } catch { presentError(error) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        setHoveredRow(nil)
+        rowDrag = nil
+        let point = convert(event.locationInWindow, from: nil)
+        if event.clickCount == 2, let (_, part) = attachment(at: point) {
+            finishComposition()
+            onOpenPart?(part)
+            return
+        }
+        for row in visibleRows() {
+            let arrow = row.arrow?.contains(point) == true
+            let grip = row.grip(at: point)
+            guard arrow || grip != nil else { continue }
+            finishComposition()
+            guard let index = lines.firstIndex(where: { outline.rows[$0.row].id == row.id }) else { return }
+            if arrow {
+                if row.focused { focusOutRow(nil) } else { focus(on: lines[index].row) }
+            } else if let grip {
+                stopMotion()
+                rowDrag = RowDrag(line: index, rows: branch(lines[index].row), grip: grip, origin: event.locationInWindow)
+            }
+            return
+        }
+        if let pending = composition.pending, pending.line.row != pending.lastRow { finishComposition() }
+        isOutlineMode = false
+        stopMotion()
+        super.mouseDown(with: event)
+    }
+
+    // At a depth change the two halves facing the same gap can have different parents.
+    private func dropTarget(_ drag: RowDrag, at point: CGPoint) -> RowDrag.Drop? {
+        // Control requests a link in Bike. Never turn that gesture into a move.
+        guard isEditable, !drag.modifiers.contains(.control), visibleRect.contains(point),
+              !lines[drag.line].controls.focused else { return nil }
+        let visible = visibleRows()
+        guard let row = visible.first(where: { point.y < $0.bottom }) ?? visible.last else { return nil }
+        let target = lines[row.index].row
+        guard !drag.rows.contains(target) else { return nil }
+        let above = point.y < (row.top + row.bottom) / 2
+        let child = !above && row.parent && !row.collapsed
+        guard !row.focused || child else { return nil }
+        let depth = child ? row.depth + 1 : row.depth
+        let base = outline.rows[lines[0].row].depth
+        if !drag.copy && base + depth == outline.rows[drag.rows.lowerBound].depth {
+            if above ? target == drag.rows.upperBound : row.index + 1 == drag.line { return nil }
+        }
+        let x = row.first.minX - 3 + indent(for: depth) - indent(for: row.depth)
+        return RowDrag.Drop(target: target, placement: above ? .before : child ? .firstChild : .after,
+                            marker: CGPoint(x: x, y: above ? row.top : row.bottom))
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let drag = rowDrag else { return super.mouseDragged(with: event) }
+        guard drag.track(event.locationInWindow) else { return }
+        drag.modifiers = event.modifierFlags
+        updateRowDrag()
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        rowDrag?.modifiers = event.modifierFlags
+        updateRowDrag()
+    }
+
+    func updateRowDrag() {
+        guard let drag = rowDrag, let pointer = drag.pointer else { return }
+        let point = convert(pointer, from: nil)
+        let drop = dropTarget(drag, at: point)
+        drag.show(drop, in: layer, right: textRight)
+
+        // Keep scrolling while the pointer rests at an edge, even without new mouse events.
+        let viewport = visibleRect
+        guard !drag.scrolling, isEditable, !lines[drag.line].controls.focused,
+              enclosingScrollView != nil, viewport.contains(point) else { return }
+        let edge: CGFloat = 24
+        let delta = max(0, point.y - viewport.maxY + edge) - max(0, viewport.minY + edge - point.y)
+        guard (delta < 0 && viewport.minY > bounds.minY) || (delta > 0 && viewport.maxY < bounds.maxY) else { return }
+        drag.scrolling = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 30) { [weak self, weak drag] in
+            guard let self, let drag, self.rowDrag === drag else { return }
+            drag.scrolling = false
+            if drag.pointer == pointer {
+                var origin = self.visibleRect.origin
+                origin.y += delta / 2
+                self.scroll(origin)
+            }
+            self.updateRowDrag()
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard let drag = rowDrag else { return super.mouseUp(with: event) }
+        rowDrag = nil
+        defer { updateHover(at: event.locationInWindow) }
+        guard drag.track(event.locationInWindow) else {
+            let line = lines[drag.line]
+            switch drag.grip {
+            case .bullet: focus(on: line.row)
+            case .disclosure: fold(!line.controls.collapsed, at: drag.line)
+            }
+            return
+        }
+        drag.modifiers = event.modifierFlags
+        guard let drop = dropTarget(drag, at: convert(event.locationInWindow, from: nil)) else { return }
+        do {
+            guard let (tree, id) = try outline.placingBranch(at: drag.rows.lowerBound, drop.placement,
+                                                            target: drop.target, copy: drag.copy) else { return }
+            if drag.copy, !visibility.folded.isEmpty, let first = tree.rows.firstIndex(where: { $0.id == id }) {
+                for (source, clone) in zip(outline.rows[drag.rows], tree.rows[first...]) {
+                    visibility.copyFold(from: source.id, to: clone.id)
+                }
+            }
+            replaceTree(tree, at: selection(), name: drag.copy ? "가지 복제" : "가지 이동", motion: .drop(id))
+        } catch {
+            presentError(error)
+        }
+    }
+}
