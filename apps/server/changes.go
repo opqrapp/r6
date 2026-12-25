@@ -22,7 +22,7 @@ type page struct {
 
 func (s *server) head(w http.ResponseWriter, r *http.Request) {
 	dir := s.directory(w, r)
-	if dir == "" || !s.reserve(w) {
+	if dir == "" || !s.reserve(w, r) {
 		return
 	}
 	defer s.release()
@@ -31,6 +31,11 @@ func (s *server) head(w http.ResponseWriter, r *http.Request) {
 		fault(w, err)
 		return
 	}
+	active := "0"
+	if s.transfers.Load() != 0 {
+		active = "1"
+	}
+	w.Header().Set("X-R6-Transfer-Active", active)
 	if !exists {
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -47,7 +52,9 @@ func (s *server) push(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusRequestEntityTooLarge, "too-large")
 		return
 	}
-	if !s.reserve(w) {
+	s.transfers.Add(1)
+	defer s.transfers.Add(-1)
+	if !s.reserve(w, r) {
 		return
 	}
 	defer s.release()
@@ -73,18 +80,21 @@ func (s *server) push(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int64{"seq": seq})
 }
 
-func (s *server) reserve(w http.ResponseWriter) bool {
+func (s *server) reserve(w http.ResponseWriter, r *http.Request) bool {
+	// Reconnecting polls can arrive together. Bound the wait before reading a POST body.
 	select {
-	case s.transfers <- struct{}{}:
+	case s.slots <- struct{}{}:
 		return true
-	default:
+	case <-r.Context().Done():
+		return false
+	case <-time.After(time.Second):
 		fail(w, http.StatusServiceUnavailable, "busy")
 		return false
 	}
 }
 
 func (s *server) release() {
-	<-s.transfers
+	<-s.slots
 }
 
 func number(r *http.Request, key string) (int64, bool) {
@@ -110,15 +120,19 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 
 	// Subscribe before reading so a commit in between cannot be missed.
 	if wait > 0 {
+		timer := time.NewTimer(time.Duration(wait) * time.Second)
+		defer timer.Stop()
 		change, cancel := s.watch(dir)
 		defer cancel()
 		if s.sendPage(w, r, dir, after, false) {
 			return
 		}
-		timer := time.NewTimer(time.Duration(wait) * time.Second)
-		defer timer.Stop()
 		select {
 		case <-r.Context().Done():
+			return
+		case <-s.stopping:
+			// The first read validated the cursor. Resume from it on the next server.
+			writeJSON(w, http.StatusOK, page{})
 			return
 		case <-change:
 		case <-timer.C:
@@ -128,7 +142,7 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) sendPage(w http.ResponseWriter, r *http.Request, dir string, after int64, allowEmpty bool) bool {
-	if !s.reserve(w) {
+	if !s.reserve(w, r) {
 		return true
 	}
 	defer s.release()
@@ -139,6 +153,10 @@ func (s *server) sendPage(w http.ResponseWriter, r *http.Request, dir string, af
 	}
 	if !allowEmpty && len(batch.Events) == 0 {
 		return false
+	}
+	if len(batch.Events) > 0 {
+		s.transfers.Add(1)
+		defer s.transfers.Add(-1)
 	}
 	writeJSON(w, http.StatusOK, batch)
 	return true

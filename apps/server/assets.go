@@ -32,6 +32,8 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusRequestEntityTooLarge, "too-large")
 		return
 	}
+	s.transfers.Add(1)
+	defer s.transfers.Add(-1)
 	body := http.MaxBytesReader(w, r.Body, maxAsset)
 	if err := storeAsset(path, body); err != nil {
 		fault(w, err)
@@ -93,5 +95,9 @@ func (s *server) download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", "attachment")
 	w.Header().Set("ETag", `"`+r.PathValue("hash")+`"`)
+	if r.Method == http.MethodGet {
+		s.transfers.Add(1)
+		defer s.transfers.Add(-1)
+	}
 	http.ServeContent(w, r, "", info.ModTime(), f)
 }

@@ -5,15 +5,14 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"flag"
-	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,16 +32,25 @@ var (
 
 type server struct {
 	root      string
+	auth      []byte
+	mux       *http.ServeMux
+	requests  chan struct{}
+	slots     chan struct{}
+	stopping  chan struct{}
+	transfers atomic.Int32 // At most one per admitted request, excluding idle polls and HEAD.
 	mu        sync.Mutex
 	waiters   map[string]*watch
-	transfers chan struct{}
 }
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8787", "listen address")
+	activated := flag.Bool("systemd-socket", false, "use the listening socket passed by systemd at -addr")
 	data := flag.String("data", "r6-data", "workspace directory")
 	worktree := flag.Bool("worktree", false, "serve a private loopback address until stdin closes")
 	flag.Parse()
+	if *worktree && *activated {
+		log.Fatal("-worktree and -systemd-socket cannot be combined")
+	}
 	handler, err := newHandler(*data, os.Getenv("R6_SYNC_TOKEN"))
 	if err != nil {
 		log.Fatal(err)
@@ -58,15 +66,12 @@ func main() {
 		}
 		return
 	}
-	listener, err := net.Listen("tcp", *addr)
-	if err != nil {
+	if err := handler.run(httpServer, *addr, *activated); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("http://%s\n", listener.Addr())
-	log.Fatal(httpServer.Serve(listener))
 }
 
-func newHandler(root, token string) (http.Handler, error) {
+func newHandler(root, token string) (*server, error) {
 	if token == "" || len(token) > 4096 || strings.IndexFunc(token, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
 		return nil, errors.New("set R6_SYNC_TOKEN to a non-empty ASCII token without whitespace")
 	}
@@ -77,34 +82,36 @@ func newHandler(root, token string) (http.Handler, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return nil, err
 	}
-	s := &server{root: root, waiters: make(map[string]*watch), transfers: make(chan struct{}, 4)}
-	mux := http.NewServeMux()
+	s := &server{
+		root: root, auth: []byte("Bearer " + token), mux: http.NewServeMux(),
+		requests: make(chan struct{}, 128), slots: make(chan struct{}, 4),
+		stopping: make(chan struct{}), waiters: make(map[string]*watch),
+	}
 	const prefix = "/v1/workspaces/{workspace}/"
-	mux.HandleFunc("HEAD "+prefix+"changes", s.head)
-	mux.HandleFunc("GET "+prefix+"changes", s.pull)
-	mux.HandleFunc("POST "+prefix+"changes", s.push)
-	mux.HandleFunc("GET "+prefix+"assets/{hash}", s.download)
-	mux.HandleFunc("PUT "+prefix+"assets/{hash}", s.upload)
-	auth := []byte("Bearer " + token)
-	// Idle long polls never hold a database connection.
-	active := make(chan struct{}, 128)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), auth) != 1 {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			fail(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		select {
-		case active <- struct{}{}:
-			defer func() { <-active }()
-		default:
-			fail(w, http.StatusServiceUnavailable, "busy")
-			return
-		}
-		mux.ServeHTTP(w, r)
-	}), nil
+	s.mux.HandleFunc("HEAD "+prefix+"changes", s.head)
+	s.mux.HandleFunc("GET "+prefix+"changes", s.pull)
+	s.mux.HandleFunc("POST "+prefix+"changes", s.push)
+	s.mux.HandleFunc("GET "+prefix+"assets/{hash}", s.download)
+	s.mux.HandleFunc("PUT "+prefix+"assets/{hash}", s.upload)
+	return s, nil
+}
+
+func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), s.auth) != 1 {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		fail(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	select {
+	case s.requests <- struct{}{}:
+		defer func() { <-s.requests }()
+	default:
+		fail(w, http.StatusServiceUnavailable, "busy")
+		return
+	}
+	s.mux.ServeHTTP(w, r)
 }
 
 func (s *server) directory(w http.ResponseWriter, r *http.Request) string {
