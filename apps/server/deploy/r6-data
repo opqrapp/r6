@@ -53,7 +53,30 @@ def files(root):
             yield item
 
 
-def check_space(folder, *, published):
+def comment_sequence(db):
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='comment_events'").fetchone():
+        return 0
+    return db.execute("SELECT coalesce(max(seq),0) FROM comment_events").fetchone()[0]
+
+
+def check_comments(db, minimum):
+    latest = comment_sequence(db)
+    require(latest >= minimum, "댓글 이력 누락")
+    if not latest:
+        return 0
+    total = count = 0
+    for seq, message, thread, document, author, status, raw in db.execute(
+            "SELECT seq,id,thread,document,author,resolved,payload FROM comment_events ORDER BY seq"):
+        post = json.loads(raw)
+        require(seq == count + 1 and ID.fullmatch(author) and isinstance(post, dict)
+                and post.get("id") == message and post.get("threadID") == thread and post.get("documentID") == document
+                and post.get("resolved", False) == status, "댓글 순번 또는 메타데이터 오류")
+        total += len(raw.encode())
+        count += 1
+    return total
+
+
+def check_space(folder, *, published, minimum_comments=0):
     total = count = 0
     require(not folder.is_symlink(), "공간이 링크입니다.")
     assets = folder / "assets"
@@ -66,6 +89,7 @@ def check_space(folder, *, published):
                 require(HASH.fullmatch(item.name) and digest(item) == item.name, "원본 해시 오류")
     db_path = folder / "workspace.sqlite"
     if not published and not db_path.exists():
+        require(not minimum_comments, "댓글 이력 누락")
         return total, 0, 0
     with closing(database(db_path)) as db:
         for seq, operation, checksum, raw in db.execute(
@@ -78,6 +102,7 @@ def check_space(folder, *, published):
                     op["seed"] is (count == 0), "워크스페이스 또는 작업 ID 오류")
             count += 1
         require(not published or count, "최초 게시가 완료되지 않았습니다.")
+        total += check_comments(db, minimum_comments)
         for name, size in db.execute("SELECT hash,size FROM assets"):
             require(HASH.fullmatch(name) and (assets / name).stat().st_size == size, "원본 누락 또는 크기 오류")
         rows, = db.execute("SELECT count(*) FROM rows").fetchone()

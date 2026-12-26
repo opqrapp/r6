@@ -101,6 +101,19 @@ class Backup(unittest.TestCase):
                 backup.run(self.args)
         self.assertEqual(self.s3.puts.count(self.index), 1)
 
+    def test_unchanged_document_does_not_hide_rollback_of_comments(self):
+        self.prepare()
+        with closing(sqlite3.connect(self.space)) as db, db:
+            db.executescript("CREATE TABLE comment_events(seq); INSERT INTO comment_events VALUES(3);")
+        with patch.object(backup, "sync", return_value=9):
+            backup.run(self.args)
+        self.assertEqual(json.loads(self.s3.objects[self.index])["comments"], {FIRST: 3})
+        with closing(sqlite3.connect(self.space)) as db, db:
+            db.execute("DELETE FROM comment_events")
+        with patch.object(backup, "sync", return_value=10), self.assertRaises(ValueError):
+            backup.run(self.args)
+        self.assertEqual(self.s3.puts.count(self.index), 1)
+
     def test_sync_retries_only_a_database_pending_discovery(self):
         pending = subprocess.CalledProcessError(1, "sync", stderr=b"sync failed: database not found")
         result = {"db_path": str(self.root), "txid": 7, "replica_txid": 7}
