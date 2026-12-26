@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"time"
 )
@@ -127,6 +128,13 @@ func number(r *http.Request, key string) (int64, bool) {
 }
 
 func (s *server) pull(w http.ResponseWriter, r *http.Request) {
+	s.poll(w, r, "", s.sendPage)
+}
+
+// Each stream owns its cursor and wakeups. Both must recheck sessions and
+// membership when resuming, including after a workspace moves to the trash.
+func (s *server) poll(w http.ResponseWriter, r *http.Request, topic string,
+	send func(http.ResponseWriter, *http.Request, string, int64, bool) bool) {
 	dir := s.directory(w, r)
 	if dir == "" {
 		return
@@ -148,11 +156,11 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 		defer done()
 		timer := time.NewTimer(time.Duration(wait) * time.Second)
 		defer timer.Stop()
-		change, cancel := s.watch(dir)
+		change, cancel := s.watch(filepath.Join(dir, topic))
 		defer cancel()
 		// A deletion between the first authorization and watch registration
 		// cannot wake this subscriber. Check again before waiting.
-		if !s.recheck(w, r) || s.sendPage(w, r, dir, after, false) {
+		if !s.recheck(w, r) || send(w, r, dir, after, false) {
 			return
 		}
 		select {
@@ -169,7 +177,7 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.sendPage(w, r, dir, after, true)
+	send(w, r, dir, after, true)
 }
 
 func (s *server) sendPage(w http.ResponseWriter, r *http.Request, dir string, after int64, allowEmpty bool) bool {
@@ -186,6 +194,11 @@ func (s *server) sendPage(w http.ResponseWriter, r *http.Request, dir string, af
 		return false
 	}
 	if len(batch.Events) > 0 {
+		// A team member can be removed while an admitted request is waiting
+		// for a read slot or fetching a large page.
+		if !s.recheck(w, r) {
+			return true
+		}
 		s.transfers.Add(1)
 		defer s.transfers.Add(-1)
 	}
@@ -215,6 +228,12 @@ func (s *server) watch(dir string) (<-chan struct{}, func()) {
 			delete(s.waiters, dir)
 		}
 	}
+}
+
+func (s *server) accessChanged(id string) {
+	dir := filepath.Join(s.root, id)
+	s.notify(dir)
+	s.notify(filepath.Join(dir, "comments"))
 }
 
 func (s *server) notify(dir string) {

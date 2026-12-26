@@ -2,7 +2,6 @@ package main
 
 import (
 	"net/http"
-	"path/filepath"
 	"strings"
 )
 
@@ -40,7 +39,7 @@ func (s *server) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	ws, err := s.catalog.UpdateWorkspace(r.Context(), current(r), id, *patch.Revision, name, patch.Deleted, s.localOnly, s.publication(r))
 	if err == nil && ws.Deleted {
-		s.notify(filepath.Join(s.root, id))
+		s.accessChanged(id)
 	}
 	s.workspaceWrites.Unlock()
 	if err != nil {

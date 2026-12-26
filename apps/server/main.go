@@ -18,6 +18,7 @@ import (
 
 	"r6/server/internal/auth"
 	"r6/server/internal/catalog"
+	"r6/server/internal/comments"
 )
 
 const (
@@ -37,10 +38,11 @@ var (
 type server struct {
 	root      string
 	localOnly bool
-	// Serialize trash transitions with the final authorization and commit of writes.
+	// Serialize trash and membership revocation with the final authorization and commit of writes.
 	workspaceWrites       sync.RWMutex
 	catalog               *catalog.Store
 	google                *auth.Google
+	invites               auth.Invitations
 	worktreeKey, probeKey string
 	limits                admission
 	quota                 quota
@@ -156,8 +158,17 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	if localOnly {
 		return s, nil
 	}
+	s.mux.HandleFunc("POST /v1/teams", s.createTeam)
+	s.mux.HandleFunc("POST /v1/teams/{team}/invites", s.inviteTeam)
+	s.mux.HandleFunc("GET /v1/teams/{team}/members", s.teamMembers)
+	s.mux.HandleFunc("DELETE /v1/teams/{team}/members/{user}", s.removeTeamMember)
+	s.mux.HandleFunc("POST /v1/teams/preview", s.previewTeam)
+	s.mux.HandleFunc("POST /v1/teams/join", s.joinTeam)
 	const prefix = "/v1/workspaces/{workspace}/"
 	s.mux.HandleFunc("GET "+prefix+"entries", s.entries)
+	s.mux.HandleFunc("GET "+prefix+"members", s.members)
+	s.mux.HandleFunc("GET "+prefix+"comments", s.pullComments)
+	s.mux.HandleFunc("POST "+prefix+"comments", s.postComment)
 	s.mux.HandleFunc("HEAD "+prefix+"changes", s.head)
 	s.mux.HandleFunc("GET "+prefix+"changes", s.pull)
 	s.mux.HandleFunc("POST "+prefix+"changes", s.push)
@@ -237,11 +248,11 @@ func fault(w http.ResponseWriter, err error) {
 		fail(w, 507, err.Error())
 	case errors.Is(err, catalog.ErrConflict):
 		fail(w, 409, err.Error())
-	case errors.As(err, &tooLarge), errors.Is(err, errTooLarge):
+	case errors.As(err, &tooLarge), errors.Is(err, errTooLarge), errors.Is(err, comments.ErrTooLarge):
 		fail(w, http.StatusRequestEntityTooLarge, "too-large")
-	case errors.Is(err, errInvalid):
+	case errors.Is(err, errInvalid), errors.Is(err, comments.ErrInvalid):
 		fail(w, http.StatusBadRequest, errInvalid.Error())
-	case errors.Is(err, errConflict), errors.Is(err, errMissing):
+	case errors.Is(err, errConflict), errors.Is(err, errMissing), errors.Is(err, comments.ErrConflict):
 		fail(w, http.StatusConflict, err.Error())
 	default:
 		log.Printf("store: %v", err)
