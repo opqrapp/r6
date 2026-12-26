@@ -111,6 +111,7 @@ func checkWorkspaceWindow() throws {
     let pinned = try Data(contentsOf: reopened.attachmentURL(parts[1]))
     let latest = try Data(contentsOf: reopened.attachmentURL(parts[2]))
     precondition(pinned == Data("A".utf8) && latest == Data("B".utf8))
+    try checkAttachmentCopies(reopened, parts: parts, directory: directory)
     // A damaged last document must not prevent recovery of other documents.
     try store.db.run("UPDATE rows SET content='[' WHERE document_id=?", [reopened.currentID])
     let recovery = WorkspaceWindow(store: other)
@@ -120,4 +121,30 @@ func checkWorkspaceWindow() throws {
     try recovery.openDocument(b.id)
     precondition(recovery.editor?.string.hasPrefix("외부 변경") == true)
     print("워크스페이스 창 전환, 한글 조합, 문서별 실행 취소, 이동, 충돌 복구와 자동 저장 통과")
+}
+
+@MainActor
+private func checkAttachmentCopies(_ window: WorkspaceWindow, parts: [WorkspacePart], directory: URL) throws {
+    for label in [".", "..", "/", "표시/이름", String(repeating: "가", count: 100)] {
+        let name = WorkspaceWindow.attachmentFilename(label, mime: "application/pdf")
+        precondition(name == "첨부 파일.pdf")
+    }
+    let filename = WorkspaceWindow.attachmentFilename("견적서", mime: "application/pdf")
+    precondition(filename == "견적서.pdf")
+    let pinned = try window.attachmentURL(parts[1])
+    let latest = try window.attachmentURL(parts[2])
+    let target = directory.appendingPathComponent("사본.txt")
+    try window.saveAttachmentCopy(pinned, to: target)
+    try window.saveAttachmentCopy(latest, to: target)
+    do {
+        try window.saveAttachmentCopy(directory.appendingPathComponent("없음"), to: target)
+        preconditionFailure("원본이 없어도 교체함")
+    } catch CocoaError.fileReadNoSuchFile {}
+    do {
+        try window.saveAttachmentCopy(latest, to: pinned)
+        preconditionFailure("보관 중인 원본을 덮어씀")
+    } catch is WorkspaceIssue {}
+    let copy = try Data(contentsOf: target)
+    let original = try Data(contentsOf: pinned)
+    precondition(copy == Data("B".utf8) && original == Data("A".utf8))
 }
