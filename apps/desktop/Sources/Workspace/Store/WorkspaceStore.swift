@@ -11,6 +11,7 @@ final class WorkspaceStore {
     private var pendingWrite: WorkspaceCommit?
     @MainActor var beforeAutosaveCommit: (@Sendable () throws -> Void)?
     var onSyncQueued: (() -> Void)?
+    var lastInsertion: CRDTSpan?
 
     // Synchronous readers, remote receipts and other local writes must follow the whole commit.
     var db: WorkspaceSQL {
@@ -105,6 +106,7 @@ final class WorkspaceStore {
             self.name = name
             _ = try entries()
             if version <= 3 { try migrateRowRanks() }
+            if version != 1 && version != 4 { try db.execute(Self.crdtSchema) }
         } catch {
             if create { try? files.removeItem(at: root) }
             throw error
@@ -197,9 +199,12 @@ final class WorkspaceStore {
     func update(_ id: String, name: String, parent: String?) throws {
         try localWrite { edits in
             try validate(id, name: name, parent: parent)
+            let previous = try db.one("SELECT name,parent FROM entries WHERE id=?", [id]) {
+                try ($0.string(0), $0.optional(1))
+            }
             try db.run("UPDATE entries SET name=?,parent=? WHERE id=? AND (name!=? OR parent IS NOT ?)",
                        [name, parent, id, name, parent])
-            if db.changed() { edits.append(LocalEdit(id: id)) }
+            if db.changed() { edits.append(LocalEdit(id: id, previousEntry: previous)) }
         }
     }
 

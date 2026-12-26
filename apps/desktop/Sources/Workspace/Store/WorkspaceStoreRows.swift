@@ -15,23 +15,6 @@ extension WorkspaceStore {
         return (documentID, WorkspaceRow(id: id, depth: 0, content: content))
     }
 
-    private struct StoredRow {
-        let id: String
-        let parent: String?
-        let rank: String
-        let json: String
-
-        init(_ row: WorkspaceSQL.Record) throws {
-            id = try row.string(0)
-            rank = try row.string(2)
-            guard UUID(uuidString: id) != nil, RowRank.valid(rank) else {
-                throw WorkspaceStoreError.corrupt
-            }
-            parent = try row.optional(1)
-            json = try row.string(3)
-        }
-    }
-
     private func storedRows(_ document: String) throws -> [StoredRow] {
         var previous: StoredRow?
         return try db.query("""
@@ -112,6 +95,7 @@ extension WorkspaceStore {
         let records = try storedRows(id)
         guard revision > 0, !records.isEmpty else { throw WorkspaceStoreError.corrupt }
         let refs = try references(id)
+        let scoped = try Self.hasDocumentScope(db)
         var children: [String?: [StoredRow]] = [:]
         for record in records {
             children[record.parent, default: []].append(record)
@@ -125,6 +109,8 @@ extension WorkspaceStore {
             let content = try Self.decodeContent(record.json, using: decoder)
             var expected = References()
             try expected.collect(content)
+            // Linked files stay in the owner's workspace. Preserve only their inline label and ID.
+            if scoped { expected.links.removeAll() }
             guard expected == (refs[record.id] ?? References()) else { throw WorkspaceStoreError.corrupt }
             collect?(SyncRow(id: record.id, parent: record.parent, rank: record.rank, content: content))
             rows.append(WorkspaceRow(id: record.id, depth: depth, content: content))
@@ -143,6 +129,7 @@ extension WorkspaceStore {
             _ = try assetURL(asset)
             try db.run("INSERT INTO row_assets VALUES(?,?)", [id, asset])
         }
+        if !references.links.isEmpty, try Self.hasDocumentScope(db) { return }
         for file in references.links {
             guard try db.one("SELECT kind FROM entries WHERE id=?", [file], { try $0.string(0) }) == "file" else {
                 throw WorkspaceStoreError.invalidRows
@@ -202,6 +189,7 @@ extension WorkspaceStore {
         }
         for id in existing.keys { try db.run("DELETE FROM rows WHERE id=? AND document_id=?", [id, document]) }
         edit.removed = existing.keys.sorted()
+        edit.previous.append(contentsOf: existing.values)
         return edit
     }
 
@@ -213,6 +201,7 @@ extension WorkspaceStore {
         let contentChanged = old.map { !sameUTF8($0.json, json) } ?? true
         if let old {
             guard contentChanged || parent != old.parent || rank != old.rank else { return }
+            edit.previous.append(old)
             if !contentChanged, parent == old.parent, let shift {
                 try shift.run([rank, row.id, edit.id])
             } else {
@@ -268,7 +257,8 @@ extension WorkspaceStore {
 
     func save(_ id: String, revision: Int64, splice: WorkspaceSplice) throws -> Int64 {
         try save(id, revision: revision) {
-            guard let ranks = try spliceRanks(in: id, for: splice) else {
+            var deleted: [StoredRow] = []
+            guard let ranks = try spliceRanks(in: id, for: splice, deleted: &deleted) else {
                 return try rewriteSplice(in: id, for: splice)
             }
             var edit = try contentEdit(id, rows: splice.updated)
@@ -281,7 +271,8 @@ extension WorkspaceStore {
                                  encoder: encoder, edit: &edit)
                 }
             }
-            edit.removed = splice.runs.flatMap(\.removed).sorted()
+            edit.previous.append(contentsOf: deleted)
+            edit.removed = deleted.map(\.id).sorted()
             return edit
         }
     }

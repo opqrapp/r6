@@ -28,7 +28,7 @@ extension WorkspaceStore {
     }
 
     // Validate every interval under the revision lock before deleting anything.
-    func spliceRanks(in document: String, for splice: WorkspaceSplice) throws
+    func spliceRanks(in document: String, for splice: WorkspaceSplice, deleted: inout [StoredRow]) throws
         -> [(parent: String?, keys: [String])]? {
         func rank(of id: String?, parent: String?) throws -> String? {
             guard let id else { return nil }
@@ -49,9 +49,13 @@ extension WorkspaceStore {
             guard (left ?? "") < (right ?? "g"), !run.inserted.isEmpty || !run.removed.isEmpty else {
                 throw WorkspaceStoreError.invalidRows
             }
-            let ids = try db.query("SELECT id FROM rows WHERE \(interval) ORDER BY rank", bounds) { try $0.string(0) }
-            guard ids == run.removed else { throw WorkspaceStoreError.conflict }
-            if !ids.isEmpty { deletions.append((bounds, ids.count)) }
+            let rows = try db.query("SELECT id,parent_id,rank,content FROM rows WHERE \(interval) ORDER BY rank",
+                                    bounds, StoredRow.init)
+            guard rows.map(\.id) == run.removed else { throw WorkspaceStoreError.conflict }
+            if !rows.isEmpty {
+                deletions.append((bounds, rows.count))
+                deleted.append(contentsOf: rows)
+            }
             if let keys = RowRank.keys(between: left, and: right, count: run.inserted.count) {
                 ranks.append((parent, keys))
             }

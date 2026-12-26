@@ -38,7 +38,7 @@ private extension SyncRow {
     }
 
     var unescapedText: String? {
-        guard content.count == 1, let text = content[0].text,
+        guard crdt == nil, content.count == 1, let text = content[0].text,
               content[0] == WorkspacePart(type: .text, text: text),
               RowRank.valid(rank), Self.validID(id), parent.map(Self.validID) ?? true else { return nil }
         let safe = text.utf8.withContiguousStorageIfAvailable { bytes in
