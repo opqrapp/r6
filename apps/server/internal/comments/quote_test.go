@@ -176,3 +176,26 @@ func TestProjectedQuoteAtByteLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestProjectedQuoteAfterControlCharacter(t *testing.T) {
+	// A combining mark after a tab or newline begins a new character even
+	// when normalization groups it with the preceding control character.
+	const prefix = "\u0344123456789abcdef"
+	const suffix = "abcdefghijklmnop"
+	const copyText = "\t" + prefix + "한" + suffix
+	for _, tc := range []struct {
+		name, body, before, quote, after string
+		start                            int64
+	}{
+		{"after tab", "\t\u0301한!", "\t", "\u0301한", "!", 1},
+		{"after newline", "코드\n\u0301한!", "코드\n", "\u0301한", "!", 3},
+		{"context after tab", copyText + " / " + copyText, prefix, "한", suffix, 17},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			segment := Segment{Start: &tc.start, Prefix: tc.before, Quote: tc.quote, Suffix: tc.after}
+			if got := segment.projectedStart(tc.body, norm.NFC.String(tc.body)); got != tc.start {
+				t.Fatalf("got UTF-16 index %d, want %d", got, tc.start)
+			}
+		})
+	}
+}

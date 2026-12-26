@@ -68,7 +68,7 @@ func (s Segment) projectedStart(body, normalized string) int64 {
 	if normalized == "" {
 		normalized = body
 	} else if start > 0 {
-		start = normalizedOffset(body, start)
+		start = normalizedOffset(body, normalized, start)
 	}
 	start += utf16Units(s.Prefix)
 	s.Start = &start
@@ -84,15 +84,17 @@ func (s quoteSearch) originalIndex(at int) int {
 	if at < 0 || s.normalized == s.original {
 		return at
 	}
-	var it norm.Iter
-	it.InitString(norm.NFC, s.original)
-	for !it.Done() && at > 0 {
-		at -= len(it.Next())
+	// NFC preserves grapheme boundaries. A single normalization segment
+	// can span two characters, such as a tab followed by a combining mark.
+	original := graphemes.FromString(s.original)
+	normalized := graphemes.FromString(s.normalized)
+	for at > 0 && normalized.Next() && original.Next() {
+		at -= len(normalized.Value())
 	}
 	if at != 0 {
 		return -1
 	}
-	return it.Pos()
+	return original.End()
 }
 
 // A cursor checks successive byte offsets without rescanning the row.
@@ -159,15 +161,14 @@ func (s quoteSearch) fullSuffix(end int) bool {
 }
 
 // A bounded context can follow decomposed text outside the captured prefix.
-// Walk normalization boundaries without building a per-character index.
-func normalizedOffset(body string, offset int64) int64 {
-	var it norm.Iter
-	it.InitString(norm.NFC, body)
+// Walk corresponding graphemes without building a per-character index.
+func normalizedOffset(body, normalized string, offset int64) int64 {
+	original := graphemes.FromString(body)
+	composed := graphemes.FromString(normalized)
 	var units int64
-	for !it.Done() && offset > 0 {
-		pos := it.Pos()
-		units += utf16Units(string(it.Next()))
-		offset -= utf16Units(body[pos:it.Pos()])
+	for offset > 0 && original.Next() && composed.Next() {
+		units += utf16Units(composed.Value())
+		offset -= utf16Units(original.Value())
 	}
 	return units + offset
 }
