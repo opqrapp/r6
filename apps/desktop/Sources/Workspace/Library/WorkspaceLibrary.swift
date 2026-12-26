@@ -166,11 +166,6 @@ final class WorkspaceLibrary {
             let remote = try await api.workspaces()
             try Task.checkCancellation()
             guard revision == accessRevision else { return }
-            // The workspace list can already reflect a join that happened just after /me.
-            if remote.contains(where: { $0.inherited == true && groups[$0.organizationID]?.role != "member" }) {
-                guard try await refreshProfile(at: revision) else { return }
-                groups = profile.organizationsByID
-            }
             func allowed(_ space: AccountWorkspace) -> Bool {
                 groups[space.organizationID]?.allowsWorkspace(space.access) == true
             }
@@ -182,6 +177,11 @@ final class WorkspaceLibrary {
             }
             try Task.checkCancellation()
             guard revision == accessRevision else { return }
+            // A new membership, invitation or restore may already be visible in either list.
+            if remote.contains(where: { !allowed($0) }) || deleted.contains(where: { !allowed($0) }) {
+                guard try await refreshProfile(at: revision) else { return }
+                groups = profile.organizationsByID
+            }
             // A workspace detail request may still be in flight with the previous grant.
             accessRevision += 1
             trash = deleted.filter { allowed($0) }

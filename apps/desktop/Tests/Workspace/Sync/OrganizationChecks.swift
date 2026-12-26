@@ -127,6 +127,35 @@ private func checkOrganizationGuest(_ opened: OpenWorkspace, owner: WorkspaceLib
           try await owner.api.organizationMembers(group.id).count == 1 else {
         throw WorkspaceIssue("직접 공유를 받은 사람이 조직 멤버에 포함됐습니다.")
     }
+    try await checkRestoredGuestLink(opened, owner: owner, guest: other)
+}
+
+@MainActor
+private func checkRestoredGuestLink(_ opened: OpenWorkspace, owner: WorkspaceLibrary,
+                                    guest: WorkspaceLibrary) async throws {
+    try await owner.refresh()
+    guard let space = owner.available.first(where: { $0.id == opened.binding.workspace }),
+          let document = try opened.store.entries().first(where: { $0.kind == .document }),
+          let link = space.link(to: document.id) else { throw SyncFailure.invalid }
+    try await owner.moveToTrash(space)
+    guard let deleted = owner.trash.first(where: { $0.id == space.id }) else { throw SyncFailure.invalid }
+
+    // The guest's only grant is hidden at /me, then restored before /workspaces.
+    var api = guest.api
+    var restored = false
+    api.onProfile = { _, profile in
+        guard !restored else { return }
+        guard profile.organizationsByID[space.organizationID] == nil else { throw SyncFailure.invalid }
+        try await owner.restore(deleted)
+        restored = true
+    }
+    let library = try WorkspaceLibrary(api: api, profile: guest.profile, offline: false)
+    let choice = try await library.resolve(link)
+    guard restored, choice.id == space.id, choice.sharedAccess?.role == .viewer,
+          library.profile.organizationsByID[space.organizationID]?.role == "guest" else {
+        throw WorkspaceIssue("목록 갱신 중 복원한 공유 공간의 문서 링크가 열리지 않았습니다.")
+    }
+    print("프로필과 목록 조회 사이에 복원한 공유 공간의 문서 링크와 열람 권한 통과")
 }
 
 @MainActor
