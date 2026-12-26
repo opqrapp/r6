@@ -20,6 +20,7 @@ enum WorkspaceStoreError: LocalizedError {
 // Every bound value is text or NULL. STRICT tables convert decimal values to integers.
 final class WorkspaceSQL {
     private let handle: OpaquePointer
+    var beforeCommit: (@Sendable () throws -> Void)?
 
     init(url: URL, create: Bool) throws {
         var db: OpaquePointer?
@@ -43,6 +44,7 @@ final class WorkspaceSQL {
         try execute(write ? "BEGIN IMMEDIATE" : "BEGIN")
         do {
             let result = try body()
+            if write { try beforeCommit?() }
             try execute("COMMIT")
             return result
         } catch {
@@ -80,10 +82,13 @@ final class WorkspaceSQL {
         }
     }
 
-    func query<T>(_ sql: String, _ values: [String?] = [], _ transform: (Record) throws -> T) throws -> [T] {
+    private func prepare(_ sql: String) throws -> OpaquePointer {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw failure }
-        defer { sqlite3_finalize(statement) }
+        return statement
+    }
+
+    private func bind(_ values: [String?], to statement: OpaquePointer) throws {
         precondition(values.count == sqlite3_bind_parameter_count(statement))
         for (offset, value) in values.enumerated() {
             let index = Int32(offset + 1)
@@ -92,6 +97,32 @@ final class WorkspaceSQL {
             let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
             guard sqlite3_bind_text(statement, index, value, -1, transient) == SQLITE_OK else { throw failure }
         }
+    }
+
+    // Reuse within a batch. bind replaces every parameter, including NULLs, after reset.
+    final class Update {
+        private let db: WorkspaceSQL
+        private let statement: OpaquePointer
+
+        init(_ db: WorkspaceSQL, _ sql: String) throws {
+            self.db = db
+            statement = try db.prepare(sql)
+        }
+
+        deinit { sqlite3_finalize(statement) }
+
+        func run(_ values: [String?]) throws {
+            try db.bind(values, to: statement)
+            guard sqlite3_step(statement) == SQLITE_DONE, sqlite3_reset(statement) == SQLITE_OK else {
+                throw db.failure
+            }
+        }
+    }
+
+    func query<T>(_ sql: String, _ values: [String?] = [], _ transform: (Record) throws -> T) throws -> [T] {
+        let statement = try prepare(sql)
+        defer { sqlite3_finalize(statement) }
+        try bind(values, to: statement)
         var rows: [T] = []
         while true {
             switch sqlite3_step(statement) {
@@ -106,7 +137,8 @@ final class WorkspaceSQL {
         let _: [Void] = try query(sql, values) { _ in throw WorkspaceStoreError.corrupt }
     }
 
-    func changed() -> Bool { sqlite3_changes64(handle) > 0 }
+    var changedCount: Int64 { sqlite3_changes64(handle) }
+    func changed() -> Bool { changedCount > 0 }
 
     func one<T>(_ sql: String, _ values: [String?] = [], _ transform: (Record) throws -> T) throws -> T {
         let rows = try query(sql, values, transform)
