@@ -35,8 +35,11 @@ extension OutlineEditor {
         var separator = false
         if isOutlineMode {
             groups = selectedRowGroups
+        } else if selectedRanges.count > 1 {
+            guard selectsWholeParagraphs else { return nil }
+            groups = selectedRowGroups
+            separator = true
         } else {
-            guard selectedRanges.count == 1 else { return nil }
             let range = selectedRange()
             let first = lines[line(at: range.location)]
             let last = lines[line(at: NSMaxRange(range))]
@@ -121,7 +124,8 @@ extension OutlineEditor {
     override func cut(_ sender: Any?) {
         finishComposition()
         guard isEditable else { return }
-        if !isOutlineMode && !selectsWholeParagraphs && selectedParts.contains(where: protect) { return }
+        if !isOutlineMode, selectedRanges.count > 1 || !selectsWholeParagraphs,
+           selectedParts.contains(where: protect) { return }
         let wholeDocument = !isOutlineMode && focusID == nil && selectedRanges.count == 1 &&
             lines.count > 1 && lines.count == outline.rows.count &&
             selectedRange() == NSRange(location: 0, length: textStorage?.length ?? 0)

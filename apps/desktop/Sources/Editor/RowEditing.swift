@@ -100,8 +100,9 @@ extension OutlineEditor {
             guard let (tree, ids) = try outline.editingRows(op, edits), let id = ids.first else { return }
             switch op {
             case .deleteRows:
+                // A disjoint text deletion leaves the caret at the last removed paragraph.
+                var target = !isOutlineMode && selectsWholeParagraphs ? ids[groups.count - 1] : id
                 // At the end of the view the core's neighbor may be folded or outside focus.
-                var target = id
                 if let first = groups.first, let last = lines.last, first.contains(last.row),
                    let previous = lines.last(where: { $0.row < first.lowerBound }) {
                     target = outline.rows[previous.row].id

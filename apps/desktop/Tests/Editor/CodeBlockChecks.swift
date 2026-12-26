@@ -73,6 +73,7 @@ func checkCodeBlock() throws {
     try checkCodeButtonAttachment()
     try checkWholeRowPaste()
     try checkNestedBlockClipboard()
+    try checkDisjointParagraphs()
     try checkOutlineCut()
     try checkCodeParagraphIndentation()
     print("코드 블록 화면 표시, 복사 버튼, 외부 줄바꿈과 접힌 가지 붙여넣기 통과")

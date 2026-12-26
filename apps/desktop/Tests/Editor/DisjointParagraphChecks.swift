@@ -1,0 +1,67 @@
+import AppKit
+
+@MainActor
+func checkDisjointParagraphs() throws {
+    let previous = editor.workspaceID
+    defer { editor.workspaceID = previous }
+    editor.workspaceID = UUID().uuidString
+    let title = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .heading1),
+                                                .init(type: .text, text: "제목")])
+    let middle = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "사이")])
+    let code = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code, language: "swift"),
+                                               .init(type: .text, text: "A\n\t코드\n    x"),
+                                               .init(type: .file, assetID: "a", name: "A.txt")])
+    let tail = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .checked),
+                                               .init(type: .text, text: "끝")])
+    let blank = WorkspaceRow(depth: 0, content: [])
+    let source = [title, middle, code, tail]
+    let board = editor.editingPasteboard
+    func select() {
+        let ranges = [0, 2].map { NSValue(range: editor.textRange($0...$0, includingBreak: true)) }
+        editor.setSelectedRanges(ranges, affinity: .downstream, stillSelecting: false)
+    }
+
+    for cutting in [false, true] {
+        try editor.loadWorkspace(source)
+        select()
+        let ranges = editor.selectedRanges
+        if cutting {
+            editor.cut(nil)
+        } else {
+            editor.copy(nil)
+            editor.deleteBackward(nil)
+        }
+        let removed = try editor.workspaceRows()
+        precondition(removed == [middle, tail])
+        precondition(editor.selectedRange() == NSRange(location: editor.lines[1].start, length: 0))
+        precondition(board.string(forType: .string) == "제목\nA\n\t코드\n    x[A.txt]\n")
+        editor.undo(nil)
+        let restored = try editor.workspaceRows()
+        precondition(restored == source && editor.selectedRanges == ranges)
+        editor.redo(nil)
+        let repeated = try editor.workspaceRows()
+        precondition(repeated == removed)
+
+        try editor.loadWorkspace([blank])
+        editor.paste(nil)
+        let pasted = try editor.workspaceRows()
+        precondition(pasted.map(\.content) == [title.content, code.content, blank.content])
+        precondition(pasted.map(\.depth) == [0, 0, 0] && pasted.last?.id == blank.id)
+        editor.undo(nil)
+        let undone = try editor.workspaceRows()
+        precondition(undone == [blank])
+    }
+
+    let child = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "숨김")])
+    let folded = [title, child, middle, code, tail]
+    for cutting in [false, true] {
+        try editor.loadWorkspace(folded)
+        editor.collapseRow(nil)
+        select()
+        let change = board.changeCount
+        if cutting { editor.cut(nil) } else { editor.deleteForward(nil) }
+        let expanded = try editor.workspaceRows()
+        precondition(expanded == folded && editor.lines.count == folded.count)
+        precondition(board.changeCount == change && window.undoManager?.canUndo == false)
+    }
+}

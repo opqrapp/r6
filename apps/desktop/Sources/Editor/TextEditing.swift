@@ -130,14 +130,17 @@ extension OutlineEditor {
     // A full paragraph includes its newline. Deleting it must retain the next
     // row's ID, indentation and children, even if the removed row was its parent.
     var selectsWholeParagraphs: Bool {
-        guard !hasMarkedText(), composition.pending == nil, selectedRanges.count == 1 else { return false }
-        let range = selectedRange()
-        guard range.length > 0, range.location == lines[line(at: range.location)].start else { return false }
-        return NSMaxRange(range) == lines[line(at: NSMaxRange(range))].start
+        guard !hasMarkedText(), composition.pending == nil else { return false }
+        return selectedRanges.allSatisfy { value in
+            let range = value.rangeValue
+            guard range.length > 0, range.location == lines[line(at: range.location)].start else { return false }
+            return NSMaxRange(range) == lines[line(at: NSMaxRange(range))].start
+        }
     }
 
     private func deleteSelectedRanges() -> Bool {
         if isOutlineMode || selectsWholeParagraphs {
+            if !isOutlineMode, selectedRanges.count > 1, selectedParts.contains(where: protect) { return true }
             deleteRows(nil)
             return true
         }
