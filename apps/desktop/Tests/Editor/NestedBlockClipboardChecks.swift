@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkNestedBlockClipboard() throws {
     try checkParagraphReplacement()
+    try checkCopyBeforeFinalBlank()
     try checkCutBeforeEmptyBlock()
     try checkPartialCodeCopy()
     try checkMixedParagraphCuts()
@@ -90,6 +91,44 @@ private func checkParagraphReplacement() throws {
         editor.redo(nil)
         let redo = try editor.workspaceRows()
         precondition(redo == result)
+    }
+}
+
+@MainActor
+private func checkCopyBeforeFinalBlank() throws {
+    let code = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code, language: "swift"),
+                                               .init(type: .text, text: "한글\n\t코드")])
+    let title = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .heading1), .init(type: .text, text: "제목")])
+    let next = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "다음")])
+    let other = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "대상")])
+    let tail = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "끝")])
+    for depth in [0, 1] {
+        let blank = WorkspaceRow(depth: depth, content: [])
+        try editor.loadWorkspace([code, blank])
+        editor.selectParagraph(nil)
+        editor.copy(nil)
+        try editor.loadWorkspace([title, next])
+        editor.paste(nil)
+        let inserted = try editor.workspaceRows()
+        precondition(inserted.first?.content == code.content && Array(inserted.dropFirst()) == [title, next])
+        for multiple in [false, true] {
+            let target = multiple ? [title, next, other, tail] : [title, next]
+            try editor.loadWorkspace(target)
+            let indices = multiple ? [0, 2] : [0]
+            let ranges = indices.map { NSValue(range: editor.textRange($0...$0, includingBreak: true)) }
+            editor.setSelectedRanges(ranges, affinity: .downstream, stillSelecting: false)
+            editor.paste(nil)
+            let rows = try editor.workspaceRows()
+            precondition(rows.first?.content == code.content)
+            precondition(Array(rows.dropFirst()) == (multiple ? [next, tail] : [next]))
+            precondition(editor.selectedRange() == NSRange(location: editor.lines[1].start, length: 0))
+            editor.undo(nil)
+            let restored = try editor.workspaceRows()
+            precondition(restored == target && editor.selectedRanges == ranges)
+            editor.redo(nil)
+            let repeated = try editor.workspaceRows()
+            precondition(repeated == rows)
+        }
     }
 }
 

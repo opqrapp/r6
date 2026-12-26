@@ -9,9 +9,11 @@ extension OutlineEditor {
         let depth: Int
         let breaks: Int
         let isSeparator: Bool
+        let isEmpty: Bool
 
         init() {
             isSeparator = true
+            isEmpty = true
             style = .normal
             language = nil
             sourceDepth = 0
@@ -21,6 +23,7 @@ extension OutlineEditor {
 
         init(_ row: Row, base: Int) {
             isSeparator = false
+            isEmpty = row.text.isEmpty
             style = row.style
             language = row.language
             sourceDepth = row.depth
@@ -51,6 +54,12 @@ extension OutlineEditor {
             let range = selectedRange()
             let last = lines[line(at: NSMaxRange(range))]
             guard range.location == lines[line(at: range.location)].start else { return plain }
+            // A final empty row also represents the preceding paragraph's newline.
+            // Keep it as a body when pasting into a blank or replacing the final blank.
+            if copied.count > 1, tail.isEmpty, NSMaxRange(range) == last.start,
+               last.start != textStorage?.length, range.length > 0 || !outline.rows[last.row].text.isEmpty {
+                beforeRow = true
+            }
             beforeRow = beforeRow && ((range.length == 0 && selectedRanges.count == 1) || canReplaceParagraphs)
             if selectedRanges.count > 1 && !beforeRow {
                 // Only the first body takes the copied rows. Joining other
