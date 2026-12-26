@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE))
 import restore
 from test_assets import FakeS3
 
-USER, ORG, SPACE, NEW, EMPTY = [f"00000000-0000-4000-8000-{n:012}" for n in range(5)]
+USER, ORG, SPACE, NEW, EMPTY, DOC, ALIAS = [f"00000000-0000-4000-8000-{n:012}" for n in range(7)]
 ASSET = hashlib.sha256(b"asset").hexdigest()
 BUCKET, PREFIX = "test", "r6/beta"
 ENDPOINT = "https://example.invalid"
@@ -45,7 +45,7 @@ class Recovery(unittest.TestCase):
             folder = self.v2 / space
             folder.mkdir()
             with closing(sqlite3.connect(folder / "workspace.sqlite")) as db:
-                db.executescript("""CREATE TABLE events(seq, operation, digest, payload);
+                db.executescript("""CREATE TABLE events(seq INTEGER PRIMARY KEY, operation, digest, payload);
                     CREATE TABLE assets(hash, size);
                     CREATE TABLE rows(id);""")
         with closing(sqlite3.connect(self.workspace)) as db, db:
@@ -134,8 +134,53 @@ class Recovery(unittest.TestCase):
             db.execute("PRAGMA user_version=2")
         self.rejected(sqlite3.DatabaseError)
 
+    def test_v3_preserves_sharing_without_sessions(self):
+        folder = HERE.parents[1] / "internal/catalog"
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.executescript((folder / "workspace_metadata.sql").read_text())
+            db.executescript((folder / "sharing.sql").read_text())
+            db.execute("INSERT INTO users VALUES(?, 'guest', 'guest@example.invalid', 1)", (NEW,))
+            db.execute("INSERT INTO grants VALUES(?, ?, '', ?, 'viewer')", (EMPTY, SPACE, NEW))
+        self.assertEqual(self.recover(), (3, 1))
+        with closing(sqlite3.connect(self.target / "v2/catalog.sqlite")) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (3,))
+            self.assertEqual(db.execute("SELECT * FROM grants").fetchall(), [(EMPTY, SPACE, "", NEW, "viewer")])
+            self.assertEqual(db.execute("SELECT email_verified FROM users WHERE id=?", (USER,)).fetchone(), (0,))
+            self.assertIsNone(db.execute("SELECT 1 FROM sessions").fetchone())
+
+    def test_v3_missing_grants_cannot_publish(self):
+        with closing(sqlite3.connect(self.catalog)) as db:
+            db.executescript((HERE.parents[1] / "internal/catalog/workspace_metadata.sql").read_text())
+            db.executescript("ALTER TABLE users ADD COLUMN email_verified INTEGER; PRAGMA user_version=3;")
+        self.rejected(sqlite3.DatabaseError)
+
+    def test_v3_document_grant_requires_its_snapshot(self):
+        folder = HERE.parents[1] / "internal/catalog"
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.executescript((folder / "workspace_metadata.sql").read_text())
+            db.executescript((folder / "sharing.sql").read_text())
+            db.execute("INSERT INTO users VALUES(?, 'guest', 'guest@example.invalid', 1)", (NEW,))
+            db.execute("INSERT INTO grants VALUES(?,?,?,?, 'editor')", (ALIAS, SPACE, DOC, NEW))
+        # Replica predates the invitation, then contains a mismatched seed.
+        self.rejected()
+        op = {"workspace": ALIAS, "seed": True, "operation": NEW, "changes": [{"id": DOC}]}
+        with closing(sqlite3.connect(self.workspace)) as db, db:
+            db.execute("CREATE TABLE entries(id TEXT PRIMARY KEY)")
+            db.execute("INSERT INTO entries VALUES(?)", (DOC,))
+            db.executescript((HERE.parents[1] / "projections.sql").read_text())
+            db.execute("INSERT INTO projections VALUES(?,?)", (ALIAS, DOC))
+            wrong = json.dumps({**op, "workspace": SPACE})
+            db.execute("INSERT INTO projected_events VALUES(?,1,1,?)", (ALIAS, wrong))
+        self.rejected()
+        with closing(sqlite3.connect(self.workspace)) as db, db:
+            db.execute("UPDATE projected_events SET body=?", (json.dumps(op),))
+        self.assertEqual(self.recover(), (3, 1))
+        with closing(sqlite3.connect(self.target / "v2" / SPACE / "workspace.sqlite")) as db:
+            self.assertEqual(db.execute("SELECT * FROM projections").fetchall(), [(ALIAS, DOC)])
+            self.assertEqual(restore.data.sharing_bytes(db, [(ALIAS, DOC)]), len(json.dumps(op).encode()))
+
     def test_unknown_catalog_version_cannot_publish(self):
-        for version in (0, 3):
+        for version in (0, 4):
             with closing(sqlite3.connect(self.catalog)) as db:
                 db.execute(f"PRAGMA user_version={version}")
             self.rejected()

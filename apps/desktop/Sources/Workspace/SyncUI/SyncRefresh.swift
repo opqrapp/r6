@@ -1,14 +1,18 @@
 import AppKit
 
 extension WorkspaceWindow {
-    func canApplyRemote(_ targets: Set<String>) -> Bool {
+    func canApplyRemote(_ targets: Set<String>, saving: Bool = false) -> Bool {
         guard !importing, NSApp.modalWindow == nil, window?.attachedSheet == nil else { return false }
         guard let currentID, targets.contains(currentID), let editor else { return true }
-        return !panel.isSearching && window?.isDocumentEdited == false && !editor.hasMarkedText() &&
-            editor.composition.pending == nil && editor.composition.depth == 0 && editor.rowDrag == nil
+        guard !panel.isSearching, editor.canFollow else { return false }
+        if saving && window?.isDocumentEdited == true {
+            // A continuous stream of local typing should not starve incoming changes.
+            do { try saveCurrent(commitInput: false) } catch { return false }
+        }
+        return window?.isDocumentEdited == false
     }
 
-    func refreshRemote(_ targets: Set<String>) throws {
+    func refreshRemote(_ targets: Set<String>, transition: RemoteEdit? = nil) throws {
         guard canApplyRemote(targets) else { throw SyncFailure.busy }
         let previous = activeEntry
         try refresh()
@@ -19,6 +23,10 @@ extension WorkspaceWindow {
             return
         }
         guard targets.contains(previous.id), activeEntry?.revision != currentRevision else { return }
+        if let transition {
+            try applyRemote(transition)
+            return
+        }
         let point = editor.selection()
         let original = editor.lines[editor.selectedLines.lowerBound].row
         let ids = editor.workspace?.ids ?? WorkspaceIDs()

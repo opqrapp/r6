@@ -13,14 +13,25 @@ extension WorkspaceStore {
         let version = try db.one("SELECT version FROM workspace") { try $0.number(0) }
         if version == 1 || version == 4 { return nil }
         guard [2, 3, 5, 6].contains(version) else { throw WorkspaceStoreError.corrupt }
-        let account: WorkspaceAccount? = (version == 3 || version == 6) ? try db.one(
+        var account: WorkspaceAccount? = (version == 3 || version == 6) ? try db.one(
             "SELECT user_id,organization_id,local_only FROM account_binding"
         ) {
             try WorkspaceAccount(userID: $0.string(0), organizationID: $0.string(1),
                                  localOnly: $0.number(2) != 0)
         } : nil
+        if account != nil, try hasDocumentScope(db) {
+            let document = try db.one("SELECT document FROM document_scope") { try $0.string(0) }
+            guard UUID(uuidString: document)?.uuidString == document else { throw WorkspaceStoreError.corrupt }
+            account?.documentID = document
+        }
         return try db.one("SELECT server,workspace FROM sync_state") {
             try SyncBinding(server: $0.string(0), workspace: $0.string(1), account: account)
+        }
+    }
+
+    static func hasDocumentScope(_ db: WorkspaceSQL) throws -> Bool {
+        try db.one("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='document_scope')") {
+            try $0.number(0) == 1
         }
     }
 
@@ -35,6 +46,13 @@ extension WorkspaceStore {
             """)
         try db.run("INSERT INTO account_binding VALUES(?,?,?)",
                    [account.userID, account.organizationID, account.localOnly ? "1" : "0"])
+        if let document = account.documentID {
+            guard !account.localOnly, UUID(uuidString: document)?.uuidString == document else {
+                throw SyncFailure.invalid
+            }
+            try db.execute("CREATE TABLE document_scope(document TEXT PRIMARY KEY) STRICT;")
+            try db.run("INSERT INTO document_scope VALUES(?)", [document])
+        }
     }
 
     // v2 has no account. Retain the exact outbox, receipts and cursor, even on failure.

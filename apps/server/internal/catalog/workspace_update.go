@@ -15,7 +15,7 @@ func (s *Store) UpdateWorkspace(ctx context.Context, user, id string, revision i
 		return Workspace{}, err
 	}
 	defer tx.Rollback()
-	ws, err := scanWorkspace(tx.QueryRowContext(ctx, accessible+" AND w.id=? AND m.role='admin'", user, id))
+	ws, err := scanWorkspace(tx.QueryRowContext(ctx, accessible+" AND a.id=? AND a.role='owner'", user, id))
 	if err != nil {
 		return Workspace{}, err
 	}

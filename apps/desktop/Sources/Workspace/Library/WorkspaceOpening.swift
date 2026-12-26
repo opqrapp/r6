@@ -9,7 +9,9 @@ extension WorkspaceLibrary {
 
     func create(name: String, organizationID: String, source: URL? = nil) async throws -> OpenWorkspace {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Self.isValidName(title), profile.organizations.contains(where: { $0.id == organizationID }) else {
+        guard Self.isValidName(title), profile.organizations.contains(where: {
+            $0.id == organizationID && $0.role == "admin"
+        }) else {
             throw WorkspaceStoreError.invalidEntry
         }
         let url = try destination(title)
@@ -54,6 +56,7 @@ extension WorkspaceLibrary {
         }
         let known = copies.first { $0.path == path && $0.remoteID == existing.workspace }
         var title = remoteDefault?.name ?? known?.name
+        var access = remoteDefault?.access ?? known?.access
         let target: SyncBinding
         if let remoteDefault {
             target = try binding(for: remoteDefault)
@@ -68,6 +71,7 @@ extension WorkspaceLibrary {
             try Task.checkCancellation()
             target = try binding(for: remote)
             title = remote.name
+            access = remote.access
             if existing.account == nil {
                 guard remote.published, remote.canMigrateLocalV2 else {
                     throw WorkspaceIssue("이 사본의 이전 계정을 확인할 수 없습니다. 미전송 편집은 보존됩니다.")
@@ -100,7 +104,26 @@ extension WorkspaceLibrary {
         try remember(WorkspaceCopy(name: title ?? store.name, path: store.url.path, localID: store.id,
                                    organizationID: account.organizationID, requestID: known?.requestID ?? UUID().uuidString,
                                    remoteID: existing.workspace, isDefault: remoteDefault == nil ? known?.isDefault : true,
-                                   isRecovery: remoteDefault == nil ? recovery : false))
+                                   isRecovery: remoteDefault == nil ? recovery : false, access: access))
         return OpenWorkspace(store: store, lease: lease, binding: target)
+    }
+}
+
+extension WorkspaceLibrary {
+    func binding(for workspace: AccountWorkspace) throws -> SyncBinding {
+        guard let group = profile.organizations.first(where: { $0.id == workspace.organizationID }),
+              group.role == "admin" || workspace.role == .viewer || workspace.role == .editor else {
+            throw AccountError.notFound
+        }
+        let account = WorkspaceAccount(userID: api.userID, organizationID: workspace.organizationID,
+                                       localOnly: WorktreeProfile.current?.isSync == false, documentID: workspace.documentID)
+        return SyncBinding(server: api.server, workspace: workspace.id, account: account)
+    }
+
+    func download(_ workspace: AccountWorkspace, to url: URL, asRecovery: Bool = true) async throws -> OpenWorkspace {
+        let endpoint = try SyncEndpoint(api: api, binding: binding(for: workspace))
+        try await SyncDownload.save(endpoint, to: url)
+        try Task.checkCancellation()
+        return try await open(url, asRecovery: asRecovery, confirm: { _ in true })
     }
 }

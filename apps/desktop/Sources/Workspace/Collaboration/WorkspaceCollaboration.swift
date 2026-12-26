@@ -1,0 +1,181 @@
+import AppKit
+
+/// The grant belongs to the open account and workspace. Presence belongs to this window only.
+@MainActor
+final class WorkspaceCollaboration {
+    private weak var owner: WorkspaceWindow?
+    private weak var library: WorkspaceLibrary?
+    private var workspace: String?
+    private(set) var access: CollaborationAccess?
+    private var polling: Task<Void, Never>?
+    private var sharing: SharingPanel?
+    private var lastSequence: Int64?
+    private var connected = false
+
+    func configure(in owner: WorkspaceWindow, library: WorkspaceLibrary, binding: SyncBinding) {
+        guard binding.account?.userID == library.api.userID, binding.server == library.api.server,
+              binding.workspace == owner.remoteID else { return }
+        self.owner = owner
+        self.library = library
+        workspace = binding.workspace
+        let grant = library.access(for: binding, at: owner.store.url)
+        apply(grant)
+        if connected { start() }
+    }
+
+    private func apply(_ grant: CollaborationAccess?) {
+        guard let owner else { return }
+        let previous = access
+        access = grant
+        owner.detail.presence.configure(email: grant == nil ? nil : library?.profile.email,
+                                        role: grant?.role.rawValue, userID: library?.api.userID)
+        owner.setEditingAccess()
+        if previous != grant {
+            owner.syncUI.setCanPush(owner.canEdit)
+            sharing?.close()
+        }
+    }
+
+    func start() {
+        connected = true
+        guard polling == nil, access != nil, let api = library?.api, let workspace else { return }
+        polling = Task { [weak self] in
+            var last: PresenceLocation?
+            var supportsAnchors = false
+            var lastSent = -TimeInterval.infinity
+            var nextCatalogCheck: TimeInterval = 0
+            var failures = 0
+            while !Task.isCancelled {
+                guard let self, let owner = self.owner else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                if now >= nextCatalogCheck, owner.windowIsActive {
+                    // Invitations must also appear while no document is open.
+                    nextCatalogCheck = now + 3
+                    (NSApp.delegate as? WorkspaceApplication)?.checkShares()
+                }
+                let ui = owner.detail.presence
+                // A second visible window can be watching the same block without being key.
+                let collaborating = !ui.peers.isEmpty
+                let heartbeat = collaborating ? 0.22 : 1.25
+                do {
+                    if let here = ui.snapshot(for: owner, anchored: supportsAnchors && collaborating),
+                       here != last || now - lastSent >= heartbeat {
+                        let page = try await api.presence(here, in: workspace)
+                        try Task.checkCancellation()
+                        supportsAnchors = page.supportsAnchors == true
+                        if owner.currentID == here.documentID {
+                            update(page, in: owner)
+                            lastSent = now
+                            last = here
+                        }
+                        failures = 0
+                    } else if owner.currentID == nil, last != nil {
+                        try await api.leave(clientID: ui.clientID, workspace: workspace)
+                        last = nil
+                    }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    ui.update(peers: [], in: owner)
+                    if error as? AccountError == .authentication { return }
+                    // A new document can be open before its first change reaches the server.
+                    // Only a workspace check or the ordered change stream can revoke access.
+                    if error as? AccountError == .notFound || error as? AccountError == .rejected(403) {
+                        await verifyAccess()
+                    }
+                    last = nil
+                    failures = min(5, failures + 1)
+                }
+                let interval = ui.peers.isEmpty ? 160 : 80
+                let delay: Duration = failures == 0 ? .milliseconds(interval) : .seconds(1 << (failures - 1))
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
+        }
+    }
+
+    private func update(_ page: PresencePage, in owner: WorkspaceWindow) {
+        changeRole(page.role)
+        owner.detail.presence.update(peers: page.participants, in: owner)
+        if page.seq != lastSequence, !owner.store.hasPendingWrite, let cursor = try? owner.store.syncCursor() {
+            lastSequence = page.seq
+            if page.seq > cursor { owner.syncUI.requestChanges() }
+        }
+    }
+
+    private func changeRole(_ role: CollaborationRole) {
+        guard let grant = access, grant.role != role, let workspace else { return }
+        apply(CollaborationAccess(role: role, documentID: grant.documentID))
+        do { try library?.changeRole(role, for: workspace) }
+        catch { owner?.window?.subtitle = "오프라인 권한을 저장하지 못했습니다. " + error.localizedDescription }
+    }
+
+    func verifyAccess() async {
+        guard let workspace, let library, let owner else { return }
+        do {
+            let remote = try await library.verifiedWorkspace(workspace)
+            guard !Task.isCancelled, self.workspace == workspace, self.library === library else { return }
+            if let role = remote.role { changeRole(role) }
+        } catch AccountError.notFound {
+            guard !Task.isCancelled, self.workspace == workspace, self.library === library else { return }
+            owner.syncUI.onAccessFailure?(.rejected(404))
+        } catch {
+            // The sync worker retries network errors and the account session handles expiry.
+        }
+    }
+
+    func disconnect() {
+        connected = false
+        lastSequence = nil
+        sharing?.close()
+        sharing = nil
+        guard let polling else { return }
+        polling.cancel()
+        self.polling = nil
+        guard let owner, let workspace, let api = library?.api else { return }
+        let id = owner.detail.presence.clientID
+        owner.detail.presence.update(peers: [], in: owner)
+        // A failed goodbye is covered by the server lease timeout.
+        Task {
+            await polling.value
+            try? await api.leave(clientID: id, workspace: workspace)
+        }
+    }
+
+    func reset() {
+        disconnect()
+        apply(nil)
+        owner = nil
+        library = nil
+        workspace = nil
+    }
+
+    func showSharing() {
+        guard let owner, let library, let workspace, let access, let window = owner.window,
+              window.attachedSheet == nil else { return }
+        do { try owner.saveCurrent() }
+        catch { owner.showError(error); return }
+        let link = owner.currentID.flatMap { document -> DocumentLink? in
+            let row = owner.editor?.workspaceRowID
+            if access.documentID != nil {
+                return library.available.first { $0.id == workspace }?.link(to: document, row: row)
+            }
+            let key = DocumentLink.key(workspace: workspace, document: document)
+            return DocumentLink(document: document, key: key, row: row)
+        }
+        let panel = SharingPanel(api: library.api, workspace: workspace, name: owner.displayName,
+                                 document: owner.activeEntry, access: access, link: link)
+        panel.onLeave = { [weak self, weak owner] in
+            guard let self, let owner, self.workspace == workspace else { return }
+            owner.syncUI.onAccessFailure?(.rejected(404))
+        }
+        sharing = panel
+        panel.present(in: window, colors: owner.detail.presence.memberColors())
+    }
+}
+
+extension WorkspaceWindow {
+    var canEdit: Bool { collaboration.access?.canEdit ?? true }
+    var canOrganize: Bool { collaboration.access?.canOrganize ?? true }
+    var windowIsActive: Bool { window?.isKeyWindow == true && NSApp.modalWindow == nil }
+
+    @objc func shareWorkspace(_ sender: Any?) { collaboration.showSharing() }
+}

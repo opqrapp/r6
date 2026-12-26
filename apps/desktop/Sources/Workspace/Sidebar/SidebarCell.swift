@@ -43,10 +43,16 @@ final class SidebarCell: NSTableCellView {
     @objc private func showMenu() { onMenu?(more) }
 
     func showSpace(_ space: SidebarSpace, name: String, current: Bool, offline: Bool) {
-        let symbol = current ? "square.3.layers.3d.top.filled" : "square.3.layers.3d"
+        let access = space.choice?.remote?.access ?? space.choice?.copy?.access
+        let shared = access?.role == .editor || access?.role == .viewer
+        let symbol = shared ? "person.2" : (current ? "square.3.layers.3d.top.filled" : "square.3.layers.3d")
         imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         imageView?.contentTintColor = current ? .controlAccentColor : .secondaryLabelColor
         var details = [name]
+        if shared, let access {
+            details.append(access.documentID == nil ? "공유받은 워크스페이스" : "공유받은 문서")
+            details.append(access.role.title)
+        }
         if current { details.append("현재 워크스페이스") }
         if space.choice?.isDefault == true { details.append("기본") }
         if let choice = space.choice, choice.remote == nil, choice.copy?.remoteID == nil { details.append("등록 대기") }

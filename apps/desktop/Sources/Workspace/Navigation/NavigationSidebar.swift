@@ -7,6 +7,7 @@ final class NavigationSidebar: NSVisualEffectView {
     private let scroll = NSScrollView()
     let organizationPicker = NSPopUpButton()
     let refresh = WorkspaceButton()
+    let shares = WorkspaceButton()
     weak var explorerLibrary: WorkspaceLibrary?
     var organizationID: String?
     var activeOrganizationID: String?
@@ -47,6 +48,16 @@ final class NavigationSidebar: NSVisualEffectView {
         refresh.setAccessibilityLabel(refresh.toolTip)
         refresh.target = self
         refresh.action = #selector(refreshExplorer)
+        shares.image = NSImage(systemSymbolName: "person.2", accessibilityDescription: nil)
+        shares.imagePosition = .imageLeading
+        shares.isBordered = false
+        shares.alignment = .left
+        shares.font = .systemFont(ofSize: 12, weight: .medium)
+        shares.contentTintColor = .controlAccentColor
+        shares.title = ""
+        shares.isHidden = true
+        shares.target = self
+        shares.action = #selector(showShares)
         tree.onWorkspaceMenu = { [weak self] in self?.workspaceMenu(for: $0) ?? NSMenu() }
         add.isBordered = false
         add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
@@ -80,7 +91,7 @@ final class NavigationSidebar: NSVisualEffectView {
         scroll.autohidesScrollers = true
         scroll.documentView = list
         // The full-width button above the decorative chevron handles both clicks.
-        for view in [organizationPicker, refresh, title, add, search, disclosure, section,
+        for view in [organizationPicker, refresh, shares, title, add, search, disclosure, section,
                      scroll, hint, empty, listHeading, tree] {
             addSubview(view)
         }
@@ -98,7 +109,9 @@ final class NavigationSidebar: NSVisualEffectView {
         title.frame = NSRect(x: 14, y: 12, width: max(0, w - 28), height: 20)
         add.frame = NSRect(x: w - 36, y: 9, width: 26, height: 26)
         search.frame = NSRect(x: 12, y: 42, width: max(0, w - 24), height: 26)
-        section.frame = NSRect(x: 16, y: 42, width: max(0, w - 28), height: 24)
+        shares.frame = NSRect(x: 14, y: 40, width: max(0, w - 28), height: 25)
+        let sectionY = shares.isHidden ? 42 : shares.frame.maxY + 5
+        section.frame = NSRect(x: 16, y: sectionY, width: max(0, w - 28), height: 24)
         disclosure.frame = NSRect(x: w - SidebarTree.disclosureInset - 8, y: section.frame.midY - 8,
                                   width: 16, height: 16)
         let inTree = list.mode == .pins
@@ -151,6 +164,7 @@ final class NavigationSidebar: NSVisualEffectView {
             disclosure.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         }
         organizationPicker.isHidden = isSearching
+        shares.isHidden = isSearching || shares.title.isEmpty
         refresh.isHidden = isSearching || explorerLibrary == nil
         add.isHidden = isSearching
         title.isHidden = !isSearching

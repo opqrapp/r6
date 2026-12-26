@@ -2,7 +2,7 @@
 
 r6는 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS 아웃라이너입니다. 워크스페이스마다 폴더와 개요 문서, 일반 파일을 모아 관리합니다. 왼쪽 [탐색기](apps/desktop/README.md#워크스페이스-전환과-관리)에서 여러 워크스페이스를 함께 펼치고 다른 공간의 문서를 같은 창에서 열 수 있습니다.
 
-[데스크톱 앱 사용법과 단축키](apps/desktop/README.md) · [워크스페이스 저장 설계](docs/workspace-storage.md) · [코드 구성 원칙](docs/engineering.md) · [MVP 기획 문서](output/pdf/r6-mvp.pdf)
+[데스크톱 앱 사용법과 단축키](apps/desktop/README.md) · [문서 공유와 공동 편집](docs/collaboration.md) · [워크스페이스 저장 설계](docs/workspace-storage.md) · [코드 구성 원칙](docs/engineering.md) · [MVP 기획 문서](output/pdf/r6-mvp.pdf)
 
 ## 저장소 구조
 
@@ -58,6 +58,10 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으�
 
 같은 채널과 서버를 사용하는 두 Mac에서 Google 계정으로 로그인합니다. 처음 가입하면 개인 조직과 관리자 멤버십이 생성됩니다. 개인 조직의 기본 워크스페이스가 자동으로 열립니다. 두 번째 Mac에서도 같은 계정으로 로그인하면 해당 공간을 자동으로 내려받습니다. 기존 파일은 [가져오기와 충돌 복구](apps/desktop/README.md#다른-mac과-동기화)를 확인하세요.
 
+다른 계정과 함께 쓰려면 문서 오른쪽 위의 **공유하기**에서 상대방의 이메일과 권한을 지정하세요. **이 문서만**이 기본입니다. 상대방은 **탐색기 → 공유받은 항목**에서 문서를 엽니다. [공동 편집 안내](docs/collaboration.md)에서 권한 범위와 상대방 따라가기를 확인하세요.
+
+추가 워크트리에서 두 계정으로 시험하려면 `Tests/WorktreeDev/collaboration.sh`를 실행하세요. 데모는 별도의 로컬 서버와 두 개의 테스트 계정을 사용합니다. `./script/build_and_run.sh --stop`은 이 데모도 함께 종료하고 데이터 경로를 출력합니다.
+
 ## 검증
 
 ```sh
@@ -75,6 +79,8 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 로컬에서 `./script/test.sh`는 유효한 Apple Development 인증서로 `.build/checks`를 자동 서명하고 검증한 뒤 실행합니다. 인증서가 여러 개면 `security find-identity -v -p codesigning`에서 사용할 인증서의 SHA-1 지문을 찾아 `R6_CHECKS_SIGN_IDENTITY`에 지정하세요. 유효한 개발 인증서가 없는 환경과 CI에서는 기존 임시 서명을 유지합니다. 지정한 지문이 일치하지 않거나 서명·검증에 실패하면 실행을 중단합니다.
 
 `--sync`를 붙이면 Go 1.27로 서버 테스트와 빌드를 실행하고 Python 3으로 [소켓 인계와 요청 처리](apps/server/deploy/test-handoff.py)를 검사합니다. 임시 포트와 임시 워크스페이스로 [Swift와 Go의 왕복 동기화](apps/desktop/Tests/Workspace/Sync/SyncRoundTrip.swift)를 검사합니다. 실행 중인 서버나 개인 인증 토큰은 필요하지 않습니다.
+
+동기화 검사는 [두 계정의 편집기 창](apps/desktop/Tests/Workspace/Sync/CollaborationChecks.swift)에서 초대와 회수, 문서·행 링크, 참여 표시, 한글 조합, 실행 취소를 확인합니다. [같은 블록의 커서 검사](apps/desktop/Tests/Workspace/Sync/SameBlockPresenceChecks.swift)에서는 동시 입력과 조합, 저장 전후 상대 위치를 확인합니다. [네 계정 동시 편집 검사](apps/desktop/Tests/Workspace/Sync/ConcurrentCollaborators.swift)에서는 세 편집자의 같은 위치 입력과 열람자 수신, 오프라인 초안의 권한 회수·복구도 확인합니다.
 
 키체인 연동을 검사하려면 `./script/test.sh --sync --sync-keychain --no-motion`을 실행합니다. 임시 계정의 세션과 조직 정보를 키체인에 저장하고 다시 읽은 뒤 해당 시험 항목을 삭제합니다. 같은 창에서 워크스페이스를 바꾸고 돌아왔을 때 실행 취소 기록이 유지되는지, 이름 변경과 휴지통 이동·복원이 반영되는지도 확인합니다.
 

@@ -5,7 +5,7 @@ struct WorkspaceSaveRequest: Sendable {
     let id: String
     let revision: Int64
     enum Changes: Sendable {
-        case content([WorkspaceRow])
+        case content([WorkspaceRow], hints: [String: CRDTEditHint] = [:])
         case splice(WorkspaceSplice)
         case full([WorkspaceRow])
     }
@@ -13,7 +13,7 @@ struct WorkspaceSaveRequest: Sendable {
 
     func apply(to store: WorkspaceStore) throws -> Int64 {
         switch changes {
-        case .content(let rows): try store.saveContent(id, revision: revision, rows: rows)
+        case let .content(rows, hints): try store.saveContent(id, revision: revision, rows: rows, hints: hints)
         case .splice(let splice): try store.save(id, revision: revision, splice: splice)
         case .full(let rows): try store.save(id, revision: revision, rows: rows)
         }

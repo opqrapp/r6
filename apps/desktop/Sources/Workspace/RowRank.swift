@@ -39,7 +39,7 @@ enum RowRank {
         return (0..<count).map { base + hex(UInt32($0)) + "8" }
     }
 
-    private static func hex(_ value: UInt32) -> String {
+    static func hex(_ value: UInt32) -> String {
         var bytes = [UInt8](repeating: 48, count: 8)
         var rest = value
         for i in bytes.indices.reversed() {

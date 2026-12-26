@@ -1,0 +1,224 @@
+package catalog
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+const MaxGrants = 128
+
+// A migrated or unverified account may still have a valid session. Other
+// people see a stable label until a verified address has been established.
+const publicEmail = `CASE WHEN u.email_verified=1 AND u.email<>'' THEN u.email
+    ELSE '사용자 ' || substr(u.id,1,8) END`
+
+type Collaborator struct {
+	UserID    string `json:"userID"`
+	Email     string `json:"email"`
+	Role      string `json:"role"`
+	Inherited bool   `json:"inherited"`
+}
+
+// Collaborators uses an authorized source workspace, never a client-supplied
+// organization. A document roster includes the people who can open its parent.
+func (s *Store) Collaborators(ctx context.Context, source, document string) ([]Collaborator, error) {
+	rows, err := s.db.QueryContext(ctx, `WITH roster(user_id,role,inherited) AS (
+        SELECT m.user_id,'owner',?2<>''
+        FROM memberships m JOIN workspaces w ON m.organization_id=w.organization_id
+        WHERE w.id=?1 AND m.role='admin'
+        UNION ALL
+        SELECT g.user_id,g.role,g.document<>?2
+        FROM grants g JOIN workspaces w ON w.id=g.workspace_id
+        WHERE g.workspace_id=?1 AND (g.document=?2 OR g.document='')
+          AND NOT EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=g.user_id AND m.organization_id=w.organization_id)
+    ) SELECT u.id,`+publicEmail+`,r.role,r.inherited
+        FROM roster r JOIN users u ON u.id=r.user_id
+        ORDER BY r.role='owner' DESC,r.inherited DESC,2,1 LIMIT ?3`, source, document, 2*MaxGrants+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var collaborators []Collaborator
+	for rows.Next() {
+		var m Collaborator
+		if err := rows.Scan(&m.UserID, &m.Email, &m.Role, &m.Inherited); err != nil {
+			return nil, err
+		}
+		if len(collaborators) >= 2*MaxGrants {
+			return nil, ErrLimit
+		}
+		collaborators = append(collaborators, m)
+	}
+	return collaborators, rows.Err()
+}
+
+// The returned IDs are obsolete document projections. Removing a grant from
+// the catalog revokes its access even if the process stops before collection.
+type GrantChange struct {
+	UserID  string
+	Removed []string
+}
+
+// The public ID selects precisely the grant being surrendered. An old
+// document window cannot surrender a later invitation to the same document.
+func (s *Store) LeaveShare(ctx context.Context, user, workspace string) (GrantChange, error) {
+	change := GrantChange{UserID: user}
+	var document string
+	err := s.db.QueryRowContext(ctx, `DELETE FROM grants WHERE user_id=?1 AND
+        ((document='' AND workspace_id=?2) OR (document<>'' AND id=?2)) RETURNING document`,
+		user, workspace).Scan(&document)
+	if err == nil && document != "" {
+		change.Removed = []string{workspace}
+	}
+	return change, err
+}
+
+// ChangeGrant resolves addresses once. All subsequent checks use the account ID.
+// It creates a private document snapshot before publishing that grant.
+func (s *Store) ChangeGrant(ctx context.Context, actor, source, document string, member Collaborator,
+	snapshot func(string) error) (GrantChange, error) {
+	var change GrantChange
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return change, err
+	}
+	defer tx.Rollback()
+	var org string
+	err = tx.QueryRowContext(ctx, `SELECT w.organization_id FROM workspaces w
+        JOIN memberships m ON m.organization_id=w.organization_id
+        LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
+        WHERE w.id=? AND m.user_id=? AND m.role='admin' AND coalesce(d.deleted,0)=0`, source, actor).Scan(&org)
+	if err != nil {
+		return change, err
+	}
+	if member.Role != "" {
+		id, err := recipient(ctx, tx, member.Email)
+		if err != nil {
+			return change, err
+		}
+		if member.UserID != "" {
+			// A role change from an old roster must not re-invite someone
+			// who has left or been removed in the meantime.
+			var existing bool
+			err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM grants
+                WHERE workspace_id=? AND document=? AND user_id=?)`, source, document, id).Scan(&existing)
+			if err != nil {
+				return change, err
+			}
+			if member.UserID != id || !existing {
+				return change, ErrConflict
+			}
+		}
+		member.UserID = id
+	}
+	change.UserID = member.UserID
+	var owner bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memberships
+        WHERE organization_id=? AND user_id=?)`, org, member.UserID).Scan(&owner)
+	if err != nil {
+		return change, err
+	}
+	if owner {
+		return change, ErrConflict
+	}
+	if member.Role == "" {
+		if document != "" {
+			var inherited bool
+			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM grants
+                WHERE workspace_id=? AND user_id=? AND document='')`, source, member.UserID).Scan(&inherited)
+			if err != nil {
+				return change, err
+			}
+			if inherited {
+				return change, ErrConflict
+			}
+		}
+		change.Removed, err = removeGrants(ctx, tx, source, document, member.UserID, false)
+	} else {
+		if document == "" {
+			// A later workspace revocation must not revive a previous document grant.
+			change.Removed, err = removeGrants(ctx, tx, source, document, member.UserID, true)
+		}
+		if err == nil {
+			err = putGrant(ctx, tx, source, document, member, snapshot)
+		}
+	}
+	if err != nil {
+		return change, err
+	}
+	return change, tx.Commit()
+}
+
+func recipient(ctx context.Context, tx *sql.Tx, email string) (string, error) {
+	var id string
+	var count int
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(min(id),''),count(*) FROM (
+        SELECT id FROM users WHERE email_verified=1 AND email=? COLLATE NOCASE LIMIT 2)`, email).Scan(&id, &count)
+	if err != nil {
+		return "", err
+	}
+	switch count {
+	case 0:
+		return "", sql.ErrNoRows
+	case 1:
+		return id, nil
+	default:
+		return "", ErrConflict
+	}
+}
+
+func putGrant(ctx context.Context, tx *sql.Tx, source, document string, member Collaborator, snapshot func(string) error) error {
+	var id, matching string
+	err := tx.QueryRowContext(ctx, `SELECT id,document FROM grants WHERE workspace_id=? AND user_id=?
+        AND (document='' OR document=?)`, source, member.UserID, document).Scan(&id, &matching)
+	if err == nil {
+		if matching != document {
+			return ErrConflict
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE grants SET role=? WHERE id=?", member.Role, id)
+		return err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var outgoing, incoming int
+	err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM grants WHERE workspace_id=?),
+        (SELECT count(*) FROM grants WHERE user_id=?)`, source, member.UserID).Scan(&outgoing, &incoming)
+	if err != nil {
+		return err
+	}
+	if outgoing >= MaxGrants || incoming >= MaxSpaces {
+		return ErrLimit
+	}
+	id, err = newID()
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO grants(id,workspace_id,document,user_id,role) VALUES(?,?,?,?,?)",
+		id, source, document, member.UserID, member.Role)
+	if err != nil || document == "" {
+		return err
+	}
+	return snapshot(id)
+}
+
+func removeGrants(ctx context.Context, tx *sql.Tx, source, document, user string, replacing bool) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `DELETE FROM grants WHERE workspace_id=? AND user_id=? AND
+        CASE WHEN ? THEN document<>'' ELSE document=? END RETURNING id,document`, source, user, replacing, document)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var removed []string
+	for rows.Next() {
+		var id, doc string
+		if err := rows.Scan(&id, &doc); err != nil {
+			return nil, err
+		}
+		if doc != "" {
+			removed = append(removed, id)
+		}
+	}
+	return removed, rows.Err()
+}

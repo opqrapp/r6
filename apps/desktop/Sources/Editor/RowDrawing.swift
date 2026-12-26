@@ -69,6 +69,7 @@ extension OutlineEditor {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        drawPeerSelections(in: rect)
         if let hoveredRow, let grip = hoveredRow.gripRect, rect.intersects(grip) { hoveredRow.drawHover() }
         guard isOutlineMode, !restoringTree else { return }
         let groups = selectedLineGroups

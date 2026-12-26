@@ -92,7 +92,7 @@ func TestGoogleExchangeAndVerification(t *testing.T) {
 	keys := &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}
 	g.verify = oidc.NewVerifier(issuer, keys, &oidc.Config{ClientID: g.config.ClientID})
 	now := time.Now()
-	for _, field := range []string{"ok", "iss", "aud", "exp", "sub", "nonce", "azp", "signature"} {
+	for _, field := range []string{"ok", "unverified", "iss", "aud", "exp", "sub", "nonce", "azp", "signature"} {
 		t.Run(field, func(t *testing.T) {
 			secret := Secret()
 			a, err := g.Start(Start{callback, oauth2.S256ChallengeFromVerifier(secret)}, now)
@@ -100,6 +100,7 @@ func TestGoogleExchangeAndVerification(t *testing.T) {
 				t.Fatal(err)
 			}
 			claims := map[string]any{"iss": issuer, "aud": a.ClientID, "exp": now.Add(time.Hour).Unix(), "sub": "account", "nonce": a.Nonce, "email": "account@example.invalid"}
+			claims["email_verified"] = field != "unverified"
 			switch field {
 			case "iss", "aud", "nonce", "azp":
 				claims[field] = "another"
@@ -133,7 +134,11 @@ func TestGoogleExchangeAndVerification(t *testing.T) {
 			defer tokenServer.Close()
 			g.config.Endpoint.TokenURL = tokenServer.URL
 			identity, err := g.Finish(t.Context(), Finish{a.AttemptID, "test-code", secret}, now)
-			if field == "ok" {
+			if field == "unverified" {
+				if err != nil || identity.Subject != "account" || identity.Email != "" {
+					t.Fatalf("unverified address used as identity: %+v %v", identity, err)
+				}
+			} else if field == "ok" {
 				if err != nil || identity.Subject != "account" || identity.Email != "account@example.invalid" {
 					t.Fatalf("invalid login result: %+v %v", identity, err)
 				}

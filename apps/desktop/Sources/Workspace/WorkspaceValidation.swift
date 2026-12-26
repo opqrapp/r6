@@ -5,7 +5,13 @@ extension WorkspaceWindow: NSMenuItemValidation {
         switch item.action {
         case #selector(newWorkspaceDocument(_:)), #selector(newWorkspaceFolder(_:)),
              #selector(addFile(_:)), #selector(importOutline(_:)):
-            return sidebar.selectedSpace == nil && sidebar.activeSpaceVisible
+            return canOrganize && sidebar.selectedSpace == nil && sidebar.activeSpaceVisible
+        case #selector(duplicateDocument(_:)), #selector(moveBranch(_:)), #selector(copyBranch(_:)):
+            return canOrganize && currentID != nil
+        case #selector(attachFile(_:)):
+            return canEdit && currentID != nil
+        case #selector(shareWorkspace(_:)):
+            return collaboration.access != nil
         case #selector(toggleNavigation(_:)):
             item.title = sidebarItem?.isCollapsed == true ? "사이드바 보기" : "사이드바 가리기"
         case #selector(toggleBranchPin(_:)):

@@ -40,6 +40,7 @@ extension WorkspaceStore {
             let all = try entries()
             guard publish || all.isEmpty else { throw WorkspaceStoreError.conflict }
             try db.execute(Self.syncSchema)
+            try db.execute(Self.crdtSchema)
             try db.run("INSERT INTO sync_state VALUES(?,?,0)", [binding.server, binding.workspace])
             if let account { try installAccount(account) }
             if publish, account?.localOnly != true {
@@ -73,6 +74,8 @@ extension WorkspaceStore {
             guard let binding = try Self.readBinding(db) else { return }
             guard binding.account == nil else { throw WorkspaceStoreError.conflict }
             try db.execute("""
+                DROP TABLE IF EXISTS sync_previous;
+                DROP TABLE IF EXISTS sync_crdt;
                 DROP TABLE sync_pending;
                 DROP TABLE sync_outbox;
                 DROP TABLE sync_versions;
@@ -98,8 +101,11 @@ extension WorkspaceStore {
 
     struct LocalEdit {
         let id: String
+        var hints: [String: CRDTEditHint] = [:]
         var rows: [SyncRow] = []
         var removed: [String] = []
+        var previous: [StoredRow] = []
+        var previousEntry: (name: String, parent: String?)?
         var layoutChanged = false
         var mergeable: Bool { !layoutChanged && removed.isEmpty && !rows.isEmpty }
     }
@@ -139,7 +145,7 @@ extension WorkspaceStore {
             """, [entry, operation])
     }
 
-    private func enqueue(_ edits: [LocalEdit], workspace: String, seed: Bool) throws {
+    func outgoing(_ changes: [SyncChange], workspace: String, seed: Bool) throws -> SyncOperation {
         var assets: [String: SyncAsset] = [:]
         func hash(_ id: String) throws -> String {
             if let asset = assets[id] { return asset.hash }
@@ -149,7 +155,7 @@ extension WorkspaceStore {
             assets[id] = asset
             return asset.hash
         }
-        let changes = try edits.map { edit in
+        let wire = try changes.map { edit in
             let rows = try edit.rows.map { row in
                 guard row.content.contains(where: { $0.assetID != nil }) else { return row }
                 let content = try row.content.map { part in
@@ -157,16 +163,18 @@ extension WorkspaceStore {
                     part.assetID = try part.assetID.map(hash)
                     return part
                 }
-                return SyncRow(id: row.id, parent: row.parent, rank: row.rank, content: content)
+                return SyncRow(id: row.id, parent: row.parent, rank: row.rank, content: content, crdt: row.crdt)
             }
-            let base = try syncVersion(edit.id)
-            return try db.one("SELECT kind,parent,name,asset_id FROM entries WHERE id=?", [edit.id]) {
-                try SyncChange(id: edit.id, base: base, kind: $0.string(0), parent: $0.optional(1),
-                               name: $0.string(2), asset: $0.optional(3).map(hash), rows: rows, removed: edit.removed)
-            }
+            return try SyncChange(id: edit.id, base: edit.base, kind: edit.kind, parent: edit.parent, name: edit.name,
+                                  asset: edit.asset.map(hash), rows: rows, removed: edit.removed)
         }
-        let operation = SyncOperation(workspace: workspace, operation: UUID().uuidString, seed: seed,
-                                      changes: changes, assets: assets.values.sorted { $0.hash < $1.hash })
+        return SyncOperation(workspace: workspace, operation: UUID().uuidString, seed: seed,
+                             changes: wire, assets: assets.values.sorted { $0.hash < $1.hash })
+    }
+
+    private func enqueue(_ edits: [LocalEdit], workspace: String, seed: Bool) throws {
+        let (changes, previous) = try prepareEdits(edits)
+        let operation = try outgoing(changes, workspace: workspace, seed: seed)
         let payload = try operation.outboxPayload()
         if seed {
             guard payload.utf8.count <= SyncOperation.maxBytes else { throw SyncFailure.size }
@@ -174,6 +182,7 @@ extension WorkspaceStore {
         }
         let position = try db.one("INSERT INTO sync_outbox(operation,payload) VALUES(?,?) RETURNING position",
                                   [operation.operation, payload]) { try $0.number(0) }
+        try recordPrevious(previous, at: position, changes: changes)
         for edit in edits {
             let canMerge = !seed && edits.count == 1 && edit.mergeable && changes[0].base != nil
             try db.run("INSERT INTO sync_pending VALUES(?,?,?)", [edit.id, String(position), canMerge ? "1" : "0"])

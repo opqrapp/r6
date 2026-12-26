@@ -109,6 +109,7 @@ extension OutlineEditor {
     }
 
     override func mouseDown(with event: NSEvent) {
+        presence?.interact()
         setHoveredRow(nil)
         rowDrag = nil
         let point = convert(event.locationInWindow, from: nil)

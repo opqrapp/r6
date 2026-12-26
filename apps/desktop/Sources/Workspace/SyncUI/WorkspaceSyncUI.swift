@@ -22,6 +22,7 @@ final class WorkspaceSyncUI: NSObject {
     }
 
     func start(in owner: WorkspaceWindow) {
+        owner.collaboration.reset()
         self.owner = owner
         onFirstSync = nil
         paused = false
@@ -51,9 +52,11 @@ final class WorkspaceSyncUI: NSObject {
 
     func detachPendingWorker() -> WorkspaceSync? {
         guard !paused, !conflict, let active = worker else { return nil }
+        owner?.collaboration.disconnect()
         worker = nil
         endpoint = nil
         active.canApply = nil
+        active.willApply = nil
         active.onApplied = nil
         active.onAccessFailure = nil
         active.onStatus = nil
@@ -61,6 +64,7 @@ final class WorkspaceSyncUI: NSObject {
     }
 
     func stop() {
+        owner?.collaboration.disconnect()
         endpoint = nil
         worker?.stop()
         worker = nil
@@ -69,9 +73,15 @@ final class WorkspaceSyncUI: NSObject {
     private func run(_ endpoint: SyncEndpoint) {
         guard let owner, binding == endpoint.binding else { return }
         let next = WorkspaceSync(store: owner.store, endpoint: endpoint)
+        next.canPush = owner.canEdit
         worker = next
         next.onAccessFailure = { [weak self, weak next] failure in
             guard let self, let next, worker === next else { return }
+            if case .rejected(403) = failure, let collaboration = self.owner?.collaboration,
+               collaboration.access != nil {
+                Task { await collaboration.verifyAccess() }
+                return
+            }
             self.onAccessFailure?(failure)
         }
         next.onStatus = { [weak self, weak next] status in
@@ -80,17 +90,34 @@ final class WorkspaceSyncUI: NSObject {
         }
         next.canApply = { [weak self, weak next] ids in
             guard let self, let next, worker === next else { return false }
-            return self.owner?.canApplyRemote(ids) == true
+            return self.owner?.canApplyRemote(ids, saving: true) == true
         }
-        next.onApplied = { [weak self, weak next] ids in
+        var transition: RemoteEdit?
+        next.willApply = { [weak self] operation, targets in
+            transition = try self?.owner?.captureRemote(operation, targets: targets)
+        }
+        next.onApplied = { [weak self, weak next] ids, textRow in
             guard let self, let next, worker === next else { return }
-            do { try self.owner?.refreshRemote(ids) }
+            defer { transition = nil }
+            transition?.single = textRow
+            do { try self.owner?.refreshRemote(ids, transition: transition) }
             catch {
                 stop()
                 display(.stopped("화면을 갱신하지 못했습니다. 워크스페이스를 다시 여세요. " + error.localizedDescription))
             }
         }
         next.start()
+        owner.collaboration.start()
+    }
+
+    func setCanPush(_ allowed: Bool) {
+        guard let worker, worker.canPush != allowed else { return }
+        worker.canPush = allowed
+        worker.wake()
+    }
+
+    func requestChanges() {
+        if !conflict { worker?.wake() }
     }
 
     func retry() {
@@ -107,6 +134,7 @@ final class WorkspaceSyncUI: NSObject {
 
     func pause() {
         guard let owner, let binding else { return }
+        owner.collaboration.disconnect()
         worker?.stop()
         worker = nil
         let key = SyncLocation(store: owner.store, binding: binding)

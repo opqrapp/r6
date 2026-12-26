@@ -8,25 +8,42 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+
+	"r6/server/internal/catalog"
 )
 
-func (s *server) assetPath(w http.ResponseWriter, r *http.Request) string {
-	dir := s.directory(w, r)
-	if dir == "" {
-		return ""
+func (s *server) assetPath(w http.ResponseWriter, r *http.Request) (catalog.Workspace, string) {
+	ws, ok := s.dataWorkspace(w, r)
+	if !ok {
+		return ws, ""
 	}
 	id := r.PathValue("hash")
 	if !hash.MatchString(id) {
 		fault(w, errInvalid)
-		return ""
+		return ws, ""
 	}
-	return filepath.Join(dir, "assets", id)
+	dir := filepath.Join(s.root, ws.SourceID)
+	if ws.DocumentID != "" && r.Method != "PUT" {
+		db, err := existingDB(r.Context(), dir)
+		if err != nil {
+			fault(w, err)
+			return ws, ""
+		}
+		defer db.Close()
+		var one int
+		if err := db.QueryRowContext(r.Context(), "SELECT 1 FROM projected_references WHERE workspace=? AND reference=?",
+			ws.ID, id).Scan(&one); err != nil {
+			fault(w, err)
+			return ws, ""
+		}
+	}
+	return ws, filepath.Join(dir, "assets", id)
 }
 
 var errResponded = errors.New("response already written")
 
 func (s *server) upload(w http.ResponseWriter, r *http.Request) {
-	path := s.assetPath(w, r)
+	ws, path := s.assetPath(w, r)
 	if path == "" {
 		return
 	}
@@ -40,13 +57,15 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 	if size < 0 {
 		size = maxAsset
 	}
+	s.workspaceWrites.RLock()
 	release, err := s.reserveWrite(r, size)
+	s.workspaceWrites.RUnlock()
 	if err != nil {
 		fault(w, err)
 		return
 	}
 	body := http.MaxBytesReader(w, r.Body, size)
-	committed, err := s.storeAsset(w, r, path, body)
+	committed, err := s.storeAsset(w, r, ws, path, body)
 	release(committed)
 	if errors.Is(err, errResponded) {
 		return
@@ -59,7 +78,7 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 // Only a completely written, verified file becomes visible at its hash.
-func (s *server) storeAsset(w http.ResponseWriter, r *http.Request, path string, src io.Reader) (int64, error) {
+func (s *server) storeAsset(w http.ResponseWriter, r *http.Request, ws catalog.Workspace, path string, src io.Reader) (int64, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return 0, err
@@ -88,16 +107,28 @@ func (s *server) storeAsset(w http.ResponseWriter, r *http.Request, path string,
 	}
 	// Concurrent uploads of the same content count only once.
 	if err := os.Link(f.Name(), path); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return 0, nil
+		if !errors.Is(err, os.ErrExist) {
+			return 0, err
 		}
-		return 0, err
+		size = 0
+	}
+	if ws.DocumentID != "" {
+		// A verified upload proves the guest already has the bytes, including
+		// when the source workspace has deduplicated this file before.
+		db, err := existingDB(r.Context(), filepath.Dir(dir))
+		if err != nil {
+			return size, err
+		}
+		defer db.Close()
+		_, err = db.ExecContext(r.Context(), "INSERT OR IGNORE INTO projected_references(workspace,reference) VALUES(?,?)",
+			ws.ID, filepath.Base(path))
+		return size, err
 	}
 	return size, nil
 }
 
 func (s *server) download(w http.ResponseWriter, r *http.Request) {
-	path := s.assetPath(w, r)
+	_, path := s.assetPath(w, r)
 	if path == "" {
 		return
 	}

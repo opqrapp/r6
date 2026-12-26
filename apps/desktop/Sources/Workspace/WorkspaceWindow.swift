@@ -8,6 +8,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     var remoteID: String?
     private(set) var displayName: String
     let syncUI = WorkspaceSyncUI()
+    let collaboration = WorkspaceCollaboration()
     private(set) var navigation: WorkspaceNavigation
     let rail = NavigationRail()
     let panel: NavigationSidebar
@@ -28,6 +29,16 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     // A refreshed sidebar can already list a newer revision than the visible editor.
     var currentRevision: Int64? { current?.revision }
     var editor: OutlineEditor? { current?.editor }
+    func textEditHint(at row: Int) -> CRDTEditHint? { current?.textEditHint(at: row) }
+
+    func applyRemote(_ edit: RemoteEdit) throws {
+        guard let current, current.id == edit.document, let revision = activeEntry?.revision else { throw SyncFailure.busy }
+        let previous = current.editor.workspace
+        try current.receive(edit, from: store, revision: revision)
+        if current.editor.workspace !== previous { detail.presence.didShowDocument() }
+        else { detail.presence.committed() }
+        updateNavigation()
+    }
     var onClose: (() -> Void)?
     private(set) var entries: [WorkspaceEntry] = []
     private var lastDocumentKey: String { "r6.document." + store.id }
@@ -83,6 +94,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     private func showEmpty(_ message: String) {
         body.subviews.forEach { $0.removeFromSuperview() }
+        detail.presence.didShowDocument()
         window?.initialFirstResponder = nil
         refreshChrome(selectID: nil)
         updateStatus()
@@ -127,6 +139,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         next.editor.onWorkspaceChange = { [weak self, weak next] change in
             guard let self, let next, self.current === next else { return }
             next.changed(change)
+            self.detail.presence.edited(change)
             self.scheduleAutosave()
         }
         next.editor.onFocusChange = { [weak self, weak next] in
@@ -143,12 +156,15 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         body.subviews.forEach { $0.removeFromSuperview() }
         sessions.removeAll { $0.id == id && $0.editor.workspaceID == store.id }
         sessions.append(next)
+        next.editor.trackSharedEdits = syncUI.binding != nil
+        next.editor.isEditable = canEdit
         // Only clean inactive documents may be evicted.
         if sessions.count > 8 { sessions.removeFirst() }
         entries = list
         next.scroll.frame = body.bounds
         next.scroll.autoresizingMask = [.width, .height]
         body.addSubview(next.scroll)
+        detail.presence.didShowDocument()
         window?.initialFirstResponder = next.editor
         window?.makeFirstResponder(next.editor)
         UserDefaults.standard.set(id, forKey: lastDocumentKey)
@@ -198,7 +214,8 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         updateStatus()
         autosave = Task { [weak self] in
             do {
-                try await Task.sleep(for: .seconds(1))
+                let shared = self?.collaboration.access != nil && self?.syncUI.paused == false
+                try await Task.sleep(for: shared ? .milliseconds(250) : .seconds(1))
                 guard let self, let session = self.current else { return }
                 try await session.autosave(to: self.store)
                 guard !Task.isCancelled, self.current === session else { return }
@@ -217,7 +234,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         let dirty = current?.dirty == true
         window?.isDocumentEdited = dirty
         status.isHidden = current == nil
-        status.title = error != nil ? "저장 실패 · 다시 시도" : (dirty ? "저장 대기 중" : "저장됨")
+        status.title = error != nil ? "저장 실패 · 다시 시도" : (dirty ? "저장 대기 중" : (canEdit ? "저장됨" : "보기 전용"))
         status.contentTintColor = error == nil ? .secondaryLabelColor : .systemRed
         status.toolTip = error?.localizedDescription ?? "지금 저장"
     }
@@ -246,11 +263,13 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
             entries[index].revision = session.revision
         }
         updateStatus()
+        detail.presence.committed()
         updateNavigation()
     }
 
     /// The original remains untouched if another writer has saved first.
     func saveCopy(named name: String) throws {
+        guard canOrganize else { throw AccountError.rejected(403) }
         guard let session = current, let original = activeEntry else { return }
         session.editor.finishComposition()
         cancelAutosave()
@@ -265,30 +284,13 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         if session.dirty { sessions.removeAll { $0 === session } }
     }
 
-    @objc(saveDocument:) func saveWorkspace(_ sender: Any?) {
-        do { try saveCurrent() } catch { showError(error) }
-    }
-
-    func prepareToClose() -> Bool {
-        guard !importing else { return false }
-        do {
-            try saveCurrent()
-            return true
-        } catch {
-            showError(error)
-            return false
+    func setEditingAccess() {
+        if let editor, editor.isEditable != canEdit {
+            if !canEdit { editor.finishComposition() }
+            editor.isEditable = canEdit
         }
-    }
-
-    func windowShouldClose(_ sender: NSWindow) -> Bool { prepareToClose() }
-
-    func windowWillClose(_ notification: Notification) {
-        // Programmatic close can bypass windowShouldClose.
-        do { try saveCurrent() }
-        catch { NSLog("창 닫기 중 저장 실패: %@", error.localizedDescription) }
-        previews.cancelAll()
-        syncUI.stop()
-        lease = nil
-        onClose?()
+        detail.canEdit = canEdit
+        sidebar.canOrganize = canOrganize
+        updateStatus()
     }
 }

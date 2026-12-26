@@ -99,7 +99,7 @@ extension OutlineEditor {
     }
 
     private func replacementRangeForInput(_ range: NSRange) -> NSRange? {
-        guard !isOutlineMode else { return nil }
+        guard isEditable, !isOutlineMode else { return nil }
         var target = range
         if composition.depth == 0, range.location != NSNotFound, let pending = composition.pending, hasMarkedText(), let storage = textStorage {
             guard (0...storage.length).contains(range.location),
@@ -118,6 +118,7 @@ extension OutlineEditor {
         change()
         composition.depth -= 1
         commitInput()
+        invalidatePeerOverlays()
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -143,6 +144,7 @@ extension OutlineEditor {
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting flag: Bool) {
         guard composition.pending != nil, composition.depth == 0, hasMarkedText() else {
             super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: flag)
+            invalidatePeerOverlays()
             return
         }
         // AppKit unmarks inside this call. Keep its original UTF-16 offsets valid
@@ -184,17 +186,18 @@ extension OutlineEditor {
         }
         let text = sourceText(storage, NSRange(location: line.start, length: end - line.start))
         let code = line.controls.style == .code && line.row == lastRow
+        let range = trackSharedEdits ? NSRange(location: affected.location - line.start, length: affected.length) : nil
         if code, text.contains(where: { $0.isNewline && $0 != "\u{2028}" }) {
             // Marked text may contain raw CRLFs. Restore the caret after normalizing them.
             let selected = inputRange(selectedRange(), in: storage)
             composition.pending = nil
-            changeText(text.codeLines, at: line.row, before: before)
+            changeText(text.codeLines, at: line.row, before: before, replacing: range)
             present(outline, at: resolve(selected, in: outline) ?? before)
             return
         }
         if lastRow == line.row && (code || !text.contains(where: \.isNewline)) {
             composition.pending = nil
-            changeText(text, at: line.row, before: before, typing: typing)
+            changeText(text, at: line.row, before: before, typing: typing, replacing: range)
             highlighting.committed(line, in: self)
             if suffix == 0, text.isEmpty, selectedRange() == NSRange(location: storage.length, length: 0) {
                 // Clearing the last wrapped paragraph can invalidate TextKit's
@@ -237,7 +240,7 @@ extension OutlineEditor {
     }
 
     override func shouldChangeText(in affected: NSRange, replacementString value: String?) -> Bool {
-        guard !isOutlineMode else { return false }
+        guard isEditable, !isOutlineMode else { return false }
         rowDrag = nil
         stopMotion()
         guard let value else { return super.shouldChangeText(in: affected, replacementString: value) }

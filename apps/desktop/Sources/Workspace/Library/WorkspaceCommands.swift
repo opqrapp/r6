@@ -1,6 +1,10 @@
 import AppKit
 import UniformTypeIdentifiers
 
+extension UTType {
+    static let r6Workspace = UTType(exportedAs: "com.opqrapp.r6.workspace", conformingTo: .package)
+}
+
 extension WorkspaceApplication: NSMenuItemValidation {
     @objc func chooseFile(_ sender: Any?) {
         guard let library = current else { return }
@@ -15,6 +19,10 @@ extension WorkspaceApplication: NSMenuItemValidation {
 
     func openFile(_ url: URL) {
         guard let library = current else { return }
+        if !url.isFileURL {
+            if let link = DocumentLink(url) { openDocumentLink(link) }
+            return
+        }
         if url.pathExtension.lowercased() == "r6" {
             NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { [weak self] _, _, error in
                 if let error, self?.current === library { self?.report(error) }
@@ -73,5 +81,11 @@ extension WorkspaceApplication: NSMenuItemValidation {
         } else { openDefault() }
     }
 
-    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool { current != nil }
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(newDocumentHere(_:)),
+           let workspace = NSApp.mainWindow?.windowController as? WorkspaceWindow {
+            return current != nil && workspace.canOrganize
+        }
+        return current != nil
+    }
 }

@@ -4,9 +4,17 @@ import AppKit
 final class WorkspaceDetail: NSView {
     let body = NSView()
     let status = WorkspaceButton()
+    let presence = WorkspacePresence()
     private let title = NSTextField(labelWithString: "")
     private let star = WorkspaceButton()
     private let attach = WorkspaceButton()
+    private weak var createDocument: WorkspaceButton?
+    var canEdit = true {
+        didSet {
+            attach.isEnabled = canEdit && star.isEnabled
+            createDocument?.isHidden = !canEdit
+        }
+    }
 
     func install(in window: NSWindow, for owner: WorkspaceWindow) -> NSSplitViewItem {
         let split = NSSplitViewController()
@@ -38,13 +46,24 @@ final class WorkspaceDetail: NSView {
         title.lineBreakMode = .byTruncatingHead
         title.setContentHuggingPriority(.defaultLow, for: .horizontal)
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let minimumTitle = title.widthAnchor.constraint(greaterThanOrEqualToConstant: 64)
+        minimumTitle.priority = .init(rawValue: 410)
+        minimumTitle.isActive = true
         status.isBordered = false
         status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        status.lineBreakMode = .byTruncatingTail
+        status.setContentCompressionResistancePriority(.init(rawValue: 400), for: .horizontal)
+        status.widthAnchor.constraint(greaterThanOrEqualToConstant: 33).isActive = true
         status.target = owner
         status.action = #selector(owner.saveWorkspace(_:))
-        let bar = NSStackView(views: [title, star, status, owner.syncUI.button, attach])
+        presence.install(for: owner)
+        let bar = NSStackView(views: [title, star, status, owner.syncUI.button, attach,
+                                     presence.avatars, presence.share])
         bar.distribution = .fill
         bar.spacing = 7
+        bar.setClippingResistancePriority(.init(rawValue: 450), for: .horizontal)
+        bar.setVisibilityPriority(.detachOnlyIfNecessary, for: star)
+        bar.setVisibilityPriority(.detachOnlyIfNecessary, for: attach)
         let line = NSBox()
         line.boxType = .separator
         for view in [bar, line, body] {
@@ -98,6 +117,8 @@ final class WorkspaceDetail: NSView {
         label.textColor = .secondaryLabelColor
         let button = WorkspaceButton(title: "새 문서 만들기", target: owner,
                                      action: #selector(owner.newWorkspaceDocument(_:)))
+        createDocument = button
+        button.isHidden = !canEdit
         let hint = NSStackView(views: [label, button])
         hint.orientation = .vertical
         hint.spacing = 16
@@ -116,6 +137,6 @@ final class WorkspaceDetail: NSView {
         star.contentTintColor = pinned ? .controlAccentColor : .secondaryLabelColor
         star.toolTip = pinned ? "바로가기에서 해제" : "바로가기에 추가"
         star.setAccessibilityLabel(star.toolTip)
-        attach.isEnabled = path != nil
+        attach.isEnabled = path != nil && canEdit
     }
 }

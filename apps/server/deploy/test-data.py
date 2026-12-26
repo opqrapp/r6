@@ -105,6 +105,21 @@ class Migration(unittest.TestCase):
             for name in ("workspace.sqlite", "assets/" + ASSET):
                 self.assertEqual((self.source / name).read_bytes(), (root / "v2" / SPACE / name).read_bytes())
 
+    def test_restore_refuses_missing_document_snapshot(self):
+        self.tool(*self.mapping, "--apply")
+        db = sqlite3.connect(self.catalog)
+        with db:
+            folder = HERE.parent / "internal/catalog"
+            db.executescript((folder / "workspace_metadata.sql").read_text())
+            db.executescript((folder / "sharing.sql").read_text())
+            db.execute("INSERT INTO users VALUES(?, 'guest', 'guest@example.invalid', 1)", (OTHER,))
+            db.execute("INSERT INTO grants VALUES(?,?,?,?, 'viewer')", (ORG, SPACE, USER, OTHER))
+        db.close()
+        self.backup()
+        target = self.root / "restored"
+        self.tool("restore", self.archive, root=target, success=False)
+        self.assertFalse(target.exists())
+
     def test_refuse_wrong_target_corruption_and_busy_server(self):
         self.tool(*self.mapping, "--apply", channel="prod", success=False)
         self.tool("import", SPACE, OTHER, ORG, "test", "--apply", success=False)

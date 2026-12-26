@@ -40,7 +40,7 @@ extension WorkspaceSidebar {
 
     func spaceMenu(_ space: SidebarSpace) -> NSMenu {
         let menu = space.choice.flatMap { onWorkspaceMenu?($0) } ?? NSMenu()
-        guard space === active else { return menu }
+        guard space === active, canOrganize else { return menu }
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         let add = self.menu(for: nil)
         for item in add.items {
@@ -64,7 +64,7 @@ extension WorkspaceSidebar {
             option.target = self
             option.representedObject = Command(spaceID: activeSpaceID, action: action, entry: entry)
             option.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            option.isEnabled = enabled
+            option.isEnabled = enabled && (action == .open || canOrganize)
         }
         if let addLocation {
             menu.addItem(.sectionHeader(title: "추가 위치 · \(addLocation)"))

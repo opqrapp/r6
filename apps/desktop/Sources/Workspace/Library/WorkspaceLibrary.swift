@@ -9,6 +9,7 @@ struct WorkspaceCopy: Codable, Equatable {
     var remoteID: String?
     var isDefault: Bool?
     var isRecovery: Bool?
+    var access: CollaborationAccess?
     var url: URL { URL(fileURLWithPath: path, isDirectory: true) }
 }
 
@@ -36,6 +37,7 @@ final class WorkspaceLibrary {
     private(set) var available: [AccountWorkspace] = []
     private(set) var trash: [AccountWorkspace] = []
     private(set) var offline: Bool
+    private(set) var lastCatalogCheck = -TimeInterval.infinity
 
     init(api: AccountAPI, profile: AccountProfile, offline: Bool,
          applicationSupport: URL = .applicationSupportDirectory) throws {
@@ -140,6 +142,7 @@ final class WorkspaceLibrary {
     }
 
     func refresh() async throws {
+        lastCatalogCheck = ProcessInfo.processInfo.systemUptime
         do {
             let current = try await api.me()
             try Task.checkCancellation()
@@ -159,7 +162,11 @@ final class WorkspaceLibrary {
             let removed = Set(trash.map(\.id))
             denied.formUnion(items.compactMap(\.remoteID).filter { removed.contains($0) })
             available = remote.filter { allowed.contains($0.organizationID) && !removed.contains($0.id) }
-            denied.subtract(available.map(\.id))
+            let visible = Set(available.map(\.id))
+            for item in items where item.access?.role == .viewer || item.access?.role == .editor {
+                if let id = item.remoteID, !visible.contains(id) { denied.insert(id) }
+            }
+            denied.subtract(visible)
             offline = false
             try cacheNames()
         } catch let error as URLError where AuthSession.connectionLost(error) {
@@ -171,11 +178,22 @@ final class WorkspaceLibrary {
     }
 
     private func cacheNames() throws {
-        let names = Dictionary(uniqueKeysWithValues: available.map { ($0.id, $0.name) })
+        let spaces = Dictionary(uniqueKeysWithValues: available.map { ($0.id, $0) })
         var updated = items
         for index in updated.indices {
-            guard let id = updated[index].remoteID, let name = names[id] else { continue }
-            updated[index].name = name
+            guard let id = updated[index].remoteID, let space = spaces[id] else { continue }
+            updated[index].name = space.name
+            updated[index].access = space.access
+        }
+        if updated != items { try saveIndex(updated) }
+    }
+
+    func changeRole(_ role: CollaborationRole, for id: String) throws {
+        if let index = available.firstIndex(where: { $0.id == id }) { available[index].role = role }
+        var updated = items
+        for index in updated.indices where updated[index].remoteID == id {
+            let document = updated[index].access?.documentID
+            updated[index].access = CollaborationAccess(role: role, documentID: document)
         }
         if updated != items { try saveIndex(updated) }
     }
@@ -218,15 +236,6 @@ final class WorkspaceLibrary {
         }
     }
 
-    func binding(for workspace: AccountWorkspace) throws -> SyncBinding {
-        guard profile.organizations.contains(where: { $0.id == workspace.organizationID }) else {
-            throw AccountError.notFound
-        }
-        let account = WorkspaceAccount(userID: api.userID, organizationID: workspace.organizationID,
-                                       localOnly: WorktreeProfile.current?.isSync == false)
-        return SyncBinding(server: api.server, workspace: workspace.id, account: account)
-    }
-
     // Keep pending edits on disk, but never use a previously rejected copy as an offline fallback.
     func revoke(_ id: String) {
         available.removeAll { $0.id == id }
@@ -246,13 +255,6 @@ final class WorkspaceLibrary {
             revoke(id)
             throw AccountError.notFound
         }
-    }
-
-    func download(_ workspace: AccountWorkspace, to url: URL, asRecovery: Bool = true) async throws -> OpenWorkspace {
-        let endpoint = try SyncEndpoint(api: api, binding: binding(for: workspace))
-        try await SyncDownload.save(endpoint, to: url)
-        try Task.checkCancellation()
-        return try await open(url, asRecovery: asRecovery, confirm: { _ in true })
     }
 
     func openChoice(_ choice: WorkspaceChoice) async throws -> OpenWorkspace {
@@ -289,6 +291,7 @@ final class WorkspaceLibrary {
         var finished = item
         finished.remoteID = registered.id
         finished.name = registered.name
+        finished.access = registered.access
         try remember(finished)
         return OpenWorkspace(store: store, lease: lease, binding: target)
     }

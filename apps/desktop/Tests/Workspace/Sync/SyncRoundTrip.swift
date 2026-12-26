@@ -23,6 +23,7 @@ private func eventually(_ predicate: () throws -> Bool) async throws {
 
 @MainActor
 func checkSyncRoundTrip() async throws {
+    try await checkCRDTProjection()
     let fixture = try SyncServerFixture()
     defer { fixture.cleanUp() }
     let first = try fixture.store("A")
@@ -85,26 +86,27 @@ func checkSyncRoundTrip() async throws {
     try await checkSiblingSync(sender: sender, receiver: receiver)
     try await checkSessionWindow(fixture, endpoint: endpoint, sender: sender, document: doc.id)
     try await receiver.synchronize()
-    try edit(a, doc.id, row: 0, text: "서버판")
-    try edit(b, doc.id, row: 0, text: "보존할 초안")
-    let pending = try b.pendingSync()
-    let before = try b.syncCursor()
+    try edit(a, doc.id, row: 0, text: "가나다")
     try await sender.synchronize()
-    do {
-        try await receiver.synchronize()
-        throw SyncFailure.invalid
-    } catch WorkspaceStoreError.conflict {}
-    try requireSync(try b.syncCursor() == before && b.pendingSync() == pending)
-    try requireSync(try b.load(doc.id).rows[0].content[0].text == "보존할 초안")
+    try await receiver.synchronize()
+    try edit(a, doc.id, row: 0, text: "가서버나다")
+    try edit(b, doc.id, row: 0, text: "가나초안다")
+    try await sender.synchronize()
+    try await receiver.synchronize()
+    try await sender.synchronize()
+    let joined = "가서버나초안다"
+    try requireSync(try b.pendingSync() == nil && b.syncCursor() == a.syncCursor())
+    try requireSync(try b.load(doc.id).rows[0].content[0].text == joined)
+    try requireSync(try a.load(doc.id).rows == b.load(doc.id).rows)
     let separate = fixture.directory.appending(component: "서버판.r6workspace")
     let downloadID = try await SyncDownload.populate(separate, from: endpoint)
     let c = try fixture.store("서버판", create: false)
     try requireSync(try c.id == downloadID && c.id != first.id && c.syncBinding() == endpoint.binding)
     try requireSync(try c.syncCursor() == a.syncCursor() && c.pendingSync() == nil)
-    try requireSync(try c.load(doc.id).rows[0].content[0].text == "서버판")
+    try requireSync(try c.load(doc.id).rows[0].content[0].text == joined)
     try b.detachSync()
-    try requireSync(try b.syncBinding() == nil && b.load(doc.id).rows[0].content[0].text == "보존할 초안")
-    print("같은 행 충돌 시 미전송 초안과 서버판 별도 복원 통과")
+    try requireSync(try b.syncBinding() == nil && b.load(doc.id).rows[0].content[0].text == joined)
+    print("같은 행 CRDT 병합, 서버 이력으로 새 사본 복원과 동기화 해제 통과")
 }
 
 @MainActor
@@ -156,7 +158,7 @@ private func checkLive(_ id: String, sender: WorkspaceSync, receiver: WorkspaceS
     var applied = 0
     var statuses: [SyncStatus] = []
     receiver.canApply = { ids in !editing || !ids.contains(id) }
-    receiver.onApplied = { _ in applied += 1 }
+    receiver.onApplied = { _, _ in applied += 1 }
     receiver.onStatus = { statuses.append($0) }
     sender.start()
     receiver.start()

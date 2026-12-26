@@ -101,4 +101,46 @@ func checkAutosaveCommitRace(_ session: DocumentSession, in store: WorkspaceStor
     let empty = try reader.pendingSync()
     let cursor = try reader.syncCursor()
     precondition(cursor == 4 && empty == nil && notifications == 3)
+    try await checkCaretDuringCommit(session, store: store)
+}
+
+@MainActor
+private func checkCaretDuringCommit(_ session: DocumentSession, store: WorkspaceStore) async throws {
+    let editor = session.editor
+    editor.trackSharedEdits = true
+    defer { editor.trackSharedEdits = false }
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    let row = editor.workspaceRowID!
+    let original = try store.syncTextPositions(in: session.id, row: row)!
+    precondition(editor.outline.rows[0].text.hasPrefix("메인"))
+    let anchor = original.anchor(at: 0)
+    let here = NSRange(location: NSNotFound, length: 0)
+    let gate = CommitGate()
+    defer {
+        gate.resume()
+        store.beforeAutosaveCommit = nil
+    }
+    store.beforeAutosaveCommit = { gate.pause() }
+    editor.insertText("메", replacementRange: here)
+    let task = Task { @MainActor in try await session.autosave(to: store) }
+    await gate.waitForWriter()
+    editor.insertText("인", replacementRange: here)
+    let live = try editor.workspaceRows(at: IndexSet(integer: 0))[0].content
+    let draft = PresenceTextPositions(saved: original, live: live, hint: session.textEditHint(at: 0))
+    precondition(store.hasPendingWrite && draft.offset(for: anchor) == 2)
+    store.beforeAutosaveCommit = nil
+    gate.resume()
+    try await task.value
+    let partial = try store.syncTextPositions(in: session.id, row: row)!
+    let next = PresenceTextPositions(saved: partial, live: live, hint: session.textEditHint(at: 0))
+    precondition(partial.offset(for: anchor) == 1 && next.offset(for: anchor) == 2)
+    try await session.autosave(to: store)
+    let final = try store.syncTextPositions(in: session.id, row: row)!
+    precondition(final.offset(for: anchor) == 2 && session.textEditHint(at: 0) == nil)
+    for _ in 0..<2 {
+        let payload = try store.pendingSync()!
+        let event = try SyncEvent(seq: store.syncCursor() + 1, payload: payload, digest: SyncEvent.hash(payload))
+        try store.receiveSync(event, files: [:])
+    }
+    print("반복어를 입력하는 도중 자동 저장이 끝나도 원래 문자의 커서 유지 통과")
 }

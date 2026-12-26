@@ -14,8 +14,10 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
@@ -161,11 +163,15 @@ func (g *Google) Finish(ctx context.Context, in Finish, now time.Time) (Identity
 		return Identity{}, ErrRejected
 	}
 	var claims struct {
-		Email string `json:"email"`
-		Party string `json:"azp"`
+		Email    string `json:"email"`
+		Verified bool   `json:"email_verified"`
+		Party    string `json:"azp"`
 	}
 	if token.Claims(&claims) != nil || len(claims.Email) > 512 || (claims.Party != "" && claims.Party != cfg.ClientID) {
 		return Identity{}, ErrRejected
+	}
+	if !claims.Verified || strings.IndexFunc(claims.Email, unicode.IsControl) >= 0 {
+		claims.Email = ""
 	}
 	return Identity{Subject: token.Subject, Email: claims.Email}, nil
 }

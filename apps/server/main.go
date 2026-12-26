@@ -32,17 +32,19 @@ var (
 	errTooLarge = errors.New("too-large")
 	errConflict = errors.New("conflict")
 	errMissing  = errors.New("missing-asset")
+	errReadOnly = errors.New("read-only")
 )
 
 type server struct {
 	root      string
 	localOnly bool
-	// Serialize trash transitions with the final authorization and commit of writes.
+	// Serialize trash and sharing changes with the final authorization and commit of writes.
 	workspaceWrites       sync.RWMutex
 	catalog               *catalog.Store
 	google                *auth.Google
 	worktreeKey, probeKey string
 	limits                admission
+	presence              presenceRegistry
 	quota                 quota
 	mux                   *http.ServeMux
 	requests              chan struct{}
@@ -157,12 +159,19 @@ func newHandler(root string, localOnly bool) (*server, error) {
 		return s, nil
 	}
 	const prefix = "/v1/workspaces/{workspace}/"
+	s.mux.HandleFunc("POST "+prefix+"presence", s.exchangePresence)
+	s.mux.HandleFunc("DELETE "+prefix+"presence/{client}", s.leavePresence)
 	s.mux.HandleFunc("GET "+prefix+"entries", s.entries)
 	s.mux.HandleFunc("HEAD "+prefix+"changes", s.head)
 	s.mux.HandleFunc("GET "+prefix+"changes", s.pull)
 	s.mux.HandleFunc("POST "+prefix+"changes", s.push)
 	s.mux.HandleFunc("GET "+prefix+"assets/{hash}", s.download)
 	s.mux.HandleFunc("PUT "+prefix+"assets/{hash}", s.upload)
+	for _, path := range []string{prefix + "collaborators", prefix + "documents/{document}/collaborators"} {
+		s.mux.HandleFunc("GET "+path, s.listCollaborators)
+		s.mux.HandleFunc("PUT "+path, s.changeCollaborator)
+		s.mux.HandleFunc("DELETE "+path+"/{collaborator}", s.changeCollaborator)
+	}
 	return s, nil
 }
 
@@ -231,6 +240,8 @@ func fail(w http.ResponseWriter, status int, code string) {
 func fault(w http.ResponseWriter, err error) {
 	var tooLarge *http.MaxBytesError
 	switch {
+	case errors.Is(err, errReadOnly):
+		fail(w, http.StatusForbidden, "read-only")
 	case errors.Is(err, sql.ErrNoRows):
 		fail(w, 404, "not-found")
 	case errors.Is(err, catalog.ErrLimit), errors.Is(err, errStorage):

@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -52,7 +55,7 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 		if ws.Deleted != q.Has("trash") {
 			continue
 		}
-		ws.Published, err = s.publication(r)(ws.ID)
+		err = s.describePublication(r.Context(), &ws)
 		if err != nil {
 			fault(w, err)
 			return
@@ -60,7 +63,7 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 		if !ws.Published && (!s.localOnly || ws.RegisteredBy != current(r)) {
 			continue
 		}
-		if !ws.Deleted {
+		if ws.CanManage && !ws.Deleted {
 			primary, found := defaults[ws.OrganizationID]
 			if !found {
 				primary, _, err = s.catalog.DefaultInOrganization(r.Context(), ws.OrganizationID, s.localOnly, s.publication(r))
@@ -113,12 +116,14 @@ func (s *server) describe(w http.ResponseWriter, r *http.Request, id string) {
 		fault(w, err)
 		return
 	}
-	primary, _, err := s.catalog.DefaultInOrganization(r.Context(), ws.OrganizationID, s.localOnly, s.publication(r))
-	if err != nil {
-		fault(w, err)
-		return
+	if ws.CanManage {
+		primary, _, err := s.catalog.DefaultInOrganization(r.Context(), ws.OrganizationID, s.localOnly, s.publication(r))
+		if err != nil {
+			fault(w, err)
+			return
+		}
+		ws.IsDefault = ws.ID == primary
 	}
-	ws.IsDefault = ws.ID == primary
 	ws.CanManage = ws.CanManage && (ws.Published || s.localOnly)
 	writeJSON(w, 200, ws)
 }
@@ -134,27 +139,70 @@ func (s *server) workspace(r *http.Request, id string, details bool) (catalog.Wo
 	if err != nil {
 		return ws, err
 	}
-	if details || ws.RegisteredBy != user {
-		ws.Published, err = published(r.Context(), filepath.Join(s.root, id))
+	if details || ws.RegisteredBy != user || !ws.CanManage {
+		err = s.describePublication(r.Context(), &ws)
 		if err != nil {
 			return ws, err
 		}
-		if !ws.Published && ws.RegisteredBy != user {
+		if !ws.Published && (ws.RegisteredBy != user || !ws.CanManage) {
 			return ws, sql.ErrNoRows
 		}
 	}
 	return ws, nil
 }
 
-func (s *server) directory(w http.ResponseWriter, r *http.Request) string {
+// Document projections never disclose the source workspace name, parent
+// folder, default status or workspace metadata revisions.
+func (s *server) describePublication(ctx context.Context, ws *catalog.Workspace) error {
+	if !uuid.MatchString(ws.SourceID) {
+		return errInvalid
+	}
+	dir := filepath.Join(s.root, ws.SourceID)
+	if ws.DocumentID == "" {
+		var err error
+		ws.Published, err = published(ctx, dir)
+		return err
+	}
+	ws.Revision = 0
+	db, err := existingDB(ctx, dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	// Document titles do not have a workspace name's byte limit. Keep the
+	// account listing bounded without changing the document itself.
+	err = db.QueryRowContext(ctx, `SELECT CASE WHEN octet_length(e.name)<=255 THEN e.name ELSE '공유 문서' END
+        FROM projections p JOIN entries e ON e.id=p.document
+        WHERE p.id=? AND e.id=? AND e.kind='document'`, ws.ID, ws.DocumentID).Scan(&ws.Name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	ws.Published = err == nil
+	return err
+}
+
+// Only used by the change and asset paths. Repeated under the write lock
+// after receiving the body so a newly read-only client cannot commit.
+func (s *server) dataWorkspace(w http.ResponseWriter, r *http.Request) (catalog.Workspace, bool) {
 	ws, err := s.workspace(r, r.PathValue("workspace"), false)
 	if err != nil {
 		fault(w, err)
-		return ""
+		return ws, false
 	}
-	return filepath.Join(s.root, ws.ID)
+	if (r.Method == http.MethodPost || r.Method == http.MethodPut) && ws.Role == "viewer" {
+		fault(w, errReadOnly)
+		return ws, false
+	}
+	return ws, true
 }
 
 func (s *server) recheck(w http.ResponseWriter, r *http.Request) bool {
-	return s.session(w, r) == current(r) && s.directory(w, r) != ""
+	if s.session(w, r) != current(r) {
+		return false
+	}
+	_, ok := s.dataWorkspace(w, r)
+	return ok
 }

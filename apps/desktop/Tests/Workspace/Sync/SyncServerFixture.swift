@@ -13,11 +13,11 @@ final class SyncServerFixture {
     }
 
     static func seed(directory: URL, token: String, workspace: String? = nil,
-                     account: String = "A") throws -> AccountProfile {
+                     account: String = "A", executable: URL? = nil) throws -> AccountProfile {
         let process = Process()
         let pipe = Pipe()
         let root = URL(filePath: FileManager.default.currentDirectoryPath)
-        process.executableURL = root.appending(path: ".build/r6-test-fixture")
+        process.executableURL = executable ?? root.appending(path: ".build/r6-test-fixture")
         process.arguments = ["-data", directory.path, "-token", token, "-account", account]
         if let workspace { process.arguments?.append(contentsOf: ["-workspace", workspace]) }
         process.standardOutput = pipe
