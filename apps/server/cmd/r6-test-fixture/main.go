@@ -23,18 +23,21 @@ func main() {
 	token := flag.String("token", "", "test session")
 	account := flag.String("account", "A", "test account")
 	workspace := flag.String("workspace", "", "optional workspace ID")
+	organization := flag.String("organization", "", "join an existing test organization")
 	flag.Parse()
+	id := regexp.MustCompile(`^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$`)
 	if *data == "" || !regexp.MustCompile(`^[!-~]{32,128}$`).MatchString(*token) ||
 		!regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`).MatchString(*account) ||
-		(*workspace != "" && !regexp.MustCompile(`^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$`).MatchString(*workspace)) {
+		(*workspace != "" && !id.MatchString(*workspace)) ||
+		(*organization != "" && !id.MatchString(*organization)) {
 		log.Fatal("invalid fixture arguments")
 	}
-	if err := seed(*data, *account, *token, *workspace); err != nil {
+	if err := seed(*data, *account, *token, *workspace, *organization); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func seed(data, account, token, workspace string) error {
+func seed(data, account, token, workspace, organization string) error {
 	ctx := context.Background()
 	store, err := catalog.Open(data)
 	if err != nil {
@@ -67,13 +70,20 @@ func seed(data, account, token, workspace string) error {
 	if err != nil {
 		return err
 	}
-	profile, err := store.Profile(ctx, user)
-	if err != nil {
-		return err
-	}
 	digest := sha256.Sum256([]byte(token))
 	var match int
 	if err = db.QueryRow("SELECT 1 FROM users u JOIN sessions s ON u.id=s.user_id WHERE u.google_sub=? AND s.token_digest=?", sub, digest[:]).Scan(&match); err != nil {
+		return err
+	}
+	if organization != "" {
+		_, err = db.Exec(`INSERT INTO memberships(user_id,organization_id,role)
+			VALUES(?,?,'admin') ON CONFLICT DO NOTHING`, user, organization)
+		if err != nil {
+			return err
+		}
+	}
+	profile, err := store.Profile(ctx, user)
+	if err != nil {
 		return err
 	}
 	if workspace != "" {
