@@ -7,6 +7,18 @@ final class CommentInput: NSTextView {
     weak var composer: CommentComposer?
     override var undoManager: UndoManager? { history }
 
+    // A pending mark in either unfocused view would block document sync.
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        (window?.windowController as? WorkspaceWindow)?.editor?.finishComposition()
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        if hasMarkedText() { unmarkText() }
+        return super.resignFirstResponder()
+    }
+
     override func keyDown(with event: NSEvent) {
         composingAtKeyDown = hasMarkedText()
         defer { composingAtKeyDown = false }

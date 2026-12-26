@@ -99,9 +99,10 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     try await awaitComment { badge?.isHidden == true }
     second.commentUI.manage(.edit, messageID: id, in: id)
     precondition(second.commentUI.screen == .thread(id))
-    second.syncUI.pause()
+    try await checkCommentComposition(first, second, thread: id, document: doc.id)
     let reply = second.commentUI.panel.composer
-    reply.input.insertText("검토했습니다.", replacementRange: here)
+    second.syncUI.pause()
+    reply.input.insertText("했습니다.", replacementRange: here)
     reply.confirm()
     guard try to.threads().first?.delivery == .pending,
           try from.threads().first?.messages.count == 1 else { throw SyncFailure.invalid }
@@ -122,6 +123,46 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     second.syncUI.stop()
     try await checkShareRemoval(api, scope: scope, member: guest, library: invitee,
                                 store: shared.store, endpoint: receiver)
+}
+
+@MainActor
+private func checkCommentComposition(_ first: WorkspaceWindow, _ second: WorkspaceWindow,
+                                     thread: String, document: String) async throws {
+    guard let window = second.window, let editor = second.editor else { throw SyncFailure.invalid }
+    let reply = second.commentUI.panel.composer
+    let here = NSRange(location: NSNotFound, length: 0)
+    let caret = NSRange(location: 1, length: 0)
+    reply.input.setMarkedText("검", selectedRange: caret, replacementRange: here)
+    precondition(reply.input.hasMarkedText() && !second.canApplyRemote([document]))
+    try first.syncUI.comments.resolve(thread, resolved: true)
+    try await awaitComment { reply.isHidden }
+    guard !reply.input.hasMarkedText(), second.canApplyRemote([document]) else {
+        throw WorkspaceIssue("상대가 대화를 해결한 후 숨겨진 답글의 한글 조합이 본문 동기화를 막았습니다.")
+    }
+    try first.syncUI.comments.resolve(thread, resolved: false)
+    try await awaitComment { !reply.isHidden }
+    precondition(reply.input.string == "검")
+
+    window.makeFirstResponder(reply.input)
+    reply.input.setSelectedRange(caret)
+    reply.input.setMarkedText("토", selectedRange: caret, replacementRange: here)
+    precondition(reply.input.hasMarkedText())
+    window.makeFirstResponder(editor)
+    guard !reply.input.hasMarkedText(), reply.input.string == "검토", second.canApplyRemote([document]) else {
+        throw WorkspaceIssue("본문으로 돌아온 뒤 답글 초안이나 본문 동기화 상태가 잘못됐습니다.")
+    }
+
+    let text = editor.string
+    editor.setSelectedRange(NSRange(location: text.utf16.count, length: 0))
+    editor.setMarkedText("중", selectedRange: caret, replacementRange: here)
+    precondition(editor.hasMarkedText())
+    window.makeFirstResponder(reply.input)
+    guard !editor.hasMarkedText(), editor.canFollow, reply.input.string == "검토" else {
+        throw WorkspaceIssue("답글로 돌아온 뒤 본문의 한글 조합이 끝나지 않았습니다.")
+    }
+    try second.saveCurrent()
+    try await awaitComment { first.editor?.string == text + "중" }
+    reply.input.setSelectedRange(NSRange(location: 2, length: 0))
 }
 
 @MainActor
