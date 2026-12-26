@@ -34,7 +34,8 @@ type Segment struct {
 }
 
 type Anchor struct {
-	Segments []Segment `json:"segments"`
+	Segments         []Segment `json:"segments"`
+	WithoutSelection bool      `json:"withoutSelection,omitzero"`
 }
 
 // The first message's ID is the thread ID. Every reply or status change
@@ -50,7 +51,10 @@ type Post struct {
 	TargetID   *string  `json:"targetID,omitzero"`
 	Deleted    *bool    `json:"deleted,omitzero"`
 	// Each picked occurrence is [UTF-16 start, UTF-16 length, index in Mentions].
-	MentionRanges [][3]int `json:"mentionRanges,omitempty"`
+	MentionRanges  [][3]int          `json:"mentionRanges,omitempty"`
+	AgentRevisions map[string]string `json:"agentRevisions,omitempty"`
+	// Set by the server only for generated replies.
+	IsAgent bool `json:"isAgent,omitzero"`
 }
 
 type Event struct {
@@ -64,6 +68,7 @@ type Event struct {
 type Page struct {
 	Events                []Event `json:"events"`
 	HasMore               bool    `json:"hasMore"`
+	SupportsAgents        bool    `json:"supportsAgents"`
 	SupportsMentionRanges bool    `json:"supportsMentionRanges"`
 }
 
@@ -93,6 +98,14 @@ func (p Post) Validate() error {
 	}
 	if p.Deleted != nil && (!*p.Deleted || p.TargetID == nil) {
 		return ErrInvalid
+	}
+	if len(p.AgentRevisions) > 0 && (len(p.AgentRevisions) > 16 || len(p.MentionRanges) == 0 && p.TargetID == nil) {
+		return ErrInvalid
+	}
+	for id, revision := range p.AgentRevisions {
+		if !validID(revision) || !slices.Contains(p.Mentions, id) {
+			return ErrInvalid
+		}
 	}
 	if p.Resolved != nil || p.Deleted != nil {
 		if p.Body != "" || len(p.Mentions) != 0 || len(p.MentionRanges) != 0 || p.Anchor != nil {

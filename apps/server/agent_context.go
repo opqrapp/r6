@@ -1,0 +1,229 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"r6/server/internal/comments"
+)
+
+type agentTask struct {
+	server                  *server
+	db                      *sql.DB
+	source                  string
+	run                     comments.Run
+	cursor, version, guests string
+	links                   map[string]string // exact prompt link to a section or a verified asset digest
+}
+
+type agentLink struct {
+	Label string `json:"label"`
+	Link  string `json:"link"`
+}
+
+type agentInput struct {
+	comments.Discussion
+	Resources []agentLink `json:"resources,omitempty"`
+}
+
+type agentQuery interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+// A new invitation may hide the original quote. Discard the answer if the
+// audience changed in flight. Document versions matter only for tool reads.
+func (a *agentTask) scope(ctx context.Context, q agentQuery) (string, string, error) {
+	var version, guests string
+	err := q.QueryRowContext(ctx, `SELECT e.version,
+		coalesce((SELECT group_concat(id,',' ORDER BY id) FROM projections WHERE document=e.id),'')
+		FROM entries e JOIN agent_runs j ON j.document=e.id
+		WHERE e.id=? AND e.kind='document' AND j.id=? AND j.status='running'`, a.run.Document, a.run.ID).Scan(&version, &guests)
+	return version, guests, err
+}
+
+func (a *agentTask) current(ctx context.Context, q agentQuery) error {
+	v, g, err := a.scope(ctx, q)
+	if err != nil {
+		return err
+	}
+	if g != a.guests || a.links != nil && v != a.version {
+		return comments.ErrConflict
+	}
+	return nil
+}
+
+func (a *agentTask) input(ctx context.Context) (string, error) {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	a.version, a.guests, err = a.scope(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	var input agentInput
+	if input.Discussion, err = a.run.Discussion(ctx, tx); err != nil {
+		return "", err
+	}
+	if input.Cursor != "" {
+		a.cursor = input.Cursor
+		if input.Resources, err = a.resources(ctx, tx); err != nil {
+			return "", err
+		}
+	}
+	raw, err := json.Marshal(input)
+	return string(raw), err
+}
+
+func (a *agentTask) resources(ctx context.Context, tx *sql.Tx) ([]agentLink, error) {
+	var list []agentLink
+	a.links = make(map[string]string)
+	add := func(label, resource string) {
+		link := fmt.Sprintf("r6://document/%s/%d", a.run.Document, len(list)+1)
+		a.links[link] = resource
+		list = append(list, agentLink{label, link})
+	}
+	add("Rows near the comment", "near")
+	add("Comment row and its descendants", "branch")
+	add("Beginning of document", "start")
+	// A document-only invitation grants inline attachments, but not the
+	// targets of workspace file links. Never follow a link to another document.
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT CASE WHEN p.value->>'type'='link' THEN f.asset ELSE p.value->>'asset_id' END AS digest,
+		substr(CASE WHEN p.value->>'type'='link' THEN f.name ELSE coalesce(p.value->>'name','file') END,1,120)
+		FROM rows r JOIN json_each(r.content) p LEFT JOIN entries f
+		ON f.id=p.value->>'file_id' AND f.kind='file' AND ?2
+		WHERE r.document=?1 AND (p.value->>'type'='file' OR (p.value->>'type'='link' AND f.id IS NOT NULL))
+		LIMIT 24`, a.run.Document, a.guests == "")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var digest, label string
+		if err = rows.Scan(&digest, &label); err != nil {
+			return nil, err
+		}
+		if !hash.MatchString(digest) {
+			return nil, errInvalid
+		}
+		add("Text file: "+label, digest)
+	}
+	return list, rows.Err()
+}
+
+func (a *agentTask) read(ctx context.Context, link string) (string, error) {
+	resource, ok := a.links[link]
+	if !ok {
+		return "", errInvalid
+	}
+	s := a.server
+	s.workspaceWrites.RLock()
+	defer s.workspaceWrites.RUnlock()
+	if _, err := s.checkAgent(ctx, a.source, a.run); err != nil {
+		return "", err
+	}
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	if err = a.current(ctx, tx); err != nil {
+		return "", err
+	}
+	if hash.MatchString(resource) {
+		return readTextAsset(filepath.Join(s.root, a.source, "assets", resource))
+	}
+	return a.readRows(ctx, tx, resource)
+}
+
+const readBytes = 32 << 10
+
+func readTextAsset(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, readBytes+1))
+	if err != nil {
+		return "", err
+	}
+	more := len(raw) > readBytes
+	if more {
+		raw = raw[:readBytes]
+		for i := 0; i < utf8.UTFMax-1 && !utf8.Valid(raw); i++ {
+			raw = raw[:len(raw)-1]
+		}
+	}
+	if !utf8.Valid(raw) || strings.ContainsRune(string(raw), 0) {
+		return "Not a UTF-8 text file.", nil
+	}
+	if more {
+		return string(raw) + "\n[truncated]", nil
+	}
+	return string(raw), nil
+}
+
+const nearRows = `WITH cursor AS (SELECT parent,rank FROM rows WHERE document=?1 AND id=?2),
+	earlier AS (SELECT r.id,r.rank FROM rows r,cursor c WHERE r.document=?1 AND r.parent IS c.parent AND r.rank<c.rank ORDER BY r.rank DESC LIMIT 12),
+	later AS (SELECT r.id,r.rank FROM rows r,cursor c WHERE r.document=?1 AND r.parent IS c.parent AND r.rank>=c.rank ORDER BY r.rank LIMIT 13),
+	outline AS (SELECT id,rank,0 AS depth FROM earlier UNION ALL SELECT id,rank,0 FROM later)`
+
+const branchRows = `WITH RECURSIVE outline(id,rank,depth) AS (
+	SELECT id,rank,0 FROM rows WHERE document=?1 AND ((?2='' AND parent IS NULL) OR id=?2)
+	UNION ALL SELECT r.id,r.rank,o.depth+1 FROM rows r JOIN outline o ON r.parent=o.id
+	WHERE r.document=?1 AND o.depth<16 ORDER BY 3 DESC,2 LIMIT 96)`
+
+// Only text parts are readable. Do not pass storage IDs, styling or raw links.
+const outlineText = ` SELECT o.depth,substr(coalesce((SELECT group_concat(p.value->>'text','')
+	FROM json_each(r.content) p WHERE p.value->>'type'='text'),''),1,32769)
+	FROM outline o JOIN rows r ON o.id=r.id AND r.document=?1`
+
+func (a *agentTask) readRows(ctx context.Context, tx *sql.Tx, resource string) (string, error) {
+	query, cursor := branchRows+outlineText, a.cursor
+	switch resource {
+	case "near":
+		query = nearRows + outlineText + " ORDER BY o.rank"
+	case "start":
+		cursor = ""
+	case "branch":
+	default:
+		return "", errInvalid
+	}
+	rows, err := tx.QueryContext(ctx, query, a.run.Document, cursor)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var out strings.Builder
+	for rows.Next() {
+		var depth int
+		var text string
+		if err := rows.Scan(&depth, &text); err != nil {
+			return "", err
+		}
+		if depth < 0 || depth > 16 {
+			return "", errInvalid
+		}
+		out.WriteString(strings.Repeat("  ", depth))
+		out.WriteString(text)
+		out.WriteByte('\n')
+		if out.Len() > readBytes {
+			body := out.String()
+			end := readBytes
+			for !utf8.RuneStart(body[end]) {
+				end--
+			}
+			return body[:end] + "\n[truncated]", nil
+		}
+	}
+	return out.String(), rows.Err()
+}
