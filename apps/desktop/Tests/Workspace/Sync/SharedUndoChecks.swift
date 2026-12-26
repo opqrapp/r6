@@ -39,5 +39,15 @@ func checkSharedUndoTree() throws {
     precondition(together == [edited, peer])
     let apart = try SharedUndoTree.inverse([head, tail], of: [whole], in: [edited, peer])
     precondition(apart == [front, back, peer])
+
+    // A disjoint paste can change only the Unicode spelling in one of its rows.
+    let composed = line("한")
+    let pasted = line("한", replacing: composed)
+    let prior = [composed, line("삭제목록")]
+    let authored = [pasted, line("목록", replacing: prior[1])]
+    let live = [pasted, line("목록🚩", replacing: prior[1])]
+    let undone = try SharedUndoTree.inverse(prior, of: authored, in: live)
+    precondition(undone?.first?.content.first?.text?.utf8.elementsEqual("한".utf8) == true)
+    precondition(undone?.last?.content.first?.text == "삭제목록🚩")
     print("협업 중 행 추가·이동·분할·합치기의 선택적 실행 취소와 다른 사람의 하위 항목 보호 통과")
 }

@@ -192,7 +192,11 @@ extension Row {
 
 extension WorkspaceRow {
     func matchesExactly(_ other: Self) -> Bool {
-        id == other.id && depth == other.depth && content.elementsEqual(other.content) { a, b in
+        id == other.id && depth == other.depth && hasSameContent(as: other)
+    }
+
+    func hasSameContent(as other: Self) -> Bool {
+        content.elementsEqual(other.content) { a, b in
             guard a == b else { return false }
             guard let a = a.text, let b = b.text else { return true }
             return a.utf8.elementsEqual(b.utf8)

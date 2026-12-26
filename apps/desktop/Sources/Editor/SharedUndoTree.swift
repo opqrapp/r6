@@ -29,7 +29,7 @@ enum SharedUndoTree {
                 continue
             }
             guard let before = previous[id], let edit = written[id], let now = live[id] else { continue }
-            if before.content == edit.content {
+            if before.hasSameContent(as: edit) {
                 result[i].content = now.content
             } else if now.matchesExactly(edit) {
                 result[i].content = before.content
