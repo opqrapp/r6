@@ -1,11 +1,19 @@
 import AppKit
 
 /// Text editing in the composer must never undo changes in the outline.
-final class CommentInput: NSTextView {
+final class CommentInput: NSTextView, @MainActor NSTextStorageDelegate {
     private let history = UndoManager()
     private var composingAtKeyDown = false
     weak var composer: CommentComposer?
     override var undoManager: UndoManager? { history }
+
+    // AppKit can copy the first character's attributes into plain text pasted before it.
+    func textStorage(_ storage: NSTextStorage, willProcessEditing mask: NSTextStorageEditActions,
+                     range: NSRange, changeInLength delta: Int) {
+        guard mask.contains(.editedCharacters), !history.isUndoing, !history.isRedoing,
+              range.length > 0 else { return }
+        storage.removeAttribute(CommentDraft.mention, range: range)
+    }
 
     // A pending mark in either unfocused view would block document sync.
     override func becomeFirstResponder() -> Bool {

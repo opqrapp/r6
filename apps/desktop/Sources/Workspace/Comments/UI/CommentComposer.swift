@@ -35,6 +35,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         super.init(frame: .zero)
         input.composer = self
         input.delegate = self
+        input.textStorage?.delegate = input
         input.isRichText = false
         input.importsGraphics = false
         input.drawsBackground = false
@@ -120,7 +121,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         if let storage = input.textStorage {
             storage.removeAttribute(CommentDraft.mention, range: NSRange(location: 0, length: storage.length))
             for mark in draft.marks {
-                storage.addAttribute(CommentDraft.mention, value: mark.id, range: mark.range)
+                CommentDraft.mark(mark.range, for: mark.id, in: storage)
             }
         }
         input.undoManager?.removeAllActions()
@@ -273,13 +274,19 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         let person = matches[index]
         let ids = draft.mentions
         guard ids.contains(person.member.userID) || ids.count < 16 else { NSSound.beep(); return }
-        chosen.removeAll { $0.member.userID == person.member.userID || $0.token == person.token }
-        chosen.append(person)
+        // Joining or leaving can switch a picked name between a short label and a full email.
+        if !chosen.contains(where: {
+            $0.member.userID == person.member.userID && $0.token.utf8.elementsEqual(person.token.utf8)
+        }) {
+            chosen.append(person)
+        }
         window?.makeFirstResponder(input)
         input.insertText(person.token + " ", replacementRange: query)
         let range = NSRange(location: query.location, length: person.token.utf16.count)
         guard let span = Range(range, in: input.string), input.string[span] == person.token else { return }
-        input.textStorage?.addAttribute(CommentDraft.mention, value: person.member.userID, range: range)
+        if let storage = input.textStorage {
+            CommentDraft.mark(range, for: person.member.userID, in: storage)
+        }
         dismissSuggestions()
     }
 }

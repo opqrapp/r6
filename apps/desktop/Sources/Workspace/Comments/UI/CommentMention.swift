@@ -43,7 +43,13 @@ struct CommentDraft {
     let body: String
     private(set) var recipients = [CommentMention]()
     private(set) var marks = [(id: String, range: NSRange)]()
-    var mentions: [String] { recipients.map { $0.member.userID } }
+    private(set) var mentions = [String]()
+
+    static func mark(_ range: NSRange, for id: String, in text: NSMutableAttributedString) {
+        // A short label can also be the beginning of this person's longer label.
+        let token = (text.string as NSString).substring(with: range)
+        text.addAttribute(mention, value: [id, token], range: range)
+    }
 
     init(body: String = "", recipients: [CommentMention] = [], storage: NSAttributedString? = nil) {
         self.body = body
@@ -55,11 +61,13 @@ struct CommentDraft {
                     var marked = NSRange()
                     let value = storage.attribute(Self.mention, at: range.location,
                                                   longestEffectiveRange: &marked, in: range)
-                    guard value as? String == id, marked == range else { continue }
+                    guard value as? [String] == [id, person.token], marked == range else { continue }
                 }
                 marks.append((id, range))
             }
-            if marks.count > before { self.recipients.append(person) }
+            guard marks.count > before else { continue }
+            self.recipients.append(person)
+            if !mentions.contains(id) { mentions.append(id) }
         }
     }
 }
