@@ -126,9 +126,10 @@ final class CommentController: NSObject {
             changes = .all
             readError = error.localizedDescription
         }
-        if let id = screen.threadID, readError == nil, !threads.contains(where: { $0.id == id }) {
+        if let id = screen.threadID, readError == nil, !screen.hasTarget(in: threads.first { $0.id == id }) {
             if isPopupOpen { hide() }
-            drafts.removeThread(id)
+            drafts.show(.list)
+            filter = .open
             panel.startAtTop()
             owner.window?.makeFirstResponder(owner.editor)
         }

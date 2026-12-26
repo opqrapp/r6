@@ -160,6 +160,7 @@ func checkCommentRoundTrip() async throws {
     print("새 문서의 게시 대기 중 기존 대화 답글 우선 전송, 게시 후 질문·답글 순서 보존 통과")
     try await checkRejectedCorrections(alice, bob, sender: sender, receiver: receiver,
                                        api: api, scope: scope, outsider: outsider, document: doc.id, anchor: anchor)
+    try await checkDeletedCommentTargets(fixture, sender: sender, document: doc.id, anchor: anchor)
 }
 
 @MainActor

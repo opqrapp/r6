@@ -78,10 +78,11 @@ struct CommentRows {
         column([text(title, size: 14, weight: .semibold), text(explanation, color: .secondaryLabelColor)])
     }
 
-    func unsentReply(_ body: String) -> NSView {
+    func unsentDraft(_ body: String, editing: Bool = false) -> NSView {
+        let title = editing ? "삭제된 댓글의 수정 초안" : "삭제된 대화의 초안"
         let draft = text(body, size: 14)
         draft.isSelectable = true
-        return column([text("삭제된 대화의 초안 · 창을 닫기 전에 복사하세요", size: 12, color: .secondaryLabelColor), draft])
+        return column([text(title + " · 창을 닫기 전에 복사하세요", size: 12, color: .secondaryLabelColor), draft])
     }
 
     func quote(_ anchor: CommentAnchor, missing: Bool, action: @escaping () -> Void) -> NSView {
@@ -141,7 +142,7 @@ struct CommentRows {
         let status = switch message.delivery {
         case .sent: message.edited ? time + " · 수정됨" : time
         case .pending: "전송 대기 중"
-        case .failed: "전송 실패"
+        case .failed: message.detachedEdit ? "삭제된 댓글의 수정 초안" : "전송 실패"
         }
         let when = NSTextField(labelWithString: status)
         when.font = .systemFont(ofSize: 11)
@@ -182,7 +183,7 @@ struct CommentRows {
         var status = [String]()
         if thread.unread { status.append("● 읽지 않음") }
         if draft { status.append("답글 작성 중") }
-        let replies = thread.messages.dropFirst().count { !$0.deleted }
+        let replies = thread.messages.dropFirst().count { !$0.deleted && !$0.detachedEdit }
         if replies > 0 { status.append("답글 \(replies)개") }
         if thread.deleted { status.append("삭제된 대화") }
         else if thread.resolved { status.append("해결됨") }

@@ -12,6 +12,14 @@ enum CommentScreen: Equatable {
         case .new, .list: nil
         }
     }
+
+    func hasTarget(in thread: CommentThread?) -> Bool {
+        guard let thread else { return false }
+        if case .edit(_, let message) = self {
+            return thread.messages.contains { $0.id == message && !$0.deleted }
+        }
+        return true
+    }
 }
 
 /// Unsent text belongs to the window, document and specific reply or edit.
@@ -53,19 +61,13 @@ final class CommentDrafts {
         entries.contains { $0.workspace == workspace && $0.screen == .thread(id) }
     }
 
-    func repliesMissingFrom(_ threads: [CommentThread]) -> [String] {
-        let ids = Set(threads.map(\.id))
+    func missingDrafts(in threads: [CommentThread]) -> [(body: String, editing: Bool)] {
+        let byID = Dictionary(uniqueKeysWithValues: threads.map { ($0.id, $0) })
         return entries.compactMap { entry in
-            guard current(entry), case .thread(let id) = entry.screen, !ids.contains(id) else { return nil }
-            return entry.input.body
+            guard current(entry), let id = entry.screen.threadID,
+                  !entry.screen.hasTarget(in: byID[id]) else { return nil }
+            return (entry.input.body, entry.screen != .thread(id))
         }
-    }
-
-    func removeThread(_ id: String) {
-        assert(screen.threadID == id)
-        // Unsubmitted replies stay private, separate from any new comment on the same quote.
-        entries.removeAll { current($0) && $0.screen.threadID == id && $0.screen != .thread(id) }
-        show(.list, discardCurrent: screen != .thread(id))
     }
 
     func show(_ next: CommentScreen, initial: CommentDraft = CommentDraft(), discardCurrent: Bool = false) {

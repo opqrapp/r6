@@ -7,8 +7,8 @@ enum CommentAction {
     func confirmDeletion() -> Bool {
         let alert = NSAlert()
         if self == .discard {
-            alert.messageText = "답글 전송을 취소할까요?"
-            alert.informativeText = "전송에 실패한 이 답글을 이 Mac에서 지웁니다."
+            alert.messageText = "전송을 취소할까요?"
+            alert.informativeText = "이 Mac에 남은 미전송 내용만 지웁니다."
             alert.addButton(withTitle: "유지")
             alert.addButton(withTitle: "전송 취소").hasDestructiveAction = true
         } else {

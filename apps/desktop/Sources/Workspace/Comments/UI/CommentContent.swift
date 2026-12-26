@@ -44,7 +44,7 @@ struct CommentContent {
             if thread.deleted && owner.canComment && readError == nil {
                 content.insert(rows.note("삭제된 대화", "답글을 보낼 수 없습니다. 필요한 내용을 복사한 뒤 전송을 취소하세요."), at: 0)
                 if !editing && !panel.composer.input.string.isEmpty {
-                    content.append(rows.unsentReply(panel.composer.input.string))
+                    content.append(rows.unsentDraft(panel.composer.input.string))
                 }
             }
             let title = editing ? "댓글 수정" : (thread.resolved ? "해결된 댓글" : "댓글")
@@ -66,7 +66,9 @@ struct CommentContent {
         var content = [NSView]()
         if filter == .open, owner.canComment {
             if loaded {
-                for body in drafts.repliesMissingFrom(here) { content.append(rows.unsentReply(body)) }
+                for draft in drafts.missingDrafts(in: here) {
+                    content.append(rows.unsentDraft(draft.body, editing: draft.editing))
+                }
             }
             for (anchor, body) in drafts.newComments {
                 content.append(rows.draft(anchor, body: body) { [weak owner] in

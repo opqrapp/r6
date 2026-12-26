@@ -22,6 +22,7 @@ struct CommentMessage: Equatable, Sendable {
     let createdAt: Date
     // A failed edit of an existing reply does not make the reply itself unsent.
     let unsentReply: Bool
+    let detachedEdit: Bool
     var canDiscard: Bool { unsentReply && delivery == .failed }
     fileprivate(set) var body: String
     fileprivate(set) var mentions: [String]
@@ -39,6 +40,7 @@ struct CommentThread: Equatable, Sendable {
     private(set) var messages: [CommentMessage] = []
     private(set) var resolved = false
     private(set) var delivery = CommentDelivery.sent
+    private(set) var retryableIDs: [String] = []
     private let userID: String
     private var positions: [String: Int] = [:]
 
@@ -72,18 +74,23 @@ struct CommentThread: Equatable, Sendable {
         let operation = event.operation
         guard operation.documentID == documentID, operation.threadID == id,
               (operation.anchor != nil) == messages.isEmpty else { throw WorkspaceStoreError.corrupt }
-        if delivery == .failed || self.delivery == .sent { self.delivery = delivery }
         if let status = operation.resolved {
             if delivery != .failed { resolved = status }
         } else if let target = operation.targetID {
             guard let index = positions[target], messages[index].authorID == event.authorID else {
                 throw WorkspaceStoreError.corrupt
             }
-            // A deletion received while our edit was offline must never resurrect its target.
-            if messages[index].deleted { return }
+            // A second device deleted the target. Keep the local text under its own
+            // operation ID for copying or discarding, never as a retryable reply.
+            if messages[index].deleted {
+                if delivery != .sent, operation.body != nil {
+                    guard event.seq == 0, event.authorID == userID else { throw WorkspaceStoreError.corrupt }
+                    try append(event, delivery: delivery, seen: seen)
+                }
+                return
+            }
             messages[index].delivery = delivery
-            if operation.deleted == true {
-                guard delivery != .failed else { return }
+            if operation.deleted == true, delivery != .failed {
                 messages[index].deleted = true
                 messages[index].edited = false
                 messages[index].body = "삭제된 댓글"
@@ -99,13 +106,20 @@ struct CommentThread: Equatable, Sendable {
                 messages[index].mentionRanges = operation.mentionRanges
             }
         } else {
-            guard let body = operation.body else { throw WorkspaceStoreError.corrupt }
-            positions[operation.id] = messages.count
-            messages.append(CommentMessage(id: operation.id, authorID: event.authorID, authorEmail: event.authorEmail,
-                                           createdAt: event.createdAt, unsentReply: operation.anchor == nil && delivery != .sent,
-                                           body: body, mentions: operation.mentions,
-                                           mentionRanges: operation.mentionRanges, delivery: delivery, seen: seen))
+            try append(event, delivery: delivery, seen: seen)
         }
+        if delivery == .failed { retryableIDs.append(operation.id) }
+        if delivery == .failed || self.delivery == .sent { self.delivery = delivery }
+    }
+
+    private mutating func append(_ event: CommentEvent, delivery: CommentDelivery, seen: Bool) throws {
+        let operation = event.operation
+        guard let body = operation.body else { throw WorkspaceStoreError.corrupt }
+        if operation.targetID == nil { positions[operation.id] = messages.count }
+        messages.append(CommentMessage(id: operation.id, authorID: event.authorID, authorEmail: event.authorEmail,
+                                       createdAt: event.createdAt, unsentReply: operation.anchor == nil && delivery != .sent,
+                                       detachedEdit: operation.targetID != nil, body: body, mentions: operation.mentions,
+                                       mentionRanges: operation.mentionRanges, delivery: delivery, seen: seen))
     }
 }
 

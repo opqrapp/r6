@@ -217,12 +217,17 @@ struct CommentStore {
                                   [scope]) { try $0.string(0) }
         guard !failed.isEmpty else { return false }
         return try db.transaction {
+            let update = try WorkspaceSQL.Update(db, """
+                UPDATE comment_log SET delivery='pending' WHERE scope=? AND id=? AND seq=0 AND delivery='failed'
+                """)
             var retried = false
             for id in failed {
-                guard try threads(threadID: id).first?.deleted == false else { continue }
-                try db.run("UPDATE comment_log SET delivery='pending' WHERE scope=? AND thread=? AND delivery='failed'",
-                           [scope, id])
-                retried = true
+                guard let thread = try threads(threadID: id).first, !thread.deleted else { continue }
+                for operation in thread.retryableIDs {
+                    try update.run([scope, operation])
+                    guard db.changed() else { throw WorkspaceStoreError.conflict }
+                    retried = true
+                }
             }
             return retried
         }
