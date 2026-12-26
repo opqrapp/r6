@@ -146,6 +146,7 @@ extension WorkspaceWindow {
 
     func importDocument(_ source: URL, named name: String, parent: String?) throws {
         guard canOrganize else { throw AccountError.rejected(403) }
+        try WorktreeProfile.checkFile(source)
         let outline = try Outline(data: Data(contentsOf: source))
         let rows = outline.rows.map { WorkspaceRow(row: $0, parts: [.init(type: .text, text: $0.storedText)]) }
         try saveCurrent()

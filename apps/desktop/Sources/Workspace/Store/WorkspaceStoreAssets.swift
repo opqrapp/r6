@@ -24,6 +24,7 @@ extension WorkspaceStore {
         guard path == "assets/\(id)",
               let attributes = try? FileManager.default.attributesOfItem(atPath: location.path),
               attributes[.type] as? FileAttributeType == .typeRegular,
+              (attributes[.referenceCount] as? NSNumber)?.intValue == 1,
               (attributes[.size] as? NSNumber)?.int64Value == size else { throw WorkspaceStoreError.missingAsset }
         return location
     }
@@ -52,7 +53,7 @@ extension WorkspaceStore {
     }
 
     private nonisolated static func prepare(_ source: URL, id: String, location: URL) throws -> PreparedAsset {
-        guard source.isFileURL else { throw WorkspaceStoreError.missingAsset }
+        try WorktreeProfile.checkFile(source)
         let attributes = try FileManager.default.attributesOfItem(atPath: source.path)
         guard attributes[.type] as? FileAttributeType == .typeRegular else { throw WorkspaceStoreError.missingAsset }
         let fd = open(location.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)

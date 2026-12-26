@@ -13,7 +13,7 @@ struct WorktreeProfile: Sendable {
               let name = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String, !name.isEmpty else {
             throw WorkspaceIssue("알 수 없는 r6 앱 식별자입니다. \(id)")
         }
-        return try WorktreeProfile(id: id, name: name, mode: mode, bundle: bundle.bundleURL)
+        return try WorktreeProfile(name: name, mode: mode, bundle: bundle.bundleURL)
     }
 
     static var current: WorktreeProfile? {
@@ -38,44 +38,30 @@ struct WorktreeProfile: Sendable {
     let server: WorktreeSyncServer?
     let isSync: Bool
 
-    private static let support = URL.applicationSupportDirectory.resolvingSymlinksInPath()
-
-    private init(id: String, name: String, mode: Mode, bundle: URL) throws {
+    private init(name: String, mode: Mode, bundle: URL) throws {
         self.name = name
-        let root = Self.support.appending(component: id, directoryHint: .isDirectory)
-        workspaceDirectory = root.appending(component: "Workspaces", directoryHint: .isDirectory)
-        try Self.prepare(root)
-        try Self.prepare(workspaceDirectory)
+        workspaceDirectory = try AppStorage.current.directory(.workspaces)
         isSync = mode == .sync
-        let directory = root.appending(component: "Server", directoryHint: .isDirectory)
-        try Self.prepare(directory)
+        let directory = try Self.applicationDirectory().appending(component: "Server", directoryHint: .isDirectory)
         server = try WorktreeSyncServer(
             executable: bundle.appending(path: "Contents/Helpers/r6-sync-server"),
-            directory: directory, localOnly: !isSync)
+            directory: AppStorage.prepare(directory), localOnly: !isSync)
     }
 
-    private static func prepare(_ directory: URL) throws {
-        let files = FileManager.default
-        try files.createDirectory(at: directory, withIntermediateDirectories: true,
-                                  attributes: [.posixPermissions: 0o700])
-        guard try files.attributesOfItem(atPath: directory.path)[.type] as? FileAttributeType == .typeDirectory else {
-            throw WorkspaceIssue("워크트리 전용 폴더가 올바르지 않습니다. " + directory.path)
-        }
+    static func applicationDirectory() throws -> URL {
+        try AppStorage.current.directory()
     }
 
-    // Check the physical parent before creating a package or opening its SQLite database.
+    static func outlineDirectory() throws -> URL {
+        try AppStorage.current.directory(.outlines)
+    }
+
+    @discardableResult
+    static func checkFile(_ url: URL) throws -> Bool {
+        try AppStorage.current.check(url, in: .outlines)
+    }
+
     static func checkWorkspace(_ url: URL) throws {
-        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().pathComponents
-        if let profile = current {
-            guard parent.starts(with: profile.workspaceDirectory.pathComponents) else {
-                throw WorkspaceIssue("\(profile.name)에서는 전용 폴더의 워크스페이스만 열거나 만들 수 있습니다.\n\(profile.workspaceDirectory.path)")
-            }
-        } else {
-            let base = support.pathComponents
-            if parent.starts(with: base), let id = parent.dropFirst(base.count).first,
-               mode(for: id.lowercased()) != nil {
-                throw WorkspaceIssue("이 워크스페이스는 전용 워크트리에서 열어 주세요.")
-            }
-        }
+        try AppStorage.current.check(url, in: .workspaces)
     }
 }

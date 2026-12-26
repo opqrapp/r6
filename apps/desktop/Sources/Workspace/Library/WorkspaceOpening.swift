@@ -17,7 +17,6 @@ extension WorkspaceLibrary {
         let url = try destination(title)
         let store: WorkspaceStore
         if let source {
-            try WorktreeProfile.checkWorkspace(source)
             let lease = try WorkspaceLease(url: source)
             try withExtendedLifetime(lease) {
                 guard try WorkspaceStore.connection(at: source) == nil else { throw WorkspaceStoreError.conflict }
@@ -42,7 +41,6 @@ extension WorkspaceLibrary {
     func open(_ url: URL, asDefault remoteDefault: AccountWorkspace? = nil,
               asRecovery: Bool? = nil, confirm: (String) -> Bool) async throws -> OpenWorkspace {
         try Task.checkCancellation()
-        try WorktreeProfile.checkWorkspace(url)
         let lease = try WorkspaceLease(url: url)
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         guard let existing = try WorkspaceStore.connection(at: url), existing.server == api.server else {

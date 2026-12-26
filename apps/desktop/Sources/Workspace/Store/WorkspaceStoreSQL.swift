@@ -23,6 +23,7 @@ final class WorkspaceSQL {
     var beforeCommit: (@Sendable () throws -> Void)?
 
     init(url: URL, create: Bool) throws {
+        try AppStorage.rejectLinks(url)
         var db: OpaquePointer?
         let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW | (create ? SQLITE_OPEN_CREATE : 0)
         let result = sqlite3_open_v2(url.path, &db, flags, nil)

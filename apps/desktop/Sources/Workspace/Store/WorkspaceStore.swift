@@ -68,7 +68,7 @@ final class WorkspaceStore {
         """
 
     init(url: URL, create: Bool) throws {
-        guard url.isFileURL, !url.lastPathComponent.isEmpty else { throw WorkspaceStoreError.invalidEntry }
+        try WorktreeProfile.checkWorkspace(url)
         // Foundation preserves /var aliases. SQLite NOFOLLOW needs the physical parent path.
         guard let parent = realpath(url.deletingLastPathComponent().path, nil) else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ENOENT)
@@ -76,7 +76,6 @@ final class WorkspaceStore {
         defer { free(parent) }
         let root = URL(fileURLWithFileSystemRepresentation: parent, isDirectory: true, relativeTo: nil)
             .appendingPathComponent(url.lastPathComponent, isDirectory: true)
-        try WorktreeProfile.checkWorkspace(root)
         let assets = root.appendingPathComponent("assets", isDirectory: true)
         let database = root.appendingPathComponent("workspace.sqlite")
         let files = FileManager.default

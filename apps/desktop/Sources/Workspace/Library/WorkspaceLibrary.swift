@@ -24,6 +24,7 @@ struct OpenWorkspace {
 final class WorkspaceLibrary {
     let api: AccountAPI
     private(set) var profile: AccountProfile
+    private let storage: AppStorage
     private let root: URL
     private let deniedKey: String
     private var denied: Set<String> {
@@ -45,14 +46,13 @@ final class WorkspaceLibrary {
         self.api = api
         self.profile = profile
         self.offline = offline
-        let base = WorktreeProfile.current?.workspaceDirectory ?? applicationSupport
-            .appending(component: AppChannel.current.bundleIdentifier).appending(component: "Workspaces")
+        storage = AppStorage(applicationSupport: applicationSupport)
+        let base = try storage.directory(.workspaces)
         let account = SyncEvent.hash(api.server + "\0" + api.userID)
         deniedKey = "r6.deniedWorkspaces." + account
         denied = Set(UserDefaults.standard.stringArray(forKey: deniedKey) ?? [])
-        root = base.appending(component: account, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        root = try AppStorage.prepare(base.appending(component: account, directoryHint: .isDirectory))
+        try checkIndex()
         if FileManager.default.fileExists(atPath: index.path) {
             let size = try index.resourceValues(forKeys: [.fileSizeKey]).fileSize
             guard let size, size <= 16 << 20 else { throw AccountError.size }
@@ -66,16 +66,33 @@ final class WorkspaceLibrary {
         }
     }
 
+    private func checkIndex() throws {
+        try storage.check(index, in: .workspaces)
+        if FileManager.default.fileExists(atPath: index.path) {
+            guard try index.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw WorkspaceIssue("워크스페이스 목록 파일을 확인해 주세요.")
+            }
+        }
+    }
+
+    private func checkLocation(_ item: WorkspaceCopy) throws {
+        guard item.path.hasPrefix("/"), !item.path.utf8.contains(0) else { throw WorkspaceStoreError.corrupt }
+        try storage.check(item.url, in: .workspaces)
+    }
+
     var copies: [WorkspaceCopy] {
         let allowed = Set(profile.organizations.map(\.id))
+        // Preserve inaccessible records and pending registrations on disk.
         return items.filter { copy in
             allowed.contains(copy.organizationID) && !denied.contains(copy.remoteID ?? "") &&
+                (try? checkLocation(copy)) != nil &&
                 FileManager.default.fileExists(atPath: copy.path)
         }
     }
 
     func destination(_ name: String) throws -> URL {
         let folder = root.appending(component: UUID().uuidString, directoryHint: .isDirectory)
+        try storage.check(folder, in: .workspaces)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let base = name.utf8.count <= 180 && !name.hasPrefix(".") && !name.contains("/") && !name.contains(":")
             ? name : "워크스페이스"
@@ -84,6 +101,7 @@ final class WorkspaceLibrary {
 
     func remember(_ item: WorkspaceCopy) throws {
         try Task.checkCancellation()
+        try checkLocation(item)
         var updated = items.filter { $0.path != item.path }
         if item.isDefault == true {
             for index in updated.indices { updated[index].isDefault = nil }
@@ -93,6 +111,7 @@ final class WorkspaceLibrary {
     }
 
     private func saveIndex(_ updated: [WorkspaceCopy]) throws {
+        try checkIndex()
         let data = try JSONEncoder().encode(updated)
         guard data.count <= 16 << 20 else { throw AccountError.size }
         try data.write(to: index, options: .atomic)
@@ -275,6 +294,7 @@ final class WorkspaceLibrary {
     }
 
     func resume(_ item: WorkspaceCopy) async throws -> OpenWorkspace {
+        try checkLocation(item)
         guard item.remoteID == nil else { return try await open(item.url, confirm: { _ in false }) }
         let lease = try WorkspaceLease(url: item.url)
         let registered = try await api.register(organizationID: item.organizationID,

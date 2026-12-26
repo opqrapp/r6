@@ -6,6 +6,7 @@ final class WorkspaceLease {
     private let descriptor: Int32
 
     init(url: URL) throws {
+        try WorktreeProfile.checkWorkspace(url)
         let fd = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
