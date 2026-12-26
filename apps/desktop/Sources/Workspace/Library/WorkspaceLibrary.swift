@@ -16,6 +16,8 @@ final class WorkspaceLibrary {
     private var index: URL { root.appending(component: "copies.json") }
     private var items: [WorkspaceCopy] = []
     private var opening = Set<String>()
+    // A permission change from a live window takes precedence over an older catalog read.
+    private var accessRevision: UInt64 = 0
     private(set) var available: [AccountWorkspace] = []
     private(set) var trash: [AccountWorkspace] = []
     private(set) var offline: Bool
@@ -145,9 +147,11 @@ final class WorkspaceLibrary {
 
     func refresh() async throws {
         lastCatalogCheck = ProcessInfo.processInfo.systemUptime
+        let revision = accessRevision
         do {
             let current = try await api.me()
             try Task.checkCancellation()
+            guard revision == accessRevision else { return }
             try await applyProfile(current)
             try Task.checkCancellation()
             let groups = current.organizationsByID
@@ -162,6 +166,9 @@ final class WorkspaceLibrary {
                 deleted = []
             }
             try Task.checkCancellation()
+            guard revision == accessRevision else { return }
+            // A workspace detail request may still be in flight with the previous grant.
+            accessRevision += 1
             trash = deleted.filter { allowed($0) }
             let removed = Set(trash.map(\.id))
             denied.formUnion(items.compactMap(\.remoteID).filter { removed.contains($0) })
@@ -193,6 +200,7 @@ final class WorkspaceLibrary {
     }
 
     func changeAccess(_ access: CollaborationAccess, for id: String) throws {
+        accessRevision += 1
         if let index = available.firstIndex(where: { $0.id == id }) {
             available[index].role = access.role
             available[index].inherited = access.inherited
@@ -244,6 +252,7 @@ final class WorkspaceLibrary {
 
     // Keep pending edits on disk, but never use a previously rejected copy as an offline fallback.
     func revoke(_ id: String) {
+        accessRevision += 1
         available.removeAll { $0.id == id }
         if items.contains(where: { $0.remoteID == id }) { denied.insert(id) }
     }
@@ -268,6 +277,7 @@ final class WorkspaceLibrary {
     // The write succeeded. A dropped connection before the next /me must not revive old access.
     func recordMembership(_ group: AccountOrganization, joined: Bool) async throws {
         guard group.id != profile.personalOrganizationID else { throw AccountError.invalid }
+        accessRevision += 1
         var groups = profile.organizations.filter { $0.id != group.id }
         if joined { groups.append(group) }
         let next = AccountProfile(userID: profile.userID, email: profile.email,
@@ -277,9 +287,15 @@ final class WorkspaceLibrary {
     }
 
     func verifiedWorkspace(_ id: String, restoreAccess: Bool = true) async throws -> AccountWorkspace {
+        let revision = accessRevision
         do {
             let remote = try await api.workspace(id)
             try Task.checkCancellation()
+            if revision != accessRevision {
+                guard !denied.contains(id), available.first(where: { $0.id == id })?.access == remote.access else {
+                    throw CancellationError()
+                }
+            }
             _ = try binding(for: remote)
             // A preview response may arrive after a newer revocation.
             if restoreAccess { denied.remove(id) }

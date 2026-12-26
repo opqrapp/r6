@@ -43,6 +43,7 @@ func checkOrganizationManagement(owner: WorkspaceLibrary, directory: URL) async 
     try await checkMemberPermissions(other, in: group.id, admin: admin.userID)
     if sync {
         try await checkOrganizationEditor(opened, owner: owner, other: other)
+        try await checkRevocationDuringRefresh(other, workspace: opened.binding.workspace)
     } else {
         guard other.choices.isEmpty else { throw WorkspaceIssue("미게시 공간이 다른 멤버에게 노출되었습니다.") }
     }
@@ -140,6 +141,31 @@ private func checkOrganizationEditor(_ opened: OpenWorkspace, owner: WorkspaceLi
     try await WorkspaceSync(store: opened.store, endpoint: receiver).synchronize()
     guard try opened.store.entries().contains(where: { $0.id == document.id }) else {
         throw WorkspaceIssue("멤버의 편집이 관리자에게 반영되지 않았습니다.")
+    }
+}
+
+@MainActor
+private func checkRevocationDuringRefresh(_ member: WorkspaceLibrary, workspace: String) async throws {
+    // Simulate a sync worker receiving 404 while the catalog request still returns a visible space.
+    var api = member.api
+    weak var pending: WorkspaceLibrary?
+    api.onProfile = { _, _ in
+        pending?.revoke(workspace)
+        pending = nil
+    }
+    let library = try WorkspaceLibrary(api: api, profile: member.profile, offline: false)
+    guard library.copies.contains(where: { $0.remoteID == workspace }) else { throw SyncFailure.invalid }
+    pending = library
+    try await library.refresh()
+    let offline = try WorkspaceLibrary(api: member.api, profile: member.profile, offline: true)
+    guard library.choices.isEmpty, offline.copies.isEmpty else {
+        throw WorkspaceIssue("늦게 도착한 목록이 회수된 오프라인 사본을 다시 노출했습니다.")
+    }
+
+    // Only a new request after the revocation may confirm that access was granted again.
+    try await library.refresh()
+    guard library.choices.contains(where: { $0.id == workspace && $0.copy != nil }) else {
+        throw WorkspaceIssue("새 요청으로 확인한 조직 멤버의 접근 권한이 복구되지 않았습니다.")
     }
 }
 

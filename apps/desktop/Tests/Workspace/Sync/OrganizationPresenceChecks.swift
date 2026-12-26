@@ -12,6 +12,7 @@ func checkOrganizationPresence(_ opened: OpenWorkspace, owner: WorkspaceLibrary,
     guard let choice = other.choices.first(where: { $0.id == scope.workspace }),
           choice.sharedAccess?.role == .editor else { throw SyncFailure.invalid }
     let copy = try await other.openChoice(choice)
+    try await checkRoleDuringRefresh(other, workspace: choice.id)
     guard let document = try copy.store.entries().first(where: { $0.kind == .document }) else {
         throw SyncFailure.invalid
     }
@@ -43,4 +44,26 @@ func checkOrganizationPresence(_ opened: OpenWorkspace, owner: WorkspaceLibrary,
     try await other.refresh()
     guard other.choices.allSatisfy({ $0.organizationID != group }) else { throw SyncFailure.invalid }
     print("열린 창의 직접 공유에서 조직 권한 전환과 멤버 제거에 따른 접근 종료 통과")
+}
+
+@MainActor
+private func checkRoleDuringRefresh(_ guest: WorkspaceLibrary, workspace: String) async throws {
+    var api = guest.api
+    weak var pending: WorkspaceLibrary?
+    let viewer = CollaborationAccess(role: .viewer, documentID: nil)
+    api.onProfile = { _, _ in
+        try pending?.changeAccess(viewer, for: workspace)
+        pending = nil
+    }
+    let library = try WorkspaceLibrary(api: api, profile: guest.profile, offline: false)
+    try await library.refresh()
+    guard library.choices.first?.sharedAccess?.role == .editor else { throw SyncFailure.invalid }
+    pending = library
+    try await library.refresh()
+    let offline = try WorkspaceLibrary(api: guest.api, profile: guest.profile, offline: true)
+    guard library.choices.first?.sharedAccess == viewer, offline.choices.first?.sharedAccess == viewer else {
+        throw WorkspaceIssue("새로 고침 도중 받은 보기 전용 권한이 이전 편집 권한으로 덮어써졌습니다.")
+    }
+    try await library.refresh()
+    guard library.choices.first?.sharedAccess?.role == .editor else { throw SyncFailure.invalid }
 }
