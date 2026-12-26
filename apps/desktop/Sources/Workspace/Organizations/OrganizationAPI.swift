@@ -90,7 +90,7 @@ extension AccountAPI {
             throw WorkspaceIssue("조직이나 멤버를 찾을 수 없거나 접근 권한이 없습니다.")
         } catch AccountError.rejected(403) {
             throw WorkspaceIssue("이 조직에서 해당 작업을 할 권한이 없습니다.")
-        } catch AccountError.rejected(507) {
+        } catch AccountError.workspaceLimit {
             throw WorkspaceIssue("계정당 조직 수 또는 조직당 멤버 수 한도에 도달했습니다.")
         }
     }

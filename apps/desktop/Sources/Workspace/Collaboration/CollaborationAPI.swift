@@ -67,6 +67,8 @@ extension AccountAPI {
             throw WorkspaceIssue("공유 대상을 찾을 수 없습니다. 상대방이 같은 서버에 Google 계정으로 로그인했는지 확인하세요.")
         } catch AccountError.rejected(409) {
             throw WorkspaceIssue("이미 상위 권한이 있거나 변경할 수 없는 계정입니다. 공유 범위와 계정을 확인하세요.")
+        } catch AccountError.workspaceLimit {
+            throw WorkspaceIssue("워크스페이스의 공유 수 또는 상대방이 공유받은 항목 수가 한도에 도달했습니다.")
         }
     }
 

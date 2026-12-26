@@ -2,6 +2,7 @@ import Foundation
 
 enum AccountError: LocalizedError, Equatable {
     case authentication, notFound, invalid, size, configuration, browser, timeout, differentUser
+    case workspaceLimit, storageLimit
     case rejected(Int)
 
     var errorDescription: String? {
@@ -16,7 +17,8 @@ enum AccountError: LocalizedError, Equatable {
         case .differentUser: "이전에 열어 둔 문서가 있습니다. 같은 Google 계정으로 다시 로그인하세요."
         case .rejected(409): "요청한 워크스페이스의 등록 정보가 일치하지 않습니다."
         case .rejected(429): "요청이 너무 많습니다. 잠시 후 다시 시도하세요."
-        case .rejected(507): "서버의 저장 공간이 부족합니다."
+        case .workspaceLimit: "조직에서 만들 수 있는 워크스페이스 수가 한도에 도달했습니다."
+        case .storageLimit: "서버의 저장 공간이 부족합니다."
         case .rejected(let status): "서버에서 요청을 처리하지 못했습니다 (\(status))."
         }
     }
@@ -53,6 +55,16 @@ enum AccountHTTP {
         catch { throw AccountError.invalid }
     }
 
+    static func serverError(status: Int, data: Data) -> AccountError {
+        let code = (try? decode([String: String].self, from: data))?["error"]
+        switch (status, code) {
+        case (503, "google-not-configured"): return .configuration
+        case (507, "workspace-limit"): return .workspaceLimit
+        case (507, "storage-limit"): return .storageLimit
+        default: return .rejected(status)
+        }
+    }
+
     static func send(_ method: String, server: String, path: String, token: String? = nil,
                      query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
         try Task.checkCancellation()
@@ -83,7 +95,7 @@ enum AccountHTTP {
         switch http.statusCode {
         case 401: throw AccountError.authentication
         case 404: throw AccountError.notFound
-        case 200...299, 503: break
+        case 200...299, 503, 507: break
         default: throw AccountError.rejected(http.statusCode)
         }
         guard response.expectedContentLength <= limit else { throw AccountError.size }
@@ -93,12 +105,7 @@ enum AccountHTTP {
             data.append(byte)
         }
         try Task.checkCancellation()
-        if http.statusCode == 503 {
-            if let value = try? decode([String: String].self, from: data), value["error"] == "google-not-configured" {
-                throw AccountError.configuration
-            }
-            throw AccountError.rejected(503)
-        }
+        if http.statusCode >= 400 { throw serverError(status: http.statusCode, data: data) }
         return data
     }
 }

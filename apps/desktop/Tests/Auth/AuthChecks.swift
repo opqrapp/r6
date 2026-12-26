@@ -54,6 +54,16 @@ private func checkAccountDecoding() throws {
     let data = Data(#"{"userID":"u","sessionToken":"t","expiresAt":"2026-01-01T00:00:00.123456Z"}"#.utf8)
     let credentials = try AccountHTTP.decode(AccountCredentials.self, from: data)
     precondition(credentials.expiresAt > result.expiresAt)
+
+    let capacity = Data(#"{"error":"workspace-limit"}"#.utf8)
+    let storage = Data(#"{"error":"storage-limit"}"#.utf8)
+    let google = Data(#"{"error":"google-not-configured"}"#.utf8)
+    precondition(AccountHTTP.serverError(status: 507, data: capacity) == .workspaceLimit)
+    precondition(AccountHTTP.serverError(status: 507, data: storage) == .storageLimit)
+    precondition(AccountHTTP.serverError(status: 507, data: google) == .rejected(507))
+    precondition(AccountHTTP.serverError(status: 507, data: Data()) == .rejected(507))
+    precondition(AccountHTTP.serverError(status: 503, data: google) == .configuration)
+    precondition(AccountHTTP.serverError(status: 503, data: capacity) == .rejected(503))
 }
 
 @MainActor
