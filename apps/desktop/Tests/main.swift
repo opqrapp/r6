@@ -14,6 +14,19 @@ if CommandLine.arguments.contains("--history-memory") {
 let testSession = AuthSession()
 let testDocuments = AuthDocumentController(session: testSession)
 precondition(NSDocumentController.shared === testDocuments)
+if CommandLine.arguments.contains("--panes") {
+    Task { @MainActor in
+        do {
+            try await checkWorkspacePanes()
+            if CommandLine.arguments.contains("--benchmark") { try checkPanePerformance() }
+            exit(EXIT_SUCCESS)
+        } catch {
+            FileHandle.standardError.write(Data("패널 검사 실패 \(error)\n".utf8))
+            exit(EXIT_FAILURE)
+        }
+    }
+    RunLoop.main.run()
+}
 if CommandLine.arguments.contains("--check-worktree") {
     Task { @MainActor in
         do {
@@ -277,6 +290,8 @@ try checkWorkspaceRankMigration()
 try checkSyncEndpoint()
 Task { @MainActor in
     do {
+        try await checkWorkspacePanes()
+        if CommandLine.arguments.contains("--benchmark") { try checkPanePerformance() }
         try await checkWorkspaceNavigationWindow()
         try await checkWorkspaceFind()
         try checkBloodGrammar()

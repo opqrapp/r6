@@ -1,7 +1,7 @@
 import AppKit
 
 // Stop the writer after enqueue. Bound both waits so a deadlock fails the test.
-private final class CommitGate: Sendable {
+final class CommitGate: Sendable {
     private let entered = DispatchSemaphore(value: 0)
     private let release = DispatchSemaphore(value: 0)
 
