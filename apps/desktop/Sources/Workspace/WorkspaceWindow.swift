@@ -71,7 +71,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     func updateName(_ name: String) {
         displayName = name
-        window?.title = WorktreeProfile.current == nil ? name : "\(AppChannel.current.name) · \(name)"
+        window?.title = AppChannel.current == .prod ? name : "\(AppChannel.current.name) · \(name)"
         panel.updateName(name)
     }
 

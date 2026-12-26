@@ -35,13 +35,14 @@ extension WorkspaceWindow {
     // The save panel already confirmed replacement. Stage the full copy first
     // so a failed export leaves the existing file readable.
     func saveAttachmentCopy(_ source: URL, to target: URL) throws {
+        let inPlace = try OutlineFiles.editsInPlace(target)
         let files = FileManager.default
         guard files.fileExists(atPath: target.path) else {
             return try files.copyItem(at: source, to: target)
         }
         var relation = FileManager.URLRelationship.other
         try files.getRelationship(&relation, ofDirectoryAt: store.url, toItemAt: target)
-        guard relation == .other,
+        guard relation == .other, inPlace || target.pathExtension.lowercased() != "r6",
               try target.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
             throw WorkspaceIssue("다른 파일이나 위치를 선택해 주세요.")
         }
@@ -58,8 +59,10 @@ extension WorkspaceWindow {
             let original = try attachmentURL(part)
             // Quick Look needs a filename extension. Keep external tools away from the shared original.
             let files = FileManager.default
-            let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            try files.createDirectory(at: directory, withIntermediateDirectories: false)
+            let root = try WorktreeProfile.applicationDirectory()
+            let directory = root.appending(component: ".preview-" + UUID().uuidString, directoryHint: .isDirectory)
+            try files.createDirectory(at: directory, withIntermediateDirectories: false,
+                                      attributes: [.posixPermissions: 0o700])
             defer { try? files.removeItem(at: directory) }
             let mime = try store.assetFormat(original.lastPathComponent)
             let name = Self.attachmentFilename(part.name, mime: mime)

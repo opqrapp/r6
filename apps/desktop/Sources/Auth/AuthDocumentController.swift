@@ -42,18 +42,20 @@ final class AuthDocumentController: NSDocumentController {
 
     override func makeDocument(withContentsOf url: URL, ofType typeName: String) throws -> NSDocument {
         guard session.isAuthenticated else { throw CocoaError(.userCancelled) }
-        return try super.makeDocument(withContentsOf: url, ofType: typeName)
+        return try super.makeDocument(withContentsOf: OutlineFiles.editingURL(url), ofType: typeName)
     }
 
     override func makeDocument(for url: URL?, withContentsOf source: URL,
                                ofType typeName: String) throws -> NSDocument {
         guard session.isAuthenticated else { throw CocoaError(.userCancelled) }
-        return try super.makeDocument(for: url, withContentsOf: source, ofType: typeName)
+        let files = try OutlineFiles.restoring(target: url, source: source)
+        return try super.makeDocument(for: files.target, withContentsOf: files.source, ofType: typeName)
     }
 
     override func duplicateDocument(withContentsOf url: URL, copying: Bool,
                                     displayName: String?) throws -> NSDocument {
         guard session.isAuthenticated else { throw CocoaError(.userCancelled) }
+        try WorktreeProfile.checkFile(url)
         return try super.duplicateDocument(withContentsOf: url, copying: copying, displayName: displayName)
     }
 
@@ -92,12 +94,16 @@ final class AuthDocumentController: NSDocumentController {
             request.completion(document, existing, error)
         }
         // Session changes can happen while NSFileCoordinator is resolving the URL.
-        if request.restoring {
-            super.reopenDocument(for: request.target, withContentsOf: request.source,
-                                 display: false, completionHandler: finish)
-        } else {
-            super.openDocument(withContentsOf: request.source, display: false, completionHandler: finish)
-        }
+        do {
+            if request.restoring {
+                let files = try OutlineFiles.restoring(target: request.target, source: request.source)
+                super.reopenDocument(for: files.target, withContentsOf: files.source,
+                                     display: false, completionHandler: finish)
+            } else {
+                let url = try OutlineFiles.editingURL(request.source)
+                super.openDocument(withContentsOf: url, display: false, completionHandler: finish)
+            }
+        } catch { finish(nil, false, error) }
     }
 
     @discardableResult
