@@ -208,7 +208,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
             if case .authentication = failure { session.expire(api) }
             else { revoke(window) }
         }
-        try window.syncUI.authorize(SyncEndpoint(api: api, binding: binding))
+        try window.syncUI.authorize(SyncEndpoint(api: api, binding: binding, accessChecks: library.workspaceChecks))
     }
 
     func revoke(_ controller: WorkspaceWindow) {

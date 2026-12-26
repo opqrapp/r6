@@ -66,6 +66,7 @@ struct SyncEndpoint: Sendable {
     }
 
     let binding: SyncBinding
+    private(set) var accessChecks: WorkspaceAccessChecks?
     private let root: URL
     private let token: String
 
@@ -84,11 +85,12 @@ struct SyncEndpoint: Sendable {
         root = url.appending(path: "v1/workspaces").appending(component: binding.workspace)
     }
 
-    init(api: AccountAPI, binding: SyncBinding) throws {
+    init(api: AccountAPI, binding: SyncBinding, accessChecks: WorkspaceAccessChecks? = nil) throws {
         guard api.server == binding.server, api.userID == binding.account?.userID,
               binding.account?.localOnly == false else { throw SyncFailure.authentication }
         try self.init(server: api.server, workspace: binding.workspace,
                       token: api.sessionToken, account: binding.account)
+        self.accessChecks = accessChecks
     }
 
     func request(_ method: String, _ path: String, query: [URLQueryItem] = []) throws -> URLRequest {
@@ -170,6 +172,21 @@ struct SyncEndpoint: Sendable {
         }
         try WorkspaceStore.validateTree(entries)
         return entries
+    }
+
+    // A poll can return a denial from before the user rejoined. Only in that case
+    // repeat the read once without waiting, preserving the original cursor.
+    @MainActor
+    func currentChanges(after cursor: Int64, wait: Bool) async throws -> SyncPage {
+        guard let accessChecks else { return try await changes(after: cursor, wait: wait) }
+        let check = accessChecks.begin(binding.workspace)
+        defer { accessChecks.finish(check) }
+        do {
+            return try await changes(after: cursor, wait: wait)
+        } catch SyncFailure.rejected(404) where !accessChecks.isCurrent(check) {
+            try Task.checkCancellation()
+            return try await changes(after: cursor)
+        }
     }
 
     func changes(after cursor: Int64, wait: Bool = false) async throws -> SyncPage {

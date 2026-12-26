@@ -5,6 +5,7 @@ import AppKit
 @MainActor
 func checkOrganizationPresence(_ opened: OpenWorkspace, owner: WorkspaceLibrary,
                                other: WorkspaceLibrary) async throws {
+    try checkOverlappingWorkspaceRequests()
     let scope = ShareScope(workspace: opened.binding.workspace, document: nil)
     guard let group = opened.binding.account?.organizationID else { throw SyncFailure.invalid }
     _ = try await owner.api.share(scope, with: other.profile.email, as: .editor)
@@ -45,6 +46,31 @@ func checkOrganizationPresence(_ opened: OpenWorkspace, owner: WorkspaceLibrary,
     try await other.refresh()
     guard other.choices.allSatisfy({ $0.organizationID != group }) else { throw SyncFailure.invalid }
     print("열린 창의 직접 공유에서 조직 권한 전환과 멤버 제거에 따른 접근 종료 통과")
+}
+
+@MainActor
+private func checkOverlappingWorkspaceRequests() throws {
+    let checks = WorkspaceAccessChecks()
+    let beforeLeaving = checks.begin("A")
+    let duringAbsence = checks.begin("A")
+    let other = checks.begin("B")
+    checks.confirm(["A"], through: beforeLeaving)
+    checks.finish(beforeLeaving)
+    // An earlier success or a later request for B cannot supersede a genuine removal.
+    guard checks.isCurrent(duringAbsence) else { throw SyncFailure.invalid }
+    let rejoined = checks.begin("A")
+    let nextRemoval = checks.begin("A")
+    checks.confirm(["A"], through: rejoined)
+    checks.finish(rejoined)
+    guard !checks.isCurrent(duringAbsence), checks.isCurrent(other), checks.isCurrent(nextRemoval) else {
+        throw WorkspaceIssue("재가입 확인 전의 접근 거부가 열린 창을 닫을 수 있습니다.")
+    }
+    let catalog = checks.latest
+    let afterCatalog = checks.begin("B")
+    checks.confirm(["B"], through: catalog)
+    guard !checks.isCurrent(other), checks.isCurrent(afterCatalog), checks.isCurrent(nextRemoval) else {
+        throw WorkspaceIssue("새 목록에서 다시 보이는 공간을 닫을 수 있습니다.")
+    }
 }
 
 @MainActor

@@ -124,7 +124,7 @@ final class WorkspaceSync {
         while true {
             try await ensureCurrent()
             let cursor = try store.syncCursor()
-            let page = try await endpoint.changes(after: cursor, wait: longPoll)
+            let page = try await endpoint.currentChanges(after: cursor, wait: longPoll)
             longPoll = false
             try await ensureCurrent()
             waiting = false

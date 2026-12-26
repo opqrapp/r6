@@ -18,6 +18,7 @@ final class WorkspaceLibrary {
     private var opening = Set<String>()
     // A permission change from a live window takes precedence over an older catalog read.
     private(set) var accessRevision: UInt64 = 0
+    let workspaceChecks = WorkspaceAccessChecks()
     private(set) var available: [AccountWorkspace] = []
     private(set) var trash: [AccountWorkspace] = []
     private(set) var offline: Bool
@@ -148,6 +149,7 @@ final class WorkspaceLibrary {
     func refresh(onCacheFailure: (Error) throws -> Void = { throw $0 }) async throws {
         lastCatalogCheck = ProcessInfo.processInfo.systemUptime
         let revision = accessRevision
+        let earlier = workspaceChecks.latest
         do {
             let current = try await api.me()
             try Task.checkCancellation()
@@ -174,6 +176,7 @@ final class WorkspaceLibrary {
             denied.formUnion(items.compactMap(\.remoteID).filter { removed.contains($0) })
             available = remote.filter { allowed($0) && !removed.contains($0.id) }
             let visible = Set(available.map(\.id))
+            workspaceChecks.confirm(visible, through: earlier)
             for item in items where item.access?.role == .viewer || item.access?.role == .editor {
                 if let id = item.remoteID, !visible.contains(id) { denied.insert(id) }
             }
@@ -305,6 +308,8 @@ final class WorkspaceLibrary {
 
     func verifiedWorkspace(_ id: String, restoreAccess: Bool = true) async throws -> AccountWorkspace {
         let revision = accessRevision
+        let check = workspaceChecks.begin(id)
+        defer { workspaceChecks.finish(check) }
         do {
             let remote = try await api.workspace(id)
             try Task.checkCancellation()
@@ -325,10 +330,12 @@ final class WorkspaceLibrary {
                 // Confirming the same role also supersedes any earlier presence response.
                 accessRevision += 1
                 denied.remove(id)
+                workspaceChecks.confirm([id], through: check)
             }
             return remote
         } catch AccountError.notFound, AccountError.rejected(403) {
             try Task.checkCancellation()
+            guard workspaceChecks.isCurrent(check) else { throw CancellationError() }
             revoke(id)
             throw AccountError.notFound
         }

@@ -58,9 +58,19 @@ final class CommentSync {
                     wait = true
                 } catch {
                     if Task.isCancelled { return }
+                    let checks = endpoint.accessChecks
+                    let check = checks?.begin(endpoint.binding.workspace)
                     let denied = await accessFailure(error)
+                    var superseded = false
+                    if let checks, let check { superseded = !checks.finish(check) }
                     guard !Task.isCancelled else { return }
                     if let denied {
+                        // The HEAD used to confirm a missing workspace can predate rejoining it.
+                        if case .rejected(404) = denied, superseded {
+                            wait = false
+                            refreshRequested = true
+                            continue
+                        }
                         task = nil
                         onAccessFailure?(denied)
                         return
