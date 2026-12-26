@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkFocus() throws {
+    try checkIndentShortcutFocus()
     let data = Data(#"{"version":1,"rows":[{"id":1,"parent":0,"text":"전"},{"id":2,"parent":0,"text":"결정"},{"id":3,"parent":2,"text":"발송"},{"id":4,"parent":3,"text":"목요일"},{"id":5,"parent":0,"text":"후"}]}"#.utf8)
     try editor.load(data)
     editor.setSelectedRange(NSRange(location: 2, length: 0))
@@ -63,4 +64,32 @@ func checkFocus() throws {
     type("다시")
     try check("다시")
     print("중첩 집중, 접힘 복원, 숨은 형제 보호와 실행 취소 통과")
+}
+
+@MainActor
+private func checkIndentShortcutFocus() throws {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 480),
+                          styleMask: .titled, backing: .buffered, defer: false)
+    let editor = OutlineEditor(frame: NSRect(x: 160, y: 0, width: 440, height: 480))
+    let search = NSSearchField(frame: NSRect(x: 0, y: 0, width: 160, height: 24))
+    window.contentView?.addSubview(search)
+    window.contentView?.addSubview(editor)
+    let first = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "앞")])
+    let code = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code),
+                                                .init(type: .text, text: "한\n둘")])
+    try editor.loadWorkspace([first, code])
+    editor.setSelectedRange(NSRange(location: editor.lines[1].start, length: 0))
+    for (key, keyCode, depth) in [("]", UInt16(30), 1), ("[", UInt16(33), 0)] {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                     windowNumber: window.windowNumber, context: nil, characters: key,
+                                     charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCode)!
+        let before = try editor.workspaceRows()
+        precondition(window.makeFirstResponder(search))
+        _ = window.performKeyEquivalent(with: event)
+        let unchanged = try editor.workspaceRows()
+        precondition(unchanged == before)
+        precondition(window.makeFirstResponder(editor))
+        precondition(window.performKeyEquivalent(with: event))
+        precondition(editor.outline.rows[1].depth == depth)
+    }
 }
