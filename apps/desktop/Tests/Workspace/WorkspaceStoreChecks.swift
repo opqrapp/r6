@@ -1,6 +1,7 @@
 import Foundation
 
 @MainActor func checkWorkspaceStore() throws {
+    try checkWorkspaceRowJSON()
     func reject(_ action: () throws -> Void, line: UInt = #line) {
         do {
             try action()
@@ -103,6 +104,16 @@ import Foundation
     }
     let targetBefore = try store.load(target.id)
     reject { _ = try store.save(doc.id, revision: revision, rows: targetBefore.rows) }
+    try check(try store.saveContent(doc.id, revision: revision, rows: [edited[1]]) == revision)
+    var changed = edited[1]
+    changed.content.append(link)
+    for invalid in [[], [changed, changed], [changed, targetBefore.rows[0]], [changed, WorkspaceStore.blankRow()]] {
+        reject { _ = try store.saveContent(doc.id, revision: revision, rows: invalid) }
+    }
+    try check(try other.load(doc.id).rows == edited)
+    revision = try store.saveContent(doc.id, revision: revision, rows: [changed])
+    try check(try other.load(doc.id).rows == [first, changed, edited[2]])
+    revision = try store.saveContent(doc.id, revision: revision, rows: [edited[1]])
     func transfer(_ toRevision: Int64, copy: Bool) throws {
         try store.transfer(row: first.id, from: doc.id, revision: revision,
                            to: target.id, targetRevision: toRevision, copy: copy)
@@ -133,6 +144,7 @@ import Foundation
     let moved = try other.load(target.id)
     try check(Array(moved.rows.suffix(2)) == Array(edited.prefix(2)))
     try check(try store.db.one("SELECT count(*) FROM row_assets") { try $0.number(0) } == 3)
+    try checkSiblingPositions(store)
 
     let assetLocation = try store.assetURL(asset)
     try files.removeItem(at: assetLocation)
@@ -143,4 +155,26 @@ import Foundation
     try store.db.run("UPDATE rows SET parent_id=id WHERE id=?", [first.id])
     reject { _ = try other.load(target.id) }
     print("워크스페이스 재열기, 계층, 원본·링크, 판 충돌과 가지 이동 원자성 통과")
+}
+
+@MainActor
+private func checkSiblingPositions(_ store: WorkspaceStore) throws {
+    let original = [WorkspaceStore.blankRow()] + ["첫째", "둘째", "셋째"].map {
+        WorkspaceRow(depth: 1, content: [.init(type: .text, text: $0)])
+    }
+    let document = try store.create(.document, name: "순서", parent: nil, rows: original)
+    var inserted = original
+    inserted.insert(WorkspaceRow(depth: 1, content: [.init(type: .text, text: "추가")]), at: 1)
+    // Even the general save path must leave every unaffected sibling untouched.
+    try store.db.execute("""
+        CREATE TEMP TRIGGER reject_rewrite BEFORE UPDATE ON rows
+        BEGIN SELECT RAISE(ABORT, '불필요한 형제 변경'); END;
+        """)
+    let revision = try store.save(document.id, revision: document.revision, rows: inserted)
+    let shifted = try store.load(document.id)
+    precondition(shifted.rows == inserted && shifted.revision == revision)
+    _ = try store.save(document.id, revision: revision, rows: original)
+    let removed = try store.load(document.id)
+    precondition(removed.rows == original)
+    try store.db.execute("DROP TRIGGER reject_rewrite")
 }

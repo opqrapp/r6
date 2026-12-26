@@ -11,9 +11,9 @@ extension WorkspaceStore {
 
     static func readBinding(_ db: WorkspaceSQL) throws -> SyncBinding? {
         let version = try db.one("SELECT version FROM workspace") { try $0.number(0) }
-        if version == 1 { return nil }
-        guard version == 2 || version == 3 else { throw WorkspaceStoreError.corrupt }
-        let account: WorkspaceAccount? = version == 3 ? try db.one(
+        if version == 1 || version == 4 { return nil }
+        guard [2, 3, 5, 6].contains(version) else { throw WorkspaceStoreError.corrupt }
+        let account: WorkspaceAccount? = (version == 3 || version == 6) ? try db.one(
             "SELECT user_id,organization_id,local_only FROM account_binding"
         ) {
             try WorkspaceAccount(userID: $0.string(0), organizationID: $0.string(1),
@@ -31,7 +31,7 @@ extension WorkspaceStore {
                 user_id TEXT NOT NULL, organization_id TEXT NOT NULL,
                 local_only INTEGER NOT NULL CHECK(local_only IN (0,1))
             ) STRICT;
-            UPDATE workspace SET version=3;
+            UPDATE workspace SET version=6;
             """)
         try db.run("INSERT INTO account_binding VALUES(?,?,?)",
                    [account.userID, account.organizationID, account.localOnly ? "1" : "0"])

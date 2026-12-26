@@ -1,5 +1,6 @@
 import Foundation
 
+@MainActor
 extension WorkspaceStore {
     // Pull is the only acknowledgement path. An HTTP response can skip unrelated
     // events or arrive after a newer local save has already changed the same row.
@@ -102,13 +103,13 @@ extension WorkspaceStore {
         }
         for row in change.rows {
             guard UUID(uuidString: row.id)?.uuidString == row.id, seen.insert(row.id).inserted,
-                  row.position >= 0 else { throw SyncFailure.invalid }
+                  RowRank.valid(row.rank) else { throw SyncFailure.invalid }
             let parts = try row.content.map { part in
                 var part = part
                 part.assetID = try part.assetID.map(resolve)
                 return part
             }
-            try applyRemoteRow(SyncRow(id: row.id, parent: row.parent, position: row.position, content: parts),
+            try applyRemoteRow(SyncRow(id: row.id, parent: row.parent, rank: row.rank, content: parts),
                                document: change.id)
         }
         let stored = try snapshot(change.id)

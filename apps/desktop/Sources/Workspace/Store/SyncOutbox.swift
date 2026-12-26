@@ -1,8 +1,7 @@
 import Foundation
 
 extension WorkspaceStore {
-    // Version 1 is a local-only workspace. Version 2 must not be written by
-    // previous app versions that would omit the outbox transaction.
+    // Versions 4, 5 and 6 store fractional sibling ranks in local, synced and account copies.
     private static let syncSchema = """
         CREATE TABLE sync_state (
             server TEXT NOT NULL, workspace TEXT NOT NULL, cursor INTEGER NOT NULL CHECK(cursor>=0)
@@ -15,10 +14,10 @@ extension WorkspaceStore {
         ) STRICT;
         CREATE TABLE sync_pending (
             entry TEXT REFERENCES entries(id), position INTEGER REFERENCES sync_outbox(position) ON DELETE CASCADE,
-            content_only INTEGER NOT NULL, PRIMARY KEY(entry,position)
+            mergeable INTEGER NOT NULL, PRIMARY KEY(entry,position)
         ) STRICT;
         CREATE INDEX sync_position ON sync_pending(position);
-        UPDATE workspace SET version=2;
+        UPDATE workspace SET version=5;
         """
 
     func syncBinding() throws -> SyncBinding? {
@@ -62,7 +61,7 @@ extension WorkspaceStore {
     func checkSeedSize() throws {
         let (entries, rows, bytes) = try db.one("""
             SELECT (SELECT count(*) FROM entries), coalesce(max(n),0), coalesce(sum(bytes),0)
-            FROM (SELECT count(*) AS n, sum(length(CAST(content AS BLOB))+64) AS bytes
+            FROM (SELECT count(*) AS n, sum(length(CAST(content AS BLOB))+64+length(rank)) AS bytes
                   FROM rows GROUP BY document_id)
             """) { try ($0.number(0), $0.number(1), $0.number(2)) }
         guard entries <= SyncOperation.maxEntries, rows <= SyncOperation.maxRows,
@@ -78,7 +77,7 @@ extension WorkspaceStore {
                 DROP TABLE sync_outbox;
                 DROP TABLE sync_versions;
                 DROP TABLE sync_state;
-                UPDATE workspace SET version=1;
+                UPDATE workspace SET version=4;
                 """)
         }
     }
@@ -102,7 +101,7 @@ extension WorkspaceStore {
         var rows: [SyncRow] = []
         var removed: [String] = []
         var layoutChanged = false
-        var contentOnly: Bool { !layoutChanged && removed.isEmpty && !rows.isEmpty }
+        var mergeable: Bool { !layoutChanged && removed.isEmpty && !rows.isEmpty }
     }
 
     // All user writes pass here. The signal is dispensable, the durable edit is not.
@@ -152,12 +151,13 @@ extension WorkspaceStore {
         }
         let changes = try edits.map { edit in
             let rows = try edit.rows.map { row in
+                guard row.content.contains(where: { $0.assetID != nil }) else { return row }
                 let content = try row.content.map { part in
                     var part = part
                     part.assetID = try part.assetID.map(hash)
                     return part
                 }
-                return SyncRow(id: row.id, parent: row.parent, position: row.position, content: content)
+                return SyncRow(id: row.id, parent: row.parent, rank: row.rank, content: content)
             }
             let base = try syncVersion(edit.id)
             return try db.one("SELECT kind,parent,name,asset_id FROM entries WHERE id=?", [edit.id]) {
@@ -167,7 +167,7 @@ extension WorkspaceStore {
         }
         let operation = SyncOperation(workspace: workspace, operation: UUID().uuidString, seed: seed,
                                       changes: changes, assets: assets.values.sorted { $0.hash < $1.hash })
-        let payload = try operation.encoded()
+        let payload = try operation.outboxPayload()
         if seed {
             guard payload.utf8.count <= SyncOperation.maxBytes else { throw SyncFailure.size }
             for asset in operation.assets { try asset.validate() }
@@ -175,8 +175,8 @@ extension WorkspaceStore {
         let position = try db.one("INSERT INTO sync_outbox(operation,payload) VALUES(?,?) RETURNING position",
                                   [operation.operation, payload]) { try $0.number(0) }
         for edit in edits {
-            let onlyContent = !seed && edits.count == 1 && edit.contentOnly
-            try db.run("INSERT INTO sync_pending VALUES(?,?,?)", [edit.id, String(position), onlyContent ? "1" : "0"])
+            let canMerge = !seed && edits.count == 1 && edit.mergeable && changes[0].base != nil
+            try db.run("INSERT INTO sync_pending VALUES(?,?,?)", [edit.id, String(position), canMerge ? "1" : "0"])
             try setSyncVersion(edit.id, operation.operation)
         }
     }

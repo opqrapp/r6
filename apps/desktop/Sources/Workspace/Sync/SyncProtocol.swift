@@ -39,8 +39,33 @@ struct SyncAsset: Codable, Equatable, Sendable {
 struct SyncRow: Codable, Equatable, Sendable {
     let id: String
     let parent: String?
-    let position: Int
+    let rank: String
     let content: [WorkspacePart]
+
+    init(id: String, parent: String?, rank: String, content: [WorkspacePart]) {
+        self.id = id
+        self.parent = parent
+        self.rank = rank
+        self.content = content
+    }
+
+    private enum Legacy: String, CodingKey { case position }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        let old = try decoder.container(keyedBy: Legacy.self)
+        id = try fields.decode(String.self, forKey: .id)
+        parent = try fields.decodeIfPresent(String.self, forKey: .parent)
+        content = try fields.decode([WorkspacePart].self, forKey: .content)
+        if old.contains(.position) {
+            let position = try old.decode(Int64.self, forKey: .position)
+            guard position >= 0, !fields.contains(.rank) else { throw SyncFailure.invalid }
+            rank = RowRank.legacy(position)
+        } else {
+            rank = try fields.decode(String.self, forKey: .rank)
+            guard RowRank.valid(rank) else { throw SyncFailure.invalid }
+        }
+    }
 }
 
 struct SyncChange: Codable, Equatable, Sendable {

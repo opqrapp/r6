@@ -11,27 +11,39 @@ extension WorkspaceStore {
             try ($0.string(0), $0.string(1))
         }
         guard let (documentID, json) = records.first else { return nil }
-        let content = try JSONDecoder().decode([WorkspacePart].self, from: Data(json.utf8))
+        let content = try Self.decodeContent(json, using: JSONDecoder())
         return (documentID, WorkspaceRow(id: id, depth: 0, content: content))
     }
 
     private struct StoredRow {
         let id: String
         let parent: String?
-        let position: Int
+        let rank: String
         let json: String
+
+        init(_ row: WorkspaceSQL.Record) throws {
+            id = try row.string(0)
+            rank = try row.string(2)
+            guard UUID(uuidString: id) != nil, RowRank.valid(rank) else {
+                throw WorkspaceStoreError.corrupt
+            }
+            parent = try row.optional(1)
+            json = try row.string(3)
+        }
     }
 
     private func storedRows(_ document: String) throws -> [StoredRow] {
-        try db.query("""
-            SELECT id,parent_id,position,content FROM rows
-            WHERE document_id=? ORDER BY parent_id,position
-            """, [document]) { row in
-            let id = try row.string(0)
-            guard UUID(uuidString: id) != nil, let position = try Int(exactly: row.number(2)) else {
+        var previous: StoredRow?
+        return try db.query("""
+            SELECT id,parent_id,rank,content FROM rows
+            WHERE document_id=? ORDER BY parent_id,rank
+            """, [document]) {
+            let row = try StoredRow($0)
+            if let previous, previous.parent == row.parent, previous.rank == row.rank {
                 throw WorkspaceStoreError.corrupt
             }
-            return try StoredRow(id: id, parent: row.optional(1), position: position, json: row.string(3))
+            previous = row
+            return row
         }
     }
 
@@ -102,9 +114,6 @@ extension WorkspaceStore {
         let refs = try references(id)
         var children: [String?: [StoredRow]] = [:]
         for record in records {
-            guard children[record.parent, default: []].count == record.position else {
-                throw WorkspaceStoreError.corrupt
-            }
             children[record.parent, default: []].append(record)
         }
         // Walk iteratively. Any rows left outside this traversal have a missing parent or a cycle.
@@ -113,11 +122,11 @@ extension WorkspaceStore {
         var rows: [WorkspaceRow] = []
         rows.reserveCapacity(records.count)
         while let (record, depth) = pending.popLast() {
-            let content = try decoder.decode([WorkspacePart].self, from: Data(record.json.utf8))
+            let content = try Self.decodeContent(record.json, using: decoder)
             var expected = References()
             try expected.collect(content)
             guard expected == (refs[record.id] ?? References()) else { throw WorkspaceStoreError.corrupt }
-            collect?(SyncRow(id: record.id, parent: record.parent, position: record.position, content: content))
+            collect?(SyncRow(id: record.id, parent: record.parent, rank: record.rank, content: content))
             rows.append(WorkspaceRow(id: record.id, depth: depth, content: content))
             if let branch = children.removeValue(forKey: record.id) {
                 for child in branch.reversed() { pending.append((child, depth + 1)) }
@@ -150,11 +159,11 @@ extension WorkspaceStore {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let json = String(decoding: try encoder.encode(row.content), as: UTF8.self)
         try db.run("""
-            INSERT INTO rows(id,document_id,parent_id,position,content) VALUES(?,?,?,?,?)
+            INSERT INTO rows(id,document_id,parent_id,rank,content) VALUES(?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id,
-                position=excluded.position,content=excluded.content
+                rank=excluded.rank,content=excluded.content
             WHERE rows.document_id=excluded.document_id
-            """, [row.id, document, row.parent, String(row.position), json])
+            """, [row.id, document, row.parent, row.rank, json])
         guard db.changed() else { throw WorkspaceStoreError.conflict }
         try updateReferences(row.id, refs)
     }
@@ -168,39 +177,57 @@ extension WorkspaceStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         var path: [String] = []
-        var positions: [String?: Int] = [:]
+        var siblings: [String?: [Int]] = [:]
         var seen = Set<String>()
-        var edit = LocalEdit(id: document)
-        for row in rows {
+        for (index, row) in rows.enumerated() {
             guard UUID(uuidString: row.id) != nil, seen.insert(row.id).inserted,
                   (0...path.count).contains(row.depth) else { throw WorkspaceStoreError.invalidRows }
             path.removeLast(path.count - row.depth)
-            let parent = path.last
-            let position = positions[parent, default: 0]
-            positions[parent] = position + 1
+            siblings[path.last, default: []].append(index)
             path.append(row.id)
-            var refs = References()
-            try refs.collect(row.content)
-            let json = String(decoding: try encoder.encode(row.content), as: UTF8.self)
-            let old = existing.removeValue(forKey: row.id)
-            let contentChanged = old?.json.utf8.elementsEqual(json.utf8) != true
-            if let old {
-                guard contentChanged || parent != old.parent || position != old.position else { continue }
-                try db.run("UPDATE rows SET parent_id=?,position=?,content=? WHERE id=? AND document_id=?",
-                           [parent, String(position), json, row.id, document])
-            } else {
-                try db.run("INSERT INTO rows(id,document_id,parent_id,position,content) VALUES(?,?,?,?,?)",
-                           [row.id, document, parent, String(position), json])
-            }
-            if contentChanged && (old != nil || !refs.assets.isEmpty || !refs.links.isEmpty) {
-                try updateReferences(row.id, refs)
-            }
-            edit.rows.append(SyncRow(id: row.id, parent: parent, position: position, content: row.content))
-            if old == nil || old?.parent != parent || old?.position != position { edit.layoutChanged = true }
+        }
+        var layout = [(parent: String?, rank: String)](repeating: (nil, ""), count: rows.count)
+        for (parent, indices) in siblings {
+            let ranks = try existing.isEmpty ? indices.indices.map(RowRank.initial) : Self.siblingRanks(indices.map { index in
+                guard let old = existing[rows[index].id], old.parent == parent else { return nil }
+                return old.rank
+            })
+            for (index, rank) in zip(indices, ranks) { layout[index] = (parent, rank) }
+        }
+        var edit = LocalEdit(id: document)
+        let shift = try WorkspaceSQL.Update(db, "UPDATE rows SET rank=? WHERE id=? AND document_id=?")
+        for (row, location) in zip(rows, layout) {
+            try writeRow(row, replacing: existing.removeValue(forKey: row.id), parent: location.parent,
+                         rank: location.rank, encoder: encoder, edit: &edit, shift: shift)
         }
         for id in existing.keys { try db.run("DELETE FROM rows WHERE id=? AND document_id=?", [id, document]) }
         edit.removed = existing.keys.sorted()
         return edit
+    }
+
+    private func writeRow(_ row: WorkspaceRow, replacing old: StoredRow?, parent: String?, rank: String,
+                          encoder: JSONEncoder, edit: inout LocalEdit, shift: WorkspaceSQL.Update? = nil) throws {
+        var refs = References()
+        try refs.collect(row.content)
+        let json = try Self.encodeContent(row.content, previous: old?.json, using: encoder)
+        let contentChanged = old.map { !sameUTF8($0.json, json) } ?? true
+        if let old {
+            guard contentChanged || parent != old.parent || rank != old.rank else { return }
+            if !contentChanged, parent == old.parent, let shift {
+                try shift.run([rank, row.id, edit.id])
+            } else {
+                try db.run("UPDATE rows SET parent_id=?,rank=?,content=? WHERE id=? AND document_id=?",
+                           [parent, rank, json, row.id, edit.id])
+            }
+        } else {
+            try db.run("INSERT INTO rows(id,document_id,parent_id,rank,content) VALUES(?,?,?,?,?)",
+                       [row.id, edit.id, parent, rank, json])
+        }
+        if contentChanged && (old != nil || !refs.assets.isEmpty || !refs.links.isEmpty) {
+            try updateReferences(row.id, refs)
+        }
+        edit.rows.append(SyncRow(id: row.id, parent: parent, rank: rank, content: row.content))
+        if let old, old.parent != parent || old.rank != rank { edit.layoutChanged = true }
     }
 
     func advance(_ id: String, _ current: Int64) throws -> Int64 {
@@ -211,47 +238,61 @@ extension WorkspaceStore {
     }
 
     func save(_ id: String, revision: Int64, rows: [WorkspaceRow]) throws -> Int64 {
-        try localWrite { edits in
-            guard try self.revision(of: id) == revision else { throw WorkspaceStoreError.conflict }
-            let edit = try writeRows(id, rows: rows)
-            guard !edit.rows.isEmpty || !edit.removed.isEmpty else { return revision }
-            edits.append(edit)
-            return try advance(id, revision)
+        try save(id, revision: revision) { try writeRows(id, rows: rows) }
+    }
+
+    // A partial save must never insert, delete or reparent a row. Read its location under the revision lock.
+    func saveContent(_ id: String, revision: Int64, rows: [WorkspaceRow]) throws -> Int64 {
+        try save(id, revision: revision) {
+            guard !rows.isEmpty else { throw WorkspaceStoreError.invalidRows }
+            return try contentEdit(id, rows: rows)
         }
     }
 
-    @discardableResult
-    func transfer(row: String, from: String, revision: Int64, to: String,
-                  targetRevision: Int64, copy: Bool,
-                  validateTarget: ([WorkspaceRow]) throws -> Void = { _ in }) throws -> String {
-        guard from != to else { throw WorkspaceStoreError.invalidRows }
-        return try localWrite { edits in
-            let source = try snapshot(from)
-            let target = try snapshot(to)
-            guard source.revision == revision, target.revision == targetRevision else {
-                throw WorkspaceStoreError.conflict
+    private func contentEdit(_ id: String, rows: [WorkspaceRow]) throws -> LocalEdit {
+        var edit = LocalEdit(id: id)
+        var seen = Set<String>()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        for row in rows {
+            guard seen.insert(row.id).inserted else { throw WorkspaceStoreError.invalidRows }
+            let old = try db.one("""
+                SELECT id,parent_id,rank,content FROM rows WHERE document_id=? AND id=?
+                """, [id, row.id], StoredRow.init)
+            try writeRow(row, replacing: old, parent: old.parent, rank: old.rank,
+                         encoder: encoder, edit: &edit)
+        }
+        assert(!edit.layoutChanged && edit.removed.isEmpty)
+        return edit
+    }
+
+    func save(_ id: String, revision: Int64, splice: WorkspaceSplice) throws -> Int64 {
+        try save(id, revision: revision) {
+            guard let ranks = try spliceRanks(in: id, for: splice) else {
+                return try rewriteSplice(in: id, for: splice)
             }
-            var remaining = source.rows
-            guard let start = remaining.firstIndex(where: { $0.id == row }) else {
-                throw WorkspaceStoreError.invalidRows
+            var edit = try contentEdit(id, rows: splice.updated)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            for (run, location) in zip(splice.runs, ranks) {
+                for (row, rank) in zip(run.inserted, location.keys) {
+                    guard UUID(uuidString: row.id) != nil else { throw WorkspaceStoreError.invalidRows }
+                    try writeRow(row, replacing: nil, parent: location.parent, rank: rank,
+                                 encoder: encoder, edit: &edit)
+                }
             }
-            let level = remaining[start].depth
-            var end = start + 1
-            while end < remaining.count && remaining[end].depth > level { end += 1 }
-            let branch = remaining[start..<end].map { item in
-                WorkspaceRow(id: copy ? UUID().uuidString : item.id, depth: item.depth - level, content: item.content)
-            }
-            let combined = target.rows + branch
-            try validateTarget(combined)
-            if !copy {
-                remaining.removeSubrange(start..<end)
-                if remaining.isEmpty { remaining.append(Self.blankRow()) }
-                edits.append(try writeRows(from, rows: remaining))
-                _ = try advance(from, revision)
-            }
-            edits.append(try writeRows(to, rows: combined))
-            _ = try advance(to, targetRevision)
-            return branch[0].id
+            edit.removed = splice.runs.flatMap(\.removed).sorted()
+            return edit
+        }
+    }
+
+    private func save(_ id: String, revision: Int64, changes: () throws -> LocalEdit) throws -> Int64 {
+        try localWrite { edits in
+            guard try self.revision(of: id) == revision else { throw WorkspaceStoreError.conflict }
+            let edit = try changes()
+            guard !edit.rows.isEmpty || !edit.removed.isEmpty else { return revision }
+            edits.append(edit)
+            return try advance(id, revision)
         }
     }
 }

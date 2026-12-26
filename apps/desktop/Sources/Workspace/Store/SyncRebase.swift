@@ -2,7 +2,7 @@ import Foundation
 
 extension WorkspaceStore {
     // A remote event that precedes a pending edit in the server log must share
-    // its original base. Only disjoint, content-only edits commute.
+    // its original base. Disjoint inserts and content edits commute when existing rows keep their ranks.
     func versionAfterReceiving(_ change: SyncChange, in operation: SyncOperation) throws -> String {
         let previous = try syncVersion(change.id)
         var expected = change.base
@@ -12,13 +12,13 @@ extension WorkspaceStore {
 
         // Scan one payload at a time: an offline queue may contain many edits.
         while let pending = try db.query("""
-            SELECT p.position,p.content_only,q.payload FROM sync_pending p
+            SELECT p.position,p.mergeable,q.payload FROM sync_pending p
             JOIN sync_outbox q ON p.position=q.position
             WHERE p.entry=? AND p.position>? ORDER BY p.position LIMIT 1
             """, [change.id, String(position)], { try ($0.number(0), $0.number(1), $0.string(2)) }).first {
             if position == 0 {
                 guard operation.changes.count == 1, change.kind == "document", change.base != nil,
-                      !changed.isEmpty, change.removed.isEmpty, try layoutMatches(change) else {
+                      !changed.isEmpty, change.removed.isEmpty, try preservesExistingRanks(change) else {
                     throw WorkspaceStoreError.conflict
                 }
             }
@@ -42,12 +42,14 @@ extension WorkspaceStore {
         return next
     }
 
-    private func layoutMatches(_ change: SyncChange) throws -> Bool {
+    private func preservesExistingRanks(_ change: SyncChange) throws -> Bool {
         for row in change.rows {
-            let present = try db.one("""
-                SELECT EXISTS(SELECT 1 FROM rows WHERE document_id=? AND id=? AND parent_id IS ? AND position=?)
-                """, [change.id, row.id, row.parent, String(row.position)]) { try $0.number(0) }
-            if present != 1 { return false }
+            // A missing ID is a concurrent insertion. Pending deletions and moves
+            // cannot reach the rebase path, so no local removal can be resurrected.
+            let prior = try db.query("SELECT document_id,parent_id,rank FROM rows WHERE id=?", [row.id]) {
+                try ($0.string(0), $0.optional(1), $0.string(2))
+            }.first
+            if let prior, prior.0 != change.id || prior.1 != row.parent || prior.2 != row.rank { return false }
         }
         return true
     }

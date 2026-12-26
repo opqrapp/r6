@@ -27,11 +27,11 @@ final class WorkspaceStore {
         CREATE UNIQUE INDEX sibling_names ON entries(ifnull(parent,''),name);
         CREATE TABLE rows (
             id TEXT PRIMARY KEY, document_id TEXT NOT NULL REFERENCES entries(id),
-            parent_id TEXT, position INTEGER NOT NULL CHECK(position>=0), content TEXT NOT NULL,
+            parent_id TEXT, rank TEXT NOT NULL CHECK(\(rankCheck)), content TEXT NOT NULL,
             UNIQUE(document_id,id),
             FOREIGN KEY(document_id,parent_id) REFERENCES rows(document_id,id) DEFERRABLE INITIALLY DEFERRED
         ) STRICT;
-        CREATE INDEX row_order ON rows(document_id,parent_id,position);
+        CREATE INDEX row_order ON rows(document_id,parent_id,rank);
         CREATE TABLE row_assets (
             row_id TEXT REFERENCES rows(id) ON DELETE CASCADE,
             asset_id TEXT REFERENCES assets(id), PRIMARY KEY(row_id,asset_id)
@@ -66,13 +66,13 @@ final class WorkspaceStore {
                 let name = root.deletingPathExtension().lastPathComponent
                 try db.transaction {
                     try db.execute(Self.schema)
-                    try db.run("INSERT INTO workspace VALUES(?,?,1)", [UUID().uuidString, name])
+                    try db.run("INSERT INTO workspace VALUES(?,?,4)", [UUID().uuidString, name])
                 }
             }
             let (id, name, version) = try db.one("SELECT id,name,version FROM workspace") {
                 try ($0.string(0), $0.string(1), $0.number(2))
             }
-            guard (1...3).contains(version), UUID(uuidString: id) != nil, !name.isEmpty else {
+            guard (1...6).contains(version), UUID(uuidString: id) != nil, !name.isEmpty else {
                 throw WorkspaceStoreError.corrupt
             }
             self.url = root
@@ -80,6 +80,7 @@ final class WorkspaceStore {
             self.id = id
             self.name = name
             _ = try entries()
+            if version <= 3 { try migrateRowRanks() }
         } catch {
             if create { try? files.removeItem(at: root) }
             throw error

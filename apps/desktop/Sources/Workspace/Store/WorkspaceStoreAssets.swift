@@ -97,7 +97,7 @@ extension WorkspaceStore {
         return stored
     }
 
-    func importAssetInBackground(_ source: URL) async throws -> String {
+    @MainActor func importAssetInBackground(_ source: URL) async throws -> String {
         let id = UUID().uuidString
         let location = try assetPath(id)
         let copy = try await Task.detached(priority: .userInitiated) {
