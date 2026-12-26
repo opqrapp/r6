@@ -134,7 +134,14 @@ extension OutlineEditor {
         scrollRangeToVisible(NSRange(location: target, length: 0))
         guard center else { return }
         layoutSubtreeIfNeeded()
-        guard let caret = presenceCaret(at: target) else { return }
+        centerPresence(at: target)
+        // Scrolling into new paragraphs replaces TextKit's height estimates.
+        textLayoutManager?.textViewportLayoutController.layoutViewport()
+        centerPresence(at: target)
+    }
+
+    func centerPresence(at position: Int) {
+        guard let caret = presenceCaret(at: position), abs(caret.midY - visibleRect.midY) > 1 else { return }
         scroll(NSPoint(x: visibleRect.minX, y: max(0, caret.midY - visibleRect.height / 2)))
     }
 }

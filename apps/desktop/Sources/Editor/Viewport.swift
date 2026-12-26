@@ -55,11 +55,26 @@ extension OutlineEditor {
         textLayoutManager?.textViewportLayoutController.layoutViewport()
     }
 
+    // The first scrollbar can narrow the viewport after a row link has already centered the caret.
+    private func centeredCaret(beforeResizeFrom oldSize: NSSize) -> Int? {
+        guard !inLiveResize, oldSize.width > visibleRect.width, oldSize.height == visibleRect.height,
+              oldSize.width == enclosingScrollView?.bounds.width, canFollow, !isOutlineMode else { return nil }
+        let range = selectedRange()
+        guard range.length == 0, let caret = presenceCaret(at: range.location),
+              abs(caret.midY - visibleRect.midY) <= 1 else { return nil }
+        return range.location
+    }
+
     override func resize(withOldSuperviewSize oldSize: NSSize) {
         let keepCaret = oldSize != visibleRect.size && caretVisible(inHeight: oldSize.height)
+        let centered = centeredCaret(beforeResizeFrom: oldSize)
         super.resize(withOldSuperviewSize: oldSize)
         if !restoringTree, composition.depth == 0, styledWidth != bounds.width { refreshIndents() }
         if keepCaret { revealCaretAfterResize() }
+        if let centered {
+            textLayoutManager?.textViewportLayoutController.layoutViewport()
+            centerPresence(at: centered)
+        }
     }
 
     override func layout() {

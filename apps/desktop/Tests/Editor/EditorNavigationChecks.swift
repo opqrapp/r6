@@ -67,5 +67,36 @@ func checkEditorNavigation() throws {
     editor.redo(nil)
     let redone = try editor.workspaceRows()
     precondition(redone == committed && changes == [other.id, nil, branch.id, nil])
+    try checkCenteredRow()
     print("워크스페이스 가지 집중, 접힘 복원, 조합과 실행 취소 통과")
+}
+
+@MainActor
+private func checkCenteredRow() throws {
+    let frame = NSRect(x: 0, y: 0, width: 720, height: 647)
+    let window = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+    let editor = OutlineEditor(frame: frame)
+    let scroll = editor.makeScrollView()
+    scroll.scrollerStyle = .overlay
+    let rows = (0..<128).map { WorkspaceRow(depth: 0, content: [.init(type: .text, text: "회의 안건 \($0)")]) }
+    try editor.loadWorkspace(rows)
+    window.contentView = scroll
+    window.makeFirstResponder(editor)
+    let local = editor.selectedRange()
+    editor.revealPeer(at: 52, offset: 0, center: true)
+    precondition(editor.selectedRange() == local)
+    let target = editor.lines[52].start
+    editor.setSelectedRange(NSRange(location: target, length: 0))
+    let width = editor.visibleRect.width
+    scroll.scrollerStyle = .legacy
+    editor.textLayoutManager?.textViewportLayoutController.layoutViewport()
+    precondition(editor.visibleRect.width < width && editor.workspaceRowID == rows[52].id)
+    precondition(abs(editor.presenceCaret(at: target)!.midY - editor.visibleRect.midY) <= 1)
+
+    // A user who scrolled away before the scrollbar appeared keeps their viewport.
+    scroll.scrollerStyle = .overlay
+    editor.scroll(NSPoint(x: 0, y: editor.visibleRect.minY + 100))
+    let origin = editor.visibleRect.minY
+    scroll.scrollerStyle = .legacy
+    precondition(editor.visibleRect.minY == origin)
 }
