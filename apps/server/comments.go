@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -82,9 +83,18 @@ func (s *server) sendComments(w http.ResponseWriter, r *http.Request, ws catalog
 		s.transfers.Add(1)
 		defer s.transfers.Add(-1)
 	}
+	batch.SupportsMentionRanges = true
 	writeJSON(w, http.StatusOK, batch)
 	return true
 }
+
+// JSON null normally decodes to zero, a valid start or recipient index.
+var commentIntegers = json.WithUnmarshalers(json.UnmarshalFromFunc(func(d *jsontext.Decoder, _ *int) error {
+	if d.PeekKind() == 'n' {
+		return comments.ErrInvalid
+	}
+	return errors.ErrUnsupported // Use the standard integer decoder.
+}))
 
 func (s *server) postComment(w http.ResponseWriter, r *http.Request) {
 	ws, ok := s.dataWorkspace(w, r)
@@ -101,7 +111,7 @@ func (s *server) postComment(w http.ResponseWriter, r *http.Request) {
 	}
 	// Decode only client fields. In particular, the caller cannot set an author or timestamp.
 	var post comments.Post
-	if r.URL.RawQuery != "" || json.Unmarshal(raw, &post, json.RejectUnknownMembers(true)) != nil {
+	if r.URL.RawQuery != "" || json.Unmarshal(raw, &post, json.RejectUnknownMembers(true), commentIntegers) != nil {
 		fault(w, errInvalid)
 		return
 	}
@@ -150,6 +160,10 @@ func (s *server) appendComment(r *http.Request, ws catalog.Workspace, post comme
 	payload, err := json.Marshal(post)
 	if err != nil {
 		return 0, err
+	}
+	// Defaulted fields can make the stored form larger than the request.
+	if len(payload) > comments.MaxRequest {
+		return 0, comments.ErrTooLarge
 	}
 	dir := filepath.Join(s.root, ws.SourceID)
 	db, err := existingDB(r.Context(), dir)

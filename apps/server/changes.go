@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"r6/server/internal/catalog"
+	"r6/server/internal/comments"
 )
 
 type event struct {
@@ -192,7 +193,11 @@ func (s *server) poll(w http.ResponseWriter, r *http.Request, topic string,
 			return
 		case <-s.stopping:
 			// The first read validated the cursor. Resume from it on the next server.
-			writeJSON(w, http.StatusOK, page{SupportsCRDT: topic == ""})
+			if topic == "comments" {
+				writeJSON(w, http.StatusOK, comments.Page{SupportsMentionRanges: true})
+			} else {
+				writeJSON(w, http.StatusOK, page{SupportsCRDT: true})
+			}
 			return
 		case <-change:
 		case <-timer.C:
