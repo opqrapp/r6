@@ -126,7 +126,7 @@ macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
 
 ### 개발과 자동 검사
 
-[워크트리 프로필](../apps/desktop/Sources/Worktree/WorktreeProfile.swift)에서 서버 실행 여부와 동기화 모드를 구분한다. 추가 워크트리의 기본 개발 앱도 독립 루프백 Go 서버로 실제 Google 로그인과 개인 조직을 제공한다. 이 안에서는 동기화를 끈 워크트리 빌드에도 Go가 필요하다. 기본 모드는 개발용 공간 등록·본인 등록 확인·로컬 편집을 허용하되 전송 대기열은 만들지 않는다. `--with-sync`에서 변경·첨부 왕복까지 켠다. 실행별 보조 난수는 해당 프로세스 확인에만 쓴다.
+[워크트리 프로필](../apps/desktop/Sources/Worktree/WorktreeProfile.swift)에서 서버 실행 여부와 동기화 모드를 구분한다. 추가 워크트리의 기본 개발 앱은 저장된 Google 계정이 없으면 독립 루프백 Go 서버에서 전용 개발 계정의 세션을 발급받는다. 이 계정의 개인 조직과 자료는 Google 계정과 분리한다. 기본 모드는 개발용 공간 등록·본인 등록 확인·로컬 편집을 허용하되 전송 대기열은 만들지 않는다. `--with-sync`에서는 Google 로그인 후 변경·첨부 왕복까지 켠다. 실행별 보조 난수는 해당 프로세스 확인에만 쓴다.
 
 - [서버 시작](../apps/server/worktree.go)은 폴더 잠금 → 포트 확정 → 카탈로그 초기화 → 준비 주소 출력 순서를 지킨다. 기존 포트·자료의 분리를 유지한다.
 - [빌드와 종료](../script/build_and_run.sh), [워크트리 검사](../Tests/WorktreeDev), [기본 검사](../script/test.sh), [데스크톱 CI](../.github/workflows/desktop-release.yml)에서 두 모드의 서버 빌드·기동·종료와 Go 준비를 갱신한다.

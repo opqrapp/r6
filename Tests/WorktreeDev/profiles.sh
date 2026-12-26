@@ -20,7 +20,9 @@ for mode in local sync; do
   plutil -replace CFBundleIdentifier -string "$id" "$contents/Info.plist"
   plutil -replace CFBundleName -string "r6 Test · $mode" "$contents/Info.plist"
   CFFIXED_USER_HOME="$home" "$contents/MacOS/r6" --check-worktree "$@" "$mode"
-  if [[ $mode == sync ]]; then
-    CFFIXED_USER_HOME="$home" "$contents/MacOS/r6" --check-worktree --restart "$mode"
+  if [[ $mode == local ]]; then
+    # The fixture CLI only accepts test accounts. Create the local account after all seeding.
+    CFFIXED_USER_HOME="$home" "$contents/MacOS/r6" --check-worktree --local-login "$mode"
   fi
+  CFFIXED_USER_HOME="$home" "$contents/MacOS/r6" --check-worktree --restart "$mode"
 done

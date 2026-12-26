@@ -30,7 +30,7 @@ Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Swift 6
 ./script/build_and_run.sh
 ```
 
-워크스페이스와 단독 `.r6` 파일 모두 Google 로그인이 필요합니다. 개발용 Desktop OAuth JSON은 `~/.config/r6/google-oauth-dev.json`에 본인만 읽을 수 있도록 보관하세요. Go 1.27이 필요합니다. 원본 체크아웃에서 개발할 때는 별도 터미널에서 `./script/server.sh dev run`으로 인증·동기화 서버를 시작하세요. 추가 워크트리에서는 앱이 전용 서버를 실행합니다.
+개발 서버에는 Go 1.27이 필요합니다. 추가 워크트리의 기본 앱은 전용 서버를 실행하고 Google 로그인 없이 편집기를 엽니다. 원본 체크아웃과 `--with-sync`에서는 Google 로그인이 필요합니다. 개발용 Desktop OAuth JSON은 `~/.config/r6/google-oauth-dev.json`에 본인만 읽을 수 있도록 보관하세요. 원본 체크아웃에서는 별도 터미널에서 `./script/server.sh dev run`으로 인증·동기화 서버를 시작하세요.
 
 Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으로 최적화를 끄고 최대 8개 작업을 병렬로 실행합니다. 다음 빌드부터는 `.build/swift/`의 결과물을 재사용해 변경의 영향을 받는 파일만 다시 컴파일합니다. Blood 코어는 기존처럼 최적화해서 빌드합니다.
 
@@ -39,7 +39,7 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으�
 | 앱 | 빌드 및 실행 | 앱 위치 | 기본 동기화 서버 |
 | --- | --- | --- | --- |
 | r6 Dev (원본 체크아웃) | `./script/build_and_run.sh` | `dist/dev/r6 Dev.app` | `http://127.0.0.1:8787` |
-| r6 Dev · 워크트리명 | `./script/build_and_run.sh` | `dist/dev/r6 Dev.app` | 전용 서버에서 로그인, 로컬 편집 |
+| r6 Dev · 워크트리명 | `./script/build_and_run.sh` | `dist/dev/r6 Dev.app` | 전용 개발 계정으로 로컬 편집 |
 | r6 Dev Sync · 워크트리명 | `./script/build_and_run.sh --with-sync` | `dist/dev-sync/r6 Dev Sync.app` | 앱이 실행한 전용 서버 |
 | r6 Beta | `./script/build_and_run.sh --channel beta` | `dist/beta/r6 Beta.app` | `https://r6-beta.exe.xyz` |
 | r6 | `./script/build_and_run.sh --channel prod` | `dist/prod/r6.app` | `https://r6-prod.exe.xyz` |
@@ -48,7 +48,9 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으�
 
 ### 여러 워크트리에서 개발하기
 
-추가 워크트리에서는 **Run**으로 해당 워크트리의 로컬 전용 앱을 엽니다. 동기화까지 확인하려면 같은 디렉터리에서 `./script/build_and_run.sh --with-sync`를 실행하세요. 두 앱을 동시에 열 수 있으며 워크스페이스, 최근 목록, 설정이 분리됩니다.
+추가 워크트리에서 **Run**이나 `./script/build_and_run.sh --verify`를 실행하면 로컬 개발 계정의 워크스페이스가 열립니다. Google 로그인을 시험하려면 **앱 메뉴 → 로그아웃…**을 선택하세요. 저장된 Google 계정이 있으면 다음 실행 때 그 계정을 먼저 복원합니다. 개발 계정으로 돌아가려면 로그아웃 후 앱을 다시 여세요.
+
+동기화까지 확인하려면 같은 디렉터리에서 `./script/build_and_run.sh --with-sync`를 실행하세요. 두 앱을 동시에 열 수 있으며 워크스페이스, 최근 목록, 설정이 분리됩니다.
 
 동기화 앱에서 Google로 로그인하면 개인 기본 워크스페이스가 바로 열립니다. 첫 동기화가 끝나면 **파일 → 동기화 설정…**에서 **서버판 따로 가져오기…**로 사본을 열면 두 창의 변경 사항을 비교할 수 있습니다. 워크트리를 제거하기 전에 `./script/build_and_run.sh --stop`으로 이 워크트리의 두 앱과 서버를 종료하세요. [자료 보관 위치와 격리 범위](docs/sync-environments.md#추가-워크트리에서-개발할-때)를 확인하세요.
 

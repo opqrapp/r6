@@ -14,12 +14,18 @@ func checkWorktreeProfile(session: AuthSession, documents: AuthDocumentControlle
         server.stop()
         UserDefaults.standard.removePersistentDomain(forName: id)
     }
+    let restart = CommandLine.arguments.contains("--restart")
+    if !profile.isSync && (restart || CommandLine.arguments.contains("--local-login")) {
+        try await checkLocalLogin(session: session, documents: documents, restart: restart)
+        return
+    }
+
     let token = UUID().uuidString
     let account = try SyncServerFixture.seed(directory: root.appending(component: "Server"), token: token)
     let api = AccountAPI(server: server.address, userID: account.userID, sessionToken: token)
     let library = try WorkspaceLibrary(api: api, profile: account, offline: false)
     try await library.refresh()
-    if CommandLine.arguments.contains("--restart") {
+    if restart {
         guard let copy = library.copies.first else { throw SyncFailure.invalid }
         let opened = try await library.resume(copy)
         let endpoint = try SyncEndpoint(api: api, binding: opened.binding)

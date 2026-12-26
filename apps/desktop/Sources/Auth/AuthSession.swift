@@ -7,6 +7,7 @@ final class AuthSession {
     private let keychain: AuthKeychain
     private let recentUserKey: String
     private var restored = false
+    private var usesLocalAccount = false
     private var operation: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
     private var lockedUserID: String?
@@ -42,12 +43,17 @@ final class AuthSession {
     }
 
     func showLogin() {
-        guard !isAuthenticated else { return }
+        guard !isAuthenticated, operation == nil else { return }
         if let active { expire(active); return }
-        panel.show()
-        guard !restored else { return }
+        guard !restored else { panel.show(); return }
         restored = true
-        guard let userID = UserDefaults.standard.string(forKey: recentUserKey) else { return }
+        guard let userID = UserDefaults.standard.string(forKey: recentUserKey) else {
+            guard WorktreeProfile.current?.isSync == false else { panel.show(); return }
+            usesLocalAccount = true
+            signIn()
+            return
+        }
+        panel.show()
         panel.update("로그인 정보를 확인하고 있습니다.", busy: true)
         operation = Task {
             do {
@@ -65,13 +71,21 @@ final class AuthSession {
 
     private func signIn() {
         guard operation == nil, active == nil else { return }
-        panel.update("브라우저에서 Google 계정을 선택하세요.", busy: true)
+        panel.update(usesLocalAccount ? "로컬 개발 계정을 열고 있습니다." : "브라우저에서 Google 계정을 선택하세요.", busy: true)
         operation = Task {
             do {
-                let credentials = try await GoogleLogin().authenticate(server: server)
+                let credentials: AccountCredentials
+                if usesLocalAccount {
+                    let data = try await AccountHTTP.send("POST", server: server, path: "auth/worktree")
+                    credentials = try AccountHTTP.decode(AccountCredentials.self, from: data)
+                } else {
+                    credentials = try await GoogleLogin().authenticate(server: server)
+                }
                 try await open(credentials, cached: nil)
             } catch {
-                if !Task.isCancelled { failed(error) }
+                guard !Task.isCancelled else { return }
+                failed(error)
+                if usesLocalAccount { panel.show() }
             }
         }
     }
@@ -80,7 +94,7 @@ final class AuthSession {
         guard let operation else { return }
         operation.cancel()
         self.operation = nil
-        panel.update("로그인을 취소했습니다.")
+        panel.update("로그인을 취소했습니다.", local: usesLocalAccount)
         onCancel?()
     }
 
@@ -90,7 +104,7 @@ final class AuthSession {
             return
         }
         operation = nil
-        panel.update(error.localizedDescription)
+        panel.update(error.localizedDescription, local: usesLocalAccount)
     }
 
     private func open(_ credentials: AccountCredentials, cached: AccountProfile?) async throws {
@@ -112,12 +126,12 @@ final class AuthSession {
             offline = true
         }
         try Task.checkCancellation()
-        if cached != account {
+        if !usesLocalAccount, cached != account {
             try await keychain.save(SavedAccount(credentials: credentials, profile: account))
             try Task.checkCancellation()
         }
         guard credentials.expiresAt > Date() else { throw AccountError.authentication }
-        UserDefaults.standard.set(userID, forKey: recentUserKey)
+        if !usesLocalAccount { UserDefaults.standard.set(userID, forKey: recentUserKey) }
         next.onProfile = { [weak self] api, profile in
             try await self?.refresh(api, account: profile)
         }
@@ -138,6 +152,7 @@ final class AuthSession {
         isOffline = false
         guard profile != account else { return }
         profile = account
+        guard !usesLocalAccount else { return }
         // Never restore a stale membership snapshot if persisting the new one fails.
         UserDefaults.standard.removeObject(forKey: recentUserKey)
         let credentials = AccountCredentials(userID: api.userID, sessionToken: api.sessionToken, expiresAt: expiresAt)
@@ -183,22 +198,26 @@ final class AuthSession {
         lockedUserID = hasOpenEditors?() == true ? api.userID : nil
         forget()
         onLock?()
-        let message = lockedUserID == nil ? "세션이 만료되었습니다. 다시 로그인하세요."
+        let message = lockedUserID == nil || usesLocalAccount ? "세션이 만료되었습니다. 다시 로그인하세요."
             : "세션이 만료되었습니다. 같은 Google 계정으로 다시 로그인하세요."
-        panel.update(message)
+        panel.update(message, local: usesLocalAccount)
         panel.show()
     }
 
     func logout() {
         guard let previous = active else { return }
+        let removeSavedAccount = !usesLocalAccount
+        usesLocalAccount = false
         forget()
         lockedUserID = nil
         panel.update("로그아웃하는 중입니다.", busy: true, cancellable: false)
         panel.show()
         Task {
             var warning = ""
-            do { try await keychain.remove(previous.userID) }
-            catch { warning = error.localizedDescription }
+            if removeSavedAccount {
+                do { try await keychain.remove(previous.userID) }
+                catch { warning = error.localizedDescription }
+            }
             panel.update(warning)
             do { try await previous.logout() }
             catch AccountError.authentication {}

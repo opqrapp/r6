@@ -10,7 +10,7 @@
 
 ## 로그인과 개발 설정
 
-모든 채널에서 Google 로그인이 필요합니다. 로그인 성공 시 r6의 기기 세션을 발급합니다. 처음 가입하면 개인 조직과 멤버십을 만듭니다. 로그인 후 개인 조직의 기본 워크스페이스를 바로 열고 처음 쓰는 계정에는 빈 문서를 준비합니다. 로그인만으로 기존 Mac의 자료를 서버에 올리지 않습니다. [앱 사용법](../apps/desktop/README.md)과 [서버 API](../apps/server/README.md#http-계약)를 참고하세요.
+추가 워크트리의 로컬 편집용 앱을 제외한 모든 앱에서 Google 로그인이 필요합니다. 로그인 성공 시 r6의 기기 세션을 발급합니다. 처음 가입하면 개인 조직과 멤버십을 만듭니다. 로그인 후 개인 조직의 기본 워크스페이스를 바로 열고 처음 쓰는 계정에는 빈 문서를 준비합니다. 로그인만으로 기존 Mac의 자료를 서버에 올리지 않습니다. [앱 사용법](../apps/desktop/README.md)과 [서버 API](../apps/server/README.md#http-계약)를 참고하세요.
 
 - Google 프로젝트와 **Desktop app** OAuth 클라이언트를 dev·beta·prod별로 구분합니다. `openid email`만 요청합니다. 모든 Google 계정으로 가입할 수 있게 하려면 베타와 운영의 대상 사용자를 외부로 설정하고 [공개 전 준비 사항](https://developers.google.com/identity/protocols/oauth2/production-readiness/policy-compliance)을 확인하세요. 테스트 상태에서는 Google이 허용한 계정만 로그인할 수 있습니다.
 - 개발용 Desktop OAuth JSON은 Mac의 `~/.config/r6/google-oauth-dev.json`에 두고 소유자만 읽도록 설정합니다. 저장소·앱 번들·로그·백업에는 넣지 않습니다. 원본 체크아웃에서는 `./script/server.sh dev run`으로 시작하고 Control-C로 종료합니다.
@@ -18,7 +18,8 @@
 
 ## 추가 워크트리에서 개발할 때
 
-- Go 1.27이 필요합니다. `./script/build_and_run.sh --verify`는 로컬 편집용 앱을 열고 `--with-sync`를 추가하면 변경과 첨부까지 전송하는 앱을 엽니다. 두 앱 모두 Google 로그인용 서버를 자체 실행합니다.
+- Go 1.27이 필요합니다. `./script/build_and_run.sh --verify`는 로컬 편집용 앱을 열고 `--with-sync`를 추가하면 변경과 첨부까지 전송하는 앱을 엽니다. 두 앱 모두 전용 서버를 자체 실행합니다.
+- 로컬 앱에 저장된 Google 계정이 없으면 워크트리 전용 개발 계정으로 바로 시작합니다. OAuth 설정 없이 사용할 수 있으며 앱은 개발 세션을 키체인에 저장하지 않습니다. 같은 워크트리에서 재실행하면 개발 계정의 문서가 유지됩니다. **로그아웃…**을 선택하면 Google 로그인을 시험할 수 있습니다.
 - 두 앱은 각각 `~/Library/Application Support/<번들 ID>/` 아래 별도의 `Workspaces/`와 `Server/`를 사용합니다. 포트와 자료는 실행을 반복해도 유지합니다. 저장한 포트를 다른 프로세스가 사용하면 오류를 표시하므로 `Server/port`를 편집하지 마세요. 앱과 helper 사이의 실행별 확인 값은 사용자 세션과 별개입니다.
 - 워크트리의 Git 관리 디렉터리에서 `r6-dev-id`를 보관합니다. 워크트리를 지웠다가 같은 경로에 다시 만들면 새 ID를 발급합니다. 단독 `.r6` 파일은 원본에 저장되므로 사본을 사용하세요.
 - 워크트리를 제거하기 전에 `./script/build_and_run.sh --stop`으로 두 앱과 전용 서버를 종료합니다. 작업 폴더를 지워도 출력된 데이터 폴더와 미전송 편집은 남습니다.

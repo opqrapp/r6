@@ -84,14 +84,15 @@ final class AuthLoginWindow: NSObject, NSWindowDelegate {
         window.orderOut(nil)
     }
 
-    func update(_ message: String, busy: Bool = false, cancellable: Bool = true) {
+    func update(_ message: String, busy: Bool = false, cancellable: Bool = true, local: Bool = false) {
         self.busy = busy
         status.stringValue = message.isEmpty ? "처음 로그인하면 개인 조직이 만들어집니다." : message
         button.isEnabled = !busy || cancellable
-        button.image = busy && cancellable ? nil : signInImage
+        button.image = local || (busy && cancellable) ? nil : signInImage
         button.isBordered = button.image == nil
         button.imagePosition = button.image == nil ? .noImage : .imageOnly
-        let title = busy && cancellable ? "로그인 취소" : "Google로 계속하기"
+        let actionTitle = local ? "로컬 개발 계정으로 계속하기" : "Google로 계속하기"
+        let title = busy && cancellable ? "로그인 취소" : actionTitle
         button.title = button.image == nil ? title : ""
         button.setAccessibilityLabel(title)
         button.toolTip = title

@@ -71,6 +71,40 @@ func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
 }
 
 @MainActor
+func checkLocalLogin(session: AuthSession, documents: AuthDocumentController, restart: Bool) async throws {
+    let key = "r6.activeAccount." + AppChannel.current.server
+    precondition(UserDefaults.standard.object(forKey: key) == nil)
+    let application = WorkspaceApplication(session: session, documents: documents)
+    session.showLogin()
+    _ = application.applicationOpenUntitledFile(NSApp)
+    guard !NSApp.windows.contains(where: { $0.isVisible && $0.delegate is AuthLoginWindow }) else {
+        throw WorkspaceIssue("로컬 앱을 시작할 때 Google 로그인 창이 나타났습니다.")
+    }
+
+    let window = try await waitForPersonalWindow()
+    guard application.windows.count == 1, let profile = session.profile,
+          let binding = try WorkspaceStore.connection(at: window.store.url),
+          binding.account?.localOnly == true, binding.account?.userID == profile.userID,
+          binding.account?.organizationID == profile.personalOrganizationID,
+          let editor = window.editor, window.window?.firstResponder === editor,
+          UserDefaults.standard.object(forKey: key) == nil else {
+        throw WorkspaceIssue("로컬 세션에서 개인 워크스페이스를 편집할 준비가 되지 않았습니다.")
+    }
+    let text = "로컬 사본 " + window.store.id
+    if restart {
+        guard editor.string == text else {
+            throw WorkspaceIssue("로컬 앱을 다시 열었을 때 같은 사본의 메모가 복원되지 않았습니다.")
+        }
+        print("Google 로그인 없이 로컬 개인 공간 열기, 입력·저장·재실행 통과")
+    } else {
+        guard editor.string.isEmpty else { throw SyncFailure.invalid }
+        editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        try window.saveCurrent()
+    }
+    window.window?.performClose(nil)
+}
+
+@MainActor
 private func visibleWorkspaceWindows() -> [WorkspaceWindow] {
     NSApp.windows.compactMap { $0.windowController as? WorkspaceWindow }.filter { $0.window?.isVisible == true }
 }
