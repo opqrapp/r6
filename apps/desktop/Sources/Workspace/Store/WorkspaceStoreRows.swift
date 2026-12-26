@@ -73,7 +73,7 @@ extension WorkspaceStore {
               JOIN assets b ON b.id=a.asset_id WHERE r.document_id=?
             UNION ALL
             SELECT f.row_id,NULL,f.file_id FROM row_links f JOIN rows r ON f.row_id=r.id
-              JOIN entries e ON e.id=f.file_id WHERE r.document_id=? AND e.kind='file'
+              JOIN entries e ON e.id=f.file_id WHERE r.document_id=? AND e.kind IN ('file','document')
             """, [document, document]) { try ($0.string(0), $0.optional(1), $0.optional(2)) }
         for (row, asset, file) in values {
             if let asset { result[row, default: References()].assets.insert(asset) }
@@ -109,7 +109,7 @@ extension WorkspaceStore {
             let content = try Self.decodeContent(record.json, using: decoder)
             var expected = References()
             try expected.collect(content)
-            // Linked files stay in the owner's workspace. Preserve only their inline label and ID.
+            // Linked files and pages stay in the owner's workspace.
             if scoped { expected.links.removeAll() }
             guard expected == (refs[record.id] ?? References()) else { throw WorkspaceStoreError.corrupt }
             collect?(SyncRow(id: record.id, parent: record.parent, rank: record.rank, content: content))
@@ -131,7 +131,8 @@ extension WorkspaceStore {
         }
         if !references.links.isEmpty, try Self.hasDocumentScope(db) { return }
         for file in references.links {
-            guard try db.one("SELECT kind FROM entries WHERE id=?", [file], { try $0.string(0) }) == "file" else {
+            guard try db.one("SELECT kind IN ('file','document') FROM entries WHERE id=?", [file],
+                             { try $0.number(0) }) == 1 else {
                 throw WorkspaceStoreError.invalidRows
             }
             try db.run("INSERT INTO row_links VALUES(?,?)", [id, file])
@@ -227,20 +228,19 @@ extension WorkspaceStore {
     }
 
     func save(_ id: String, revision: Int64, rows: [WorkspaceRow]) throws -> Int64 {
-        try save(id, revision: revision) { try writeRows(id, rows: rows) }
+        try save(WorkspaceSaveRequest(id: id, revision: revision, changes: .full(rows))).revision
+    }
+
+    func saveContent(_ id: String, revision: Int64, rows: [WorkspaceRow],
+                     hints: [String: CRDTEditHint] = [:]) throws -> Int64 {
+        try save(WorkspaceSaveRequest(id: id, revision: revision, changes: .content(rows, hints: hints))).revision
+    }
+
+    func save(_ id: String, revision: Int64, splice: WorkspaceSplice) throws -> Int64 {
+        try save(WorkspaceSaveRequest(id: id, revision: revision, changes: .splice(splice))).revision
     }
 
     // A partial save must never insert, delete or reparent a row. Read its location under the revision lock.
-    func saveContent(_ id: String, revision: Int64, rows: [WorkspaceRow],
-                     hints: [String: CRDTEditHint] = [:]) throws -> Int64 {
-        try save(id, revision: revision) {
-            guard !rows.isEmpty else { throw WorkspaceStoreError.invalidRows }
-            var edit = try contentEdit(id, rows: rows)
-            edit.hints = hints
-            return edit
-        }
-    }
-
     private func contentEdit(_ id: String, rows: [WorkspaceRow]) throws -> LocalEdit {
         var edit = LocalEdit(id: id)
         var seen = Set<String>()
@@ -258,8 +258,16 @@ extension WorkspaceStore {
         return edit
     }
 
-    func save(_ id: String, revision: Int64, splice: WorkspaceSplice) throws -> Int64 {
-        try save(id, revision: revision) {
+    private func changedRows(_ id: String, _ changes: WorkspaceSaveRequest.Changes) throws -> LocalEdit {
+        switch changes {
+        case .full(let rows):
+            return try writeRows(id, rows: rows)
+        case let .content(rows, hints):
+            guard !rows.isEmpty else { throw WorkspaceStoreError.invalidRows }
+            var edit = try contentEdit(id, rows: rows)
+            edit.hints = hints
+            return edit
+        case .splice(let splice):
             var deleted: [StoredRow] = []
             guard let ranks = try spliceRanks(in: id, for: splice, deleted: &deleted) else {
                 return try rewriteSplice(in: id, for: splice)
@@ -280,13 +288,18 @@ extension WorkspaceStore {
         }
     }
 
-    private func save(_ id: String, revision: Int64, changes: () throws -> LocalEdit) throws -> Int64 {
-        try localWrite { edits in
-            guard try self.revision(of: id) == revision else { throw WorkspaceStoreError.conflict }
-            let edit = try changes()
-            guard !edit.rows.isEmpty || !edit.removed.isEmpty else { return revision }
+    func save(_ request: WorkspaceSaveRequest, creating page: WorkspaceEntry? = nil) throws -> WorkspaceSaveResult {
+        let id = request.id
+        return try localWrite(creating: page) { edits in
+            guard try revision(of: id) == request.revision else { throw WorkspaceStoreError.conflict }
+            var edit = try changedRows(id, request.changes)
+            guard !edit.rows.isEmpty || !edit.removed.isEmpty else {
+                guard page == nil else { throw WorkspaceStoreError.invalidRows }
+                return WorkspaceSaveResult(revision: request.revision, title: nil)
+            }
+            let title = try updatePageTitle(&edit)
             edits.append(edit)
-            return try advance(id, revision)
+            return try WorkspaceSaveResult(revision: advance(id, request.revision), title: title)
         }
     }
 }

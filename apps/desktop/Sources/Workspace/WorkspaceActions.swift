@@ -2,12 +2,9 @@ import AppKit
 import UniformTypeIdentifiers
 
 extension WorkspaceWindow {
-    private func suggested(_ base: String, parent: String?) -> String {
-        let existing = Set(entries.filter { $0.parent == parent }.map(\.name))
-        if !existing.contains(base) { return base }
-        var index = 2
-        while existing.contains("\(base) \(index)") { index += 1 }
-        return "\(base) \(index)"
+    func suggested(_ base: String, parent: String?) -> String {
+        let existing = Set(entries.lazy.filter { $0.parent == parent }.map { $0.name.workspaceNameKey })
+        return WorkspaceStore.availableName(base, excluding: existing)
     }
 
     private func askName(_ title: String, initial: String, button: String) -> String? {

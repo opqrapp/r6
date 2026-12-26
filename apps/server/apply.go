@@ -43,7 +43,7 @@ func (op operation) apply(ctx context.Context, tx *sql.Tx, dir string) error {
 			return err
 		}
 	}
-	// A seed can refer to folders and files later in the same batch.
+	// A link can refer to a page created later in the same batch.
 	files, err := checkEntries(ctx, tx)
 	if err != nil {
 		return err
@@ -103,7 +103,8 @@ func checkEntries(ctx context.Context, tx *sql.Tx) (map[string]bool, error) {
 			return nil, err
 		}
 		parents[id] = parent
-		files[id] = kind == "file"
+		// The link part's file_id can identify a file or an outline document.
+		files[id] = kind == "file" || kind == "document"
 		folders[id] = kind == "folder"
 	}
 	if err := result.Err(); err != nil {

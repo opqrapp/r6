@@ -84,6 +84,7 @@ func checkSyncRoundTrip() async throws {
     try await checkReceiptOrdering(fixture, sender: sender, receiver: receiver)
     try await checkCancelledDownload(fixture, endpoint, existing: first.url)
     try await checkFilesAndMove(fixture, sender: sender, receiver: receiver)
+    try await checkPageSync(sender: sender, receiver: receiver)
     try await checkLive(doc.id, sender: sender, receiver: receiver)
     try await checkSiblingSync(sender: sender, receiver: receiver)
     try await checkSessionWindow(fixture, endpoint: endpoint, sender: sender, document: doc.id)
@@ -109,6 +110,34 @@ func checkSyncRoundTrip() async throws {
     try b.detachSync()
     try requireSync(try b.syncBinding() == nil && b.load(doc.id).rows[0].content[0].text == joined)
     print("같은 행 CRDT 병합, 서버 이력으로 새 사본 복원과 동기화 해제 통과")
+}
+
+@MainActor
+private func checkPageSync(sender: WorkspaceSync, receiver: WorkspaceSync) async throws {
+    let a = sender.store
+    let b = receiver.store
+    let source = try a.create(.document, name: "페이지 원문", parent: nil,
+                              rows: [WorkspaceStore.blankRow(), WorkspaceStore.blankRow()])
+    try await sender.synchronize()
+    try await receiver.synchronize()
+    let page = WorkspaceEntry(id: UUID().uuidString, parent: nil, name: "새 페이지", kind: .document, revision: 1)
+    var row = try a.load(source.id).rows[0]
+    row.content = [.init(type: .link, fileID: page.id, name: "새 페이지")]
+    let request = WorkspaceSaveRequest(id: source.id, revision: source.revision, changes: .content([row]))
+    _ = try a.save(request, creating: page)
+    try edit(a, page.id, row: 0, text: "설계 문서")
+    try edit(b, source.id, row: 1, text: "동시 편집")
+    try await receiver.synchronize()
+    try await sender.synchronize()
+    try await receiver.synchronize()
+    try requireSync(try a.load(source.id).rows == b.load(source.id).rows)
+    try requireSync(try b.load(source.id).rows[0] == row && b.load(source.id).rows[1].content[0].text == "동시 편집")
+    try requireSync(try b.entries().contains { $0.id == page.id && $0.name == "설계 문서" })
+    try edit(b, page.id, row: 0, text: "새로운 설계")
+    try await receiver.synchronize()
+    try await sender.synchronize()
+    try requireSync(try a.entries().contains { $0.id == page.id && $0.name == "새로운 설계" })
+    print("페이지 링크와 원문 동시 편집 병합, 다른 기기의 첫 행 제목 반영 통과")
 }
 
 @MainActor

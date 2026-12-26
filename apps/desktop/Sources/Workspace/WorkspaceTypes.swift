@@ -31,7 +31,7 @@ struct WorkspaceEntry: Equatable {
     enum Kind: String { case folder, document, file }
     let id: String
     let parent: String?
-    let name: String
+    var name: String
     let kind: Kind
     var revision: Int64 = 0
     var assetID: String? = nil

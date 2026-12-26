@@ -23,6 +23,30 @@ func imageLine(row int, data string, linked int) string {
 		uid(row), checksum(data), link)
 }
 
+func TestProjectedPageLink(t *testing.T) {
+	h := serve(t, t.TempDir())
+	b := login(t, h, "b", otherToken)
+	initial := op(1, folder(1), document(10, 0, rankedLine(20, "8")))
+	expect(t, call(h, "POST", changes, initial), 200)
+	expect(t, call(h, "PUT", documentCollaborators(10), shareRequest(b.Email, "editor")), 200)
+	guest := guestWorkspace(t, h, otherToken)
+
+	source := func(target int) string {
+		row := fmt.Sprintf(`{"id":%q,"rank":"8","content":[{"type":"link","file_id":%q}]}`, uid(20), uid(target))
+		return document(10, 1, row)
+	}
+	expect(t, call(h, "POST", changes, op(2, source(101))), 400) // folder
+	expect(t, call(h, "POST", changes, op(2, source(11))), 400)  // missing page
+	target := document(11, 0, line(21, 0, "비공개 본문"))
+	expect(t, call(h, "POST", changes, op(2, source(11), target)), 200)
+
+	projected := projectedPage(t, h, otherToken, guest.ID, 1).Events
+	if len(projected) != 1 || !strings.Contains(projected[0].Payload, uid(11)) ||
+		strings.Contains(projected[0].Payload, "문서 11") || strings.Contains(projected[0].Payload, "비공개 본문") {
+		t.Fatalf("guest must receive only the inline page reference: %+v", projected)
+	}
+}
+
 func TestProjectionAssetAndLinkBoundaries(t *testing.T) {
 	h := serve(t, t.TempDir())
 	a := login(t, h, "a", testToken)

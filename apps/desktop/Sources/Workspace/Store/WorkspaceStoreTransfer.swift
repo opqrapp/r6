@@ -27,7 +27,9 @@ extension WorkspaceStore {
             if !copy {
                 remaining.removeSubrange(start..<end)
                 if remaining.isEmpty { remaining.append(Self.blankRow()) }
-                edits.append(try writeRows(from, rows: remaining))
+                var sourceEdit = try writeRows(from, rows: remaining)
+                try updatePageTitle(&sourceEdit)
+                edits.append(sourceEdit)
                 _ = try advance(from, revision)
             }
             edits.append(try writeRows(to, rows: combined))

@@ -112,6 +112,7 @@ final class WorkspaceStore {
             if readOnly { return }
             _ = try entries()
             if version <= 3 { try migrateRowRanks() }
+            try db.execute("CREATE INDEX IF NOT EXISTS link_target ON row_links(file_id)")
             if version != 1 && version != 4 { try db.execute(Self.crdtSchema) }
         } catch {
             if create { try? files.removeItem(at: root) }
@@ -190,19 +191,22 @@ final class WorkspaceStore {
     func create(_ kind: WorkspaceEntry.Kind, name: String, parent: String?,
                 rows: [WorkspaceRow]? = nil, assetID: String? = nil) throws -> WorkspaceEntry {
         try localWrite { edits in
-            try validate(nil, name: name, parent: parent)
-            guard kind == .document || rows == nil, (kind == .file) == (assetID != nil) else {
-                throw WorkspaceStoreError.invalidEntry
-            }
-            if let assetID { _ = try assetURL(assetID) }
             let item = WorkspaceEntry(id: UUID().uuidString, parent: parent, name: name, kind: kind,
                                       revision: kind == .document ? 1 : 0, assetID: assetID)
-            try db.run("INSERT INTO entries(id,parent,name,kind,revision,asset_id) VALUES(?,?,?,?,?,?)",
-                       [item.id, item.parent, item.name, kind.rawValue, String(item.revision), assetID])
-            let edit = kind == .document ? try writeRows(item.id, rows: rows ?? [Self.blankRow()]) : LocalEdit(id: item.id)
-            edits.append(edit)
+            edits.append(try insert(item, rows: rows))
             return item
         }
+    }
+
+    func insert(_ item: WorkspaceEntry, rows: [WorkspaceRow]?) throws -> LocalEdit {
+        try validate(nil, name: item.name, parent: item.parent)
+        guard item.kind == .document || rows == nil, (item.kind == .file) == (item.assetID != nil),
+              UUID(uuidString: item.id) != nil else { throw WorkspaceStoreError.invalidEntry }
+        if let assetID = item.assetID { _ = try assetURL(assetID) }
+        try db.run("INSERT INTO entries(id,parent,name,kind,revision,asset_id) VALUES(?,?,?,?,?,?)",
+                   [item.id, item.parent, item.name, item.kind.rawValue, String(item.revision), item.assetID])
+        guard item.kind == .document else { return LocalEdit(id: item.id) }
+        return try writeRows(item.id, rows: rows ?? [Self.blankRow()])
     }
 
     func update(_ id: String, name: String, parent: String?) throws {

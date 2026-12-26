@@ -32,6 +32,7 @@ struct WorkspaceAutosave: Sendable {
 final class DocumentSession {
     let id: String
     private(set) var revision: Int64
+    var onPageRename: ((String) -> Void)?
     let undo = UndoManager()
     private struct View {
         let editor: OutlineEditor
@@ -183,7 +184,7 @@ final class DocumentSession {
             }
             throw error
         }
-        revision = receipt.revision
+        record(receipt.saved)
         if receipt.queued { store.onSyncQueued?() }
         return true
     }
@@ -204,8 +205,31 @@ final class DocumentSession {
             pending = nil
             changes = try snapshot.changes()
         }
-        revision = try WorkspaceSaveRequest(id: id, revision: revision, changes: changes).apply(to: store)
+        let result = try store.save(WorkspaceSaveRequest(id: id, revision: revision, changes: changes))
         edits = WorkspaceEdits()
+        record(result)
+    }
+
+    private func record(_ saved: WorkspaceSaveResult) {
+        revision = saved.revision
+        if let title = saved.title { onPageRename?(title) }
+    }
+
+    // Publish the replacement to every pane and to undo only after both writes succeed.
+    func linkPage(_ page: WorkspaceEntry, in store: WorkspaceStore, tree: Outline,
+                  row: Int, caret: OutlineEditor.Selection) throws {
+        guard store.id == editor.workspaceID, editor.isEditable else { throw WorkspaceStoreError.conflict }
+        try joinWrite(in: store)
+        var staged = edits
+        staged.record(pending == nil ? .content(row) : .all)
+        let snapshot = try WorkspaceAutosave(source: tree.rows, export: editor.workspaceExport(), edits: staged)
+        let request = try WorkspaceSaveRequest(id: id, revision: revision, changes: snapshot.changes())
+        let result = try store.save(request, creating: page)
+        pending = nil
+        editor.replaceTree(tree, at: caret, name: "페이지 링크", contentRow: row)
+        edits = WorkspaceEdits()
+        record(result)
+        assert(!dirty)
     }
 
     func receive(_ edit: RemoteEdit, from store: WorkspaceStore, revision next: Int64) throws {

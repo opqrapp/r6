@@ -10,21 +10,18 @@ struct WorkspaceSaveRequest: Sendable {
         case full([WorkspaceRow])
     }
     let changes: Changes
+}
 
-    func apply(to store: WorkspaceStore) throws -> Int64 {
-        switch changes {
-        case let .content(rows, hints): try store.saveContent(id, revision: revision, rows: rows, hints: hints)
-        case .splice(let splice): try store.save(id, revision: revision, splice: splice)
-        case .full(let rows): try store.save(id, revision: revision, rows: rows)
-        }
-    }
+struct WorkspaceSaveResult: Sendable {
+    let revision: Int64
+    let title: String?
 }
 
 // Once submitted, a write must finish even if the initiating UI task is cancelled.
 // Closing or switching documents can join without waiting for a main-actor callback.
 final class WorkspaceCommit: Sendable {
     struct Receipt: Sendable {
-        let revision: Int64
+        let saved: WorkspaceSaveResult
         let queued: Bool
     }
 
@@ -79,8 +76,7 @@ final class WorkspaceWriter: Sendable {
                     store.db.beforeCommit = nil
                     store.onSyncQueued = nil
                 }
-                let revision = try request.apply(to: store)
-                return WorkspaceCommit.Receipt(revision: revision, queued: queued)
+                return try WorkspaceCommit.Receipt(saved: store.save(request), queued: queued)
             }
         }
     }

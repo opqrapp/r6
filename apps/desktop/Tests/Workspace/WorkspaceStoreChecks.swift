@@ -103,7 +103,8 @@ import Foundation
         reject { _ = try store.save(doc.id, revision: revision, rows: [invalid]) }
     }
     for invalid in [[], [second], [first, first], [WorkspaceRow(depth: 0, content: [missing])],
-                    [WorkspaceRow(depth: 0, content: [.init(type: .link, fileID: doc.id)])]] {
+                    [WorkspaceRow(depth: 0, content: [.init(type: .link, fileID: folder.id)])],
+                    [WorkspaceRow(depth: 0, content: [.init(type: .link, fileID: UUID().uuidString)])]] {
         reject { _ = try store.save(doc.id, revision: revision, rows: invalid) }
     }
     let targetBefore = try store.load(target.id)

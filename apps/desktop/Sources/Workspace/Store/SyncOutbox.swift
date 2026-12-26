@@ -111,16 +111,31 @@ extension WorkspaceStore {
     }
 
     // All user writes pass here. The signal is dispensable, the durable edit is not.
-    func localWrite<T>(_ write: (inout [LocalEdit]) throws -> T) throws -> T {
+    func localWrite<T>(creating page: WorkspaceEntry? = nil, _ write: (inout [LocalEdit]) throws -> T) throws -> T {
         var queued = false
         let result = try db.transaction {
             var edits: [LocalEdit] = []
+            let creation = try page.map { item in
+                guard item.kind == .document, item.revision == 1, try !Self.hasDocumentScope(db) else {
+                    throw WorkspaceStoreError.invalidEntry
+                }
+                return try insert(item, rows: nil)
+            }
             let result = try write(&edits)
+            if let creation {
+                guard edits.count == 1, let source = edits.first,
+                      source.rows.contains(where: { $0.content.contains { $0.fileID == creation.id } }) else {
+                    throw WorkspaceStoreError.invalidRows
+                }
+            }
             if !edits.isEmpty, let binding = try syncBinding() {
                 // An older client may have connected a local package since this window opened.
                 guard AppChannel.current.allows(server: binding.server) else {
                     throw WorkspaceIssue("워크스페이스가 다른 환경의 서버에 연결되어 저장을 중단했습니다.")
                 }
+                // The link and its target commit together locally. Only the source has a
+                // predecessor, so queue it separately for replay against concurrent edits.
+                if let creation { try enqueue([creation], workspace: binding.workspace, seed: false) }
                 try enqueue(edits, workspace: binding.workspace, seed: false)
                 queued = true
             }
