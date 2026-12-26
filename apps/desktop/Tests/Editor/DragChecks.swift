@@ -50,8 +50,29 @@ func checkRowDrag(in view: OutlineEditor) throws {
         let focus = view.focusID
         let end = NSMaxRange(view.textRange(target.index...target.index))
         // NSTextView waits for mouseUp inside mouseDown when the click lands in text.
-        NSApp.postEvent(event(.leftMouseUp, point), atStart: true)
-        view.mouseDown(with: event(.leftMouseDown, point))
+        let prior = view.selectedRange()
+        let hit = view.characterIndexForInsertion(at: point)
+        print("row", target.id, "point", point, "text", target.first, "expected", end, "hit", hit, "prior", prior)
+        print("key", window.isKeyWindow, "responder", window.firstResponder === view, "mouse", window.mouseLocationOutsideOfEventStream)
+        for mode in ["original", "ordered", "window", "app", "dragged"] {
+            view.setSelectedRange(prior)
+            let early = event(.leftMouseUp, point)
+            let down = event(.leftMouseDown, point)
+            let up = mode == "original" ? early : event(.leftMouseUp, point)
+            NSApp.postEvent(up, atStart: true)
+            if mode == "dragged" { NSApp.postEvent(event(.leftMouseDragged, point), atStart: true) }
+            switch mode {
+            case "app": NSApp.sendEvent(down)
+            case "window": window.sendEvent(down)
+            default: view.mouseDown(with: down)
+            }
+            let unhandled = NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .eventTracking, dequeue: true)
+            print(mode, "selection", view.selectedRange(), "focus unchanged", view.focusID == focus, "unhandled up", unhandled != nil)
+            if let unhandled {
+                view.mouseUp(with: unhandled)
+                print("after mouseUp", view.selectedRange())
+            }
+        }
         precondition(view.focusID == focus && view.selectedRange() == NSRange(location: end, length: 0))
     }
     func click(_ point: NSPoint, releaseAt end: NSPoint? = nil) {
