@@ -70,6 +70,15 @@ priv fn replace_rows(mut tree: Tree, op: u64, start: u64, end: u64, text: str) -
         if before_children && i >= keep && (op == 16 || op == 20) {
             level = std.num.max(level, tree.rows[end].depth + 1)
         }
+        // A pasted indent can move the last retained parent. Shift the
+        // untouched descendants with it before inserting any additional rows.
+        if op == 16 && before_children && i + 1 == count && level != tree.rows[end].depth {
+            let base = tree.rows[end].depth
+            let stop = after(tree.rows, end)
+            for child in end + 1..stop {
+                tree.rows[child].depth = level + (tree.rows[child].depth - base)
+            }
+        }
         let body: view str = parts[i][skip..parts[i].len()]
         if i >= keep {
             tree.rows.push(Row { id: tree.next_id, depth: level, text: body.to_owned() })
