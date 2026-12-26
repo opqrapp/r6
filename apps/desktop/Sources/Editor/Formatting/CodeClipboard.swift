@@ -51,7 +51,7 @@ extension OutlineEditor {
             let range = selectedRange()
             let last = lines[line(at: NSMaxRange(range))]
             guard selectedRanges.count == 1, range.location == lines[line(at: range.location)].start else { return plain }
-            beforeRow = beforeRow && range.length == 0
+            beforeRow = beforeRow && (range.length == 0 || selectsWholeParagraphs)
             guard beforeRow || NSMaxRange(range) == last.start + outline.rows[last.row].text.utf16.count else { return plain }
         }
         var remaining = text.split(separator: "\n", omittingEmptySubsequences: false)[...]

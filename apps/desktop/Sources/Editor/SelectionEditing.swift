@@ -22,7 +22,8 @@ extension OutlineEditor {
 
     // A paste inserts once at the first selection. Delete leaves the caret at the last.
     // Build each affected paragraph from the original UTF-16 buffer before changing the tree.
-    func editSelections(_ ranges: [NSRange], pasting value: String? = nil, styles: [PastedRow] = []) {
+    func editSelections(_ ranges: [NSRange], pasting value: String? = nil, styles: [PastedRow] = [],
+                        following: UInt64? = nil) {
         guard isEditable, composition.pending == nil, let primary = ranges.first, let storage = textStorage,
               validSelection(ranges, in: storage.mutableString), !ranges.contains(where: protect) else { return }
         let first = lines[line(at: primary.location)]
@@ -36,7 +37,7 @@ extension OutlineEditor {
         }
         var edits: [(rows: ClosedRange<Int>, text: String)] = []
         var deletion = Selection(outline.rows[first.row].id, 0)
-        var insertion: Selection?
+        var insertion = following.map { Selection($0, 0) }
         var index = 0
         while index < ranges.count {
             var end = lines[line(at: ranges[index].location)]

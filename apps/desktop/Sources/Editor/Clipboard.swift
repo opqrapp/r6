@@ -194,8 +194,7 @@ extension OutlineEditor {
         let rows = matched ? copy?.rows ?? [] : []
         // A paste normally anchors every root at the first destination depth.
         // Replacing the exact same range must not indent the later, shallower rows.
-        if !isOutlineMode, let first = rows.first,
-           rows.contains(where: { !$0.isSeparator && $0.sourceDepth < first.sourceDepth }),
+        if !isOutlineMode, !rows.isEmpty,
            let current = wholeRows(), current.rows == rows, current.text.plainLines.utf8.elementsEqual(text.utf8) {
             guard !protect(range) else { return false }
             endTypingGroup()
@@ -209,6 +208,14 @@ extension OutlineEditor {
         // A copied paragraph is literal inside code. A cut paragraph can be
         // restored before the block when the caret is at its beginning.
         let destination = outline.rows[lines[last].row]
+        if !isOutlineMode, paste.beforeRow, range.length > 0 {
+            // Both paragraphs end with a separator. Reuse the existing one so
+            // neither the last code line nor its style spills into the next row.
+            guard !protect(range) else { return false }
+            let body = NSRange(location: range.location, length: range.length - 1)
+            editSelections([body], pasting: paste.text, styles: paste.rows, following: destination.id)
+            return true
+        }
         let canInsert = destination.style != .code || (copy?.cut == true && destination.id != focusID)
         if isOutlineMode || (paste.beforeRow && canInsert) {
             return pasteRows(paste.text, styles: paste.rows)

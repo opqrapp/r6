@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkNestedBlockClipboard() throws {
+    try checkParagraphReplacement()
     let shape: [(Int, RowStyle, String)] = [
         (0, .heading1, "제목"), (0, .numbered, "목록"), (1, .unchecked, "하위"),
         (2, .numbered, "가"), (2, .numbered, "나"), (0, .numbered, "다음"),
@@ -51,4 +52,40 @@ func checkNestedBlockClipboard() throws {
     editor.undo(nil)
     let restored = try editor.workspaceRows()
     precondition(restored == flat)
+}
+
+@MainActor
+private func checkParagraphReplacement() throws {
+    let code = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code, language: "javascript"),
+                                               .init(type: .text, text: "const x = 1;\n\tlog(x);\n")])
+    let title = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .heading2),
+                                                .init(type: .text, text: "제목")])
+    let child = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "하위")])
+    for next in [title, code] {
+        let original = [code, WorkspaceRow(depth: 0, content: next.content), child]
+        try editor.loadWorkspace(original)
+        editor.selectParagraph(nil)
+        editor.copy(nil)
+        editor.paste(nil)
+        let same = try editor.workspaceRows()
+        precondition(same == original && window.undoManager?.canUndo == false)
+        precondition(editor.selectedRange() == NSRange(location: editor.lines[1].start, length: 0))
+
+        let other = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "대상")])
+        let target = [title, other, WorkspaceRow(depth: 0, content: next.content), child]
+        try editor.loadWorkspace(target)
+        let selection = NSRange(location: 0, length: editor.lines[2].start)
+        editor.setSelectedRange(selection)
+        editor.paste(nil)
+        let result = try editor.workspaceRows()
+        precondition(result.count == 3 && result[0].content == code.content)
+        precondition(result.dropFirst() == target.suffix(2))
+        precondition(editor.selectedRange() == NSRange(location: editor.lines[1].start, length: 0))
+        editor.undo(nil)
+        let undo = try editor.workspaceRows()
+        precondition(undo == target && editor.selectedRange() == selection)
+        editor.redo(nil)
+        let redo = try editor.workspaceRows()
+        precondition(redo == result)
+    }
 }
