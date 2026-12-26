@@ -161,14 +161,17 @@ final class WorkspaceStore {
     }
 
     nonisolated private static func validName(_ name: String) -> Bool {
+        // Keep old local entries readable so a user can correct a rejected name.
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && name != "." && name != ".." &&
         !name.contains("/") && !name.contains("\\") && name.rangeOfCharacter(from: .controlCharacters) == nil
     }
 
     private func validate(_ id: String?, name: String, parent: String?) throws {
         let all = try entries()
-        guard Self.validName(name), id == nil || all.contains(where: { $0.id == id }),
-              !all.contains(where: { $0.id != id && $0.parent == parent && $0.name == name }) else {
+        let key = name.workspaceNameKey
+        guard Self.validName(name), !name.hasWorkspaceSeparator,
+              id == nil || all.contains(where: { $0.id == id }),
+              !all.contains(where: { $0.id != id && $0.parent == parent && $0.name.workspaceNameKey == key }) else {
             throw WorkspaceStoreError.invalidEntry
         }
         let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })

@@ -35,6 +35,10 @@ import Foundation
     reject { _ = try store.create(.document, name: "자료", parent: target.id) }
     reject { try store.update(folder.id, name: "이동", parent: child.id) }
     reject { _ = try store.create(.document, name: "잘못된/경로", parent: nil) }
+    for title in ["정리/\u{301}검토", "분류\\\u{20dd}메모"] {
+        reject { _ = try store.create(.folder, name: title, parent: nil) }
+        reject { try store.update(target.id, name: title, parent: nil) }
+    }
     try check(try store.load(target.id).rows.count == 1)
 
     let asset = try store.importAsset(original)

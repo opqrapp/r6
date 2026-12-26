@@ -1,5 +1,32 @@
 import Foundation
 
+extension String {
+    // A separator followed by a combining mark is not a standalone Swift Character.
+    var hasWorkspaceSeparator: Bool {
+        unicodeScalars.contains { $0 == "/" || $0 == "\\" }
+    }
+
+    // Compare sibling names using the same NFC spelling as the server.
+    // Keep the typed spelling in the document and the operation log.
+    var workspaceNameKey: String {
+        if utf8.allSatisfy({ $0 < 128 }) { return self }
+        return applyingTransform(StringTransform("NFC"), reverse: false) ?? self
+    }
+
+    // macOS can reject a path component with 32 consecutive combining marks
+    // after decomposition, even when the original name is well under NAME_MAX.
+    var fitsLocalFilename: Bool {
+        guard utf8.count <= NAME_MAX,
+              let expanded = applyingTransform(StringTransform("NFD"), reverse: false) else { return false }
+        var marks = 0
+        for scalar in expanded.unicodeScalars {
+            marks = scalar.properties.canonicalCombiningClass.rawValue == 0 ? 0 : marks + 1
+            if marks >= 32 { return false }
+        }
+        return true
+    }
+}
+
 struct WorkspaceEntry: Equatable {
     enum Kind: String { case folder, document, file }
     let id: String

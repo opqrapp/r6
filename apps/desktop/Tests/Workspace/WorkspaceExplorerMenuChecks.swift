@@ -16,6 +16,14 @@ func checkWorkspaceExplorerMenus() throws {
     precondition(duplicate.organizationTitle(personal) == personal.name)
     try checkOrganizationTitles(profile, personal: personal)
     let library = try WorkspaceLibrary(api: api, profile: profile, offline: false, applicationSupport: base)
+    for (mark, count) in [("\u{0344}", 16), ("\u{0301}", 32)] {
+        let title = "나" + String(repeating: mark, count: count)
+        let path = try library.destination(title)
+        precondition(WorkspaceLibrary.isValidName(title) && path.lastPathComponent == "워크스페이스.r6workspace")
+        _ = try WorkspaceStore(url: path, create: true)
+        let shorter = try library.destination(String(title.unicodeScalars.dropLast()))
+        precondition(shorter.lastPathComponent != path.lastPathComponent)
+    }
     let space = AccountWorkspace(id: UUID().uuidString, organizationID: team.id, name: "자료", published: true,
                                  canMigrateLocalV2: false, revision: 0, deleted: false, isDefault: true, canManage: true)
     let url = try library.destination(space.name)

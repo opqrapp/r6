@@ -196,7 +196,8 @@ private func checkIncrementalSave(in directory: URL) throws {
 
 @MainActor
 private func checkAttachmentCopies(_ window: WorkspaceWindow, parts: [WorkspacePart], directory: URL) throws {
-    for label in [".", "..", "/", "표시/이름", String(repeating: "가", count: 100)] {
+    for label in [".", "..", "/", "표시/이름", "표시/\u{301}이름", String(repeating: "가", count: 100),
+                  "나" + String(repeating: "\u{0344}", count: 16)] {
         let name = WorkspaceWindow.attachmentFilename(label, mime: "application/pdf")
         precondition(name == "첨부 파일.pdf")
     }

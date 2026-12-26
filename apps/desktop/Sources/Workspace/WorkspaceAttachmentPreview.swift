@@ -26,7 +26,7 @@ extension WorkspaceWindow {
             name += "." + ext
         }
         if let label, !label.isEmpty, label != ".", label != "..",
-           !label.contains("/"), !label.contains("\0"), name.utf8.count <= NAME_MAX {
+           !label.unicodeScalars.contains("/"), !label.contains("\0"), name.fitsLocalFilename {
             return name
         }
         return "첨부 파일" + (ext.map { "." + $0 } ?? "")

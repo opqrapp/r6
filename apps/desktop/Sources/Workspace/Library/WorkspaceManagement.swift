@@ -151,10 +151,11 @@ extension NavigationSidebar {
     func validationMessage(for name: String, organization: String, excluding id: String?) -> String? {
         guard WorkspaceLibrary.isValidName(name) else { return "다른 이름을 입력해 주세요." }
         guard let library = explorerLibrary else { return "다시 로그인해 주세요." }
+        let key = name.workspaceNameKey
         let duplicate = library.choices.contains {
-            $0.organizationID == organization && $0.name == name && (id == nil || $0.remote?.id != id)
+            $0.organizationID == organization && $0.name.workspaceNameKey == key && (id == nil || $0.remote?.id != id)
         }
-        if duplicate || library.trash.contains(where: { $0.organizationID == organization && $0.name == name }) {
+        if duplicate || library.trash.contains(where: { $0.organizationID == organization && $0.name.workspaceNameKey == key }) {
             return "휴지통을 포함해 같은 이름이 있습니다."
         }
         return nil
