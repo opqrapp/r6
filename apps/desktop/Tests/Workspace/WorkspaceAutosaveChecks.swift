@@ -1,0 +1,118 @@
+import AppKit
+
+@MainActor
+func checkStructuralAutosave() async throws {
+    try checkOutlineChanges()
+    let files = FileManager.default
+    let url = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let store = try WorkspaceStore(url: url, create: true)
+    defer { try? files.removeItem(at: url) }
+    try await checkWorkspaceEdits(in: store)
+    let rows = [WorkspaceRow(depth: 0, content: [.init(type: .text, text: "앞")]),
+                WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code),
+                                                 .init(type: .text, text: "원본\n\u{e000}")])]
+    let doc = try store.create(.document, name: "원고", parent: nil, rows: rows)
+    let session = try DocumentSession(id: doc.id, snapshot: store.load(doc.id), store: store)
+    let window = NSWindow(contentRect: session.scroll.frame, styleMask: .titled, backing: .buffered, defer: false)
+    window.contentView = session.scroll
+    let editor = session.editor
+    window.makeFirstResponder(editor)
+    editor.allowsMotion = false
+    editor.onWorkspaceChange = { [weak session] in session?.changed($0) }
+    let here = NSRange(location: NSNotFound, length: 0)
+
+    func autosave(_ prepared: WorkspaceAutosave.Prepared?) async throws {
+        let commit = try session.submit(to: store, prepared: prepared)
+        await commit.finished()
+        let consumed = try session.finish(commit, in: store)
+        precondition(consumed && !store.hasPendingWrite)
+    }
+
+    // Change the editor between capture and preparation, without relying on thread timing.
+    editor.setSelectedRange(NSRange(location: 1, length: 0))
+    editor.insertNewline(nil)
+    let beforeInput = try editor.workspaceRows()
+    editor.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
+    let snapshot = try session.beginAutosave()!
+    precondition(session.dirty && editor.hasMarkedText())
+    editor.insertText("한\u{e001}", replacementRange: here)
+    let afterInput = try editor.workspaceRows()
+    let prepared = try await snapshot.prepare()
+    try await autosave(prepared)
+    let first = try store.load(doc.id)
+    precondition(first.rows == beforeInput && first.rows != afterInput && session.dirty)
+    let partial = try session.beginAutosave()
+    precondition(partial == nil)
+    try await autosave(nil)
+    let typed = try store.load(doc.id)
+    precondition(typed.rows == afterInput && !session.dirty)
+
+    editor.insertNewline(nil)
+    let split = try editor.workspaceRows()
+    let pending = try session.beginAutosave()!
+    editor.undo(nil)
+    let prior = try await pending.prepare()
+    try await autosave(prior)
+    let intermediate = try store.load(doc.id)
+    precondition(intermediate.rows == split && session.dirty)
+    let undo = try await session.beginAutosave()!.prepare()
+    try await autosave(undo)
+    let undone = try store.load(doc.id)
+    precondition(undone.rows == afterInput && !session.dirty)
+
+    editor.insertNewline(nil)
+    let stale = try await session.beginAutosave()!.prepare()
+    let cancelled = Task { @MainActor in try await autosave(stale) }
+    cancelled.cancel()
+    do {
+        try await cancelled.value
+        preconditionFailure("취소된 저장을 반영함")
+    } catch is CancellationError {}
+    precondition(session.dirty && session.revision == undone.revision)
+    editor.insertText("이후", replacementRange: here)
+    let latest = try editor.workspaceRows()
+    try session.save(to: store)
+    do {
+        try await autosave(stale)
+        preconditionFailure("명시 저장 후 이전 자동 저장으로 덮어씀")
+    } catch is CancellationError {}
+    let explicit = try store.load(doc.id)
+    precondition(explicit.rows == latest && !session.dirty)
+
+    try await checkAutosaveCommitRace(session, in: store, document: doc.id)
+    let beforeFailure = try store.load(doc.id)
+    let queued = try store.pendingSync()
+    editor.insertNewline(nil)
+    let failed = try await session.beginAutosave()!.prepare()
+    try store.db.execute("""
+        CREATE TRIGGER reject_autosave BEFORE INSERT ON sync_outbox
+        BEGIN SELECT RAISE(ABORT,'중단'); END;
+        """)
+    do {
+        try await autosave(failed)
+        preconditionFailure("저장 실패 후 변경분을 버림")
+    } catch WorkspaceStoreError.sqlite {}
+    try store.db.execute("DROP TRIGGER reject_autosave")
+    let rolledBack = try store.load(doc.id)
+    let afterFailure = try store.pendingSync()
+    precondition(session.dirty && session.revision == beforeFailure.revision)
+    precondition(rolledBack.revision == beforeFailure.revision && rolledBack.rows == beforeFailure.rows)
+    precondition(queued == afterFailure && !store.hasPendingWrite)
+    editor.insertText("재시도", replacementRange: here)
+    let retry = try await session.beginAutosave()!.prepare()
+    try await autosave(retry)
+    let retried = try store.load(doc.id)
+    let expected = try editor.workspaceRows()
+    precondition(retried.rows == expected && !session.dirty)
+
+    editor.insertNewline(nil)
+    let concurrent = try await session.beginAutosave()!.prepare()
+    _ = try store.save(doc.id, revision: retried.revision, rows: rows)
+    do {
+        try await autosave(concurrent)
+        preconditionFailure("자동 저장 중 다른 작성자의 변경을 덮어씀")
+    } catch WorkspaceStoreError.conflict {}
+    let external = try store.load(doc.id)
+    precondition(external.rows == rows && session.dirty && session.revision == retried.revision)
+    print("구조 자동 저장 중 한글 조합·입력, 실행 취소, 취소·명시 저장, 실패·재시도와 충돌 보호 통과")
+}

@@ -28,10 +28,29 @@ func checkSessionWindow(_ fixture: SyncServerFixture, endpoint: SyncEndpoint,
         if window.editor?.string.hasPrefix("다시 연결한 창\n") == true { break }
         try await Task.sleep(for: .milliseconds(50))
     }
-    window.syncUI.stop()
     guard window.editor?.string.hasPrefix("다시 연결한 창\n") == true,
           try copy.syncCursor() == sender.store.syncCursor() else {
         throw WorkspaceIssue("계정 세션 연결 후 화면 갱신에 실패했습니다.")
     }
     print("서버 사본 저장과 계정 세션을 통한 실제 창의 원격 갱신 통과")
+
+    // Let the real timer wake a long poll. No manual save or sync wake on the sending window.
+    guard let editor = window.editor else { throw SyncFailure.invalid }
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    for structural in [false, true] {
+        let before = try sender.store.syncCursor()
+        if structural { editor.insertNewline(nil) }
+        else { editor.insertText("자동 저장", replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        let expected = try editor.workspaceRows()
+        for _ in 0..<240 {
+            if window.window?.isDocumentEdited == false, try copy.syncCursor() > before { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await sender.synchronize()
+        guard try copy.syncCursor() == before + 1, try sender.store.syncCursor() == before + 1,
+              try copy.pendingSync() == nil, try sender.store.load(document).rows == expected,
+              window.window?.isDocumentEdited == false else { throw SyncFailure.invalid }
+    }
+    window.syncUI.stop()
+    print("일반 입력과 구조 자동 저장 후 대기 중인 동기화 재개 및 상대 사본 반영 통과")
 }

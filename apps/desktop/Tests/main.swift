@@ -271,6 +271,7 @@ try checkSyncEndpoint()
 Task { @MainActor in
     do {
         try checkBloodGrammar()
+        try await checkStructuralAutosave()
         try await checkCodeSyntax()
         try await checkCodeAnalysis()
         try await checkCodeLanguage()
