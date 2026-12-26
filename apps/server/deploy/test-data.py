@@ -115,10 +115,31 @@ class Migration(unittest.TestCase):
             db.execute("INSERT INTO users VALUES(?, 'guest', 'guest@example.invalid', 1)", (OTHER,))
             db.execute("INSERT INTO grants VALUES(?,?,?,?, 'viewer')", (ORG, SPACE, USER, OTHER))
         db.close()
-        self.backup()
         target = self.root / "restored"
-        self.tool("restore", self.archive, root=target, success=False)
-        self.assertFalse(target.exists())
+        for version in (3, 4):
+            if version == 4:
+                db = sqlite3.connect(self.catalog)
+                with db:
+                    db.executescript((folder / "organizations.sql").read_text())
+                db.close()
+            self.backup()
+            self.tool("restore", self.archive, root=target, success=False)
+            self.assertFalse(target.exists())
+
+    def test_only_organization_admin_can_import(self):
+        folder = HERE.parent / "internal/catalog"
+        db = sqlite3.connect(self.catalog)
+        with db:
+            for migration in ("workspace_metadata.sql", "sharing.sql", "organizations.sql"):
+                db.executescript((folder / migration).read_text())
+            db.execute("INSERT INTO users VALUES(?, 'member', 'member@example.invalid', 1)", (OTHER,))
+            db.execute("INSERT INTO memberships VALUES(?, ?, 'member')", (OTHER, ORG))
+        db.close()
+        self.tool("import", SPACE, OTHER, ORG, "내 공간", "--apply", success=False)
+        self.assertFalse(self.destination.exists())
+        self.tool(*self.mapping, "--apply")
+        self.backup()
+        self.tool("restore", self.archive, root=self.root / "restored")
 
     def test_refuse_wrong_target_corruption_and_busy_server(self):
         self.tool(*self.mapping, "--apply", channel="prod", success=False)

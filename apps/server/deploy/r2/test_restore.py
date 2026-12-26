@@ -154,6 +154,21 @@ class Recovery(unittest.TestCase):
             db.executescript("ALTER TABLE users ADD COLUMN email_verified INTEGER; PRAGMA user_version=3;")
         self.rejected(sqlite3.DatabaseError)
 
+    def test_v4_preserves_organization_roles_without_sessions(self):
+        folder = HERE.parents[1] / "internal/catalog"
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            for migration in ("workspace_metadata.sql", "sharing.sql", "organizations.sql"):
+                db.executescript((folder / migration).read_text())
+            db.execute("INSERT INTO organizations VALUES(?, 'team', NULL)", (DOC,))
+            db.execute("INSERT INTO users VALUES(?, 'member', 'member@example.invalid', 1)", (NEW,))
+            db.execute("INSERT INTO memberships VALUES(?, ?, 'admin'), (?, ?, 'member')", (USER, DOC, NEW, DOC))
+        self.assertEqual(self.recover(), (3, 1))
+        with closing(sqlite3.connect(self.target / "v2/catalog.sqlite")) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (4,))
+            self.assertEqual(set(db.execute("SELECT * FROM memberships")),
+                             {(USER, ORG, "admin"), (USER, DOC, "admin"), (NEW, DOC, "member")})
+            self.assertIsNone(db.execute("SELECT 1 FROM sessions").fetchone())
+
     def test_v3_document_grant_requires_its_snapshot(self):
         folder = HERE.parents[1] / "internal/catalog"
         with closing(sqlite3.connect(self.catalog)) as db, db:
@@ -225,7 +240,7 @@ class Recovery(unittest.TestCase):
             self.assertEqual(db.execute("SELECT author,payload FROM comment_events").fetchone(), (USER, payload))
 
     def test_unknown_catalog_version_cannot_publish(self):
-        for version in (0, 4):
+        for version in (0, 5):
             with closing(sqlite3.connect(self.catalog)) as db:
                 db.execute(f"PRAGMA user_version={version}")
             self.rejected()

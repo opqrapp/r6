@@ -141,7 +141,7 @@ def restore(s3, bucket, prefix, target, channel, *, checkpoint=False):
         v2 = copy / "v2"
         restore_db(bucket, prefix, copy, "v2/catalog.sqlite", txid=txids.get("catalog"))
         with closing(data.database(v2 / "catalog.sqlite", write=True)) as catalog, catalog:
-            sharing = catalog if data.check_catalog(catalog) == 3 else None
+            sharing = catalog if data.check_catalog(catalog) >= 3 else None
             databases = 1 + restore_workspaces(catalog, minimum, txids, bucket, prefix, copy)
             originals = assets.restore(s3, bucket, prefix, v2)
             for space, imported in workspaces(catalog):
