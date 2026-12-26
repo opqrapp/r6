@@ -1,0 +1,207 @@
+import AppKit
+
+/// A window owns one client ID. Its roster and following state belong only to the displayed document.
+@MainActor
+final class WorkspacePresence {
+    let clientID = UUID().uuidString
+    let avatars = PresenceAvatars()
+    let share = WorkspacePrimaryButton()
+    private(set) var account: PresencePerson?
+    private(set) var peers: [PresencePeer] = []
+    private(set) var followingID: String?
+    private weak var owner: WorkspaceWindow?
+    private weak var editor: OutlineEditor?
+    private weak var indexedWorkspace: WorkspaceContent?
+    private var workspaceID: String?
+    private var documentID: String?
+    private var lastEdit = -TimeInterval.infinity
+    private var lastInteraction = ProcessInfo.processInfo.systemUptime
+    private var lastPointer: PresencePoint?
+    private var lastTarget: PresencePoint?
+    private var rowIDs: [String: UInt64]?
+    private var colors: [String: NSColor] = [:]
+
+    func install(for owner: WorkspaceWindow) {
+        self.owner = owner
+        avatars.presence = self
+        avatars.isHidden = true
+        share.isHidden = true
+        share.title = "공유하기"
+        share.font = .systemFont(ofSize: 13, weight: .medium)
+        share.isBordered = false
+        share.target = owner
+        share.action = #selector(owner.shareWorkspace(_:))
+        share.toolTip = "문서 및 워크스페이스 공유"
+        share.setAccessibilityLabel(share.toolTip)
+    }
+
+    func configure(email: String?, role: String?, userID: String? = nil) {
+        let next = email.map { PresencePerson(clientID: clientID, userID: userID ?? $0, email: $0, role: role) }
+        guard account != next else { return }
+        let changedAccount = account?.userID != next?.userID
+        account = next
+        if changedAccount { clear() }
+        share.isHidden = next == nil
+        avatars.isHidden = next == nil
+        didShowDocument()
+        avatars.refresh()
+    }
+
+    func didShowDocument() {
+        guard let owner else { return }
+        if workspaceID != owner.store.id || documentID != owner.currentID {
+            clear()
+            workspaceID = owner.store.id
+            documentID = owner.currentID
+        }
+        if editor !== owner.editor { rowIDs = nil }
+        editor?.presence = nil
+        editor = account == nil ? nil : owner.editor
+        editor?.presence = self
+        lastTarget = nil
+        refreshFollowBorder()
+    }
+
+    private func clear() {
+        peers.removeAll()
+        colors = account.map { [clientID: $0.color] } ?? [:]
+        rowIDs = nil
+        lastPointer = nil
+        interact()
+        avatars.refresh()
+        editor?.needsDisplay = true
+    }
+
+    func update(peers values: [PresencePeer], in owner: WorkspaceWindow) {
+        guard self.owner === owner, let account, let editor, let documentID,
+              owner.currentID == documentID, owner.editor === editor else { return }
+        var seen = Set([clientID])
+        let next = values.prefix(128).filter {
+            $0.location.documentID == documentID && seen.insert($0.clientID).inserted
+        }.sorted { $0.clientID < $1.clientID }
+        if next != peers {
+            let changedPeople = !peers.elementsEqual(next, by: { $0.person == $1.person })
+            let changedBadges = changedPeople || !peers.elementsEqual(next, by: {
+                $0.location.sameBadge(as: $1.location)
+            })
+            if changedPeople {
+                colors = PresencePerson.colors(for: [account] + next.map(\.person))
+            }
+            peers = next
+            if peers.isEmpty { rowIDs = nil }
+            if let followingID, !seen.contains(followingID) { stopFollowing() }
+            if followingID != nil && changedPeople { refreshFollowBorder() }
+            if changedBadges { avatars.refresh() }
+            editor.setNeedsDisplay(editor.visibleRect)
+        }
+        if let peer = peers.first(where: { $0.clientID == followingID }) { follow(peer) }
+        assert(followingID == nil || peers.contains { $0.clientID == followingID })
+    }
+
+    func color(for client: String) -> NSColor {
+        colors[client] ?? NSColor(srgbRed: 0.33, green: 0.37, blue: 0.43, alpha: 1)
+    }
+
+    func snapshot(for owner: WorkspaceWindow) -> PresenceLocation? {
+        guard self.owner === owner, let editor, owner.editor === editor, let documentID,
+              owner.currentID == documentID, !editor.restoringTree, editor.composition.depth == 0 else { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        let active = owner.windowIsActive
+        let pointer = active ? editor.presencePointer() : nil
+        if pointer != lastPointer {
+            lastPointer = pointer
+            if pointer != nil { lastInteraction = now }
+        }
+        let state = activity(active: active, now: now)
+        return editor.location(clientID: clientID, documentID: documentID, activity: state, pointer: pointer)
+    }
+
+    func activity(active: Bool, now: TimeInterval) -> PresenceActivity {
+        guard active, now - lastInteraction < 60 else { return .idle }
+        return now - lastEdit < 2 || editor?.composition.pending != nil ? .editing : .viewing
+    }
+
+    func edited(_ change: WorkspaceChange) {
+        guard let editor else { return }
+        interact()
+        lastEdit = lastInteraction
+        guard rowIDs != nil else { return }
+        switch change {
+        case .content, .contentRows:
+            break
+        case .all:
+            rowIDs = nil
+        case let .replace(start, removed, inserted):
+            for item in removed { rowIDs?[item.id] = nil }
+            for row in editor.outline.rows[start...].prefix(inserted) {
+                if let id = editor.workspace?.ids[row.id] { rowIDs?[id] = row.id }
+            }
+        }
+    }
+
+    // Cache the reverse lookup only while there are other clients. Row moves keep the outline IDs.
+    func rowIndex(_ id: String) -> Int? {
+        guard let editor, let workspace = editor.workspace else { return nil }
+        // Remote text-only updates replace WorkspaceContent but keep the ID at the same index.
+        if let known = rowIDs?[id], workspace.ids[known] == id {
+            return editor.outline.rows.index(ofID: known)
+        }
+        if rowIDs == nil || indexedWorkspace !== workspace {
+            var ids = [String: UInt64](minimumCapacity: editor.outline.rows.count)
+            for row in editor.outline.rows {
+                if let key = workspace.ids[row.id] { ids[key] = row.id }
+            }
+            rowIDs = ids
+            indexedWorkspace = workspace
+        }
+        guard let localID = rowIDs?[id], workspace.ids[localID] == id else { return nil }
+        return editor.outline.rows.index(ofID: localID)
+    }
+
+    @discardableResult
+    func interact() -> Bool {
+        lastInteraction = ProcessInfo.processInfo.systemUptime
+        lastEdit = -.infinity
+        guard followingID != nil else { return false }
+        stopFollowing()
+        return true
+    }
+
+    func toggleFollowing(_ client: String) {
+        guard let peer = peers.first(where: { $0.clientID == client }), let editor else { return }
+        if followingID == client { stopFollowing(); return }
+        guard editor.canFollow else {
+            editor.warn("입력 중인 글자를 확정한 뒤 다시 시도하세요.")
+            return
+        }
+        followingID = client
+        lastTarget = nil
+        refreshFollowBorder()
+        avatars.refresh()
+        follow(peer)
+    }
+
+    private func follow(_ peer: PresencePeer) {
+        let location = peer.location
+        let target = PresencePoint(rowID: peer.displayRowID,
+                                   offset: location.viewport == nil ? location.endOffset : 0)
+        guard target != lastTarget, let editor, editor.canFollow, let row = rowIndex(target.rowID) else { return }
+        editor.revealPeer(at: row, offset: target.offset, center: lastTarget == nil || location.viewport != nil)
+        lastTarget = target
+    }
+
+    private func stopFollowing() {
+        followingID = nil
+        lastTarget = nil
+        refreshFollowBorder()
+        avatars.refresh()
+    }
+
+    private func refreshFollowBorder() {
+        guard let scroll = editor?.enclosingScrollView else { return }
+        let peer = peers.first { $0.clientID == followingID }
+        if peer != nil { scroll.wantsLayer = true }
+        scroll.layer?.borderColor = peer.map { color(for: $0.clientID).cgColor }
+        scroll.layer?.borderWidth = peer == nil ? 0 : 2
+    }
+}
