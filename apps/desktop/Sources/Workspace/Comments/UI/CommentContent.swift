@@ -9,6 +9,7 @@ struct CommentContent {
     let drafts: CommentDrafts
     let filter: CommentFilter
     let threads: [CommentThread]
+    let activity: CommentAgentActivity
 
     func show(here: [CommentThread], unread: Int, readError: String?, scrollToEnd: Bool) {
         panel.quote = nil
@@ -24,6 +25,7 @@ struct CommentContent {
             panel.show("댓글", filter: filter, unread: unread, resolved: nil, canEdit: owner.canComment,
                        error: error, content: list(rows, here: here, loaded: readError == nil))
         case .new(let anchor):
+            panel.composer.withoutSelection = anchor.withoutSelection == true
             panel.show("새 댓글", filter: nil, unread: unread, resolved: nil, canEdit: owner.canComment,
                        error: error, content: quote(rows, anchor))
         case .thread(let id), .edit(let id, _):
@@ -33,6 +35,7 @@ struct CommentContent {
                 return
             }
             var content = quote(rows, thread.anchor)
+            panel.composer.withoutSelection = thread.anchor.withoutSelection == true
             let page = panel.page(thread.messages)
             if page.startIndex > 0 { content.append(panel.more("이전 답글 보기")) }
             let editing = screen != .thread(id)
@@ -50,7 +53,9 @@ struct CommentContent {
                                         ranges: ranges)
                 if !ranges.isEmpty { panel.matchedRow = view }
                 content.append(view)
+                content += activity.rows(for: message)
             }
+            if let warning = activity.warning { content.append(warning) }
             if thread.deleted && owner.canComment && readError == nil {
                 content.insert(rows.note("삭제된 대화", "답글을 보낼 수 없습니다. 필요한 내용을 복사한 뒤 전송을 취소하세요."), at: 0)
                 if !editing && !panel.composer.input.string.isEmpty {

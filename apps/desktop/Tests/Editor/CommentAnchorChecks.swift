@@ -40,6 +40,9 @@ func checkCommentAnchors() throws {
     let here = NSRange(location: NSNotFound, length: 0)
     try view.loadWorkspace([title, child, tail])
     precondition(view.selectedCommentAnchor == nil && view.currentRowCommentAnchor?.quote == "일정")
+    precondition(view.currentRowCommentAnchor?.withoutSelection == true)
+    view.setSelectedRange(NSRange(location: 0, length: "일정".utf16.count))
+    precondition(view.selectedCommentAnchor?.quote == "일정" && view.selectedCommentAnchor?.withoutSelection == nil)
     view.setSelectedRange(range("👩🏽‍💻과 다음 일정\n검토"))
     let multiple = view.selectedCommentAnchor!
     precondition(multiple.segments.map(\.rowID) == [child.id, tail.id])

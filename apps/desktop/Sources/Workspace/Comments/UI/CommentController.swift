@@ -18,6 +18,7 @@ final class CommentController: NSObject {
     private var pendingReload = false
     private var changes = CommentChange.all
     private var filter = CommentFilter.open
+    private let activity = CommentAgentActivity()
     var screen: CommentScreen { drafts.screen }
     let panel = CommentPanel()
     let shortcut: CommentShortcut
@@ -49,6 +50,10 @@ final class CommentController: NSObject {
         panel.composer.onMention = { [weak self] in self?.comments.refreshMembers() }
         panel.onRead = { [weak self] in self?.readIfVisible() }
         panel.onShowMore = { [weak self] in self?.render() }
+        activity.onChange = { [weak self] in
+            guard let self else { return }
+            render(scrollToEnd: panel.atEnd)
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(readIfVisible),
                                                name: NSWindow.didBecomeKeyNotification, object: owner.window)
     }
@@ -183,6 +188,7 @@ final class CommentController: NSObject {
     }
 
     private func hide() {
+        activity.stop()
         panel.quote = nil
         panel.isHidden = true
         popup.detach()
@@ -275,6 +281,7 @@ final class CommentController: NSObject {
         let draft = panel.composer.draft
         let body = draft.body.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
+            let agents = try draft.selectedAgents()
             let id: String
             switch screen {
             case .list: return
@@ -284,14 +291,15 @@ final class CommentController: NSObject {
                     throw WorkspaceIssue("원문이 바뀌어 위치를 찾지 못했습니다. 본문에서 다시 선택해 주세요.")
                 }
                 id = try comments.add(documentID: document, anchor: anchor, body: body,
-                                      mentions: draft.mentions, mentionRanges: draft.submittedRanges)
+                                      mentions: draft.mentions, mentionRanges: draft.submittedRanges, agentRevisions: agents)
             case .thread(let thread):
-                try comments.reply(to: thread, body: body, mentions: draft.mentions, mentionRanges: draft.submittedRanges)
+                try comments.reply(to: thread, body: body, mentions: draft.mentions,
+                                   mentionRanges: draft.submittedRanges, agentRevisions: agents)
                 id = thread
             case .edit(let thread, let message):
                 if drafts.hasChanges(draft) {
                     try comments.edit(message, in: thread, body: body, mentions: draft.mentions,
-                                      mentionRanges: draft.submittedRanges)
+                                      mentionRanges: draft.submittedRanges, agentRevisions: agents)
                 }
                 id = thread
             }
@@ -355,7 +363,10 @@ final class CommentController: NSObject {
         if case .new(let anchor) = screen { anchors["draft"] = anchor }
         owner.editor?.setCommentHighlights(anchors, active: screen.threadID ?? "draft")
         guard !panel.isHidden else { return }
-        let content = CommentContent(owner: owner, panel: panel, drafts: drafts, filter: filter, threads: threads)
+        let selected = here.first { $0.id == screen.threadID }
+        activity.observe(owner.canComment ? selected : nil, in: comments)
+        let content = CommentContent(owner: owner, panel: panel, drafts: drafts, filter: filter, threads: threads,
+                                     activity: activity)
         content.show(here: here, unread: personal, readError: warning ?? readError, scrollToEnd: scrollToEnd)
         popup.reposition()
     }

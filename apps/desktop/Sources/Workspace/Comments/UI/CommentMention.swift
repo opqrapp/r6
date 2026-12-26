@@ -1,13 +1,14 @@
 import Foundation
 
-/// A notification goes only to a person explicitly picked from the member list.
+/// Only an explicit pick from the directory can notify a person or call an agent.
 struct CommentMention {
     let member: CommentMember
     let token: String
 
     // matches(in:) searches for literal tokens, even when one recipient has two spellings.
     func isSamePick(_ other: Self) -> Bool {
-        member.userID == other.member.userID && token.utf8.elementsEqual(other.token.utf8)
+        member.userID == other.member.userID && member.agentRevision == other.member.agentRevision
+            && token.utf8.elementsEqual(other.token.utf8)
     }
 
     static func choices(_ members: [CommentMember], excluding userID: String) -> [Self] {
@@ -19,7 +20,8 @@ struct CommentMention {
             // A migrated account can have a public label like "사용자 AB12CD34".
             // Keep the directory label intact and insert one word for the mention.
             let label = unique ? name : member.email
-            return Self(member: member, token: "@" + label.replacingOccurrences(of: " ", with: "-"))
+            let token = label.map { $0.isWhitespace ? "-" : $0 }
+            return Self(member: member, token: "@" + String(token))
         }
     }
 
@@ -84,8 +86,20 @@ struct CommentDraft {
     static let mention = NSAttributedString.Key("r6.commentMention")
     let body: String
     private(set) var recipients = [CommentMention]()
-    private(set) var marks = [(id: String, range: NSRange)]()
+    private(set) var marks = [(id: String, range: NSRange, revision: String?)]()
     private(set) var mentions = [String]()
+
+    func selectedAgents() throws -> [String: String]? {
+        var versions = [String: String]()
+        for mark in marks {
+            guard let revision = mark.revision else { continue }
+            if let previous = versions[mark.id], previous != revision {
+                throw WorkspaceIssue("설정이 바뀐 에이전트의 멘션을 모두 지우고 다시 선택해 주세요.")
+            }
+            versions[mark.id] = revision
+        }
+        return versions.isEmpty ? nil : versions
+    }
 
     var submittedRanges: [CommentMentionRange]? {
         guard !marks.isEmpty, let first = body.rangeOfCharacter(from: .whitespacesAndNewlines.inverted) else {
@@ -114,18 +128,19 @@ struct CommentDraft {
         let source = message.body as NSString
         for entry in saved {
             let id = message.mentions[entry.recipient]
-            guard id != message.authorID, let person = members.first(where: { $0.userID == id }) else { continue }
+            guard id != message.authorID, var person = members.first(where: { $0.userID == id }) else { continue }
+            if person.isAgent { person.agentRevision = message.agentRevisions?[id] }
             let label = CommentMention(member: person, token: source.substring(with: entry.range))
             if !recipients.contains(where: label.isSamePick) { recipients.append(label) }
             if !mentions.contains(id) { mentions.append(id) }
-            marks.append((id, entry.range))
+            marks.append((id, entry.range, person.agentRevision))
         }
     }
 
-    static func mark(_ range: NSRange, for id: String, in text: NSMutableAttributedString) {
+    static func mark(_ range: NSRange, for id: String, revision: String? = nil, in text: NSMutableAttributedString) {
         // A short label can also be the beginning of this person's longer label.
         let token = (text.string as NSString).substring(with: range)
-        text.addAttribute(mention, value: [id, token], range: range)
+        text.addAttribute(mention, value: [id, token, revision ?? ""], range: range)
     }
 
     init(body: String = "", recipients: [CommentMention] = [], storage: NSAttributedString? = nil) {
@@ -138,9 +153,10 @@ struct CommentDraft {
                     var marked = NSRange()
                     let value = storage.attribute(Self.mention, at: range.location,
                                                   longestEffectiveRange: &marked, in: range)
-                    guard value as? [String] == [id, person.token], marked == range else { continue }
+                    let expected = [id, person.token, person.member.agentRevision ?? ""]
+                    guard value as? [String] == expected, marked == range else { continue }
                 }
-                marks.append((id, range))
+                marks.append((id, range, person.member.agentRevision))
             }
             guard marks.count > before else { continue }
             self.recipients.append(person)

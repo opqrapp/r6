@@ -4,10 +4,13 @@ struct CommentMember: Decodable, Equatable, Sendable {
     let userID: String
     let email: String
     var role: CollaborationRole?
+    var agentRevision: String?
+    var isAgent: Bool { agentRevision != nil }
 
     // A different Unicode spelling can change the UTF-16 length of the next mention.
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.userID == rhs.userID && lhs.role == rhs.role && lhs.email.utf8.elementsEqual(rhs.email.utf8)
+        lhs.userID == rhs.userID && lhs.role == rhs.role && lhs.agentRevision == rhs.agentRevision
+            && lhs.email.utf8.elementsEqual(rhs.email.utf8)
     }
 
     var isValid: Bool {
@@ -24,6 +27,7 @@ struct CommentMessage: Equatable, Sendable {
     let id: String
     let authorID: String
     let authorEmail: String
+    let isAgent: Bool
     let createdAt: Date
     let sequence: Int64
     // A failed edit of an existing reply does not make the reply itself unsent.
@@ -36,6 +40,7 @@ struct CommentMessage: Equatable, Sendable {
     fileprivate(set) var body: String
     fileprivate(set) var mentions: [String]
     fileprivate(set) var mentionRanges: [CommentMentionRange]?
+    fileprivate(set) var agentRevisions: [String: String]?
     fileprivate(set) var delivery: CommentDelivery
     fileprivate(set) var edited = false
     fileprivate(set) var deleted = false
@@ -107,6 +112,7 @@ struct CommentThread: Equatable, Sendable {
                 messages[index].body = "삭제된 댓글"
                 messages[index].mentions = []
                 messages[index].mentionRanges = nil
+                messages[index].agentRevisions = nil
             } else if let body = operation.body {
                 if operation.mentions.contains(userID) && !messages[index].mentions.contains(userID) {
                     messages[index].seen = seen
@@ -115,6 +121,7 @@ struct CommentThread: Equatable, Sendable {
                 messages[index].body = body
                 messages[index].mentions = operation.mentions
                 messages[index].mentionRanges = operation.mentionRanges
+                messages[index].agentRevisions = operation.agentRevisions
             }
         } else {
             try append(event, delivery: delivery, seen: seen)
@@ -128,10 +135,11 @@ struct CommentThread: Equatable, Sendable {
         guard let body = operation.body else { throw WorkspaceStoreError.corrupt }
         if operation.targetID == nil { positions[operation.id] = messages.count }
         messages.append(CommentMessage(id: operation.id, authorID: event.authorID, authorEmail: event.authorEmail,
-                                       createdAt: event.createdAt, sequence: event.seq,
+                                       isAgent: event.isAgent, createdAt: event.createdAt, sequence: event.seq,
                                        unsentReply: operation.anchor == nil && delivery != .sent,
                                        detachedEdit: operation.targetID != nil, body: body, mentions: operation.mentions,
-                                       mentionRanges: operation.mentionRanges, delivery: delivery, seen: seen))
+                                       mentionRanges: operation.mentionRanges, agentRevisions: operation.agentRevisions,
+                                       delivery: delivery, seen: seen))
     }
 }
 
@@ -144,6 +152,7 @@ struct CommentOperation: Codable, Equatable, Sendable {
     var body: String?
     var mentions: [String] = []
     var mentionRanges: [CommentMentionRange]?
+    var agentRevisions: [String: String]?
     var resolved: Bool?
     var targetID: String?
     var deleted: Bool?
@@ -159,7 +168,8 @@ struct CommentOperation: Codable, Equatable, Sendable {
         }
         if let deleted, !deleted || targetID == nil { throw SyncFailure.invalid }
         if resolved != nil || deleted != nil {
-            guard anchor == nil, body == nil, mentions.isEmpty, mentionRanges == nil else { throw SyncFailure.invalid }
+            guard anchor == nil, body == nil, mentions.isEmpty, mentionRanges == nil,
+                  agentRevisions == nil else { throw SyncFailure.invalid }
             return
         }
         guard let body, body.utf8.count <= 16 << 10, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -173,6 +183,11 @@ struct CommentOperation: Codable, Equatable, Sendable {
             throw WorkspaceIssue("댓글 하나에 최대 16명을 멘션할 수 있습니다.")
         }
         if let mentionRanges { try CommentMentionRange.validate(mentionRanges, body: body, recipients: mentions.count) }
+        if let agentRevisions {
+            guard !agentRevisions.isEmpty, agentRevisions.count <= mentions.count,
+                  agentRevisions.allSatisfy({ mentions.contains($0.key) && UUID(uuidString: $0.value)?.uuidString == $0.value })
+            else { throw SyncFailure.invalid }
+        }
     }
 }
 
@@ -181,6 +196,7 @@ struct CommentEvent: Codable, Sendable {
     let seq: Int64
     let authorID: String
     let authorEmail: String
+    let isAgent: Bool
     let createdAt: Date
 
     init(operation: CommentOperation, author: CommentMember) {
@@ -188,6 +204,7 @@ struct CommentEvent: Codable, Sendable {
         seq = 0
         authorID = author.userID
         authorEmail = author.email
+        isAgent = false
         createdAt = Date()
     }
 
@@ -198,10 +215,13 @@ struct CommentEvent: Codable, Sendable {
                   body.utf8.elementsEqual(sent.utf8) else { throw SyncFailure.invalid }
             operation.mentionRanges = marks
         }
+        if operation.anchor?.withoutSelection == nil, pending.anchor?.withoutSelection == true {
+            operation.anchor?.withoutSelection = true
+        }
         guard operation == pending else { throw SyncFailure.invalid }
     }
 
-    private enum CodingKeys: CodingKey { case seq, authorID, authorEmail, createdAt }
+    private enum CodingKeys: CodingKey { case seq, authorID, authorEmail, isAgent, createdAt }
 
     init(from decoder: Decoder) throws {
         operation = try CommentOperation(from: decoder)
@@ -209,6 +229,7 @@ struct CommentEvent: Codable, Sendable {
         seq = try fields.decode(Int64.self, forKey: .seq)
         authorID = try fields.decode(String.self, forKey: .authorID)
         authorEmail = try fields.decode(String.self, forKey: .authorEmail)
+        isAgent = try fields.decodeIfPresent(Bool.self, forKey: .isAgent) ?? false
         createdAt = try fields.decode(Date.self, forKey: .createdAt)
         guard seq >= 0, CommentMember(userID: authorID, email: authorEmail).isValid else { throw SyncFailure.invalid }
         try operation.validate()
@@ -220,6 +241,7 @@ struct CommentEvent: Codable, Sendable {
         try fields.encode(seq, forKey: .seq)
         try fields.encode(authorID, forKey: .authorID)
         try fields.encode(authorEmail, forKey: .authorEmail)
+        if isAgent { try fields.encode(true, forKey: .isAgent) }
         try fields.encode(createdAt, forKey: .createdAt)
     }
 }

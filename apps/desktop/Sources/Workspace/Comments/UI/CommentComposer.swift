@@ -15,6 +15,10 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     private var query: NSRange?
     private var local = false
     private var needsHint = false
+    private var editing = false
+    var withoutSelection = false {
+        didSet { if oldValue != withoutSelection { updateButtons() } }
+    }
     private var directory: [CommentMember]?
     private var userID = ""
     var onSubmit: (() -> Void)?
@@ -116,12 +120,13 @@ final class CommentComposer: NSView, NSTextViewDelegate {
 
     func restore(_ draft: CommentDraft, reply: Bool, editing: Bool = false) {
         if input.hasMarkedText() { input.unmarkText() }
+        self.editing = editing
         input.string = draft.body
         // Replacing the string can copy the first character's attributes to the entire draft.
         if let storage = input.textStorage {
             storage.removeAttribute(CommentDraft.mention, range: NSRange(location: 0, length: storage.length))
             for mark in draft.marks {
-                CommentDraft.mark(mark.range, for: mark.id, in: storage)
+                CommentDraft.mark(mark.range, for: mark.id, revision: mark.revision, in: storage)
             }
         }
         input.undoManager?.removeAllActions()
@@ -164,6 +169,8 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     private func updateButtons(suggestionCountChanged: Bool = false) {
         let body = input.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let tooLarge = body.utf8.count > 16 << 10
+        let mentionsAI = !tooLarge && chosen.contains { $0.member.isAgent }
+            && draft.recipients.contains { $0.member.isAgent }
         // A partially typed name isn't a mention until a member has been chosen.
         send.isEnabled = !body.isEmpty && !tooLarge && query == nil
         placeholder.isHidden = !input.string.isEmpty
@@ -172,10 +179,14 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         else if hasSuggestions && index < 0 { hint.stringValue = "멤버가 바뀌었습니다. ↑↓로 다시 선택" }
         else if hasSuggestions { hint.stringValue = "↑↓ 선택 \(index + 1)/\(matches.count) · Return 확정" }
         else if query != nil { hint.stringValue = people.isEmpty ? "다른 멤버 없음 · Esc 닫기" : "일치하는 멤버 없음 · Esc 닫기" }
+        else if mentionsAI && editing { hint.stringValue = "AI 호출은 새 답글에서만 가능합니다" }
+        else if mentionsAI {
+            hint.stringValue = withoutSelection ? "AI가 대화·문서·텍스트 파일을 읽을 수 있습니다" : "선택한 문장과 이 대화를 AI에 보냅니다"
+        }
         else { hint.stringValue = local ? "이 Mac에만 저장" : "⇧Return 줄바꿈" }
         // Even a query with zero matches needs space for its explanation.
         let previous = needsHint
-        needsHint = tooLarge || query != nil
+        needsHint = tooLarge || query != nil || mentionsAI
         if suggestionCountChanged || needsHint != previous {
             superview?.needsLayout = true
             needsLayout = true
@@ -217,7 +228,10 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         let opening = query == nil
         query = next
         let selected = matches.indices.contains(index) ? matches[index].member.userID : nil
-        matches = people.filter { term.isEmpty || $0.member.email.localizedCaseInsensitiveContains(term) }
+        matches = people.filter {
+            term.isEmpty || $0.member.email.localizedCaseInsensitiveContains(term)
+                || ($0.member.isAgent && $0.token.localizedCaseInsensitiveContains(term))
+        }
         // A refresh can remove the highlighted account just before Return or Tab.
         let lostSelection = !opening && !typing && (selected != nil || index < 0)
         index = matches.firstIndex(where: { $0.member.userID == selected }) ?? (lostSelection ? -1 : 0)
@@ -246,7 +260,8 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         let limit = !isPopup && (superview?.bounds.height ?? 0) >= 380 ? 4 : 2
         let start = max(0, index - limit + 1)
         for row in matches.indices.dropFirst(start).prefix(limit) {
-            let label = matches[row].member.accountLabel(in: directory ?? [])
+            let member = matches[row].member
+            let label = (member.isAgent ? "AI · " : "") + member.accountLabel(in: directory ?? [])
             let item = WorkspaceButton(title: label, target: self, action: #selector(selectPerson(_:)))
             item.tag = row
             item.toolTip = label
@@ -254,7 +269,8 @@ final class CommentComposer: NSView, NSTextViewDelegate {
             item.isBordered = false
             item.alignment = .left
             item.imagePosition = .imageLeading
-            item.image = NSImage(systemSymbolName: row == index ? "chevron.right.circle.fill" : "person.crop.circle",
+            let icon = member.isAgent ? "sparkles" : "person.crop.circle"
+            item.image = NSImage(systemSymbolName: row == index ? "chevron.right.circle.fill" : icon,
                                  accessibilityDescription: nil)
             item.contentTintColor = row == index ? .controlAccentColor : .secondaryLabelColor
             item.font = .systemFont(ofSize: 13, weight: row == index ? .semibold : .regular)
@@ -287,7 +303,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         let range = NSRange(location: query.location, length: person.token.utf16.count)
         guard let span = Range(range, in: input.string), input.string[span] == person.token else { return }
         if let storage = input.textStorage {
-            CommentDraft.mark(range, for: person.member.userID, in: storage)
+            CommentDraft.mark(range, for: person.member.userID, revision: person.member.agentRevision, in: storage)
         }
         dismissSuggestions()
     }

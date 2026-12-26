@@ -6,6 +6,8 @@ struct CommentAnchor: Codable, Equatable, Sendable {
     static let maxBytes = 16 << 10
 
     let segments: [CommentSegment]
+    // A caret-only comment still anchors to the current row for highlighting.
+    var withoutSelection: Bool?
 
     var quote: String { segments.map(\.quote).joined(separator: "\n") }
 

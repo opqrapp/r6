@@ -15,6 +15,7 @@ final class WorkspaceComments {
     var onChange: ((CommentChange) -> Void)?
     var userID: String { log?.userID ?? "" }
     var isLocal: Bool { log?.isLocal ?? true }
+    var agentEndpoint: SyncEndpoint? { canPost ? worker?.endpoint : nil }
 
     func open(_ store: WorkspaceStore) {
         stop()
@@ -104,8 +105,10 @@ final class WorkspaceComments {
     }
 
     func stop() {
+        guard worker != nil else { return }
         worker?.stop()
         worker = nil
+        onChange?(.status)
     }
 
     func retry() {
@@ -140,20 +143,22 @@ final class WorkspaceComments {
 
     @discardableResult
     func add(documentID: String, anchor: CommentAnchor, body: String, mentions: [String] = [],
-             mentionRanges: [CommentMentionRange]? = nil) throws -> String {
+             mentionRanges: [CommentMentionRange]? = nil, agentRevisions: [String: String]? = nil) throws -> String {
         let id = UUID().uuidString
         try save(CommentOperation(id: id, threadID: id, documentID: documentID,
-                                  anchor: anchor, body: body, mentions: mentions, mentionRanges: mentionRanges))
+                                  anchor: anchor, body: body, mentions: mentions, mentionRanges: mentionRanges,
+                                  agentRevisions: agentRevisions))
         return id
     }
 
     func reply(to threadID: String, body: String, mentions: [String] = [],
-               mentionRanges: [CommentMentionRange]? = nil) throws {
+               mentionRanges: [CommentMentionRange]? = nil, agentRevisions: [String: String]? = nil) throws {
         let target = try thread(threadID)
         guard !target.deleted else { throw WorkspaceIssue("삭제된 대화에 답글을 남길 수 없습니다.") }
         guard !target.resolved else { throw WorkspaceIssue("해결한 댓글을 다시 연 뒤 답글을 남길 수 있습니다.") }
         try save(CommentOperation(id: UUID().uuidString, threadID: target.id, documentID: target.documentID,
-                                  body: body, mentions: mentions, mentionRanges: mentionRanges))
+                                  body: body, mentions: mentions, mentionRanges: mentionRanges,
+                                  agentRevisions: agentRevisions))
     }
 
     func resolve(_ threadID: String, resolved: Bool) throws {
@@ -173,10 +178,11 @@ final class WorkspaceComments {
     }
 
     func edit(_ messageID: String, in threadID: String, body: String, mentions: [String] = [],
-              mentionRanges: [CommentMentionRange]? = nil) throws {
+              mentionRanges: [CommentMentionRange]? = nil, agentRevisions: [String: String]? = nil) throws {
         let target = try ownMessage(messageID, in: threadID)
         try save(CommentOperation(id: UUID().uuidString, threadID: threadID, documentID: target.documentID,
-                                  body: body, mentions: mentions, mentionRanges: mentionRanges, targetID: messageID),
+                                  body: body, mentions: mentions, mentionRanges: mentionRanges,
+                                  agentRevisions: agentRevisions, targetID: messageID),
                  preserving: target.mentions)
     }
 
@@ -206,6 +212,14 @@ final class WorkspaceComments {
     private func save(_ operation: CommentOperation, preserving previous: [String] = []) throws {
         guard canPost else { throw AccountError.rejected(403) }
         let log = try storage()
+        if !members.isEmpty {
+            for id in operation.mentions {
+                let current = members.first { $0.userID == id }?.agentRevision
+                guard current == operation.agentRevisions?[id] else {
+                    throw WorkspaceIssue("에이전트 설정이 바뀌었습니다. @ 목록에서 다시 선택해 주세요.")
+                }
+            }
+        }
         guard operation.mentions.isEmpty || documentID == nil || operation.documentID == documentID,
               operation.mentions.allSatisfy({ id in
                   members.isEmpty ? previous.contains(id) : members.contains(where: { $0.userID == id })
