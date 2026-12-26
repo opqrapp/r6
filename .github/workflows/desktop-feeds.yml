@@ -1,4 +1,4 @@
-name: Restore desktop feeds
+name: Publish desktop feeds
 
 on:
   workflow_dispatch:
@@ -12,26 +12,25 @@ on:
         required: true
         type: string
 
-# Serialize with regular releases. A Pages deployment replaces both feeds.
+# The release workflow holds desktop-release while it waits for this run.
 concurrency:
-  group: desktop-release
+  group: desktop-feeds
   queue: max
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 jobs:
-  restore:
+  prepare:
     if: github.ref == 'refs/heads/main' && github.repository == 'opqrapp/r6'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    environment:
-      name: github-pages
-      url: https://opqrapp.github.io/r6/
+    timeout-minutes: 10
+    outputs:
+      attempt: ${{ github.run_attempt }}
+      digests: ${{ steps.feeds.outputs.digests }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: 두 채널의 최신 릴리스에서 승인한 피드만 복원
@@ -42,13 +41,33 @@ jobs:
           BETA_SHA256: ${{ inputs.beta_sha256 }}
         run: python3 script/desktop/publish.py --recover
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        id: site
         with:
           name: github-pages-${{ github.run_attempt }}
           path: dist/release/pages/
-      - name: 두 채널의 피드 게시 및 공개 주소 검증
+
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: 이전 실행의 피드 재사용 차단
+        if: needs.prepare.outputs.attempt != github.run_attempt
+        run: |
+          echo "::error::두 채널의 최신 피드를 대조하도록 prepare부터 다시 실행하세요."
+          exit 1
+      - *checkout
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deploy
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      - name: 공개 주소의 정식 및 베타 피드 대조
         env:
-          GH_TOKEN: ${{ github.token }}
-          PAGES_ARTIFACT: ${{ steps.site.outputs.artifact_id }}
-          FEED_DIGESTS: ${{ steps.feeds.outputs.digests }}
+          FEED_DIGESTS: ${{ needs.prepare.outputs.digests }}
         run: python3 -I script/desktop/pages.py

@@ -1,51 +1,19 @@
-"""Deploy one immutable Pages artifact and verify the feeds served to Sparkle."""
+"""Verify the exact feeds served to Sparkle after the official Pages action succeeds."""
 import hashlib
 import json
 import os
 import re
-import subprocess
 import time
-from urllib.request import Request, urlopen
+from urllib.request import urlopen
 
 SITE = "https://opqrapp.github.io/r6"
-ENDPOINT = "repos/opqrapp/r6/pages/deployments"
-
-
-def build_version(run, attempt, artifact):
-    # Beta and prod intentionally share a commit. Pages deduplicates by build version.
-    return hashlib.sha256(f"r6/{run}/{attempt}/{artifact}".encode()).hexdigest()[:40]
-
-
-def deploy(artifact, version):
-    request = Request(os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"], headers={
-        "Authorization": "Bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"],
-    })
-    with urlopen(request, timeout=30) as response:
-        token = json.load(response)["value"]
-    payload = {"artifact_id": artifact, "pages_build_version": version, "oidc_token": token}
-    # Never put the OIDC token in arguments or print the request body.
-    result = subprocess.check_output(["gh", "api", ENDPOINT, "--method", "POST", "--input", "-"],
-                                     input=json.dumps(payload).encode(), timeout=60)
-    deployment = json.loads(result)["id"]
-    if not re.fullmatch(r"[a-zA-Z0-9_-]+", str(deployment)):
-        raise SystemExit("Pages 게시 ID가 잘못되었습니다.")
-    print(f"Pages 게시 ID · {deployment}", flush=True)
-    deadline = time.monotonic() + 600
-    while time.monotonic() < deadline:
-        time.sleep(5)
-        try:
-            status = subprocess.check_output(["gh", "api", f"{ENDPOINT}/{deployment}", "--jq", ".status"],
-                                             text=True, timeout=30).strip()
-        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-            continue
-        if status == "succeed":
-            return
-        if status in {"deployment_failed", "deployment_content_failed", "deployment_cancelled", "deployment_lost"}:
-            raise SystemExit(f"Pages 게시 실패 · {status}")
-    raise SystemExit("Pages 게시 확인 시간 초과")
 
 
 def verify_live(digests):
+    if set(digests) != {"prod", "beta"} or not all(
+        re.fullmatch("[0-9a-f]{64}", value) for value in digests.values()
+    ):
+        raise SystemExit("두 채널의 SHA-256을 확인하세요.")
     # Allow stale 200s and cached 404s during Pages propagation. Never submit another deployment.
     deadline = time.monotonic() + 720
     while True:
@@ -69,12 +37,4 @@ def verify_live(digests):
 
 
 if __name__ == "__main__":
-    digests = json.loads(os.environ["FEED_DIGESTS"])
-    if not digests or not set(digests) <= {"beta", "prod"} or not all(
-        re.fullmatch("[0-9a-f]{64}", digest) for digest in digests.values()
-    ):
-        raise SystemExit("게시할 피드의 SHA-256을 확인하세요.")
-    artifact = int(os.environ["PAGES_ARTIFACT"])
-    version = build_version(os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"], artifact)
-    deploy(artifact, version)
-    verify_live(digests)
+    verify_live(json.loads(os.environ["FEED_DIGESTS"]))
