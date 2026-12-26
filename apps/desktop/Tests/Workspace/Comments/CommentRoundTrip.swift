@@ -20,7 +20,7 @@ func checkCommentRoundTrip() async throws {
     let guestToken = UUID().uuidString
     let guest = try SyncServerFixture.seed(directory: directory, token: guestToken, account: "B")
     let outsiderToken = UUID().uuidString
-    _ = try SyncServerFixture.seed(directory: directory, token: outsiderToken, account: "C")
+    let outsider = try SyncServerFixture.seed(directory: directory, token: outsiderToken, account: "C")
     try fixture.start()
     let server = "http://" + fixture.address
     let api = AccountAPI(server: server, userID: owner.userID, sessionToken: fixture.token)
@@ -158,6 +158,62 @@ func checkCommentRoundTrip() async throws {
         try bob.threads(documentID: fresh.id).first?.messages.count == 2 && log.pending() == nil
     }
     print("새 문서의 게시 대기 중 기존 대화 답글 우선 전송, 게시 후 질문·답글 순서 보존 통과")
+    try await checkRejectedCorrections(alice, bob, sender: sender, receiver: receiver,
+                                       api: api, scope: scope, outsider: outsider, document: doc.id, anchor: anchor)
+}
+
+@MainActor
+private func checkRejectedCorrections(_ alice: WorkspaceComments, _ bob: WorkspaceComments,
+                                      sender: SyncEndpoint, receiver: SyncEndpoint, api: AccountAPI,
+                                      scope: ShareScope, outsider: AccountProfile, document: String,
+                                      anchor: CommentAnchor) async throws {
+    let members = try await api.share(scope, with: outsider.email, as: .viewer)
+    guard let third = members.first(where: { $0.userID == outsider.userID }) else { throw SyncFailure.invalid }
+    alice.refreshMembers()
+    bob.refreshMembers()
+    let id = try alice.add(documentID: document, anchor: anchor, body: "질문")
+    try await awaitComment {
+        try bob.threads(threadID: id).count == 1 && alice.members.count == 3 && bob.members.count == 3
+    }
+    try bob.reply(to: id, body: "답글")
+    try await awaitComment { try alice.threads(threadID: id).first?.unread == true }
+    try alice.reply(to: id, body: "감사합니다")
+    try await awaitComment {
+        try bob.threads(threadID: id).first?.unread == true && alice.threads(threadID: id).first?.delivery == .sent
+    }
+    guard let reply = try bob.threads(threadID: id).first?.messages.first(where: { $0.authorID == bob.userID }) else {
+        throw SyncFailure.invalid
+    }
+
+    // Both authors edit while offline. Only the newly mentioned reader loses access.
+    alice.stop()
+    bob.stop()
+    try alice.edit(id, in: id, body: "질문 정정", mentions: [third.userID])
+    try bob.edit(reply.id, in: id, body: "답글 정정", mentions: [third.userID])
+    _ = try await api.remove(third, from: scope)
+    alice.start(sender) { _ in preconditionFailure("질문 작성자 권한 오류") }
+    bob.start(receiver) { _ in preconditionFailure("답글 작성자 권한 오류") }
+    for author in [alice, bob] {
+        try await awaitComment { try author.threads(threadID: id).first?.delivery == .failed }
+        guard let thread = try author.threads(threadID: id).first, thread.received, thread.unread else {
+            throw WorkspaceIssue("정정 전송이 실패했을 때 이미 받은 답글이 받은 댓글에서 사라졌습니다.")
+        }
+    }
+
+    _ = try await api.share(scope, with: outsider.email, as: .viewer)
+    alice.retry()
+    bob.retry()
+    for author in [alice, bob] {
+        try await awaitComment {
+            guard let thread = try author.threads(threadID: id).first else { return false }
+            return thread.delivery == .sent && thread.messages.count(where: \.edited) == 2 && thread.unread
+        }
+        try author.markRead(id)
+        guard let thread = try author.threads(threadID: id).first, thread.received, !thread.unread else {
+            throw SyncFailure.invalid
+        }
+    }
+    print("질문과 답글 수정 실패 및 재전송 후에도 받은 댓글과 읽음 상태 유지 통과")
 }
 
 @MainActor

@@ -59,7 +59,8 @@ struct CommentThread: Equatable, Sendable {
         var participating = false
         for message in messages where !message.deleted {
             if message.authorID == userID {
-                if message.delivery != .failed { participating = true }
+                // A failed correction does not undo participation by the original message.
+                if !message.unsentReply { participating = true }
             } else if (!unreadOnly || !message.seen) && (participating || message.mentions.contains(userID)) {
                 return true
             }
