@@ -87,19 +87,55 @@ final class CommentDrafts {
         composer.restore(latest, reply: false, editing: true)
     }
 
+    private func remember(discard: Bool = false) {
+        guard screen != .list, let document else { return }
+        entries.removeAll { current($0) && $0.screen == screen }
+        let input = composer.draft
+        if !discard && !input.body.isEmpty && hasChanges(input) {
+            entries.append(Entry(workspace: workspace, document: document, screen: screen, input: input))
+        }
+    }
+
+    // A tab may close its window. Never overwrite a different unsent reply to the same thread.
+    func transfer(to target: CommentDrafts, documents: Set<String>?) -> Bool {
+        assert(target !== self)
+        func moving(_ entry: Entry) -> Bool {
+            guard let documents else { return true }
+            return entry.workspace == workspace && documents.contains(entry.document)
+        }
+        remember()
+        let incoming = entries.filter(moving)
+        guard !incoming.isEmpty else { return true }
+        target.remember()
+        var additions = [Entry]()
+        for item in incoming {
+            if let match = target.entries.first(where: {
+                $0.workspace == item.workspace && $0.document == item.document && $0.screen == item.screen
+            }) {
+                guard item.input.sameContent(as: match.input) else { return false }
+            } else { additions.append(item) }
+        }
+        if incoming.contains(where: { current($0) && $0.screen == screen }) { show(.list) }
+        entries.removeAll(where: moving)
+        target.entries.append(contentsOf: additions)
+        if additions.contains(where: { target.current($0) && $0.screen == target.screen }) {
+            target.restore(target.editSource ?? CommentDraft())
+        }
+        assert(!entries.contains(where: moving))
+        return true
+    }
+
     func show(_ next: CommentScreen, initial: CommentDraft = CommentDraft(), discardCurrent: Bool = false) {
         guard next != screen || discardCurrent else { return }
-        if screen != .list, let document {
-            entries.removeAll { current($0) && $0.screen == screen }
-            let input = composer.draft
-            if !discardCurrent && !input.body.isEmpty && hasChanges(input) {
-                entries.append(Entry(workspace: workspace, document: document, screen: screen, input: input))
-            }
-        }
+        remember(discard: discardCurrent)
         screen = next
+        restore(initial)
+    }
+
+    private func restore(_ initial: CommentDraft) {
         editSource = nil
-        let draft = entries.first { current($0) && $0.screen == next }?.input ?? initial
-        switch next {
+        let draft = entries.first { current($0) && $0.screen == screen }?.input ?? initial
+        switch screen {
         case .thread: composer.restore(draft, reply: true)
         case .edit:
             editSource = initial

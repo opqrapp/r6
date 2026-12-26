@@ -58,6 +58,11 @@ final class CommentController: NSObject {
         scheduleReload(change)
     }
 
+    func transferDrafts(to target: CommentController, documents: Set<String>?) -> Bool {
+        guard comments === target.comments else { return false }
+        return drafts.transfer(to: target.drafts, documents: documents)
+    }
+
     func showDocument() {
         let switched = drafts.workspace != owner.store.id
         if switched || document != owner.currentID {

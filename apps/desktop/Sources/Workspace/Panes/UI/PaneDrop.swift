@@ -82,31 +82,16 @@ extension WorkspacePaneView {
     }
 
     func headerDrop(_ header: PaneHeader, at location: CGPoint) -> PaneDrop? {
-        guard let owner, header.host === self else { return nil }
+        guard !header.isTab, let owner, header.host === self else { return nil }
         let point = convert(location, from: nil)
         guard bounds.contains(point) else { return nil }
         if point.y < paneBounds.minY { return tabDrop(header, point, owner.paneLayout) }
-        guard !header.isTab else { return nil }
         return tileDrop(at: point, pane: header.id)
     }
 
     private func tabDrop(_ source: PaneHeader, _ point: CGPoint, _ current: PaneLayout) -> PaneDrop? {
         var layout = current
         let target = tabs.values.first { !$0.isHidden && $0.frame.contains(point) }
-        if source.isTab {
-            guard let from = layout.tabs.firstIndex(where: { $0.id == source.id }) else { return nil }
-            var index = layout.tabs.count
-            var x = newTabAnchor?.frame.minX ?? point.x
-            if let target, let i = layout.tabs.firstIndex(where: { $0.id == target.id }) {
-                let after = point.x > target.frame.midX
-                index = after ? i + 1 : i
-                x = after ? target.frame.maxX : target.frame.minX
-            }
-            if index > from { index -= 1 }
-            guard index != from else { return nil }
-            let line = CGRect(x: max(0, x - 2), y: 1, width: 4, height: 30)
-            return PaneDrop(action: .reorder(source.id, index), frames: [line], title: "")
-        }
         if let target {
             guard layout.send(source.id, to: target.id, in: paneBounds),
                   let tab = layout.tabs.first(where: { $0.id == target.id }),

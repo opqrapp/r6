@@ -39,6 +39,7 @@ final class PaneHeader: NSView {
     private var origin: CGPoint?
     private var originalFrame: CGRect?
     private var cancelMonitor: Any?
+    private var tabDrag: PaneTabDrag?
     private var magnification: CGFloat = 0
     override var isFlipped: Bool { true }
 
@@ -166,6 +167,11 @@ final class PaneHeader: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard origin != nil, let host else { return }
+        if let tabDrag {
+            cancelMove()
+            tabDrag.finish(self, at: event.locationInWindow)
+            return
+        }
         if cancelMonitor != nil {
             let drop = floating ? nil : host.headerDrop(self, at: event.locationInWindow)
             cancelMove()
@@ -177,7 +183,6 @@ final class PaneHeader: NSView {
         else { _ = accessibilityPerformPress() }
     }
 
-    // Headers never leave this window. Track them directly, like the divider.
     // Crossing a text view cannot steal the drag or start a text insertion session.
     override func mouseDragged(with event: NSEvent) {
         guard let origin, let host else { return }
@@ -185,6 +190,7 @@ final class PaneHeader: NSView {
         let dy = origin.y - event.locationInWindow.y
         if cancelMonitor == nil {
             guard hypot(dx, dy) >= 4 else { return }
+            if isTab { tabDrag = PaneTabDrag() }
             if floating { host.owner?.performPaneAction(.activate(id)) }
             cancelMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, event.keyCode == 53 else { return event }
@@ -195,7 +201,9 @@ final class PaneHeader: NSView {
             alphaValue = 0.65
         }
         NSCursor.closedHand.set()
-        if floating, let originalFrame {
+        if let tabDrag {
+            tabDrag.update(self, at: event.locationInWindow)
+        } else if floating, let originalFrame {
             host.setFloating(id, originalFrame.offsetBy(dx: dx, dy: dy))
         } else {
             host.preview.frame = host.bounds
@@ -208,6 +216,8 @@ final class PaneHeader: NSView {
         guard let cancelMonitor else { return }
         NSEvent.removeMonitor(cancelMonitor)
         self.cancelMonitor = nil
+        tabDrag?.clear()
+        tabDrag = nil
         host?.preview.drop = nil
         alphaValue = 1
         NSCursor.arrow.set()
