@@ -6,8 +6,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
+
+	"r6/server/internal/catalog"
 )
 
 type event struct {
@@ -19,15 +23,17 @@ type event struct {
 type page struct {
 	Events  []event `json:"events"`
 	HasMore bool    `json:"hasMore"`
+	// The internal handoff probe retains its original two-field response.
+	SupportsCRDT bool `json:"supportsCRDT,omitzero"`
 }
 
 func (s *server) head(w http.ResponseWriter, r *http.Request) {
-	dir := s.directory(w, r)
-	if dir == "" || !s.reserve(w, r) {
+	ws, ok := s.dataWorkspace(w, r)
+	if !ok || !s.reserve(w, r) {
 		return
 	}
 	defer s.release()
-	exists, err := published(r.Context(), dir)
+	exists, err := published(r.Context(), filepath.Join(s.root, ws.SourceID))
 	if err != nil {
 		fault(w, err)
 		return
@@ -40,8 +46,8 @@ func (s *server) head(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) push(w http.ResponseWriter, r *http.Request) {
-	dir := s.directory(w, r)
-	if dir == "" {
+	ws, ok := s.dataWorkspace(w, r)
+	if !ok {
 		return
 	}
 	if r.ContentLength > maxPayload {
@@ -69,7 +75,7 @@ func (s *server) push(w http.ResponseWriter, r *http.Request) {
 		s.workspaceWrites.RUnlock()
 		return
 	}
-	seq, err := s.appendChange(r, dir, op, body)
+	seq, err := s.appendChange(r, ws, op, body)
 	s.workspaceWrites.RUnlock()
 	if err != nil {
 		fault(w, err)
@@ -78,16 +84,29 @@ func (s *server) push(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int64{"seq": seq})
 }
 
-func (s *server) appendChange(r *http.Request, dir string, op operation, body []byte) (int64, error) {
+func eventFor(body []byte) event {
 	sum := sha256.Sum256(body)
+	return event{Payload: string(body), Digest: hex.EncodeToString(sum[:])}
+}
+
+func (s *server) appendChange(r *http.Request, ws catalog.Workspace, op operation, body []byte) (int64, error) {
+	dir := filepath.Join(s.root, ws.SourceID)
 	size := int64(len(body))
+	var guest *submission
+	if ws.DocumentID != "" {
+		guest = &submission{workspace: ws.ID, body: string(body)}
+		var err error
+		body, err = op.original(r.Context(), dir, ws)
+		if err != nil {
+			return 0, err
+		}
+		size += int64(len(body)) // Both request bodies are bounded by maxPayload.
+	}
 	release, limit := s.reserveWrite(r, size)
 	if limit != nil && !errors.Is(limit, errStorage) {
 		return 0, limit
 	}
-	seq, added, err := commit(r.Context(), dir, op, event{
-		Payload: string(body), Digest: hex.EncodeToString(sum[:]),
-	}, limit)
+	seq, added, err := commit(r.Context(), dir, op, eventFor(body), guest, limit)
 	if release != nil {
 		if !added {
 			size = 0
@@ -96,6 +115,11 @@ func (s *server) appendChange(r *http.Request, dir string, op operation, body []
 	}
 	if err == nil && added {
 		s.notify(dir)
+		for _, c := range op.Changes {
+			if c.Kind == "document" {
+				s.notify(documentWatch(dir, c.ID))
+			}
+		}
 	}
 	return seq, err
 }
@@ -127,10 +151,11 @@ func number(r *http.Request, key string) (int64, bool) {
 }
 
 func (s *server) pull(w http.ResponseWriter, r *http.Request) {
-	dir := s.directory(w, r)
-	if dir == "" {
+	ws, permitted := s.dataWorkspace(w, r)
+	if !permitted {
 		return
 	}
+	dir := filepath.Join(s.root, ws.SourceID)
 	after, ok := number(r, "after")
 	wait, valid := number(r, "wait")
 	if !ok || !valid || wait > 20 {
@@ -148,11 +173,11 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 		defer done()
 		timer := time.NewTimer(time.Duration(wait) * time.Second)
 		defer timer.Stop()
-		change, cancel := s.watch(dir)
+		change, cancel := s.watch(documentWatch(dir, ws.DocumentID))
 		defer cancel()
 		// A deletion between the first authorization and watch registration
 		// cannot wake this subscriber. Check again before waiting.
-		if !s.recheck(w, r) || s.sendPage(w, r, dir, after, false) {
+		if !s.recheck(w, r) || s.sendPage(w, r, ws, dir, after, false) {
 			return
 		}
 		select {
@@ -160,7 +185,7 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-s.stopping:
 			// The first read validated the cursor. Resume from it on the next server.
-			writeJSON(w, http.StatusOK, page{})
+			writeJSON(w, http.StatusOK, page{SupportsCRDT: true})
 			return
 		case <-change:
 		case <-timer.C:
@@ -169,15 +194,21 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.sendPage(w, r, dir, after, true)
+	s.sendPage(w, r, ws, dir, after, true)
 }
 
-func (s *server) sendPage(w http.ResponseWriter, r *http.Request, dir string, after int64, allowEmpty bool) bool {
+func (s *server) sendPage(w http.ResponseWriter, r *http.Request, ws catalog.Workspace, dir string, after int64, allowEmpty bool) bool {
 	if !s.reserve(w, r) {
 		return true
 	}
 	defer s.release()
-	batch, err := readPage(r.Context(), dir, after)
+	var batch page
+	var err error
+	if ws.DocumentID != "" {
+		batch, err = readProjectedPage(r.Context(), dir, ws, after)
+	} else {
+		batch, err = readPage(r.Context(), dir, after)
+	}
 	if err != nil {
 		fault(w, err)
 		return true
@@ -186,9 +217,13 @@ func (s *server) sendPage(w http.ResponseWriter, r *http.Request, dir string, af
 		return false
 	}
 	if len(batch.Events) > 0 {
+		if !s.recheck(w, r) {
+			return true
+		}
 		s.transfers.Add(1)
 		defer s.transfers.Add(-1)
 	}
+	batch.SupportsCRDT = true
 	writeJSON(w, http.StatusOK, batch)
 	return true
 }
@@ -223,5 +258,23 @@ func (s *server) notify(dir string) {
 	if item := s.waiters[dir]; item != nil {
 		delete(s.waiters, dir)
 		close(item.signal)
+	}
+}
+
+func documentWatch(dir, document string) string {
+	if document == "" {
+		return dir
+	}
+	return filepath.Join(dir, "documents", document)
+}
+
+func (s *server) notifyWorkspace(dir string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for path, item := range s.waiters {
+		if path == dir || strings.HasPrefix(path, dir+string(filepath.Separator)) {
+			delete(s.waiters, path)
+			close(item.signal)
+		}
 	}
 }

@@ -41,7 +41,7 @@ func (s *server) entries(w http.ResponseWriter, r *http.Request) {
 		fault(w, sql.ErrNoRows)
 		return
 	}
-	list, err := readTree(r.Context(), filepath.Join(s.root, ws.ID))
+	list, err := readTree(r.Context(), filepath.Join(s.root, ws.SourceID), ws.DocumentID)
 	if err != nil {
 		fault(w, err)
 		return
@@ -54,15 +54,15 @@ func (s *server) entries(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, treeSnapshot{Workspace: ws.ID, Entries: list})
 }
 
-func readTree(ctx context.Context, dir string) ([]treeEntry, error) {
+func readTree(ctx context.Context, dir, document string) ([]treeEntry, error) {
 	db, err := existingDB(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
-	rows, err := db.QueryContext(ctx, `SELECT id,kind,parent,
-        CASE WHEN length(CAST(name AS BLOB))<=? THEN name END
-        FROM entries ORDER BY rowid LIMIT ?`, maxTreeNames, maxEntries+1)
+	rows, err := db.QueryContext(ctx, `SELECT id,kind,CASE WHEN ?1='' THEN parent END,
+        CASE WHEN octet_length(name)<=?2 THEN name END FROM entries
+        WHERE ?1='' OR id=?1 ORDER BY rowid LIMIT ?3`, document, maxTreeNames, maxEntries+1)
 	if err != nil {
 		return nil, err
 	}

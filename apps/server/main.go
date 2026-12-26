@@ -32,12 +32,13 @@ var (
 	errTooLarge = errors.New("too-large")
 	errConflict = errors.New("conflict")
 	errMissing  = errors.New("missing-asset")
+	errReadOnly = errors.New("read-only")
 )
 
 type server struct {
 	root      string
 	localOnly bool
-	// Serialize trash transitions with the final authorization and commit of writes.
+	// Serialize trash and sharing changes with the final authorization and commit of writes.
 	workspaceWrites       sync.RWMutex
 	catalog               *catalog.Store
 	google                *auth.Google
@@ -231,6 +232,8 @@ func fail(w http.ResponseWriter, status int, code string) {
 func fault(w http.ResponseWriter, err error) {
 	var tooLarge *http.MaxBytesError
 	switch {
+	case errors.Is(err, errReadOnly):
+		fail(w, http.StatusForbidden, "read-only")
 	case errors.Is(err, sql.ErrNoRows):
 		fail(w, 404, "not-found")
 	case errors.Is(err, catalog.ErrLimit), errors.Is(err, errStorage):

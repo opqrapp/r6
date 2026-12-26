@@ -42,7 +42,7 @@ func events(t *testing.T, h http.Handler, after int) page {
 	path := fmt.Sprintf("%s?after=%d", changes, after)
 	raw := expect(t, call(h, "GET", path, ""), 200)
 	var batch page
-	if err := json.Unmarshal([]byte(raw), &batch); err != nil || batch.Events == nil {
+	if err := json.Unmarshal([]byte(raw), &batch); err != nil || batch.Events == nil || !batch.SupportsCRDT {
 		t.Fatalf("invalid page %s (%v)", raw, err)
 	}
 	return batch
@@ -71,7 +71,7 @@ func TestAuthorizationAndIsolation(t *testing.T) {
 	expect(t, call(h, "POST", changes, seed), 200)
 	otherPath := strings.Replace(changes, ws, other, 1)
 	expect(t, call(h, "POST", otherPath, seed), 400)
-	if raw := expect(t, call(h, "GET", otherPath, ""), 200); raw != `{"events":[],"hasMore":false}` {
+	if raw := expect(t, call(h, "GET", otherPath, ""), 200); raw != `{"events":[],"hasMore":false,"supportsCRDT":true}` {
 		t.Fatal(raw)
 	}
 	expect(t, call(h, "POST", otherPath, strings.Replace(seed, ws, other, 1)), 200)

@@ -133,7 +133,7 @@ func openDB(ctx context.Context, dir string) (*sql.DB, error) {
 	return db, nil
 }
 
-func commit(ctx context.Context, dir string, op operation, e event, limit error) (int64, bool, error) {
+func commit(ctx context.Context, dir string, op operation, e event, guest *submission, limit error) (int64, bool, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return 0, false, err
 	}
@@ -153,6 +153,10 @@ func commit(ctx context.Context, dir string, op operation, e event, limit error)
 	var digest string
 	err = tx.QueryRowContext(ctx, "SELECT seq,digest FROM events WHERE operation=?", op.ID).Scan(&seq, &digest)
 	if err == nil {
+		if guest != nil {
+			receipt, err := guest.receipt(ctx, tx, seq)
+			return receipt, false, err
+		}
 		if digest != e.Digest {
 			return 0, false, errConflict
 		}
@@ -170,6 +174,11 @@ func commit(ctx context.Context, dir string, op operation, e event, limit error)
 	if *op.Seed != (seq == 0) || seq == math.MaxInt64 {
 		return 0, false, errConflict
 	}
+	if guest != nil {
+		if err := guest.validate(ctx, tx, op); err != nil {
+			return 0, false, err
+		}
+	}
 	if err := op.apply(ctx, tx, dir); err != nil {
 		return 0, false, err
 	}
@@ -178,6 +187,15 @@ func commit(ctx context.Context, dir string, op operation, e event, limit error)
 		seq, op.ID, e.Digest, e.Payload)
 	if err != nil {
 		return 0, false, err
+	}
+	if err := indexProjections(ctx, tx, op, seq, guest); err != nil {
+		return 0, false, err
+	}
+	if guest != nil {
+		seq, err = guest.receipt(ctx, tx, seq)
+		if err != nil {
+			return 0, false, err
+		}
 	}
 	err = tx.Commit()
 	return seq, err == nil, err

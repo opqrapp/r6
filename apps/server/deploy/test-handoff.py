@@ -192,7 +192,7 @@ def exercise(binary, listener, data):
         assert process.wait(timeout=7) == 0
         assert payload(probe) == EMPTY
         for client in waiting:
-            assert payload(client) == EMPTY
+            assert payload(client) == {**EMPTY, "supportsCRDT": True}
     check_lock(data, False)
 
     # These requests arrive after the first process exits and before its successor exists.
@@ -204,10 +204,10 @@ def exercise(binary, listener, data):
         check_waiting(port, waiting)
         assert payload(request(port, "POST", body=EDIT)) == {"seq": 2}
         for client in waiting:
-            assert payload(client) == {"events": [event(2, EDIT)], "hasMore": False}
+            assert payload(client) == {"events": [event(2, EDIT)], "hasMore": False, "supportsCRDT": True}
         assert payload(request(port, "POST", body=SEED)) == {"seq": 1}
         assert payload(request(port, "GET")) == {
-            "events": [event(1, SEED), event(2, EDIT)], "hasMore": False,
+            "events": [event(1, SEED), event(2, EDIT)], "hasMore": False, "supportsCRDT": True,
         }
         assert receive(request(port, "GET", ASSET))[0] == b"abc"
         stop_during_headers(port, process)

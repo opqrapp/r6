@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	uuidlib "github.com/google/uuid"
+
+	"r6/server/internal/catalog"
 )
 
 func (s *server) publication(r *http.Request) func(string) (bool, error) {
@@ -36,10 +38,14 @@ func (s *server) defaultWorkspace(w http.ResponseWriter, r *http.Request) {
 		s.transfers.Add(1)
 		defer s.transfers.Add(-1)
 		r.SetPathValue("workspace", id)
+		s.workspaceWrites.RLock()
 		if !s.recheck(w, r) {
+			s.workspaceWrites.RUnlock()
 			return
 		}
-		if err := s.seedPersonal(r, id); err != nil {
+		err := s.seedPersonal(r, id)
+		s.workspaceWrites.RUnlock()
+		if err != nil {
 			fault(w, err)
 			return
 		}
@@ -63,6 +69,6 @@ func (s *server) seedPersonal(r *http.Request, id string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.appendChange(r, filepath.Join(s.root, id), op, payload)
+	_, err = s.appendChange(r, catalog.Workspace{ID: id, SourceID: id}, op, payload)
 	return err
 }

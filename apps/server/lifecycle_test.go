@@ -61,7 +61,7 @@ func TestShutdownReleasesIdlePollsWithoutReacquiringSlots(t *testing.T) {
 		close(h.stopping)
 		for range cap(responses) {
 			raw := expect(t, <-responses, 200)
-			if raw != `{"events":[],"hasMore":false}` || !time.Now().Equal(start) {
+			if raw != `{"events":[],"hasMore":false,"supportsCRDT":true}` || !time.Now().Equal(start) {
 				t.Fatalf("expected an immediate empty response, got %s", raw)
 			}
 		}
@@ -95,7 +95,7 @@ func TestSimultaneousPollExpiryIncludesInitialSlotWait(t *testing.T) {
 		}
 		for range cap(responses) {
 			raw := expect(t, <-responses, 200)
-			if raw != `{"events":[],"hasMore":false}` || time.Since(start) != 20*time.Second {
+			if raw != `{"events":[],"hasMore":false,"supportsCRDT":true}` || time.Since(start) != 20*time.Second {
 				t.Fatalf("unexpected response %s after %s", raw, time.Since(start))
 			}
 		}
