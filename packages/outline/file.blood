@@ -7,7 +7,9 @@ priv struct FileRow {
     parent: u64,
     text: str,
     @std.Json(omit_empty)
-    style: Option<u64>
+    style: Option<u64>,
+    @std.Json(omit_empty)
+    language: Option<str>
 }
 
 @derive(std.Json)
@@ -26,11 +28,18 @@ pub fn encode(tree: Tree) -> str {
     let rows = Vec.with_capacity<FileRow>(tree.rows.len())
     for row in tree.rows {
         if row.id == 0 || row.id >= tree.next_id || !seen.insert(row.id) { return "" }
-        if row.depth > path.len() || !valid_text(row.text) || !valid_style(row.style) { return "" }
+        if row.depth > path.len() || !valid_text(row.text, row.style) || !valid_style(row.style) { return "" }
         path.truncate(row.depth)
         let parent = if row.depth == 0 { 0 } else { path[row.depth - 1] }
         let style: Option<u64> = if version == 2 { .Some(row.style) } else { .None }
-        rows.push(FileRow { id: row.id, parent, text: row.text.clone(), style })
+        let text = if row.style == CODE_STYLE { std.text.replace(row.text, "\u{2028}", "\n") }
+                   else { row.text.clone() }
+        let language: Option<str> = .None
+        if !row.language.is_empty() {
+            if row.style != CODE_STYLE || !valid_language(row.language) { return "" }
+            language = .Some(row.language.clone())
+        }
+        rows.push(FileRow { id: row.id, parent, text, style, language })
         path.push(row.id)
     }
     std.json.encode(Document { version, rows })
@@ -47,14 +56,24 @@ pub fn decode(text: str) -> Option<Tree> {
         if row.id == 0 || row.id == std.u64.MAX || !seen.insert(row.id) { return .None }
         if (doc.version == 1) != row.style.is_none() { return .None }
         let style = row.style ?? 0
-        if !valid_style(style) || !valid_text(row.text) { return .None }
+        if !valid_style(style) { return .None }
+        let language = ""
+        if row.language is .Some(key) {
+            if style != CODE_STYLE || !valid_language(key) { return .None }
+            language = key.clone()
+        }
+        if style == CODE_STYLE {
+            if row.text.contains("\u{2028}") { return .None }
+            row.text = std.text.replace(row.text, "\n", "\u{2028}")
+        }
+        if !valid_text(row.text, style) { return .None }
         // In preorder a parent must still be on the path to the previous row.
         while !path.is_empty() && path[path.len() - 1] != row.parent {
             path.truncate(path.len() - 1)
         }
         if path.is_empty() && row.parent != 0 { return .None }
         next_id = std.num.max(next_id, row.id + 1)
-        rows.push(Row { id: row.id, depth: path.len(), text: row.text, style })
+        rows.push(Row { id: row.id, depth: path.len(), text: row.text, style, language })
         path.push(row.id)
     }
     .Some(Tree { rows, next_id })

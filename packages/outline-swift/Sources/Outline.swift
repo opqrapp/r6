@@ -14,7 +14,28 @@ enum BranchPlacement: UInt64 {
 enum RowStyle: Int, Codable, Sendable, CaseIterable {
     case normal = 0
     case heading1 = 1, heading2 = 2, heading3 = 3, heading4 = 4, heading5 = 5, heading6 = 6
-    case quote = 7, numbered = 8, unchecked = 9, checked = 10
+    case quote = 7, numbered = 8, unchecked = 9, checked = 10, code = 11
+}
+
+extension String {
+    var isCodeLanguageID: Bool {
+        guard (1...32).contains(utf8.count) else { return false }
+        for (index, byte) in utf8.enumerated() {
+            switch byte {
+            case 97...122, 48...57: continue
+            case 45, 95: if index == 0 { return false }
+            default: return false
+            }
+        }
+        return true
+    }
+
+    // Swift treats CRLF as one Character, preserving one soft break per source line.
+    var codeLines: String {
+        split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: "\u{2028}")
+    }
+
+    var plainLines: String { replacingOccurrences(of: "\u{2028}", with: "\n") }
 }
 
 struct Row {
@@ -22,6 +43,8 @@ struct Row {
     let depth: Int
     var text: String
     var style: RowStyle = .normal
+    var language: String?
+    var storedText: String { style == .code ? text.plainLines : text }
 }
 
 @MainActor
@@ -69,7 +92,14 @@ final class Outline {
             }
             if rows.isEmpty { rows.reserveCapacity(Int(info[0])) }
             let text = String(decoding: buffer.prefix(length), as: UTF8.self)
-            rows.append(Row(id: id, depth: Int(info[1]), text: text, style: style))
+            var row = Row(id: id, depth: Int(info[1]), text: text, style: style)
+            if style == .code {
+                // The row buffer is always at least 256 bytes and language IDs are bounded to 32.
+                let size = try Self.checked(r6_row_language(handle, UInt64(rows.count), &buffer, count))
+                guard size <= 32 else { throw CocoaError(.fileReadCorruptFile) }
+                if size > 0 { row.language = String(decoding: buffer.prefix(Int(size)), as: UTF8.self) }
+            }
+            rows.append(row)
         } while rows.count < info[0]
     }
 
@@ -82,7 +112,11 @@ final class Outline {
     }
 
     func setText(_ text: String, at index: Int) throws {
-        guard !text.contains(where: { $0.isNewline }) else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
+        guard rows.indices.contains(index) else { throw CocoaError(.coderInvalidValue) }
+        let code = rows[index].style == .code
+        guard !text.contains(where: { $0.isNewline && !(code && $0 == "\u{2028}") }) else {
+            throw CocoaError(.fileWriteInapplicableStringEncoding)
+        }
         guard !rows[index].text.utf8.elementsEqual(text.utf8) else { return }
         guard try apply(.replace, index...index, text) != 0 else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
         rows[index].text = text
@@ -94,6 +128,19 @@ final class Outline {
         let id = try Self.checked(r6_set_style(handle, UInt64(index), UInt64(style.rawValue)))
         guard id == rows[index].id else { throw CocoaError(.coderInvalidValue) }
         rows[index].style = style
+        if style != .code { rows[index].language = nil }
+    }
+
+    func setLanguage(_ language: String?, at index: Int) throws {
+        guard rows.indices.contains(index), rows[index].style == .code,
+              language?.isCodeLanguageID != false else { throw CocoaError(.coderInvalidValue) }
+        guard rows[index].language != language else { return }
+        var key = language ?? ""
+        let id = try key.withUTF8 {
+            try Self.checked(r6_set_language(handle, UInt64(index), $0.baseAddress, $0.count))
+        }
+        guard id == rows[index].id else { throw CocoaError(.coderInvalidValue) }
+        rows[index].language = language
     }
 
     func copying() throws -> Outline {

@@ -45,11 +45,12 @@ func checkCore() throws {
     let handle = r6_new()
     var short = [UInt8](repeating: 0, count: 1)
     precondition(r6_edit(handle, 1, 0, 0, [0xff], 1) == 0)
-    precondition(r6_set_style(handle, 1, 1) == 0 && r6_set_style(handle, 0, 11) == 0)
+    precondition(r6_set_style(handle, 1, 1) == 0 && r6_set_style(handle, 0, 12) == 0)
     precondition(r6_save(handle, &short, 1) > 1)
     precondition(r6_close(handle))
     precondition(r6_copy(handle) == 0 && !r6_close(handle))
     try checkRowStyles(outline)
+    try checkCodeBlockStorage()
 }
 
 @MainActor
@@ -74,4 +75,60 @@ private func checkRowStyles(_ outline: Outline) throws {
 @MainActor
 private func tryInvalidOpen(_ data: Data) -> Bool {
     (try? Outline(data: data)) == nil
+}
+
+@MainActor
+private func checkCodeBlockStorage() throws {
+    let outline = try Outline()
+    let text = "\r\n\t가가\r👩🏽‍💻\u{2029}\u{0085}\n".codeLines
+    precondition(text == "\u{2028}\t가가\u{2028}👩🏽‍💻\u{2028}\u{2028}\u{2028}")
+    do {
+        try outline.setText(text, at: 0)
+        preconditionFailure("일반 행에 코드 줄바꿈 허용")
+    } catch CocoaError.fileWriteInapplicableStringEncoding {}
+    try outline.setStyle(.code, at: 0)
+    try outline.setText(text, at: 0)
+    do {
+        try outline.setStyle(.normal, at: 0)
+        preconditionFailure("여러 줄인 채로 코드 해제")
+    } catch CocoaError.coderInvalidValue {}
+    let reopened = try Outline(data: outline.data())
+    precondition(reopened.rows.count == 1 && reopened.rows[0].style == .code)
+    precondition(reopened.rows[0].text.utf8.elementsEqual(text.utf8))
+    precondition(reopened.rows[0].storedText.utf8.elementsEqual("\n\t가가\n👩🏽‍💻\n\n\n".utf8))
+    let (split, _) = try reopened.editing(.replace, 0...0, reopened.rows[0].storedText)!
+    try split.setStyle(.normal, at: 0)
+    precondition(split.rows.count == 6 && split.rows.allSatisfy { $0.style == .normal })
+}
+
+@MainActor
+private func checkCodeLanguage() throws {
+    let outline = try Outline()
+    do {
+        try outline.setLanguage("swift", at: 0)
+        preconditionFailure("일반 행에 언어 지정 허용")
+    } catch CocoaError.coderInvalidValue {}
+    try outline.setStyle(.code, at: 0)
+    let plain = try outline.data()
+    let longID = String(repeating: "a", count: 32)
+    for id in ["", "-bad", "_bad", "Swift", "한", "a\n", longID + "1"] {
+        precondition(!id.isCodeLanguageID)
+        do {
+            try outline.setLanguage(id, at: 0)
+            preconditionFailure("잘못된 언어 ID 허용")
+        } catch CocoaError.coderInvalidValue {}
+    }
+    for id in ["swift", "future-grammar_42", longID] {
+        try outline.setLanguage(id, at: 0)
+        let reopened = try Outline(data: outline.data())
+        precondition(reopened.rows[0].language == id)
+        let (copy, _) = try reopened.editing(.duplicate, 0...0)!
+        precondition(copy.rows.map(\.language) == [id, id])
+        try copy.setStyle(.normal, at: 0)
+        let result = try Outline(data: copy.data())
+        precondition(copy.rows[0].language == nil && result.rows.map(\.language) == [nil, id])
+    }
+    try outline.setLanguage(nil, at: 0)
+    let cleared = try outline.data()
+    precondition(cleared == plain)
 }

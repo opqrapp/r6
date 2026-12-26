@@ -37,8 +37,22 @@ pub fn apply(handle: u64, op: u64, start: u64, end: u64, data: [u8]) -> u64 {
 pub fn set_style(handle: u64, index: u64, style: u64) -> u64 {
     if !valid_style(style) { return 0 }
     std.hot.try_with_box_mut<Tree, u64>(handle) { mut tree =>
-        if index >= tree.rows.len() { return 0 }
+        if index >= tree.rows.len() || !valid_text(tree.rows[index].text, style) { return 0 }
         tree.rows[index].style = style
+        if style != CODE_STYLE { tree.rows[index].language = "" }
+        tree.rows[index].id
+    } ?? 0
+}
+
+// An empty slice resets the language without changing the row style.
+@export("r6_set_language")
+pub fn set_language(handle: u64, index: u64, data: [u8]) -> u64 {
+    if data.len() > 32 { return 0 }
+    let .Ok(id) = try std.text.from_utf8_slice(data) else { return 0 }
+    if !id.is_empty() && !valid_language(id) { return 0 }
+    std.hot.try_with_box_mut<Tree, u64>(handle) { mut tree =>
+        if index >= tree.rows.len() || tree.rows[index].style != CODE_STYLE { return 0 }
+        tree.rows[index].language = id.clone()
         tree.rows[index].id
     } ?? 0
 }
@@ -68,6 +82,14 @@ pub fn read_row(handle: u64, index: u64, mut info: [u64], mut out: [u8]) -> u64 
     info[2] = write(pair.1.text, mut out)
     info[3] = pair.1.style
     pair.1.id
+}
+
+@export("r6_row_language")
+pub fn read_language(handle: u64, index: u64, mut out: [u8]) -> u64 {
+    let .Some(id) = std.hot.try_with_box<Tree, Option<str>>(handle) { tree =>
+        if index >= tree.rows.len() { .None } else { .Some(tree.rows[index].language.clone()) }
+    } ?? .None else { return u64.MAX }
+    write(id, mut out)
 }
 
 @export("r6_save")

@@ -248,3 +248,21 @@ test "random edits keep preorder, unique IDs and a valid focus" (seed: u64) {
     let .Some(copy) = decode(encoded) else { assert false; return }
     assert encode(copy) == encoded
 }
+
+test "soft breaks never leak into ordinary rows during replacement or merge" {
+    let t = meeting()
+    t.rows[1].style = 11
+    let code = "a\u{2028}b"
+    assert edit(mut t, 1, 1, 1, code) == 2
+    let before = encode(t)
+    assert edit(mut t, 1, 0, 0, code) == 0
+    assert edit(mut t, 4, 1, 1, "") == 0
+    assert edit(mut t, 1, 1, 2, "a\n${code}") == 0
+    assert edit(mut t, 17, 1, 1, code) == 0
+    assert encode(t) == before
+    assert edit(mut t, 1, 0, 1, "앞\n${code}") == 2
+    assert edit(mut t, 2, 1, 1, "\n${code}") == 2
+    assert t.rows[2].style == 11 && t.rows[2].text == code
+    assert edit(mut t, 4, 3, 3, "") == 2
+    assert t.rows[2].text == "${code}목요일 발송"
+}

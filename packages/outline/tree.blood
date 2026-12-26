@@ -1,15 +1,30 @@
 namespace outline
 
-pub struct Row { id: u64, depth: u64, text: str, style: u64 = 0 }
+pub struct Row { id: u64, depth: u64, text: str, style: u64 = 0, language: str = "" }
 pub struct Tree { rows: Vec<Row>, next_id: u64 }
 
 // These numbers are persisted in .r6 files and match Swift's RowStyle.
+priv const CODE_STYLE: u64 = 11
+
 pub fn valid_style(style: u64) -> bool {
-    style <= 10
+    style <= CODE_STYLE
 }
 
-pub fn valid_text(text: str) -> bool {
+// Preserve unknown language IDs so a client without that grammar can still edit the block.
+priv fn valid_language(id: str) -> bool {
+    if id.is_empty() || id.len() > 32 { return false }
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        if (b >= 97 && b <= 122) || (b >= 48 && b <= 57) { continue }
+        if i == 0 || (b != 45 && b != 95) { return false }
+    }
+    true
+}
+
+// LF separates rows in edit commands. Only code may have soft line breaks.
+pub fn valid_text(text: str, style: u64) -> bool {
     for c in text.chars() {
+        if c == 0x2028 && style == CODE_STYLE { continue }
         if (c < 32 && c != 9) || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 {
             return false
         }
@@ -60,6 +75,7 @@ priv fn remove_rows(mut rows: Vec<Row>, first: u64, stop: u64) -> u64 {
         rows.truncate(1)
         rows[0].text = ""
         rows[0].style = 0
+        rows[0].language = ""
         return rows[0].id
     }
     rotate(mut rows, first, stop, n)
@@ -128,6 +144,7 @@ priv fn backspace(mut rows: Vec<Row>, at: u64) -> u64 {
         return remove_rows(mut rows, 0, 1)
     }
     let previous = at - 1
+    if !valid_text(rows[at].text, rows[previous].style) { return 0 }
     let joined = "${rows[previous].text}${rows[at].text}"
     rows[previous].text = move joined
     let _ = remove_rows(mut rows, at, at + 1)

@@ -16,7 +16,7 @@ test "styled documents keep empty rows and return to v1 when the style is remove
     let .Some(t) = decode(json) else { assert false; return }
     assert t.rows[0].style == 10 && t.rows[1].style == 0
     assert encode(t) == json
-    t.rows[0].style = 11
+    t.rows[0].style = 12
     assert encode(t).is_empty()
     t.rows[0].style = 0
     assert encode(t) == r#"{"version":1,"rows":[{"id":1,"parent":0,"text":""},{"id":2,"parent":1,"text":"하위"}]}"#
@@ -27,7 +27,7 @@ test "file rejects malformed or incompatible documents" {
     assert decode(r#"{"version":1,"rows":[]}"#).is_none()
     assert decode(r#"{"version":2,"rows":[{"id":1,"parent":0,"text":""}]}"#).is_none()
     assert decode(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"","style":1}]}"#).is_none()
-    assert decode(r#"{"version":2,"rows":[{"id":1,"parent":0,"text":"","style":11}]}"#).is_none()
+    assert decode(r#"{"version":2,"rows":[{"id":1,"parent":0,"text":"","style":12}]}"#).is_none()
     assert decode(r#"{"version":3,"rows":[{"id":1,"parent":0,"text":"","style":1}]}"#).is_none()
     assert decode(r#"{"version":1,"rows":[{"id":1,"text":"missing parent"}]}"#).is_none()
     assert decode(r#"{"version":1,"rows":[{"id":1,"id":2,"parent":0,"text":""}]}"#).is_none()
@@ -67,4 +67,37 @@ test "file refuses to save corrupt trees" {
     t.rows[1].id = 2
     t.rows[1].text = "내일\n모레"
     assert encode(t).is_empty()
+}
+
+test "code stores LF in one v2 row and preserves blank lines and tabs" {
+    let json = r#"{"version":2,"rows":[{"id":1,"parent":0,"text":"\n한\n\n\t글\n","style":11},{"id":2,"parent":1,"text":"하위","style":0}]}"#
+    let .Some(t) = decode(json) else { assert false; return }
+    assert t.rows.len() == 2 && t.rows[1].depth == 1
+    assert t.rows[0].text == "\u{2028}한\u{2028}\u{2028}\t글\u{2028}"
+    assert encode(t) == json
+    assert decode(r#"{"version":2,"rows":[{"id":1,"parent":0,"text":"\n","style":1}]}"#).is_none()
+    assert decode(r#"{"version":2,"rows":[{"id":1,"parent":0,"text":"\u2028","style":11}]}"#).is_none()
+    assert decode(r#"{"version":2,"rows":[{"id":1,"parent":0,"text":"\r","style":11}]}"#).is_none()
+}
+
+test "language metadata is optional on code and rejected on all other rows" {
+    let source = r#"{"version":2,"rows":[{"id":7,"parent":0,"text":"a\nb","style":11,"language":"future-grammar_42"}]}"#
+    let .Some(t) = decode(source) else { assert false; return }
+    assert t.rows[0].language == "future-grammar_42" && encode(t) == source
+    assert edit(mut t, 9, 0, 0, "") == 8
+    assert t.rows[1].language == t.rows[0].language && t.rows[1].text == t.rows[0].text
+    t.rows[0].style = 1
+    t.rows[0].text = "heading"
+    assert encode(t).is_empty()
+    assert edit(mut t, 10, 0, 1, "") == 7
+    assert t.rows[0].language.is_empty() && t.rows[0].style == 0
+    assert !encode(t).is_empty()
+    assert decode(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"","language":"go"}]}"#).is_none()
+    assert decode(r#"{"version":2,"rows":[{"id":1,"parent":0,"text":"","style":1,"language":"go"}]}"#).is_none()
+    assert decode(r#"{"version":2,"rows":[{"id":1,"parent":0,"text":"","style":11,"language":""}]}"#).is_none()
+    assert decode(r#"{"version":2,"rows":[{"id":1,"parent":0,"text":"","style":11,"language":"x/y"}]}"#).is_none()
+    assert valid_language("0a-b_c") && valid_language("01234567890123456789012345678901")
+    for id in ["", "-bad", "_bad", "Swift", "한", "a\n", "012345678901234567890123456789012"] {
+        assert !valid_language(id)
+    }
 }
