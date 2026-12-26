@@ -4,7 +4,7 @@ import AppKit
 func checkWorkspaceApplication() throws {
     let files = FileManager.default
     let suite = "r6.tests." + UUID().uuidString
-    let root = URL(fileURLWithPath: files.currentDirectoryPath).appendingPathComponent(".build/" + suite)
+    let root = files.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
     try files.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: root) }
     let legacy = root.appendingPathComponent("com.opqrapp.r6/나의 워크스페이스.r6workspace")
