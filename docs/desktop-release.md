@@ -25,6 +25,8 @@
 
 [배포 스크립트](../script/desktop/publish.py)는 ZIP, PKG, SHA256SUMS, 서명된 appcast.xml을 순서대로 릴리스에 첨부하고 공개 주소에서 다시 받아 원본과 대조합니다. 동일한 파일은 Actions 아티팩트에도 남습니다. Pages 사이트는 한 번에 교체되므로 다른 채널의 최신 피드를 함께 게시합니다. 처음 발행하기 전에는 해당 채널의 피드가 없습니다.
 
+베타와 정식은 같은 커밋에서 서로 다른 피드를 만듭니다. [Pages 게시 스크립트](../script/desktop/pages.py)는 [GitHub Pages API](https://docs.github.com/en/rest/pages/pages#create-a-github-pages-deployment)의 `pages_build_version`을 실행 ID, 시도 번호, 업로드한 아티팩트 ID로 구분합니다. 게시 후 앱이 사용하는 각 채널의 주소에서 XML을 읽고 원본 SHA-256과 대조합니다. 404나 이전 버전이 반환되면 최대 12분간 조회만 반복합니다.
+
 ## 한 번 설정할 항목
 
 - [GitHub Pages](https://github.com/opqrapp/r6/settings/pages)의 배포 소스를 **GitHub Actions**로 설정합니다. `github-pages` 환경에서 `desktop-v*` 태그 배포를 허용합니다. 사이트 주소는 `https://opqrapp.github.io/r6/`입니다.
@@ -61,7 +63,8 @@
 
 ## 실패 시 복구와 로컬 검사
 
-- 검증이나 빌드 단계에서 실패하면 원인을 확인하고 **Re-run all jobs**를 선택합니다. 공개 단계부터는 기존 파일을 덮어쓰지 않습니다. 업로드나 Pages 게시에 실패했다면 해당 실행의 **publish** 작업부터 다시 실행해 같은 아티팩트를 사용합니다. 이미 첨부한 파일과 다르면 새 버전으로 배포합니다.
+- 재실행과 피드 복구에는 [배포 승인 절차](../AGENTS.md#배포-전-사용자-승인)를 따릅니다. 검증이나 빌드가 실패하면 원인을 확인하고 **Re-run all jobs**를 선택합니다. 파일 업로드 도중 실패했다면 해당 실행의 **publish** 작업부터 다시 실행해 같은 아티팩트를 사용합니다. 이미 첨부한 파일과 다르면 새 버전으로 배포합니다.
+- 릴리스 파일은 정상인데 공개 피드만 누락되거나 오래됐다면 정식과 베타 각각의 최신 릴리스에서 검증한 `appcast.xml`의 SHA-256을 준비합니다. 승인한 커밋이 원격 `main`인지 확인하고 [Restore desktop feeds](../.github/workflows/desktop-feeds.yml)를 `main`에서 실행합니다. `prod_sha256`과 `beta_sha256`에는 접두사 없이 소문자 16진수 64자만 입력합니다. 두 채널의 최신 피드가 지정한 값과 일치할 때만 기존 서명 파일을 그대로 함께 게시합니다. 앱 재빌드와 릴리스 수정은 없습니다.
 - 현재 방식은 발행 후 파일을 첨부합니다. [릴리스 변경 불가 설정](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases)을 켜려면 먼저 초안에서 파일을 준비한 뒤 발행하는 방식으로 전환해야 합니다.
 - 저장소 루트에서 아래 순서로 실행합니다. Python 3.11 이상을 사용합니다. 마지막 검사는 임시 폴더에서 일회용 키로 두 채널을 실제 빌드하고 업데이트 서명, 압축 해제, 앱 구조와 잘못된 캐시 거부를 확인합니다. Apple 인증이나 서버 배포는 실행하지 않습니다. 단위 검사에서는 임시 앱으로 PKG 구성과 실패 처리를 검증하고, 빌드 검사에서는 Apple 공증을 대역으로 교체합니다.
 

@@ -1,0 +1,54 @@
+name: Restore desktop feeds
+
+on:
+  workflow_dispatch:
+    inputs:
+      prod_sha256:
+        description: "정식 릴리스 appcast.xml의 SHA-256"
+        required: true
+        type: string
+      beta_sha256:
+        description: "베타 릴리스 appcast.xml의 SHA-256"
+        required: true
+        type: string
+
+# Serialize with regular releases. A Pages deployment replaces both feeds.
+concurrency:
+  group: desktop-release
+  queue: max
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  restore:
+    if: github.ref == 'refs/heads/main' && github.repository == 'opqrapp/r6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment:
+      name: github-pages
+      url: https://opqrapp.github.io/r6/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 두 채널의 최신 릴리스에서 승인한 피드만 복원
+        id: feeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROD_SHA256: ${{ inputs.prod_sha256 }}
+          BETA_SHA256: ${{ inputs.beta_sha256 }}
+        run: python3 script/desktop/publish.py --recover
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        id: site
+        with:
+          name: github-pages-${{ github.run_attempt }}
+          path: dist/release/pages/
+      - name: 두 채널의 피드 게시 및 공개 주소 검증
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_ARTIFACT: ${{ steps.site.outputs.artifact_id }}
+          FEED_DIGESTS: ${{ steps.feeds.outputs.digests }}
+        run: python3 -I script/desktop/pages.py

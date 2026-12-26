@@ -56,6 +56,37 @@ def publish_file(tag, name, existing):
         raise SystemExit(f"{name}의 공개 다운로드와 빌드 결과가 다릅니다. 원래 아티팩트로 다시 시도하세요.")
 
 
+def published_feed(release):
+    tag = release["tag_name"]
+    size = asset_sizes(release)[archive_name(tag)]
+    data = download(tag, FEED, 2 * 1024 * 1024)
+    build, _ = check_feed(data, tag, size)
+    return data, build
+
+
+def write_pages(feeds):
+    if PAGES.exists():
+        shutil.rmtree(PAGES)
+    for key, contents in feeds.items():
+        directory = PAGES / key
+        directory.mkdir(parents=True)
+        (directory / FEED).write_bytes(contents)
+
+
+def recover(releases, expected):
+    latest = latest_releases(releases)
+    if set(latest) != {"beta", "prod"}:
+        raise SystemExit("복구하려면 두 채널의 피드가 모두 필요합니다.")
+    feeds = {}
+    for channel, (_, release) in latest.items():
+        data, _ = published_feed(release)
+        if hashlib.sha256(data).hexdigest() != expected[channel]:
+            raise SystemExit(f"{channel} 최신 피드가 승인한 SHA-256과 다릅니다.")
+        feeds[channel] = data
+        print(f"{channel} · {release['tag_name']} 피드 확인")
+    write_pages(feeds)
+
+
 def prepare(tag, number, releases):
     channel, version, beta = parse_tag(tag)
     current = next(rel for rel in releases if rel["tag_name"] == tag)
@@ -73,9 +104,7 @@ def prepare(tag, number, releases):
         previous = release["tag_name"]
         if previous == tag:
             continue
-        size = asset_sizes(release)[archive_name(previous)]
-        published = download(previous, FEED, 2 * 1024 * 1024)
-        prior_build, _ = check_feed(published, previous, size)
+        published, prior_build = published_feed(release)
         if channel == previous_channel:
             if order >= (*map(int, version.split(".")), beta) or prior_build >= number:
                 raise SystemExit("채널별 버전과 빌드 번호는 이전 릴리스보다 커야 합니다.")
@@ -85,19 +114,22 @@ def prepare(tag, number, releases):
     existing = asset_sizes(current)
     for filename in (archive.name, installer.name, "SHA256SUMS", FEED):
         publish_file(tag, filename, existing)
-    if PAGES.exists():
-        shutil.rmtree(PAGES)
-    for key, contents in feeds.items():
-        directory = PAGES / key
-        directory.mkdir(parents=True)
-        (directory / FEED).write_bytes(contents)
+    write_pages(feeds)
 
 
 if __name__ == "__main__":
-    if os.environ["GITHUB_REPOSITORY"] != REPO or sys.argv[1] != os.environ["GITHUB_REF_NAME"]:
-        sys.exit("릴리스 대상 저장소와 태그를 확인하세요.")
+    if os.environ["GITHUB_REPOSITORY"] != REPO:
+        sys.exit("릴리스 대상 저장소를 확인하세요.")
     pages = api(f"repos/{REPO}/releases?per_page=100", "--paginate", "--slurp")
-    prepare(sys.argv[1], int(sys.argv[2]), [release for page in pages for release in page])
+    releases = [release for page in pages for release in page]
+    if sys.argv[1:] == ["--recover"]:
+        if os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch" or os.environ["GITHUB_REF"] != "refs/heads/main":
+            sys.exit("피드 복구는 main에서 수동으로 실행하세요.")
+        recover(releases, {"prod": os.environ["PROD_SHA256"], "beta": os.environ["BETA_SHA256"]})
+    else:
+        if os.environ["GITHUB_EVENT_NAME"] != "release" or sys.argv[1] != os.environ["GITHUB_REF_NAME"]:
+            sys.exit("릴리스 태그를 확인하세요.")
+        prepare(sys.argv[1], int(sys.argv[2]), releases)
 
     digests = {p.parent.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in PAGES.glob("*/" + FEED)}
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
