@@ -149,6 +149,12 @@ extension OutlineEditor {
     }
 
     func finishLayout(scrollToCaret: Bool) {
+        // After a deletion TextKit can loop estimating a wrapped paragraph from a stale viewport.
+        if let manager = textLayoutManager,
+           let previousEnd = manager.textViewportLayoutController.viewportRange?.endLocation,
+           previousEnd.compare(manager.documentRange.endLocation) == .orderedDescending {
+            manager.ensureLayout(for: NSTextRange(location: manager.documentRange.endLocation))
+        }
         layoutSubtreeIfNeeded()
         // A scrollbar can narrow the text and wrap it again after the indents change.
         if styledWidth != bounds.width {

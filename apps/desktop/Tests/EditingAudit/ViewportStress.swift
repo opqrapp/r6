@@ -261,6 +261,13 @@ private let sample = "가나다라마바사아자차카타파하"
     check("reopen wrapped final paragraph")
     precondition(view.selectedRange().location == view.string.utf16.count)
 
+    // 2026122604/64. Deleting a blank below a wrapped paragraph must finish layout.
+    try replay(8, "l나DuB")
+    check("delete blank below wrapped paragraph")
+    let expected = "A\n" + String(repeating: sample, count: 80) + "\n\n나"
+    precondition(view.string == expected)
+    try view.verifySaved(view.fileData())
+
     // 316227767/6. A single-character undo can leave the next row unpainted, too.
     scroll.scrollerStyle = .overlay
     try replay(6, "BjUWNiUFZ")
