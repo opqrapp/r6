@@ -149,7 +149,8 @@ private func checkCommentTracking() throws {
     scroll.contentView.scroll(to: NSPoint(x: 0, y: 360))
     scroll.reflectScrolledClipView(scroll.contentView)
     precondition(!ui.panel.atEnd)
-    try comments.reply(to: id, body: "새로운 의견")
+    let multiline = (1...30).map { "새로운 의견 \($0)" }.joined(separator: "\n")
+    try comments.reply(to: id, body: multiline)
     waitFor { ui.panel.limit == 41 }
     precondition(scroll.contentView.bounds.minY == 360)
     let previous = scroll.documentView!.frame.height - scroll.contentView.bounds.minY
@@ -157,5 +158,58 @@ private func checkCommentTracking() throws {
     layout()
     let current = scroll.documentView!.frame.height - scroll.contentView.bounds.minY
     precondition(ui.isSidebarOpen && !ui.panel.atEnd && abs(current - previous) < 2)
-    print("화면 밖 선택 복구, 최소 크기 팝업과 긴 대화의 이전 답글 읽기 위치 유지 통과")
+    window.setContentSize(NSSize(width: 630, height: 620))
+    layout()
+    let reading = scroll.contentView.bounds.minY
+    window.setContentSize(NSSize(width: 630, height: 490))
+    layout()
+    guard !ui.panel.atEnd, scroll.contentView.bounds.minY == reading else {
+        throw WorkspaceIssue("댓글창을 줄였을 때 읽고 있던 이전 답글이 이동했습니다.")
+    }
+    let end = scroll.documentView!.bounds.height - scroll.contentView.bounds.height
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: end))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    precondition(ui.panel.atEnd)
+    window.setContentSize(NSSize(width: 630, height: 340))
+    layout()
+    let followed = ui.panel.atEnd
+    let document = scroll.documentView!
+    guard let body = commentLabel(in: document, lines: 0, text: multiline), body.frame.height > 300 else {
+        throw WorkspaceIssue("열린 대화의 여러 줄 답글이 잘렸습니다.")
+    }
+
+    editor.setSelectedRange(NSRange(location: 0, length: editor.lines[24].start))
+    owner.addComment(nil)
+    layout()
+    guard case .new(let quote) = ui.screen, quote.segments.count == 24,
+          let citation = commentLabel(in: document, lines: 4, text: quote.quote) else { throw SyncFailure.invalid }
+    let citationFits = fitsPreview(citation)
+    input.insertText(multiline, replacementRange: NSRange(location: NSNotFound, length: 0))
+    ui.panel.composer.confirm()
+    ui.panel.back.performClick(nil)
+    layout()
+    guard let summary = commentLabel(in: document, lines: 3, text: multiline),
+          let excerpt = commentLabel(in: document, lines: 2, text: quote.quote) else { throw SyncFailure.invalid }
+    guard followed, citationFits, fitsPreview(summary), fitsPreview(excerpt) else {
+        throw WorkspaceIssue("댓글창 축소 후 마지막 답글 표시 \(followed), 인용·요약·발췌 높이 " +
+                             "\(citation.frame.height)·\(summary.frame.height)·\(excerpt.frame.height)")
+    }
+    print("화면 밖 선택 복구, 최소 크기 팝업과 긴 대화의 읽기 위치 유지, 여러 줄 댓글 미리보기 통과")
+}
+
+@MainActor
+private func commentLabel(in view: NSView, lines: Int, text: String) -> NSTextField? {
+    if let field = view as? NSTextField, field.maximumNumberOfLines == lines,
+       field.stringValue.contains(text) { return field }
+    for child in view.subviews {
+        if let result = commentLabel(in: child, lines: lines, text: text) { return result }
+    }
+    return nil
+}
+
+@MainActor
+private func fitsPreview(_ field: NSTextField) -> Bool {
+    guard let font = field.font else { return false }
+    let line = NSLayoutManager().defaultLineHeight(for: font)
+    return field.frame.height > 0 && field.frame.height <= CGFloat(field.maximumNumberOfLines) * ceil(line) + 4
 }

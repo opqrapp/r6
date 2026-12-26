@@ -210,7 +210,11 @@ final class CommentPanel: NSView {
         divider.isHidden = isPopup && (scroll.isHidden || composer.isHidden)
         divider.frame = isPopup ? NSRect(x: 14, y: bottom, width: w - 28, height: 1)
                                : NSRect(x: 1, y: headerHeight - 1, width: w - 1, height: 1)
-        scroll.frame = NSRect(x: 1, y: headerHeight, width: w - 1, height: max(0, bottom - headerHeight))
+        let height = max(0, bottom - headerHeight)
+        // A shorter sidebar must not turn a reader following new replies into one browsing older messages.
+        let follow = !isPopup && !updating && filters.isHidden && height < scroll.frame.height && atEnd
+        scroll.frame = NSRect(x: 1, y: headerHeight, width: w - 1, height: height)
+        if follow { scrollMessages(to: nil) }
     }
 
     func show(_ title: String, filter: CommentFilter?, unread: Int, resolved: Bool?, canEdit: Bool,

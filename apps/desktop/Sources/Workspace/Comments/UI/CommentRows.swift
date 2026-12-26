@@ -68,7 +68,7 @@ struct CommentRows {
         field.font = .systemFont(ofSize: size, weight: weight)
         field.textColor = color
         field.maximumNumberOfLines = lines
-        if lines != 0 { field.lineBreakMode = .byTruncatingTail }
+        if lines != 0 { field.cell?.truncatesLastVisibleLine = true }
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.required, for: .vertical)
         return field
