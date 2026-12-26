@@ -69,6 +69,9 @@ let file = menu("파일")
 file.addItem(withTitle: "열기…", action: #selector(WorkspaceApplication.chooseFile(_:)), keyEquivalent: "o").target = workspaceApp
 file.addItem(.separator())
 if WorktreeProfile.current?.isSync != false {
+    file.addItem(withTitle: "문서 링크 열기…", action: #selector(WorkspaceApplication.chooseDocumentLink(_:)),
+                 keyEquivalent: "O").target = workspaceApp
+    file.command("공유하기…", #selector(WorkspaceWindow.shareWorkspace(_:)))
     file.command("동기화 설정…", #selector(WorkspaceWindow.configureSync(_:)))
     file.command("지금 동기화", #selector(WorkspaceWindow.retrySync(_:)))
     file.command("동기화 일시 정지", #selector(WorkspaceWindow.toggleSync(_:)))

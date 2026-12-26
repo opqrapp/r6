@@ -1,5 +1,4 @@
 import AppKit
-import UniformTypeIdentifiers
 
 @MainActor
 final class WorkspaceApplication: NSObject, NSApplicationDelegate {
@@ -51,7 +50,8 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     }
 
     func application(_ sender: NSApplication, open urls: [URL]) {
-        queued.append(contentsOf: urls.filter(\.isFileURL).prefix(max(0, 32 - queued.count)))
+        let supported = urls.lazy.filter { $0.isFileURL || DocumentLink($0) != nil }
+        queued.append(contentsOf: supported.prefix(max(0, 32 - queued.count)))
         if current == nil { session.showLogin() } else { nextFile() }
     }
 
@@ -200,6 +200,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     func authorize(_ window: WorkspaceWindow, library: WorkspaceLibrary) throws {
         guard let binding = try window.store.syncBinding() else { return }
         let api = library.api
+        window.collaboration.configure(in: window, library: library, binding: binding)
         if try window.store.syncCursor() == 0 {
             // The catalog omits new spaces until the first upload has committed.
             window.syncUI.onFirstSync = { [weak self, weak library] in
@@ -236,7 +237,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func unlock(_ window: WorkspaceWindow, library: WorkspaceLibrary) async throws {
+    func unlock(_ window: WorkspaceWindow, library: WorkspaceLibrary) async throws {
         guard let binding = try WorkspaceStore.readBinding(window.store.db),
               binding.account?.userID == library.api.userID else { throw AccountError.notFound }
         let remote = try await library.verifiedWorkspace(binding.workspace)
@@ -291,8 +292,4 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     }
 
     func report(_ error: Error) { NSAlert(error: error).runModal() }
-}
-
-extension UTType {
-    static let r6Workspace = UTType(exportedAs: "com.opqrapp.r6.workspace", conformingTo: .package)
 }

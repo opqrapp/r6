@@ -23,6 +23,9 @@ extension WorkspaceApplication {
         guard let id = owner.remoteID else { return }
         let name = library.displayName(for: owner.store.url) ?? owner.store.name
         if owner.displayName != name { owner.updateName(name) }
+        if let binding = owner.syncUI.binding, binding.workspace == id {
+            owner.collaboration.configure(in: owner, library: library, binding: binding)
+        }
         owner.panel.configureExplorer(library: library, currentID: id)
         var choices = library.choices.filter { $0.organizationID == owner.panel.organizationID }
         // A comparison window shows its own entries under an explicitly labelled root.
@@ -47,7 +50,7 @@ extension WorkspaceApplication {
         }
     }
 
-    func refreshExplorer(_ library: WorkspaceLibrary, manual: Bool = false) {
+    func refreshExplorer(_ library: WorkspaceLibrary, manual: Bool = false, background: Bool = false) {
         catalogRefresh?.cancel()
         catalogRefresh = Task { [weak self] in
             guard let self else { return }
@@ -55,22 +58,29 @@ extension WorkspaceApplication {
                 // A first upload may finish while a rename or trash request is in flight.
                 await operation?.value
                 try requireCurrent(library)
+                let before = (library.profile, library.available, library.trash, library.offline)
                 try await library.refresh()
                 try requireCurrent(library)
+                if background && before == (library.profile, library.available, library.trash, library.offline) {
+                    return
+                }
                 let removed = Set(library.trash.map(\.id))
                 let allowed = Set(library.profile.organizations.map(\.id))
+                let visible = Set(library.available.map(\.id))
                 for window in windows where window.window?.isExcludedFromWindowsMenu == false {
                     guard let binding = try WorkspaceStore.readBinding(window.store.db),
                           let account = binding.account else { continue }
-                    if removed.contains(binding.workspace) || !allowed.contains(account.organizationID) {
+                    let guest = window.collaboration.access.map { $0.role != .owner } ?? false
+                    if removed.contains(binding.workspace) || !allowed.contains(account.organizationID) ||
+                        (guest && !library.offline && !visible.contains(binding.workspace)) {
                         revoke(window)
                     }
                 }
                 try requireCurrent(library)
-                updateExplorers(library, reload: true)
+                updateExplorers(library, reload: !background)
             } catch {
                 guard !Task.isCancelled, current === library else { return }
-                updateExplorers(library)
+                if !background { updateExplorers(library) }
                 if manual { report(error) }
             }
         }
