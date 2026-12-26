@@ -180,3 +180,48 @@ func TestHeadChecksCommittedEventsOnly(t *testing.T) {
 	}
 	expect(t, call(reopened, "HEAD", strings.Replace(changes, ws, other, 1), ""), 404)
 }
+
+func TestCanceledPollChecks(t *testing.T) {
+	h := serve(t, t.TempDir())
+	user := login(t, h, "a", testToken)
+	ctx, cancel := context.WithCancel(withUser(t.Context(), user.UserID))
+	cancel()
+	for _, query := range []struct{ method, path string }{
+		{"GET", changes + "?wait=20"},
+		{"GET", commentsPath + "?wait=20"},
+		{"HEAD", changes},
+	} {
+		r := httptest.NewRequestWithContext(ctx, query.method, query.path, nil)
+		r.Header.Set("Authorization", "Bearer "+testToken)
+		r.SetPathValue("workspace", ws)
+		w := httptest.NewRecorder()
+		if h.recheck(w, r) {
+			t.Fatal("canceled poll passed session check")
+		}
+		if _, ok := h.dataWorkspace(w, r); ok {
+			t.Fatal("canceled poll passed workspace check")
+		}
+		if w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
+			t.Fatalf("attempted to respond to a disconnected reader: %s %s %d", query.method, query.path, w.Code)
+		}
+	}
+}
+
+func TestReadFaultPreservesOtherErrors(t *testing.T) {
+	live := httptest.NewRequest("GET", changes+"?wait=20", nil)
+	ctx, cancel := context.WithCancel(live.Context())
+	cancel()
+	for _, tc := range []struct {
+		request *http.Request
+		err     error
+		status  int
+	}{
+		{live, context.Canceled, 500},
+		{live.WithContext(ctx), errConflict, 409},
+		{httptest.NewRequestWithContext(ctx, "POST", changes, nil), context.Canceled, 500},
+	} {
+		w := httptest.NewRecorder()
+		readFault(w, tc.request, tc.err)
+		expect(t, w, tc.status)
+	}
+}

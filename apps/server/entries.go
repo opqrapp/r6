@@ -34,7 +34,7 @@ func (s *server) entries(w http.ResponseWriter, r *http.Request) {
 	defer s.release()
 	ws, err := s.workspace(r, r.PathValue("workspace"), true)
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return
 	}
 	if !ws.Published {
@@ -43,7 +43,7 @@ func (s *server) entries(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := readTree(r.Context(), filepath.Join(s.root, ws.SourceID), ws.DocumentID)
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return
 	}
 	if !s.recheck(w, r) {

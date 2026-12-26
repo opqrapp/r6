@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/json/v2"
@@ -166,8 +167,8 @@ func newHandler(root string, localOnly bool) (*server, error) {
 		return s, nil
 	}
 	const prefix = "/v1/workspaces/{workspace}/"
-	s.mux.HandleFunc("POST "+prefix+"presence", s.exchangePresence)
-	s.mux.HandleFunc("DELETE "+prefix+"presence/{client}", s.leavePresence)
+	s.mux.HandleFunc(presencePattern, s.exchangePresence)
+	s.mux.HandleFunc(leavePresencePattern, s.leavePresence)
 	s.mux.HandleFunc("GET "+prefix+"entries", s.entries)
 	s.mux.HandleFunc("GET "+prefix+"members", s.members)
 	s.mux.HandleFunc("GET "+prefix+"comments", s.pullComments)
@@ -245,6 +246,16 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 
 func fail(w http.ResponseWriter, status int, code string) {
 	writeJSON(w, status, map[string]string{"error": code})
+}
+
+// Reads and transient presence updates may be canceled when a window switches documents.
+func readFault(w http.ResponseWriter, r *http.Request, err error) {
+	transient := r.Pattern == presencePattern || r.Pattern == leavePresencePattern
+	readOnly := r.Method == http.MethodGet || r.Method == http.MethodHead
+	if (readOnly || transient) && r.Context().Err() == context.Canceled && errors.Is(err, context.Canceled) {
+		return
+	}
+	fault(w, err)
 }
 
 func fault(w http.ResponseWriter, err error) {

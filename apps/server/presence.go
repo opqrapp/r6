@@ -10,10 +10,12 @@ import (
 )
 
 const (
-	presenceLifetime = 15 * time.Second
-	maxParticipants  = 128
-	maxPresence      = 4096
-	maxUserWindows   = 32
+	presencePattern      = "POST /v1/workspaces/{workspace}/presence"
+	leavePresencePattern = "DELETE /v1/workspaces/{workspace}/presence/{client}"
+	presenceLifetime     = 15 * time.Second
+	maxParticipants      = 128
+	maxPresence          = 4096
+	maxUserWindows       = 32
 )
 
 var errPresenceFull = errors.New("too-many-participants")
@@ -182,7 +184,7 @@ func (s *server) exchangePresence(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
@@ -222,7 +224,7 @@ func (s *server) leavePresence(w http.ResponseWriter, r *http.Request) {
 	}
 	ws, err := s.workspace(r, r.PathValue("workspace"), true)
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return
 	}
 	id := windowKey{ws.SourceID, client}

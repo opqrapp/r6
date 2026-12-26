@@ -41,7 +41,7 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	defer s.release()
 	candidates, err := s.catalog.Candidates(r.Context(), current(r), q.Get("organization"), after)
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return
 	}
 	out := workspacePage{Workspaces: []catalog.Workspace{}}
@@ -57,7 +57,7 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 		}
 		err = s.describePublication(r.Context(), &ws)
 		if err != nil {
-			fault(w, err)
+			readFault(w, r, err)
 			return
 		}
 		if !ws.Published && (!s.localOnly || ws.RegisteredBy != current(r)) {
@@ -68,7 +68,7 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 			if !found {
 				primary, _, err = s.catalog.DefaultInOrganization(r.Context(), ws.OrganizationID, s.localOnly, s.publication(r))
 				if err != nil {
-					fault(w, err)
+					readFault(w, r, err)
 					return
 				}
 				defaults[ws.OrganizationID] = primary
@@ -120,13 +120,13 @@ func (s *server) details(w http.ResponseWriter, r *http.Request) {
 func (s *server) describe(w http.ResponseWriter, r *http.Request, id string) {
 	ws, err := s.workspace(r, id, true)
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return
 	}
 	if ws.CanManage {
 		primary, _, err := s.catalog.DefaultInOrganization(r.Context(), ws.OrganizationID, s.localOnly, s.publication(r))
 		if err != nil {
-			fault(w, err)
+			readFault(w, r, err)
 			return
 		}
 		ws.IsDefault = ws.ID == primary
@@ -196,7 +196,7 @@ func (s *server) describePublication(ctx context.Context, ws *catalog.Workspace)
 func (s *server) dataWorkspace(w http.ResponseWriter, r *http.Request) (catalog.Workspace, bool) {
 	ws, err := s.workspace(r, r.PathValue("workspace"), false)
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return ws, false
 	}
 	if (r.Method == http.MethodPost || r.Method == http.MethodPut) && ws.Role == "viewer" {

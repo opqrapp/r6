@@ -86,7 +86,7 @@ func (s *server) listCollaborators(w http.ResponseWriter, r *http.Request) {
 	}
 	s.workspaceWrites.RUnlock()
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return
 	}
 	writeJSON(w, 200, list)

@@ -25,7 +25,7 @@ func (s *server) listOrganizationMembers(w http.ResponseWriter, r *http.Request)
 	}
 	members, err := s.catalog.OrganizationMembers(r.Context(), current(r), org)
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, organizationRoster{members})

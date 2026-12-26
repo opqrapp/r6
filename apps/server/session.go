@@ -42,7 +42,11 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) string {
 			return id
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			fault(w, err)
+			// Initial authentication runs before ServeMux has recorded the route.
+			if r.Pattern == "" && errors.Is(err, context.Canceled) {
+				_, r.Pattern = s.mux.Handler(r)
+			}
+			readFault(w, r, err)
 			return ""
 		}
 	}
@@ -82,7 +86,10 @@ func (s *server) probe(w http.ResponseWriter, r *http.Request) {
 func readRequest(w http.ResponseWriter, r *http.Request, dest any) bool {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<10))
 	if err != nil {
-		fault(w, err)
+		if r.Pattern == presencePattern && r.Context().Err() == context.Canceled && errors.Is(err, io.ErrUnexpectedEOF) {
+			return false
+		}
+		readFault(w, r, err)
 		return false
 	}
 	if err = json.Unmarshal(data, dest, json.RejectUnknownMembers(true)); err != nil {
@@ -174,7 +181,7 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 	}
 	profile, err := s.catalog.Profile(r.Context(), current(r))
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return
 	}
 	if !q.Has("sharing") {

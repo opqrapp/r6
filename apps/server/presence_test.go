@@ -1,13 +1,59 @@
 package main
 
 import (
+	"context"
 	"encoding/json/v2"
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
+
+func TestCanceledPresenceBeforeRouting(t *testing.T) {
+	h := serve(t, t.TempDir())
+	login(t, h, "a", testToken)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, path := range []string{prefix + "/presence", changes, commentsPath} {
+		r := httptest.NewRequestWithContext(ctx, "POST", path, nil)
+		r.Header.Set("Authorization", "Bearer "+testToken)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if path != prefix+"/presence" {
+			expect(t, w, 500)
+		} else if w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
+			t.Errorf("canceled presence returned an error before routing: %d", w.Code)
+		}
+	}
+}
+
+func TestCanceledPresence(t *testing.T) {
+	h := serve(t, t.TempDir())
+	user := login(t, h, "a", testToken)
+	ctx, cancel := context.WithCancel(withUser(t.Context(), user.UserID))
+	cancel()
+	const path = prefix + "/presence"
+	for _, body := range []io.Reader{
+		iotest.ErrReader(io.ErrUnexpectedEOF),
+		strings.NewReader(presenceJSON(1, 10, 20, "editing")),
+	} {
+		r := httptest.NewRequestWithContext(ctx, "POST", path, body)
+		r.Header.Set("Authorization", "Bearer "+testToken)
+		w := httptest.NewRecorder()
+		h.mux.ServeHTTP(w, r)
+		if w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
+			t.Errorf("attempted to respond to a disconnected presence client: %d", w.Code)
+		}
+	}
+	// A truncated body alone is not proof that the client disconnected.
+	live := httptest.NewRequest("POST", path, iotest.ErrReader(io.ErrUnexpectedEOF))
+	w := httptest.NewRecorder()
+	h.mux.ServeHTTP(w, live)
+	expect(t, w, 500)
+}
 
 func presenceJSON(client, doc, row int, activity string) string {
 	return fmt.Sprintf(`{"clientID":%q,"documentID":%q,"rowID":%q,"offset":1,"endRowID":%q,"endOffset":3,

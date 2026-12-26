@@ -26,14 +26,14 @@ func (s *server) assetPath(w http.ResponseWriter, r *http.Request) (catalog.Work
 	if ws.DocumentID != "" && r.Method != "PUT" {
 		db, err := existingDB(r.Context(), dir)
 		if err != nil {
-			fault(w, err)
+			readFault(w, r, err)
 			return ws, ""
 		}
 		defer db.Close()
 		var one int
 		if err := db.QueryRowContext(r.Context(), "SELECT 1 FROM projected_references WHERE workspace=? AND reference=?",
 			ws.ID, id).Scan(&one); err != nil {
-			fault(w, err)
+			readFault(w, r, err)
 			return ws, ""
 		}
 	}

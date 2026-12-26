@@ -38,7 +38,7 @@ func (s *server) members(w http.ResponseWriter, r *http.Request) {
 	// can be present before the first grant for this document.
 	list, err := s.catalog.Collaborators(r.Context(), ws.SourceID, document)
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return
 	}
 	if !s.recheck(w, r) {
@@ -73,7 +73,7 @@ func (s *server) sendComments(w http.ResponseWriter, r *http.Request, ws catalog
 		return true
 	}
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return true
 	}
 	if !allowEmpty && len(batch.Events) == 0 {

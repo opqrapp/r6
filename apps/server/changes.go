@@ -36,7 +36,7 @@ func (s *server) head(w http.ResponseWriter, r *http.Request) {
 	defer s.release()
 	exists, err := published(r.Context(), filepath.Join(s.root, ws.SourceID))
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return
 	}
 	if !exists {
@@ -226,7 +226,7 @@ func (s *server) sendPage(w http.ResponseWriter, r *http.Request, ws catalog.Wor
 		return true
 	}
 	if err != nil {
-		fault(w, err)
+		readFault(w, r, err)
 		return true
 	}
 	if !allowEmpty && len(batch.Events) == 0 {
