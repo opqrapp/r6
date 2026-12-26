@@ -109,7 +109,7 @@ func (p Post) checkTarget(ctx context.Context, tx *sql.Tx, user string) error {
 
 // Commit accepts a canonical encoding of the validated post. Retries are
 // checked before limits and mutable state, but always after authentication.
-func (p Post) Commit(ctx context.Context, db *sql.DB, payload, user, email, projection string, limit error) (int64, bool, error) {
+func (p Post) Commit(ctx context.Context, db *sql.DB, payload, user, email, projection string, limit error, agents map[string]string) (int64, bool, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, false, err
@@ -155,6 +155,9 @@ func (p Post) Commit(ctx context.Context, db *sql.DB, payload, user, email, proj
 	if _, err = tx.ExecContext(ctx, `INSERT INTO projected_comments(workspace,seq,source_seq)
 		SELECT p.id,1+(SELECT coalesce(max(seq),0) FROM projected_comments WHERE workspace=p.id),?
 		FROM projections p WHERE p.document=?`, seq, p.DocumentID); err != nil {
+		return 0, false, err
+	}
+	if err = p.recordRuns(ctx, tx, user, agents); err != nil {
 		return 0, false, err
 	}
 	seq, err = receipt(ctx, tx, projection, seq)

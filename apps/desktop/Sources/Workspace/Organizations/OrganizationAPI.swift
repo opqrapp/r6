@@ -70,7 +70,7 @@ extension AccountAPI {
         _ = try await organizationRequest("DELETE", path: organizationPath(organizationID, member: userID))
     }
 
-    private func organizationPath(_ id: String, member: String? = nil) throws -> String {
+    func organizationPath(_ id: String, member: String? = nil) throws -> String {
         guard UUID(uuidString: id)?.uuidString == id else { throw AccountError.invalid }
         let path = "organizations/" + id
         guard let member else { return path }

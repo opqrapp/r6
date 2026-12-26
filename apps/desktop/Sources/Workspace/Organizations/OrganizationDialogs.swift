@@ -6,6 +6,7 @@ enum OrganizationChange {
     case remove(OrganizationMember, from: AccountOrganization)
     case leave(AccountOrganization)
     case delete(AccountOrganization)
+    case agent(OrganizationAgentChange, in: AccountOrganization)
 }
 
 extension OrganizationSidebar {
@@ -14,6 +15,7 @@ extension OrganizationSidebar {
         weak var library: WorkspaceLibrary?
         let group: AccountOrganization
         let member: OrganizationMember?
+        let agent: OrganizationAgent?
     }
 
     private func isCurrent(_ target: Target?) -> Bool {
@@ -21,13 +23,19 @@ extension OrganizationSidebar {
         guard let target else { return create.isEnabled }
         guard let library = target.library, panel?.explorerLibrary === library,
               canChange(target.group) else { return false }
+        if let agent = target.agent {
+            return canManage(target.group) && branch(for: target.group)?.agents.contains(where: {
+                $0.id == agent.id && $0.revision == agent.revision
+            }) == true
+        }
         guard let member = target.member else { return true }
         return canManage(target.group) && member.role == "member" && member.userID != library.api.userID
             && members(in: target.group).contains(member)
     }
 
-    func menu(for group: AccountOrganization, member: OrganizationMember? = nil) -> NSMenu? {
-        let target = Target(library: panel?.explorerLibrary, group: group, member: member)
+    func menu(for group: AccountOrganization, member: OrganizationMember? = nil,
+              agent: OrganizationAgent? = nil) -> NSMenu? {
+        let target = Target(library: panel?.explorerLibrary, group: group, member: member, agent: agent)
         guard isCurrent(target) else { return nil }
         let menu = NSMenu()
         func add(_ title: String, _ symbol: String, _ action: Selector) {
@@ -38,8 +46,13 @@ extension OrganizationSidebar {
         }
         if member != nil {
             add("내보내기…", "person.badge.minus", #selector(confirmRemoval(_:)))
+        } else if agent != nil {
+            add("에이전트 설정…", "slider.horizontal.3", #selector(editAgent(_:)))
+            add("비공개 테스트…", "bubble.left", #selector(testAgent(_:)))
+            add("에이전트 삭제…", "trash", #selector(removeAgent(_:)))
         } else if canManage(group) {
             add("멤버 추가…", "person.badge.plus", #selector(addPerson(_:)))
+            add("에이전트 추가…", "sparkles", #selector(editAgent(_:)))
             add("조직 삭제…", "trash", #selector(confirmExit(_:)))
         } else if group.role == "member" {
             add("조직 나가기…", "rectangle.portrait.and.arrow.right", #selector(confirmExit(_:)))
@@ -74,6 +87,41 @@ extension OrganizationSidebar {
         present(alert, for: target, accepting: .alertFirstButtonReturn) {
             .add(try AccountAPI.invitationEmail(field.stringValue), to: group)
         }
+    }
+
+    @objc private func editAgent(_ item: NSMenuItem) {
+        guard let target = item.representedObject as? Target, isCurrent(target), canManage(target.group) else { return }
+        let group = target.group
+        let form = OrganizationAgentForm(group: title(for: group), agent: target.agent)
+        present(form.alert, for: target, accepting: .alertFirstButtonReturn) { [weak self] in
+            let input = try form.input()
+            if self?.branch(for: group)?.agents.contains(where: {
+                $0.id != target.agent?.id && $0.name == input.name
+            }) == true {
+                throw WorkspaceIssue("이 조직에 같은 이름의 에이전트가 있습니다.")
+            }
+            return .agent(.save(input, replacing: target.agent), in: group)
+        }
+    }
+
+    @objc private func testAgent(_ item: NSMenuItem) {
+        guard let target = item.representedObject as? Target, isCurrent(target),
+              let agent = target.agent, let window, window.attachedSheet == nil else { return }
+        OrganizationAgentTest(agent: agent).present(in: window) { [weak self] text in
+            guard self?.isCurrent(target) == true, let library = target.library else {
+                throw WorkspaceIssue("조직이나 설정이 바뀌었습니다. 에이전트 목록을 새로 고쳐 주세요.")
+            }
+            let answer = try await library.api.testAgent(agent, in: target.group, text: text)
+            guard self?.isCurrent(target) == true else { throw CancellationError() }
+            return answer
+        }
+    }
+
+    @objc private func removeAgent(_ item: NSMenuItem) {
+        guard let target = item.representedObject as? Target, isCurrent(target), let agent = target.agent else { return }
+        confirm("‘\(agent.name)’ 에이전트를 삭제할까요?",
+                "‘\(title(for: target.group))’에서 이 에이전트를 더 이상 호출할 수 없습니다. 이미 작성한 답글은 남습니다.",
+                button: "에이전트 삭제", target: target, change: .agent(.delete(agent), in: target.group))
     }
 
     @objc private func confirmRemoval(_ item: NSMenuItem) {

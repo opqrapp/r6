@@ -111,8 +111,10 @@ func (e *Event) applySnapshot(replacement []byte, visible sql.NullBool, offsets 
 			return errors.New("invalid projected comment edit")
 		}
 		e.Body, e.Mentions, e.MentionRanges = change.Body, change.Mentions, change.MentionRanges
+		e.AgentRevisions = change.AgentRevisions
 		if change.Deleted != nil && *change.Deleted {
 			e.Body, e.Mentions, e.MentionRanges = "삭제된 댓글", nil, nil
+			e.AgentRevisions = nil
 		}
 	}
 	if !visible.Valid {

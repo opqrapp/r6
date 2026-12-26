@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"r6/server/internal/agents"
 	"r6/server/internal/auth"
 	"r6/server/internal/catalog"
 	"r6/server/internal/comments"
@@ -44,6 +45,9 @@ type server struct {
 	workspaceWrites       sync.RWMutex
 	catalog               *catalog.Store
 	google                *auth.Google
+	agentModels           *agents.Client
+	agentWork             chan string
+	agentScan             chan struct{}
 	worktreeKey, probeKey string
 	limits                admission
 	presence              presenceRegistry
@@ -106,6 +110,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer handler.catalog.Close()
+	defer handler.startAgents()()
 	if err := handler.run(httpServer, *addr, *activated); err != nil {
 		log.Fatal(err)
 	}
@@ -127,6 +132,11 @@ func googleConfig(path string) (*auth.Google, error) {
 }
 
 func (s *server) open() error {
+	models, err := agents.Open(filepath.Dir(s.root), s.worktreeKey != "")
+	if err != nil {
+		return err
+	}
+	s.agentModels = models
 	db, err := catalog.Open(filepath.Dir(s.root))
 	if err != nil {
 		return err
@@ -146,6 +156,7 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s := &server{
 		localOnly: localOnly, root: filepath.Join(root, "v2"), mux: http.NewServeMux(),
 		requests: make(chan struct{}, 128), slots: make(chan struct{}, 4),
+		agentWork: make(chan string, 128), agentScan: make(chan struct{}, 1),
 		stopping: make(chan struct{}), waiters: make(map[string]*watch),
 	}
 	s.mux.HandleFunc("POST /v1/auth/google/start", s.start)
@@ -154,6 +165,11 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s.mux.HandleFunc("DELETE /v1/session", s.logout)
 	s.mux.HandleFunc("POST /v1/organizations", s.changeOrganization)
 	s.mux.HandleFunc("DELETE /v1/organizations/{organization}", s.changeOrganization)
+	const directory = "/v1/organizations/{organization}/agents"
+	for _, route := range []string{"GET " + directory, "POST " + directory,
+		"PUT " + directory + "/{agent}", "DELETE " + directory + "/{agent}", "POST " + directory + "/{agent}/test"} {
+		s.mux.HandleFunc(route, s.organizationAgents)
+	}
 	const members = "/v1/organizations/{organization}/members"
 	s.mux.HandleFunc("GET "+members, s.listOrganizationMembers)
 	s.mux.HandleFunc("PUT "+members, s.changeOrganization)
@@ -172,6 +188,8 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s.mux.HandleFunc("GET "+prefix+"entries", s.entries)
 	s.mux.HandleFunc("GET "+prefix+"search-text", s.searchText)
 	s.mux.HandleFunc("GET "+prefix+"members", s.members)
+	s.mux.HandleFunc("GET "+prefix+"agent-runs", s.agentRuns)
+	s.mux.HandleFunc("POST "+prefix+"agent-runs/{run}/retry", s.retryAgent)
 	s.mux.HandleFunc("GET "+prefix+"comments", s.pullComments)
 	s.mux.HandleFunc("POST "+prefix+"comments", s.postComment)
 	s.mux.HandleFunc("HEAD "+prefix+"changes", s.head)

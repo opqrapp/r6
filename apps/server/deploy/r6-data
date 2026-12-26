@@ -55,7 +55,7 @@ def files(root):
 
 def check_catalog(db):
     version, = db.execute("PRAGMA user_version").fetchone()
-    require(version in (1, 2, 3, 4), "카탈로그 버전 오류")
+    require(version in (1, 2, 3, 4, 5), "카탈로그 버전 오류")
     if version >= 2:
         db.execute("SELECT workspace_id, display_name, deleted, revision FROM workspace_metadata LIMIT 0")
     if version >= 3:
@@ -63,6 +63,9 @@ def check_catalog(db):
         db.execute("SELECT id, workspace_id, document, user_id, role FROM grants LIMIT 0")
     if version >= 4:
         db.execute("SELECT user_id, organization_id, role FROM memberships LIMIT 0")
+    if version >= 5:
+        db.execute("""SELECT id, organization_id, revision, name, base_url, model, prompt, sealed_token
+                      FROM organization_agents LIMIT 0""")
     return version
 
 
@@ -136,7 +139,7 @@ def check_comments(db, minimum):
     return total
 
 
-def check_space(folder, *, published, sharing=None, minimum_comments=0):
+def check_space(folder, *, published, sharing=None, minimum_comments=0, restoring=False):
     total = count = 0
     grants = [] if sharing is None else sharing.execute(
         "SELECT id,document FROM grants WHERE workspace_id=?", (folder.name,)).fetchall()
@@ -154,7 +157,7 @@ def check_space(folder, *, published, sharing=None, minimum_comments=0):
     if not published and not db_path.exists():
         require(not minimum_comments, "댓글 이력 누락")
         return total, 0, 0
-    with closing(database(db_path)) as db:
+    with closing(database(db_path, write=restoring)) as db, db:
         total += sharing_bytes(db, grants)
         for seq, operation, checksum, raw in db.execute(
                 "SELECT seq,operation,digest,payload FROM events ORDER BY seq"):
@@ -170,6 +173,12 @@ def check_space(folder, *, published, sharing=None, minimum_comments=0):
         for name, size in db.execute("SELECT hash,size FROM assets"):
             require(HASH.fullmatch(name) and (assets / name).stat().st_size == size, "원본 누락 또는 크기 오류")
         rows, = db.execute("SELECT count(*) FROM rows").fetchone()
+        # A provider may already have billed requests that were pending at backup time.
+        # Only the requester can start them again, and only on the restored copy.
+        if restoring and db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='agent_runs'").fetchone():
+            db.execute("UPDATE agent_runs SET status='failed',worker='' WHERE status IN ('queued','running')")
+            require(not db.execute("SELECT 1 FROM agent_runs WHERE status IN ('queued','running') LIMIT 1").fetchone(),
+                    "복원된 에이전트 작업 중지 실패")
     return total, count, rows
 
 
@@ -228,7 +237,7 @@ def restore(target, channel, archive):
             for space, old in db.execute("""SELECT w.id,b.legacy_id FROM workspaces w
                     LEFT JOIN legacy_bindings b ON w.id=b.workspace_id"""):
                 require(ID.fullmatch(space), "공간 ID 오류")
-                check_space(v2 / space, published=old is not None, sharing=sharing)
+                check_space(v2 / space, published=old is not None, sharing=sharing, restoring=True)
             # Login attempts only live in memory. Restored devices must sign in again.
             db.execute("DELETE FROM sessions")
         copy.rename(target)

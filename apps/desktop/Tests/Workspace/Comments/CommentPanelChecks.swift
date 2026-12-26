@@ -138,6 +138,7 @@ func checkCommentPanel() throws {
     try checkMentionInput(panel.composer)
     checkMentionHistory(panel.composer)
     try checkSentMentionSelection(panel.composer)
+    try checkCommentAgentSelection(panel.composer)
     checkMemberSelection(panel.composer)
     print("댓글 팝업·패널 전환, 미저장 본문, 한글 조합, 초안과 원격 갱신, 답글, 수정·취소, 해결·재개, 멘션 선택 통과")
 }

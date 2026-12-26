@@ -14,7 +14,9 @@ extension OutlineEditor {
     var currentRowCommentAnchor: CommentAnchor? {
         guard canAnchorComment, selectedRange().length == 0 || isOutlineMode,
               selectedLines.count == 1 else { return nil }
-        return commentAnchor(for: textRange(selectedLines))
+        var anchor = commentAnchor(for: textRange(selectedLines))
+        anchor?.withoutSelection = true
+        return anchor
     }
 
     private func commentAnchor(for range: NSRange) -> CommentAnchor? {

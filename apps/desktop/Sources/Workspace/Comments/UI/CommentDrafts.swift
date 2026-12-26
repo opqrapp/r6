@@ -151,6 +151,6 @@ private extension CommentDraft {
         // Positions can be grouped by recipient in the editor and sorted by position on the wire.
         let left = marks.sorted { $0.range.location < $1.range.location }
         let right = other.marks.sorted { $0.range.location < $1.range.location }
-        return left.elementsEqual(right) { $0.id == $1.id && $0.range == $1.range }
+        return left.elementsEqual(right) { $0.id == $1.id && $0.range == $1.range && $0.revision == $1.revision }
     }
 }

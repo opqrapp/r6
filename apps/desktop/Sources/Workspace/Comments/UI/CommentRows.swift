@@ -120,6 +120,7 @@ struct CommentRows {
     }
 
     private func author(_ message: CommentMessage) -> String {
+        if message.isAgent { return "AI · " + message.authorEmail }
         if message.authorID == userID { return "나" }
         guard !message.authorEmail.isEmpty else { return "멤버" }
         let person = CommentMember(userID: message.authorID, email: message.authorEmail)
@@ -129,9 +130,10 @@ struct CommentRows {
     private func byline(_ message: CommentMessage) -> NSStackView {
         let name = author(message)
         let initial: NSView
-        if message.authorID == userID {
+        if message.isAgent || message.authorID == userID {
             let person = NSImageView()
-            person.image = NSImage(systemSymbolName: "person.fill", accessibilityDescription: nil)
+            let icon = message.isAgent ? "sparkles" : "person.fill"
+            person.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
             person.symbolConfiguration = .init(pointSize: 11, weight: .medium)
             person.contentTintColor = .white
             initial = person
@@ -189,7 +191,8 @@ struct CommentRows {
         }
         let draft = CommentDraft(message: message, members: members)
         for mark in draft.marks {
-            content.addAttributes([.foregroundColor: NSColor.controlAccentColor,
+            let color: NSColor = mark.revision == nil ? .controlAccentColor : .systemPurple
+            content.addAttributes([.foregroundColor: color,
                                    .font: NSFont.systemFont(ofSize: 14, weight: .medium)], range: mark.range)
         }
         field.attributedStringValue = content

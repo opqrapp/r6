@@ -44,7 +44,15 @@ func (s *server) members(w http.ResponseWriter, r *http.Request) {
 	if !s.recheck(w, r) {
 		return
 	}
-	writeJSON(w, http.StatusOK, collaboratorList{Collaborators: list})
+	agents, err := s.availableAgents(r.Context(), current(r), ws.OrganizationID)
+	if err != nil {
+		readFault(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Members []catalog.Collaborator `json:"members"`
+		Agents  []catalog.Agent        `json:"agents"`
+	}{list, agents})
 }
 
 func (s *server) pullComments(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +92,7 @@ func (s *server) sendComments(w http.ResponseWriter, r *http.Request, ws catalog
 		defer s.transfers.Add(-1)
 	}
 	batch.SupportsMentionRanges = true
+	batch.SupportsAgents = true
 	writeJSON(w, http.StatusOK, batch)
 	return true
 }
@@ -111,7 +120,7 @@ func (s *server) postComment(w http.ResponseWriter, r *http.Request) {
 	}
 	// Decode only client fields. In particular, the caller cannot set an author or timestamp.
 	var post comments.Post
-	if r.URL.RawQuery != "" || json.Unmarshal(raw, &post, json.RejectUnknownMembers(true), commentIntegers) != nil {
+	if r.URL.RawQuery != "" || json.Unmarshal(raw, &post, json.RejectUnknownMembers(true), commentIntegers) != nil || post.IsAgent {
 		fault(w, errInvalid)
 		return
 	}
@@ -157,7 +166,7 @@ func (s *server) appendComment(r *http.Request, ws catalog.Workspace, post comme
 	if !ok {
 		return 0, sql.ErrNoRows
 	}
-	payload, err := json.Marshal(post)
+	payload, err := json.Marshal(post, json.Deterministic(true))
 	if err != nil {
 		return 0, err
 	}
@@ -180,13 +189,31 @@ func (s *server) appendComment(r *http.Request, ws catalog.Workspace, post comme
 	if limit != nil && !errors.Is(limit, errStorage) {
 		return 0, limit
 	}
+	names := make(map[string]string)
+	if len(post.AgentRevisions) != 0 {
+		choices, err := s.availableAgents(r.Context(), current(r), ws.OrganizationID)
+		if err != nil {
+			if release != nil {
+				release(0)
+			}
+			return 0, err
+		}
+		for _, a := range choices {
+			if post.AgentRevisions[a.ID] == a.Revision {
+				names[a.ID] = a.Name
+			}
+		}
+		if len(names) != len(post.AgentRevisions) {
+			limit = errConflict
+		}
+	}
 	for _, id := range post.Mentions {
-		if _, ok := emails[id]; !ok {
+		if _, ok := emails[id]; !ok && names[id] == "" {
 			limit = errConflict
 			break
 		}
 	}
-	seq, added, err := post.Commit(r.Context(), db, string(payload), current(r), author, commentProjection(ws), limit)
+	seq, added, err := post.Commit(r.Context(), db, string(payload), current(r), author, commentProjection(ws), limit, names)
 	if release != nil {
 		if !added {
 			size = 0
@@ -194,6 +221,9 @@ func (s *server) appendComment(r *http.Request, ws catalog.Workspace, post comme
 		release(size)
 	}
 	if added {
+		if len(names) > 0 && post.TargetID == nil {
+			s.scheduleAgents(ws.SourceID)
+		}
 		s.notify(filepath.Join(dir, "comments"))
 		s.notify(filepath.Join(documentWatch(dir, post.DocumentID), "comments"))
 	}

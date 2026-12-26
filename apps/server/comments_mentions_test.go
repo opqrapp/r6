@@ -18,7 +18,7 @@ func TestCommentMentionRangesOnShutdown(t *testing.T) {
 	h := serve(t, t.TempDir())
 	close(h.stopping)
 	raw := expect(t, call(h, "GET", commentsPath+"?wait=20", ""), 200)
-	if raw != `{"events":[],"hasMore":false,"supportsMentionRanges":true}` {
+	if raw != `{"events":[],"hasMore":false,"supportsAgents":true,"supportsMentionRanges":true}` {
 		t.Fatal("range support missing on shutdown", raw)
 	}
 }

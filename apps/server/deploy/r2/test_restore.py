@@ -169,6 +169,29 @@ class Recovery(unittest.TestCase):
                              {(USER, ORG, "admin"), (USER, DOC, "admin"), (NEW, DOC, "member")})
             self.assertIsNone(db.execute("SELECT 1 FROM sessions").fetchone())
 
+    def test_v5_preserves_agent_settings_and_sealed_token(self):
+        folder = HERE.parents[1] / "internal/catalog"
+        agent = (NEW, DOC, EMPTY, "작가", "https://api.example.org/v1", "test", "요약", b"z" * 64)
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            for migration in ("workspace_metadata.sql", "sharing.sql", "organizations.sql", "agents.sql"):
+                db.executescript((folder / migration).read_text())
+            db.execute("INSERT INTO organizations VALUES(?, 'team', NULL)", (DOC,))
+            db.execute("INSERT INTO memberships VALUES(?, ?, 'admin')", (USER, DOC))
+            db.execute("INSERT INTO organization_agents VALUES(?,?,?,?,?,?,?,?)", agent)
+        self.assertEqual(self.recover(), (3, 1))
+        with closing(sqlite3.connect(self.target / "v2/catalog.sqlite")) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (5,))
+            self.assertEqual(db.execute("SELECT * FROM organization_agents").fetchall(), [agent])
+            self.assertIsNone(db.execute("SELECT 1 FROM sessions").fetchone())
+
+    def test_v5_missing_agents_cannot_publish(self):
+        folder = HERE.parents[1] / "internal/catalog"
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            for migration in ("workspace_metadata.sql", "sharing.sql", "organizations.sql"):
+                db.executescript((folder / migration).read_text())
+            db.execute("PRAGMA user_version=5")
+        self.rejected(sqlite3.DatabaseError)
+
     def test_v3_document_grant_requires_its_snapshot(self):
         folder = HERE.parents[1] / "internal/catalog"
         with closing(sqlite3.connect(self.catalog)) as db, db:
@@ -239,8 +262,20 @@ class Recovery(unittest.TestCase):
         with closing(sqlite3.connect(restored / "workspace.sqlite")) as db:
             self.assertEqual(db.execute("SELECT author,payload FROM comment_events").fetchone(), (USER, payload))
 
+    def test_restored_agent_requests_need_manual_retry(self):
+        original = [("queued", ""), ("running", "old"), ("succeeded", ""), ("cancelled", ""), ("failed", "")]
+        with closing(sqlite3.connect(self.workspace)) as db, db:
+            db.execute("CREATE TABLE agent_runs(status,worker)")
+            db.executemany("INSERT INTO agent_runs VALUES(?,?)", original)
+        self.assertEqual(self.recover(), (3, 1))
+        with closing(sqlite3.connect(self.workspace)) as db:
+            self.assertEqual(db.execute("SELECT * FROM agent_runs ORDER BY rowid").fetchall(), original)
+        with closing(sqlite3.connect(self.target / "v2" / SPACE / "workspace.sqlite")) as db:
+            self.assertEqual(db.execute("SELECT * FROM agent_runs ORDER BY rowid").fetchall(),
+                             [("failed", ""), ("failed", ""), *original[2:]])
+
     def test_unknown_catalog_version_cannot_publish(self):
-        for version in (0, 5):
+        for version in (0, 6):
             with closing(sqlite3.connect(self.catalog)) as db:
                 db.execute(f"PRAGMA user_version={version}")
             self.rejected()

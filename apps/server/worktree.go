@@ -34,6 +34,7 @@ func (s *server) serveWorktree(server *http.Server, input io.Reader, output io.W
 		return err
 	}
 	defer s.catalog.Close()
+	defer s.startAgents()()
 	if _, err := fmt.Fprintf(output, "http://%s\n", listener.Addr()); err != nil {
 		return err
 	}

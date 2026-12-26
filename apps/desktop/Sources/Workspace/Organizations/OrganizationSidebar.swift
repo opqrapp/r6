@@ -157,7 +157,8 @@ final class OrganizationSidebar: NSView {
         }
     }
 
-    func show(_ people: [OrganizationMember], in id: String, library: WorkspaceLibrary) {
+    func show(_ people: [OrganizationMember], in id: String, library: WorkspaceLibrary,
+              agents: Result<[OrganizationAgent], Error>? = nil) {
         guard source === library, !offline, !library.offline,
               let branch = branches.first(where: { $0.group.id == id }), !branch.personal else { return }
         guard library.profile.organizations.contains(branch.group),
@@ -166,7 +167,7 @@ final class OrganizationSidebar: NSView {
             return
         }
         tree.update {
-            branch.replace(people)
+            branch.replace(people, agents: agents)
             tree.reloadItem(branch, reloadChildren: true)
         }
     }

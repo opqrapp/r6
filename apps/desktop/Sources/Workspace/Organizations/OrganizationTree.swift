@@ -40,8 +40,9 @@ final class OrganizationTree: NSOutlineView {
         let row = event.type == .keyDown ? selectedRow : row(at: convert(event.locationInWindow, from: nil))
         guard row >= 0, let item = item(atRow: row) else { return nil }
         if let branch = item as? OrganizationBranch { return sidebar?.menu(for: branch.group) }
-        guard let person = item as? OrganizationPerson,
-              let branch = parent(forItem: person) as? OrganizationBranch else { return nil }
+        guard let branch = parent(forItem: item) as? OrganizationBranch else { return nil }
+        if let agent = item as? OrganizationAgent { return sidebar?.menu(for: branch.group, agent: agent) }
+        guard let person = item as? OrganizationPerson else { return nil }
         return sidebar?.menu(for: branch.group, member: person.member)
     }
 
@@ -65,7 +66,7 @@ final class OrganizationTree: NSOutlineView {
         guard row < numberOfRows, let item = item(atRow: row),
               let branch = (item as? OrganizationBranch) ?? (parent(forItem: item) as? OrganizationBranch)
         else { return nil }
-        let user = (item as? OrganizationPerson)?.member.userID
+        let user = (item as? OrganizationPerson)?.member.userID ?? (item as? OrganizationAgent)?.id
         return .row(group: branch.group.id, member: user, index: childIndex(forItem: item),
                     offset: visible.minY - rect(ofRow: row).minY)
     }
@@ -85,9 +86,11 @@ final class OrganizationTree: NSOutlineView {
                 return
             }
             var row = row(forItem: branch)
-            if let user, isItemExpanded(branch), let last = branch.people.indices.last {
-                let found = branch.people.firstIndex { $0.member.userID == user } ?? min(index, last)
-                row = self.row(forItem: branch.people[found])
+            if let user, isItemExpanded(branch), !branch.people.isEmpty {
+                let person = branch.people.firstIndex { $0.member.userID == user }
+                let agent = branch.agents.firstIndex { $0.id == user }.map { $0 + branch.people.count }
+                let found = person ?? agent ?? min(index, branch.childCount - 1)
+                row = self.row(forItem: branch.child(found))
             }
             if row >= 0 { scroll(NSPoint(x: 0, y: rect(ofRow: row).minY + offset)) }
         }
