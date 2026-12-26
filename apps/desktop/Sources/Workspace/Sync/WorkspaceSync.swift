@@ -133,7 +133,7 @@ final class WorkspaceSync {
     private func transfer(wait: Bool) async throws {
         var longPoll = wait
         var receipt: Int64?
-        var rejectedAt: Int64?
+        var rejected: (cursor: Int64, payload: String)?
         while true {
             try await ensureCurrent()
             let cursor = try store.syncCursor()
@@ -147,7 +147,11 @@ final class WorkspaceSync {
             if page.hasMore { continue }
             let through = try store.syncCursor()
             if let receipt, through < receipt { throw SyncFailure.invalid }
-            if rejectedAt == through { throw WorkspaceStoreError.conflict }
+            if let rejected, rejected.cursor == through {
+                guard try store.repairRejectedNames(rejected.payload, conflict: true) else {
+                    throw WorkspaceStoreError.conflict
+                }
+            }
             guard var payload = try store.pendingSync() else {
                 // An empty log cannot be a successfully downloaded workspace.
                 guard through > 0 else { throw WorkspaceStoreError.conflict }
@@ -179,11 +183,15 @@ final class WorkspaceSync {
                 // A POST receipt may skip peer events. Only ordered GET results advance the cursor.
                 receipt = try await endpoint.submit(payload)
                 guard let receipt, receipt > through else { throw SyncFailure.invalid }
-                rejectedAt = nil
+                rejected = nil
+            } catch SyncFailure.rejected(400) {
+                try await ensureCurrent()
+                guard try store.repairRejectedNames(payload, conflict: false) else { throw SyncFailure.rejected(400) }
+                rejected = nil
             } catch WorkspaceStoreError.conflict {
                 // Another writer may have committed between GET and POST. Pull before deciding
                 // whether the pending edit can be rebased on an independent row change.
-                rejectedAt = through
+                rejected = (through, payload)
             }
         }
     }

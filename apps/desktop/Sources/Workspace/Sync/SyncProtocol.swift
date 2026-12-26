@@ -89,7 +89,7 @@ struct SyncChange: Codable, Equatable, Sendable {
     var base: String?
     let kind: String
     let parent: String?
-    let name: String
+    var name: String
     let asset: String?
     let rows: [SyncRow]
     let removed: [String]
