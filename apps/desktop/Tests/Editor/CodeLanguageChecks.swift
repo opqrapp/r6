@@ -33,9 +33,9 @@ func checkCodeLanguage() async throws {
         }
         return result
     }
-    func waitForColor(_ index: Int) async throws {
+    func waitForColor(_ index: Int, excluding previous: NSColor? = nil) async throws {
         for _ in 0..<100 {
-            if color(index) != nil { return }
+            if let current = color(index), current != previous { return }
             try await Task.sleep(for: .milliseconds(20))
         }
         preconditionFailure("구문 색상이 표시되지 않음 \(index)")
@@ -89,14 +89,23 @@ func checkCodeLanguage() async throws {
     manager.addRenderingAttribute(.foregroundColor, value: NSColor.purple,
                                   for: NSTextRange(location: begin, end: end)!)
     type("/*")
-    for _ in 0..<100 {
-        if let current = color(12), current != keyword { break }
-        try await Task.sleep(for: .milliseconds(10))
-    }
-    precondition(color(12) != nil && color(12) != keyword && color(last + 2) == NSColor.purple)
+    try await waitForColor(12, excluding: keyword)
+    precondition(color(last + 2) == NSColor.purple)
     editor.undo(nil)
     try await waitForColor(0)
     precondition(color(10) == keyword && color(last) == keyword)
+    // Restore a keyword and edit a different line before analysis can finish.
+    let firstWord = NSRange(location: 0, length: 3)
+    editor.setSelectedRange(firstWord)
+    type("foo")
+    editor.setSelectedRange(firstWord)
+    type("let")
+    editor.setSelectedRange(NSRange(location: 10, length: 0))
+    type("/*")
+    try await waitForColor(10, excluding: keyword)
+    precondition(color(0) == keyword)
+    editor.undo(nil)
+    try await waitForColor(0)
     let newID = editor.outline.rows[0].id
     let menu = editor.languageMenu(for: newID)!
     menu.performActionForItem(at: menu.indexOfItem(withTitle: "Blood"))

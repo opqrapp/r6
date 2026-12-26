@@ -68,7 +68,12 @@ final class CodeHighlighting {
     }
 
     private func schedule(_ row: Row, block: Block, in editor: OutlineEditor) {
-        block.task?.cancel()
+        if let pending = block.task {
+            // TextKit can drop colors even when a cancelled edit's text is restored
+            // before analysis. The next diff may skip that line entirely.
+            pending.cancel()
+            block.needsFullPaint = true
+        }
         block.text = row.text
         let previous = block.analysis
         let language = block.language
