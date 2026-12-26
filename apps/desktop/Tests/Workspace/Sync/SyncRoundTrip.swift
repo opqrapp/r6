@@ -82,6 +82,7 @@ func checkSyncRoundTrip() async throws {
     try await checkCancelledDownload(fixture, endpoint, existing: first.url)
     try await checkFilesAndMove(fixture, sender: sender, receiver: receiver)
     try await checkLive(doc.id, sender: sender, receiver: receiver)
+    try await checkSiblingSync(sender: sender, receiver: receiver)
     try await checkSessionWindow(fixture, endpoint: endpoint, sender: sender, document: doc.id)
     try await receiver.synchronize()
     try edit(a, doc.id, row: 0, text: "서버판")

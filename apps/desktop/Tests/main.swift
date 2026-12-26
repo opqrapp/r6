@@ -263,6 +263,10 @@ try checkWorkspaceWindow()
 try checkWorkspaceApplication()
 try checkWorkspaceSyncUI()
 try checkWorkspaceSyncStore()
+try checkSyncOutboxEncoding()
+try checkWorkspaceSplices()
+try checkRowRanks()
+try checkWorkspaceRankMigration()
 try checkSyncEndpoint()
 Task { @MainActor in
     do {
