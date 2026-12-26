@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"r6/server/internal/catalog"
 )
@@ -62,6 +63,28 @@ func TestPersonalWorkspaceConcurrentCreation(t *testing.T) {
 	if got := expect(t, call(restarted, "GET", path, ""), 200); got != raw {
 		t.Fatal("seed replay changed")
 	}
+}
+
+func TestLogoutWhileWaitingForPersonalWorkspace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := serve(t, t.TempDir())
+		for range cap(h.slots) {
+			h.slots <- struct{}{}
+		}
+		result := make(chan *httptest.ResponseRecorder, 1)
+		go func() { result <- call(h, "POST", defaultPath, "") }()
+		synctest.Wait()
+		expect(t, call(h, "DELETE", "/v1/session", ""), 204)
+		for range cap(h.slots) {
+			h.release()
+		}
+		expect(t, <-result, 401)
+		var count int
+		err := fixtureDB(t, h).QueryRow("SELECT count(*) FROM workspaces WHERE id NOT IN (?,?)", ws, other).Scan(&count)
+		if err != nil || count != 0 {
+			t.Fatal("unexpected registration after logout", count, err)
+		}
+	})
 }
 
 func TestPersonalWorkspaceReusesFirstPublished(t *testing.T) {

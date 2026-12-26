@@ -29,7 +29,14 @@ func (s *server) defaultWorkspace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.release()
+	// Waiting for a slot can outlive this session. Lookup may register a new space.
+	s.workspaceWrites.RLock()
+	if s.session(w, r) != current(r) {
+		s.workspaceWrites.RUnlock()
+		return
+	}
 	id, seed, err := s.catalog.PersonalWorkspace(r.Context(), current(r), s.localOnly, s.publication(r))
+	s.workspaceWrites.RUnlock()
 	if err != nil {
 		fault(w, err)
 		return

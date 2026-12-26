@@ -98,7 +98,14 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		fault(w, errInvalid)
 		return
 	}
+	// The body may have been in flight when this device logged out.
+	s.workspaceWrites.RLock()
+	if s.session(w, r) != current(r) {
+		s.workspaceWrites.RUnlock()
+		return
+	}
 	id, err := s.catalog.Register(r.Context(), current(r), input)
+	s.workspaceWrites.RUnlock()
 	if err != nil {
 		fault(w, err)
 		return

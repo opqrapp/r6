@@ -117,6 +117,19 @@ func TestRegistrationAndCandidateCursor(t *testing.T) {
 	expect(t, call(h, "POST", spaces, input), 404)
 }
 
+func TestLogoutDuringWorkspaceRegistration(t *testing.T) {
+	h := serve(t, t.TempDir())
+	team := createTeam(t, h)
+	login(t, h, "a", otherToken)
+	input := fmt.Sprintf(`{"organizationID":%q,"name":"자료","requestID":%q}`, team.ID, uid(457))
+	finish := pendingUpload(t, h, testToken, "POST", spaces, input)
+	expect(t, call(h, "DELETE", "/v1/session", ""), 204)
+	finish(401)
+
+	// An unpublished registration would block deletion from the other device.
+	expect(t, requestAs(h, otherToken, "DELETE", organizationsPath+"/"+team.ID, ""), 204)
+}
+
 func TestRevocationDuringLongPoll(t *testing.T) {
 	h := serve(t, t.TempDir())
 	result := make(chan *httptest.ResponseRecorder, 1)
