@@ -130,6 +130,7 @@ case nil:
     try multilineHandles()
     try formattedInput()
     try codeBlockInput()
+    try commentAfterTrailingDelete()
 case "--blocks" where arguments.count == 1:
     try checkBlockRanges()
     try checkNestedInput()

@@ -163,3 +163,35 @@ import AppKit
     checkAnchor()
     precondition(!view.hasMarkedText() && view.string == (text as NSString).replacingCharacters(in: boundary, with: "설"))
 }
+
+// A comment can still be drawn on the correct word while TextKit hit-tests the previous layout.
+@MainActor func commentAfterTrailingDelete() throws {
+    let style = scroll.scrollerStyle
+    scroll.scrollerStyle = .legacy
+    defer {
+        view.setCommentHighlights([:])
+        scroll.scrollerStyle = style
+        window.setContentSize(frame.size)
+    }
+    window.setContentSize(NSSize(width: 360, height: 220))
+    try view.loadWorkspace(["행", "", ""].map { WorkspaceRow(depth: 0, content: [.init(type: .text, text: $0)]) })
+    view.moveToEndOfDocument(nil)
+    settle(0.01)
+    view.moveUp(nil)
+    type("행\n가\n나\n")
+    settle(0.01)
+    let target = view.outline.rows[3]
+    let rowID = view.workspace!.ids[target.id]!
+    let segment = CommentSegment.capture(rowID: rowID, text: target.text, range: NSRange(location: 0, length: 1))!
+    view.setCommentHighlights(["question": CommentAnchor(segments: [segment])])
+    settle(0.01)
+    view.deleteForward(nil)
+    settle(0.025)
+    precondition(view.string == "행\n행\n가\n나\n")
+    let row = view.visibleRows().first { $0.id == target.id }!
+    let point = NSPoint(x: row.first.minX + row.first.width / 4, y: row.first.midY)
+    precondition(view.paintedHandle(for: row) == row.handle)
+    precondition(view.characterIndexForInsertion(at: point) == 6)
+    precondition(view.commentHighlights.thread(at: point, in: view)?.id == "question")
+    print("마지막 줄바꿈 삭제 후 댓글의 클릭 위치와 행 표시 검사 통과")
+}
