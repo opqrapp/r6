@@ -52,7 +52,12 @@ func checkCommentRoundTrip() async throws {
     func unauthorized(_ failure: SyncFailure) { preconditionFailure("유효한 댓글 작성자가 거부됐습니다.") }
     alice.start(sender, accessFailed: unauthorized)
     try await awaitComment { alice.members.contains(where: { $0.userID == guest.userID }) }
-    let id = try alice.add(documentID: doc.id, anchor: anchor, body: "확인해 주시겠어요?", mentions: [guest.userID])
+    let label = "@" + guest.email.prefix { $0 != "@" }
+    let prefix = "📝 \(label) "
+    let selected = CommentMentionRange(range: NSRange(location: prefix.utf16.count, length: label.utf16.count),
+                                       recipient: 0)
+    let id = try alice.add(documentID: doc.id, anchor: anchor, body: "\(prefix)\(label) 확인해 주시겠어요?",
+                           mentions: [guest.userID], mentionRanges: [selected])
     let log = try CommentStore(first)
     guard let pending = try log.pending(), try alice.threads().first?.delivery == .pending else {
         throw SyncFailure.invalid
@@ -63,6 +68,9 @@ func checkCommentRoundTrip() async throws {
     let seq = try await sender.submitComment(pending)
     guard seq == 1, try await sender.submitComment(pending) == seq else { throw SyncFailure.invalid }
     let page = try await sender.comments(after: 0, wait: false)
+    guard page.supportsMentionRanges == true, page.events.first?.operation.mentionRanges == [selected] else {
+        throw WorkspaceIssue("직접 선택한 멘션의 위치가 전송되지 않았습니다.")
+    }
     do {
         try log.receive(page.events + page.events)
         throw WorkspaceIssue("중복 순서가 포함된 응답을 반영했습니다.")
@@ -73,7 +81,7 @@ func checkCommentRoundTrip() async throws {
     bob.start(receiver, accessFailed: unauthorized)
     try await awaitComment { try alice.threads().first?.delivery == .sent && bob.threads().count == 1 }
     guard let question = try bob.threads().first, question.received, question.unread, question.anchor == anchor,
-          question.messages.first?.mentions == [guest.userID],
+          question.messages.first?.mentions == [guest.userID], question.messages.first?.mentionRanges == [selected],
           question.messages.first?.authorEmail == owner.email,
           question.messages.first?.authorID == owner.userID, try log.pending() == nil else {
         throw WorkspaceIssue("멘션 또는 질문 작성자 정보가 다릅니다.")
@@ -173,7 +181,8 @@ private func checkCommentEdits(_ alice: WorkspaceComments, _ bob: WorkspaceComme
     }
     guard let edited = try bob.threads().first, edited.resolved, !edited.received,
           edited.messages.count == thread.messages.count,
-          edited.messages.first?.body == "수정한 질문", edited.messages.first?.mentions == [] else {
+          edited.messages.first?.body == "수정한 질문", edited.messages.first?.mentions == [],
+          edited.messages.first?.mentionRanges == nil else {
         throw WorkspaceIssue("수정 시 대화 상태나 메시지 수가 변경됐습니다.")
     }
 

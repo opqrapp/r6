@@ -136,7 +136,9 @@ final class CommentSync {
                 return
             }
             do {
-                let seq = try await endpoint.submitComment(operation)
+                var outgoing = operation
+                if page.supportsMentionRanges != true { outgoing.mentionRanges = nil }
+                let seq = try await endpoint.submitComment(outgoing)
                 guard seq > through else { throw SyncFailure.invalid }
                 receipt = seq
             } catch SyncFailure.rejected(403) {

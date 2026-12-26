@@ -3,6 +3,7 @@ import Foundation
 struct CommentPage: Decodable, Sendable {
     let events: [CommentEvent]
     let hasMore: Bool
+    let supportsMentionRanges: Bool?
 }
 
 extension SyncEndpoint {
