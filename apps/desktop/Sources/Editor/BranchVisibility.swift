@@ -93,13 +93,17 @@ extension OutlineEditor {
         return true
     }
 
-    func protect(_ range: NSRange) -> Bool {
-        let first = line(at: range.location)
-        let last = line(at: NSMaxRange(range))
-        guard first < last else { return false }
-        for i in first..<last {
+    func protectFoldedChildren(in range: NSRange) -> Bool {
+        for i in line(at: range.location)..<line(at: NSMaxRange(range)) {
             if protectFoldedChildren(of: lines[i]) { return true }
         }
+        return false
+    }
+
+    func protect(_ range: NSRange) -> Bool {
+        let first = line(at: range.location)
+        guard first < line(at: NSMaxRange(range)) else { return false }
+        if protectFoldedChildren(in: range) { return true }
         if outline.rows[lines[first].row].id == focusID {
             warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")
             return true

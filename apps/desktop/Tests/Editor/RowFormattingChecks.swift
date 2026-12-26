@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkRowFormatting() throws {
+    try checkFormattedCaseChanges()
     let blank = try Outline().data()
     let rows: [(Int, RowStyle, String)] = [
         (0, .heading1, "준비물"), (0, .numbered, "라면"), (1, .numbered, "면"),
@@ -108,4 +109,41 @@ private func checkFoldedParentPaste(_ branch: [WorkspaceRow]) throws {
     let renamed = try editor.workspaceRows()
     precondition(editor.lines.count == 1 && renamed[0].content.last?.text == "제목만 변경")
     precondition(renamed.dropFirst() == branch.dropFirst())
+}
+
+@MainActor
+private func checkFormattedCaseChanges() throws {
+    let file = WorkspacePart(type: .file, assetID: "id", name: "file.txt")
+    let rows = [
+        WorkspaceRow(depth: 0, content: [.init(type: .style, style: .heading2), .init(type: .text, text: "title")]),
+        WorkspaceRow(depth: 1, content: [.init(type: .style, style: .code, language: "swift"),
+                                         .init(type: .text, text: "ß a\nß z"), file]),
+        WorkspaceRow(depth: 0, content: [.init(type: .style, style: .checked), .init(type: .text, text: "done")])
+    ]
+    try editor.loadWorkspace(rows)
+    editor.selectAll(nil)
+    editor.uppercaseWord(nil)
+    let changed = try editor.workspaceRows()
+    precondition(changed.map(\.id) == rows.map(\.id) && changed.map(\.depth) == rows.map(\.depth))
+    precondition(changed.map { $0.content.first } == rows.map { $0.content.first })
+    precondition(changed[1].content.last == file)
+    precondition(editor.string == "TITLE\nSS A\u{2028}SS Z\u{fffc}\nDONE")
+    precondition(editor.selectedRange() == NSRange(location: 0, length: editor.string.utf16.count))
+    editor.undo(nil)
+    let original = try editor.workspaceRows()
+    precondition(original == rows)
+    let parts = [NSRange(location: 6, length: 1), NSRange(location: 10, length: 3)]
+    editor.setSelectedRanges(parts.map(NSValue.init(range:)), affinity: .downstream, stillSelecting: false)
+    editor.uppercaseWord(nil)
+    precondition(editor.string == "title\nSS a\u{2028}SS Z\u{fffc}\ndone")
+    precondition(editor.selectedRanges.map(\.rangeValue) == [NSRange(location: 6, length: 2), NSRange(location: 11, length: 4)])
+    editor.undo(nil)
+    precondition(editor.selectedRanges.map(\.rangeValue) == parts)
+    editor.redo(nil)
+    precondition(editor.string == "title\nSS a\u{2028}SS Z\u{fffc}\ndone")
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    editor.focusInRow(nil)
+    editor.selectAll(nil)
+    editor.uppercaseWord(nil)
+    precondition(editor.focusID != nil && editor.string == "TITLE\nSS A\u{2028}SS Z\u{fffc}")
 }

@@ -188,31 +188,47 @@ extension OutlineEditor {
 
     private func changeCase(_ transform: (String) -> String, _ action: () -> Void) {
         finishComposition()
-        let range = selectedRange()
-        // AppKit's plain-string case conversion would drop attachment attributes.
-        if let workspace, let storage = textStorage {
-            let target = range.length == 0 ? wordRange(range) : range
-            let source = sourceText(storage, target)
-            if workspace.parts(in: source).contains(where: { $0.type != .text }) {
-                let changed = transform(source)
-                let old = outline
-                replace(target, with: changed)
-                if old !== outline {
-                    selectRange(NSRange(location: target.location, length: changed.utf16.count))
+        guard isEditable, !isOutlineMode, let storage = textStorage else { return }
+        var targets = selectedRanges.map(\.rangeValue)
+        if targets.count == 1, let caret = targets.first, caret.length == 0 {
+            guard let workspace else { return action() }
+            let word = wordRange(caret)
+            let parts = workspace.parts(in: sourceText(storage, word))
+            guard parts.contains(where: { $0.type != .text }) else { return action() }
+            targets = [word]
+        }
+        guard validSelection(targets, in: storage.mutableString), !targets.contains(where: protectFoldedChildren(in:)) else { return }
+        // Case changes never create rows. Edit backwards so length changes such as
+        // ß → SS leave earlier ranges valid, including selections in the same row.
+        do {
+            let tree = try outline.copying()
+            var result = targets
+            var changed = false
+            for i in targets.indices.reversed() {
+                for index in lineRange(targets[i]) {
+                    let line = lines[index]
+                    let overlap = NSIntersectionRange(textRange(index...index), targets[i])
+                    guard overlap.length > 0 else { continue }
+                    let source = sourceText(storage, overlap)
+                    let value = transform(source)
+                    guard !source.utf8.elementsEqual(value.utf8) else { continue }
+                    let local = NSRange(location: overlap.location - line.start, length: overlap.length)
+                    let body = tree.rows[line.row].text as NSString
+                    try tree.setText(body.replacingCharacters(in: local, with: value), at: line.row)
+                    result[i].length += value.utf16.count - overlap.length
+                    changed = true
                 }
-                return
             }
-        }
-        guard line(at: range.location) != line(at: NSMaxRange(range)), let storage = textStorage else {
-            action()
-            return
-        }
-        let length = storage.length
-        caseSelection = range
-        defer { caseSelection = nil }
-        action()
-        if storage.length != length, let caseSelection, NSMaxRange(caseSelection) <= storage.length {
-            setSelectedRange(caseSelection)
+            guard changed else { return }
+            var shift = 0
+            for i in result.indices {
+                result[i].location += shift
+                shift += result[i].length - targets[i].length
+            }
+            replaceTree(tree, at: selection(), name: "대소문자 변환")
+            setSelectedRanges(result.map(NSValue.init(range:)), affinity: .downstream, stillSelecting: false)
+        } catch {
+            presentError(error)
         }
     }
 

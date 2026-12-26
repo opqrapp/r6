@@ -45,7 +45,6 @@ class OutlineEditor: NSTextView {
     var composition = Composition()
     let highlighting = CodeHighlighting()
     private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
-    var caseSelection: NSRange?
     private(set) var restoringTree = false
     private var rowMotion: RowMotion?
     private(set) lazy var hoverArea = NSTrackingArea(rect: .zero, options: [

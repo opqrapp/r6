@@ -256,9 +256,6 @@ extension OutlineEditor {
                 // Let TextKit adjust a selection outside the replacement before rebuilding the tree.
                 guard !protect(affected) else { return false }
             } else {
-                if caseSelection != nil {
-                    caseSelection = NSRange(location: affected.location, length: value.utf16.count)
-                }
                 replace(affected, with: encoded)
                 return false
             }
