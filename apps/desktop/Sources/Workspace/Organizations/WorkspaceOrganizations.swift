@@ -15,6 +15,7 @@ extension WorkspaceApplication {
                 throw WorkspaceIssue("조직에 대한 권한을 확인할 수 없습니다. 목록을 새로 고쳐 주세요.")
             }
         }
+        let selectedID = sidebar.selected?.id
         sidebar.setSaving(true)
         defer { sidebar.setSaving(false) }
         do {
@@ -45,7 +46,10 @@ extension WorkspaceApplication {
             }
         } catch {
             try requireCurrent(library)
-            sidebar.configure(reload: true)
+            // Another session may have already added or removed this person.
+            for window in windows where window.panel.organizations.selected?.id == selectedID {
+                window.panel.organizations.configure(reload: true)
+            }
             refreshExplorer(library)
             throw error
         }

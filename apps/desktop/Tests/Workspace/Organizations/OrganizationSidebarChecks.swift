@@ -179,6 +179,7 @@ private func checkMembershipPanel(_ app: WorkspaceApplication, owner: WorkspaceW
               second.collaboration.access?.inherited == true else { throw SyncFailure.invalid }
         // No presence or change-stream callback can close this window on our behalf.
         second.syncUI.pause()
+        try await checkRosterConflict(app, first: owner, second: second, peer: peer.api)
         window.makeKeyAndOrderFront(nil)
     }
     view.exit.performClick(nil)
