@@ -3,7 +3,7 @@ import Foundation
 enum Edit: UInt64 {
     case replace = 1, split, firstChild, backspace, indent, outdent, up, down
     case duplicate, deleteRows, newRow, indentRows, outdentRows, upRows, downRows
-    case paste, pasteRows, splitChild, groupRows
+    case paste, pasteRows, splitChild, groupRows, replaceParagraphs
 }
 
 enum BranchPlacement: UInt64 {
