@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ./script/check_structure.sh
 Tests/WorktreeDev/run.sh
+Tests/WorktreeDev/sign_checks.sh
 mkdir -p .build
 (cd apps/server && go build -o ../../.build/r6-sync-server . && go build -o ../../.build/r6-test-fixture ./cmd/r6-test-fixture)
 if [[ " $* " == *" --sync "* ]]; then
@@ -15,5 +16,6 @@ build_swift_highlight
 collect_swift_sources checks
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macos15.0 \
   "${highlight_flags[@]}" -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o .build/checks
+./script/desktop/sign_checks.sh
 .build/checks "$@"
 Tests/WorktreeDev/profiles.sh "$@"
