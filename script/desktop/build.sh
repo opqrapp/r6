@@ -45,6 +45,9 @@ cp .build/sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE.txt"
 info="$contents/Info.plist"
 cp apps/desktop/Info.plist "$info"
 plutil -replace CFBundleIdentifier -string "com.opqrapp.r6.$channel" "$info"
+scheme=r6
+if [[ $channel == beta ]]; then scheme=r6-beta; fi
+plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes.0 -string "$scheme" "$info"
 plutil -replace CFBundleName -string "$name" "$info"
 plutil -replace CFBundleShortVersionString -string "$version" "$info"
 plutil -replace CFBundleVersion -string "$build" "$info"

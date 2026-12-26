@@ -42,36 +42,7 @@ if [[ $with_sync == true || $mode == --stop ]]; then
   [[ $mode != --stop || $with_sync == false ]] || usage
 fi
 
-# Compare literal paths, including spaces and regular-expression characters.
-binary_pids() {
-  ps -axww -o pid=,comm= | R6_BINARY="$1" awk '
-    { pid=$1; sub(/^ *[0-9]+ +/, ""); if ($0 == ENVIRON["R6_BINARY"]) print pid }
-  '
-}
-
-wait_for_exit() {
-  local pids
-  for _ in {1..50}; do
-    pids=$(binary_pids "$1")
-    [[ -n "$pids" ]] || return 0
-    sleep 0.1
-  done
-  echo "아직 종료되지 않았습니다. 저장 중인 창을 확인하고 다시 실행하세요. $1" >&2
-  exit 1
-}
-
-# Ask AppKit to finish pending input and save changes before replacing this build.
-stop_app() {
-  local app_binary="$1/Contents/MacOS/r6" pids
-  pids=$(binary_pids "$app_binary")
-  if [[ -n "$pids" ]]; then
-    xcrun swift -e 'import AppKit
-      for app in NSWorkspace.shared.runningApplications
-        where app.bundleURL?.path == CommandLine.arguments[1] { app.terminate() }' "$1"
-    wait_for_exit "$app_binary"
-  fi
-  if [[ $linked_dev == true ]]; then wait_for_exit "$1/Contents/Helpers/r6-sync-server"; fi
-}
+source ./script/stop_app.sh
 
 identifier="com.opqrapp.r6.$channel"
 bundle="$PWD/dist/$channel/$name.app"
@@ -79,6 +50,10 @@ sync_bundle="$PWD/dist/dev-sync/r6 Dev Sync.app"
 if [[ $mode == --stop ]]; then
   stop_app "$bundle"
   stop_app "$sync_bundle"
+  stop_app "$PWD/dist/demo/r6 Collaboration Demo.app"
+  if [[ -f "$dev_git_dir/r6-demo-id" ]]; then
+    printf '보존한 데모 데이터 위치\n%s\n' "$HOME/Library/Application Support/$identifier.$(worktree_dev_id demo).sync"
+  fi
   if [[ -f "$dev_git_dir/r6-dev-id" ]]; then
     directory="$HOME/Library/Application Support/$identifier.$(worktree_dev_id)"
     printf '보존한 데이터 위치\n%s\n%s\n' "$directory" "$directory.sync"
@@ -119,6 +94,10 @@ copy_desktop_resources "$bundle/Contents/Resources"
 info="$bundle/Contents/Info.plist"
 cp apps/desktop/Info.plist "$info"
 plutil -replace CFBundleIdentifier -string "$identifier" "$info"
+scheme=r6
+if [[ $channel != prod ]]; then scheme="r6-$channel"; fi
+if [[ $linked_dev == true ]]; then scheme="r6-$(echo "$identifier" | tr '[:upper:]' '[:lower:]')"; fi
+plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes.0 -string "$scheme" "$info"
 plutil -replace CFBundleName -string "$name" "$info"
 if [[ $linked_dev == true || $channel == beta ]]; then
   for type in 0 1; do
