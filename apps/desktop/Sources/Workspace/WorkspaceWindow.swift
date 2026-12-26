@@ -37,6 +37,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         guard let current, current.id == edit.document, let revision = activeEntry?.revision else { throw SyncFailure.busy }
         let previous = current.editor.workspace
         try current.receive(edit, from: store, revision: revision)
+        commentUI.panel.quote?.refresh(in: current.editor)
         if current.editor.workspace !== previous { detail.presence.didShowDocument() }
         else { detail.presence.committed() }
         updateNavigation()
@@ -144,6 +145,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         next.editor.onWorkspaceChange = { [weak self, weak next] change in
             guard let self, let next, self.current === next else { return }
             next.changed(change)
+            self.commentUI.panel.quote?.refresh(in: next.editor, change: change)
             self.detail.presence.edited(change)
             self.scheduleAutosave()
         }

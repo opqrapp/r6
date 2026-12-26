@@ -45,6 +45,24 @@ private final class CommentTile: NSButton {
     }
 }
 
+// Only update the link. Rebuilding the conversation would disturb a reply in progress.
+@MainActor
+struct CommentQuote {
+    let anchor: CommentAnchor
+    let button: NSButton
+    let status: NSTextField
+
+    func refresh(in editor: OutlineEditor?, change: WorkspaceChange = .all) {
+        if case .content(let index, _) = change, let editor,
+           let id = editor.workspace?.ids[editor.outline.rows[index].id],
+           !anchor.segments.contains(where: { $0.rowID == id }) { return }
+        let title = editor?.hasCommentTarget(anchor) == true ? "본문으로 이동 ↗" : "원문 위치를 찾을 수 없음"
+        guard status.stringValue != title else { return }
+        status.stringValue = title
+        button.setAccessibilityLabel(title + " · " + anchor.quote)
+    }
+}
+
 @MainActor
 struct CommentRows {
     let userID: String
@@ -85,13 +103,12 @@ struct CommentRows {
         return column([text(title + " · 창을 닫기 전에 복사하세요", size: 12, color: .secondaryLabelColor), draft])
     }
 
-    func quote(_ anchor: CommentAnchor, missing: Bool, action: @escaping () -> Void) -> NSView {
-        let title = missing ? "원문 위치를 찾을 수 없음" : "본문으로 이동 ↗"
+    func quote(_ anchor: CommentAnchor, action: @escaping () -> Void) -> CommentQuote {
         let label = text(anchor.quote, size: 14, lines: 4)
-        let tile = CommentTile(column([label, text(title, size: 11, color: .secondaryLabelColor)]),
-                               label: title + " · " + anchor.quote, quote: true, action: action)
+        let status = text("", size: 11, color: .secondaryLabelColor)
+        let tile = CommentTile(column([label, status]), label: anchor.quote, quote: true, action: action)
         tile.toolTip = anchor.quote
-        return tile
+        return CommentQuote(anchor: anchor, button: tile, status: status)
     }
 
     func draft(_ anchor: CommentAnchor, body: String, action: @escaping () -> Void) -> NSView {

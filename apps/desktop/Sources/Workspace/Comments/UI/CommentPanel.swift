@@ -6,6 +6,7 @@ private final class CommentStack: NSStackView {
 
 final class CommentPanel: NSView {
     static let width: CGFloat = 334
+    var quote: CommentQuote?
     let composer = CommentComposer()
     let back = WorkspaceButton()
     let expand = WorkspaceButton()

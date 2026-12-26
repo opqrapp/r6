@@ -170,6 +170,7 @@ final class CommentController: NSObject {
     }
 
     private func hide() {
+        panel.quote = nil
         panel.isHidden = true
         popup.detach()
         owner.detail.displayComments(panel)

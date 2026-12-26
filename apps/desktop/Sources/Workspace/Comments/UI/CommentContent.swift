@@ -11,6 +11,7 @@ struct CommentContent {
     let threads: [CommentThread]
 
     func show(here: [CommentThread], unread: Int, readError: String?, scrollToEnd: Bool) {
+        panel.quote = nil
         let screen = drafts.screen
         let comments = owner.syncUI.comments
         let rows = CommentRows(userID: comments.userID, members: comments.members)
@@ -56,9 +57,10 @@ struct CommentContent {
 
     private func quote(_ rows: CommentRows, _ anchor: CommentAnchor) -> [NSView] {
         guard !panel.isPopup else { return [] }
-        return [rows.quote(anchor, missing: owner.editor?.hasCommentTarget(anchor) != true) { [weak owner] in
-            owner?.commentUI.reveal(anchor)
-        }]
+        let quote = rows.quote(anchor) { [weak owner] in owner?.commentUI.reveal(anchor) }
+        quote.refresh(in: owner.editor)
+        panel.quote = quote
+        return [quote.button]
     }
 
     private func list(_ rows: CommentRows, here: [CommentThread], loaded: Bool) -> [NSView] {

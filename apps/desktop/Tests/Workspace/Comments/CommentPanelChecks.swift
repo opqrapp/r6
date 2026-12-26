@@ -134,6 +134,7 @@ func checkCommentPanel() throws {
     precondition(panel.isHidden && window.firstResponder === owner.editor)
     guard let restored = try log.threads().first, !restored.resolved,
           try store.load(document.id).revision == snapshot.revision + 1 else { throw SyncFailure.invalid }
+    try checkLiveQuote(owner, thread: thread.id, anchor: anchor)
     try checkMentionInput(panel.composer)
     checkMentionHistory(panel.composer)
     try checkSentMentionSelection(panel.composer)
