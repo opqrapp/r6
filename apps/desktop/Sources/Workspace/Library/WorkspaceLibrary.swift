@@ -80,8 +80,7 @@ final class WorkspaceLibrary {
         let folder = root.appending(component: UUID().uuidString, directoryHint: .isDirectory)
         try storage.check(folder, in: .workspaces)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        let base = name.utf8.count <= 180 && !name.hasPrefix(".") && !name.contains("/") && !name.contains(":")
-            ? name : "워크스페이스"
+        let base = name.utf8.count <= 180 && Self.isValidName(name) ? name : "워크스페이스"
         return folder.appending(component: base + ".r6workspace", directoryHint: .isDirectory)
     }
 

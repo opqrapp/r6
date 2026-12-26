@@ -33,6 +33,15 @@ func checkWorkspaceExplorerMenus() throws {
     precondition(add.suffix(2) == ["새 워크스페이스…", "휴지통…"])
     precondition(panel.validationMessage(for: space.name, organization: team.id, excluding: nil) != nil)
     precondition(panel.validationMessage(for: space.name, organization: personal.id, excluding: nil) == nil)
+    for title in [".\u{301}팀", "작업:\u{20DD}기록", "날짜/\u{301}항목", "문서\\\u{FE0F}팀"] {
+        precondition((try? AccountAPI.organizationName(title)) == nil)
+        precondition(panel.validationMessage(for: title, organization: team.id, excluding: nil) != nil)
+        let destination = try library.destination(title)
+        precondition(destination.lastPathComponent == "워크스페이스.r6workspace")
+    }
+    let composed = try AccountAPI.organizationName("  기록. Cafe\u{301}  ")
+    precondition(composed.utf8.elementsEqual("기록. Café".utf8))
+    precondition(panel.validationMessage(for: composed, organization: team.id, excluding: nil) == nil)
     let pending = WorkspaceCopy(name: "초안", path: url.path, localID: UUID().uuidString,
                                 organizationID: team.id, requestID: UUID().uuidString, remoteID: nil)
     let draft = WorkspaceChoice(id: pending.requestID, name: pending.name, organizationID: team.id,

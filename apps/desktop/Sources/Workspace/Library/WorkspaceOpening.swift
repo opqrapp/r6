@@ -9,8 +9,11 @@ struct OpenWorkspace {
 extension WorkspaceLibrary {
     nonisolated static func isValidName(_ name: String) -> Bool {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !title.isEmpty && title.utf8.count <= 180 && !title.contains("/") && !title.contains(":") &&
-            !title.hasPrefix(".") && !title.contains("\\") && title.rangeOfCharacter(from: .controlCharacters) == nil
+        // A combining mark can join a separator into a single Swift Character.
+        let scalars = title.unicodeScalars
+        return !title.isEmpty && title.utf8.count <= 180 && scalars.first != "." &&
+            !scalars.contains { $0 == "/" || $0 == "\\" || $0 == ":" } &&
+            title.rangeOfCharacter(from: .controlCharacters) == nil
     }
 
     func create(name: String, organizationID: String, source: URL? = nil) async throws -> OpenWorkspace {
