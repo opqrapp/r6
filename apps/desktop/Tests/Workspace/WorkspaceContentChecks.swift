@@ -137,6 +137,7 @@ func checkWorkspaceContent() throws {
     editor.undo(nil)
     saved = try editor.workspaceRows()
     precondition(saved == [block, second])
+    try checkWorkspaceTokenRollback()
     try checkWorkspaceBlockCut(editor)
     print("워크스페이스 첨부, 행 ID, 여러 줄 코드, 한글 조합, 잘라내기와 실행 취소 통과")
 }

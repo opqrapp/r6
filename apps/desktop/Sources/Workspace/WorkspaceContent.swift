@@ -84,9 +84,30 @@ final class WorkspaceContent {
         return token
     }
 
+    // A failed paste must not reserve symbols for parts that were never inserted.
+    // Published tokens, including those referenced by undo, always precede the checkpoint.
+    private func allocatingTokens(_ encode: () throws -> String) rethrows -> String {
+        let checkpoint = next
+        do {
+            return try encode()
+        } catch {
+            if next > checkpoint {
+                symbols = symbols.filter { $0.key.value < checkpoint }
+                tokens = tokens.filter { $0.value.value < checkpoint }
+                plain = plain.filter { $0.value.value < checkpoint }
+                next = checkpoint
+            }
+            throw error
+        }
+    }
+
     // Private-use characters in the source are text, including a character
     // matching a token already allocated for a file.
     func literal(_ text: String) throws -> String {
+        try allocatingTokens { try encodeText(text) }
+    }
+
+    private func encodeText(_ text: String) throws -> String {
         guard text.unicodeScalars.contains(where: { Self.reserved.contains($0.value) }) else { return text }
         var result = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
@@ -98,6 +119,10 @@ final class WorkspaceContent {
     }
 
     func encode(_ content: [WorkspacePart]) throws -> String {
+        try allocatingTokens { try encodeParts(content) }
+    }
+
+    private func encodeParts(_ content: [WorkspacePart]) throws -> String {
         var text = ""
         for part in content {
             guard part.type != .style, part.style == nil, part.language == nil else {
@@ -105,7 +130,7 @@ final class WorkspaceContent {
             }
             if part.type == .text {
                 guard let value = part.text else { throw CocoaError(.fileReadCorruptFile) }
-                text += try literal(value)
+                text += try encodeText(value)
             } else {
                 let id = part.type == .link ? part.fileID : part.assetID
                 guard id?.isEmpty == false else { throw CocoaError(.fileReadCorruptFile) }
