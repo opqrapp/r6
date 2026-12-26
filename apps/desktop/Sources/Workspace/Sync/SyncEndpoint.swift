@@ -47,15 +47,23 @@ extension SyncBinding {
 }
 
 struct SyncEndpoint: Sendable {
-    private static let session: URLSession = {
+    // Each window holds two long polls. Keep them out of the pool used to submit edits and replies.
+    private static let session = makeSession(forPolling: false)
+    private static let pollSession = makeSession(forPolling: true)
+
+    private static func makeSession(forPolling: Bool) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
+        if forPolling {
+            // Match the server's per-user limit in limits.go.
+            configuration.httpMaximumConnectionsPerHost = 16
+        }
         configuration.urlCache = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
         configuration.timeoutIntervalForRequest = 35
         configuration.timeoutIntervalForResource = 300
         return URLSession(configuration: configuration)
-    }()
+    }
 
     let binding: SyncBinding
     private let root: URL
@@ -113,9 +121,10 @@ struct SyncEndpoint: Sendable {
         }
     }
 
-    func download(_ request: URLRequest, maximum: Int64) async throws -> URL {
+    func download(_ request: URLRequest, maximum: Int64, wait: Bool = false) async throws -> URL {
         let transfer = SyncTransfer(maximum: maximum)
-        let (url, response) = try await Self.session.download(for: request, delegate: transfer)
+        let session = wait ? Self.pollSession : Self.session
+        let (url, response) = try await session.download(for: request, delegate: transfer)
         do {
             try check(response)
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
@@ -167,7 +176,8 @@ struct SyncEndpoint: Sendable {
         guard cursor >= 0 else { throw SyncFailure.invalid }
         let query = [URLQueryItem(name: "after", value: String(cursor)),
                      URLQueryItem(name: "wait", value: wait ? "20" : "0")]
-        let url = try await download(request("GET", "changes", query: query), maximum: (128 << 20) + 4096)
+        let url = try await download(request("GET", "changes", query: query),
+                                     maximum: (128 << 20) + 4096, wait: wait)
         defer { try? FileManager.default.removeItem(at: url) }
         let page = try JSONDecoder().decode(SyncPage.self, from: Data(contentsOf: url, options: .mappedIfSafe))
         guard !page.hasMore || !page.events.isEmpty else { throw SyncFailure.invalid }

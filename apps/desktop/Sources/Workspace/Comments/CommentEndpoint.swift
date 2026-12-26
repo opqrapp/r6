@@ -7,8 +7,8 @@ struct CommentPage: Decodable, Sendable {
 
 extension SyncEndpoint {
     private func commentResponse<T: Decodable>(_ request: URLRequest, _ type: T.Type,
-                                                maximum: Int64 = 4 << 20) async throws -> T {
-        let url = try await download(request, maximum: maximum)
+                                                maximum: Int64 = 4 << 20, wait: Bool = false) async throws -> T {
+        let url = try await download(request, maximum: maximum, wait: wait)
         defer { try? FileManager.default.removeItem(at: url) }
         try Task.checkCancellation()
         return try AccountHTTP.decode(type, from: Data(contentsOf: url, options: .mappedIfSafe))
@@ -33,7 +33,8 @@ extension SyncEndpoint {
         guard cursor >= 0 else { throw SyncFailure.invalid }
         let query = [URLQueryItem(name: "after", value: String(cursor)),
                      URLQueryItem(name: "wait", value: wait ? "20" : "0")]
-        let page = try await commentResponse(request("GET", "comments", query: query), CommentPage.self)
+        let page = try await commentResponse(request("GET", "comments", query: query),
+                                             CommentPage.self, wait: wait)
         guard page.events.count <= 16, !page.hasMore || !page.events.isEmpty else { throw SyncFailure.invalid }
         return page
     }
