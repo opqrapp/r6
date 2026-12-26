@@ -3,9 +3,9 @@ import Foundation
 extension WorkspaceStore {
     /// Read only connection metadata until the active session has been authorized.
     static func connection(at url: URL) throws -> SyncBinding? {
-        try WorktreeProfile.checkWorkspace(url)
-        guard try isDirectory(url) else { throw WorkspaceStoreError.corrupt }
-        let db = try WorkspaceSQL(url: url.appending(component: "workspace.sqlite"), create: false)
+        let root = try packageRoot(at: url)
+        guard try isDirectory(root) else { throw WorkspaceStoreError.corrupt }
+        let db = try WorkspaceSQL(url: root.appending(component: "workspace.sqlite"), create: false)
         return try db.transaction(write: false) { try readBinding(db) }
     }
 

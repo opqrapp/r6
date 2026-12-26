@@ -42,11 +42,11 @@ extension WorkspaceLibrary {
         return try await resume(item)
     }
 
-    func open(_ url: URL, asDefault remoteDefault: AccountWorkspace? = nil,
+    func open(_ location: URL, asDefault remoteDefault: AccountWorkspace? = nil,
               asRecovery: Bool? = nil, confirm: (String) -> Bool) async throws -> OpenWorkspace {
         try Task.checkCancellation()
+        let url = try WorkspaceStore.packageRoot(at: location)
         let lease = try WorkspaceLease(url: url)
-        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         guard let existing = try WorkspaceStore.connection(at: url), existing.server == api.server else {
             throw WorkspaceIssue("현재 계정의 서버에 연결된 워크스페이스가 아닙니다.")
         }
@@ -56,7 +56,7 @@ extension WorkspaceLibrary {
                 throw AccountError.notFound
             }
         }
-        let known = copies.first { $0.path == path && $0.remoteID == existing.workspace }
+        let known = copies.first { $0.path == url.path && $0.remoteID == existing.workspace }
         var title = remoteDefault?.name ?? known?.name
         var access = remoteDefault?.access ?? known?.access
         let target: SyncBinding
@@ -101,7 +101,7 @@ extension WorkspaceLibrary {
             }
         }
         let recovery = asRecovery ?? known?.isRecovery ?? copies.contains {
-            $0.remoteID == existing.workspace && $0.path != path && $0.isRecovery != true
+            $0.remoteID == existing.workspace && $0.path != url.path && $0.isRecovery != true
         }
         try remember(WorkspaceCopy(name: title ?? store.name, path: store.url.path, localID: store.id,
                                    organizationID: account.organizationID, requestID: known?.requestID ?? UUID().uuidString,

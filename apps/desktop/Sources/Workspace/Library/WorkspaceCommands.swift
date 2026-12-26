@@ -47,7 +47,8 @@ extension WorkspaceApplication: NSMenuItemValidation {
         }
         if activate(url) { return }
         do {
-            if let known = library.copies.first(where: { $0.path == url.resolvingSymlinksInPath().path }) {
+            let path = try WorkspaceStore.packageRoot(at: url).path
+            if let known = library.copies.first(where: { $0.path == path }) {
                 runOperation { [weak self] library in try await self?.openCopy(known, library: library) }
             } else if try WorkspaceStore.connection(at: url) == nil {
                 let title = url.deletingPathExtension().lastPathComponent
@@ -67,7 +68,7 @@ extension WorkspaceApplication: NSMenuItemValidation {
     }
 
     func activate(_ url: URL) -> Bool {
-        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        guard let path = try? WorkspaceStore.packageRoot(at: url).path else { return false }
         outgoing.cancel(path: path)
         guard let window = windows.first(where: { $0.store.url.path == path }) else { return false }
         if window.window?.isExcludedFromWindowsMenu == true {

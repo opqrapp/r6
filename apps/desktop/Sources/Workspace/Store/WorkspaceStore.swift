@@ -67,15 +67,19 @@ final class WorkspaceStore {
         ) STRICT;
         """
 
-    init(url: URL, create: Bool) throws {
+    static func packageRoot(at url: URL) throws -> URL {
         try WorktreeProfile.checkWorkspace(url)
         // Foundation preserves /var aliases. SQLite NOFOLLOW needs the physical parent path.
         guard let parent = realpath(url.deletingLastPathComponent().path, nil) else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ENOENT)
         }
         defer { free(parent) }
-        let root = URL(fileURLWithFileSystemRepresentation: parent, isDirectory: true, relativeTo: nil)
+        return URL(fileURLWithFileSystemRepresentation: parent, isDirectory: true, relativeTo: nil)
             .appendingPathComponent(url.lastPathComponent, isDirectory: true)
+    }
+
+    init(url: URL, create: Bool) throws {
+        let root = try Self.packageRoot(at: url)
         let assets = root.appendingPathComponent("assets", isDirectory: true)
         let database = root.appendingPathComponent("workspace.sqlite")
         let files = FileManager.default

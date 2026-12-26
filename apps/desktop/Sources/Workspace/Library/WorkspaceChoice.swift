@@ -48,8 +48,8 @@ extension WorkspaceLibrary {
     }
 
     func displayName(for url: URL) -> String? {
-        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
-        guard let copy = copies.first(where: { $0.path == path }) else { return nil }
+        guard let root = try? WorkspaceStore.packageRoot(at: url),
+              let copy = copies.first(where: { $0.path == root.path }) else { return nil }
         return copy.isRecovery == true ? copy.name + " (비교용 사본)" : copy.name
     }
 }

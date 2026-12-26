@@ -34,6 +34,25 @@ func checkWorkspaceApplication() throws {
           try old.syncCursor() == 0, try old.pendingSync() == pending, pending != nil else {
         throw SyncFailure.invalid
     }
+    let parent = root.appending(component: "사본 폴더")
+    try files.createSymbolicLink(at: parent, withDestinationURL: old.url.deletingLastPathComponent())
+    let copy = parent.appending(component: old.url.lastPathComponent)
+    let profile = AccountProfile(userID: api.userID, email: "test@example.invalid", personalOrganizationID: org,
+                                 organizations: [AccountOrganization(id: org, name: "개인", role: "admin")])
+    let offline = try WorkspaceLibrary(api: api, profile: profile, offline: true, applicationSupport: root)
+    try offline.remember(WorkspaceCopy(name: "초안", path: old.url.path, localID: old.id, organizationID: org,
+                                       requestID: UUID().uuidString, remoteID: remoteID))
+    guard try WorkspaceStore.connection(at: copy) == binding,
+          try WorkspaceStore(url: copy, create: false).id == old.id, offline.displayName(for: copy) == "초안" else {
+        throw WorkspaceIssue("같은 사본의 경로에 따라 계정 연결 정보가 다릅니다.")
+    }
+    let linked = root.appending(component: "사본 링크.r6workspace")
+    try files.createSymbolicLink(at: linked, withDestinationURL: old.url)
+    do {
+        _ = try WorkspaceStore.connection(at: linked)
+        throw SyncFailure.invalid
+    } catch is WorkspaceIssue {}
+    print("실제 상위 폴더로 사본의 연결 정보를 확인하고 패키지 링크는 거부")
     let other = AccountAPI(server: api.server, userID: UUID().uuidString, sessionToken: "other")
     do {
         _ = try SyncEndpoint(api: other, binding: binding)
