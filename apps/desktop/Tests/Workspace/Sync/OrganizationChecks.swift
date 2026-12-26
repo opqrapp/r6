@@ -20,7 +20,7 @@ func checkOrganizationManagement(owner: WorkspaceLibrary, directory: URL) async 
         throw WorkspaceIssue("새 조직의 관리자 권한이 프로필에 반영되지 않았습니다.")
     }
     try await expectOrganizationIssue { _ = try await owner.api.createOrganization(name: group.name) }
-    try await expectOrganizationIssue {
+    let unknown = try await expectOrganizationIssue {
         _ = try await owner.api.addOrganizationMember("unknown@example.invalid", to: group.id)
     }
     try await expectOrganizationIssue { try await owner.api.leaveOrganization(group.id) }
@@ -85,6 +85,12 @@ func checkOrganizationManagement(owner: WorkspaceLibrary, directory: URL) async 
     }
     try await owner.moveToTrash(space)
     try await owner.api.deleteOrganization(group.id)
+    let deleted = try await expectOrganizationIssue {
+        _ = try await owner.api.addOrganizationMember(member.email, to: group.id)
+    }
+    guard unknown.localizedDescription.contains("계정"), deleted.localizedDescription.contains("조직") else {
+        throw WorkspaceIssue("멤버 추가 실패 안내에 찾지 못한 계정이나 조직이 빠졌습니다.")
+    }
     try await owner.refresh()
     guard !owner.profile.organizations.contains(group), owner.choices.allSatisfy({ $0.organizationID != group.id }),
           owner.trash.allSatisfy({ $0.organizationID != group.id }) else {
@@ -170,8 +176,9 @@ private func checkRevocationDuringRefresh(_ member: WorkspaceLibrary, workspace:
 }
 
 @MainActor
-private func expectOrganizationIssue(line: UInt = #line, _ action: () async throws -> Void) async throws {
+@discardableResult
+private func expectOrganizationIssue(line: UInt = #line, _ action: () async throws -> Void) async throws -> WorkspaceIssue {
     do { try await action() }
-    catch is WorkspaceIssue { return }
+    catch let issue as WorkspaceIssue { return issue }
     throw WorkspaceIssue("허용되지 않은 조직 요청이 성공했습니다. 검사 줄 \(line)")
 }

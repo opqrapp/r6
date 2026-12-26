@@ -83,7 +83,7 @@ extension AccountAPI {
         } catch AccountError.notFound where method == "POST" {
             throw WorkspaceIssue("현재 서버에서는 조직을 만들 수 없습니다.")
         } catch AccountError.notFound where method == "PUT" {
-            throw WorkspaceIssue("추가할 계정을 찾을 수 없습니다. 상대방이 같은 서버에 Google 계정으로 로그인했는지 확인하세요.")
+            throw WorkspaceIssue("초대할 계정이나 조직을 찾을 수 없습니다. 조직 목록을 새로 고친 뒤 상대방의 로그인 이메일을 확인하세요.")
         } catch AccountError.notFound {
             throw WorkspaceIssue("조직이나 멤버를 찾을 수 없거나 접근 권한이 없습니다.")
         } catch AccountError.rejected(403) {
