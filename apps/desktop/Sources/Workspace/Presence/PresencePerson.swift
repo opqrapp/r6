@@ -80,9 +80,16 @@ extension WorkspacePresence {
         let suffix = others.count > 1 ? " " + String((others.firstIndex { $0.clientID == peer.clientID } ?? 0) + 1) : ""
         if account?.userID == peer.userID { return "내 다른 창" + suffix }
         let name = peer.person.name
-        let prefix = name + "@"
-        let duplicate = account?.name == name || peers.contains { $0.userID != peer.userID && $0.email.hasPrefix(prefix) }
-        return (duplicate ? String(peer.email.prefix(36)) : name) + suffix
+        var matches = Set(peers.lazy.filter { $0.person.name == name }.map(\.userID))
+        if let account, account.name == name { matches.insert(account.userID) }
+        guard matches.count > 1 else { return name + suffix }
+        if peer.email.count <= 36, account?.email != peer.email,
+           !peers.contains(where: { $0.userID != peer.userID && $0.email == peer.email }) {
+            return peer.email + suffix
+        }
+        // Keep the distinction visible even when the follow button truncates the label.
+        let number = matches.count { $0 < peer.userID } + 1
+        return "#\(number)\(suffix) · \(name)"
     }
 
     func description(for peer: PresencePeer) -> String {

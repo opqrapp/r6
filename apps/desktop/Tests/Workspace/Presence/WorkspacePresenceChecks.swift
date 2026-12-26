@@ -65,6 +65,23 @@ func checkWorkspacePresence() throws {
     precondition(ui.description(for: alias).contains(CollaborationRole.viewer.title))
     let promoted = PresencePeer(location: alias.location, userID: alias.userID, email: alias.email, role: "editor")
     let previousColor = ui.color(for: alias.clientID)
+    let shared = String(repeating: "a", count: 22)
+    let groupA = shared + String(repeating: "b", count: 15)
+    let groupB = shared + String(repeating: "c", count: 15)
+    let extra = peer(2, id: UUID().uuidString)
+    let fourth = peer(1, id: UUID().uuidString, user: UUID().uuidString)
+    let fifth = peer(2, id: UUID().uuidString, user: UUID().uuidString)
+    let separate = [first, extra, alias, fourth, fifth].enumerated().map { index, peer in
+        let group = index < 3 ? groupA : groupB
+        return PresencePeer(location: peer.location, userID: peer.userID,
+                            email: group + peer.userID.prefix(8) + "@example.invalid", role: peer.role)
+    }
+    ui.update(peers: separate, in: host)
+    let labels = separate.map { ui.name(for: $0) }
+    precondition(Set(labels).count == 5 && labels[0].prefix(2) != labels[2].prefix(2))
+    ui.update(peers: separate.reversed(), in: host)
+    precondition(separate.map { ui.name(for: $0) } == labels)
+    ui.update(peers: [alias, first], in: host)
     ui.update(peers: [first, promoted], in: host)
     precondition(ui.description(for: promoted).contains(CollaborationRole.editor.title))
     precondition(ui.color(for: promoted.clientID) == previousColor)
