@@ -178,9 +178,29 @@ func (s Segment) snapshotIndex(body string) int {
 		return -1
 	case before >= 0 || after >= 0:
 		return max(before, after)
-	default:
-		return uniqueContext(body, full, s.Quote)
 	}
+	at := uniqueContext(body, full, s.Quote)
+	if at < 0 || s.neighboursTouch(body, full) {
+		return -1
+	}
+	return at
+}
+
+// As in CommentSegment.match, before falling back to the quote alone,
+// reject a copy elsewhere when the two original boundaries now meet.
+func (s Segment) neighboursTouch(body, full string) bool {
+	left := 0
+	if s.Prefix != "" {
+		at := uniqueContext(body, full, s.Prefix)
+		if at < 0 {
+			return false
+		}
+		left = at + len(s.Prefix)
+	}
+	if s.Suffix == "" {
+		return left == len(body)
+	}
+	return left == uniqueContext(body, full, s.Suffix)
 }
 
 func uniqueContext(body, full, part string) int {

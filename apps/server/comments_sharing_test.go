@@ -183,6 +183,11 @@ func TestCommentSnapshotDistinguishesRepeatedQuotes(t *testing.T) {
 		{"prefix changed", "검토 ", "일정", " 완료", "일정 완료입니다.", true},
 		{"combining jamo", "👩🏾‍🚀 가 한 ", "한", "글", "👩🏾‍🚀 가 한 글", false},
 		{"quote at same offset", "계획 ", "일정", "일정 확인", "계획 일정 확인", true},
+		{"short shifted gap", "앞 문장 ", "대상", " 뒤 문장", "추가 대상 · 앞 문장  뒤 문장", false},
+		{"short gap at end", "앞 문장 ", "대상", "", "추가 대상 · 앞 문장 ", false},
+		{"short gap at start", "", "대상", " 뒤 문장", " 뒤 문장 · 추가 대상", false},
+		{"inserted duplicate", "앞 문장 ", "대상", " 뒤 문장", "추가 대상 · 앞 문장 대상 뒤 문장", true},
+		{"both neighbours edited", "앞 문장 ", "대상", " 뒤 문장", "앞 문장 바뀐 대상 새 뒤 문장", true},
 		{"neighbours joined elsewhere", "안녕 ", "일정", " 완료", "우리 일정 완료. 안녕  완료", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
