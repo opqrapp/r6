@@ -18,6 +18,7 @@ func TestCanceledCatalogReads(t *testing.T) {
 		{"GET", "/v1/workspaces"},
 		{"GET", prefix},
 		{"GET", prefix + "/entries"},
+		{"GET", prefix + "/search-text"},
 		{"GET", prefix + "/members"},
 		{"GET", prefix + "/collaborators"},
 		{"GET", prefix + "/documents/" + uid(2) + "/collaborators"},
