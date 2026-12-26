@@ -12,7 +12,7 @@ r6는 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS
 | [apps/mobile](apps/mobile) | 모바일 앱 예정 |
 | [apps/server](apps/server/README.md) | Google 로그인과 조직별 워크스페이스를 관리하는 Go·SQLite 서버 |
 | [packages/outline](packages/outline) | Blood로 구현한 개요 트리, 편집 규칙, `.r6` 파일 형식과 테스트 |
-| [packages/outline-swift](packages/outline-swift) | Swift에서 Blood 코어를 호출하는 Foundation 기반 코드와 연동 테스트 |
+| [packages/outline-swift](packages/outline-swift) | 편집 이력을 공유하는 행 트리, Blood 코어 연결과 연동 테스트 |
 | [script](script) | 저장소 루트에서 실행하는 빌드와 검사 명령 |
 
 제품별 코드와 테스트는 해당 `apps` 폴더에 둡니다. 여러 제품에서 쓰는 문서 규칙은 `packages/outline`에서 관리합니다. 현재 데스크톱 빌드는 Swift 연결 코드를 앱과 함께 컴파일하고 Blood 정적 라이브러리를 연결합니다.
@@ -66,6 +66,7 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으�
 apps/desktop/Tests/EditingAudit/run.sh
 apps/desktop/Tests/EditingAudit/run.sh --stress
 ./script/test.sh --benchmark
+/usr/bin/time -l .build/checks --history-memory
 ./script/build_and_run.sh --verify
 ```
 
@@ -80,5 +81,11 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 이전 검사 기록의 `Tests/EditingAudit/run.sh`도 같은 데스크톱 검사를 실행합니다.
 
 성능 검사는 한 행 40자, 1만 행에서 글자 삽입과 조합 갱신 각 1,000회, 자식 100개를 둔 가지 이동 100회, Return과 Backspace로 행 추가와 삭제 각 100회의 95백분위 시간을 출력합니다. 메인 스레드의 동기 처리 시간을 재며, 행 편집 검사에는 투명한 시험 창에서 애니메이션을 준비하는 시간이 포함됩니다. 실제 화면의 갱신 지연은 별도 측정 대상입니다.
+
+[편집 이력 검사](apps/desktop/Tests/Workspace/WorkspaceHistoryBenchmark.swift)는 1만·10만 행에서 코어의 행 분할과 병합, 1만 행에서 큰 가지 교환을 각각 60회 측정합니다. 일반 문서와 번호 목록이 섞인 문서에서 편집기 분할, 실행 취소, 다시 실행도 각각 60회 측정하고 복원한 행들을 대조합니다. 빌드 후 별도로 실행하는 `--history-memory`는 1만 행 원본과 100번 분할한 이력을 함께 보관합니다. `/usr/bin/time -l`의 `maximum resident set size`는 이 시험 프로세스의 최대 상주 메모리입니다.
+
+같은 검사에서 임시 워크스페이스의 1만 행 문서를 처음 여는 시간도 한 번 측정합니다. 한 글자 변경 후 명시 저장, 실행 취소·다시 실행, 서식 변경, 코드 블록 줄바꿈, 편집기 로드와 SQLite 읽기는 각각 20회 측정해 95백분위 시간을 출력합니다. 문서 전환은 폴더 2천 개를 추가한 뒤 이미 열린 두 문서를 20회 번갈아 선택해 측정합니다.
+
+서로 다른 1만 행으로 구성한 문서에서는 첫 행과 끝 행 뒤에 빈 행을 추가·삭제한 뒤 저장하는 시간, 서식 변경 후 저장 시간, SQLite 읽기 시간을 비교합니다. 같은 편집을 동기화가 설정된 임시 사본에서도 반복해 전송 대기열을 기록하는 비용까지 측정합니다. 이때 네트워크 요청은 보내지 않습니다. 별도의 자동 저장 검사에서는 한 글자, 한 구간, 두 구간 편집을 비교합니다. 연속 편집 시간, 자동 저장 준비 시간, 메인 스레드의 캡처·제출·결과 반영 시간과 SQLite 커밋을 포함한 저장 전체 시간을 각각 출력합니다. 타이머 대기 시간은 제외합니다. 첨부가 하나 있는 문서를 저장용 행으로 변환하는 시간도 측정합니다. [데스크톱 성능 측정 결과](docs/desktop-performance.md)에서 변경 전후를 비교할 수 있습니다.
 
 실제 입력기 검증은 별도로 필요합니다. 두벌식과 세벌식에서 ‘값’을 조합하며 지우기, ‘발송’ 직후 Return, Option-Return 한자 후보 선택·취소, 한영 전환, 조합 중 저장·창 전환은 수동 검사 항목입니다. 배포 전에는 실제 키 입력부터 화면 갱신까지의 지연과 저장 중 강제 종료 복구도 검증해야 합니다.
