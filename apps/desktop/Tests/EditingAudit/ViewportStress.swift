@@ -138,10 +138,10 @@ private let sample = "가나다라마바사아자차카타파하"
     precondition(cursor.height > 0 && cursor.minY >= view.visibleRect.minY && cursor.maxY <= view.visibleRect.maxY)
 }
 
-// Shortened from 1729/76 and 9223372036854775808/61. Inspect the natural
+// Shortened from 1729/76, 9223372036854775808/61 and 77771/78. Inspect the natural
 // draw before scrolling or taking a snapshot can refresh the last visible row.
 @MainActor func multilineHandles() throws {
-    for (scenario, path) in [(6, "UCjBUj"), (5, "jsWjUENlhj")] {
+    for (scenario, path) in [(6, "UCjBUj"), (5, "jsWjUENlhj"), (8, "gBHuFZk")] {
         try startViewport(scenario)
         for op in path {
             try performViewport(op)

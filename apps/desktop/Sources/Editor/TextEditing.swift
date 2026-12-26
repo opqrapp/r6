@@ -239,7 +239,11 @@ extension OutlineEditor {
     }
 
     override func deleteToEndOfLine(_ sender: Any?) {
-        if !deleteSelectedRanges() { super.deleteToEndOfLine(sender) }
+        if deleteSelectedRanges() { return }
+        let old = outline
+        super.deleteToEndOfLine(sender)
+        // AppKit can restore the old viewport after joining the last two paragraphs.
+        if old !== outline { textLayoutManager?.textViewportLayoutController.layoutViewport() }
     }
 
     override func delete(_ sender: Any?) {
