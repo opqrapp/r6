@@ -30,7 +30,7 @@ extension OutlineEditor {
     // Like attachments, formatting follows the in-app copy only until the pasteboard changes.
     private static var copiedRows: (board: NSPasteboard.Name, change: Int, rows: [CopiedRow], cut: Bool)?
 
-    private func wholeRows() -> (text: String, rows: [CopiedRow])? {
+    private func wholeRows(cuttingParagraphs: Bool) -> (text: String, rows: [CopiedRow])? {
         let groups: [ClosedRange<Int>]
         var separator = false
         if isOutlineMode {
@@ -41,7 +41,9 @@ extension OutlineEditor {
             let first = lines[line(at: range.location)]
             let last = lines[line(at: NSMaxRange(range))]
             guard range.length > 0, range.location == first.start else { return nil }
-            separator = NSMaxRange(range) == last.start && NSMaxRange(range) != textStorage?.length
+            // A paragraph cut removes the separator but leaves the following
+            // row in place, even when it is empty at the end of the document.
+            separator = NSMaxRange(range) == last.start && (cuttingParagraphs || NSMaxRange(range) != textStorage?.length)
             guard separator || NSMaxRange(range) == last.start + outline.rows[last.row].text.utf16.count else { return nil }
             let end = separator ? outline.rows.index(before: last.row) : last.row
             groups = [first.row...end]
@@ -67,8 +69,8 @@ extension OutlineEditor {
         return (text.joined(separator: "\n"), rows)
     }
 
-    private func selectionCopy() -> (text: String, rows: [CopiedRow])? {
-        if let whole = wholeRows() { return whole }
+    private func selectionCopy(cuttingParagraphs: Bool = false) -> (text: String, rows: [CopiedRow])? {
+        if let whole = wholeRows(cuttingParagraphs: cuttingParagraphs) { return whole }
         let ranges = selectedParts
         guard let storage = textStorage, validSelection(ranges, in: storage.mutableString) else { return nil }
         let text = ranges.map { range -> String in
@@ -99,8 +101,8 @@ extension OutlineEditor {
         return text.isEmpty ? nil : (text, [])
     }
 
-    private func copySelection() -> Bool {
-        guard let copied = selectionCopy() else { return false }
+    private func copySelection(cuttingParagraphs: Bool = false) -> Bool {
+        guard let copied = selectionCopy(cuttingParagraphs: cuttingParagraphs) else { return false }
         let board = editingPasteboard
         board.clearContents()
         Self.copiedRows = nil
@@ -120,17 +122,28 @@ extension OutlineEditor {
         finishComposition()
         guard isEditable else { return }
         if !isOutlineMode && !selectsWholeParagraphs && selectedParts.contains(where: protect) { return }
-        guard copySelection() else { return }
+        let wholeDocument = !isOutlineMode && focusID == nil && selectedRanges.count == 1 &&
+            lines.count > 1 && lines.count == outline.rows.count &&
+            selectedRange() == NSRange(location: 0, length: textStorage?.length ?? 0)
+        guard copySelection(cuttingParagraphs: !wholeDocument), let copy = Self.copiedRows else { return }
+        let old = outline
+        let ids = workspace?.ids
+        let folds = visibility.folded
+        let caret = afterPastingCutRows()
+        let contiguous = selectedRanges.count == 1 && !copy.rows.isEmpty
+        defer {
+            if old !== outline {
+                Self.copiedRows?.cut = true
+                if contiguous {
+                    pendingCut = CutRestoration(original: old, ids: ids, folds: folds, caret: caret,
+                                                destination: selectedRange(), board: copy.board,
+                                                change: copy.change, workspace: workspaceID)
+                }
+            }
+        }
         // Cutting the whole document must leave a neutral insertion point, even
         // when the first or the final empty row is a code block.
-        guard !isOutlineMode, focusID == nil, selectedRanges.count == 1,
-              lines.count > 1, lines.count == outline.rows.count,
-              selectedRange() == NSRange(location: 0, length: textStorage?.length ?? 0) else {
-            let old = outline
-            delete(sender)
-            if old !== outline { Self.copiedRows?.cut = true }
-            return
-        }
+        guard wholeDocument else { return delete(sender) }
         do {
             let last = lines.index(before: lines.endIndex)
             guard let (tree, id) = try outline.editing(.deleteRows, 0...last) else { return }
@@ -185,8 +198,10 @@ extension OutlineEditor {
         guard isEditable, let value = board.string(forType: type) else { return false }
         finishComposition()
         let text: String
-        do { text = try workspace?.pasted(value, from: board, workspace: workspaceID) ?? value }
-        catch { warn(error.localizedDescription); return false }
+        do {
+            if try restoreCutRows(from: board) { return true }
+            text = try workspace?.pasted(value, from: board, workspace: workspaceID) ?? value
+        } catch { warn(error.localizedDescription); return false }
         let range = selectedRange()
         let copy = Self.copiedRows
         let matched = copy?.board == board.name && copy?.change == board.changeCount

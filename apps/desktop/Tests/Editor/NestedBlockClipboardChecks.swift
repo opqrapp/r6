@@ -3,7 +3,9 @@ import AppKit
 @MainActor
 func checkNestedBlockClipboard() throws {
     try checkParagraphReplacement()
+    try checkCutBeforeEmptyBlock()
     try checkPartialCodeCopy()
+    try checkMixedParagraphCuts()
     let shape: [(Int, RowStyle, String)] = [
         (0, .heading1, "제목"), (0, .numbered, "목록"), (1, .unchecked, "하위"),
         (2, .numbered, "가"), (2, .numbered, "나"), (0, .numbered, "다음"),
@@ -112,4 +114,95 @@ private func checkPartialCodeCopy() throws {
             precondition(editor.selectedRange() == NSRange(location: end, length: 0))
         }
     }
+}
+
+@MainActor
+private func checkCutBeforeEmptyBlock() throws {
+    let previous = editor.workspaceID
+    defer { editor.workspaceID = previous }
+    editor.workspaceID = UUID().uuidString
+    let title = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .heading2), .init(type: .text, text: "제목")])
+    let task = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .checked),
+                                                .init(type: .text, text: "완료"),
+                                                .init(type: .file, assetID: "id", name: "첨부.pdf")])
+    let header = WorkspacePart(type: .style, style: .code, language: "swift")
+    let destination = [WorkspaceRow(depth: 0, content: [header, .init(type: .text, text: "\tA\nB")]),
+                       WorkspaceRow(depth: 1, content: [.init(type: .text, text: "자식")])]
+    for depth in [0, 1] {
+        let blank = WorkspaceRow(depth: depth, content: [header])
+        try editor.loadWorkspace([title, task, blank])
+        editor.setSelectedRange(NSRange(location: editor.lines[1].start, length: 0))
+        editor.selectParagraph(nil)
+        editor.cut(nil)
+        let cut = try editor.workspaceRows()
+        precondition(cut.count == 2 && cut[1].id == blank.id)
+        precondition(editor.editingPasteboard.string(forType: .string) == "완료[첨부.pdf]\n")
+
+        try editor.loadWorkspace(destination)
+        editor.paste(nil)
+        let pasted = try editor.workspaceRows()
+        precondition(pasted.first?.content == task.content && Array(pasted.dropFirst()) == destination)
+        editor.undo(nil)
+        let restored = try editor.workspaceRows()
+        precondition(restored == destination)
+        editor.redo(nil)
+        let repeated = try editor.workspaceRows()
+        precondition(repeated == pasted)
+    }
+}
+
+@MainActor
+private func checkMixedParagraphCuts() throws {
+    let previous = editor.workspaceID
+    let motion = editor.allowsMotion
+    editor.workspaceID = UUID().uuidString
+    editor.allowsMotion = false
+    defer {
+        editor.workspaceID = previous
+        editor.allowsMotion = motion
+    }
+    func row(_ depth: Int, _ style: RowStyle, _ text: String, _ attachment: WorkspacePart? = nil) -> WorkspaceRow {
+        var parts: [WorkspacePart] = []
+        if style != .normal {
+            parts.append(.init(type: .style, style: style, language: style == .code ? "swift" : nil))
+        }
+        if !text.isEmpty || style == .code { parts.append(.init(type: .text, text: text)) }
+        if let attachment { parts.append(attachment) }
+        return WorkspaceRow(depth: depth, content: parts)
+    }
+    let image = WorkspacePart(type: .image, assetID: "image", name: "그림.png")
+    let pdf = WorkspacePart(type: .file, assetID: "pdf", name: "문서.pdf")
+    let endings = [row(0, .normal, "끝"), row(0, .code, ""), row(0, .code, "끝\n"), row(0, .normal, "")]
+    var cases = 0
+    for depth in [0, 1] {
+        for last in endings {
+            let rows = [row(0, .heading1, "제목"), row(0, .numbered, "하나"), row(depth, .quote, "인용", image),
+                        row(depth, .code, "ab\n\tc\n"), row(0, .numbered, "둘", pdf), last]
+            for start in rows.indices {
+                for stop in (start + 1)...rows.count {
+                    try editor.loadWorkspace(rows)
+                    let a = editor.lines[start].start
+                    let b = stop == rows.count ? editor.string.utf16.count : editor.lines[stop].start
+                    guard a < b else { continue }
+                    let selection = NSRange(location: a, length: b - a)
+                    editor.setSelectedRange(selection)
+                    editor.cut(nil)
+                    let cut = try editor.workspaceRows()
+                    precondition(cut != rows)
+                    editor.paste(nil)
+                    let restored = try editor.workspaceRows()
+                    precondition(restored == rows, "depth \(depth), \(start)..<\(stop), \(last)")
+                    precondition(editor.selectedRange() == NSRange(location: b, length: 0))
+                    editor.undo(nil)
+                    let undone = try editor.workspaceRows()
+                    precondition(undone == cut)
+                    editor.undo(nil)
+                    let original = try editor.workspaceRows()
+                    precondition(original == rows && editor.selectedRange() == selection)
+                    cases += 1
+                }
+            }
+        }
+    }
+    precondition(cases == 164)
 }

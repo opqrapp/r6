@@ -43,6 +43,7 @@ class OutlineEditor: NSTextView {
     }
 
     var composition = Composition()
+    var pendingCut: CutRestoration?
     let highlighting = CodeHighlighting()
     private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
     private(set) var restoringTree = false
@@ -170,6 +171,7 @@ class OutlineEditor: NSTextView {
 
     func present(_ new: Outline, at caret: Selection, motion: RowMotion.Change? = nil, scrollToCaret: Bool = true) {
         rowDrag = nil
+        pendingCut = nil
         let transition = motion.flatMap { RowMotion(editor: self, change: $0, previous: rowMotion) }
         stopMotion()
         typingEnd = nil
@@ -273,6 +275,7 @@ class OutlineEditor: NSTextView {
         guard !old.utf8.elementsEqual(text.utf8) else { return }
         do {
             try outline.setText(text, at: row)
+            pendingCut = nil
             let delta = text.utf16.count - old.utf16.count
             let now = ProcessInfo.processInfo.systemUptime
             let continues = typing && typingEnd?.row == row && typingEnd?.offset == before.start
