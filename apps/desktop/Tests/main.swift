@@ -200,7 +200,7 @@ editor.expandRow(nil)
 precondition(editor.string == "\n자식")
 
 @MainActor func checkDocument() throws {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".r6")
+    let url = try WorktreeProfile.outlineDirectory().appending(component: UUID().uuidString + ".r6")
     defer { try? FileManager.default.removeItem(at: url) }
     let type = "com.opqrapp.r6.outline"
     let document = OutlineDocument()
@@ -284,6 +284,7 @@ Task { @MainActor in
         try await checkCodeAnalysis()
         try await checkCodeLanguage()
         try await checkCommentSyntax()
+        try await checkOutlineFiles()
         try await checkAuth(testDocuments)
         if CommandLine.arguments.contains("--sync") { try await checkSyncRoundTrip() }
         exit(EXIT_SUCCESS)

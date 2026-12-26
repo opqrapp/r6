@@ -15,6 +15,7 @@ func checkWorkspaceWindow() throws {
     let controller = WorkspaceWindow(store: store)
     try controller.start()
     let window = controller.window!
+    precondition(window.title == "\(AppChannel.current.name) · 제품 출시")
     defer { window.close() }
     window.contentView?.layoutSubtreeIfNeeded()
     precondition(controller.currentID == a.id && controller.sidebar.selection == a)
@@ -203,6 +204,19 @@ private func checkAttachmentCopies(_ window: WorkspaceWindow, parts: [WorkspaceP
     let pinned = try window.attachmentURL(parts[1])
     let latest = try window.attachmentURL(parts[2])
     let target = directory.appendingPathComponent("사본.txt")
+    let foreign = URL.applicationSupportDirectory.appending(path: "com.opqrapp.r6.beta/Outlines/다른 앱.r6")
+    do {
+        try window.saveAttachmentCopy(pinned, to: foreign)
+        preconditionFailure("다른 채널 폴더에 첨부 저장 허용")
+    } catch is WorkspaceIssue {}
+    do {
+        try window.importDocument(foreign, named: "다른 앱", parent: nil)
+        preconditionFailure("다른 채널의 문서 가져오기 허용")
+    } catch is WorkspaceIssue {}
+    do {
+        try window.saveAttachmentCopy(pinned, to: directory.appending(component: "기존.r6"))
+        preconditionFailure("기존 개요 원본에 첨부 파일 덮어쓰기 허용")
+    } catch is WorkspaceIssue {}
     try window.saveAttachmentCopy(pinned, to: target)
     try window.saveAttachmentCopy(latest, to: target)
     do {
