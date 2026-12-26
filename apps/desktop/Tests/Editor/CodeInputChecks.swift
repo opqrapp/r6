@@ -95,6 +95,7 @@ func checkCodeInput() throws {
     precondition(editor.outline.rows.map(\.storedText) == ["전", "A\nB\nC"])
 
     try checkComposedCodeBoundaries()
+    try checkDisjointCodeSelections()
 
     let source = [
         WorkspaceRow(depth: 0, content: [.init(type: .text, text: "전")]),
@@ -164,4 +165,39 @@ private func checkComposedCodeBoundaries() throws {
         let repeated = try editor.workspaceRows()
         precondition(repeated == expected)
     }
+}
+
+@MainActor
+private func checkDisjointCodeSelections() throws {
+    let source = [
+        WorkspaceRow(depth: 0, content: [.init(type: .text, text: "전환")]),
+        WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code, language: "swift"),
+                                         .init(type: .text, text: "A\nB\nC")]),
+        WorkspaceRow(depth: 0, content: [.init(type: .text, text: "끝!")])
+    ]
+    try editor.loadWorkspace(source)
+    func check(_ positions: [Int], paste: String? = nil, rows: [String], caret: Int, line: UInt = #line) throws {
+        let ranges = positions.map { NSValue(range: NSRange(location: $0, length: 1)) }
+        editor.setSelectedRanges(ranges, affinity: .downstream, stillSelecting: false)
+        if let paste {
+            editor.editingPasteboard.clearContents()
+            editor.editingPasteboard.setString(paste, forType: .string)
+            editor.paste(nil)
+        } else {
+            editor.deleteBackward(nil)
+        }
+        let result = try editor.workspaceRows()
+        precondition(editor.outline.rows.map(\.storedText) == rows, "line \(line), \(result)")
+        precondition(editor.selectedRange() == NSRange(location: caret, length: 0), "line \(line)")
+        let block = result.count - 2
+        precondition(result[block].id == source[1].id && editor.outline.rows[block].language == "swift")
+        editor.undo(nil)
+        let restored = try editor.workspaceRows()
+        precondition(restored == source && editor.selectedRanges == ranges, "line \(line)")
+    }
+
+    try check([3, 5, 9], paste: "한\r\n\t🟠", rows: ["전환", "한\n\t🟠\n\nC", "!"], caret: 8)
+    try check([2, 5], rows: ["전환A", "\nC", "끝!"], caret: 4)
+    try check([2, 5], paste: "한\r\n\t🟠", rows: ["전환한", "\t🟠A\n\nC", "끝!"], caret: 7)
+    try check([0, 2], paste: "첫\n둘", rows: ["첫", "둘환A", "B\nC", "끝!"], caret: 3)
 }

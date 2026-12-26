@@ -71,6 +71,7 @@ func checkCodeBlock() throws {
     editor.paste(nil)
     try editor.verifySaved(mixed)
     try checkWholeRowPaste()
+    try checkCodeParagraphIndentation()
     print("코드 블록 화면 표시, 복사 버튼, 외부 줄바꿈과 접힌 가지 붙여넣기 통과")
 }
 
@@ -114,4 +115,31 @@ private func checkWholeRowPaste() throws {
     editor.undo(nil)
     let undone = try editor.workspaceRows()
     precondition(undone == destination)
+}
+
+@MainActor
+private func checkCodeParagraphIndentation() throws {
+    let before = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "앞")])
+    let after = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "뒤")])
+    for body in ["한\n🟠", ""] {
+        let code = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code, language: "swift"),
+                                                   .init(type: .text, text: body)])
+        let rows = [before, code, after]
+        try editor.loadWorkspace(rows)
+        editor.setSelectedRange(NSRange(location: editor.lines[1].start, length: 0))
+        editor.selectParagraph(nil)
+        let selected = editor.selectedRange()
+        precondition(NSMaxRange(selected) == editor.lines[2].start)
+        editor.insertTab(nil)
+        let indented = try editor.workspaceRows()
+        precondition(indented.map(\.id) == rows.map(\.id) && indented.map(\.depth) == [0, 0, 0])
+        precondition(indented[1].content.last?.text == (body.isEmpty ? "\t" : "\t한\n\t🟠"))
+        precondition(NSMaxRange(editor.selectedRange()) == editor.lines[2].start)
+        editor.insertBacktab(nil)
+        let restored = try editor.workspaceRows()
+        precondition(restored == rows && editor.selectedRange() == selected)
+        editor.undo(nil)
+        let undone = try editor.workspaceRows()
+        precondition(undone == indented)
+    }
 }

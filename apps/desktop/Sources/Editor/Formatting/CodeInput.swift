@@ -2,11 +2,12 @@ import AppKit
 
 extension OutlineEditor {
     // A soft break is one UTF-16 unit. It belongs to the row even in a focused branch.
-    private var codeSelection: (index: Int, range: NSRange)? {
+    private func codeSelection(includingBreak: Bool = false) -> (index: Int, range: NSRange)? {
         guard isEditable, !isOutlineMode, selectedRanges.count == 1 else { return nil }
         let range = selectedRange()
         let first = lines[line(at: range.location)]
-        guard first.controls.style == .code, first.row == lines[line(at: NSMaxRange(range))].row else { return nil }
+        let last = includingBreak ? selectedLines.upperBound : line(at: NSMaxRange(range))
+        guard first.controls.style == .code, first.row == lines[last].row else { return nil }
         return (first.row, NSRange(location: range.location - first.start, length: range.length))
     }
 
@@ -16,7 +17,7 @@ extension OutlineEditor {
     }
 
     func insertCodeLine() -> Bool {
-        guard let (index, range) = codeSelection else { return false }
+        guard let (index, range) = codeSelection() else { return false }
         let text = outline.rows[index].text as NSString
         let start = text.lineRange(for: range).location
         let left = text.substring(with: NSRange(location: start, length: range.location - start))
@@ -27,17 +28,21 @@ extension OutlineEditor {
 
     func indentCode(outdent: Bool) -> Bool {
         finishComposition()
-        guard let (index, range) = codeSelection else { return false }
-        if !outdent && range.length == 0 {
+        guard let (index, selected) = codeSelection(includingBreak: true) else { return false }
+        if !outdent && selected.length == 0 {
             replace(selectedRange(), with: "\t")
             return true
         }
 
         let row = outline.rows[index]
         let source = row.text as NSString
+        // A paragraph selection may include the outline separator. Keep it selected
+        // without passing it to NSString or replacing it with a literal tab.
+        var range = selected
+        if NSMaxRange(range) > source.length { range.length -= 1 }
         var position = source.lineRange(for: range).location
         var text = source.substring(to: position)
-        var start = range.location, end = NSMaxRange(range)
+        var start = range.location, end = NSMaxRange(selected)
         repeat {
             let line = source.lineRange(for: NSRange(location: position, length: 0))
             let body = source.substring(with: line)

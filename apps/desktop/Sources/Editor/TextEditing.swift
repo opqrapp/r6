@@ -132,42 +132,62 @@ extension OutlineEditor {
     func editSelections(_ ranges: [NSRange], pasting value: String? = nil, styles: [PastedRow] = []) {
         guard isEditable, composition.pending == nil, let primary = ranges.first, let storage = textStorage,
               validSelection(ranges, in: storage.mutableString), !ranges.contains(where: protect) else { return }
-        let parts = (value ?? "").split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         let first = lines[line(at: primary.location)]
+        let literal = styles.isEmpty && lines[line(at: NSMaxRange(primary))].controls.style == .code
+        let input = value ?? ""
+        let parts = literal ? [input.codeLines[...]] : input.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        let inserted = parts.joined(separator: "\n")
         if parts.count > 1 && outline.rows[first.row].id == focusID {
             warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")
             return
         }
         var edits: [(rows: ClosedRange<Int>, text: String)] = []
         var deletion = Selection(outline.rows[first.row].id, 0)
-        var suffix = ""
+        var insertion: Selection?
         var index = 0
         while index < ranges.count {
-            let start = lines[line(at: ranges[index].location)]
-            var cursor = start.start
+            var end = lines[line(at: ranges[index].location)]
+            var start = end.row
+            var cursor = end.start
             var text = ""
-            var end = start
+            // Between disjoint selections a surviving soft break can be the new
+            // boundary of the code row. Later selections still edit that same row.
+            func append(_ segment: String, inserting: Bool = false) {
+                if start < end.row, end.controls.style == .code,
+                   inserting || outline.rows[start].style != .code || (edits.isEmpty && parts.count > 1),
+                   let split = segment.firstIndex(of: "\u{2028}") {
+                    text += segment[..<split]
+                    edits.append((start...(end.row - 1), text))
+                    start = end.row
+                    text = String(segment[segment.index(after: split)...])
+                } else {
+                    text += segment
+                }
+            }
             repeat {
                 let range = ranges[index]
-                text += sourceText(storage, NSRange(location: cursor, length: range.location - cursor))
-                if index == 0 { text += parts.joined(separator: "\n") }
+                append(sourceText(storage, NSRange(location: cursor, length: range.location - cursor)))
                 cursor = NSMaxRange(range)
                 end = lines[line(at: cursor)]
+                if index == 0 {
+                    append(inserted, inserting: true)
+                    if literal { insertion = Selection(outline.rows[start].id, text.utf16.count) }
+                }
                 index += 1
             } while index < ranges.count && lines[line(at: ranges[index].location)].row == end.row
-            deletion = Selection(outline.rows[start.row].id, text.utf16.count)
+            deletion = Selection(outline.rows[start].id, text.utf16.count)
             let limit = end.start + outline.rows[end.row].text.utf16.count
-            text += sourceText(storage, NSRange(location: cursor, length: limit - cursor))
-            if edits.isEmpty && parts.count > 1 {
-                // New rows inserted before hidden children could change their parent.
-                if protectFoldedChildren(of: end) { return }
-                // Existing whitespace after the caret is body text, never pasted indentation.
-                let prefix = primary.location - start.start
-                let boundary = prefix + parts.joined(separator: "\n").utf16.count
-                suffix = (text as NSString).substring(from: boundary)
-                text = (text as NSString).substring(to: boundary)
-            }
-            edits.append((start.row...end.row, text))
+            append(sourceText(storage, NSRange(location: cursor, length: limit - cursor)))
+            if edits.isEmpty && parts.count > 1 && protectFoldedChildren(of: end) { return }
+            edits.append((start...end.row, text))
+        }
+        var suffix = ""
+        if parts.count > 1 {
+            // Existing whitespace after the caret is body text, never pasted indentation.
+            let boundary = primary.location - first.start + inserted.utf16.count
+            let text = edits[0].text as NSString
+            suffix = text.substring(from: boundary)
+            edits[0].text = text.substring(to: boundary)
         }
         do {
             guard let (edited, id) = try outline.replacing(edits, pasting: parts.count > 1, suffix: suffix) else { return }
@@ -178,7 +198,7 @@ extension OutlineEditor {
                 offset = row.text.utf16.count - suffix.utf16.count
                 assert(offset >= 0)
             }
-            let caret = value == nil ? deletion : Selection(id, offset)
+            let caret = value == nil ? deletion : insertion ?? Selection(id, offset)
             if tree === outline {
                 endTypingGroup()
                 restore(caret)
