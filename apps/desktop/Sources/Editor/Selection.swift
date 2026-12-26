@@ -121,3 +121,27 @@ extension OutlineEditor {
         }
     }
 }
+
+extension OutlineEditor {
+    func hasChildren(_ row: Int) -> Bool {
+        row + 1 < outline.rows.count && outline.rows[row + 1].depth > outline.rows[row].depth
+    }
+
+    func branch(_ index: Int) -> Range<Int> {
+        let rows = outline.rows
+        let end = rows.boundary(from: index + 1, depth: rows[index].depth)
+        return index..<end
+    }
+
+    // The last selected row at minimum depth contains the entire remaining selection.
+    func branchLines(_ range: ClosedRange<Int>) -> ClosedRange<Int> {
+        let depth = lines[range].reduce(Int.max) { min($0, outline.rows[$1.row].depth) }
+        if let rows = lines.direct {
+            let limit = rows.boundary(from: range.upperBound + 1, depth: depth)
+            return range.lowerBound...(limit - 1)
+        }
+        var end = range.upperBound
+        while end < lines.count - 1 && outline.rows[lines[end + 1].row].depth > depth { end += 1 }
+        return range.lowerBound...end
+    }
+}

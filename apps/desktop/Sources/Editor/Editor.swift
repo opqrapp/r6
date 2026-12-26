@@ -8,6 +8,7 @@ class OutlineEditor: NSTextView {
     var trackSharedEdits = false
     let sharedUndo = SharedUndo()
     var workspaceID: String?
+    weak var presence: WorkspacePresence?
     var onWorkspaceChange: ((WorkspaceChange) -> Void)?
     var onFocusChange: (() -> Void)?
     var onOpenPart: ((WorkspacePart) -> Void)?

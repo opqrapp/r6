@@ -123,6 +123,7 @@ extension OutlineEditor {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        presence?.interact()
         keepCaretOnLiveResize = false
         stopMotion()
         super.scrollWheel(with: event)
@@ -153,14 +154,20 @@ extension OutlineEditor {
         repairTrailingBlank()
         // Dropping far from the caret should leave the viewport at the destination.
         if scrollToCaret { scrollRangeToVisible(selectedRange()) }
-        // Even a single-character undo can leave the viewport short of a visible row.
-        // Only refresh if the next fragment is already on screen.
         if let manager = textLayoutManager,
-           let end = manager.textViewportLayoutController.viewportRange?.endLocation,
-           end.compare(manager.documentRange.endLocation) == .orderedAscending,
-           let next = manager.textLayoutFragment(for: end),
-           next.layoutFragmentFrame.minY + textContainerOrigin.y < visibleRect.maxY {
-            refreshViewportAndCaret()
+           let end = manager.textViewportLayoutController.viewportRange?.endLocation {
+            switch end.compare(manager.documentRange.endLocation) {
+            case .orderedDescending:
+                // Removing the final line break can leave a stale fragment above the caret.
+                refreshViewportAndCaret()
+            case .orderedAscending:
+                // A single-character undo can leave the viewport short of a visible row.
+                if let next = manager.textLayoutFragment(for: end),
+                   next.layoutFragmentFrame.minY + textContainerOrigin.y < visibleRect.maxY {
+                    refreshViewportAndCaret()
+                }
+            case .orderedSame: break
+            }
         }
         window?.invalidateCursorRects(for: self)
         needsDisplay = true

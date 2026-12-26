@@ -109,6 +109,7 @@ extension OutlineEditor {
     override func cancelOperation(_ sender: Any?) {
         if rowDrag != nil { rowDrag = nil }
         else if hasMarkedText() { super.cancelOperation(sender) }
+        else if presence?.interact() == true { return }
         else { toggleOutlineMode(sender) }
     }
 
@@ -171,6 +172,7 @@ extension OutlineEditor {
             if !event.isARepeat { cancelOperation(nil) }
             return
         }
+        presence?.interact()
         if isOutlineMode, let key = event.specialKey {
             if flags == .option, key == .leftArrow || key == .rightArrow {
                 let range = textRange(selectedLines)
