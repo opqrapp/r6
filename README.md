@@ -34,15 +34,13 @@ Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Swift 6
 
 Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으로 최적화를 끄고 최대 8개 작업을 병렬로 실행합니다. 다음 빌드부터는 `.build/swift/`의 결과물을 재사용해 변경의 영향을 받는 파일만 다시 컴파일합니다. Blood 코어는 기존처럼 최적화해서 빌드합니다.
 
-기본 빌드는 **r6 Dev**입니다. 같은 경로에서 실행 중인 해당 채널 앱에만 정상 종료를 요청합니다. 저장 확인 창이 뜨면 응답한 뒤 다시 실행하세요. 이 스크립트로 만든 세 채널 모두 로컬 개발용 서명을 사용하며 자체 업데이트를 포함하지 않습니다.
+로컬 실행 스크립트는 **r6 Dev**만 빌드합니다. 같은 경로의 개발 앱에만 정상 종료를 요청합니다. 저장 확인 창이 뜨면 응답한 뒤 다시 실행하세요. 개발 앱에는 자동 업데이트가 없습니다. 베타와 정식은 [GitHub Releases](https://github.com/opqrapp/r6/releases)에서 설치합니다.
 
 | 앱 | 빌드 및 실행 | 앱 위치 | 기본 동기화 서버 |
 | --- | --- | --- | --- |
 | r6 Dev (원본 체크아웃) | `./script/build_and_run.sh` | `dist/dev/r6 Dev.app` | `http://127.0.0.1:8787` |
 | r6 Dev · 워크트리명 | `./script/build_and_run.sh` | `dist/dev/r6 Dev.app` | 전용 개발 계정으로 로컬 편집 |
 | r6 Dev Sync · 워크트리명 | `./script/build_and_run.sh --with-sync` | `dist/dev-sync/r6 Dev Sync.app` | 앱이 실행한 전용 서버 |
-| r6 Beta | `./script/build_and_run.sh --channel beta` | `dist/beta/r6 Beta.app` | `https://r6-beta.exe.xyz` |
-| r6 | `./script/build_and_run.sh --channel prod` | `dist/prod/r6.app` | `https://r6-prod.exe.xyz` |
 
 빌드만 하려면 `--build`를 추가합니다. [앱별 데이터와 서버 운영](docs/sync-environments.md)에서 Google 인증과 배포·백업 방법을 확인하세요.
 
