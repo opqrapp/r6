@@ -19,6 +19,10 @@ func checkSessionWindow(_ fixture: SyncServerFixture, endpoint: SyncEndpoint,
     try window.start()
     try window.syncUI.authorize(endpoint)
     try window.openDocument(document)
+    try window.openPaneTab(document)
+    let tab = window.paneLayout.activeTab!.id
+    let detached = window.detachTab(tab, at: CGPoint(x: 400, y: 520))!
+    defer { if detached.window?.isVisible == true { detached.close() } }
     let original = try sender.store.load(document)
     var rows = original.rows
     rows[0].content = [.init(type: .text, text: "다시 연결한 창")]
@@ -32,7 +36,10 @@ func checkSessionWindow(_ fixture: SyncServerFixture, endpoint: SyncEndpoint,
           try copy.syncCursor() == sender.store.syncCursor() else {
         throw WorkspaceIssue("계정 세션 연결 후 화면 갱신에 실패했습니다.")
     }
-    print("서버 사본 저장과 계정 세션을 통한 실제 창의 원격 갱신 통과")
+    guard detached.editor?.string == window.editor?.string,
+          detached.current === window.current,
+          detached.transferTab(tab, to: window, at: 0) else { throw SyncFailure.invalid }
+    print("서버 사본 저장, 분리한 두 창의 원격 갱신과 탭 재결합 통과")
 
     // Let the real timer wake a long poll. No manual save or sync wake on the sending window.
     guard let editor = window.editor else { throw SyncFailure.invalid }

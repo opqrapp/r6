@@ -4,6 +4,10 @@ import AppKit
 func checkWorkspacePanes() async throws {
     checkPaneLayout()
     try checkPaneViews()
+    try checkPaneTabDragging()
+    try await checkPaneWindowTransfers()
+    try checkPaneWindowSync()
+    try await checkWindowPaneSessions()
     try checkPaneEditing()
     try await checkPaneDocuments()
     let files = FileManager.default
