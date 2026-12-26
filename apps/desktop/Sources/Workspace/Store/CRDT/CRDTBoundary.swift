@@ -5,14 +5,17 @@ extension WorkspaceStore {
     // the same predecessor as rewindPending, without modifying the live rows.
     func syncRowBoundary(_ operation: SyncOperation, rewound: Bool = false) throws -> SyncRowBoundary? {
         guard operation.changes.count == 1, let change = operation.changes.first, change.base != nil,
-              change.rows.count + change.removed.count == 2, !change.rows.isEmpty,
-              change.rows.allSatisfy({ $0.crdt != nil }) else { return nil }
-        var unresolved = Set(change.rows.map(\.id) + change.removed)
+              change.removed.count <= 1 else { return nil }
+        let updated = Array(change.rows.prefix(2 - change.removed.count))
+        guard updated.allSatisfy({ $0.crdt != nil }) else { return nil }
+        var unresolved = Set(updated.map(\.id) + change.removed)
         guard unresolved.count == 2 else { return nil }
         var prior: [SyncRow] = []
+        var local: SyncRowBoundary?
         if !rewound {
             let _: [Void] = try db.query("""
-                SELECT b.changes FROM sync_pending p JOIN sync_previous b ON b.position=p.position
+                SELECT b.changes,o.payload,p.mergeable FROM sync_pending p JOIN sync_previous b ON b.position=p.position
+                JOIN sync_outbox o ON o.position=p.position
                 WHERE p.entry=? ORDER BY p.position
                 """, [change.id]) { item in
                     guard !unresolved.isEmpty else { return }
@@ -20,30 +23,42 @@ extension WorkspaceStore {
                     let previous = try JSONDecoder().decode([SyncChange].self, from: data)
                     guard let entry = previous.first(where: { $0.id == change.id }) else { return }
                     unresolved.subtract(entry.removed)
-                    for row in entry.rows where unresolved.remove(row.id) != nil { prior.append(row) }
+                    let relevant = entry.rows.filter { unresolved.remove($0.id) != nil }
+                    prior.append(contentsOf: relevant)
+                    let mergeable = try item.number(2) != 0
+                    guard !relevant.isEmpty, local == nil, previous.count == 1,
+                          entry.removed.count == 1 || (entry.rows.count >= 2 && !mergeable),
+                          let edit = try SyncOperation.decode(item.string(1)).changes.first else { return }
+                    local = try SyncRowBoundary.recorded(previous: entry.rows, updated: edit.rows)
                 }
         }
         for id in unresolved {
             if let value = try currentReplica(id), value.document == change.id { prior.append(value.row) }
         }
-        guard let boundary = SyncRowBoundary(previous: prior, updated: change.rows),
-              try boundary.matches(change.rows) else { return nil }
+        guard let boundary = try SyncRowBoundary.recorded(previous: prior, updated: updated) else { return nil }
+        // The editor already shows the pending break. Its cursor and undo
+        // anchors must follow the same transformed boundary as the outbox.
+        if let local, let pair = try boundary.crossing(local) {
+            var projected = boundary.split ? pair.division : pair.join
+            projected.rekeyedHead = boundary.head.id
+            return projected
+        }
         return boundary
     }
 
     // The pending operation changed the boundary. Apply that same boundary to
     // the peer's edited row(s), preserving every current key on the right side.
     func moveLocalBoundary(base: inout [String: ReplicaRow], mine: inout [String: ReplicaRow]) throws {
-        guard base.count + mine.count == 3, let document = base.values.first?.document,
+        guard abs(base.count - mine.count) == 1, let document = base.values.first?.document,
               base.values.allSatisfy({ $0.document == document }),
               mine.values.allSatisfy({ $0.document == document }) else { return }
         let updated = mine.values.map(\.row)
-        guard let boundary = SyncRowBoundary(previous: base.values.map(\.row), updated: updated),
-              try boundary.matches(updated),
+        guard let boundary = try SyncRowBoundary.recorded(previous: base.values.map(\.row), updated: updated),
               let first = try currentReplica(boundary.head.id), first.document == document else { return }
         let second = try currentReplica(boundary.tail.id)
         if boundary.split {
-            guard second == nil, first.row.crdt != nil, let pieces = try boundary.divide(first.row) else { return }
+            guard second == nil, first.row.crdt != nil,
+                  let pieces = try boundary.divideForReplay(first.row) else { return }
             base[first.row.id] = first
             for row in pieces { mine[row.id] = ReplicaRow(document: document, row: row) }
         } else {
@@ -61,13 +76,13 @@ extension SyncRowBoundary {
     // each pending text edit first, so subsequent offline edits use the same
     // coordinates, even if they were made on different halves of a joined row.
     func movePeerBoundary(base: inout [String: ReplicaRow], mine: inout [String: ReplicaRow],
-                          in store: WorkspaceStore) throws -> Self? {
+                          in store: WorkspaceStore, rekey: inout String?) throws -> Self? {
         guard let first = base[head.id] ?? base[tail.id] else { return self }
         let document = first.document
-        if base.count + mine.count == 3, base.values.allSatisfy({ $0.document == document }),
+        if abs(base.count - mine.count) == 1, base.values.allSatisfy({ $0.document == document }),
            mine.values.allSatisfy({ $0.document == document }) {
             let updated = mine.values.map(\.row)
-            if let local = Self(previous: base.values.map(\.row), updated: updated), try local.matches(updated) {
+            if let local = try Self.recorded(previous: base.values.map(\.row), updated: updated) {
                 func nextRank() throws -> String? {
                     try store.db.query("""
                         SELECT rank FROM rows WHERE document_id=? AND parent_id IS ? AND rank>?
@@ -79,9 +94,35 @@ extension SyncRowBoundary {
                     for row in pair.after { mine[row.id] = ReplicaRow(document: document, row: row) }
                     return pair.next
                 }
+                if let pair = try crossing(local) {
+                    // The first row gained or lost a join prefix. Subsequent
+                    // queued edits on it still use their original coordinates.
+                    if split {
+                        rekey = head.id
+                        mine[tail.id] = ReplicaRow(document: document, row: pair.join.whole)
+                        base[head.id] = nil
+                        mine[head.id] = nil
+                        base[tail.id] = ReplicaRow(document: document, row: tail)
+                        return pair.division
+                    }
+                    // The local split may also have edited the row the peer
+                    // just joined. Consume that edit here instead of reviving it.
+                    var right = pair.join.whole
+                    if let edited = mine[tail.id] {
+                        guard let joined = pair.join.combine(pair.join.head, edited.row) else { return self }
+                        right = joined
+                    }
+                    rekey = head.id
+                    base[tail.id] = nil
+                    mine[tail.id] = nil
+                    mine[right.id] = ReplicaRow(document: document, row: right)
+                    base[head.id] = ReplicaRow(document: document, row: whole)
+                    mine[head.id] = ReplicaRow(document: document, row: pair.left)
+                    return pair.join
+                }
                 if !split, !local.split, ids == local.ids {
                     // The same separator was removed on both replicas.
-                    base = mine
+                    for id in ids { base[id] = mine[id] }
                     return nil
                 }
             }

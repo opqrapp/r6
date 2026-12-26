@@ -34,21 +34,37 @@ extension WorkspaceStore {
                                            name: old.name, asset: nil, rows: rows, removed: inserted))
             }
             // A transfer queues its source first, so IDs follow moved rows.
-            let rows: [SyncRow]
+            var rows: [SyncRow] = []
             if edits.count == 1, let prior = previous.first,
-               let boundary = SyncRowBoundary(previous: prior.rows, updated: edit.rows),
-               let normalized = try boundary.normalized() {
-                rows = normalized
-            } else {
-                rows = try edit.rows.map { row in
-                    guard let old = original[row.id] else { return row }
-                    return try row.edited(from: old, continuing: &lastInsertion, hint: edit.hints[row.id])
+               prior.removed.count + edit.removed.count == 1,
+               let boundary = SyncRowBoundary.find(previous: prior.rows, updated: edit.rows),
+               try adjacent(boundary, in: edit.id) {
+                rows = try boundary.normalized() ?? []
+            }
+            // Keep the boundary first so a reader need only inspect two IDs.
+            let boundaryRows = rows
+            rows.reserveCapacity(edit.rows.count)
+            for row in edit.rows where !boundaryRows.contains(where: { $0.id == row.id }) {
+                if let old = original[row.id] {
+                    rows.append(try row.edited(from: old, continuing: &lastInsertion, hint: edit.hints[row.id]))
+                } else {
+                    rows.append(row)
                 }
             }
+            assert(rows.count == edit.rows.count)
             changes.append(SyncChange(id: edit.id, base: base, kind: entry.0, parent: entry.1,
                                       name: entry.2, asset: entry.3, rows: rows, removed: edit.removed))
         }
         return (changes, previous)
+    }
+
+    private func adjacent(_ boundary: SyncRowBoundary, in document: String) throws -> Bool {
+        let tail = boundary.tail
+        let lower = tail.parent == boundary.head.id ? "" : boundary.head.rank
+        return try db.one("""
+            SELECT NOT EXISTS(SELECT 1 FROM rows
+                WHERE document_id=? AND parent_id IS ? AND rank>? AND rank<?)
+            """, [document, tail.parent, lower, tail.rank]) { try $0.number(0) == 1 }
     }
 
     func recordPrevious(_ previous: [SyncChange], at position: Int64, changes: [SyncChange]) throws {

@@ -8,12 +8,40 @@ struct SyncRowBoundary {
     let head: SyncRow
     let tail: SyncRow
     let cut: SyncTextAnchor
+    private let insertedScalars: Int
+    var rekeyedHead: String?
 
     var ids: [String] { [head.id, tail.id] }
 
-    // Only an exact split or its inverse qualifies. A paste over a selection
-    // or an unrelated deletion must still use the ordinary row merge.
-    init?(previous: [SyncRow], updated: [SyncRow]) {
+    // An autosave can include independent typing in other rows. Only a single
+    // added or removed row and a unique, exact counterpart identify a break.
+    static func find(previous: [SyncRow], updated: [SyncRow]) -> Self? {
+        guard abs(previous.count - updated.count) == 1 else { return nil }
+        if max(previous.count, updated.count) <= 2 {
+            return Self(previous: previous, updated: updated, includingTyping: true)
+        }
+        let split = previous.count < updated.count
+        let parts = split ? updated : previous
+        let joined = split ? previous : updated
+        let originals = Dictionary(uniqueKeysWithValues: joined.map { ($0.id, $0) })
+        let added = parts.lazy.filter { originals[$0.id] == nil }.prefix(2)
+        guard added.count == 1, let tail = added.first else { return nil }
+        var match: Self?
+        for head in parts where head.id != tail.id {
+            guard let whole = originals[head.id], head.sameLocation(as: whole) else { return nil }
+            let candidate = split ? Self(previous: [whole], updated: [head, tail], includingTyping: true)
+                                  : Self(previous: [head, tail], updated: [whole])
+            if let candidate {
+                guard match == nil else { return nil }
+                match = candidate
+            }
+        }
+        return match
+    }
+
+    // Undo needs the exact inverse. A saved split may also contain typing at
+    // the new caret, but every original byte must still be accounted for.
+    init?(previous: [SyncRow], updated: [SyncRow], includingTyping: Bool = false) {
         let split = previous.count == 1 && updated.count == 2
         guard split || (previous.count == 2 && updated.count == 1) else { return nil }
         let parts = split ? updated : previous
@@ -22,9 +50,17 @@ struct SyncRowBoundary {
               let tail = parts.first(where: { $0.id != whole.id }),
               tail.parent == head.id || (tail.parent == head.parent && head.rank < tail.rank),
               let first = head.simpleText, let second = tail.simpleText, let joined = whole.simpleText,
-              !second.isEmpty, joined.utf8.starts(with: first.utf8),
-              joined.utf8.dropFirst(first.utf8.count).elementsEqual(second.utf8),
+              joined.utf8.starts(with: first.utf8),
               head.lineStyle == whole.lineStyle else { return nil }
+        let suffix = joined.utf8.dropFirst(first.utf8.count)
+        guard !suffix.isEmpty, second.utf8.suffix(suffix.count).elementsEqual(suffix) else { return nil }
+        if second.utf8.count == suffix.count {
+            insertedScalars = 0
+        } else {
+            guard split, includingTyping else { return nil }
+            insertedScalars = second.unicodeScalars.count - (joined.unicodeScalars.count - first.unicodeScalars.count)
+            assert(insertedScalars > 0)
+        }
         self.split = split
         self.whole = whole
         self.head = head
@@ -35,15 +71,49 @@ struct SyncRowBoundary {
     }
 
     func normalized() throws -> [SyncRow]? {
-        if split { return try divide(whole) }
-        return combine(head, tail).map { [$0] }
+        if !split { return combine(head, tail).map { [$0] } }
+        guard var rows = try divide(whole) else { return nil }
+        if insertedScalars > 0 {
+            let suffix = rows[1].spans
+            guard suffix.count < CRDTSpan.maxRuns else { return nil }
+            var fresh: CRDTSpan?
+            guard let added = try? CRDTSpan.inserting(insertedScalars, after: rows[0].spans.last,
+                                                      before: suffix.first?.first, continuing: &fresh) else { return nil }
+            rows[1] = SyncRow(id: tail.id, parent: tail.parent, rank: tail.rank,
+                              content: tail.content, crdt: [added] + suffix)
+        }
+        return rows
     }
 
-    // Receiving a pair of ordinary edits that happens to spell the same text
-    // does not constitute a split. Check the writer's IDs against the old row.
-    func matches(_ updated: [SyncRow]) throws -> Bool {
+    // Two independent edits can spell the same text. Only replay a boundary
+    // when the writer transferred the original IDs to the corresponding row.
+    static func recorded(previous: [SyncRow], updated: [SyncRow]) throws -> Self? {
+        guard let value = find(previous: previous, updated: updated), try value.matches(updated) else { return nil }
+        return value
+    }
+
+    private func matches(_ updated: [SyncRow]) throws -> Bool {
+        if insertedScalars > 0 {
+            guard let original = try divide(whole), original[0] == head,
+                  let spans = tail.crdt, let added = spans.first,
+                  added.count == insertedScalars, added.first > (cut.key ?? "") else { return false }
+            return spans.dropFirst().elementsEqual(original[1].spans)
+        }
         guard let expected = try normalized() else { return false }
         return expected.allSatisfy(updated.contains)
+    }
+
+    // Replaying my split over another writer's text must also replay the
+    // characters I typed after Return, with their already allocated IDs.
+    func divideForReplay(_ value: SyncRow) throws -> [SyncRow]? {
+        guard var rows = try divide(value) else { return nil }
+        if insertedScalars > 0 {
+            guard let original = try divide(whole) else { return nil }
+            let merged = try CRDTMerge.body(base: original[1], local: tail, peer: rows[1])
+            rows[1] = SyncRow(id: tail.id, parent: tail.parent, rank: tail.rank,
+                              content: merged.content, crdt: merged.spans)
+        }
+        return rows
     }
 
     func divide(_ value: SyncRow) throws -> [SyncRow]? {
@@ -65,11 +135,14 @@ struct SyncRowBoundary {
     // before concatenating so even simultaneous inserts remain distinguishable.
     func combine(_ first: SyncRow, _ second: SyncRow) -> SyncRow? {
         guard first.sameLocation(as: head), second.sameLocation(as: tail),
-              first.lineStyle == head.lineStyle, second.lineStyle == tail.lineStyle,
-              let a = first.simpleText, let b = second.simpleText else { return nil }
+              first.lineStyle == head.lineStyle, second.lineStyle == tail.lineStyle else { return nil }
+        return Self.joined(first, second)
+    }
+
+    private static func joined(_ first: SyncRow, _ second: SyncRow) -> SyncRow? {
+        guard let a = first.simpleText, let b = second.simpleText else { return nil }
         var spans: [CRDTSpan] = []
-        for row in [first, second] {
-            let prefix = namespace(row.id)
+        for (prefix, row) in [("4", first), ("c", second)] {
             for run in row.spans {
                 guard run.prefix.utf8.count < CRDTSpan.maxPrefix, spans.count < CRDTSpan.maxRuns else {
                     return nil
@@ -77,10 +150,35 @@ struct SyncRowBoundary {
                 spans.append(CRDTSpan(prefix: prefix + run.prefix, start: run.start, count: run.count))
             }
         }
-        return whole.withText(a + b, spans: spans)
+        return first.withText(a + b, spans: spans)
     }
 
     func namespace(_ id: String) -> String { id == head.id ? "4" : "c" }
+
+    // ab | c → a | b | c → a | bc, or ab | c → abc → a | bc.
+    // The new suffix owns the join. Splitting the already joined row also
+    // moves the cut into the first half's key space.
+    func crossing(_ local: Self) throws -> (division: Self, join: Self, left: SyncRow)? {
+        guard split != local.split, head.id == local.head.id else { return nil }
+        let division = split ? self : local
+        let join = split ? local : self
+        guard division.whole == join.head,
+              let right = Self.joined(division.tail, join.tail),
+              let nextJoin = Self(previous: [division.tail, join.tail], updated: [right]),
+              let nextSplit = Self(previous: [join.whole], updated: [division.head, right], includingTyping: true),
+              let left = try nextSplit.divide(join.whole)?.first else { return nil }
+        return (nextSplit, nextJoin, left)
+    }
+
+    // A crossing changes the join prefix of the left piece, but never its
+    // text. Use its pre-replay IDs for the single cursor and undo translation.
+    func alignHead(before: [String: SyncTextPositions], after: inout [String: SyncTextPositions]) throws {
+        guard let id = rekeyedHead, let old = before[id], let current = after[id] else { return }
+        let left = try split ? divide(old.row)?.first : old.row
+        guard let left, let text = left.simpleText, let live = current.row.simpleText,
+              text.utf8.elementsEqual(live.utf8) else { return }
+        after[id] = SyncTextPositions(row: left)
+    }
 
     private init(dividing source: SyncRow, into first: SyncRow, and second: SyncRow, at anchor: SyncTextAnchor) {
         split = true
@@ -88,6 +186,7 @@ struct SyncRowBoundary {
         head = first
         tail = second
         cut = anchor
+        insertedScalars = 0
     }
 
     // Two independent Returns create two line breaks. The suffix with the
@@ -99,7 +198,9 @@ struct SyncRowBoundary {
         let localFirst = (local.cut.key ?? "", local.tail.id) < (cut.key ?? "", tail.id)
         let earlier = localFirst ? local : self
         let later = localFirst ? remote : [local.head, local.tail]
-        guard let pieces = try earlier.divide(later[0]) else { return nil }
+        guard let pieces = try localFirst ? earlier.divideForReplay(later[0]) : earlier.divide(later[0]) else {
+            return nil
+        }
         // Keep the published row's rank intact. Another offline writer can
         // then recognize the resulting operation as an ordinary second split.
         var rank = local.tail.rank

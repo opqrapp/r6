@@ -100,7 +100,8 @@ extension WorkspaceStore {
                         remap: ((String) -> String)?) throws -> (changes: [SyncChange], previous: [SyncChange]) {
         var base = try replicas(previous, wire: false)
         var mine = try replicas(local, wire: true)
-        boundary = try boundary?.movePeerBoundary(base: &base, mine: &mine, in: self)
+        var rekey: String?
+        boundary = try boundary?.movePeerBoundary(base: &base, mine: &mine, in: self, rekey: &rekey)
         if let remap {
             base = try base.mappingRowIDs(remap)
             mine = try mine.mappingRowIDs(remap)
@@ -128,6 +129,7 @@ extension WorkspaceStore {
                 if moved { documents[next.document]?.structural = true }
             }
         }
+        if let rekey { origins[rekey] = .reset }
         guard allowed.isSuperset(of: documents.keys) else { throw WorkspaceStoreError.conflict }
 
         // The server applies a transfer's source deletion before its insertion.
@@ -154,11 +156,18 @@ extension WorkspaceStore {
                     nextParent = edit.parent
                 }
             }
+            let prior = document.previous.values.sorted { $0.id < $1.id }
+            var rows = document.updated.values.sorted { $0.id < $1.id }
+            // A third offline writer must recognize the break even after replay.
+            if documents.count == 1, let boundary = try SyncRowBoundary.recorded(previous: prior, updated: rows) {
+                let ids = boundary.ids
+                rows = ids.compactMap { document.updated[$0] } + rows.filter { !ids.contains($0.id) }
+            }
             before.append(SyncChange(id: id, base: version, kind: "document", parent: parent, name: name,
-                                     asset: nil, rows: document.previous.values.sorted { $0.id < $1.id },
+                                     asset: nil, rows: prior,
                                      removed: document.inserted))
             after.append(SyncChange(id: id, base: version, kind: "document", parent: nextParent, name: nextName,
-                                    asset: nil, rows: document.updated.values.sorted { $0.id < $1.id },
+                                    asset: nil, rows: rows,
                                     removed: document.removed))
         }
         return (after, before)

@@ -50,6 +50,7 @@ struct RemoteEdit {
         for id in Set(before.keys).union(boundary?.ids ?? []) {
             after[id] = try store.syncTextPositions(in: document, row: id)
         }
+        try boundary?.alignHead(before: before, after: &after)
         let content = WorkspaceContent()
         let outline = try content.load(rows)
         let selection = try remap(editor, to: outline, rows: rows, after: after)
@@ -161,22 +162,20 @@ extension WorkspaceWindow {
         guard let currentID, targets.contains(currentID), let editor, editor.trackSharedEdits else { return nil }
         var ids = editor.sharedUndo.tracked
         let boundary = try store.syncRowBoundary(operation)
-        if let boundary { ids.formUnion(boundary.ids) }
         if let current = editor.workspaceRowID { ids.insert(current) }
         if operation.changes.count == 1, let change = operation.changes.first,
            change.id == currentID, change.removed.isEmpty, change.rows.count == 1,
            let row = change.rows.first, row.plainText != nil {
             ids.insert(row.id)
         }
-        var before: [String: SyncTextPositions] = [:]
+        // A pending split may have moved the incoming join to a new row.
+        var affected = Set(boundary?.ids ?? [])
         for change in operation.changes {
-            for row in change.rows where ids.contains(row.id) {
-                before[row.id] = try store.syncTextPositions(in: currentID, row: row.id)
-            }
-            for id in change.removed where ids.contains(id) {
-                before[id] = try store.syncTextPositions(in: currentID, row: id)
-            }
+            for row in change.rows where ids.contains(row.id) { affected.insert(row.id) }
+            for id in change.removed where ids.contains(id) { affected.insert(id) }
         }
+        var before: [String: SyncTextPositions] = [:]
+        for id in affected { before[id] = try store.syncTextPositions(in: currentID, row: id) }
         return RemoteEdit(document: currentID, before: before, boundary: boundary)
     }
 }
