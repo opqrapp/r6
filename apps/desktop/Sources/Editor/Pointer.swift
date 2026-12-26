@@ -5,6 +5,7 @@ extension OutlineEditor {
         super.resetCursorRects()
         for row in visibleRows() {
             if let grip = row.gripRect { addCursorRect(grip, cursor: .pointingHand) }
+            if let task = row.taskButton, isEditable { addCursorRect(task, cursor: .pointingHand) }
             if let back = row.backButton { addCursorRect(back, cursor: .pointingHand) }
         }
         // A scroll or reflow can move handles under a stationary pointer.
@@ -25,7 +26,9 @@ extension OutlineEditor {
         }
         let rows = rows(in: fragment)
         setHoveredRow(rows.first { $0.grip(at: point) != nil })
-        return hoveredRow != nil || rows.contains { $0.backButton?.contains(point) == true }
+        return hoveredRow != nil || rows.contains {
+            $0.backButton?.contains(point) == true || (isEditable && $0.taskButton?.contains(point) == true)
+        }
     }
 
     override func cursorUpdate(with event: NSEvent) {
@@ -98,6 +101,11 @@ extension OutlineEditor {
             return
         }
         for row in visibleRows() {
+            if isEditable, row.taskButton?.contains(point) == true {
+                finishComposition()
+                if let index = outline.rows.firstIndex(where: { $0.id == row.id }) { toggleTask(at: index) }
+                return
+            }
             if row.backButton?.contains(point) == true {
                 focusOutRow(nil)
                 return
@@ -132,7 +140,7 @@ extension OutlineEditor {
         if !drag.copy && base + depth == outline.rows[drag.rows.lowerBound].depth {
             if above ? target == drag.rows.upperBound : row.index + 1 == drag.line { return nil }
         }
-        let x = row.first.minX - 3 + indent(for: depth) - indent(for: row.depth)
+        let x = row.contentLeft - 3 + indent(for: depth) - indent(for: row.depth)
         return RowDrag.Drop(target: target, placement: above ? .before : child ? .firstChild : .after,
                             marker: CGPoint(x: x, y: above ? row.top : row.bottom))
     }

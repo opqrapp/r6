@@ -18,7 +18,9 @@ class OutlineEditor: NSTextView {
     var resolveAsset: ((String) -> URL?)?
     var workspaceRowID: String? { workspace?.ids[outline.rows[lines[selectedLines.lowerBound].row].id] }
 
-    private(set) var lines = [Line(row: 0, start: 0, controls: .init(parent: false, collapsed: false, focused: false))]
+    private(set) var lines = [
+        Line(row: 0, start: 0, controls: .init(parent: false, collapsed: false, focused: false, style: .normal, number: 0))
+    ]
     var styledWidth: CGFloat = 0
     var keepCaretOnLiveResize = false
     private(set) var deepestLevel = 0
@@ -147,7 +149,8 @@ class OutlineEditor: NSTextView {
     func verifySaved(_ data: Data) throws {
         let copy = try Outline(data: data)
         guard outline.rows.elementsEqual(copy.rows, by: {
-            $0.id == $1.id && $0.depth == $1.depth && $0.text.utf8.elementsEqual($1.text.utf8)
+            $0.id == $1.id && $0.depth == $1.depth && $0.style == $1.style
+                && $0.text.utf8.elementsEqual($1.text.utf8)
         }) else { throw CocoaError(.fileWriteUnknown) }
     }
 
@@ -184,6 +187,7 @@ class OutlineEditor: NSTextView {
         }
         lines.removeAll(keepingCapacity: true)
         deepestLevel = 0
+        var numbers = ListNumbers(rows: new.rows, startingAt: range.lowerBound)
         var hiddenBelow = Int.max
         var offset = 0
         for i in range where new.rows[i].depth <= hiddenBelow {
@@ -191,7 +195,8 @@ class OutlineEditor: NSTextView {
             deepestLevel = max(deepestLevel, row.depth - base)
             let parent = hasChildren(i)
             let controls = RowLayout.Controls(parent: parent, collapsed: parent && visibility.folded.contains(row.id),
-                                              focused: row.id == focusID)
+                                              focused: row.id == focusID, style: row.style,
+                                              number: numbers.next(row.style, depth: row.depth - base))
             hiddenBelow = controls.collapsed ? row.depth : Int.max
             lines.append(Line(row: i, start: offset, controls: controls))
             offset += row.text.utf16.count + 1

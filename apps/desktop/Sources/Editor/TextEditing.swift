@@ -48,6 +48,12 @@ extension OutlineEditor {
         }
         do {
             guard let (tree, id) = try outline.editing(op, range, text) else { return }
+            let source = outline.rows[range.lowerBound]
+            // A split at column zero keeps the original ID on the following text.
+            if (op == .split || op == .newRow), id != source.id, let style = source.style.nextListItem,
+               let next = tree.rows.firstIndex(where: { $0.id == id }), tree.rows[next].depth == source.depth {
+                try tree.setStyle(style, at: next)
+            }
             let motion: RowMotion.Change?
             switch op {
             case .split, .splitChild, .firstChild, .newRow:
@@ -74,6 +80,10 @@ extension OutlineEditor {
         let line = lines[line(at: range.location)]
         let row = outline.rows[line.row]
         let secondary = range.length == 0 ? selectedRanges.dropFirst() : []
+        if range.length == 0, secondary.isEmpty, row.text.isEmpty, row.style.nextListItem != nil {
+            changeStyle(.normal, at: line.row)
+            return
+        }
         if range.length == 0 && range.location == line.start + row.text.utf16.count &&
             (row.id == focusID || (hasChildren(line.row) && !visibility.folded.contains(row.id))) {
             perform(.firstChild, range: line.row...line.row, offset: 0)
@@ -112,7 +122,7 @@ extension OutlineEditor {
 
     // A paste inserts once at the first selection. Delete leaves the caret at the last.
     // Build each affected paragraph from the original UTF-16 buffer before changing the tree.
-    func editSelections(_ ranges: [NSRange], pasting value: String? = nil) {
+    func editSelections(_ ranges: [NSRange], pasting value: String? = nil, styles: [RowStyle] = []) {
         guard isEditable, composition.pending == nil, let primary = ranges.first, let storage = textStorage,
               validSelection(ranges, in: storage.mutableString), !ranges.contains(where: protect) else { return }
         let parts = (value ?? "").split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
@@ -151,7 +161,9 @@ extension OutlineEditor {
             edits.append((start.row...end.row, text))
         }
         do {
-            guard let (tree, id) = try outline.replacing(edits, pasting: parts.count > 1, suffix: suffix) else { return }
+            guard let (edited, id) = try outline.replacing(edits, pasting: parts.count > 1, suffix: suffix) else { return }
+            let tree = styles.count == parts.count && ranges.count == 1
+                ? try applyingPasteStyles(styles, to: edited, at: primary) : edited
             var offset = primary.location - first.start + (parts.last?.utf16.count ?? 0)
             if parts.count > 1, let row = tree.rows.first(where: { $0.id == id }) {
                 offset = row.text.utf16.count - suffix.utf16.count
@@ -220,11 +232,15 @@ extension OutlineEditor {
             super.deleteBackward(sender)
             return
         }
+        let row = lines[i].row
+        if outline.rows[row].style != .normal {
+            changeStyle(.normal, at: row)
+            return
+        }
         if i > 0 && lines[i].row > lines[i - 1].row + 1 {
             _ = protect(NSRange(location: selection.location - 1, length: 1))
             return
         }
-        let row = lines[i].row
         perform(.backspace, range: row...row, offset: i > 0 ? outline.rows[lines[i - 1].row].text.utf16.count : 0)
     }
 

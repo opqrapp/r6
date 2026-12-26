@@ -2,7 +2,7 @@ import AppKit
 
 extension OutlineEditor {
     func insertPart(_ part: WorkspacePart) throws {
-        guard let workspace, isEditable, part.type != .text else { throw CocoaError(.fileWriteUnknown) }
+        guard let workspace, isEditable, part.type != .text, part.type != .style else { throw CocoaError(.fileWriteUnknown) }
         finishComposition()
         let token = try workspace.encode([part])
         let old = outline
@@ -25,6 +25,24 @@ extension OutlineEditor {
             }
         }
         return super.validateUserInterfaceItem(item)
+    }
+
+    // Like attachments, formatting follows the in-app copy only until the pasteboard changes.
+    private static var copiedStyles: (board: NSPasteboard.Name, change: Int, styles: [RowStyle])?
+
+    private func wholeRowStyles() -> [RowStyle] {
+        if isOutlineMode { return selectedRowGroups.flatMap { outline.rows[$0].map(\.style) } }
+        guard selectedRanges.count == 1 else { return [] }
+        let range = selectedRange()
+        let first = lines[line(at: range.location)]
+        let last = lines[line(at: NSMaxRange(range))]
+        guard range.location == first.start else { return [] }
+        if NSMaxRange(range) == last.start {
+            // The trailing newline also starts an empty paragraph at the destination.
+            return outline.rows[first.row..<last.row].map(\.style) + [.normal]
+        }
+        guard NSMaxRange(range) == last.start + outline.rows[last.row].text.utf16.count else { return [] }
+        return outline.rows[first.row...last.row].map(\.style)
     }
 
     private func copySelection() -> Bool {
@@ -67,8 +85,12 @@ extension OutlineEditor {
         }
         let board = editingPasteboard
         board.clearContents()
-        if let workspace { return workspace.copy(text, to: board, workspace: workspaceID) }
-        return board.setString(text, forType: .string)
+        Self.copiedStyles = nil
+        guard workspace?.copy(text, to: board, workspace: workspaceID) ?? board.setString(text, forType: .string)
+        else { return false }
+        let styles = wholeRowStyles()
+        if !styles.isEmpty { Self.copiedStyles = (board.name, board.changeCount, styles) }
+        return true
     }
 
     override func copy(_ sender: Any?) {
@@ -83,13 +105,16 @@ extension OutlineEditor {
         if copySelection() { delete(sender) }
     }
 
-    private func pasteRows(_ text: String) -> Bool {
+    private func pasteRows(_ text: String, styles: [RowStyle] = []) -> Bool {
         let at = lines[selectedLines.lowerBound].row
         guard outline.rows[at].id != focusID else { return false }
         let parts = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         do {
             guard let (tree, id) = try outline.editing(.pasteRows, at...at, parts.joined(separator: "\n")) else {
                 return false
+            }
+            if styles.count == parts.count {
+                for (i, style) in styles.enumerated() { try tree.setStyle(style, at: at + i) }
             }
             let depth = tree.rows[at].depth
             let last = tree.rows[at..<(at + parts.count)].last { $0.depth == depth }
@@ -102,6 +127,22 @@ extension OutlineEditor {
         }
     }
 
+    // Only entire destination rows take the copied format. Partial text keeps its surrounding style.
+    func applyingPasteStyles(_ styles: [RowStyle], to tree: Outline, at range: NSRange) throws -> Outline {
+        let first = lines[line(at: range.location)]
+        let last = lines[line(at: NSMaxRange(range))]
+        guard range.location == first.start,
+              NSMaxRange(range) == last.start + outline.rows[last.row].text.utf16.count,
+              styles.count <= tree.rows.count - first.row else { return tree }
+        var updated = tree
+        for (i, style) in styles.enumerated() where tree.rows[first.row + i].style != style {
+            // Identical text can still replace a row's style. Keep the original tree for undo.
+            if updated === outline { updated = try outline.copying() }
+            try updated.setStyle(style, at: first.row + i)
+        }
+        return updated
+    }
+
     override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         guard type == .string else { return super.readSelection(from: board, type: type) }
         guard isEditable, let value = board.string(forType: type) else { return false }
@@ -109,9 +150,15 @@ extension OutlineEditor {
         let text: String
         do { text = try workspace?.pasted(value, from: board, workspace: workspaceID) ?? value }
         catch { warn(error.localizedDescription); return false }
-        if isOutlineMode { return pasteRows(text) }
+        let styles: [RowStyle]
+        if let copy = Self.copiedStyles, copy.board == board.name, copy.change == board.changeCount {
+            styles = copy.styles
+        } else {
+            styles = []
+        }
+        if isOutlineMode { return pasteRows(text, styles: styles) }
         let parts = selectedParts
-        editSelections(parts.isEmpty ? [selectedRange()] : parts, pasting: text)
+        editSelections(parts.isEmpty ? [selectedRange()] : parts, pasting: text, styles: styles)
         return true
     }
 

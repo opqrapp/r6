@@ -6,6 +6,8 @@ struct RowLayout {
         let parent: Bool
         let collapsed: Bool
         let focused: Bool
+        let style: RowStyle
+        let number: Int
     }
 
     let index: Int
@@ -22,7 +24,7 @@ struct RowLayout {
     var collapsed: Bool { controls.collapsed }
     var focused: Bool { controls.focused }
 
-    var handle: CGRect { Self.handle(for: first) }
+    var handle: CGRect { Self.handle(for: first.offsetBy(dx: -controls.markerWidth, dy: 0)) }
 
     static func handle(for first: CGRect) -> CGRect {
         CGRect(x: first.minX - 29, y: first.midY - 11, width: 22, height: 22)
@@ -93,6 +95,7 @@ struct RowLayout {
     var bottom: CGFloat { last.midY + max(Self.lineHeight, last.height) / 2 }
 
     func drawControls() {
+        drawMarker()
         let x = handle.midX, y = handle.midY
         let guides = NSBezierPath()
         for i in 0..<min(depth, Int(x / 24)) {

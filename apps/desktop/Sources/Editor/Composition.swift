@@ -105,8 +105,11 @@ extension OutlineEditor {
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
+        let space = markdownSpace(in: string, replacing: replacementRange)
         guard let replacementRange = replacementRangeForInput(replacementRange) else { return }
         withInput { super.insertText(string, replacementRange: replacementRange) }
+        // Commit the literal space first so Undo can restore the entire shortcut.
+        if let space { applyMarkdown(at: space) }
     }
 
     override func unmarkText() {

@@ -17,17 +17,18 @@ extension OutlineEditor {
             let item = outline.rows[row]
             var start = a.typographicBounds.offsetBy(dx: origin.x, dy: origin.y)
             var end = b.typographicBounds.offsetBy(dx: origin.x, dy: origin.y)
+            let controls = lines[i].controls
             if extra {
-                start.origin.x = inset.x + (textContainer?.lineFragmentPadding ?? 0) + indent(for: item.depth - base)
+                start.origin.x = inset.x + (textContainer?.lineFragmentPadding ?? 0)
+                    + indent(for: item.depth - base) + controls.markerWidth
                 end = start
             }
-            let controls = lines[i].controls
             var backArrowCenter: CGPoint?
             // Multiline marked text can map several paragraphs to the focused row.
             if controls.focused && offset == 0 {
                 let baseline = start.minY + a.glyphOrigin.y
                 // The arrowhead puts more ink above the diagonal's midpoint.
-                let y = baseline - rowFont.capHeight / 2 + 0.5
+                let y = baseline - font(for: item.style).capHeight / 2 + 0.5
                 backArrowCenter = CGPoint(x: start.maxX + 13, y: y)
             }
             return RowLayout(index: i, id: item.id, depth: item.depth - base,
@@ -80,7 +81,7 @@ extension OutlineEditor {
 
     func drawRowSelection(_ row: RowLayout, in rect: NSRect) {
         NSColor.systemGreen.withAlphaComponent(0.32).setFill()
-        NSRect(x: row.first.minX, y: row.top, width: max(0, textRight - row.first.minX),
+        NSRect(x: row.contentLeft, y: row.top, width: max(0, textRight - row.contentLeft),
                height: row.bottom - row.top).intersection(rect).fill()
     }
 }
