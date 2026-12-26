@@ -159,7 +159,7 @@ func checkCommentRoundTrip() async throws {
         try bob.threads(documentID: fresh.id).first?.messages.count == 2 && log.pending() == nil
     }
     print("새 문서의 게시 대기 중 기존 대화 답글 우선 전송, 게시 후 질문·답글 순서 보존 통과")
-    try await checkRejectedCorrections(alice, bob, sender: sender, receiver: receiver,
+    try await checkRejectedCorrections(alice, bob, sender: sender, receiver: receiver, store: first,
                                        api: api, scope: scope, outsider: outsider, document: doc.id, anchor: anchor)
     try await checkDeletedCommentTargets(fixture, sender: sender, document: doc.id, anchor: anchor)
 }
@@ -183,9 +183,9 @@ private func checkMemberRefresh(_ store: WorkspaceStore, _ endpoint: SyncEndpoin
 
 @MainActor
 private func checkRejectedCorrections(_ alice: WorkspaceComments, _ bob: WorkspaceComments,
-                                      sender: SyncEndpoint, receiver: SyncEndpoint, api: AccountAPI,
-                                      scope: ShareScope, outsider: AccountProfile, document: String,
-                                      anchor: CommentAnchor) async throws {
+                                      sender: SyncEndpoint, receiver: SyncEndpoint, store: WorkspaceStore,
+                                      api: AccountAPI, scope: ShareScope, outsider: AccountProfile,
+                                      document: String, anchor: CommentAnchor) async throws {
     let members = try await api.share(scope, with: outsider.email, as: .viewer)
     guard let third = members.first(where: { $0.userID == outsider.userID }) else { throw SyncFailure.invalid }
     alice.refreshMembers()
@@ -233,6 +233,7 @@ private func checkRejectedCorrections(_ alice: WorkspaceComments, _ bob: Workspa
         }
     }
     print("질문과 답글 수정 실패 및 재전송 후에도 받은 댓글과 읽음 상태 유지 통과")
+    try await checkFailedMentions(alice, store: store, endpoint: sender, api: api, reader: third, thread: id)
 }
 
 @MainActor

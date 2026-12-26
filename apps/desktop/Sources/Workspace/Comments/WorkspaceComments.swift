@@ -179,8 +179,8 @@ final class WorkspaceComments {
                                   targetID: messageID, deleted: true))
     }
 
-    func discardReply(_ messageID: String, in threadID: String) throws {
-        try storage().discardReply(messageID, in: threadID)
+    func discardFailedOperation(_ operationID: String, in threadID: String) throws {
+        try storage().discardFailedOperation(operationID, in: threadID)
         onChange?(.thread(threadID))
     }
 

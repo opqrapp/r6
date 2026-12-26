@@ -23,7 +23,10 @@ struct CommentMessage: Equatable, Sendable {
     // A failed edit of an existing reply does not make the reply itself unsent.
     let unsentReply: Bool
     let detachedEdit: Bool
-    var canDiscard: Bool { unsentReply && delivery == .failed }
+    // A rejected edit belongs to its operation, never to the confirmed message it covers.
+    fileprivate(set) var failedChangeID: String?
+    var canDiscard: Bool { delivery == .failed && failedChangeID == nil }
+    var discardID: String? { canDiscard ? id : failedChangeID }
     fileprivate(set) var body: String
     fileprivate(set) var mentions: [String]
     fileprivate(set) var mentionRanges: [CommentMentionRange]?
@@ -90,6 +93,7 @@ struct CommentThread: Equatable, Sendable {
                 return
             }
             messages[index].delivery = delivery
+            messages[index].failedChangeID = delivery == .failed ? operation.id : nil
             if operation.deleted == true, delivery != .failed {
                 messages[index].deleted = true
                 messages[index].edited = false

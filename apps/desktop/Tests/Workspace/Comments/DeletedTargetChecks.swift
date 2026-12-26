@@ -58,7 +58,7 @@ func checkDeletedCommentTargets(_ fixture: SyncServerFixture, sender: SyncEndpoi
     let cursor = try log.cursor()
     guard try !log.retry(), let sent = try comments.threads(threadID: id).first?.messages.first(where: { $0.body == reply }),
           sent.delivery == .sent else { throw SyncFailure.invalid }
-    try comments.discardReply(draft.id, in: id)
+    try comments.discardFailedOperation(draft.id, in: id)
     guard try log.cursor() == cursor, try log.pending() == nil,
           try reopened.threads(threadID: id).first?.messages.count == 4 else { throw SyncFailure.invalid }
 

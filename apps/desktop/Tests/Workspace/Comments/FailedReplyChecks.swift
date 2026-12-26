@@ -23,7 +23,7 @@ func checkFailedReplies(_ host: WorkspaceWindow, _ client: WorkspaceWindow, docu
     guard let pending = try guest.threads(threadID: gone).first?.messages.last,
           pending.delivery == .pending, !pending.canDiscard else { throw SyncFailure.invalid }
     do {
-        try guest.discardReply(pending.id, in: gone)
+        try guest.discardFailedOperation(pending.id, in: gone)
         throw SyncFailure.invalid
     } catch WorkspaceStoreError.conflict {}
     ui.open(gone)
@@ -60,13 +60,13 @@ func checkFailedReplies(_ host: WorkspaceWindow, _ client: WorkspaceWindow, docu
         throw SyncFailure.invalid
     }
     do {
-        try guest.discardReply(sent.id, in: live)
+        try guest.discardFailedOperation(sent.id, in: live)
         throw SyncFailure.invalid
     } catch WorkspaceStoreError.conflict {}
     let log = try CommentStore(client.store)
     let before = try log.cursor()
     input.insertText("이어 쓸 답글", replacementRange: NSRange(location: NSNotFound, length: 0))
-    try guest.discardReply(failed.id, in: live)
+    try guest.discardFailedOperation(failed.id, in: live)
     try await awaitComment { ui.panel.retry.isHidden }
     guard input.string == "이어 쓸 답글", try guest.threads(threadID: live).first?.messages.last == sent else {
         throw WorkspaceIssue("전송 실패한 답글 취소가 다른 초안 또는 이미 전송한 답글에 영향을 줬습니다.")
@@ -82,7 +82,7 @@ func checkFailedReplies(_ host: WorkspaceWindow, _ client: WorkspaceWindow, docu
         try guest.reply(to: gone, body: "전송 불가")
         throw SyncFailure.invalid
     } catch is WorkspaceIssue {}
-    try guest.discardReply(pending.id, in: gone)
+    try guest.discardFailedOperation(pending.id, in: gone)
     try await awaitComment { ui.screen == .list }
     ui.panel.filters.selectedSegment = CommentFilter.open.rawValue
     ui.panel.filters.sendAction(ui.panel.filters.action, to: ui.panel.filters.target)

@@ -155,9 +155,10 @@ struct CommentRows {
 
     func message(_ message: CommentMessage, choose: ((CommentAction) -> Void)?) -> NSView {
         let header = byline(message)
-        if message.authorID == userID, !message.deleted, message.delivery == .sent || message.canDiscard, let choose {
+        if message.authorID == userID, !message.deleted,
+           message.delivery == .sent || message.discardID != nil, let choose {
             header.addArrangedSubview(NSView())
-            header.addArrangedSubview(CommentOptions(choose, discard: message.canDiscard))
+            header.addArrangedSubview(CommentOptions(choose, discard: message.discardID != nil))
         }
         let field = text(message.body, size: 14, color: message.deleted ? .secondaryLabelColor : .labelColor)
         field.isSelectable = true

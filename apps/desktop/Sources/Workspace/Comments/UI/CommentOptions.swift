@@ -8,7 +8,7 @@ enum CommentAction {
         let alert = NSAlert()
         if self == .discard {
             alert.messageText = "전송을 취소할까요?"
-            alert.informativeText = "이 Mac에 남은 미전송 내용만 지웁니다."
+            alert.informativeText = "이 Mac에서 전송에 실패한 내용만 지웁니다. 이미 전송된 댓글은 그대로 남습니다."
             alert.addButton(withTitle: "유지")
             alert.addButton(withTitle: "전송 취소").hasDestructiveAction = true
         } else {
@@ -32,7 +32,7 @@ final class CommentOptions: NSButton {
         if discard {
             title = "전송 취소"
             font = .systemFont(ofSize: 12)
-            action = #selector(discardReply)
+            action = #selector(discardFailedOperation)
             return
         }
         imagePosition = .imageOnly
@@ -61,5 +61,5 @@ final class CommentOptions: NSButton {
 
     @objc private func editComment() { choose(.edit) }
     @objc private func deleteComment() { choose(.delete) }
-    @objc private func discardReply() { choose(.discard) }
+    @objc private func discardFailedOperation() { choose(.discard) }
 }

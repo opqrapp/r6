@@ -233,12 +233,30 @@ struct CommentStore {
         }
     }
 
-    func discardReply(_ id: String, in thread: String) throws {
-        guard let message = try threads(threadID: thread).first?.messages.first(where: { $0.id == id }),
-              message.authorID == userID, message.canDiscard else { throw WorkspaceStoreError.conflict }
-        try db.run("""
-            DELETE FROM comment_log WHERE scope=? AND thread=? AND id=? AND id<>thread AND seq=0 AND delivery='failed'
-            """, [scope, thread, id])
-        guard db.changed() else { throw WorkspaceStoreError.conflict }
+    func discardFailedOperation(_ id: String, in thread: String) throws {
+        try db.transaction {
+            guard let target = try threads(threadID: thread).first,
+                  target.messages.contains(where: { $0.authorID == userID && $0.discardID == id }) else {
+                throw WorkspaceStoreError.conflict
+            }
+            if id == thread {
+                guard target.messages.count == 1 else {
+                    throw WorkspaceIssue("새 댓글의 전송을 취소하려면 이 대화의 답글 전송을 먼저 취소하세요.")
+                }
+                // A rejected resolution cannot survive without its unsent root.
+                let busy = try db.one("""
+                    SELECT count(*) FROM comment_log WHERE scope=? AND thread=? AND (seq<>0 OR delivery<>'failed')
+                    """, [scope, thread]) { try $0.number(0) > 0 }
+                guard !busy else { throw WorkspaceIssue("댓글 전송이 끝나면 다시 시도하세요.") }
+                try db.run("""
+                    DELETE FROM comment_log WHERE scope=? AND thread=? AND seq=0 AND delivery='failed'
+                    """, [scope, thread])
+            } else {
+                try db.run("""
+                    DELETE FROM comment_log WHERE scope=? AND thread=? AND id=? AND seq=0 AND delivery='failed'
+                    """, [scope, thread, id])
+            }
+            guard db.changed() else { throw WorkspaceStoreError.conflict }
+        }
     }
 }

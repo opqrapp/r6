@@ -275,7 +275,7 @@ final class CommentController: NSObject {
               let thread = threads.first(where: { $0.id == id && $0.documentID == document }),
               let message = thread.messages.first(where: { $0.id == messageID }),
               message.authorID == comments.userID, !message.deleted,
-              action == .discard ? message.canDiscard : message.delivery == .sent else { return }
+              action == .discard ? message.discardID != nil : message.delivery == .sent else { return }
         switch action {
         case .edit:
             let draft = comments.editDraft(for: message, document: thread.documentID)
@@ -290,8 +290,8 @@ final class CommentController: NSObject {
         case .delete, .discard:
             guard action.confirmDeletion(), owner.canComment, screen == .thread(id) else { return }
             do {
-                if action == .discard { try comments.discardReply(messageID, in: id) }
-                else { try comments.delete(messageID, in: id) }
+                if action == .delete { try comments.delete(messageID, in: id) }
+                else if let failed = message.discardID { try comments.discardFailedOperation(failed, in: id) }
                 reload()
             } catch { owner.showError(error) }
         }
