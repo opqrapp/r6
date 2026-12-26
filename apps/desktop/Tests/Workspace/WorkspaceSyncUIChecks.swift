@@ -126,6 +126,7 @@ private func checkRemoteBranchVisibility(_ host: WorkspaceWindow, directory: URL
     let file = directory.appendingPathComponent("예제.txt")
     try Data("abc".utf8).write(to: file)
     let asset = try host.store.importAsset(file)
+    try checkRemoteBranchDeletion(host, asset: asset)
     let root = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "집중")])
     let branch = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "부모")])
     let leaf = WorkspaceRow(depth: 2, content: [.init(type: .text, text: "숨김")])
@@ -179,4 +180,48 @@ private func checkRemoteBranchVisibility(_ host: WorkspaceWindow, directory: URL
     precondition(deleted.string == "집중\n부모" && deleted.selectedRange() == NSRange(location: 0, length: 0))
     let home = try update([prefix])
     precondition(home.focusID == nil && home.workspaceRowID == prefix.id)
+}
+
+@MainActor
+private func checkRemoteBranchDeletion(_ host: WorkspaceWindow, asset: String) throws {
+    for outline in [false, true] {
+        let root = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "A")])
+        let child = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "B")])
+        let tail = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "C")])
+        let prefix = WorkspaceRow(depth: 0, content: [.init(type: .file, assetID: asset, name: "앞.txt")])
+        let code = WorkspaceRow(depth: 1, content: [.init(type: .style, style: .code, language: "swift"),
+                                                    .init(type: .file, assetID: asset, name: "새 첨부.txt")])
+        let document = try host.store.create(.document, name: outline ? "개요 선택" : "문단 선택",
+                                             parent: nil, rows: [root, child, tail])
+        try host.openDocument(document.id)
+        let editor = host.editor!
+        editor.allowsMotion = false
+        editor.collapseRow(nil)
+        if outline { editor.toggleOutlineMode(nil) } else { editor.selectParagraph(nil) }
+
+        // A remote edit can enlarge the selected branch without changing any visible text.
+        let remote = [root, child, code, tail]
+        _ = try host.store.save(document.id, revision: host.currentRevision!, rows: remote)
+        try host.refreshRemote([document.id])
+        let refreshed = host.editor!
+        precondition(refreshed.string == "A\nC" && !refreshed.isOutlineMode)
+        precondition(refreshed.selectedRange() == NSRange(location: 0, length: 0))
+        refreshed.deleteBackward(nil)
+        try host.saveCurrent()
+        let saved = try host.store.load(document.id)
+        precondition(saved.rows == remote)
+        guard outline else { continue }
+
+        // An unrelated attachment shifts local token numbers but keeps the selected branch intact.
+        refreshed.setSelectedRange(NSRange(location: 0, length: 1))
+        refreshed.toggleOutlineMode(nil)
+        var changed = [prefix] + remote
+        _ = try host.store.save(document.id, revision: saved.revision, rows: changed)
+        try host.refreshRemote([document.id])
+        precondition(host.editor!.isOutlineMode && host.editor!.workspaceRowID == root.id)
+        changed[3].content[1].name = "바뀐 첨부.txt"
+        _ = try host.store.save(document.id, revision: host.currentRevision!, rows: changed)
+        try host.refreshRemote([document.id])
+        precondition(!host.editor!.isOutlineMode && host.editor!.selectedRange().length == 0)
+    }
 }
