@@ -132,6 +132,7 @@ case nil:
     try codeBlockInput()
 case "--blocks" where arguments.count == 1:
     try checkBlockRanges()
+    try checkParagraphPastes()
 case "--crash" where arguments.count == 1:
     try replaceEarlierRow()
 case "--viewport", "--composition", "--stress", "--edges", "--probes", "--ranges":
