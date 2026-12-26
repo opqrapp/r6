@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 final class WorkspaceSyncUI: NSObject {
+    let comments = WorkspaceComments()
     let button = WorkspaceButton(title: "동기화 설정", target: nil, action: nil)
     private weak var owner: WorkspaceWindow?
     private var worker: WorkspaceSync?
@@ -23,6 +24,7 @@ final class WorkspaceSyncUI: NSObject {
 
     func start(in owner: WorkspaceWindow) {
         self.owner = owner
+        comments.open(owner.store)
         onFirstSync = nil
         paused = false
         conflict = false
@@ -51,6 +53,7 @@ final class WorkspaceSyncUI: NSObject {
 
     func detachPendingWorker() -> WorkspaceSync? {
         guard !paused, !conflict, let active = worker else { return nil }
+        comments.stop()
         worker = nil
         endpoint = nil
         active.canApply = nil
@@ -61,6 +64,7 @@ final class WorkspaceSyncUI: NSObject {
     }
 
     func stop() {
+        comments.stop()
         endpoint = nil
         worker?.stop()
         worker = nil
@@ -91,11 +95,13 @@ final class WorkspaceSyncUI: NSObject {
             }
         }
         next.start()
+        comments.start(endpoint) { [weak self] failure in self?.onAccessFailure?(failure) }
     }
 
     func retry() {
         guard let owner, let binding else { return }
         if let worker, !conflict {
+            comments.retry()
             worker.wake()
             return
         }
@@ -107,6 +113,7 @@ final class WorkspaceSyncUI: NSObject {
 
     func pause() {
         guard let owner, let binding else { return }
+        comments.stop()
         worker?.stop()
         worker = nil
         let key = SyncLocation(store: owner.store, binding: binding)

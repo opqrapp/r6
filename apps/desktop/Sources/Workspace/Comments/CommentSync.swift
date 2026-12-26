@@ -1,0 +1,143 @@
+import Foundation
+
+/// Comment events use an independent cursor, so receiving a reply never reloads the editor.
+@MainActor
+final class CommentSync {
+    let log: CommentStore
+    let endpoint: SyncEndpoint
+    var onChange: ((CommentChange) -> Void)?
+    var onMembers: (([CommentMember]) -> Void)?
+    var onError: ((String?) -> Void)?
+    var onAccessFailure: ((SyncFailure) -> Void)?
+    private var task: Task<Void, Never>?
+    private var waiting = false
+    private var refreshAt = Date.distantPast
+
+    init(log: CommentStore, endpoint: SyncEndpoint) {
+        self.log = log
+        self.endpoint = endpoint
+    }
+
+    func stop() {
+        task?.cancel()
+        task = nil
+        waiting = false
+    }
+
+    func wake(refreshMembers: Bool = false) {
+        if refreshMembers { refreshAt = .distantPast }
+        guard waiting || task == nil else { return }
+        stop()
+        task = Task { [weak self] in
+            guard let self else { return }
+            var backoff: Double = 1
+            var wait = false
+            while !Task.isCancelled {
+                do {
+                    if refreshAt <= Date() {
+                        try await checkAccess()
+                        let members = try await endpoint.commentMembers()
+                        try Task.checkCancellation()
+                        refreshAt = Date().addingTimeInterval(60)
+                        onMembers?(members)
+                    }
+                    try await drain(wait: wait)
+                    try Task.checkCancellation()
+                    onError?(nil)
+                    backoff = 1
+                    wait = true
+                } catch {
+                    if Task.isCancelled { return }
+                    let denied = await accessFailure(error)
+                    guard !Task.isCancelled else { return }
+                    if let denied {
+                        task = nil
+                        onAccessFailure?(denied)
+                        return
+                    }
+                    let delay: Double
+                    switch error as? SyncFailure {
+                    case .busy:
+                        delay = 1
+                    case .rejected(404):
+                        onError?("서버가 댓글을 지원하지 않거나 이 공간에 접근할 수 없습니다.")
+                        delay = 60
+                    default:
+                        onError?("댓글 동기화 대기 · " + error.localizedDescription)
+                        delay = backoff
+                        backoff = min(60, backoff * 2)
+                    }
+                    wait = false
+                    waiting = true
+                    do { try await Task.sleep(for: .seconds(delay)) }
+                    catch { return }
+                    waiting = false
+                }
+            }
+        }
+    }
+
+    private func accessFailure(_ error: Error) async -> SyncFailure? {
+        // A server without comments also returns 404. Confirm access to an already published
+        // workspace before revoking it, even if document sync has stopped on a conflict.
+        switch error {
+        case SyncFailure.authentication: return .authentication
+        case SyncFailure.rejected(403): return .rejected(403)
+        case SyncFailure.rejected(404):
+            do {
+                try await checkAccess()
+                guard try log.store.syncCursor() > 0, try await !endpoint.exists() else { return nil }
+                return .rejected(404)
+            } catch SyncFailure.authentication { return .authentication }
+            catch { return nil }
+        default: return nil
+        }
+    }
+
+    private func checkAccess() async throws {
+        await log.store.waitForPendingWrite()
+        try Task.checkCancellation()
+        guard endpoint.binding == log.binding, !log.isLocal, endpoint.binding.account != nil else {
+            throw SyncFailure.authentication
+        }
+        try log.ensureCurrent()
+    }
+
+    /// Pull through the actual server sequence after POST, including any interleaved replies.
+    func drain(wait: Bool = false) async throws {
+        var longPoll = wait
+        var receipt: Int64?
+        var changes = CommentChange.status
+        // One reload per batch, including a partial catch-up interrupted by an error.
+        defer { if changes != .status { onChange?(changes) } }
+        while true {
+            try await checkAccess()
+            let cursor = try log.cursor()
+            waiting = try longPoll && log.pending() == nil
+            let page = try await endpoint.comments(after: cursor, wait: waiting)
+            try await checkAccess()
+            waiting = false
+            longPoll = false
+            if !page.events.isEmpty {
+                try log.receive(page.events)
+                for event in page.events { changes.include(.thread(event.operation.threadID)) }
+            }
+            if page.hasMore { continue }
+            let through = try log.cursor()
+            if let receipt, receipt > through { throw SyncFailure.invalid }
+            guard let operation = try log.pending(readyOnly: true) else {
+                if try log.pending() != nil { throw SyncFailure.busy }
+                return
+            }
+            do {
+                let seq = try await endpoint.submitComment(operation)
+                guard seq > through else { throw SyncFailure.invalid }
+                receipt = seq
+            } catch WorkspaceStoreError.conflict, SyncFailure.rejected(400), SyncFailure.size {
+                try await checkAccess()
+                try log.reject(operation.id)
+                changes.include(.thread(operation.threadID))
+            }
+        }
+    }
+}

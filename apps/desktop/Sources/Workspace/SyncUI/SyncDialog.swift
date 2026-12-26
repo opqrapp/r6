@@ -15,7 +15,7 @@ enum SyncDialog {
         let groups = NSPopUpButton()
         groups.setAccessibilityLabel("조직")
         for group in profile.organizations {
-            let item = NSMenuItem(title: group.name, action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: profile.title(for: group), action: nil, keyEquivalent: "")
             item.representedObject = group.id
             groups.menu?.addItem(item)
             if group.id == profile.personalOrganizationID { groups.select(item) }

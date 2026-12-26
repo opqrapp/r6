@@ -82,7 +82,7 @@ extension WorkspaceApplication {
     }
 
     private func requireUploaded(_ store: WorkspaceStore) throws {
-        guard try store.pendingSync() == nil else {
+        guard try store.pendingSync() == nil, try CommentStore(store).pending() == nil else {
             throw WorkspaceIssue("‘\(store.url.lastPathComponent)’에 미전송 변경이 있습니다. 동기화 후 다시 시도하세요.")
         }
     }
