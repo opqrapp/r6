@@ -31,8 +31,11 @@ final class CodeHighlighting {
         deferred = false
         var previous = blocks
         blocks.removeAll(keepingCapacity: true)
-        for (index, line) in editor.lines.enumerated() where line.controls.style == .code {
-            let row = editor.outline.rows[line.row]
+        guard editor.outline.rows.hasCode else { return }
+        let lines = editor.lines
+        let code = lines.direct?.codeIndices() ?? lines.indices.filter { lines[$0].controls.style == .code }
+        for index in code {
+            let row = editor.outline.rows[lines[index].row]
             guard let language = row.language, !row.text.isEmpty else { continue }
             if let block = previous.removeValue(forKey: row.id), block.language == language {
                 block.line = index

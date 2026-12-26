@@ -32,7 +32,7 @@ extension OutlineEditor {
         }
         if let final {
             let id = outline.rows[final.lowerBound].id
-            guard let index = tree.rows.firstIndex(where: { $0.id == id }) else { return nil }
+            guard let index = tree.rows.index(ofID: id) else { return nil }
             try tree.setText("", at: index)
         }
         return tree

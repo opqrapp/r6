@@ -2,12 +2,6 @@ import AppKit
 
 @MainActor
 class OutlineEditor: NSTextView {
-    struct Line {
-        let row: Int
-        fileprivate(set) var start: Int
-        let controls: RowLayout.Controls
-    }
-
     // Update the outline, line offsets and workspace IDs together here.
     private(set) var outline = try! Outline()
     private(set) var workspace: WorkspaceContent?
@@ -18,9 +12,9 @@ class OutlineEditor: NSTextView {
     var resolveAsset: ((String) -> URL?)?
     var workspaceRowID: String? { workspace?.ids[outline.rows[lines[selectedLines.lowerBound].row].id] }
 
-    private(set) var lines = [
+    private(set) var lines = VisibleLines([
         Line(row: 0, start: 0, controls: .init(parent: false, collapsed: false, focused: false, style: .normal, number: 0))
-    ]
+    ])
     var styledWidth: CGFloat = 0
     var keepCaretOnLiveResize = false
     private(set) var deepestLevel = 0
@@ -148,16 +142,17 @@ class OutlineEditor: NSTextView {
         rowMotion = nil
     }
 
-    func present(_ new: Outline, at caret: Selection, motion: RowMotion.Change? = nil, scrollToCaret: Bool = true) {
+    func present(_ new: Outline, at caret: Selection, motion: RowMotion.Change? = nil,
+                 scrollToCaret: Bool = true, reuse: ParagraphReuse = .none) {
         rowDrag = nil
         pendingCut = nil
         let transition = motion.flatMap { RowMotion(editor: self, change: $0, previous: rowMotion) }
         stopMotion()
         typingEnd = nil
-        let oldRows = outline.rows
+        let previous = outline
         let oldLines = lines
         // Explicit navigation already changed the path. Undo can still change it in scope().
-        let previousFocus = oldLines[0].controls.focused ? oldRows[oldLines[0].row].id : nil
+        let previousFocus = oldLines[0].controls.focused ? previous.rows[oldLines[0].row].id : nil
         outline = new
         let range = scope(containing: caret)
         let base = new.rows[range.lowerBound].depth
@@ -167,23 +162,8 @@ class OutlineEditor: NSTextView {
             reveal(part.first)
             if part.last != part.first { reveal(part.last) }
         }
-        lines.removeAll(keepingCapacity: true)
-        deepestLevel = 0
-        var numbers = ListNumbers(rows: new.rows, startingAt: range.lowerBound)
-        var hiddenBelow = Int.max
-        var offset = 0
-        for i in range where new.rows[i].depth <= hiddenBelow {
-            let row = new.rows[i]
-            deepestLevel = max(deepestLevel, row.depth - base)
-            let parent = hasChildren(i)
-            let controls = RowLayout.Controls(parent: parent, collapsed: parent && visibility.folded.contains(row.id),
-                                              focused: row.id == focusID, style: row.style,
-                                              number: numbers.next(row.style, depth: row.depth - base))
-            hiddenBelow = controls.collapsed ? row.depth : Int.max
-            lines.append(Line(row: i, start: offset, controls: controls))
-            offset += row.text.utf16.count + 1
-        }
-        let update = paragraphs(reusing: motion != nil, oldRows: oldRows, oldLines: oldLines, base: base)
+        (lines, deepestLevel) = visibleLines(in: range, base: base)
+        let update = paragraphs(reusing: reuse, previous: previous, oldLines: oldLines, base: base)
         // AppKit briefly puts the insertion point at the end while replacing the document.
         styledWidth = bounds.width
         restoringTree = true
@@ -240,7 +220,9 @@ class OutlineEditor: NSTextView {
         let folded = visibility.folded
         visibility.expand(expanding)
         visibility.restoreFolds(collapsing)
-        present(tree, at: caret, motion: motion, scrollToCaret: scrollToCaret)
+        // A pre-composition selection means AppKit has already changed the backing storage.
+        present(tree, at: caret, motion: motion, scrollToCaret: scrollToCaret,
+                reuse: original == nil ? .matching : .none)
         visibility.removeMissingFolds(in: tree.rows)
         // Replay only folds changed by the edit. The user can toggle unrelated branches later.
         let opened = folded.subtracting(visibility.folded)
@@ -274,14 +256,9 @@ class OutlineEditor: NSTextView {
             }
             typingEnd = typing ? (row, before.start + delta, now) : nil
             if let caret {
-                present(outline, at: caret)
+                present(outline, at: caret, reuse: .except(row: row))
             } else {
-                if delta != 0 {
-                    for i in lines.indices.reversed() {
-                        if lines[i].row <= row { break }
-                        lines[i].start += delta
-                    }
-                }
+                lines.textChanged(in: outline.rows, at: row, by: delta)
             }
             onWorkspaceChange?()
         } catch {

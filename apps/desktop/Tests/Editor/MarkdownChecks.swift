@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkMarkdownRows() throws {
     try checkBlankBeforeBlock()
+    try checkParagraphReuse()
     let empty = try Outline().data()
     func enter(_ text: String) {
         for character in text { type(String(character)) }
@@ -118,6 +119,46 @@ func checkMarkdownRows() throws {
     type(" ")
     try expect("## 붙여넣기", [.normal])
     print("마크다운 행 서식, 목록 이어쓰기, 조합·붙여넣기 보호와 실행 취소 통과")
+}
+
+@MainActor
+private func checkParagraphReuse() throws {
+    let file = WorkspacePart(type: .file, assetID: "pdf", name: "첨부.pdf")
+    let rows = [WorkspaceRow(depth: 0, content: [.init(type: .text, text: "앞")]),
+                WorkspaceRow(depth: 0, content: [.init(type: .text, text: "가")]),
+                WorkspaceRow(depth: 0, content: [file])]
+    try editor.loadWorkspace(rows)
+    let storage = editor.textStorage!
+    let selection = NSRange(location: 2, length: 1)
+    editor.setSelectedRange(selection)
+    mark("ㅎ")
+    type("한")
+    // A full storage replacement would discard both markers.
+    let marker = NSAttributedString.Key("test.unchanged")
+    for offset in [0, 4] {
+        storage.addAttribute(marker, value: true, range: NSRange(location: offset, length: 1))
+    }
+    editor.undo(nil)
+    precondition(editor.string == "앞\n가\n\u{fffc}" && editor.selectedRange() == selection)
+    editor.redo(nil)
+    precondition(editor.string == "앞\n한\n\u{fffc}")
+    editor.changeStyle(.checked, at: 1)
+    precondition(storage.attribute(.strikethroughStyle, at: 2, effectiveRange: nil) != nil)
+    for offset in [0, 4] {
+        precondition(storage.attribute(marker, at: offset, effectiveRange: nil) != nil)
+    }
+    precondition(storage.attribute(.attachment, at: 4, effectiveRange: nil) != nil)
+    let saved = try editor.workspaceRows()
+    precondition(saved.last == rows.last)
+
+    // The same visible syllable can shift the next attachment by two UTF-16 units.
+    for text in ["한", "한", "글"] {
+        let tree = try editor.outline.copying()
+        try tree.setText(text, at: 1)
+        editor.replaceTree(tree, at: .init(tree.rows[1].id, text.utf16.count), name: "한글 교체")
+        precondition(editor.string.utf8.elementsEqual("앞\n\(text)\n\u{fffc}".utf8))
+        precondition(storage.attribute(.attachment, at: editor.lines[2].start, effectiveRange: nil) != nil)
+    }
 }
 
 @MainActor

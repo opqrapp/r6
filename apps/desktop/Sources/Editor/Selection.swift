@@ -23,6 +23,7 @@ extension OutlineEditor {
     }
 
     func line(at location: Int) -> Int {
+        if let rows = lines.direct { return rows.index(atUTF16: location) }
         var low = 0, high = lines.count
         while high - low > 1 {
             let mid = (low + high) / 2
@@ -78,13 +79,18 @@ extension OutlineEditor {
         return NSRange(location: start, length: end - start)
     }
 
+    func visibleIndex(ofID id: UInt64) -> Int? {
+        guard let row = outline.rows.index(ofID: id) else { return nil }
+        return lines.index(ofRow: row)
+    }
+
     func restore(_ caret: Selection) {
         isOutlineMode = caret.outline
         selectingUp = caret.reversed
         selectionHistory.removeAll()
         func range(for part: Selection) -> NSRange? {
-            guard let first = lines.firstIndex(where: { outline.rows[$0.row].id == part.first }),
-                  let last = lines.firstIndex(where: { outline.rows[$0.row].id == part.last }) else { return nil }
+            guard let first = visibleIndex(ofID: part.first),
+                  let last = part.last == part.first ? first : visibleIndex(ofID: part.last) else { return nil }
             let a = lines[first], b = lines[last]
             // Row selection runs from before the first row to after the last, even when they cross.
             if isOutlineMode && last < first {

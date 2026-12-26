@@ -14,15 +14,19 @@ extension OutlineEditor {
 
     // TextKit lays out an empty final row with the preceding paragraph's spacing.
     // Reserve a code header on that paragraph, even after the first character is typed.
-    private func spacing(after index: Int, in lines: [Line]) -> CGFloat {
-        let gap: CGFloat = lines[index].controls.style == .code ? 14 : RowLayout.lineHeight - 24
-        let next = lines.index(after: index)
-        return next < lines.count && lines[next].controls.style == .code ? gap + RowLayout.codeHeaderHeight : gap
+    private func spacing(for style: RowStyle, next: RowStyle?) -> CGFloat {
+        let gap: CGFloat = style == .code ? 14 : RowLayout.lineHeight - 24
+        return next == .code ? gap + RowLayout.codeHeaderHeight : gap
     }
 
-    private func paragraphKey(at index: Int, base: Int) -> ParagraphKey {
+    private func spacing(after index: Int, in lines: VisibleLines) -> CGFloat {
+        let next = lines.index(after: index)
+        return spacing(for: lines[index].controls.style, next: next < lines.count ? lines[next].controls.style : nil)
+    }
+
+    private func paragraphKey(at index: Int, base: Int, depth: Int? = nil) -> ParagraphKey {
         let line = lines[index]
-        return ParagraphKey(depth: outline.rows[line.row].depth - base, style: line.controls.style,
+        return ParagraphKey(depth: (depth ?? outline.rows[line.row].depth) - base, style: line.controls.style,
                             marker: line.controls.markerWidth, spacing: spacing(after: index, in: lines))
     }
 
@@ -82,22 +86,56 @@ extension OutlineEditor {
         }
     }
 
-    func paragraphs(reusing: Bool, oldRows: OutlineRows, oldLines: [Line], base: Int)
+    enum ParagraphReuse: Equatable {
+        case none
+        case matching
+        case except(row: Int)
+    }
+
+    func paragraphs(reusing reuse: ParagraphReuse, previous: Outline, oldLines: VisibleLines, base: Int)
         -> (body: NSMutableAttributedString, first: Int, oldEnd: Int) {
-        // The IME may have changed storage already; only reuse paragraphs on structural edits.
+        let lines = self.lines, rows = outline.rows, oldRows = previous.rows
         var first = 0, oldEnd = oldLines.count, end = lines.count
-        if reusing, styledWidth == bounds.width, oldRows[oldLines[0].row].depth == base {
+        if reuse != .none, styledWidth == bounds.width, oldRows[oldLines[0].row].depth == base {
+            let change = outline.change(from: previous)
+            let sameTree = outline === previous
             func same(_ a: Int, _ b: Int) -> Bool {
-                let old = oldRows[oldLines[a].row], row = outline.rows[lines[b].row]
+                let before = oldLines[a], after = lines[b]
+                // Text undo mutates the same outline, so both snapshots already contain the new text.
+                guard reuse != .except(row: after.row), before.controls == after.controls,
+                      spacing(after: a, in: oldLines) == spacing(after: b, in: lines) else { return false }
+                if sameTree { return before.row == after.row }
+                // Compare source indices, since folding can shift both visible ends independently.
+                if let change {
+                    if before.row == after.row, before.row < change.before.lowerBound { return true }
+                    if before.row >= change.before.upperBound,
+                       before.row - change.before.upperBound == after.row - change.after.upperBound { return true }
+                }
+                let old = oldRows[before.row], row = rows[after.row]
                 return old.id == row.id && old.depth == row.depth && old.language == row.language
-                    && oldLines[a].controls == lines[b].controls
-                    && spacing(after: a, in: oldLines) == spacing(after: b, in: lines)
-                    && old.text.utf8.elementsEqual(row.text.utf8)
+                    && sameUTF8(old.text, row.text)
             }
-            // The last paragraph can gain or lose its newline.
-            while first + 1 < min(oldEnd, end), same(first, first) { first += 1 }
+            // The last paragraph can gain or lose its newline. The row before the edit
+            // can gain a child or change spacing when the next paragraph becomes code.
+            var limit = min(oldEnd, end) - 1
+            if lines.direct != nil, oldLines.direct != nil {
+                if case .except(let row) = reuse {
+                    first = row
+                    limit = row
+                    oldEnd = row + 1
+                    end = row + 1
+                } else if let change {
+                    limit = min(limit, change.before.lowerBound)
+                    first = max(0, limit - 1)
+                    let extra = lines.renumberedSuffix(from: change.after.upperBound, previous: oldLines,
+                                                       oldEnd: change.before.upperBound)
+                    oldEnd = change.before.upperBound + extra
+                    end = change.after.upperBound + extra
+                }
+            }
+            while first < limit, same(first, first) { first += 1 }
             // Refresh the fragment that also owns the trailing blank when its indent changes.
-            if first > 0, first == end - 1, outline.rows[lines[first].row].text.isEmpty { first -= 1 }
+            if first > 0, first == lines.count - 1, rows[lines[first].row].text.isEmpty { first -= 1 }
             while oldEnd > first, end > first, same(oldEnd - 1, end - 1) {
                 oldEnd -= 1
                 end -= 1
@@ -115,15 +153,44 @@ extension OutlineEditor {
             body.append(NSAttributedString(string: run, attributes: attrs))
             run = ""
         }
-        for i in first..<end {
-            let row = outline.rows[lines[i].row]
-            let next = paragraphKey(at: i, base: base)
+        func append(_ row: Row, key next: ParagraphKey, newline: Bool) {
             if next != key {
                 appendRun()
                 key = next
             }
             run += row.text
-            if i + 1 < lines.count { run += "\n" }
+            if newline { run += "\n" }
+        }
+        if lines.direct != nil, first == 0, end == lines.count {
+            // On first load, visit the rope leaves in order instead of seeking each row.
+            var iterator = rows.makeIterator()
+            var current = iterator.next()
+            var index = 0
+            while let row = current {
+                current = iterator.next()
+                let number = row.style == .numbered ? lines[index].controls.number : 0
+                let key = ParagraphKey(depth: row.depth, style: row.style,
+                                       marker: RowLayout.Controls.markerWidth(for: row.style, number: number),
+                                       spacing: spacing(for: row.style, next: current?.style))
+                append(row, key: key, newline: current != nil)
+                index += 1
+            }
+        } else if lines.direct == nil, first < end {
+            // A projected run is contiguous except where a folded branch hides descendants.
+            var next = lines[first].row
+            var iterator = rows.makeIterator(startingAt: next)
+            for i in first..<end {
+                let index = lines[i].row
+                if index != next { iterator = rows.makeIterator(startingAt: index) }
+                let row = iterator.next()!
+                let key = paragraphKey(at: i, base: base, depth: row.depth)
+                append(row, key: key, newline: i + 1 < lines.count)
+                next = index + 1
+            }
+        } else {
+            for i in first..<end {
+                append(rows[lines[i].row], key: paragraphKey(at: i, base: base), newline: i + 1 < lines.count)
+            }
         }
         appendRun()
         workspace?.decorate(body, resolve: resolveAsset)

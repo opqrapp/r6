@@ -116,8 +116,8 @@ extension OutlineEditor {
             }
             var neighbor = ""
             if op == .upRows {
-                guard let previous = lines.last(where: { $0.row < first }) else { return }
-                neighbor = String(first - previous.row)
+                guard let previous = lines.previousRow(before: first) else { return }
+                neighbor = String(first - previous)
             } else if op == .downRows {
                 let next = rows.upperBound + 1
                 guard let last = lines.last, next <= last.row else { return }
@@ -133,8 +133,8 @@ extension OutlineEditor {
                 var target = !isOutlineMode && selectsWholeParagraphs ? ids[edits.count - 1] : id
                 // At the end of the view the core's neighbor may be folded or outside focus.
                 if let first = edits.first?.rows, let last = lines.last, first.contains(last.row),
-                   let previous = lines.last(where: { $0.row < first.lowerBound }) {
-                    target = outline.rows[previous.row].id
+                   let previous = lines.previousRow(before: first.lowerBound) {
+                    target = outline.rows[previous].id
                 }
                 replaceTree(tree, at: Selection(target, 0, outline: isOutlineMode), name: "행 삭제")
             case .duplicate:

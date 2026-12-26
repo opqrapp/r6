@@ -89,8 +89,8 @@ extension OutlineEditor {
             let tree = styles.count == parts.count
                 ? try applyingPasteStyles(styles, to: edited, at: primary) : edited
             var offset = primary.location - first.start + (parts.last?.utf16.count ?? 0)
-            if parts.count > 1 || styles.first?.literal != nil, let row = tree.rows.first(where: { $0.id == id }) {
-                offset = row.text.utf16.count - suffix.utf16.count
+            if parts.count > 1 || styles.first?.literal != nil, let index = tree.rows.index(ofID: id) {
+                offset = tree.rows[index].text.utf16.count - suffix.utf16.count
                 assert(offset >= 0)
             }
             let caret = value == nil ? deletion : insertion ?? Selection(id, offset)

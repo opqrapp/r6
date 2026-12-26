@@ -21,8 +21,8 @@ extension RowLayout {
 
 extension OutlineEditor {
     func copyCode(id: UInt64) {
-        guard let row = outline.rows.first(where: { $0.id == id }), row.style == .code else { return }
-        let text = row.storedText
+        guard let index = outline.rows.index(ofID: id), outline.rows[index].style == .code else { return }
+        let text = outline.rows[index].storedText
         let board = editingPasteboard
         board.clearContents()
         if workspace?.copy(text, to: board, workspace: workspaceID) ?? board.setString(text, forType: .string) {

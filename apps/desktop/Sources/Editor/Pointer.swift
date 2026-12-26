@@ -130,7 +130,7 @@ extension OutlineEditor {
             }
             if isEditable, row.taskButton?.contains(point) == true {
                 finishComposition()
-                if let index = outline.rows.firstIndex(where: { $0.id == row.id }) { toggleTask(at: index) }
+                if let index = outline.rows.index(ofID: row.id) { toggleTask(at: index) }
                 return
             }
             if row.backButton?.contains(point) == true {
@@ -139,7 +139,7 @@ extension OutlineEditor {
             }
             guard let grip = row.grip(at: point) else { continue }
             finishComposition()
-            guard let index = lines.firstIndex(where: { outline.rows[$0.row].id == row.id }) else { return }
+            guard let index = visibleIndex(ofID: row.id) else { return }
             stopMotion()
             rowDrag = RowDrag(line: index, rows: branch(lines[index].row), grip: grip, origin: event.locationInWindow)
             return
@@ -228,7 +228,7 @@ extension OutlineEditor {
         do {
             guard let (tree, id) = try outline.placingBranch(at: drag.rows.lowerBound, drop.placement,
                                                             target: drop.target, copy: drag.copy) else { return }
-            if drag.copy, !visibility.folded.isEmpty, let first = tree.rows.firstIndex(where: { $0.id == id }) {
+            if drag.copy, !visibility.folded.isEmpty, let first = tree.rows.index(ofID: id) {
                 for (source, clone) in zip(outline.rows[drag.rows], tree.rows[first...]) {
                     visibility.copyFold(from: source.id, to: clone.id)
                 }

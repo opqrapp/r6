@@ -56,11 +56,15 @@ extension OutlineEditor {
     }
 
     private func rowID(for point: InputPoint, in tree: Outline) -> UInt64? {
-        guard let first = tree.rows.firstIndex(where: { $0.id == point.id }) else { return nil }
+        guard let first = tree.rows.index(ofID: point.id) else { return nil }
         let depth = tree.rows[first].depth
-        let siblings = tree.rows[first...].lazy.prefix { $0.depth >= depth }.filter { $0.depth == depth }
-        let row = siblings.dropFirst(point.part).first
-        guard let row, point.column >= 0, point.column <= row.text.utf16.count else { return nil }
+        var index = first
+        for _ in 0..<point.part {
+            index = tree.rows.boundary(from: index + 1, depth: depth)
+            guard index < tree.rows.count, tree.rows[index].depth == depth else { return nil }
+        }
+        let row = tree.rows[index]
+        guard point.column >= 0, point.column <= row.text.utf16.count else { return nil }
         return row.id
     }
 
@@ -71,8 +75,8 @@ extension OutlineEditor {
         unmarkText()
         guard !hasMarkedText(), composition.pending == nil,
               let mapped = resolve(target, in: outline),
-              let left = lines.first(where: { outline.rows[$0.row].id == mapped.first }),
-              let right = lines.first(where: { outline.rows[$0.row].id == mapped.last }) else { return nil }
+              let first = visibleIndex(ofID: mapped.first), let last = visibleIndex(ofID: mapped.last) else { return nil }
+        let left = lines[first], right = lines[last]
         // unmarkText moves to the end of the mark. A redirected edit starts with the original selection.
         if let cursor = resolve(selected, in: outline) { restore(cursor) }
         let start = left.start + mapped.start

@@ -26,7 +26,9 @@ struct ListNumbers {
 }
 
 extension RowLayout.Controls {
-    var markerWidth: CGFloat {
+    var markerWidth: CGFloat { Self.markerWidth(for: style, number: number) }
+
+    static func markerWidth(for style: RowStyle, number: Int) -> CGFloat {
         switch style {
         case .checked, .unchecked: 26
         case .code: 14

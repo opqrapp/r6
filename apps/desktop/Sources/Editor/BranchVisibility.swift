@@ -71,7 +71,7 @@ extension OutlineEditor {
 
     func branch(_ index: Int) -> Range<Int> {
         let rows = outline.rows
-        let end = rows[(index + 1)...].firstIndex { $0.depth <= rows[index].depth } ?? rows.count
+        let end = rows.boundary(from: index + 1, depth: rows[index].depth)
         return index..<end
     }
 
@@ -79,11 +79,11 @@ extension OutlineEditor {
         let rows = outline.rows
         // Undo may remove the focused row or restore a selection outside it.
         while let focusID {
-            if let root = rows.firstIndex(where: { $0.id == focusID }), rows[root].depth == visibility.focusPath.count - 1 {
+            if let root = rows.index(ofID: focusID), rows[root].depth == visibility.focusPath.count - 1 {
                 let range = branch(root)
                 func contains(_ part: Selection) -> Bool {
-                    rows[range].contains(where: { $0.id == part.first }) &&
-                        (part.last == part.first || rows[range].contains(where: { $0.id == part.last }))
+                    guard let first = rows.index(ofID: part.first), range.contains(first) else { return false }
+                    return part.last == part.first || rows.index(ofID: part.last).map(range.contains) == true
                 }
                 if contains(caret), caret.additional.allSatisfy(contains) {
                     // Undoing a move can change the ancestors without changing the depth.
@@ -97,7 +97,7 @@ extension OutlineEditor {
     }
 
     func reveal(_ id: UInt64) {
-        guard !visibility.folded.isEmpty, let index = outline.rows.firstIndex(where: { $0.id == id }) else { return }
+        guard !visibility.folded.isEmpty, let index = outline.rows.index(ofID: id) else { return }
         var depth = outline.rows[index].depth
         for row in outline.rows[..<index].reversed() {
             if depth == 0 { break }
@@ -130,9 +130,9 @@ extension OutlineEditor {
     func protectRemovedParent(at row: Int, in tree: Outline) -> Bool {
         let id = outline.rows[row].id
         guard visibility.folded.contains(id), selectedRanges.count == 1, selectedRange().length == 0,
-              !tree.rows.contains(where: { $0.id == id }),
-              let line = lines.first(where: { $0.row == row }) else { return false }
-        return protectFoldedChildren(of: line)
+              tree.rows.index(ofID: id) == nil,
+              let index = lines.index(ofRow: row) else { return false }
+        return protectFoldedChildren(of: lines[index])
     }
 
     func protect(_ range: NSRange) -> Bool {
@@ -154,6 +154,10 @@ extension OutlineEditor {
     // The last selected row at minimum depth contains the entire remaining selection.
     func branchLines(_ range: ClosedRange<Int>) -> ClosedRange<Int> {
         let depth = lines[range].reduce(Int.max) { min($0, outline.rows[$1.row].depth) }
+        if let rows = lines.direct {
+            let limit = rows.boundary(from: range.upperBound + 1, depth: depth)
+            return range.lowerBound...(limit - 1)
+        }
         var end = range.upperBound
         while end < lines.count - 1 && outline.rows[lines[end + 1].row].depth > depth { end += 1 }
         return range.lowerBound...end
@@ -249,7 +253,7 @@ extension OutlineEditor {
                 caret = Selection(parent.id, 0, outline: isOutlineMode)
             }
         }
-        present(outline, at: caret, motion: .fold(changed, collapse: collapse))
+        present(outline, at: caret, motion: .fold(changed, collapse: collapse), reuse: .matching)
     }
 
     @objc func focusInRow(_ sender: Any?) {
@@ -261,7 +265,7 @@ extension OutlineEditor {
         let target = outline.rows[row]
         guard target.id != focusID else { return }
         followParents(of: row)
-        present(outline, at: Selection(target.id, 0), motion: .focus)
+        present(outline, at: Selection(target.id, 0), motion: .focus, reuse: .matching)
     }
 
     private func followParents(of row: Int) {
@@ -283,13 +287,13 @@ extension OutlineEditor {
         finishComposition()
         guard let focusID else { return }
         visibility.leaveFocus()
-        present(outline, at: Selection(focusID, 0), motion: .focus)
+        present(outline, at: Selection(focusID, 0), motion: .focus, reuse: .matching)
     }
 
     @objc func goHome(_ sender: Any?) {
         finishComposition()
         guard let root = visibility.focusPath.first else { return }
         visibility.leaveAllFocus()
-        present(outline, at: Selection(root.id, 0), motion: .focus)
+        present(outline, at: Selection(root.id, 0), motion: .focus, reuse: .matching)
     }
 }
