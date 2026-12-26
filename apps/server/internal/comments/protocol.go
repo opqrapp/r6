@@ -3,9 +3,11 @@ package comments
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/google/uuid"
 )
@@ -46,6 +48,8 @@ type Post struct {
 	Resolved   *bool    `json:"resolved,omitzero"`
 	TargetID   *string  `json:"targetID,omitzero"`
 	Deleted    *bool    `json:"deleted,omitzero"`
+	// Each picked occurrence is [UTF-16 start, UTF-16 length, index in Mentions].
+	MentionRanges [][3]int `json:"mentionRanges,omitempty"`
 }
 
 type Event struct {
@@ -57,8 +61,9 @@ type Event struct {
 }
 
 type Page struct {
-	Events  []Event `json:"events"`
-	HasMore bool    `json:"hasMore"`
+	Events                []Event `json:"events"`
+	HasMore               bool    `json:"hasMore"`
+	SupportsMentionRanges bool    `json:"supportsMentionRanges"`
 }
 
 func validID(id string) bool {
@@ -74,6 +79,9 @@ func validText(text string) bool {
 	return true
 }
 
+// Foundation's whitespacesAndNewlines also includes the zero-width space.
+func commentSpace(r rune) bool { return r == '\u200b' || unicode.IsSpace(r) }
+
 func (p Post) Validate() error {
 	if !validID(p.ID) || !validID(p.ThreadID) || !validID(p.DocumentID) ||
 		(p.ID == p.ThreadID) != (p.Anchor != nil) {
@@ -86,7 +94,7 @@ func (p Post) Validate() error {
 		return ErrInvalid
 	}
 	if p.Resolved != nil || p.Deleted != nil {
-		if p.Body != "" || len(p.Mentions) != 0 || p.Anchor != nil {
+		if p.Body != "" || len(p.Mentions) != 0 || len(p.MentionRanges) != 0 || p.Anchor != nil {
 			return ErrInvalid
 		}
 		return nil
@@ -94,9 +102,7 @@ func (p Post) Validate() error {
 	if len(p.Body) > maxText || len(p.Mentions) > 16 {
 		return ErrTooLarge
 	}
-	// Foundation's whitespacesAndNewlines also includes the zero-width space.
-	blank := func(r rune) bool { return r == '\u200b' || unicode.IsSpace(r) }
-	if strings.TrimFunc(p.Body, blank) == "" || !validText(p.Body) {
+	if strings.TrimFunc(p.Body, commentSpace) == "" || !validText(p.Body) {
 		return ErrInvalid
 	}
 	seen := make(map[string]bool)
@@ -106,10 +112,38 @@ func (p Post) Validate() error {
 		}
 		seen[id] = true
 	}
+	if len(p.MentionRanges) != 0 && !p.validMentionRanges() {
+		return ErrInvalid
+	}
 	if p.Anchor != nil {
 		return p.Anchor.validate()
 	}
 	return nil
+}
+
+func (p Post) validMentionRanges() bool {
+	text := utf16.Encode([]rune(p.Body))
+	used := make([]bool, len(p.Mentions))
+	end := 0
+	for _, span := range p.MentionRanges {
+		start, length, index := span[0], span[1], span[2]
+		if start < end || length < 2 || length > 513 || start > len(text)-length ||
+			index < 0 || index >= len(used) || text[start] != '@' {
+			return false
+		}
+		end = start + length
+		// The opening @ is a scalar boundary. Do not end inside a surrogate pair.
+		if end < len(text) && utf16.DecodeRune(rune(text[end-1]), rune(text[end])) != unicode.ReplacementChar {
+			return false
+		}
+		for _, unit := range text[start:end] {
+			if commentSpace(rune(unit)) {
+				return false
+			}
+		}
+		used[index] = true
+	}
+	return !slices.Contains(used, false)
 }
 
 func (a Anchor) validate() error {

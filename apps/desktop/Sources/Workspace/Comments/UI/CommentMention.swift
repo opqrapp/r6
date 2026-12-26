@@ -67,6 +67,38 @@ struct CommentDraft {
     private(set) var marks = [(id: String, range: NSRange)]()
     private(set) var mentions = [String]()
 
+    var submittedRanges: [CommentMentionRange]? {
+        guard !marks.isEmpty, let first = body.rangeOfCharacter(from: .whitespacesAndNewlines.inverted) else {
+            return nil
+        }
+        // The sender trims leading whitespace before putting the body in the outbox.
+        let leading = first.lowerBound.utf16Offset(in: body)
+        return marks.map { mark in
+            guard let index = mentions.firstIndex(of: mark.id) else { preconditionFailure() }
+            let range = NSRange(location: mark.range.location - leading, length: mark.range.length)
+            return CommentMentionRange(range: range, recipient: index)
+        }.sorted { $0.range.location < $1.range.location }
+    }
+
+    init(message: CommentMessage, members: [CommentMember]) {
+        guard let saved = message.mentionRanges else {
+            let labels = CommentMention.restored(in: message.body, mentions: message.mentions,
+                                                 members: members, excluding: message.authorID)
+            self.init(body: message.body, recipients: labels)
+            return
+        }
+        self.init(body: message.body)
+        let source = message.body as NSString
+        for entry in saved {
+            let id = message.mentions[entry.recipient]
+            guard id != message.authorID, let person = members.first(where: { $0.userID == id }) else { continue }
+            let label = CommentMention(member: person, token: source.substring(with: entry.range))
+            if !recipients.contains(label) { recipients.append(label) }
+            if !mentions.contains(id) { mentions.append(id) }
+            marks.append((id, entry.range))
+        }
+    }
+
     static func mark(_ range: NSRange, for id: String, in text: NSMutableAttributedString) {
         // A short label can also be the beginning of this person's longer label.
         let token = (text.string as NSString).substring(with: range)

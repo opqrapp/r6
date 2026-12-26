@@ -89,3 +89,47 @@ func checkMentionHistory(_ composer: CommentComposer) {
     input.undoManager?.undo()
     precondition(Set(composer.draft.mentions) == [first.userID, second.userID])
 }
+
+@MainActor
+func checkSentMentionSelection(_ composer: CommentComposer) throws {
+    let me = CommentMember(userID: UUID().uuidString, email: "author@example.invalid")
+    let person = CommentMember(userID: UUID().uuidString, email: "min@example.invalid")
+    let id = UUID().uuidString
+    let doc = UUID().uuidString
+    let segment = CommentSegment(rowID: UUID().uuidString, start: 0, quote: "안건", prefix: "", suffix: "")
+    let anchor = CommentAnchor(segments: [segment])
+    let members = CommentMention.choices([person], excluding: me.userID)
+    for start in [3, 8] {
+        let input = NSMutableAttributedString(string: "  📝 @min @min ")
+        CommentDraft.mark(NSRange(location: start + 2, length: 4), for: person.userID, in: input)
+        let draft = CommentDraft(body: input.string, recipients: members, storage: input)
+        let operation = CommentOperation(id: id, threadID: id, documentID: doc, anchor: anchor,
+                                         body: draft.body.trimmingCharacters(in: .whitespacesAndNewlines),
+                                         mentions: draft.mentions, mentionRanges: draft.submittedRanges)
+        try operation.validate()
+        let event = CommentEvent(operation: operation, author: me)
+        let restored = try JSONDecoder().decode(CommentEvent.self, from: JSONEncoder().encode(event))
+        var thread = CommentThread(id: id, documentID: doc, anchor: anchor, userID: person.userID)
+        try thread.apply(restored, delivery: .sent, seen: false)
+        let edit = CommentDraft(message: thread.messages[0], members: [person])
+        precondition(edit.marks.map(\.range.location) == [start])
+        composer.restore(edit, reply: false, editing: true)
+        composer.input.insertText("", replacementRange: NSRange(location: start, length: 4))
+        precondition(composer.draft.mentions.isEmpty && composer.draft.submittedRanges == nil)
+        composer.input.undoManager?.undo()
+        precondition(composer.draft.submittedRanges == operation.mentionRanges)
+
+        // A legacy server echoes the submitted body and recipient, without the optional ranges.
+        var legacy = operation
+        legacy.mentionRanges = nil
+        var echo = CommentEvent(operation: legacy, author: me)
+        try echo.confirm(operation)
+        precondition(echo.operation.mentionRanges == operation.mentionRanges)
+        var different = operation
+        different.mentionRanges = [CommentMentionRange(range: NSRange(location: 11 - start, length: 4), recipient: 0)]
+        do {
+            try echo.confirm(different)
+            throw WorkspaceIssue("같은 댓글의 다른 멘션 위치를 승인했습니다.")
+        } catch SyncFailure.invalid {}
+    }
+}

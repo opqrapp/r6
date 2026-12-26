@@ -25,6 +25,7 @@ struct CommentMessage: Equatable, Sendable {
     var canDiscard: Bool { unsentReply && delivery == .failed }
     fileprivate(set) var body: String
     fileprivate(set) var mentions: [String]
+    fileprivate(set) var mentionRanges: [CommentMentionRange]?
     fileprivate(set) var delivery: CommentDelivery
     fileprivate(set) var edited = false
     fileprivate(set) var deleted = false
@@ -86,6 +87,7 @@ struct CommentThread: Equatable, Sendable {
                 messages[index].edited = false
                 messages[index].body = "삭제된 댓글"
                 messages[index].mentions = []
+                messages[index].mentionRanges = nil
             } else if let body = operation.body {
                 if operation.mentions.contains(userID) && !messages[index].mentions.contains(userID) {
                     messages[index].seen = seen
@@ -93,6 +95,7 @@ struct CommentThread: Equatable, Sendable {
                 messages[index].edited = true
                 messages[index].body = body
                 messages[index].mentions = operation.mentions
+                messages[index].mentionRanges = operation.mentionRanges
             }
         } else {
             guard let body = operation.body else { throw WorkspaceStoreError.corrupt }
@@ -100,7 +103,7 @@ struct CommentThread: Equatable, Sendable {
             messages.append(CommentMessage(id: operation.id, authorID: event.authorID, authorEmail: event.authorEmail,
                                            createdAt: event.createdAt, unsentReply: operation.anchor == nil && delivery != .sent,
                                            body: body, mentions: operation.mentions,
-                                           delivery: delivery, seen: seen))
+                                           mentionRanges: operation.mentionRanges, delivery: delivery, seen: seen))
         }
     }
 }
@@ -113,6 +116,7 @@ struct CommentOperation: Codable, Equatable, Sendable {
     var anchor: CommentAnchor?
     var body: String?
     var mentions: [String] = []
+    var mentionRanges: [CommentMentionRange]?
     var resolved: Bool?
     var targetID: String?
     var deleted: Bool?
@@ -128,7 +132,7 @@ struct CommentOperation: Codable, Equatable, Sendable {
         }
         if let deleted, !deleted || targetID == nil { throw SyncFailure.invalid }
         if resolved != nil || deleted != nil {
-            guard anchor == nil, body == nil, mentions.isEmpty else { throw SyncFailure.invalid }
+            guard anchor == nil, body == nil, mentions.isEmpty, mentionRanges == nil else { throw SyncFailure.invalid }
             return
         }
         guard let body, body.utf8.count <= 16 << 10, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -141,11 +145,12 @@ struct CommentOperation: Codable, Equatable, Sendable {
               mentions.allSatisfy({ UUID(uuidString: $0)?.uuidString == $0 }) else {
             throw WorkspaceIssue("댓글 하나에 최대 16명을 멘션할 수 있습니다.")
         }
+        if let mentionRanges { try CommentMentionRange.validate(mentionRanges, body: body, recipients: mentions.count) }
     }
 }
 
 struct CommentEvent: Codable, Sendable {
-    let operation: CommentOperation
+    private(set) var operation: CommentOperation
     let seq: Int64
     let authorID: String
     let authorEmail: String
@@ -157,6 +162,16 @@ struct CommentEvent: Codable, Sendable {
         authorID = author.userID
         authorEmail = author.email
         createdAt = Date()
+    }
+
+    mutating func confirm(_ pending: CommentOperation) throws {
+        // Older servers echo only the IDs. Keep this Mac's exact selections for the same bytes.
+        if operation.mentionRanges == nil, let marks = pending.mentionRanges {
+            guard let body = operation.body, let sent = pending.body,
+                  body.utf8.elementsEqual(sent.utf8) else { throw SyncFailure.invalid }
+            operation.mentionRanges = marks
+        }
+        guard operation == pending else { throw SyncFailure.invalid }
     }
 
     private enum CodingKeys: CodingKey { case seq, authorID, authorEmail, createdAt }

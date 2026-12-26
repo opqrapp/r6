@@ -168,7 +168,7 @@ struct CommentStore {
             try ensureCurrent()
             try install()
             var last = try cursor()
-            for event in events {
+            for var event in events {
                 let (next, overflow) = last.addingReportingOverflow(1)
                 guard !overflow, event.seq == next else { throw SyncFailure.invalid }
                 let op = event.operation
@@ -176,8 +176,10 @@ struct CommentStore {
                 if let existing = try db.query("SELECT event FROM comment_log WHERE scope=? AND id=?", [scope, op.id], {
                     try JSONDecoder().decode(CommentEvent.self, from: Data($0.string(0).utf8))
                 }).first {
-                    guard existing.seq == 0, existing.authorID == userID, event.authorID == userID,
-                          existing.operation == op else { throw SyncFailure.invalid }
+                    guard existing.seq == 0, existing.authorID == userID, event.authorID == userID else {
+                        throw SyncFailure.invalid
+                    }
+                    try event.confirm(existing.operation)
                     try db.run("DELETE FROM comment_log WHERE scope=? AND id=?", [scope, op.id])
                 }
                 if op.anchor == nil {
