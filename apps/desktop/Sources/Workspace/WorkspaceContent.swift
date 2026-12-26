@@ -187,7 +187,12 @@ final class WorkspaceContent {
 
     func copy(_ text: String, to board: NSPasteboard, workspace: String?) -> Bool {
         let parts = parts(in: text)
-        let plain = parts.map { $0.text ?? "[\($0.name ?? "첨부")]" }.joined()
+        // In the plain fallback a filename must not create extra outline rows.
+        let plain = parts.map { part in
+            if let text = part.text { return text }
+            let name = (part.name ?? "첨부").split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            return "[" + name.joined(separator: " ") + "]"
+        }.joined()
         guard board.setString(plain, forType: .string) else { return false }
         Self.copied = nil
         if let workspace, parts.contains(where: { $0.type != .text }) {

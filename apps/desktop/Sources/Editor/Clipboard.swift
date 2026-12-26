@@ -28,7 +28,7 @@ extension OutlineEditor {
     }
 
     // Like attachments, formatting follows the in-app copy only until the pasteboard changes.
-    private static var copiedRows: (board: NSPasteboard.Name, change: Int, rows: [CopiedRow])?
+    private static var copiedRows: (board: NSPasteboard.Name, change: Int, rows: [CopiedRow], cut: Bool)?
 
     private func wholeRows() -> [CopiedRow] {
         if isOutlineMode {
@@ -98,7 +98,7 @@ extension OutlineEditor {
         guard workspace?.copy(plain, to: board, workspace: workspaceID) ?? board.setString(plain, forType: .string)
         else { return false }
         let rows = wholeRows()
-        if !rows.isEmpty { Self.copiedRows = (board.name, board.changeCount, rows) }
+        if !rows.isEmpty { Self.copiedRows = (board.name, board.changeCount, rows, false) }
         return true
     }
 
@@ -111,7 +111,24 @@ extension OutlineEditor {
         finishComposition()
         guard isEditable else { return }
         if !isOutlineMode && !selectsWholeParagraphs && selectedParts.contains(where: protect) { return }
-        if copySelection() { delete(sender) }
+        guard copySelection() else { return }
+        // Cutting the whole document must leave a neutral insertion point, even
+        // when the first or the final empty row is a code block.
+        guard !isOutlineMode, focusID == nil, selectedRanges.count == 1,
+              lines.count > 1, lines.count == outline.rows.count,
+              selectedRange() == NSRange(location: 0, length: textStorage?.length ?? 0) else {
+            let old = outline
+            delete(sender)
+            if old !== outline { Self.copiedRows?.cut = true }
+            return
+        }
+        do {
+            let last = lines.index(before: lines.endIndex)
+            guard let (tree, id) = try outline.editing(.deleteRows, 0...last) else { return }
+            replaceTree(tree, at: Selection(id, 0), name: "오려두기")
+        } catch {
+            presentError(error)
+        }
     }
 
     private func pasteRows(_ text: String, styles: [PastedRow] = []) -> Bool {
@@ -127,7 +144,9 @@ extension OutlineEditor {
             }
             let depth = tree.rows[at].depth
             let last = tree.rows[at..<(at + parts.count)].last { $0.depth == depth }
-            let selected = Selection(id, 0, through: last?.id, outline: true, reversed: false)
+            let selected = isOutlineMode
+                ? Selection(id, 0, through: last?.id, outline: true, reversed: false)
+                : Selection(outline.rows[at].id, 0)
             replaceTree(tree, at: selected, name: "행 붙여넣기")
             return true
         } catch {
@@ -163,9 +182,14 @@ extension OutlineEditor {
         let copy = Self.copiedRows
         let matched = copy?.board == board.name && copy?.change == board.changeCount
         let paste = rowPaste(text, copied: matched ? copy?.rows ?? [] : [])
-        if isOutlineMode { return pasteRows(paste.text, styles: paste.rows) }
-        // Only a selection inside one code block treats a copied branch as literal code.
         let last = line(at: NSMaxRange(range))
+        // A copied paragraph is literal inside code. A cut paragraph can be
+        // restored before the block when the caret is at its beginning.
+        let destination = outline.rows[lines[last].row]
+        let canInsert = destination.style != .code || (copy?.cut == true && destination.id != focusID)
+        if isOutlineMode || (paste.beforeRow && canInsert) {
+            return pasteRows(paste.text, styles: paste.rows)
+        }
         if selectedRanges.count == 1, lines[last].controls.style == .code,
            line(at: range.location) == last || paste.rows.isEmpty {
             replace(range, with: text)

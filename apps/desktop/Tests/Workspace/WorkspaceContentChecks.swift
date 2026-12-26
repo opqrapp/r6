@@ -137,5 +137,68 @@ func checkWorkspaceContent() throws {
     editor.undo(nil)
     saved = try editor.workspaceRows()
     precondition(saved == [block, second])
+    try checkWorkspaceBlockCut(editor)
     print("워크스페이스 첨부, 행 ID, 여러 줄 코드, 한글 조합, 잘라내기와 실행 취소 통과")
+}
+
+@MainActor
+private func checkWorkspaceBlockCut(_ editor: OutlineEditor) throws {
+    let file = WorkspacePart(type: .file, assetID: "pdf", name: "검토\n시안.pdf")
+    let header = WorkspacePart(type: .style, style: .code, language: "swift")
+    let body = WorkspacePart(type: .text, text: "코드\n\t👩🏽‍💻\u{e000}")
+    let block = WorkspaceRow(depth: 0, content: [header, body, file])
+    let task = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .checked), .init(type: .text, text: "검토")])
+    let empty = WorkspaceRow(depth: 1, content: [header, .init(type: .text, text: "")])
+    let child = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "자식")])
+    for original in [[block, task, child], [task, empty]] {
+        try editor.loadWorkspace(original)
+        editor.selectAll(nil)
+        editor.cut(nil)
+        precondition(editor.string.isEmpty && editor.outline.rows.map(\.style) == [.normal])
+        editor.paste(nil)
+        let pasted = try editor.workspaceRows()
+        precondition(pasted.map(\.depth) == original.map(\.depth))
+        precondition(pasted.map(\.content) == original.map(\.content))
+        editor.undo(nil)
+        editor.undo(nil)
+        let restored = try editor.workspaceRows()
+        precondition(restored == original)
+    }
+
+    let other = WorkspaceRow(depth: 0, content: [header, .init(type: .text, text: "다음")])
+    for next in [task, other] {
+        let original = [block, next, child]
+        try editor.loadWorkspace(original)
+        editor.selectParagraph(nil)
+        let selected = editor.selectedRange()
+        editor.cut(nil)
+        editor.paste(nil)
+        let pasted = try editor.workspaceRows()
+        precondition(pasted.first?.content == block.content && Array(pasted.dropFirst()) == [next, child])
+        precondition(!editor.isOutlineMode && editor.selectedRange() == NSRange(location: selected.length, length: 0))
+        editor.undo(nil)
+        let cut = try editor.workspaceRows()
+        precondition(cut == [next, child] && editor.selectedRange().location == 0)
+        editor.undo(nil)
+        let restored = try editor.workspaceRows()
+        precondition(restored == original && editor.selectedRange() == selected)
+    }
+
+    // A regular copy at column zero is still literal code, even in the same document.
+    try editor.loadWorkspace([task, other])
+    editor.selectParagraph(nil)
+    editor.copy(nil)
+    editor.setSelectedRange(NSRange(location: editor.lines[1].start, length: 0))
+    editor.paste(nil)
+    precondition(editor.outline.rows.map(\.storedText) == ["검토", "검토\n다음"])
+
+    try editor.loadWorkspace([block, task])
+    editor.selectAll(nil)
+    editor.copy(nil)
+    editor.workspaceID = UUID().uuidString
+    try editor.loadWorkspace([WorkspaceRow(depth: 0, content: [])])
+    editor.paste(nil)
+    let crossSpace = try editor.workspaceRows()
+    precondition(crossSpace.count == 2 && crossSpace[1].content == task.content)
+    precondition(crossSpace[0].content == [header, .init(type: .text, text: body.text! + "[검토 시안.pdf]")])
 }

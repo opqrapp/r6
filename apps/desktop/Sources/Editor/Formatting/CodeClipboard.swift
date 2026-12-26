@@ -7,8 +7,10 @@ extension OutlineEditor {
         let language: String?
         let depth: Int
         let breaks: Int
+        let isSeparator: Bool
 
         init() {
+            isSeparator = true
             style = .normal
             language = nil
             depth = 0
@@ -16,6 +18,7 @@ extension OutlineEditor {
         }
 
         init(_ row: Row, base: Int) {
+            isSeparator = false
             style = row.style
             language = row.language
             depth = max(0, row.depth - base)
@@ -37,21 +40,24 @@ extension OutlineEditor {
 
     // Keep leading whitespace and code breaks out of the indentation parser.
     // Ordinary text can go through unchanged, including identical replacements.
-    func rowPaste(_ text: String, copied: [CopiedRow]) -> (text: String, rows: [PastedRow]) {
-        guard !copied.isEmpty else { return (text, []) }
+    func rowPaste(_ text: String, copied: [CopiedRow]) -> (text: String, rows: [PastedRow], beforeRow: Bool) {
+        let plain = (text, [PastedRow](), false)
+        guard let tail = copied.last else { return plain }
+        var beforeRow = tail.isSeparator
         if !isOutlineMode {
             let range = selectedRange()
             let last = lines[line(at: NSMaxRange(range))]
-            guard selectedRanges.count == 1, range.location == lines[line(at: range.location)].start,
-                  NSMaxRange(range) == last.start + outline.rows[last.row].text.utf16.count else { return (text, []) }
+            guard selectedRanges.count == 1, range.location == lines[line(at: range.location)].start else { return plain }
+            beforeRow = beforeRow && range.length == 0
+            guard beforeRow || NSMaxRange(range) == last.start + outline.rows[last.row].text.utf16.count else { return plain }
         }
         var remaining = text.split(separator: "\n", omittingEmptySubsequences: false)[...]
         var hierarchy: [String] = []
         var rows: [PastedRow] = []
         for row in copied {
-            guard row.breaks < remaining.count, let line = remaining.first else { return (text, []) }
+            guard row.breaks < remaining.count, let line = remaining.first else { return plain }
             let prefix = String(repeating: "\t", count: row.depth)
-            guard line.hasPrefix(prefix) else { return (text, []) }
+            guard line.hasPrefix(prefix) else { return plain }
             let body = line.dropFirst(row.depth)
             let literal: String?
             if row.style == .code || body.first?.isWhitespace == true {
@@ -65,7 +71,13 @@ extension OutlineEditor {
             rows.append(PastedRow(style: row.style, language: row.language, literal: literal))
             remaining.removeFirst(row.breaks + 1)
         }
-        guard remaining.isEmpty else { return (text, []) }
-        return (hierarchy.joined(separator: "\n"), rows)
+        guard remaining.isEmpty else { return plain }
+        // The copied newline ends the preceding paragraph. Keep the destination
+        // row and its children in place instead of recreating them from its text.
+        if beforeRow {
+            hierarchy.removeLast()
+            rows.removeLast()
+        }
+        return (hierarchy.joined(separator: "\n"), rows, beforeRow)
     }
 }
