@@ -221,6 +221,10 @@ func (s *server) sendPage(w http.ResponseWriter, r *http.Request, ws catalog.Wor
 	} else {
 		batch, err = readPage(r.Context(), dir, after)
 	}
+	// Access can end while waiting for a slot, even for an up-to-date cursor.
+	if !s.recheck(w, r) {
+		return true
+	}
 	if err != nil {
 		fault(w, err)
 		return true
@@ -229,9 +233,6 @@ func (s *server) sendPage(w http.ResponseWriter, r *http.Request, ws catalog.Wor
 		return false
 	}
 	if len(batch.Events) > 0 {
-		if !s.recheck(w, r) {
-			return true
-		}
 		s.transfers.Add(1)
 		defer s.transfers.Add(-1)
 	}

@@ -275,9 +275,16 @@ func TestMembershipRevokedBeforeDeliveringPage(t *testing.T) {
 	dir := filepath.Join(h.root, space.SourceID)
 	// Simulate revocation between the first authorization and the read slot.
 	sqlExec(t, fixtureDB(t, h), "DELETE FROM memberships WHERE user_id=? AND organization_id=?", b.UserID, a.PersonalOrganizationID)
-	doc, discussion := httptest.NewRecorder(), httptest.NewRecorder()
-	h.sendPage(doc, req, space, dir, 0, true)
-	h.sendComments(discussion, req, space, dir, 0, true)
-	expect(t, doc, 404)
-	expect(t, discussion, 404)
+	// Each stream has one event. Revocation wins over a full page, an empty page and a cursor error.
+	for _, after := range []int64{0, 1, 2} {
+		for _, allowEmpty := range []bool{false, true} {
+			t.Run(fmt.Sprintf("after=%d/allowEmpty=%t", after, allowEmpty), func(t *testing.T) {
+				doc, discussion := httptest.NewRecorder(), httptest.NewRecorder()
+				h.sendPage(doc, req, space, dir, after, allowEmpty)
+				h.sendComments(discussion, req, space, dir, after, allowEmpty)
+				expect(t, doc, 404)
+				expect(t, discussion, 404)
+			})
+		}
+	}
 }
