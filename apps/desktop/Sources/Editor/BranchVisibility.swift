@@ -11,15 +11,18 @@ extension OutlineEditor {
 
         // Undo can rewind the row allocator. Keep absent folds with their undo
         // action so an unrelated new row cannot inherit a recycled ID's fold.
-        mutating func takeMissingFolds(in rows: [Row]) -> Set<UInt64> {
-            guard !folded.isEmpty else { return [] }
+        mutating func removeMissingFolds(in rows: [Row]) {
+            guard !folded.isEmpty else { return }
             var missing = folded
             for row in rows {
                 missing.remove(row.id)
-                if missing.isEmpty { return [] }
+                if missing.isEmpty { return }
             }
             folded.subtract(missing)
-            return missing
+        }
+
+        mutating func expand(_ ids: Set<UInt64>) {
+            folded.subtract(ids)
         }
 
         mutating func restoreFolds(_ ids: Set<UInt64>) {

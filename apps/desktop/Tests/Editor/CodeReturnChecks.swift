@@ -99,6 +99,7 @@ private func checkUnwrapParent() throws {
     for folded in [false, true] {
         try editor.loadWorkspace(source)
         if folded { editor.collapseRow(nil) }
+        let visible = editor.string
         editor.deleteBackward(nil)
         let saved = try editor.workspaceRows()
         precondition(editor.string == "한\n\t글\n\n완료\n\u{fffc}")
@@ -106,10 +107,11 @@ private func checkUnwrapParent() throws {
         precondition(saved[0].id == code.id && saved.suffix(2) == [child, file])
         editor.undo(nil)
         let original = try editor.workspaceRows()
-        precondition(original == source)
+        precondition(original == source && editor.string == visible)
+        precondition(editor.lines[0].controls.collapsed == folded)
         editor.redo(nil)
         let repeated = try editor.workspaceRows()
-        precondition(repeated == saved)
+        precondition(repeated == saved && !editor.lines[0].controls.collapsed)
     }
 }
 

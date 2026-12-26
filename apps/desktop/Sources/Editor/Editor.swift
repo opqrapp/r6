@@ -231,17 +231,23 @@ class OutlineEditor: NSTextView {
     }
 
     func replaceTree(_ tree: Outline, at caret: Selection, name: String, original: Selection? = nil,
-                     motion: RowMotion.Change? = nil, scrollToCaret: Bool = true, restoringIDs: [UInt64: String]? = nil) {
+                     motion: RowMotion.Change? = nil, scrollToCaret: Bool = true, restoringIDs: [UInt64: String]? = nil,
+                     expanding: Set<UInt64> = [], collapsing: Set<UInt64> = []) {
         let previous = outline
         let before = original ?? selection()
         let ids = workspace?.ids
         if let restoringIDs { workspace?.ids = restoringIDs } else { workspace?.updateIDs(tree.rows) }
+        let folded = visibility.folded
+        visibility.expand(expanding)
+        visibility.restoreFolds(collapsing)
         present(tree, at: caret, motion: motion, scrollToCaret: scrollToCaret)
-        let missing = visibility.takeMissingFolds(in: tree.rows)
+        visibility.removeMissingFolds(in: tree.rows)
+        // Replay only folds changed by the edit. The user can toggle unrelated branches later.
+        let opened = folded.subtracting(visibility.folded)
+        let closed = visibility.folded.subtracting(folded)
         record(name) { editor in
-            editor.visibility.restoreFolds(missing)
             editor.replaceTree(previous, at: before, name: name, motion: motion,
-                               scrollToCaret: scrollToCaret, restoringIDs: ids)
+                               scrollToCaret: scrollToCaret, restoringIDs: ids, expanding: closed, collapsing: opened)
         }
         onWorkspaceChange?()
     }
