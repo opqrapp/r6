@@ -43,6 +43,7 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
           !view.spaces.frame.intersects(view.newSpace.frame), panel.organizationID == group.id,
           library.profile.managedOrganization(group.id) == group else { throw SyncFailure.invalid }
 
+    try await checkDuplicateAddresses(view, window: window, group: group, library: library)
     view.add.performClick(nil)
     try await answerOrganizationSheet(window, "추가", input: "A@example.invalid")
     try await eventuallyShared("멤버 추가") { view.members.count == 2 && view.canChange }
@@ -249,13 +250,38 @@ private func checkMembershipRemoval(_ app: WorkspaceApplication, owner: Workspac
 }
 
 @MainActor
-private func answerOrganizationSheet(_ window: NSWindow, _ title: String, input: String? = nil) async throws {
+private func checkDuplicateAddresses(_ view: OrganizationSidebar, window: NSWindow, group: AccountOrganization,
+                                     library: WorkspaceLibrary) async throws {
+    let original = view.members
+    defer { view.show(original, in: group.id, library: library) }
+    let pair = ["ABCDEF01", "ABCDEF11"].map {
+        OrganizationMember(userID: $0 + "-0000-4000-8000-000000000000", email: "same@example.invalid", role: "member")
+    }
+    view.show(original + pair, in: group.id, library: library)
+    for person in pair {
+        let label = "\(person.email) · \(person.userID.prefix(7))"
+        guard let row = view.members.firstIndex(of: person),
+              let cell = view.roster.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView,
+              cell.textField?.stringValue == label, cell.toolTip?.contains(label) == true,
+              let remove = cell.subviews.compactMap({ $0 as? NSButton }).first,
+              remove.accessibilityLabel()?.contains(label) == true else { throw SyncFailure.invalid }
+        remove.performClick(nil)
+        try await answerOrganizationSheet(window, "취소", account: label)
+    }
+}
+
+@MainActor
+private func answerOrganizationSheet(_ window: NSWindow, _ title: String, input: String? = nil,
+                                     account: String? = nil) async throws {
     try await eventuallyShared("조직 확인 창 열기 · " + title) { window.attachedSheet?.isVisible == true }
     guard let sheet = window.attachedSheet, let content = sheet.contentView else { throw SyncFailure.invalid }
     func controls(_ view: NSView) -> [NSControl] {
         view.subviews.compactMap { $0 as? NSControl } + view.subviews.flatMap { controls($0) }
     }
     let items = controls(content)
+    if let account, !items.compactMap({ $0 as? NSTextField }).contains(where: { $0.stringValue.contains(account) }) {
+        throw WorkspaceIssue("내보내기 확인창에서 같은 이메일을 쓰는 멤버를 구분할 수 없습니다.")
+    }
     if let input {
         guard let field = items.compactMap({ $0 as? NSTextField }).first(where: { $0.isEditable }) else {
             throw WorkspaceIssue("조직 입력란을 찾지 못했습니다.")

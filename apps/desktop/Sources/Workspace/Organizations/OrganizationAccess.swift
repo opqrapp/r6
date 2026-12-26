@@ -9,11 +9,14 @@ extension AccountProfile {
 
     // Different administrators may choose the same name. Keep actions bound to the full ID.
     func organizationTitle(_ group: AccountOrganization) -> String {
-        guard organizations.contains(where: { $0.id != group.id && $0.name == group.name }) else {
-            return group.name
-        }
-        if group.id == personalOrganizationID { return group.name + " (나)" }
-        return "\(group.name) · \(group.id.prefix(6))"
+        let matches = organizations.filter { $0.id != group.id && $0.name == group.name }
+        guard !matches.isEmpty else { return group.name }
+        let personal = group.id == personalOrganizationID
+        let suffix = personal ? "나" : shortID(group.id, among: matches.map(\.id))
+        let title = personal ? group.name + " (나)" : "\(group.name) · \(suffix)"
+        // Names cannot contain "/". Keep the distinction visible even when the middle is elided.
+        if organizations.contains(where: { $0.name == title }) { return "\(suffix) / \(group.name)" }
+        return title
     }
 }
 

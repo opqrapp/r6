@@ -14,6 +14,7 @@ func checkWorkspaceExplorerMenus() throws {
                                    personalOrganizationID: personal.id, organizations: [personal, team, another])
     precondition(duplicate.organizationTitle(team) != duplicate.organizationTitle(another))
     precondition(duplicate.organizationTitle(personal) == personal.name)
+    try checkOrganizationTitles(profile, personal: personal)
     let library = try WorkspaceLibrary(api: api, profile: profile, offline: false, applicationSupport: base)
     let space = AccountWorkspace(id: UUID().uuidString, organizationID: team.id, name: "자료", published: true,
                                  canMigrateLocalV2: false, revision: 0, deleted: false, isDefault: true, canManage: true)
@@ -73,6 +74,26 @@ func checkWorkspaceExplorerMenus() throws {
     precondition(panel.workspaceMenu(for: choice).items.map(\.isEnabled) == [true, false, false])
     precondition(panel.explorerAddMenu().items.prefix(2).allSatisfy { !$0.isEnabled })
     try checkOrganizationWorkspaceAccess(library, in: base, previous: choice)
+}
+
+private func checkOrganizationTitles(_ profile: AccountProfile, personal: AccountOrganization) throws {
+    func group(_ prefix: String, _ name: String) -> AccountOrganization {
+        AccountOrganization(id: prefix + "-0000-4000-8000-000000000000", name: name, role: "member")
+    }
+    let long = try AccountAPI.organizationName(String(repeating: "팀", count: 60))
+    let groups = [personal, group("ABCDEF01", "연구회"), group("ABCDEF11", "연구회"),
+                  group("12345678", "연구회 · ABCDEF0"), group("22345678", "개인"), group("32345678", "개인 (나)"),
+                  group("42345678", long), group("52345678", long)]
+    func titles(_ list: [AccountOrganization]) -> [String] {
+        let account = AccountProfile(userID: profile.userID, email: profile.email,
+                                     personalOrganizationID: personal.id, organizations: list)
+        return groups.map(account.organizationTitle)
+    }
+    let labels = titles(groups)
+    precondition(labels == titles(groups.reversed()) && Set(labels).count == groups.count)
+    precondition(labels[1] == "ABCDEF0 / 연구회" && labels[2] == "연구회 · ABCDEF1")
+    precondition(labels[3] == groups[3].name && labels[5] == groups[5].name)
+    precondition(labels[6] == long + " · 423456")
 }
 
 @MainActor

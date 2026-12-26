@@ -47,7 +47,7 @@ extension OrganizationSidebar: NSTableViewDataSource, NSTableViewDelegate {
         guard members.indices.contains(row) else { return nil }
         let person = members[row]
         let me = person.userID == profile.userID
-        let cell = OrganizationMemberCell(person, me: me, email: me ? profile.email : person.email)
+        let cell = OrganizationMemberCell(person, in: members, ownEmail: me ? profile.email : nil)
         if canManage && !me && person.role == "member" {
             cell.allowRemoval(enabled: canChange) { [weak self] in self?.confirmRemoval(person) }
         }
@@ -67,7 +67,7 @@ private final class OrganizationCell: NSTableCellView {
         icon.symbolConfiguration = .init(pointSize: 13, weight: .medium)
         icon.contentTintColor = .secondaryLabelColor
         let label = NSTextField(labelWithString: title)
-        label.lineBreakMode = title == group.name ? .byTruncatingTail : .byTruncatingMiddle
+        label.lineBreakMode = .byTruncatingMiddle
         label.font = .systemFont(ofSize: 13, weight: .medium)
         role.stringValue = group.role == "admin" ? "관리자" : "멤버"
         role.alignment = .right
@@ -96,19 +96,21 @@ private final class OrganizationMemberCell: NSTableCellView {
     private let remove = WorkspaceButton()
     private var onRemove: (() -> Void)?
 
-    init(_ member: OrganizationMember, me: Bool, email: String) {
-        person = PresencePerson(clientID: member.userID, userID: member.userID, email: email, role: nil)
+    init(_ member: OrganizationMember, in members: [OrganizationMember], ownEmail: String?) {
+        let title = member.accountLabel(in: members, email: ownEmail)
+        person = PresencePerson(clientID: member.userID, userID: member.userID, email: ownEmail ?? member.email, role: nil)
         super.init(frame: .zero)
-        let label = NSTextField(labelWithString: email)
+        let label = NSTextField(labelWithString: title)
         label.lineBreakMode = .byTruncatingMiddle
         label.font = .systemFont(ofSize: 12, weight: .medium)
         textField = label
-        detail.stringValue = (member.role == "admin" ? "관리자" : "멤버") + (me ? " · 나" : "")
+        detail.stringValue = (member.role == "admin" ? "관리자" : "멤버") + (ownEmail == nil ? "" : " · 나")
         detail.textColor = .secondaryLabelColor
         detail.font = .systemFont(ofSize: 11)
         addSubview(label)
         addSubview(detail)
-        toolTip = "\(email) · \(detail.stringValue)"
+        toolTip = "\(title) · \(detail.stringValue)"
+        remove.toolTip = "\(title) 조직에서 내보내기"
         setAccessibilityLabel(toolTip)
     }
 
@@ -121,7 +123,6 @@ private final class OrganizationMemberCell: NSTableCellView {
         remove.isBordered = false
         remove.imagePosition = .imageOnly
         remove.contentTintColor = .secondaryLabelColor
-        remove.toolTip = "\(person.email) 조직에서 내보내기"
         remove.setAccessibilityLabel(remove.toolTip)
         remove.target = self
         remove.action = #selector(removePerson)

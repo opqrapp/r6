@@ -38,8 +38,9 @@ extension OrganizationSidebar {
     func confirmRemoval(_ person: OrganizationMember) {
         guard canChange, canManage, let group = selected, person.role == "member",
               members.contains(person), person.userID != panel?.explorerLibrary?.api.userID else { return }
+        let label = person.accountLabel(in: members)
         confirm("‘\(selectedTitle)’에서 멤버를 내보낼까요?",
-                "\(person.email) 계정은 이 조직의 모든 워크스페이스에 접근할 수 없게 됩니다. 이미 받은 사본은 기기에 남을 수 있습니다.",
+                "\(label) 계정은 이 조직의 모든 워크스페이스에 접근할 수 없게 됩니다. 이미 받은 사본은 기기에 남을 수 있습니다.",
                 button: "내보내기", change: .remove(person, from: group))
     }
 
