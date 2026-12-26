@@ -70,12 +70,14 @@ final class CommentShortcut: NSView {
         guard canComment, let editor, editor.isEditable, let body = superview, window?.firstResponder === editor,
               !editor.isOutlineMode, editor.selectedRange().length > 0, let anchor = editor.selectedCommentAnchor,
               let rect = editor.commentRects(for: anchor, near: nil)?.target else { return }
-        let target = body.convert(rect, from: editor).intersection(body.bounds)
+        let clip = editor.enclosingScrollView?.contentView
+        let area = clip.map { body.convert($0.bounds, from: $0) } ?? body.bounds
+        let target = body.convert(rect, from: editor).intersection(area)
         guard !target.isEmpty else { return }
-        let x = max(6, min(target.midX - frame.width / 2, body.bounds.width - frame.width - 6))
-        let above = min(target.maxY + 5, body.bounds.height - frame.height - 1)
+        let x = max(area.minX + 6, min(target.midX - frame.width / 2, area.maxX - frame.width - 6))
+        let above = min(target.maxY + 5, area.maxY - frame.height - 1)
         let y = above >= target.maxY + 1 ? above : target.minY - frame.height - 5
-        guard y >= 0 else { return }
+        guard y >= area.minY else { return }
         setFrameOrigin(NSPoint(x: x.rounded(), y: y.rounded()))
         isHidden = false
     }

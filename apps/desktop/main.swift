@@ -100,7 +100,8 @@ file.command("파일 첨부…", #selector(WorkspaceWindow.attachFile(_:)))
 file.addItem(.separator())
 file.command("새 개요 파일", #selector(NSDocumentController.newDocument(_:)))
 file.addItem(.separator())
-file.command("닫기", #selector(NSWindow.performClose(_:)), "w")
+file.command("닫기", #selector(NSWindow.closePaneOrWindow(_:)), "w")
+file.command("윈도우 닫기", #selector(NSWindow.performClose(_:)), "w", [.shift, .command])
 file.command("저장…", #selector(NSDocument.save(_:)), "s")
 file.command("다른 이름으로 저장…", #selector(NSDocument.saveAs(_:)), "s", [.command, .shift])
 
@@ -166,6 +167,8 @@ view.command("찾기…", #selector(WorkspaceWindow.quickMove(_:)), "k")
 view.command("사이드바 가리기", #selector(WorkspaceWindow.toggleNavigation(_:)), "s", [.control, .command])
 view.command("탐색기에서 보기", #selector(WorkspaceWindow.revealCurrentDocument(_:)))
 view.command("댓글 보기", #selector(WorkspaceWindow.toggleComments(_:)))
+
+menu("탭과 패널").installPaneCommands()
 
 let windows = menu("윈도우")
 windows.command("최소화", #selector(NSWindow.performMiniaturize(_:)), "m")

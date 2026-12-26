@@ -10,7 +10,6 @@ struct FindSource: Sendable {
     }
 
     struct Editing: Sendable {
-        let document: String
         let content: WorkspaceContent.Export
         let rows: OutlineRows
     }
@@ -42,7 +41,7 @@ struct FindSource: Sendable {
         return paths
     }
 
-    func local(editing: Editing?) async throws -> FindSnapshot {
+    func local(editing: [String: Editing]?) async throws -> FindSnapshot {
         guard let copy else { return FindSnapshot() }
         let store = try WorkspaceStore(url: copy.url, create: false, readOnly: true)
         return try store.db.transaction(write: false) {
@@ -63,7 +62,7 @@ struct FindSource: Sendable {
                 try Task.checkCancellation()
                 guard let path = paths[entry.id] else { continue }
                 let rows: [WorkspaceRow]
-                if let editing, editing.document == entry.id {
+                if let editing = editing?[entry.id] {
                     rows = try editing.content.rows(editing.rows)
                     result.pendingDocuments.insert(entry.id)
                 } else {

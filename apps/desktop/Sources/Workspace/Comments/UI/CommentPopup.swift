@@ -91,7 +91,12 @@ final class CommentPopup: NSObject {
             else if owner.window?.isVisible == true { onDismiss?() }
             return
         }
-        let frame = CommentPlacement.frame(in: detail.body.frame,
+        let clip = editor.enclosingScrollView?.contentView
+        let visible = clip.map { detail.convert($0.bounds, from: $0) } ?? detail.body.frame
+        // A very short split has no room for the quote and the reply field together.
+        let fits = visible.width >= CommentPanel.width && visible.height >= 300
+        let area = fits ? visible : detail.body.frame
+        let frame = CommentPlacement.frame(in: area,
                                            target: detail.convert(rects.target, from: editor),
                                            selection: detail.convert(rects.selection, from: editor),
                                            line: detail.convert(rects.line, from: editor),

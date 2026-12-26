@@ -145,11 +145,13 @@ final class FindSession {
     }
 
     private func read(_ source: FindSource, window: WorkspaceWindow?) async {
-        var editing: FindSource.Editing?
-        if let window, window.store.url.path == source.copy?.url.path, window.store.id == source.copy?.localID,
-           let id = window.currentID, let editor = window.editor,
-           let content = editor.workspace?.export, window.window?.isDocumentEdited == true {
-            editing = .init(document: id, content: content, rows: editor.outline.rows)
+        var editing = [String: FindSource.Editing]()
+        if let window, window.store.url.path == source.copy?.url.path, window.store.id == source.copy?.localID {
+            for session in window.panes.sessions where session.dirty {
+                guard source.documentID == nil || source.documentID == session.id,
+                      let content = session.editor.workspace?.export else { continue }
+                editing[session.id] = .init(content: content, rows: session.editor.outline.rows)
+            }
         }
         do {
             let snapshot = try await source.local(editing: editing)

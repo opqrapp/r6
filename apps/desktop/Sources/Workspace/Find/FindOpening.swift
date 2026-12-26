@@ -79,11 +79,12 @@ extension WorkspaceWindow {
     // selected message or a new row catches up.
     private func revealAfterSync(_ hit: FindHit, in target: WorkspaceWindow, app: WorkspaceApplication,
                                  library: WorkspaceLibrary, request: UUID, following: Bool) async throws {
+        let pane = target.paneLayout.activePane
         var original = target.currentID
         target.syncUI.requestChanges()
         for attempt in 0...30 {
             try app.requireCurrent(library)
-            guard finding.opening == request, target.currentID == original,
+            guard finding.opening == request, target.currentID == original, target.paneLayout.activePane == pane,
                   target.remoteID == hit.item.id.workspaceID, !panel.search.input.hasMarkedText(),
                   !following || panel.search.currentEditor() != nil,
                   target.window?.isExcludedFromWindowsMenu == false else { return }
@@ -105,7 +106,8 @@ extension WorkspaceWindow {
         let id = hit.item.id.documentID
         if id != currentID {
             guard entries.contains(where: { $0.id == id && $0.kind == .document }) else { return false }
-            try openDocument(id, reveal: false)
+            if let pane = paneLayout.activePane { try openInPane(id, at: pane) }
+            else { try openDocument(id, reveal: false) }
         }
         detail.presence.interact()
         switch hit.item.id.target {
