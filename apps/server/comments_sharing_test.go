@@ -204,3 +204,65 @@ func TestCommentSnapshotDistinguishesRepeatedQuotes(t *testing.T) {
 		})
 	}
 }
+
+func TestCommentSnapshotFreezesMovedQuotes(t *testing.T) {
+	root := t.TempDir()
+	h := serve(t, root)
+	b := login(t, h, "b", otherToken)
+	c := login(t, h, "c", thirdToken)
+	const before = "가 일정 확인 · 나 일정 마감"
+	const insert = "👩‍💻 앞입력 "
+	first := line(20, 0, before) + "," + line(21, 1, "👩‍💻문장")
+	expect(t, call(h, "POST", changes, op(1, document(10, 0, first))), 200)
+	post := fmt.Sprintf(`{"id":%q,"threadID":%q,"documentID":%q,"body":"두 번째 일정",
+		"anchor":{"segments":[{"rowID":%q,"start":12,"quote":"일정","prefix":"가 일정 확인 · 나 ","suffix":" 마감"},
+			{"rowID":%q,"start":5,"quote":"문장","prefix":"👩‍💻","suffix":""}]}}`,
+		uid(30), uid(30), uid(10), uid(20), uid(21))
+	expect(t, call(h, "POST", commentsPath, post), 200)
+	path := documentCollaborators(10)
+	expect(t, call(h, "PUT", path, shareRequest(b.Email, "viewer")), 200)
+	old := spaces + "/" + guestWorkspace(t, h, otherToken).ID + "/comments"
+
+	// Reopen a pre-offset database. Its earlier invitation must replay unchanged.
+	db, err := existingDB(t.Context(), filepath.Join(h.root, ws))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var upgraded bool
+	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('projected_comments') WHERE name='anchor_starts')").Scan(&upgraded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upgraded {
+		sqlExec(t, db, "ALTER TABLE projected_comments DROP COLUMN anchor_starts")
+	}
+	db.Close()
+	check := func(token, endpoint string, start, next int64) {
+		t.Helper()
+		event := commentPageAt(t, h, token, endpoint, 0).Events[0]
+		parts := event.Anchor.Segments
+		if len(parts) != 2 || parts[0].Start == nil || parts[1].Start == nil {
+			t.Fatal("missing segment positions")
+		}
+		if *parts[0].Start != start || *parts[1].Start != next ||
+			parts[0].Quote != "일정" || parts[0].Prefix != "" || parts[0].Suffix != "" || parts[1].Prefix != "" {
+			t.Fatalf("expected UTF-16 starts %d, %d with context removed, got %d, %d",
+				start, next, *parts[0].Start, *parts[1].Start)
+		}
+	}
+	check(otherToken, old, 12, 5)
+	// The first copy now sits at the second copy's old UTF-16 offset.
+	pasted := line(20, 0, insert+before) + "," + line(21, 1, "새 👩‍💻문장")
+	expect(t, call(h, "POST", changes, op(2, document(10, 1, pasted))), 200)
+	expect(t, call(h, "PUT", path, shareRequest(c.Email, "editor")), 200)
+	fresh := spaces + "/" + guestWorkspace(t, h, thirdToken).ID + "/comments"
+	check(thirdToken, fresh, 22, 7)
+	expect(t, call(h, "POST", changes, op(3, document(10, 2, first))), 200)
+	h = serve(t, root)
+	check(otherToken, old, 12, 5)
+	check(thirdToken, fresh, 22, 7)
+	source := commentPage(t, h, testToken, 0).Events[0].Anchor.Segments[0]
+	if *source.Start != 12 || source.Prefix != "가 일정 확인 · 나 " || source.Suffix != " 마감" {
+		t.Fatal("document invitations changed the source quote")
+	}
+}

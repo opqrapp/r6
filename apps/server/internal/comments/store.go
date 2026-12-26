@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS projected_comments (
     source_seq INTEGER NOT NULL REFERENCES comment_events(seq),
     replacement_seq INTEGER REFERENCES comment_events(seq) CHECK(replacement_seq>source_seq),
     anchor_visible INTEGER CHECK(anchor_visible IN (0,1)),
+    anchor_starts TEXT,
     PRIMARY KEY(workspace,seq), UNIQUE(workspace,source_seq)
 ) STRICT;
 `
@@ -201,11 +202,16 @@ func Read(ctx context.Context, db *sql.DB, after int64, projection string) (Page
 		return page, nil
 	}
 	var rows *sql.Rows
+	var hasStarts bool
 	if projection == "" {
-		rows, err = db.QueryContext(ctx, `SELECT seq,author,email,created,payload,NULL,NULL FROM comment_events
+		rows, err = db.QueryContext(ctx, `SELECT seq,author,email,created,payload,NULL,NULL,NULL FROM comment_events
 			WHERE seq>? AND seq<=? ORDER BY seq LIMIT ?`, after, latest, pageSize)
 	} else {
-		rows, err = db.QueryContext(ctx, projectedPage, projection, after, latest, pageSize)
+		hasStarts, err = hasAnchorStarts(ctx, db)
+		if err != nil {
+			return page, err
+		}
+		rows, err = db.QueryContext(ctx, projectedPage(hasStarts), projection, after, latest, pageSize)
 	}
 	if err != nil {
 		return page, err
@@ -214,15 +220,15 @@ func Read(ctx context.Context, db *sql.DB, after int64, projection string) (Page
 	for rows.Next() {
 		var e Event
 		var created int64
-		var payload, replacement []byte
+		var payload, replacement, offsets []byte
 		var visible sql.NullBool
-		if err := rows.Scan(&e.Seq, &e.AuthorID, &e.AuthorEmail, &created, &payload, &replacement, &visible); err != nil {
+		if err := rows.Scan(&e.Seq, &e.AuthorID, &e.AuthorEmail, &created, &payload, &replacement, &visible, &offsets); err != nil {
 			return page, err
 		}
 		if e.Seq-after != 1 || len(payload) > MaxRequest || json.Unmarshal(payload, &e.Post) != nil {
 			return page, errors.New("invalid comment log")
 		}
-		if err := e.applySnapshot(replacement, visible); err != nil {
+		if err := e.applySnapshot(replacement, visible, offsets); err != nil {
 			return page, err
 		}
 		e.CreatedAt = time.Unix(created, 0).UTC()

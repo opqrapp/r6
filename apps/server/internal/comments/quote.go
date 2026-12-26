@@ -15,7 +15,7 @@ const contextCharacters = 16
 
 // SQLite indexes Unicode code points, but comment offsets count UTF-16 units.
 func init() {
-	sqlite.MustRegisterDeterministicScalarFunction("r6_quote_removed", 2,
+	sqlite.MustRegisterDeterministicScalarFunction("r6_quote_start", 2,
 		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 			body, text := args[0].(string)
 			raw, object := args[1].(string)
@@ -23,32 +23,79 @@ func init() {
 			if !text || !object || json.Unmarshal([]byte(raw), &segment) != nil || segment.Start == nil {
 				return nil, errors.New("invalid projected quote")
 			}
-			if segment.removed(body) {
-				return int64(1), nil
+			at := segment.snapshotIndex(body)
+			if at < 0 {
+				return nil, nil
 			}
-			return int64(0), nil
+			// The row fits in the 64 MiB operation. Count units without allocating a second copy.
+			var start int64
+			for _, r := range body[:at] {
+				start += int64(utf16.RuneLen(r))
+			}
+			return start, nil
 		})
 }
 
-// Check the original neighbours before hiding them from a new reader. A
-// surviving copy elsewhere in the row must not inherit a deleted citation.
-func (s Segment) removed(body string) bool {
+// Match the original neighbours before stripping them for a new reader.
+// A bare quote at the old offset may now refer to a different occurrence.
+func (s Segment) snapshotIndex(body string) int {
 	remaining, pos := *s.Start, 0
 	for remaining > 0 && pos < len(body) {
 		r, n := utf8.DecodeRuneInString(body[pos:])
 		remaining -= int64(utf16.RuneLen(r))
 		pos += n
 	}
-	if remaining == 0 {
-		tail := body[pos:]
-		if strings.HasPrefix(tail, s.Quote) {
-			return false
-		}
-		if (s.Prefix != "" || pos == 0) && strings.HasSuffix(body[:pos], s.Prefix) && s.joinedAtStart(tail) {
-			return true
+	// A trimmed row can still identify the surviving occurrence when some
+	// context remains on the shortened side (CommentSegment.trimmedMatch).
+	right := s.Quote + s.Suffix
+	full := s.Prefix + right
+	tail := body[pos:]
+	samePrefix := remaining == 0 && strings.HasSuffix(body[:pos], s.Prefix)
+	if samePrefix && (strings.HasPrefix(tail, right) || (len(tail) > len(s.Quote) && strings.HasPrefix(right, tail))) {
+		return pos
+	}
+	if len(body) > len(right) && len(body) < len(full) && strings.HasSuffix(full, body) &&
+		*s.Start == int64(len(utf16.Encode([]rune(s.Prefix)))) {
+		return len(body) - len(right)
+	}
+	sameQuote := remaining == 0 && strings.HasPrefix(tail, s.Quote)
+	if !sameQuote && samePrefix && (s.Prefix != "" || pos == 0) && s.joinedAtStart(tail) {
+		return -1
+	}
+	if at := strings.Index(body, full); at >= 0 && at == strings.LastIndex(body, full) {
+		return at + len(s.Prefix)
+	}
+	if !sameQuote && s.shiftedDeletion(body) {
+		return -1
+	}
+	// As in CommentSegment.match, accept one surviving side only if it
+	// identifies the same occurrence in both the old context and the new row.
+	before, after := -1, -1
+	if s.Prefix != "" {
+		if at := uniqueContext(body, full, s.Prefix+s.Quote); at >= 0 {
+			before = at + len(s.Prefix)
 		}
 	}
-	return s.shiftedDeletion(body)
+	if s.Suffix != "" {
+		after = uniqueContext(body, full, right)
+	}
+	switch {
+	case before >= 0 && after >= 0 && before != after:
+		return -1
+	case before >= 0 || after >= 0:
+		return max(before, after)
+	default:
+		return uniqueContext(body, full, s.Quote)
+	}
+}
+
+func uniqueContext(body, full, part string) int {
+	at := strings.Index(body, part)
+	if at < 0 || at != strings.LastIndex(body, part) ||
+		strings.Index(full, part) != strings.LastIndex(full, part) {
+		return -1
+	}
+	return at
 }
 
 func (s Segment) joinedAtStart(tail string) bool {
@@ -82,12 +129,8 @@ func (s Segment) shiftedDeletion(body string) bool {
 	if strings.Contains(full, joined) || strings.Contains(body, full) {
 		return false
 	}
-	unique := func(side string) bool {
-		return strings.Index(body, side) == strings.LastIndex(body, side) &&
-			strings.Index(full, side) == strings.LastIndex(full, side)
-	}
 	atEnd := gap+len(joined) == len(body)
-	left := atEnd && *s.Start > int64(len(utf16.Encode([]rune(s.Prefix)))) && unique(s.Prefix)
-	right := utf8.RuneCountInString(s.Suffix) >= contextCharacters && unique(s.Suffix)
+	left := atEnd && *s.Start > int64(len(utf16.Encode([]rune(s.Prefix)))) && uniqueContext(body, full, s.Prefix) >= 0
+	right := utf8.RuneCountInString(s.Suffix) >= contextCharacters && uniqueContext(body, full, s.Suffix) >= 0
 	return left || right
 }
