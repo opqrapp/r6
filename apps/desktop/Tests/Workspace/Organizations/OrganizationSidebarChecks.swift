@@ -10,131 +10,94 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
           let document = owner.currentID else { throw SyncFailure.invalid }
     let panel = owner.panel
     let view = panel.organizations
-    let personal = library.profile.personalOrganizationID
+    guard let original = panel.organizationID else { throw SyncFailure.invalid }
     let text = editor.string
     let name = "사이드바 시험"
-
+    let previous = try await library.api.createOrganization(name: "삭제 예정")
+    let other = try await library.api.createOrganization(name: "다른 조직")
+    app.refreshExplorer(library)
+    await app.catalogRefresh?.value
     owner.rail.organizations.performClick(nil)
-    await view.reading?.value
     window.contentView?.layoutSubtreeIfNeeded()
     guard owner.visiblePanel == .organizations, owner.rail.organizations.state == .on,
-          !view.isHidden, panel.tree.isHidden, panel.search.isHidden,
-          view.selected?.id == personal, view.members.count == 1,
-          view.add.isHidden, view.exit.isHidden, view.create.isEnabled, view.newSpace.isEnabled else {
-        throw WorkspaceIssue("개인 조직의 멤버 목록이나 관리 버튼 상태가 잘못됐습니다.")
+          !view.isHidden, panel.tree.isHidden, panel.search.isHidden, view.create.isEnabled else {
+        throw WorkspaceIssue("조직 관리 패널이 열리지 않았습니다.")
     }
+    try await checkOrganizationTree(owner, library: library, teams: [previous, other])
     try checkOrganizationResize(owner, api: library.api)
 
-    // A refresh can remove the previously selected organization while the creation sheet is open.
-    view.create.performClick(nil)
-    try await answerOrganizationSheet(window, "만들기", input: "삭제 예정")
-    try await eventuallyShared("삭제할 조직 선택") { view.selected?.name == "삭제 예정" && view.canChange }
-    guard let previous = view.selected else { throw SyncFailure.invalid }
+    // A refresh can remove another organization while the creation sheet is open.
     view.create.performClick(nil)
     try await eventuallyShared("새 조직 입력 중") { window.attachedSheet?.isVisible == true }
+    let stale = view.members(in: previous)
     try await library.api.deleteOrganization(previous.id)
     app.refreshExplorer(library)
     await app.catalogRefresh?.value
-    guard view.personal else { throw SyncFailure.invalid }
+    view.show(stale, in: previous.id, library: library)
+    guard view.branch(for: previous) == nil, view.members(in: previous).isEmpty,
+          view.canChange(other) else { throw SyncFailure.invalid }
     try await answerOrganizationSheet(window, "만들기", input: " \(name) ")
-    try await eventuallyShared("새 조직 선택") { view.selected?.name == name && view.canChange }
-    guard let group = view.selected, view.canManage, !view.add.isHidden, view.add.isEnabled,
-          !view.exit.isHidden, view.exit.title == "조직 삭제…", view.newSpace.isEnabled,
-          !view.spaces.frame.intersects(view.newSpace.frame), panel.organizationID == group.id,
-          library.profile.managedOrganization(group.id) == group else { throw SyncFailure.invalid }
+    try await eventuallyShared("새 조직 펼치기") {
+        view.groups.contains { $0.name == name && view.canChange($0) }
+    }
+    guard let group = view.groups.first(where: { $0.name == name }), view.canManage(group),
+          let branch = view.branch(for: group), view.tree.isItemExpanded(branch),
+          view.menu(for: group)?.items.filter({ !$0.isSeparatorItem }).map(\.title) == ["멤버 추가…", "조직 삭제…"],
+          panel.organizationID == original, library.profile.managedOrganization(group.id) == group else {
+        throw WorkspaceIssue("새 팀이 펼쳐지지 않았거나 관리자 메뉴와 탐색기 선택이 잘못됐습니다.")
+    }
 
-    try await checkOrganizationNavigation(app, owner: owner, group: group)
+    try await checkOrganizationNavigation(app, owner: owner, group: group, other: other)
+    try await library.api.deleteOrganization(other.id)
+    app.refreshExplorer(library)
+    await app.catalogRefresh?.value
     try await checkDuplicateAddresses(view, window: window, group: group, library: library)
     try checkRosterPosition(panel, group: group, library: library)
-    view.add.performClick(nil)
+    try performOrganizationAction(view.menu(for: group), "멤버 추가…")
     try await answerOrganizationSheet(window, "추가", input: "A@example.invalid")
-    try await eventuallyShared("멤버 추가") { view.members.count == 2 && view.canChange }
-    guard let home = view.groups.firstIndex(where: { $0.id == personal }),
-          let team = view.groups.firstIndex(of: group) else { throw SyncFailure.invalid }
-    view.directory.selectRowIndexes(IndexSet(integer: home), byExtendingSelection: false)
-    let pending = view.reading
-    view.directory.selectRowIndexes(IndexSet(integer: team), byExtendingSelection: false)
-    await pending?.value
-    await view.reading?.value
-    guard view.selected == group, view.members.count == 2,
-          let row = view.members.firstIndex(where: { $0.role == "member" }),
-          let cell = view.roster.view(atColumn: 0, row: row, makeIfNecessary: true),
-          let button = cell.subviews.compactMap({ $0 as? NSButton }).first, button.isEnabled else {
-        throw WorkspaceIssue("조직을 전환한 뒤 멤버와 내보내기 버튼이 올바르게 표시되지 않습니다.")
+    try await eventuallyShared("멤버 추가") { view.members(in: group).count == 2 && view.canChange(group) }
+    guard let person = view.members(in: group).first(where: { $0.role == "member" }) else {
+        throw WorkspaceIssue("추가한 멤버가 해당 조직에 표시되지 않습니다.")
     }
-    button.performClick(nil)
+    try performOrganizationAction(view.menu(for: group, member: person), "내보내기…")
     try await answerOrganizationSheet(window, "내보내기")
-    try await eventuallyShared("멤버 내보내기") { view.members.count == 1 && view.canChange }
+    try await eventuallyShared("멤버 내보내기") { view.members(in: group).count == 1 && view.canChange(group) }
 
-    view.spaces.performClick(nil)
-    guard owner.visiblePanel == .pins, view.members.isEmpty, panel.organizationID == group.id,
-          panel.organizationPicker.title == name else { throw SyncFailure.invalid }
+    owner.rail.explorer.performClick(nil)
+    guard owner.visiblePanel == .pins, view.members(in: group).isEmpty, panel.organizationID == original else {
+        throw WorkspaceIssue("조직 관리에서 탐색기로 돌아오자 조직 선택이 달라졌습니다.")
+    }
     owner.rail.organizations.performClick(nil)
-    await view.reading?.value
+    await view.branch(for: group)?.reading?.value
     owner.rail.organizations.performClick(nil)
-    guard owner.visiblePanel == nil, view.members.isEmpty else { throw SyncFailure.invalid }
+    guard owner.visiblePanel == nil, view.members(in: group).isEmpty else { throw SyncFailure.invalid }
     owner.toggleNavigation(nil)
-    await view.reading?.value
-    guard view.selected == group, view.canChange else { throw SyncFailure.invalid }
-    view.exit.performClick(nil)
+    await view.branch(for: group)?.reading?.value
+    try performOrganizationAction(view.menu(for: group), "조직 삭제…")
     try await answerOrganizationSheet(window, "취소")
-    guard view.selected == group, app.operation == nil else { throw SyncFailure.invalid }
+    guard view.canChange(group), app.operation == nil else { throw SyncFailure.invalid }
     // A registration that never reached the server has no remote trash action.
     let url = try library.destination("등록 대기")
     let draft = try WorkspaceStore(url: url, create: true)
     try library.remember(WorkspaceCopy(name: draft.name, path: url.path, localID: draft.id,
                                        organizationID: group.id, requestID: UUID().uuidString))
     guard library.choices.contains(where: { $0.organizationID == group.id }) else { throw SyncFailure.invalid }
-    view.exit.performClick(nil)
+    try performOrganizationAction(view.menu(for: group), "조직 삭제…")
     try await answerOrganizationSheet(window, "조직 삭제")
-    try await eventuallyShared("조직 삭제 후 개인 조직으로 복귀") { view.personal && view.canChange }
+    try await eventuallyShared("조직 삭제") { view.branch(for: group) == nil && app.operation == nil }
     guard !library.profile.organizations.contains(group), !view.groups.contains(group),
           FileManager.default.fileExists(atPath: url.path),
           try await !library.api.me().organizations.contains(group) else { throw SyncFailure.invalid }
 
     owner.quickMove(nil)
-    guard owner.visiblePanel == .search, view.isHidden, view.members.isEmpty else { throw SyncFailure.invalid }
+    guard owner.visiblePanel == .search, view.isHidden, view.groups.isEmpty else { throw SyncFailure.invalid }
     owner.rail.explorer.performClick(nil)
     guard owner.visiblePanel == .pins, owner.editor === editor, owner.currentID == document,
           editor.string == text else { throw WorkspaceIssue("조직 관리 중 현재 문서가 바뀌었습니다.") }
     print("조직 사이드바에서 조직 생성·삭제, 멤버 추가·내보내기, 탐색기·검색 전환 통과")
     if let peer {
         owner.rail.organizations.performClick(nil)
-        await view.reading?.value
         try await checkMembershipPanel(app, owner: owner, peer: peer)
-    }
-}
-
-@MainActor
-private func checkOrganizationResize(_ owner: WorkspaceWindow, api: AccountAPI) throws {
-    let root = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let groups = (0..<12).map { AccountOrganization(id: UUID().uuidString, name: "팀 \($0)", role: "admin") }
-    let profile = AccountProfile(userID: api.userID, email: "test@example.invalid",
-                                 personalOrganizationID: groups[0].id, organizations: groups)
-    let library = try WorkspaceLibrary(api: api, profile: profile, offline: true, applicationSupport: root)
-    let panel = NavigationSidebar(name: "창 크기")
-    panel.controller = owner
-    panel.explorerLibrary = library
-    panel.organizationID = groups.last?.id
-    panel.show(.organizations)
-    let table = panel.organizations.directory
-    func resize(_ height: CGFloat) {
-        panel.setFrameSize(NSSize(width: 220, height: height))
-        panel.layoutSubtreeIfNeeded()
-    }
-    resize(840)
-    let row = groups.count - 1
-    table.scrollRowToVisible(row)
-    resize(340)
-    guard table.selectedRow == row, table.visibleRect.intersects(table.rect(ofRow: row)) else {
-        throw WorkspaceIssue("창을 줄이자 관리 중인 조직이 화면에서 사라졌습니다.")
-    }
-    resize(840)
-    table.scrollRowToVisible(0)
-    resize(340)
-    guard table.selectedRow == row, table.visibleRect.intersects(table.rect(ofRow: 0)) else {
-        throw WorkspaceIssue("다른 조직을 둘러보던 위치가 창 크기에 따라 바뀌었습니다.")
     }
 }
 
@@ -166,12 +129,11 @@ private func checkMembershipPanel(_ app: WorkspaceApplication, owner: WorkspaceW
     }
     view.refresh.performClick(nil)
     await app.catalogRefresh?.value
-    guard let row = view.groups.firstIndex(where: { $0.id == group.id }) else { throw SyncFailure.invalid }
-    view.directory.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-    await view.reading?.value
-    guard view.members.count == 2, !view.canManage, view.add.isHidden, view.newSpace.isHidden,
-          !view.exit.isHidden, view.exit.isEnabled, view.exit.title == "조직 나가기…",
-          owner.panel.explorerAddMenu().items.suffix(2).allSatisfy({ !$0.isEnabled }) else {
+    guard let joined = view.groups.first(where: { $0.id == group.id }) else { throw SyncFailure.invalid }
+    await view.branch(for: joined)?.reading?.value
+    guard view.members(in: joined).count == 2, !view.canManage(joined),
+          view.menu(for: joined)?.items.map(\.title) == ["조직 나가기…"],
+          view.members(in: joined).allSatisfy({ view.menu(for: joined, member: $0) == nil }) else {
         throw WorkspaceIssue("관리자가 아닌 멤버에게 조직 관리 권한이 표시됩니다.")
     }
     if let shared {
@@ -179,15 +141,16 @@ private func checkMembershipPanel(_ app: WorkspaceApplication, owner: WorkspaceW
         try await app.present(library.openChoice(choice), library: library)
         await app.catalogRefresh?.value
         guard let second = app.windows.first(where: { $0.remoteID == shared.id }), second.canEdit,
-              second.collaboration.access?.inherited == true else { throw SyncFailure.invalid }
+              second.collaboration.access?.inherited == true,
+              second.panel.explorerAddMenu().items.suffix(2).allSatisfy({ !$0.isEnabled }) else { throw SyncFailure.invalid }
         // No presence or change-stream callback can close this window on our behalf.
         second.syncUI.pause()
         try await checkRosterConflict(app, first: owner, second: second, peer: peer.api)
         window.makeKeyAndOrderFront(nil)
     }
-    view.exit.performClick(nil)
+    try performOrganizationAction(view.menu(for: joined), "조직 나가기…")
     try await answerOrganizationSheet(window, "나가기")
-    try await eventuallyShared("조직 탈퇴") { view.personal && view.canChange }
+    try await eventuallyShared("조직 탈퇴") { view.branch(for: joined) == nil && app.operation == nil }
     guard !view.groups.contains(where: { $0.id == group.id }), app.windows.count == 1,
           app.windows.first === owner, !library.choices.contains(where: { $0.organizationID == group.id }),
           try await peer.api.organizationMembers(group.id).count == 1 else { throw SyncFailure.invalid }
@@ -236,10 +199,10 @@ private func checkMembershipRemoval(_ app: WorkspaceApplication, owner: Workspac
     if owner.syncUI.paused { owner.syncUI.retry() }
     if owner.visiblePanel != .organizations { owner.rail.organizations.performClick(nil) }
     let view = owner.panel.organizations
-    await view.reading?.value
-    guard owner.remoteID == space.id, view.selected?.id == space.organizationID,
-          view.exit.isEnabled, !owner.syncUI.paused else { throw SyncFailure.invalid }
-    view.exit.performClick(nil)
+    guard let joined = view.groups.first(where: { $0.id == space.organizationID }) else { throw SyncFailure.invalid }
+    await view.branch(for: joined)?.reading?.value
+    guard owner.remoteID == space.id, !owner.syncUI.paused else { throw SyncFailure.invalid }
+    try performOrganizationAction(view.menu(for: joined), "조직 나가기…")
     try await answerOrganizationSheet(window, "나가기")
     try await eventuallyShared("마지막 창에서 탈퇴 후 개인 공간 열기") {
         app.operation == nil && app.windows.count == 1 && app.windows.first?.remoteID == home
@@ -252,34 +215,23 @@ private func checkMembershipRemoval(_ app: WorkspaceApplication, owner: Workspac
 }
 
 @MainActor
-private func checkDuplicateAddresses(_ view: OrganizationSidebar, window: NSWindow, group: AccountOrganization,
-                                     library: WorkspaceLibrary) async throws {
-    let original = view.members
-    defer { view.show(original, in: group.id, library: library) }
-    let pair = ["ABCDEF01", "ABCDEF11"].map {
-        OrganizationMember(userID: $0 + "-0000-4000-8000-000000000000", email: "same@example.invalid", role: "member")
+func performOrganizationAction(_ menu: NSMenu?, _ title: String) throws {
+    guard let menu, let item = menu.item(withTitle: title), item.isEnabled,
+          !menu.items.contains(where: { $0.title.contains("워크스페이스") }) else {
+        throw WorkspaceIssue("조직 메뉴를 확인하세요. " + title)
     }
-    view.show(original + pair, in: group.id, library: library)
-    for person in pair {
-        let label = "\(person.email) · \(person.userID.prefix(7))"
-        guard let row = view.members.firstIndex(of: person),
-              let cell = view.roster.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView,
-              cell.textField?.stringValue == label, cell.toolTip?.contains(label) == true,
-              let remove = cell.subviews.compactMap({ $0 as? NSButton }).first,
-              remove.accessibilityLabel()?.contains(label) == true else { throw SyncFailure.invalid }
-        remove.performClick(nil)
-        try await answerOrganizationSheet(window, "취소", account: label)
-    }
+    menu.performActionForItem(at: menu.index(of: item))
 }
 
 @MainActor
-private func answerOrganizationSheet(_ window: NSWindow, _ title: String, input: String? = nil,
-                                     account: String? = nil) async throws {
+func answerOrganizationSheet(_ window: NSWindow, _ title: String, input: String? = nil,
+                             account: String? = nil) async throws {
     try await eventuallyShared("조직 확인 창 열기 · " + title) { window.attachedSheet?.isVisible == true }
     guard let sheet = window.attachedSheet, let content = sheet.contentView else { throw SyncFailure.invalid }
     func controls(_ view: NSView) -> [NSControl] {
         view.subviews.compactMap { $0 as? NSControl } + view.subviews.flatMap { controls($0) }
     }
+    try checkOrganizationLabels(content)
     let items = controls(content)
     if let account, !items.compactMap({ $0 as? NSTextField }).contains(where: { $0.stringValue.contains(account) }) {
         throw WorkspaceIssue("내보내기 확인창에서 같은 이메일을 쓰는 멤버를 구분할 수 없습니다.")
