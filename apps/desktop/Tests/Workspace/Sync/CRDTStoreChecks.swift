@@ -142,6 +142,8 @@ func checkCRDTStores() throws {
     try converge([c, a, b])
     let upgraded = try a.load(source).rows
     precondition(upgraded[0].content[0].text == "앞a!bXY")
+    try checkBatchedBoundaries(a, b, c, source: source, edit: edit, converge: converge)
+
     // Return moves the suffix into another row and Backspace merges it back.
     // Try both arrival orders, including multiple queued edits on either half.
     func positions(_ ids: [String]) throws -> [String: SyncTextPositions] {
