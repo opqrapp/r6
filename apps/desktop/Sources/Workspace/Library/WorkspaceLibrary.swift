@@ -146,21 +146,33 @@ final class WorkspaceLibrary {
         return try await open(url, asDefault: remote, confirm: { _ in true })
     }
 
+    private func refreshProfile(at revision: UInt64) async throws -> Bool {
+        let current = try await api.me()
+        try Task.checkCancellation()
+        guard revision == accessRevision else { return false }
+        try await applyProfile(current)
+        try Task.checkCancellation()
+        return revision == accessRevision
+    }
+
     func refresh(onCacheFailure: (Error) throws -> Void = { throw $0 }) async throws {
         lastCatalogCheck = ProcessInfo.processInfo.systemUptime
         let revision = accessRevision
         do {
-            let current = try await api.me()
+            guard try await refreshProfile(at: revision) else { return }
+            var groups = profile.organizationsByID
+            let earlier = workspaceChecks.latest
+            let remote = try await api.workspaces()
             try Task.checkCancellation()
             guard revision == accessRevision else { return }
-            try await applyProfile(current)
-            try Task.checkCancellation()
-            let groups = current.organizationsByID
+            // The workspace list can already reflect a join that happened just after /me.
+            if remote.contains(where: { $0.inherited == true && groups[$0.organizationID]?.role != "member" }) {
+                guard try await refreshProfile(at: revision) else { return }
+                groups = profile.organizationsByID
+            }
             func allowed(_ space: AccountWorkspace) -> Bool {
                 groups[space.organizationID]?.allowsWorkspace(space.access) == true
             }
-            let earlier = workspaceChecks.latest
-            let remote = try await api.workspaces()
             let deleted: [AccountWorkspace]
             do { deleted = try await api.workspaces(trash: true) }
             catch AccountError.rejected(400) where remote.allSatisfy({ $0.revision == nil }) {
@@ -313,6 +325,13 @@ final class WorkspaceLibrary {
         do {
             let remote = try await api.workspace(id)
             try Task.checkCancellation()
+            // An invitation can turn into membership while the guest still has the old sidebar.
+            let joining = remote.inherited == true && profile.organizationsByID[remote.organizationID]?.role == "guest"
+            if joining {
+                try await refresh()
+                try Task.checkCancellation()
+                guard !offline else { throw URLError(.notConnectedToInternet) }
+            }
             if revision != accessRevision {
                 guard !denied.contains(id), available.first(where: { $0.id == id })?.access == remote.access else {
                     throw CancellationError()
@@ -321,7 +340,7 @@ final class WorkspaceLibrary {
             _ = try binding(for: remote)
             // All copies, including recovery copies, share the same server grant.
             if let grant = remote.access,
-               available.contains(where: { $0.id == id && $0.access != grant }) ||
+               joining || available.contains(where: { $0.id == id && $0.access != grant }) ||
                items.contains(where: { $0.remoteID == id && $0.access != grant }) {
                 try changeAccess(grant, for: id)
             }

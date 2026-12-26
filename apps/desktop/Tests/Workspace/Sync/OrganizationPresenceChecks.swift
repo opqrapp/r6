@@ -23,7 +23,7 @@ func checkOrganizationPresence(_ opened: OpenWorkspace, owner: WorkspaceLibrary,
     defer { window.close() }
     guard window.collaboration.access?.isDirectShare == true else { throw SyncFailure.invalid }
 
-    _ = try await owner.api.addOrganizationMember(other.profile.email, to: group)
+    try await joinDuringRefresh(other, owner: owner.api, group: group, workspace: choice.id)
     try await eventuallyShared("열린 창에서 조직 멤버 권한으로 전환") {
         window.collaboration.access?.inherited == true && window.canEdit
     }
@@ -47,6 +47,29 @@ func checkOrganizationPresence(_ opened: OpenWorkspace, owner: WorkspaceLibrary,
     try await other.refresh()
     guard other.choices.allSatisfy({ $0.organizationID != group }) else { throw SyncFailure.invalid }
     print("열린 창의 직접 공유에서 조직 권한 전환과 멤버 제거에 따른 접근 종료 통과")
+}
+
+@MainActor
+private func joinDuringRefresh(_ guest: WorkspaceLibrary, owner: AccountAPI,
+                               group: String, workspace: String) async throws {
+    let root = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    var api = guest.api
+    var roles: [String] = []
+    api.onProfile = { _, profile in
+        guard let role = profile.organizationsByID[group]?.role else { throw SyncFailure.invalid }
+        roles.append(role)
+        if roles.count == 1 {
+            _ = try await owner.addOrganizationMember(profile.email, to: group)
+        }
+    }
+    let library = try WorkspaceLibrary(api: api, profile: guest.profile, offline: false, applicationSupport: root)
+    try await library.refresh()
+    guard roles == ["guest", "member"],
+          library.choices.first(where: { $0.id == workspace })?.remote?.inherited == true else {
+        throw WorkspaceIssue("프로필과 목록 조회 사이에 가입한 조직의 공간이 사라졌습니다.")
+    }
+    print("프로필과 워크스페이스 목록 조회 사이에 조직 가입 시 권한 전환 통과")
 }
 
 @MainActor
