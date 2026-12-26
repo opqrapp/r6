@@ -14,6 +14,7 @@ extension OutlineEditor {
         guard !protect(range) else { return }
         let a = lines[line(at: range.location)]
         let b = lines[line(at: NSMaxRange(range))]
+        if a.row != b.row, range.length == 1, value.isEmpty, deleteBlank(before: b.row) { return }
         let first = outline.rows[a.row]
         let last = outline.rows[b.row]
         let start = range.location - a.start
@@ -66,7 +67,7 @@ extension OutlineEditor {
             case .split, .splitChild, .firstChild, .newRow:
                 let first = tree.rows[range.lowerBound].id
                 motion = .lineBreak(first == outline.rows[range.lowerBound].id ? id : first)
-            case .backspace:
+            case .backspace, .deleteRows:
                 motion = .lineBreak(outline.rows[range.lowerBound].id)
             default:
                 motion = nil
@@ -107,6 +108,19 @@ extension OutlineEditor {
             }
             setSelectedRanges([NSValue(range: caret)] + shifted, affinity: .downstream, stillSelecting: false)
         }
+    }
+
+    // Joining from a blank leaf removes that paragraph, preserving the following
+    // block's identity and depth even if the blank ends a different branch.
+    private func deleteBlank(before row: Int) -> Bool {
+        assert(row > 0)
+        let previous = outline.rows.index(before: row)
+        let blank = outline.rows[previous]
+        guard blank.style == .normal, blank.text.isEmpty, blank.id != focusID, !hasChildren(previous) else { return false }
+        let next = outline.rows[row]
+        guard next.style != .normal || !next.text.isEmpty || hasChildren(row) else { return false }
+        perform(.deleteRows, range: previous...previous, offset: 0)
+        return true
     }
 
     // A full paragraph includes its newline. Deleting it must retain the next
@@ -176,6 +190,7 @@ extension OutlineEditor {
             _ = protect(NSRange(location: selection.location - 1, length: 1))
             return
         }
+        if i > 0, deleteBlank(before: row) { return }
         perform(.backspace, range: row...row, offset: i > 0 ? outline.rows[lines[i - 1].row].text.utf16.count : 0)
     }
 

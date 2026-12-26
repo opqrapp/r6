@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkMarkdownRows() throws {
+    try checkBlankBeforeBlock()
     let empty = try Outline().data()
     func enter(_ text: String) {
         for character in text { type(String(character)) }
@@ -117,4 +118,62 @@ func checkMarkdownRows() throws {
     type(" ")
     try expect("## 붙여넣기", [.normal])
     print("마크다운 행 서식, 목록 이어쓰기, 조합·붙여넣기 보호와 실행 취소 통과")
+}
+
+@MainActor
+private func checkBlankBeforeBlock() throws {
+    let first = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "앞")])
+    let blank = WorkspaceRow(depth: 1, content: [])
+    let child = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "자식")])
+    for style in [RowStyle.heading1, .numbered, .checked, .code] {
+        let block = WorkspaceRow(depth: 0, content: [
+            .init(type: .style, style: style, language: style == .code ? "swift" : nil),
+            .init(type: .text, text: style == .code ? "\t값\n다음" : "본문")
+        ])
+        let source = [first, blank, block, child]
+        try editor.loadWorkspace(source)
+        editor.setSelectedRange(NSRange(location: editor.lines[2].start, length: 0))
+        editor.collapseRow(nil)
+        let start = NSRange(location: editor.lines[1].start, length: 0)
+        editor.setSelectedRange(start)
+        editor.deleteForward(nil)
+        let result = try editor.workspaceRows()
+        precondition(result == [first, block, child] && editor.lines[1].controls.collapsed)
+        precondition(editor.selectedRange() == start)
+        editor.undo(nil)
+        let restored = try editor.workspaceRows()
+        precondition(restored == source && editor.selectedRange() == start)
+        editor.redo(nil)
+        let repeated = try editor.workspaceRows()
+        precondition(repeated == result)
+    }
+
+    try editor.loadWorkspace([first, child])
+    editor.insertNewline(nil)
+    precondition(editor.selectedRange().location == 1)
+    editor.deleteBackward(nil)
+    let rejoined = try editor.workspaceRows()
+    precondition(rejoined == [first, child] && editor.selectedRange().location == 0)
+
+    let title = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .heading1), .init(type: .text, text: "제목")])
+    try editor.loadWorkspace([first, blank, title])
+    editor.setSelectedRange(NSRange(location: editor.lines[2].start, length: 0))
+    editor.deleteBackward(nil)
+    precondition(editor.outline.rows.map(\.style) == [.normal, .normal, .normal])
+    editor.deleteBackward(nil)
+    let merged = try editor.workspaceRows()
+    precondition(merged.map(\.id) == [first.id, title.id] && merged.map(\.depth) == [0, 0])
+
+    let parent = WorkspaceRow(depth: 0, content: [])
+    let branch = [parent, child, title]
+    try editor.loadWorkspace(branch)
+    editor.focusInRow(nil)
+    editor.deleteForward(nil)
+    let focused = try editor.workspaceRows()
+    precondition(focused == branch && editor.focusID == editor.outline.rows[0].id)
+    editor.focusOutRow(nil)
+    editor.collapseRow(nil)
+    editor.deleteForward(nil)
+    let revealed = try editor.workspaceRows()
+    precondition(revealed == branch && editor.lines.count == branch.count)
 }
