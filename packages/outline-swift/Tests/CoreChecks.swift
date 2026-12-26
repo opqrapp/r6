@@ -2,6 +2,7 @@ import Foundation
 
 @MainActor
 func checkCore() throws {
+    checkOutlineRows()
     let original = try Outline()
     let mixed = "값가👩🏽‍💻" + String(repeating: "목요일 발송", count: 300)
     try original.setText(mixed, at: 0)
