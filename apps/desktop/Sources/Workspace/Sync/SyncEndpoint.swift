@@ -174,21 +174,6 @@ struct SyncEndpoint: Sendable {
         return entries
     }
 
-    // A poll can return a denial from before the user rejoined. Only in that case
-    // repeat the read once without waiting, preserving the original cursor.
-    @MainActor
-    func currentChanges(after cursor: Int64, wait: Bool) async throws -> SyncPage {
-        guard let accessChecks else { return try await changes(after: cursor, wait: wait) }
-        let check = accessChecks.begin(binding.workspace)
-        defer { accessChecks.finish(check) }
-        do {
-            return try await changes(after: cursor, wait: wait)
-        } catch SyncFailure.rejected(404) where !accessChecks.isCurrent(check) {
-            try Task.checkCancellation()
-            return try await changes(after: cursor)
-        }
-    }
-
     func changes(after cursor: Int64, wait: Bool = false) async throws -> SyncPage {
         guard cursor >= 0 else { throw SyncFailure.invalid }
         let query = [URLQueryItem(name: "after", value: String(cursor)),

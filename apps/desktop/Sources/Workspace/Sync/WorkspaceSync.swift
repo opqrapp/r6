@@ -118,13 +118,26 @@ final class WorkspaceSync {
     }
 
     private func drain(wait: Bool) async throws {
+        guard let checks = endpoint.accessChecks else { return try await transfer(wait: wait) }
+        let check = checks.begin(endpoint.binding.workspace)
+        defer { checks.finish(check) }
+        do {
+            try await transfer(wait: wait)
+        } catch SyncFailure.rejected(404) where !checks.isCurrent(check) {
+            // The denial may predate rejoining, even during a submit or attachment transfer.
+            // Start once from the stored cursor to read receipts before resending pending edits.
+            try await transfer(wait: false)
+        }
+    }
+
+    private func transfer(wait: Bool) async throws {
         var longPoll = wait
         var receipt: Int64?
         var rejectedAt: Int64?
         while true {
             try await ensureCurrent()
             let cursor = try store.syncCursor()
-            let page = try await endpoint.currentChanges(after: cursor, wait: longPoll)
+            let page = try await endpoint.changes(after: cursor, wait: longPoll)
             longPoll = false
             try await ensureCurrent()
             waiting = false

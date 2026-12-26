@@ -13,6 +13,7 @@ func checkOrganizationPresence(_ opened: OpenWorkspace, owner: WorkspaceLibrary,
     guard let choice = other.choices.first(where: { $0.id == scope.workspace }),
           choice.sharedAccess?.role == .editor else { throw SyncFailure.invalid }
     let copy = try await other.openChoice(choice)
+    try await checkRejoinedTransfer(opened, owner: owner.api, copy: copy, guest: other)
     try await checkCachedGrants(other, owner: owner.api, scope: scope)
     try await checkRoleDuringRefresh(other, workspace: choice.id)
     guard let document = try copy.store.entries().first(where: { $0.kind == .document }) else {
@@ -71,6 +72,44 @@ private func checkOverlappingWorkspaceRequests() throws {
     guard !checks.isCurrent(other), checks.isCurrent(afterCatalog), checks.isCurrent(nextRemoval) else {
         throw WorkspaceIssue("새 목록에서 다시 보이는 공간을 닫을 수 있습니다.")
     }
+}
+
+@MainActor
+private func checkRejoinedTransfer(_ original: OpenWorkspace, owner: AccountAPI, copy: OpenWorkspace,
+                                   guest: WorkspaceLibrary) async throws {
+    let id = copy.binding.workspace
+    var api = guest.api
+    weak var loading: WorkspaceLibrary?
+    var duringProfile: UInt64?
+    api.onProfile = { _, _ in duringProfile = loading?.workspaceChecks.begin(id) }
+    let library = try WorkspaceLibrary(api: api, profile: guest.profile, offline: false)
+    loading = library
+    try await library.refresh()
+    guard let duringProfile, !library.workspaceChecks.isCurrent(duringProfile) else {
+        throw WorkspaceIssue("프로필 조회 중에 시작한 요청보다 새 공간 목록을 우선해야 합니다.")
+    }
+
+    let document = try original.store.create(.document, name: "재가입 직후", parent: nil)
+    let sender = try SyncEndpoint(api: owner, binding: original.binding)
+    try await WorkspaceSync(store: original.store, endpoint: sender).synchronize()
+    let checks = library.workspaceChecks
+    let receiver = try SyncEndpoint(api: api, binding: copy.binding, accessChecks: checks)
+    let sync = WorkspaceSync(store: copy.store, endpoint: receiver)
+    var attempts = 0
+    sync.willApply = { _, _ in
+        attempts += 1
+        if attempts == 1 {
+            // The changes page arrived. A transfer from that page is still pending at rejoin.
+            checks.confirm([id], through: checks.latest)
+            throw SyncFailure.rejected(404)
+        }
+    }
+    try await sync.synchronize()
+    guard attempts == 2, try copy.store.entries().filter({ $0.id == document.id }).count == 1,
+          try copy.store.syncCursor() == original.store.syncCursor() else {
+        throw WorkspaceIssue("재가입 후 이전 순번부터 변경을 한 번만 반영해야 합니다.")
+    }
+    print("목록 갱신과 문서 수신 중 재가입, 이전 접근 거부 뒤 같은 순번부터 복구 통과")
 }
 
 @MainActor

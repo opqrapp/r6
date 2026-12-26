@@ -149,7 +149,6 @@ final class WorkspaceLibrary {
     func refresh(onCacheFailure: (Error) throws -> Void = { throw $0 }) async throws {
         lastCatalogCheck = ProcessInfo.processInfo.systemUptime
         let revision = accessRevision
-        let earlier = workspaceChecks.latest
         do {
             let current = try await api.me()
             try Task.checkCancellation()
@@ -160,6 +159,7 @@ final class WorkspaceLibrary {
             func allowed(_ space: AccountWorkspace) -> Bool {
                 groups[space.organizationID]?.allowsWorkspace(space.access) == true
             }
+            let earlier = workspaceChecks.latest
             let remote = try await api.workspaces()
             let deleted: [AccountWorkspace]
             do { deleted = try await api.workspaces(trash: true) }
