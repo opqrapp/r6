@@ -250,6 +250,12 @@ private let sample = "가나다라마바사아자차카타파하"
     check("clear final word after undo")
     precondition(view.string.hasSuffix("\n가\n나\n") && view.selectedRange().location == view.string.utf16.count)
 
+    // 20002/43 and 100000007/79. Joining the final two lines must redraw the row above.
+    try replay(1, "CEDwUjF")
+    check("delete final line break")
+    try replay(9, "YUBUeOj가bWkTpHvpqCUNmjf")
+    check("delete final line break while scrolled")
+
     // 316227767/6. A single-character undo can leave the next row unpainted, too.
     scroll.scrollerStyle = .overlay
     try replay(6, "BjUWNiUFZ")

@@ -2,6 +2,8 @@ import AppKit
 
 @MainActor
 func checkWorkspaceSyncUI() throws {
+    try checkSharedUndoTree()
+    try checkWorkspacePresence()
     let files = FileManager.default
     let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try files.createDirectory(at: directory, withIntermediateDirectories: false)

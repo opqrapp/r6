@@ -71,6 +71,9 @@ func checkWorktreeProfile(session: AuthSession, documents: AuthDocumentControlle
     }
     guard try store.syncBinding() == nil else { throw SyncFailure.invalid }
     try await checkWorktreeCredentials(library: library, directory: root.appending(component: "Server"))
+    if profile.isSync {
+        try await checkCollaboration(library: library, directory: root.appending(component: "Server"))
+    }
 
     let original = try store.create(.document, name: "원본", parent: nil)
     let imported = try await library.create(name: "기존 자료 가져오기", organizationID: account.personalOrganizationID,
