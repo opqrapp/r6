@@ -243,4 +243,21 @@ private func checkMentionInput(_ composer: CommentComposer) throws {
     precondition(input.string == mixed.body && composer.draft.mentions == [a.userID])
     input.undoManager?.redo()
     precondition(input.string == "@jane " && composer.draft.mentions.isEmpty)
+
+    composer.restore(CommentDraft(), reply: true)
+    input.insertText("@ja", replacementRange: here)
+    composer.pick()
+    input.insertText("@jane", replacementRange: here)
+    composer.escape()
+    let leading = composer.draft
+    let first = NSRange(location: 0, length: 5)
+    precondition(leading.mentions == [a.userID] && leading.marks.map(\.range) == [first])
+    composer.restore(leading, reply: true)
+    precondition(composer.draft.marks.map(\.range) == [first])
+    input.insertText("", replacementRange: NSRange(location: 0, length: 6))
+    precondition(input.string == "@jane" && composer.draft.mentions.isEmpty)
+    input.undoManager?.undo()
+    precondition(input.string == leading.body && composer.draft.marks.map(\.range) == [first])
+    input.undoManager?.redo()
+    precondition(input.string == "@jane" && composer.draft.mentions.isEmpty)
 }

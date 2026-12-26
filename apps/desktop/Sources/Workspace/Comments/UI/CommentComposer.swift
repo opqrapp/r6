@@ -116,13 +116,18 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     func restore(_ draft: CommentDraft, reply: Bool, editing: Bool = false) {
         if input.hasMarkedText() { input.unmarkText() }
         input.string = draft.body
+        // Replacing the string can copy the first character's attributes to the entire draft.
+        if let storage = input.textStorage {
+            storage.removeAttribute(CommentDraft.mention, range: NSRange(location: 0, length: storage.length))
+            for mark in draft.marks {
+                storage.addAttribute(CommentDraft.mention, value: mark.id, range: mark.range)
+            }
+        }
         input.undoManager?.removeAllActions()
         input.setSelectedRange(NSRange(location: input.string.utf16.count, length: 0))
+        input.typingAttributes.removeValue(forKey: CommentDraft.mention)
         input.scrollRangeToVisible(input.selectedRange())
         chosen = draft.recipients
-        for mark in draft.marks {
-            input.textStorage?.addAttribute(CommentDraft.mention, value: mark.id, range: mark.range)
-        }
         placeholder.stringValue = editing ? "댓글 수정…" : (reply ? "답글 남기기…" : "댓글 남기기…")
         input.setAccessibilityLabel(editing ? "댓글 수정" : (reply ? "답글" : "새 댓글"))
         send.toolTip = editing ? "수정 저장 (Return)" : "전송 (Return)"
