@@ -209,7 +209,7 @@ final class WorkspacePresence {
     func toggleFollowing(_ client: String) {
         guard let peer = peers.first(where: { $0.clientID == client }), let editor else { return }
         if followingID == client { stopFollowing(); return }
-        guard editor.canFollow else {
+        guard editor.canFollow, owner?.commentUI.isComposing != true else {
             editor.warn("입력 중인 글자를 확정한 뒤 다시 시도하세요.")
             return
         }
@@ -224,7 +224,8 @@ final class WorkspacePresence {
         let location = peer.location
         let target = PresencePoint(rowID: peer.displayRowID,
                                    offset: location.viewport == nil ? location.endOffset : 0)
-        guard target != lastTarget, let editor, editor.canFollow, let row = rowIndex(target.rowID) else { return }
+        guard target != lastTarget, let editor, editor.canFollow, owner?.commentUI.isComposing != true,
+              let row = rowIndex(target.rowID) else { return }
         editor.revealPeer(at: row, offset: target.offset, center: lastTarget == nil || location.viewport != nil)
         lastTarget = target
     }

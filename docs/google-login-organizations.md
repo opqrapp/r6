@@ -18,7 +18,7 @@ macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
 
 **첫 버전**에서는 소속 조직의 게시된 모든 공간에 읽기와 쓰기를 허용한다. 로그인하면 개인 조직의 기본 공간을 바로 열고 신규 사용자에게는 빈 문서에 입력할 수 있도록 커서를 둔다. 워크스페이스 전환 UI는 추후 논의한다. 기존 로컬 파일은 직접 선택하고 확인한 뒤에만 서버에 올린다.
 
-조직 초대와 탈퇴, 역할 차등, 개인 조직 공유, 조직 간 워크스페이스 이동과 소유권 양도는 다음 논의로 남긴다. 여러 멤버가 있는 조직은 이번에 테스트 데이터로 검증한다.
+이후 [공유하기](collaboration.md)를 추가했다. 소유자는 한 문서 또는 워크스페이스 전체를 다른 계정과 공유한다. 보기 전용 계정은 대화를 읽을 수 있고 편집 권한이 있으면 [선택 댓글](../apps/desktop/README.md#함께-댓글-주고받기)도 작성할 수 있다. 조직 초대와 탈퇴, 조직 간 워크스페이스 이동과 소유권 양도는 지원하지 않는다.
 
 ## 2. 구현 순서와 완료 기준
 
@@ -37,7 +37,7 @@ macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
 
 ## 3. 서버 데이터와 API
 
-[서버](../apps/server/main.go)는 요청마다 세션과 조직 멤버십을 확인한 뒤 UUID로 저장 폴더를 고른다. [공간별 SQLite](../apps/server/store.go)에는 사용자, 조직, 공간 표시명이 없다. 새 `v2/catalog.sqlite`가 인증과 소속을 관리하고 `v2/<UUID>/`는 기존 이벤트와 첨부 형식을 유지한다. 서버 경로의 v2와 Mac 패키지 형식의 버전은 독립적이다.
+[서버](../apps/server/main.go)는 요청마다 세션과 조직 멤버십 또는 직접 받은 공유 권한을 확인한다. `v2/catalog.sqlite`가 인증과 소속, 문서별 권한을 관리한다. `v2/<UUID>/`의 [공간별 SQLite](../apps/server/store.go)에는 문서 이벤트와 [댓글 기록](../apps/server/internal/comments/store.go)이 있다. 댓글에는 작성자의 사용자 ID와 표시용 이메일이 포함된다. 서버 경로의 v2와 Mac 패키지 형식의 버전은 독립적이다.
 
 | 테이블 | 주요 열과 제약 |
 |---|---|
@@ -57,6 +57,7 @@ macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
 | `POST /v1/auth/google/start` | `redirectURI, codeChallenge`를 받고 `attemptID, clientID, nonce, expiresAt`을 돌려준다. |
 | `POST /v1/auth/google/finish` | `attemptID, code, verifier`를 검증하고 `userID, sessionToken, expiresAt`을 돌려준다. |
 | `GET /v1/me` | 현재 사용자 ID·표시용 이메일·개인 조직 ID와 소속 조직별 ID·이름·역할을 반환한다. 빈 조직도 포함한다. |
+| `/v1/workspaces/{workspace}/members`, `…/comments` | 멘션할 참여자와 [선택 댓글](../apps/server/README.md#선택-댓글과-답글)을 조회한다. 댓글 작성자와 작성 시각은 서버가 결정한다. |
 | `DELETE /v1/session` | 현재 세션을 폐기한다. 다른 기기는 유지한다. |
 | `POST /v1/workspaces/default` | 요청 본문 없이 개인 조직의 기본 공간을 반환한다. 이미 기본 공간이 있으면 그대로 사용하고, 없으면 등록순으로 첫 게시 공간을 찾는다. 게시된 공간도 없을 때만 새 기본 공간과 빈 문서를 만든다. |
 | `GET /v1/workspaces` | 소속 조직의 공간별 `id, organizationID, name`과 `nextCursor`를 반환한다. 선택적인 `organization` 필터와 `after` 커서를 지원한다. |

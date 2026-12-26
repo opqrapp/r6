@@ -18,6 +18,7 @@ import (
 
 	"r6/server/internal/auth"
 	"r6/server/internal/catalog"
+	"r6/server/internal/comments"
 )
 
 const (
@@ -162,6 +163,9 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s.mux.HandleFunc("POST "+prefix+"presence", s.exchangePresence)
 	s.mux.HandleFunc("DELETE "+prefix+"presence/{client}", s.leavePresence)
 	s.mux.HandleFunc("GET "+prefix+"entries", s.entries)
+	s.mux.HandleFunc("GET "+prefix+"members", s.members)
+	s.mux.HandleFunc("GET "+prefix+"comments", s.pullComments)
+	s.mux.HandleFunc("POST "+prefix+"comments", s.postComment)
 	s.mux.HandleFunc("HEAD "+prefix+"changes", s.head)
 	s.mux.HandleFunc("GET "+prefix+"changes", s.pull)
 	s.mux.HandleFunc("POST "+prefix+"changes", s.push)
@@ -248,11 +252,11 @@ func fault(w http.ResponseWriter, err error) {
 		fail(w, 507, err.Error())
 	case errors.Is(err, catalog.ErrConflict):
 		fail(w, 409, err.Error())
-	case errors.As(err, &tooLarge), errors.Is(err, errTooLarge):
+	case errors.As(err, &tooLarge), errors.Is(err, errTooLarge), errors.Is(err, comments.ErrTooLarge):
 		fail(w, http.StatusRequestEntityTooLarge, "too-large")
-	case errors.Is(err, errInvalid):
+	case errors.Is(err, errInvalid), errors.Is(err, comments.ErrInvalid):
 		fail(w, http.StatusBadRequest, errInvalid.Error())
-	case errors.Is(err, errConflict), errors.Is(err, errMissing):
+	case errors.Is(err, errConflict), errors.Is(err, errMissing), errors.Is(err, comments.ErrConflict):
 		fail(w, http.StatusConflict, err.Error())
 	default:
 		log.Printf("store: %v", err)

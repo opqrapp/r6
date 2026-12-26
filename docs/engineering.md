@@ -15,6 +15,7 @@
 | 행 이동과 접기 | [행 편집](../apps/desktop/Sources/Editor/RowEditing.swift), [표시할 가지](../apps/desktop/Sources/Editor/BranchVisibility.swift) | [편집기 검사](../apps/desktop/Tests/Editor) |
 | 바로가기와 빠른 이동 | [사이드바 탐색](../apps/desktop/Sources/Workspace/Navigation) | [목록 검사](../apps/desktop/Tests/Workspace/WorkspaceNavigationChecks.swift), [창 검사](../apps/desktop/Tests/Workspace/WorkspaceNavigationWindowChecks.swift) |
 | 탐색기와 워크스페이스 저장 | [사이드바](../apps/desktop/Sources/Workspace/Sidebar), [저장소](../apps/desktop/Sources/Workspace/Store) | [워크스페이스 검사](../apps/desktop/Tests/Workspace) |
+| 선택 댓글과 멘션 | [인용 위치와 강조](../apps/desktop/Sources/Editor/Comments), [댓글 패널과 동기화](../apps/desktop/Sources/Workspace/Comments), [서버 댓글 이력](../apps/server/internal/comments) | [인용 검사](../apps/desktop/Tests/Editor/CommentAnchorChecks.swift), [대화와 공유 검사](../apps/desktop/Tests/Workspace/Comments) |
 
 ## 파일을 나눌 때
 

@@ -9,6 +9,7 @@ import (
 	"sort"
 
 	"r6/server/internal/catalog"
+	"r6/server/internal/comments"
 )
 
 // The sharing lock excludes source edits until the catalog publishes the new
@@ -70,6 +71,9 @@ func (s *server) createProjection(ctx context.Context, ws catalog.Workspace, doc
 	}
 	payload := string(body)
 	if err = recordProjection(ctx, tx, alias, 1, source, &payload, refs); err != nil {
+		return err
+	}
+	if err = comments.Snapshot(ctx, tx, alias, document); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

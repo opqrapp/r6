@@ -1,0 +1,154 @@
+import AppKit
+
+@MainActor
+func checkViewerComments(_ host: WorkspaceWindow, _ client: WorkspaceWindow,
+                         document: String, row: String) async throws -> String {
+    let from = host.syncUI.comments
+    let to = client.syncUI.comments
+    try await eventuallyShared("문서별 멘션 대상") {
+        from.members.contains(where: { $0.userID == to.userID }) && !to.canPost
+    }
+    let anchor = CommentAnchor(segments: [
+        CommentSegment(rowID: row, start: 0, quote: "회의", prefix: "", suffix: " 안건"),
+    ])
+    let id = try from.add(documentID: document, anchor: anchor, body: "검토 부탁합니다.", mentions: [to.userID])
+    try await eventuallyShared("열람자의 선택 댓글 수신") {
+        try to.threads(threadID: id).first?.unread == true && from.threads(threadID: id).first?.delivery == .sent
+    }
+    try to.markRead(id)
+    do {
+        try to.reply(to: id, body: "전송되면 안 되는 답글")
+        throw WorkspaceIssue("보기 전용 문서에 답글이 저장됐습니다.")
+    } catch AccountError.rejected(403) {}
+    guard let thread = try to.threads(threadID: id).first, thread.messages.count == 1, !thread.unread,
+          thread.anchor.quote == "회의" else { throw SyncFailure.invalid }
+    return id
+}
+
+@MainActor
+func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) async throws {
+    let api = owner.api
+    let other = invitee.api
+    let workspace = try await owner.create(name: "디자인 검토", organizationID: owner.profile.personalOrganizationID)
+    let row = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "제안 내용")])
+    let doc = try workspace.store.create(.document, name: "제안", parent: nil, rows: [row])
+    let elsewhere = try workspace.store.create(.document, name: "다른 문서", parent: nil)
+    let sender = try SyncEndpoint(api: api, binding: workspace.binding)
+    try await WorkspaceSync(store: workspace.store, endpoint: sender).synchronize()
+    let scope = ShareScope(workspace: workspace.binding.workspace, document: nil)
+    let roster = try await api.share(scope, with: invitee.profile.email, as: .editor)
+    guard let guest = roster.first(where: { $0.userID == other.userID }), guest.role == .editor else {
+        throw SyncFailure.invalid
+    }
+    let first = try collaborationWindow(workspace, library: owner, document: doc.id)
+    defer { first.close() }
+    let from = first.syncUI.comments
+    try await awaitComment { from.members.contains(where: { $0.userID == other.userID }) }
+    try await invitee.refresh()
+    guard let choice = invitee.choices.first(where: { $0.id == scope.workspace }),
+          choice.copy == nil else { throw SyncFailure.invalid }
+    let shared = try await invitee.openChoice(choice)
+    let receiver = try SyncEndpoint(api: other, binding: shared.binding)
+    let second = try collaborationWindow(shared, library: invitee, document: elsewhere.id)
+    defer { second.close() }
+    let to = second.syncUI.comments
+    guard shared.store.id != workspace.store.id, try shared.store.load(doc.id).rows == [row] else {
+        throw WorkspaceIssue("초대받은 사용자가 같은 문서를 볼 수 없습니다.")
+    }
+
+    let here = NSRange(location: NSNotFound, length: 0)
+    let question = first.commentUI.panel.composer
+    let selection = NSRange(location: 0, length: 2)
+    first.editor?.setSelectedRange(selection)
+    first.addComment(nil)
+    precondition(first.commentUI.isPopupOpen && !first.commentUI.isSidebarOpen)
+    question.input.insertText("@", replacementRange: here)
+    guard question.hasSuggestions else { throw WorkspaceIssue("다른 멤버가 멘션 목록에 없습니다.") }
+    question.input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    precondition(first.commentUI.isPopupOpen && !question.hasSuggestions)
+    question.input.selectAll(nil)
+    question.input.insertText("질문 @", replacementRange: here)
+    question.confirm()
+    question.input.insertText("검토 부탁드립니다.", replacementRange: here)
+    guard question.draft.mentions == [other.userID] else { throw SyncFailure.invalid }
+    let draft = question.input.string
+    question.escape()
+    precondition(first.commentUI.panel.isHidden)
+    first.editor?.setSelectedRange(selection)
+    first.addComment(nil)
+    precondition(question.input.string == draft && question.draft.mentions == [other.userID])
+    question.confirm()
+    guard first.commentUI.isPopupOpen, case .thread(let id) = first.commentUI.screen,
+          try from.threads().first?.anchor.quote == "제안" else { throw SyncFailure.invalid }
+    first.commentUI.panel.close.performClick(nil)
+    precondition(first.commentUI.panel.isHidden)
+    try await awaitComment {
+        try to.threads().first?.unread == true && from.threads().first?.delivery == .sent &&
+            second.detail.comments.toolTip?.hasSuffix("답글 1개") == true
+    }
+    precondition(second.detail.comments.image != nil && second.currentID == elsewhere.id)
+    let badge = second.detail.comments.subviews.first { $0 is CommentBadge }
+    precondition(badge?.isHidden == false)
+    second.toggleComments(nil)
+    precondition(second.commentUI.isSidebarOpen && !second.commentUI.isPopupOpen)
+    precondition(second.commentUI.panel.filters.selectedSegment == CommentFilter.inbox.rawValue)
+    second.commentUI.open(id)
+    precondition(second.commentUI.isSidebarOpen && !second.commentUI.isPopupOpen)
+    guard second.currentID == doc.id, second.commentUI.screen == .thread(id),
+          try to.threads().first?.unread == false else { throw SyncFailure.invalid }
+    try await awaitComment { badge?.isHidden == true }
+    second.commentUI.manage(.edit, messageID: id, in: id)
+    precondition(second.commentUI.screen == .thread(id))
+    second.syncUI.pause()
+    let reply = second.commentUI.panel.composer
+    reply.input.insertText("검토했습니다.", replacementRange: here)
+    reply.confirm()
+    guard try to.threads().first?.delivery == .pending,
+          try from.threads().first?.messages.count == 1 else { throw SyncFailure.invalid }
+    second.syncUI.retry()
+    try await awaitComment { try from.threads().first?.unread == true && to.threads().first?.delivery == .sent }
+    guard let received = try from.threads().first?.messages.last, received.authorID == other.userID,
+          received.body == "검토했습니다." else { throw SyncFailure.invalid }
+
+    // A workspace switch immediately after posting must finish in the old workspace.
+    let outgoing = WorkspaceOutgoing()
+    defer { outgoing.cancelAll() }
+    try from.reply(to: id, body: "감사합니다.")
+    try outgoing.leave(first) { _ in preconditionFailure("전환 중 권한 오류") }
+    try await awaitComment {
+        try to.threads().first?.messages.last?.body == "감사합니다." && from.threads().first?.delivery == .sent
+    }
+    print("공유 공간의 멘션과 답글·일시 정지 및 전환 중 전송 통과")
+    second.syncUI.stop()
+    try await checkShareRemoval(api, scope: scope, member: guest, library: invitee,
+                                store: shared.store, endpoint: receiver)
+}
+
+@MainActor
+private func checkShareRemoval(_ api: AccountAPI, scope: ShareScope, member: ShareMember,
+                               library: WorkspaceLibrary, store: WorkspaceStore, endpoint: SyncEndpoint) async throws {
+    let document = WorkspaceSync(store: store, endpoint: endpoint)
+    let comments = WorkspaceComments()
+    var synchronized = false
+    var documentRevoked = false
+    var commentsRevoked = false
+    document.onStatus = { if $0 == .synced { synchronized = true } }
+    document.onAccessFailure = { if case .rejected(404) = $0 { documentRevoked = true } }
+    document.start()
+    comments.open(store)
+    comments.start(endpoint) { if case .rejected(404) = $0 { commentsRevoked = true } }
+    defer { document.stop(); comments.stop() }
+    try await awaitComment { synchronized && comments.members.count == 2 }
+
+    let members = try await api.remove(member, from: scope)
+    try await awaitComment { documentRevoked && commentsRevoked }
+    do {
+        _ = try await endpoint.commentMembers()
+        throw SyncFailure.invalid
+    } catch SyncFailure.rejected(404) {}
+    try await library.refresh()
+    guard members.map(\.userID) == [api.userID], comments.members.isEmpty,
+          !library.choices.contains(where: { $0.id == scope.workspace }),
+          !library.copies.contains(where: { $0.remoteID == scope.workspace }) else { throw SyncFailure.invalid }
+    print("공유 해제 후 댓글·본문 대기 요청 종료와 공유 사본 숨김 통과")
+}

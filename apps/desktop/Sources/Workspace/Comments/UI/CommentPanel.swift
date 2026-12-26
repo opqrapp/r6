@@ -1,0 +1,296 @@
+import AppKit
+
+private final class CommentStack: NSStackView {
+    override var isFlipped: Bool { true }
+}
+
+final class CommentPanel: NSView {
+    static let width: CGFloat = 334
+    let composer = CommentComposer()
+    let back = WorkspaceButton()
+    let expand = WorkspaceButton()
+    let close = WorkspaceButton()
+    let resolve = WorkspaceButton()
+    let retry = WorkspaceButton()
+    let filters = NSSegmentedControl(labels: ["진행 중", "해결됨", "받은 댓글"], trackingMode: .selectOne,
+                                     target: nil, action: nil)
+    private let heading = NSTextField(labelWithString: "")
+    private let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: CommentPanel.width, height: 1))
+    private let list = CommentStack()
+    private let warning = NSTextField(labelWithString: "")
+    private let line = NSBox()
+    private let divider = NSBox()
+    var onRead: (() -> Void)?
+    var onShowMore: (() -> Void)?
+    var onPopupHeightChange: (() -> Void)?
+    var isPopup = false {
+        didSet {
+            guard isPopup != oldValue else { return }
+            lastPopupHeight = nil
+            lastCompactHeight = nil
+            composer.isPopup = isPopup
+            expand.isHidden = !isPopup
+            line.isHidden = isPopup
+            clipsToBounds = !isPopup
+            shadow = isPopup ? NSShadow() : nil
+            layer?.shadowOpacity = isPopup ? 0.19 : 0
+            layer?.shadowRadius = 10
+            layer?.shadowOffset = CGSize(width: 0, height: -3)
+            heading.font = .systemFont(ofSize: isPopup ? 13 : 15, weight: .semibold)
+            heading.textColor = isPopup ? .secondaryLabelColor : .labelColor
+            list.edgeInsets = NSEdgeInsets(top: isPopup ? 6 : 14, left: 16, bottom: 14, right: 16)
+            setAccessibilityLabel(isPopup ? "댓글 팝업" : "댓글 패널")
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    private(set) var limit = 40
+    private var previousCount = 0
+    private var readingDistance: CGFloat?
+    private var updating = false
+    private var lastPopupHeight: CGFloat?
+    private var lastCompactHeight: CGFloat?
+    private var headerHeight: CGFloat { isPopup ? 36 : (filters.isHidden ? 46 : 83) }
+    private var warningHeight: CGFloat { warning.isHidden ? 0 : 32 }
+    private var bottomInset: CGFloat { isPopup ? 8 : 14 }
+    var preferredPopupHeight: CGFloat {
+        let messages = scroll.isHidden ? 0 : list.bounds.height
+        let input = composer.isHidden ? 0 : composer.preferredHeight + bottomInset
+        return ceil(headerHeight + messages + warningHeight + input)
+    }
+    private var minimumMessages: CGFloat { scroll.isHidden ? 0 : min(40, list.bounds.height) }
+    var compactPopupHeight: CGFloat? {
+        guard isPopup, warning.isHidden, !composer.isHidden, let input = composer.compactPopupHeight else { return nil }
+        return ceil(headerHeight + minimumMessages + input + bottomInset)
+    }
+    private var inputHeight: CGFloat {
+        if isPopup, warning.isHidden, let compact = composer.compactPopupHeight,
+           bounds.height < headerHeight + minimumMessages + composer.preferredHeight + bottomInset {
+            let room = bounds.height - headerHeight - bottomInset - minimumMessages
+            if room >= 68 { return room }
+            return compact
+        }
+        return composer.preferredHeight
+    }
+    var atEnd: Bool { scroll.contentView.bounds.maxY >= list.bounds.height - 1 }
+    override var isFlipped: Bool { true }
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: 500))
+        wantsLayer = true
+        clipsToBounds = true
+        isHidden = true
+        setAccessibilityLabel("댓글 패널")
+        heading.font = .systemFont(ofSize: 15, weight: .semibold)
+        heading.lineBreakMode = .byTruncatingTail
+        line.boxType = .separator
+        divider.boxType = .separator
+        filters.segmentDistribution = .fillEqually
+        filters.setAccessibilityLabel("표시할 댓글")
+        filters.selectedSegment = 0
+        warning.font = .systemFont(ofSize: 12)
+        warning.textColor = .systemOrange
+        warning.lineBreakMode = .byTruncatingTail
+        warning.isHidden = true
+        retry.isHidden = true
+        expand.isHidden = true
+        resolve.isBordered = false
+        resolve.font = .systemFont(ofSize: 12, weight: .medium)
+        resolve.imagePosition = .imageLeading
+        for (button, symbol, title) in [(back, "chevron.left", "댓글 목록으로"),
+                                        (expand, "sidebar.right", "댓글창에서 이어 보기"),
+                                        (close, "xmark", "댓글 닫기"),
+                                        (retry, "arrow.clockwise", "댓글 전송 다시 시도")] {
+            button.isBordered = false
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            button.imagePosition = .imageOnly
+            button.toolTip = title
+            button.setAccessibilityLabel(title)
+            button.contentTintColor = .secondaryLabelColor
+        }
+        for item in [line, divider, heading, back, expand, close, resolve, filters, scroll, warning, retry, composer] {
+            addSubview(item)
+        }
+        composer.onHeightChange = { [weak self] in self?.updatePopupHeight() }
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = list
+        list.orientation = .vertical
+        list.alignment = .leading
+        list.spacing = 14
+        list.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        list.translatesAutoresizingMaskIntoConstraints = false
+        let clip = scroll.contentView
+        clip.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled),
+                                               name: NSView.boundsDidChangeNotification, object: clip)
+        NSLayoutConstraint.activate([
+            list.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            list.topAnchor.constraint(equalTo: clip.topAnchor),
+            list.widthAnchor.constraint(equalTo: clip.widthAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func scrolled() {
+        if !updating && !isHidden && atEnd { onRead?() }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        // Capture the reading position before a narrower window rewraps the messages.
+        let resized = isPopup && !isHidden && newSize != frame.size
+        let follow = resized && !updating && atEnd
+        super.setFrameSize(newSize)
+        guard resized else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, isPopup, !isHidden else { return }
+            layoutSubtreeIfNeeded()
+            updatePopupHeight()
+            if follow { scrollMessages(to: nil) }
+        }
+    }
+
+    private func updatePopupHeight() {
+        guard isPopup, !isHidden else { return }
+        let height = preferredPopupHeight
+        guard lastPopupHeight != height || lastCompactHeight != compactPopupHeight else { return }
+        lastPopupHeight = height
+        lastCompactHeight = compactPopupHeight
+        let follow = !updating && atEnd
+        onPopupHeightChange?()
+        layoutSubtreeIfNeeded()
+        if follow { scrollMessages(to: nil) }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.controlBackgroundColor.setFill()
+        guard isPopup else { bounds.fill(); return }
+        NSColor.controlBackgroundColor.blended(withFraction: 0.05, of: .white)?.setFill()
+        let card = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
+        card.fill()
+        NSColor.separatorColor.setStroke()
+        card.stroke()
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        let y: CGFloat = isPopup ? 5 : 10
+        line.frame = NSRect(x: 0, y: 0, width: 1, height: bounds.height)
+        back.frame = NSRect(x: 7, y: y, width: 26, height: 25)
+        close.frame = NSRect(x: w - (isPopup ? 34 : 38), y: y, width: 26, height: 25)
+        expand.frame = NSRect(x: close.frame.minX - 28, y: y, width: 26, height: 25)
+        let actionWidth = resolve.fittingSize.width + 4
+        let trailing = isPopup ? expand.frame.minX : close.frame.minX
+        resolve.frame = NSRect(x: trailing - 8 - actionWidth, y: y, width: actionWidth, height: 25)
+        let x: CGFloat = back.isHidden ? 16 : 38
+        let end = resolve.isHidden ? trailing : resolve.frame.minX
+        heading.frame = NSRect(x: x, y: y + (isPopup ? 4 : 2), width: max(0, end - x - 4), height: 23)
+        filters.frame = NSRect(x: 14, y: 45, width: max(0, w - 28), height: 26)
+        var bottom = bounds.height
+        if !composer.isHidden {
+            let height = inputHeight
+            let inset: CGFloat = isPopup ? 6 : 14
+            bottom -= height + bottomInset
+            composer.frame = NSRect(x: inset, y: bottom, width: w - 2 * inset, height: height)
+            if !isPopup { bottom -= 6 }
+        }
+        if !warning.isHidden {
+            bottom -= warningHeight
+            warning.frame = NSRect(x: 16, y: bottom + 4, width: w - 54, height: 22)
+            retry.frame = NSRect(x: w - 38, y: bottom + 1, width: 26, height: 25)
+        }
+        divider.isHidden = isPopup && (scroll.isHidden || composer.isHidden)
+        divider.frame = isPopup ? NSRect(x: 14, y: bottom, width: w - 28, height: 1)
+                               : NSRect(x: 1, y: headerHeight - 1, width: w - 1, height: 1)
+        scroll.frame = NSRect(x: 1, y: headerHeight, width: w - 1, height: max(0, bottom - headerHeight))
+    }
+
+    func show(_ title: String, filter: CommentFilter?, unread: Int, resolved: Bool?, canEdit: Bool,
+              error: String?, content: [NSView], scrollToEnd: Bool = false, editing: Bool = false) {
+        updating = true
+        defer { updating = false }
+        heading.stringValue = title
+        back.isHidden = filter != nil || (isPopup && !editing)
+        back.toolTip = editing ? "수정 취소" : "댓글 목록으로"
+        back.setAccessibilityLabel(back.toolTip)
+        filters.isHidden = filter == nil
+        if let filter { filters.selectedSegment = filter.rawValue }
+        filters.setLabel(unread == 0 ? "받은 댓글" : "받은 댓글 \(unread)", forSegment: 2)
+        resolve.isHidden = !canEdit || resolved == nil
+        if let resolved {
+            resolve.title = resolved ? " 다시 열기" : " 해결"
+            resolve.toolTip = resolved ? "댓글 다시 열기" : "댓글 해결"
+            resolve.setAccessibilityLabel(resolve.toolTip)
+            resolve.image = NSImage(systemSymbolName: resolved ? "arrow.uturn.backward.circle" : "checkmark.circle",
+                                    accessibilityDescription: nil)
+            resolve.contentTintColor = resolved ? .controlAccentColor : .systemGreen
+        }
+        composer.isHidden = !canEdit || filter != nil || resolved == true
+        warning.isHidden = error == nil
+        retry.isHidden = !canEdit || error == nil
+        warning.stringValue = error ?? ""
+        warning.toolTip = error
+        let previous = scroll.contentView.bounds.origin
+        scroll.isHidden = content.isEmpty
+        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for row in content {
+            list.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: list.widthAnchor, constant: -32).isActive = true
+        }
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        updatePopupHeight()
+        if let readingDistance {
+            scrollMessages(to: max(0, list.bounds.height - readingDistance))
+            self.readingDistance = nil
+        } else {
+            scrollMessages(to: scrollToEnd ? nil : previous.y)
+        }
+    }
+
+    private func scrollMessages(to position: CGFloat?) {
+        let end = max(0, list.bounds.height - scroll.contentSize.height)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: min(position ?? end, end)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    func startAtTop() {
+        limit = 40
+        previousCount = 0
+        scroll.contentView.scroll(to: .zero)
+    }
+
+    func prepareToExpand() {
+        // The sidebar inserts the quote above the conversation.
+        readingDistance = atEnd ? nil : list.bounds.height - scroll.contentView.bounds.minY
+    }
+
+    func page(_ messages: [CommentMessage]) -> ArraySlice<CommentMessage> {
+        // Don't evict earlier replies while someone is reading them.
+        if !atEnd, previousCount > 0, previousCount < messages.count {
+            let first = max(0, previousCount - limit)
+            limit = max(limit, messages.count - first)
+        }
+        previousCount = messages.count
+        return messages.suffix(limit)
+    }
+
+    func more(_ title: String) -> NSButton {
+        WorkspaceButton(title: title, target: self, action: #selector(showMore))
+    }
+
+    @objc private func showMore() {
+        let (next, overflow) = limit.addingReportingOverflow(40)
+        guard !overflow else { return }
+        limit = next
+        onShowMore?()
+    }
+}

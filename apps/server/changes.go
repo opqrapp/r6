@@ -151,6 +151,13 @@ func number(r *http.Request, key string) (int64, bool) {
 }
 
 func (s *server) pull(w http.ResponseWriter, r *http.Request) {
+	s.poll(w, r, "", s.sendPage)
+}
+
+// Each stream has its own cursor and wakeups. Both changes and comments
+// honor the same document grants and recheck them on every wakeup.
+func (s *server) poll(w http.ResponseWriter, r *http.Request, topic string,
+	send func(http.ResponseWriter, *http.Request, catalog.Workspace, string, int64, bool) bool) {
 	ws, permitted := s.dataWorkspace(w, r)
 	if !permitted {
 		return
@@ -173,11 +180,11 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 		defer done()
 		timer := time.NewTimer(time.Duration(wait) * time.Second)
 		defer timer.Stop()
-		change, cancel := s.watch(documentWatch(dir, ws.DocumentID))
+		change, cancel := s.watch(filepath.Join(documentWatch(dir, ws.DocumentID), topic))
 		defer cancel()
 		// A deletion between the first authorization and watch registration
 		// cannot wake this subscriber. Check again before waiting.
-		if !s.recheck(w, r) || s.sendPage(w, r, ws, dir, after, false) {
+		if !s.recheck(w, r) || send(w, r, ws, dir, after, false) {
 			return
 		}
 		select {
@@ -185,7 +192,7 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-s.stopping:
 			// The first read validated the cursor. Resume from it on the next server.
-			writeJSON(w, http.StatusOK, page{SupportsCRDT: true})
+			writeJSON(w, http.StatusOK, page{SupportsCRDT: topic == ""})
 			return
 		case <-change:
 		case <-timer.C:
@@ -194,7 +201,7 @@ func (s *server) pull(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.sendPage(w, r, ws, dir, after, true)
+	send(w, r, ws, dir, after, true)
 }
 
 func (s *server) sendPage(w http.ResponseWriter, r *http.Request, ws catalog.Workspace, dir string, after int64, allowEmpty bool) bool {

@@ -65,14 +65,21 @@ func checkCollaboration(library: WorkspaceLibrary, directory: URL) async throws 
         return peer.location.rowID == rows[0].id && peer.location.offset == 1 && peer.location.endOffset == 3
     }
     print("별도 계정의 문서 한정 초대·보기 전용·접속 및 선택 위치 통과")
+    let question = try await checkViewerComments(host, client, document: doc.id, row: rows[0].id)
     _ = try await library.api.share(scope, with: member.email, as: .editor, existing: member.userID)
-    try await eventuallyShared("열람자에서 편집자로 전환") { remote.isEditable && !client.canOrganize }
+    try await eventuallyShared("열람자에서 편집자로 전환") {
+        remote.isEditable && !client.canOrganize && client.syncUI.comments.canPost
+    }
+    try client.syncUI.comments.reply(to: question, body: "검토했습니다.")
+    try await eventuallyShared("문서 편집자 답글 수신") {
+        try host.syncUI.comments.threads(threadID: question).first?.messages.last?.authorID == guest.userID
+    }
     try await checkLiveEdits(host, client, first: local, second: remote)
     try await checkSameBlockPresence(host, client)
     try await checkLiveBoundary(host, client, first: local, second: remote)
     try await checkConcurrentCollaborators(host, client, owner: library, scope: scope, directory: directory)
     _ = try await library.api.share(scope, with: member.email, as: .viewer, existing: member.userID)
-    try await eventuallyShared("편집 중 권한 회수") { !remote.isEditable }
+    try await eventuallyShared("편집 중 권한 회수") { !remote.isEditable && !client.syncUI.comments.canPost }
     let cached = try WorkspaceLibrary(api: second, profile: invited.profile, offline: true)
     guard cached.access(for: received.binding, at: received.store.url)?.role == .viewer else {
         throw WorkspaceIssue("오프라인 열람 권한이 저장되지 않았습니다.")

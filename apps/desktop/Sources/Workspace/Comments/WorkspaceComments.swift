@@ -1,0 +1,181 @@
+import Foundation
+
+/// The active workspace owns one comment log. Pausing sync keeps the same local drafts.
+@MainActor
+final class WorkspaceComments {
+    private var log: CommentStore?
+    private var worker: CommentSync?
+    private var documentID: String?
+    private var canEdit = true
+    private(set) var canPost = true
+    private(set) var members: [CommentMember] = []
+    private(set) var syncError: String?
+    var onChange: ((CommentChange) -> Void)?
+    var userID: String { log?.userID ?? "" }
+    var isLocal: Bool { log?.isLocal ?? true }
+
+    func open(_ store: WorkspaceStore) {
+        stop()
+        log = nil
+        members = []
+        canEdit = true
+        canPost = true
+        syncError = nil
+        do { log = try CommentStore(store) }
+        catch { syncError = error.localizedDescription }
+        documentID = log?.binding?.account?.documentID
+    }
+
+    func showDocument(_ documentID: String?) {
+        let next = log?.binding?.account?.documentID ?? documentID
+        guard next != self.documentID else { return }
+        self.documentID = next
+        members = []
+        worker?.documentID = next
+        refreshMembers()
+    }
+
+    func setCanPost(_ allowed: Bool) {
+        guard canEdit != allowed || canPost != allowed else { return }
+        canEdit = allowed
+        updatePermission(allowed)
+        refreshMembers()
+    }
+
+    private func updatePermission(_ allowed: Bool) {
+        guard canPost != allowed else { return }
+        canPost = allowed
+        worker?.canPost = allowed
+        onChange?(.status)
+    }
+
+    func start(_ endpoint: SyncEndpoint, accessFailed: @escaping (SyncFailure) -> Void) {
+        stop()
+        guard let log, log.binding == endpoint.binding, !log.isLocal, endpoint.binding.account != nil else { return }
+        let sync = CommentSync(log: log, endpoint: endpoint)
+        sync.canPost = canPost
+        sync.documentID = documentID
+        sync.onAccessFailure = { [weak self, weak sync] failure in
+            guard let self, worker === sync else { return }
+            if case .rejected(403) = failure { updatePermission(false) }
+            else { members = [] }
+            accessFailed(failure)
+        }
+        sync.onMembers = { [weak self, weak sync] members in
+            guard let self, worker === sync else { return }
+            if let role = members.first(where: { $0.userID == self.userID })?.role {
+                updatePermission(canEdit && role != .viewer)
+            }
+            guard self.members != members else { return }
+            self.members = members
+            self.onChange?(.status)
+        }
+        sync.onChange = { [weak self, weak sync] change in
+            guard let self, worker === sync else { return }
+            onChange?(change)
+        }
+        sync.onError = { [weak self, weak sync] error in
+            guard let self, worker === sync, syncError != error else { return }
+            syncError = error
+            onChange?(.status)
+        }
+        worker = sync
+        // A previous worker may have received a partial batch just before it stopped.
+        onChange?(.all)
+        sync.wake()
+    }
+
+    func stop() {
+        worker?.stop()
+        worker = nil
+    }
+
+    func retry() {
+        do {
+            if canPost, try storage().retry() { onChange?(.all) }
+            worker?.wake(refreshMembers: true)
+        } catch {
+            syncError = error.localizedDescription
+            onChange?(.status)
+        }
+    }
+
+    func refreshMembers() {
+        worker?.wake(refreshMembers: true)
+    }
+
+    private func storage() throws -> CommentStore {
+        guard let log else { throw WorkspaceIssue(syncError ?? "댓글을 불러올 수 없습니다.") }
+        return log
+    }
+
+    func threads(documentID: String? = nil, threadID: String? = nil) throws -> [CommentThread] {
+        try storage().threads(documentID: documentID, threadID: threadID)
+    }
+
+    private func thread(_ id: String) throws -> CommentThread {
+        guard let thread = try storage().threads(threadID: id).first else {
+            throw WorkspaceIssue("댓글을 찾을 수 없습니다.")
+        }
+        return thread
+    }
+
+    @discardableResult
+    func add(documentID: String, anchor: CommentAnchor, body: String, mentions: [String] = []) throws -> String {
+        let id = UUID().uuidString
+        try save(CommentOperation(id: id, threadID: id, documentID: documentID,
+                                  anchor: anchor, body: body, mentions: mentions))
+        return id
+    }
+
+    func reply(to threadID: String, body: String, mentions: [String] = []) throws {
+        let target = try thread(threadID)
+        guard !target.resolved else { throw WorkspaceIssue("해결한 댓글을 다시 연 뒤 답글을 남길 수 있습니다.") }
+        try save(CommentOperation(id: UUID().uuidString, threadID: target.id, documentID: target.documentID,
+                                  body: body, mentions: mentions))
+    }
+
+    func resolve(_ threadID: String, resolved: Bool) throws {
+        let target = try thread(threadID)
+        guard target.resolved != resolved else { return }
+        try save(CommentOperation(id: UUID().uuidString, threadID: target.id, documentID: target.documentID,
+                                  resolved: resolved))
+    }
+
+    func edit(_ messageID: String, in threadID: String, body: String, mentions: [String] = []) throws {
+        let target = try ownMessage(messageID, in: threadID)
+        try save(CommentOperation(id: UUID().uuidString, threadID: threadID, documentID: target.documentID,
+                                  body: body, mentions: mentions, targetID: messageID))
+    }
+
+    func delete(_ messageID: String, in threadID: String) throws {
+        let target = try ownMessage(messageID, in: threadID)
+        try save(CommentOperation(id: UUID().uuidString, threadID: threadID, documentID: target.documentID,
+                                  targetID: messageID, deleted: true))
+    }
+
+    private func ownMessage(_ id: String, in threadID: String) throws -> CommentThread {
+        let target = try thread(threadID)
+        guard let message = target.messages.first(where: { $0.id == id }), !message.deleted,
+              message.authorID == userID else { throw WorkspaceIssue("내가 작성한 댓글만 변경할 수 있습니다.") }
+        guard message.delivery == .sent else { throw WorkspaceIssue("댓글 전송 후 다시 시도하세요.") }
+        return target
+    }
+
+    func markRead(_ threadID: String) throws {
+        if try storage().markRead(threadID) { onChange?(.thread(threadID)) }
+    }
+
+    private func save(_ operation: CommentOperation) throws {
+        guard canPost else { throw AccountError.rejected(403) }
+        let log = try storage()
+        guard operation.mentions.isEmpty || documentID == nil || operation.documentID == documentID,
+              operation.mentions.allSatisfy({ id in members.contains(where: { $0.userID == id }) }) else {
+            throw WorkspaceIssue("멘션한 사용자가 이 공간에 있는지 확인하세요.")
+        }
+        let author = members.first(where: { $0.userID == userID }) ?? CommentMember(userID: userID, email: "")
+        try log.write(operation, author: author)
+        worker?.wake()
+        onChange?(.thread(operation.threadID))
+    }
+}

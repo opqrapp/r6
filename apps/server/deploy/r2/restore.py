@@ -36,6 +36,7 @@ def backup_index(v2_path, channel):
     v2 = v2_path.absolute()
     require(channel in data.CHANNELS and not v2.is_symlink(), "서버 경로 또는 채널 오류")
     minimum = {}
+    comments = {}
     with closing(live_db(v2 / "catalog.sqlite")) as catalog:
         for space, imported in workspaces(catalog):
             path = v2 / space / "workspace.sqlite"
@@ -46,10 +47,17 @@ def backup_index(v2_path, channel):
                 last = 0
             else:
                 with closing(live_db(path)) as db:
+                    db.execute("BEGIN")
                     last, = db.execute("SELECT coalesce(max(seq),0) FROM events").fetchone()
+                    if seq := data.comment_sequence(db):
+                        require(seq > 0 and last > 0, "댓글 이력 오류")
+                        comments[space] = seq
             require(last >= 0 and (last or not imported), "이관한 공간에 작업이 없습니다.")
             minimum[space] = last
-    return {"channel": channel, "workspaces": minimum}
+    index = {"channel": channel, "workspaces": minimum}
+    if comments:
+        index["comments"] = comments
+    return index
 
 
 def save_index(s3, bucket, prefix, index):
@@ -69,7 +77,11 @@ def read_index(s3, bucket, prefix, channel):
     require(isinstance(minimum, dict), "백업 목록 오류")
     for space, last in minimum.items():
         require(data.ID.fullmatch(space) and type(last) is int and last >= 0, "백업 작업 기록 오류")
-    return minimum, index.get("txids")
+    comments = index.get("comments", {})
+    require(isinstance(comments, dict), "백업 댓글 목록 오류")
+    for space, last in comments.items():
+        require(minimum.get(space, 0) > 0 and type(last) is int and last > 0, "백업 댓글 기록 오류")
+    return minimum, index.get("txids"), comments
 
 
 def check_txids(minimum, txids):
@@ -118,7 +130,7 @@ def restore(s3, bucket, prefix, target, channel, *, checkpoint=False):
     target = target.absolute()
     require(not os.path.lexists(target), "새 복원 경로를 지정하세요.")
     require(channel in data.CHANNELS, "서버 채널 오류")
-    minimum, txids = read_index(s3, bucket, prefix, channel)
+    minimum, txids, comments = read_index(s3, bucket, prefix, channel)
     if checkpoint:
         check_txids(minimum, txids)
     else:
@@ -134,7 +146,8 @@ def restore(s3, bucket, prefix, target, channel, *, checkpoint=False):
             originals = assets.restore(s3, bucket, prefix, v2)
             for space, imported in workspaces(catalog):
                 last = minimum.pop(space, 1)
-                _, count, _ = data.check_space(v2 / space, published=imported or last > 0, sharing=sharing)
+                _, count, _ = data.check_space(v2 / space, published=imported or last > 0,
+                                               sharing=sharing, minimum_comments=comments.get(space, 0))
                 require(count >= last, f"복제본 작업 누락 · {space}")
             require(not minimum, "카탈로그에 등록된 공간 누락")
             catalog.execute("DELETE FROM sessions")

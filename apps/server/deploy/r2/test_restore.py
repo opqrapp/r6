@@ -179,6 +179,51 @@ class Recovery(unittest.TestCase):
             self.assertEqual(db.execute("SELECT * FROM projections").fetchall(), [(ALIAS, DOC)])
             self.assertEqual(restore.data.sharing_bytes(db, [(ALIAS, DOC)]), len(json.dumps(op).encode()))
 
+    def test_shared_comment_scope_and_replacements(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript("""
+                CREATE TABLE projections(id,document);
+                CREATE TABLE comment_events(seq,id,thread,document,author,payload);
+                CREATE TABLE projected_comments(workspace,seq,source_seq,replacement_seq,anchor_visible);
+                INSERT INTO projections VALUES('view','doc');
+                INSERT INTO comment_events VALUES(1,'root','root','doc','a','{"body":"before"}');
+                INSERT INTO comment_events VALUES(2,'edit','root','doc','a','{"targetID":"root","body":"now"}');
+                INSERT INTO projected_comments VALUES('view',1,1,2,1);
+            """)
+            restore.data.check_shared_comments(db)
+            for change in ("UPDATE projected_comments SET seq=2",
+                           "UPDATE projected_comments SET anchor_visible=2",
+                           "UPDATE projections SET document='private'",
+                           "UPDATE comment_events SET author='b' WHERE seq=2",
+                           """UPDATE comment_events SET payload='{"targetID":"other"}' WHERE seq=2"""):
+                with self.subTest(change=change), self.assertRaises(ValueError), db:
+                    db.execute(change)
+                    restore.data.check_shared_comments(db)
+
+    def test_comments_restore_metadata_quota_and_independent_sequence(self):
+        payload = json.dumps({"id": NEW, "threadID": NEW, "documentID": EMPTY, "body": "선택한 문장"})
+        (self.workspace.parent / "assets").mkdir()
+        (self.workspace.parent / "assets" / ASSET).write_bytes(b"asset")
+        before = restore.data.check_space(self.workspace.parent, published=True)[0]
+        with closing(sqlite3.connect(self.workspace)) as db, db:
+            db.execute("CREATE TABLE comment_events(seq,id,thread,document,author,resolved,payload)")
+            db.execute("INSERT INTO comment_events VALUES(1,?,?,?,?,0,?)", (NEW, NEW, EMPTY, USER, payload))
+        self.index = restore.backup_index(self.v2, "beta")
+        self.assertEqual(self.index["comments"], {SPACE: 1})
+        self.index["comments"][SPACE] = 2
+        self.rejected()
+        self.index["comments"][SPACE] = 1
+        with closing(sqlite3.connect(self.workspace)) as db, db:
+            db.execute("UPDATE comment_events SET document=?", (ORG,))
+        self.rejected()
+        with closing(sqlite3.connect(self.workspace)) as db, db:
+            db.execute("UPDATE comment_events SET document=?", (EMPTY,))
+        self.assertEqual(self.recover(), (3, 1))
+        restored = self.target / "v2" / SPACE
+        self.assertEqual(restore.data.check_space(restored, published=True)[0], before + len(payload.encode()))
+        with closing(sqlite3.connect(restored / "workspace.sqlite")) as db:
+            self.assertEqual(db.execute("SELECT author,payload FROM comment_events").fetchone(), (USER, payload))
+
     def test_unknown_catalog_version_cannot_publish(self):
         for version in (0, 4):
             with closing(sqlite3.connect(self.catalog)) as db:

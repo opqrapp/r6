@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+
+	"r6/server/internal/comments"
 )
 
 const (
@@ -113,9 +115,12 @@ func (s *server) countBytes(ctx context.Context, org string) (int64, error) {
 				db.Close()
 				return 0, err
 			}
+			discussions, err := comments.Size(ctx, db)
 			var events int64
-			err = db.QueryRowContext(ctx, `SELECT (SELECT coalesce(sum(octet_length(payload)),0) FROM events) +
-                (SELECT coalesce(sum(octet_length(body)),0) FROM projected_events)`).Scan(&events)
+			if err == nil {
+				err = db.QueryRowContext(ctx, `SELECT (SELECT coalesce(sum(octet_length(payload)),0) FROM events) +
+                    (SELECT coalesce(sum(octet_length(body)),0) FROM projected_events)`).Scan(&events)
+			}
 			db.Close()
 			if err != nil {
 				return 0, err
@@ -124,6 +129,10 @@ func (s *server) countBytes(ctx context.Context, org string) (int64, error) {
 				return 0, errStorage
 			}
 			used += events
+			if discussions < 0 || discussions > maxOrganizationBytes-used {
+				return 0, errStorage
+			}
+			used += discussions
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return 0, err
 		}

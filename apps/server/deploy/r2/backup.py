@@ -84,15 +84,17 @@ def checkpoint(v2, channel):
 def publish(s3, bucket, prefix, index):
     # Within one VM prefix, workspaces and events are append-only.
     try:
-        previous, positions = restore.read_index(s3, bucket, prefix, index["channel"])
+        previous, positions, previous_comments = restore.read_index(s3, bucket, prefix, index["channel"])
     except s3.exceptions.NoSuchKey:
         pass
     else:
         restore.check_txids(previous, positions)
+        comments = index.get("comments", {})
         if (any(index["workspaces"].get(space, -1) < seq for space, seq in previous.items())
+                or any(comments.get(space, 0) < seq for space, seq in previous_comments.items())
                 or any(index["txids"].get(key, 0) < txid for key, txid in positions.items())):
             raise ValueError("기존 백업보다 작업 이력 또는 복제 시점이 뒤로 갔습니다.")
-        if previous == index["workspaces"] and positions == index["txids"]:
+        if previous == index["workspaces"] and positions == index["txids"] and comments == previous_comments:
             return
     restore.save_index(s3, bucket, prefix, index)
 

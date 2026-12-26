@@ -113,7 +113,7 @@ struct SyncEndpoint: Sendable {
         }
     }
 
-    private func download(_ request: URLRequest, maximum: Int64) async throws -> URL {
+    func download(_ request: URLRequest, maximum: Int64) async throws -> URL {
         let transfer = SyncTransfer(maximum: maximum)
         let (url, response) = try await Self.session.download(for: request, delegate: transfer)
         do {
