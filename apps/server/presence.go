@@ -80,6 +80,7 @@ type participant struct {
 type presencePage struct {
 	Participants    []participant `json:"participants"`
 	Role            string        `json:"role"`
+	Inherited       bool          `json:"inherited,omitzero"`
 	Seq             int64         `json:"seq"`
 	SupportsAnchors bool          `json:"supportsAnchors"`
 }
@@ -204,6 +205,7 @@ func (s *server) recordPresence(r *http.Request, here location) (presencePage, e
 		return page, err
 	}
 	page.Role = ws.Role
+	page.Inherited = ws.Inherited
 	if ws.Role == "viewer" && here.Activity == "editing" {
 		here.Activity = "viewing"
 	}

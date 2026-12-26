@@ -110,14 +110,18 @@ func readSharingChange(w http.ResponseWriter, r *http.Request) (catalog.Collabor
 		return catalog.Collaborator{}, false
 	}
 	email := strings.TrimSpace(in.Email)
-	local, domain, found := strings.Cut(email, "@")
-	if !found || local == "" || domain == "" || strings.Contains(domain, "@") || len(email) > 512 ||
-		(in.Role != "editor" && in.Role != "viewer") || (in.UserID != "" && !uuid.MatchString(in.UserID)) ||
-		strings.IndexFunc(email, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+	if !validInvitationEmail(email) || (in.Role != "editor" && in.Role != "viewer") ||
+		(in.UserID != "" && !uuid.MatchString(in.UserID)) {
 		fault(w, errInvalid)
 		return catalog.Collaborator{}, false
 	}
 	return catalog.Collaborator{Email: email, Role: in.Role, UserID: in.UserID}, true
+}
+
+func validInvitationEmail(email string) bool {
+	local, domain, found := strings.Cut(email, "@")
+	return found && local != "" && domain != "" && !strings.Contains(domain, "@") && len(email) <= 512 &&
+		strings.IndexFunc(email, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0
 }
 
 func (s *server) changeCollaborator(w http.ResponseWriter, r *http.Request) {
@@ -171,7 +175,7 @@ func (s *server) applySharingChange(r *http.Request, member catalog.Collaborator
 	switch {
 	case ws.CanManage:
 		grant, err = s.catalog.ChangeGrant(r.Context(), current(r), ws.SourceID, document, member, snapshot)
-	case r.Method == "DELETE" && member.UserID == current(r) && r.PathValue("document") == "":
+	case !ws.Inherited && r.Method == "DELETE" && member.UserID == current(r) && r.PathValue("document") == "":
 		grant, err = s.catalog.LeaveShare(r.Context(), current(r), ws.ID)
 	default:
 		return list, errReadOnly

@@ -33,13 +33,13 @@ var (
 	errTooLarge = errors.New("too-large")
 	errConflict = errors.New("conflict")
 	errMissing  = errors.New("missing-asset")
-	errReadOnly = errors.New("read-only")
+	errReadOnly = catalog.ErrReadOnly
 )
 
 type server struct {
 	root      string
 	localOnly bool
-	// Serialize trash and sharing changes with the final authorization and commit of writes.
+	// Serialize trash, membership and sharing changes with the final authorization and commit of writes.
 	workspaceWrites       sync.RWMutex
 	catalog               *catalog.Store
 	google                *auth.Google
@@ -151,6 +151,12 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s.mux.HandleFunc("POST /v1/auth/google/finish", s.finish)
 	s.mux.HandleFunc("GET /v1/me", s.me)
 	s.mux.HandleFunc("DELETE /v1/session", s.logout)
+	s.mux.HandleFunc("POST /v1/organizations", s.changeOrganization)
+	s.mux.HandleFunc("DELETE /v1/organizations/{organization}", s.changeOrganization)
+	const members = "/v1/organizations/{organization}/members"
+	s.mux.HandleFunc("GET "+members, s.listOrganizationMembers)
+	s.mux.HandleFunc("PUT "+members, s.changeOrganization)
+	s.mux.HandleFunc("DELETE "+members+"/{member}", s.changeOrganization)
 	s.mux.HandleFunc("GET /v1/workspaces", s.list)
 	s.mux.HandleFunc("POST /v1/workspaces", s.register)
 	s.mux.HandleFunc("POST /v1/workspaces/default", s.defaultWorkspace)

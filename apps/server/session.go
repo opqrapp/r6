@@ -180,8 +180,15 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 	if !q.Has("sharing") {
 		// Previous desktop versions reject a profile with any non-admin role.
 		profile.Organizations = slices.DeleteFunc(profile.Organizations, func(o catalog.Organization) bool {
-			return o.Role == "guest"
+			return o.Role != "admin"
 		})
+	} else if r.Header.Get("X-R6-Organization-Roles") != "1" {
+		// Sharing-aware clients can edit inherited spaces but only know admin and guest.
+		for i, org := range profile.Organizations {
+			if org.Role == "member" {
+				profile.Organizations[i].Role = "guest"
+			}
+		}
 	}
 	writeJSON(w, 200, profile)
 }
