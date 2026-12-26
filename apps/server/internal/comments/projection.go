@@ -62,17 +62,25 @@ WITH edits AS (
     SELECT m.revision,NULL FROM messages m JOIN live USING(thread) WHERE m.deleted=1 AND m.id=m.thread
     UNION ALL
     SELECT s.seq,NULL FROM statuses s JOIN live USING(thread) JOIN comment_events e ON e.seq=s.seq WHERE e.resolved=1
+), quoted AS (
+    SELECT DISTINCT json_extract(segment.value,'$.rowID') AS id
+    FROM visible v JOIN comment_events e ON e.seq=v.seq JOIN json_each(e.payload,'$.anchor.segments') segment
+    WHERE e.id=e.thread
 ), row_text AS MATERIALIZED (
     SELECT r.id,coalesce((SELECT group_concat(CASE json_extract(part.value,'$.type')
         WHEN 'style' THEN '' WHEN 'text' THEN json_extract(part.value,'$.text') ELSE char(65532) END,'')
         FROM json_each(r.content) part),'') AS body
-    FROM rows r WHERE r.document=?1
+    FROM rows r WHERE r.document=?1 AND r.id IN (SELECT id FROM quoted)
+), normalized AS MATERIALIZED (
+    SELECT id,nullif(r6_quote_nfc(body),body) AS body FROM row_text
 ), positions AS MATERIALIZED (
     SELECT v.seq,v.revision,CASE WHEN e.id=e.thread THEN (
-        SELECT json_group_array(CASE WHEN r.id IS NOT NULL AND instr(r.body,json_extract(segment.value,'$.quote'))>0
-            THEN r6_quote_start(r.body,segment.value) END ORDER BY segment.key)
+        SELECT json_group_array(CASE WHEN r.id IS NOT NULL
+            AND instr(coalesce(n.body,r.body),r6_quote_nfc(json_extract(segment.value,'$.quote')))>0
+            THEN r6_quote_start(r.body,n.body,segment.value) END ORDER BY segment.key)
         FROM json_each(e.payload,'$.anchor.segments') segment
         LEFT JOIN row_text r ON r.id=json_extract(segment.value,'$.rowID')
+        LEFT JOIN normalized n ON n.id=r.id
     ) END AS starts
     FROM visible v JOIN comment_events e ON e.seq=v.seq
 )

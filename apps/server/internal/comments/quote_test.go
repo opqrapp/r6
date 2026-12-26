@@ -34,3 +34,31 @@ func TestTrimmedQuotePrefersOriginalOffset(t *testing.T) {
 		t.Fatalf("quote moved despite intact prefix, got byte index %d", got)
 	}
 }
+
+func TestProjectedQuoteAfterDecomposedTextOutsideContext(t *testing.T) {
+	const lead = "하나 "
+	const before = "0123456789abcdef"
+	const after = "abcdefghijklmnop"
+	const second = " / " + before + "한" + after
+	start := int64(21) // Five UTF-16 units before the 16-character context.
+	s := Segment{Prefix: before, Quote: "한", Suffix: after, Start: &start}
+	body := lead + before + "한" + after + second
+	normalized := "하나 " + before + "한" + after + second
+	if got := s.projectedStart(body, normalized); got != start {
+		t.Fatalf("matched the wrong occurrence at %d, want %d", got, start)
+	}
+	removed := lead + before + after + second
+	if got := s.projectedStart(removed, "하나 "+before+after+second); got != -1 {
+		t.Fatalf("deleted quote moved to the other occurrence at %d", got)
+	}
+}
+
+func TestProjectedQuoteAtOldOffsetInsideShiftedGap(t *testing.T) {
+	// A four-character insertion puts the earlier 한 in the captured prefix
+	// at the deleted selection's original offset. The distant 한 건 is unrelated.
+	start := int64(20)
+	s := Segment{Prefix: "abcdefghijkl한xyz", Quote: "한", Suffix: " 건", Start: &start}
+	if got := s.projectedStart("추가문장한 건 abcdefghijkl한xyz 건", ""); got != -1 {
+		t.Fatalf("deleted quote was attached to the other occurrence at %d", got)
+	}
+}

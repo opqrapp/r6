@@ -8,6 +8,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/norm"
 	"modernc.org/sqlite"
 )
 
@@ -15,25 +16,84 @@ const contextCharacters = 16
 
 // SQLite indexes Unicode code points, but comment offsets count UTF-16 units.
 func init() {
-	sqlite.MustRegisterDeterministicScalarFunction("r6_quote_start", 2,
+	// The snapshot normalizes each quoted row once, even if several threads share it.
+	sqlite.MustRegisterDeterministicScalarFunction("r6_quote_nfc", 1,
+		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			text, ok := args[0].(string)
+			if !ok {
+				return nil, errors.New("invalid quote text")
+			}
+			return norm.NFC.String(text), nil
+		})
+	sqlite.MustRegisterDeterministicScalarFunction("r6_quote_start", 3,
 		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 			body, text := args[0].(string)
-			raw, object := args[1].(string)
+			normalized, _ := args[1].(string)
+			raw, object := args[2].(string)
 			var segment Segment
 			if !text || !object || json.Unmarshal([]byte(raw), &segment) != nil || segment.Start == nil {
 				return nil, errors.New("invalid projected quote")
 			}
-			at := segment.snapshotIndex(body)
+			at := segment.projectedStart(body, normalized)
 			if at < 0 {
 				return nil, nil
 			}
-			// The row fits in the 64 MiB operation. Count units without allocating a second copy.
-			var start int64
-			for _, r := range body[:at] {
-				start += int64(utf16.RuneLen(r))
-			}
-			return start, nil
+			return at, nil
 		})
+}
+
+func utf16Units(text string) int64 {
+	var n int64
+	for _, r := range text {
+		n += int64(utf16.RuneLen(r))
+	}
+	return n
+}
+
+// Keep the original context's starting position while comparing in NFC.
+// The recipient indexes the current, unmodified row in UTF-16.
+func (s Segment) projectedStart(body, normalized string) int64 {
+	start := *s.Start - utf16Units(s.Prefix)
+	s.Prefix = norm.NFC.String(s.Prefix)
+	s.Quote = norm.NFC.String(s.Quote)
+	s.Suffix = norm.NFC.String(s.Suffix)
+	if normalized == "" {
+		normalized = body
+	} else if start > 0 {
+		start = normalizedOffset(body, start)
+	}
+	start += utf16Units(s.Prefix)
+	s.Start = &start
+	at := s.snapshotIndex(normalized)
+	if at < 0 {
+		return -1
+	}
+	if normalized == body {
+		return utf16Units(body[:at])
+	}
+	var it norm.Iter
+	it.InitString(norm.NFC, body)
+	for !it.Done() && at > 0 {
+		at -= len(it.Next())
+	}
+	if at != 0 {
+		return -1
+	}
+	return utf16Units(body[:it.Pos()])
+}
+
+// A bounded context can follow decomposed text outside the captured prefix.
+// Walk normalization boundaries without building a per-character index.
+func normalizedOffset(body string, offset int64) int64 {
+	var it norm.Iter
+	it.InitString(norm.NFC, body)
+	var units int64
+	for !it.Done() && offset > 0 {
+		pos := it.Pos()
+		units += utf16Units(string(it.Next()))
+		offset -= utf16Units(body[pos:it.Pos()])
+	}
+	return units + offset
 }
 
 // Match the original neighbours before stripping them for a new reader.
@@ -55,7 +115,7 @@ func (s Segment) snapshotIndex(body string) int {
 		return pos
 	}
 	if len(body) > len(right) && len(body) < len(full) && strings.HasSuffix(full, body) &&
-		*s.Start == int64(len(utf16.Encode([]rune(s.Prefix)))) {
+		*s.Start == utf16Units(s.Prefix) {
 		return len(body) - len(right)
 	}
 	sameQuote := remaining == 0 && strings.HasPrefix(tail, s.Quote)
@@ -65,7 +125,7 @@ func (s Segment) snapshotIndex(body string) int {
 	if at := strings.Index(body, full); at >= 0 && at == strings.LastIndex(body, full) {
 		return at + len(s.Prefix)
 	}
-	if !sameQuote && s.shiftedDeletion(body) {
+	if s.shiftedDeletion(body, pos, sameQuote) {
 		return -1
 	}
 	// As in CommentSegment.match, accept one surviving side only if it
@@ -116,7 +176,7 @@ func (s Segment) joinedAtStart(tail string) bool {
 
 // When a prior insertion also moved the deletion, a surviving quote can
 // match one side somewhere else. Require a unique, complete side of context.
-func (s Segment) shiftedDeletion(body string) bool {
+func (s Segment) shiftedDeletion(body string, pos int, sameQuote bool) bool {
 	if s.Prefix == "" || s.Suffix == "" {
 		return false
 	}
@@ -125,12 +185,17 @@ func (s Segment) shiftedDeletion(body string) bool {
 	if gap < 0 || strings.LastIndex(body, joined) != gap {
 		return false
 	}
+	// After a shift, the old offset may point into the surviving neighbours
+	// themselves. Only a separate quote at that position protects the anchor.
+	if sameQuote && (pos+len(s.Quote) <= gap || pos >= gap+len(joined)) {
+		return false
+	}
 	full := s.Prefix + s.Quote + s.Suffix
 	if strings.Contains(full, joined) || strings.Contains(body, full) {
 		return false
 	}
 	atEnd := gap+len(joined) == len(body)
-	left := atEnd && *s.Start > int64(len(utf16.Encode([]rune(s.Prefix)))) && uniqueContext(body, full, s.Prefix) >= 0
+	left := atEnd && *s.Start > utf16Units(s.Prefix) && uniqueContext(body, full, s.Prefix) >= 0
 	right := utf8.RuneCountInString(s.Suffix) >= contextCharacters && uniqueContext(body, full, s.Suffix) >= 0
 	return left || right
 }
