@@ -19,6 +19,10 @@ for mode in local sync; do
   cp apps/desktop/Info.plist "$contents/Info.plist"
   plutil -replace CFBundleIdentifier -string "$id" "$contents/Info.plist"
   plutil -replace CFBundleName -string "r6 Test · $mode" "$contents/Info.plist"
+  # A temporary test bundle must not become a Finder or document-link handler.
+  for key in CFBundleDocumentTypes UTExportedTypeDeclarations CFBundleURLTypes; do
+    plutil -remove "$key" "$contents/Info.plist"
+  done
   CFFIXED_USER_HOME="$home" "$contents/MacOS/r6" --check-worktree "$@" "$mode"
   if [[ $mode == local ]]; then
     # The fixture CLI only accepts test accounts. Create the local account after all seeding.

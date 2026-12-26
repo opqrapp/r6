@@ -14,8 +14,11 @@ fi
 source ./script/swift_sources.sh
 build_swift_highlight
 collect_swift_sources checks
-xcrun swiftc -O -swift-version 6 -target arm64-apple-macos15.0 \
-  "${highlight_flags[@]}" -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o .build/checks
+xcrun swiftc -O -j 8 -swift-version 6 -target arm64-apple-macos15.0 \
+  "${highlight_flags[@]}" -import-objc-header .build/checks-core/outline.h \
+  "${sources[@]}" .build/checks-core/liboutline.a -o .build/checks
 ./script/desktop/sign_checks.sh
-.build/checks "$@"
+home=$(mktemp -d "$PWD/.build/checks-home.XXXXXXXX")
+trap 'find "$home" -depth -delete' EXIT
+CFFIXED_USER_HOME="$home" .build/checks "$@"
 Tests/WorktreeDev/profiles.sh "$@"
