@@ -147,7 +147,7 @@ def restore(s3, bucket, prefix, target, channel, *, checkpoint=False):
             for space, imported in workspaces(catalog):
                 last = minimum.pop(space, 1)
                 _, count, _ = data.check_space(v2 / space, published=imported or last > 0,
-                                               sharing=sharing, minimum_comments=comments.get(space, 0))
+                                               sharing=sharing, minimum_comments=comments.get(space, 0), restoring=True)
                 require(count >= last, f"복제본 작업 누락 · {space}")
             require(not minimum, "카탈로그에 등록된 공간 누락")
             catalog.execute("DELETE FROM sessions")

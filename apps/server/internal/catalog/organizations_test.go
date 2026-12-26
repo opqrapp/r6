@@ -39,7 +39,7 @@ func TestOrganizationUpgradePreservesGrantsAtomically(t *testing.T) {
 	}
 	defer s.Close()
 	var version int
-	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 4 {
+	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 5 {
 		t.Fatal(version, err)
 	}
 	if owner, err := s.Workspace(ctx, "a", "space"); err != nil || !owner.CanManage || owner.Inherited {

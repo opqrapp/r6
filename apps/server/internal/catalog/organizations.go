@@ -99,6 +99,7 @@ func (s *Store) DeleteOrganization(ctx context.Context, actor, org string) error
 	// Keep trashed data and its foreign keys, without any path to reopen it.
 	for _, statement := range []string{
 		"DELETE FROM grants WHERE workspace_id IN (SELECT id FROM workspaces WHERE organization_id=?)",
+		"DELETE FROM organization_agents WHERE organization_id=?",
 		"DELETE FROM memberships WHERE organization_id=?",
 		"DELETE FROM organizations WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM workspaces WHERE organization_id=?1)",
 	} {

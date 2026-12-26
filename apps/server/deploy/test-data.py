@@ -105,6 +105,23 @@ class Migration(unittest.TestCase):
             for name in ("workspace.sqlite", "assets/" + ASSET):
                 self.assertEqual((self.source / name).read_bytes(), (root / "v2" / SPACE / name).read_bytes())
 
+    def test_restore_stops_pending_agent_calls(self):
+        self.tool(*self.mapping, "--apply")
+        db = sqlite3.connect(self.destination / "workspace.sqlite")
+        with db:
+            db.executescript("""CREATE TABLE agent_runs(status,worker);
+                INSERT INTO agent_runs VALUES('queued',''),('running','old'),('succeeded','');""")
+        db.close()
+        self.backup()
+        target = self.root / "restored"
+        self.tool("restore", self.archive, root=target)
+        db = sqlite3.connect(target / "v2" / SPACE / "workspace.sqlite")
+        try:
+            self.assertEqual(db.execute("SELECT * FROM agent_runs ORDER BY rowid").fetchall(),
+                             [("failed", ""), ("failed", ""), ("succeeded", "")])
+        finally:
+            db.close()
+
     def test_restore_refuses_missing_document_snapshot(self):
         self.tool(*self.mapping, "--apply")
         db = sqlite3.connect(self.catalog)
@@ -116,11 +133,12 @@ class Migration(unittest.TestCase):
             db.execute("INSERT INTO grants VALUES(?,?,?,?, 'viewer')", (ORG, SPACE, USER, OTHER))
         db.close()
         target = self.root / "restored"
-        for version in (3, 4):
-            if version == 4:
+        for version in (3, 4, 5):
+            if version >= 4:
                 db = sqlite3.connect(self.catalog)
                 with db:
-                    db.executescript((folder / "organizations.sql").read_text())
+                    migration = "organizations.sql" if version == 4 else "agents.sql"
+                    db.executescript((folder / migration).read_text())
                 db.close()
             self.backup()
             self.tool("restore", self.archive, root=target, success=False)
