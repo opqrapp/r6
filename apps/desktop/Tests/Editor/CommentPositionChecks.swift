@@ -28,6 +28,9 @@ func checkCommentPositions(in view: OutlineEditor, window: CaretWindow) throws {
         return result!
     }
 
+    // The first synthetic mouse clicks can switch overlay scrollers to legacy
+    // and rewrap the paragraph between measuring the two sides and clicking them.
+    view.enclosingScrollView?.scrollerStyle = .legacy
     let original = window.contentView!.frame.size
     defer { window.setContentSize(original) }
     let text = String(repeating: "가나다라마바사아자차카타파하", count: 5)
