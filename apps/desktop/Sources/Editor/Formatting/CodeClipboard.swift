@@ -2,9 +2,10 @@ import Foundation
 
 extension OutlineEditor {
     // Save only the boundaries, so attachment tokens always come from the destination workspace.
-    struct CopiedRow {
+    struct CopiedRow: Equatable {
         let style: RowStyle
         let language: String?
+        let sourceDepth: Int
         let depth: Int
         let breaks: Int
         let isSeparator: Bool
@@ -13,6 +14,7 @@ extension OutlineEditor {
             isSeparator = true
             style = .normal
             language = nil
+            sourceDepth = 0
             depth = 0
             breaks = 0
         }
@@ -21,7 +23,8 @@ extension OutlineEditor {
             isSeparator = false
             style = row.style
             language = row.language
-            depth = max(0, row.depth - base)
+            sourceDepth = row.depth
+            depth = row.depth - base
             breaks = row.style == .code ? row.text.unicodeScalars.count(where: { $0 == "\u{2028}" }) : 0
         }
     }

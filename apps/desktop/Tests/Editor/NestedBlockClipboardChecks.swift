@@ -1,0 +1,54 @@
+import AppKit
+
+@MainActor
+func checkNestedBlockClipboard() throws {
+    let shape: [(Int, RowStyle, String)] = [
+        (0, .heading1, "제목"), (0, .numbered, "목록"), (1, .unchecked, "하위"),
+        (2, .numbered, "가"), (2, .numbered, "나"), (0, .numbered, "다음"),
+        (1, .code, "\t코드\n\tx"), (1, .quote, "인용"), (0, .normal, "본문")
+    ]
+    let source = shape.map { depth, style, text in
+        let header = WorkspacePart(type: .style, style: style, language: style == .code ? "swift" : nil)
+        let body = WorkspacePart(type: .text, text: text)
+        return WorkspaceRow(depth: depth, content: style == .normal ? [body] : [header, body])
+    }
+    let blank = try Outline().data()
+    for outlineMode in [false, true] {
+        try editor.loadWorkspace(source)
+        let start = editor.lines[2].start
+        let end = editor.string.utf16.count
+        editor.setSelectedRange(NSRange(location: start, length: end - start))
+        if outlineMode { editor.toggleOutlineMode(nil) }
+        editor.copy(nil)
+        let text = editor.editingPasteboard.string(forType: .string)
+        precondition(text == "하위\n\t가\n\t나\n다음\n\t\t코드\n\tx\n\t인용\n본문")
+        if !outlineMode {
+            editor.paste(nil)
+            let same = try editor.workspaceRows()
+            precondition(same == source && editor.selectedRange() == NSRange(location: end, length: 0))
+            precondition(window.undoManager?.canUndo == false)
+        }
+        for destinationOutline in [false, true] {
+            try editor.load(blank)
+            if destinationOutline { editor.toggleOutlineMode(nil) }
+            editor.paste(nil)
+            let copied = editor.outline.rows.prefix(7)
+            precondition(copied.map(\.depth) == [0, 1, 1, 0, 1, 1, 0])
+            precondition(copied.map(\.storedText) == shape.dropFirst(2).map { $0.2 })
+            precondition(copied.map(\.style) == shape.dropFirst(2).map { $0.1 } && copied[4].language == "swift")
+            editor.undo(nil)
+            try editor.verifySaved(blank)
+        }
+    }
+
+    // Identical text at different depths is still a real hierarchy edit.
+    var flat = Array(source.dropFirst(2))
+    for index in flat.indices { flat[index].depth = 0 }
+    try editor.loadWorkspace(flat)
+    editor.selectAll(nil)
+    editor.paste(nil)
+    precondition(editor.outline.rows.map(\.depth) == [0, 1, 1, 0, 1, 1, 0])
+    editor.undo(nil)
+    let restored = try editor.workspaceRows()
+    precondition(restored == flat)
+}

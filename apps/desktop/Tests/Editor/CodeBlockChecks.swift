@@ -71,6 +71,7 @@ func checkCodeBlock() throws {
     editor.paste(nil)
     try editor.verifySaved(mixed)
     try checkWholeRowPaste()
+    try checkNestedBlockClipboard()
     try checkCodeParagraphIndentation()
     print("코드 블록 화면 표시, 복사 버튼, 외부 줄바꿈과 접힌 가지 붙여넣기 통과")
 }
