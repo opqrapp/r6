@@ -19,6 +19,7 @@ func checkLocalComments() throws {
         CommentSegment(rowID: rows[0].id, start: 2, quote: "줄", prefix: "첫 ", suffix: ""),
         CommentSegment(rowID: rows[1].id, start: 0, quote: "두", prefix: "", suffix: " 번째"),
     ])
+    try checkCommentOrder(document: doc.id, anchor: selection)
     let comments = WorkspaceComments()
     comments.open(store)
     let text = "👩🏽‍💻\t확인 부탁드립니다.\n두 번째 제안은 어떠세요?"
@@ -101,4 +102,46 @@ private func checkCommentChanges(_ comments: WorkspaceComments, document: String
     precondition(change == .all)
     try change.apply(to: &visible, from: comments)
     guard try visible == comments.threads() else { throw SyncFailure.invalid }
+}
+
+// Server timestamps have one-second precision. The latest visible reply decides the order.
+private func checkCommentOrder(document: String, anchor: CommentAnchor) throws {
+    let me = UUID().uuidString
+    let author = CommentMember(userID: UUID().uuidString, email: "peer@example.invalid")
+    let first = UUID().uuidString
+    let second = UUID().uuidString
+    let reply = UUID().uuidString
+    func event(_ seq: Int, _ operation: CommentOperation) throws -> CommentEvent {
+        let sender = seq == 0 ? CommentMember(userID: me, email: "") : author
+        let payload = try JSONEncoder().encode(CommentEvent(operation: operation, author: sender))
+        var object = try JSONSerialization.jsonObject(with: payload) as! [String: Any]
+        object["seq"] = seq
+        object["createdAt"] = 100
+        return try JSONDecoder().decode(CommentEvent.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+    func root(_ id: String, seq: Int) throws -> CommentThread {
+        var thread = CommentThread(id: id, documentID: document, anchor: anchor, userID: me)
+        let post = CommentOperation(id: id, threadID: id, documentID: document, anchor: anchor,
+                                    body: "확인", mentions: [me])
+        try thread.apply(event(seq, post), delivery: .sent, seen: false)
+        return thread
+    }
+    var a = try root(first, seq: 1)
+    let b = try root(second, seq: 2)
+    func expect(_ order: [String]) {
+        for filter in [CommentFilter.open, .inbox] {
+            precondition(filter.conversations([a, b], here: [a, b]).map(\.id) == order)
+        }
+    }
+    expect([second, first])
+    let response = CommentOperation(id: reply, threadID: first, documentID: document, body: "답글")
+    var pending = a
+    try pending.apply(event(0, response), delivery: .pending, seen: true)
+    precondition(CommentFilter.open.conversations([], here: [b, pending]).first?.id == first)
+    try a.apply(event(3, response), delivery: .sent, seen: false)
+    expect([first, second])
+    let deletion = CommentOperation(id: UUID().uuidString, threadID: first, documentID: document,
+                                    targetID: reply, deleted: true)
+    try a.apply(event(4, deletion), delivery: .sent, seen: false)
+    expect([second, first])
 }

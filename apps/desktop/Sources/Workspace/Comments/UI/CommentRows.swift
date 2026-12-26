@@ -175,7 +175,7 @@ struct CommentRows {
 
     func summary(_ thread: CommentThread, document: String?, draft: Bool,
                  action: @escaping () -> Void) -> NSView {
-        guard let last = thread.messages.last(where: { !$0.deleted }) else { return NSView() }
+        guard let last = thread.lastVisibleMessage else { return NSView() }
         var rows = [NSView]()
         if let document { rows.append(text(document, size: 12, color: .secondaryLabelColor, lines: 1)) }
         let quote = text("“\(thread.anchor.quote)”", color: .secondaryLabelColor, lines: 2)

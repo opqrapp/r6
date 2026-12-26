@@ -20,6 +20,7 @@ struct CommentMessage: Equatable, Sendable {
     let authorID: String
     let authorEmail: String
     let createdAt: Date
+    let sequence: Int64
     // A failed edit of an existing reply does not make the reply itself unsent.
     let unsentReply: Bool
     let detachedEdit: Bool
@@ -54,6 +55,7 @@ struct CommentThread: Equatable, Sendable {
         self.userID = userID
     }
 
+    var lastVisibleMessage: CommentMessage? { messages.last { !$0.deleted } }
     var received: Bool { hasReceived(unreadOnly: false) }
     var unread: Bool { hasReceived(unreadOnly: true) }
     var deleted: Bool {
@@ -121,7 +123,8 @@ struct CommentThread: Equatable, Sendable {
         guard let body = operation.body else { throw WorkspaceStoreError.corrupt }
         if operation.targetID == nil { positions[operation.id] = messages.count }
         messages.append(CommentMessage(id: operation.id, authorID: event.authorID, authorEmail: event.authorEmail,
-                                       createdAt: event.createdAt, unsentReply: operation.anchor == nil && delivery != .sent,
+                                       createdAt: event.createdAt, sequence: event.seq,
+                                       unsentReply: operation.anchor == nil && delivery != .sent,
                                        detachedEdit: operation.targetID != nil, body: body, mentions: operation.mentions,
                                        mentionRanges: operation.mentionRanges, delivery: delivery, seen: seen))
     }

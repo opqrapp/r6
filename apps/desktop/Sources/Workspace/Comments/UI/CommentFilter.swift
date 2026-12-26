@@ -9,9 +9,12 @@ enum CommentFilter: Int {
         case .resolved: here.filter(\.resolved)
         case .inbox: all.filter(\.received)
         }
-        return items.sorted {
-            ($0.messages.last?.createdAt ?? .distantPast) > ($1.messages.last?.createdAt ?? .distantPast)
+        func latest(_ thread: CommentThread) -> (Date, Int64) {
+            guard let message = thread.lastVisibleMessage else { return (.distantPast, 0) }
+            // The server timestamps messages to the second. Local drafts follow confirmed events.
+            return (message.createdAt, message.sequence == 0 ? .max : message.sequence)
         }
+        return items.sorted { latest($0) > latest($1) }
     }
 
     @MainActor
