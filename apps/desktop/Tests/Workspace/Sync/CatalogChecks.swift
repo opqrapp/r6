@@ -82,6 +82,7 @@ func checkWorktreeCredentials(library: WorkspaceLibrary, directory: URL) async t
     }
     try await checkPendingRegistration(library, request: request, registered: item)
     try await checkDefaultCopy(invitee, sync: profile.isSync)
+    if profile.isSync { try await checkTeamComments(owner: library, invitee: invitee) }
     try await secondAPI.logout()
     do {
         _ = try await secondAPI.me()

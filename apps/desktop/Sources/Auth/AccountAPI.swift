@@ -4,6 +4,7 @@ struct AccountOrganization: Codable, Equatable, Sendable {
     let id: String
     let name: String
     let role: String
+    var canManageMembers: Bool?
 }
 
 struct AccountProfile: Codable, Equatable, Sendable {
@@ -52,8 +53,8 @@ struct AccountAPI: Sendable, Equatable {
         lhs.server == rhs.server && lhs.userID == rhs.userID && lhs.sessionToken == rhs.sessionToken
     }
 
-    private func send(_ method: String, path: String, query: [URLQueryItem] = [],
-                      body: Data? = nil) async throws -> Data {
+    func send(_ method: String, path: String, query: [URLQueryItem] = [],
+              body: Data? = nil) async throws -> Data {
         do {
             return try await AccountHTTP.send(method, server: server, path: path, token: sessionToken,
                                               query: query, body: body)
@@ -90,7 +91,8 @@ struct AccountAPI: Sendable, Equatable {
                 try workspace.validate(organizationID: organizationID, inTrash: trash)
                 guard workspace.published || WorktreeProfile.current?.isSync == false,
                       seen.insert(workspace.id).inserted else { throw AccountError.invalid }
-                guard result.count < 10_000 else { throw AccountError.size }
+                // 64 organizations with up to 256 workspaces each.
+                guard result.count < 16_384 else { throw AccountError.size }
                 result.append(workspace)
             }
             guard let cursor = page.nextCursor, !cursor.isEmpty else { return result }

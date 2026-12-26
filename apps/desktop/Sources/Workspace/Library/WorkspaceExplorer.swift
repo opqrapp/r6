@@ -108,6 +108,8 @@ extension WorkspaceApplication {
                 if current === library { updateExplorers(library) }
             }
             switch action {
+            case .team(let choice):
+                try await performTeamAction(choice, from: owner, library: library)
             case .open(let choice):
                 let opened = try await library.openChoice(choice)
                 try replace(owner, with: opened, entry: entry, library: library)

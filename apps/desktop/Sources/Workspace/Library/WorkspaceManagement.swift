@@ -8,6 +8,7 @@ enum WorkspaceExplorerAction {
     case open(WorkspaceChoice)
     case refresh
     case organization(String)
+    case team(TeamAction)
 }
 
 private final class WorkspaceNameCell: NSTextFieldCell {
@@ -30,11 +31,12 @@ extension NavigationSidebar {
         }
         organizationPicker.removeAllItems()
         for group in groups {
-            let item = NSMenuItem(title: group.name, action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: library.profile.title(for: group), action: nil, keyEquivalent: "")
             item.representedObject = group.id
             organizationPicker.menu?.addItem(item)
             if group.id == organizationID { organizationPicker.select(item) }
         }
+        addTeamActions(library)
         organizationPicker.toolTip = "조직 선택 · " + organizationPicker.title
         refresh.toolTip = library.offline ? "오프라인 · 다시 연결" : "워크스페이스 새로 고침"
         refresh.setAccessibilityLabel(refresh.toolTip)

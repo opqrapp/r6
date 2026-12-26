@@ -174,6 +174,11 @@ final class NavigationSidebar: NSVisualEffectView {
     }
 
     @objc private func selectOrganization() {
+        if let choice = organizationPicker.selectedItem?.representedObject as? TeamAction {
+            organizationPicker.select(organizationPicker.itemArray.first { ($0.representedObject as? String) == organizationID })
+            onExplorerAction?(.team(choice))
+            return
+        }
         guard let id = organizationPicker.selectedItem?.representedObject as? String,
               id != organizationID else { return }
         organizationID = id

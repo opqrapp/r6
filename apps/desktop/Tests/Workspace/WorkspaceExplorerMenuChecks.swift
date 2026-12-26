@@ -5,7 +5,7 @@ func checkWorkspaceExplorerMenus() throws {
     let base = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: base) }
     let personal = AccountOrganization(id: UUID().uuidString, name: "개인", role: "admin")
-    let team = AccountOrganization(id: UUID().uuidString, name: "제작팀", role: "admin")
+    let team = AccountOrganization(id: UUID().uuidString, name: "제작팀", role: "admin", canManageMembers: true)
     let profile = AccountProfile(userID: UUID().uuidString, email: "test@example.invalid",
                                  personalOrganizationID: personal.id, organizations: [personal, team])
     let api = AccountAPI(server: "localhost", userID: profile.userID, sessionToken: "test")
@@ -22,7 +22,15 @@ func checkWorkspaceExplorerMenus() throws {
     let panel = NavigationSidebar(name: space.name)
     panel.configureExplorer(library: library, currentID: space.id)
     panel.updateName("바뀐 이름")
-    precondition(panel.organizationID == team.id && panel.organizationPicker.title == team.name)
+    precondition(panel.organizationID == team.id && panel.organizationPicker.title == "공동 · 제작팀")
+    let invites = panel.organizationPicker.itemArray.filter { $0.title == "멤버 초대…" }
+    precondition(invites.count == 1 && invites[0].isEnabled)
+    var event: WorkspaceExplorerAction?
+    panel.onExplorerAction = { event = $0 }
+    panel.organizationPicker.select(invites[0])
+    panel.organizationPicker.sendAction(panel.organizationPicker.action, to: panel)
+    guard case .team(.invite(let destination)) = event, destination == team else { preconditionFailure() }
+    precondition(panel.organizationPicker.title == "공동 · 제작팀")
     let add = panel.explorerAddMenu().items.map(\.title)
     precondition(add.contains("새 문서…") && add.contains("새 폴더…"))
     precondition(add.suffix(2) == ["새 워크스페이스…", "휴지통…"])
@@ -41,8 +49,6 @@ func checkWorkspaceExplorerMenus() throws {
     let menu = panel.workspaceMenu(for: choice)
     precondition(menu.items.map(\.isEnabled) == [true, true, false])
 
-    var event: WorkspaceExplorerAction?
-    panel.onExplorerAction = { event = $0 }
     menu.performActionForItem(at: 0)
     guard case .open(let selected) = event, selected.id == space.id else { preconditionFailure() }
     panel.organizationPicker.selectItem(at: 0)
@@ -50,12 +56,15 @@ func checkWorkspaceExplorerMenus() throws {
     guard case .organization(let id) = event, id == personal.id else { preconditionFailure() }
     panel.configureExplorer(library: library, currentID: space.id)
     precondition(panel.organizationID == personal.id)
+    precondition(!panel.organizationPicker.itemTitles.contains("멤버 초대…"))
+    precondition(panel.organizationPicker.itemTitles.contains("초대 코드로 참여…"))
     precondition(panel.explorerAddMenu().items.map(\.title) == ["새 워크스페이스…", "휴지통…"])
     panel.refresh.performClick(nil)
     guard case .refresh = event else { preconditionFailure() }
 
     let offline = try WorkspaceLibrary(api: api, profile: profile, offline: true, applicationSupport: base)
     panel.configureExplorer(library: offline, currentID: space.id)
+    precondition(!panel.organizationPicker.itemArray.contains { $0.isEnabled && $0.representedObject is TeamAction })
     precondition(panel.workspaceMenu(for: choice).items.map(\.isEnabled) == [true, false, false])
     precondition(panel.explorerAddMenu().items.prefix(2).allSatisfy { !$0.isEnabled })
 }
