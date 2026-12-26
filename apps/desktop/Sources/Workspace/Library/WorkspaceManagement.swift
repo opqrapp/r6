@@ -22,6 +22,7 @@ private final class WorkspaceNameCell: NSTextFieldCell {
 extension NavigationSidebar {
     func configureExplorer(library: WorkspaceLibrary, currentID: String) {
         explorerLibrary = library
+        updateShares(library.choices)
         let groups = library.profile.organizations
         activeOrganizationID = library.available.first { $0.id == currentID }?.organizationID
             ?? library.copies.first { $0.remoteID == currentID }?.organizationID
@@ -46,7 +47,9 @@ extension NavigationSidebar {
         let menu = activeOrganizationID == organizationID && tree.selectedSpace == nil ? tree.addMenu() : NSMenu()
         menu.autoenablesItems = false
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-        let enabled = !library.offline && organizationID != nil
+        let enabled = !library.offline && library.profile.organizations.contains {
+            $0.id == organizationID && $0.role == "admin"
+        }
         addExplorerItem(menu, "새 워크스페이스…", "rectangle.stack.badge.plus",
                         #selector(newWorkspace), enabled: enabled)
         addExplorerItem(menu, "휴지통…", "trash", #selector(showTrash), enabled: enabled)
@@ -99,7 +102,7 @@ extension NavigationSidebar {
 
     private func editWorkspace(_ remote: AccountWorkspace?, in id: String) {
         guard let library = explorerLibrary, !library.offline,
-              let group = library.profile.organizations.first(where: { $0.id == id }) else { return }
+              let group = library.profile.organizations.first(where: { $0.id == id && $0.role == "admin" }) else { return }
         let alert = NSAlert()
         alert.messageText = remote == nil ? "새 워크스페이스" : "워크스페이스 이름 변경"
         if remote == nil && group.id != library.profile.personalOrganizationID {
@@ -162,7 +165,9 @@ extension NavigationSidebar {
 
     @objc private func showTrash() {
         guard let library = explorerLibrary, !library.offline,
-              let group = library.profile.organizations.first(where: { $0.id == organizationID }) else { return }
+              let group = library.profile.organizations.first(where: {
+                  $0.id == organizationID && $0.role == "admin"
+              }) else { return }
         let deleted = library.trash.filter { $0.organizationID == group.id }
         let alert = NSAlert()
         alert.messageText = group.name + " · 워크스페이스 휴지통"

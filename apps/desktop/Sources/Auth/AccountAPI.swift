@@ -15,8 +15,12 @@ struct AccountProfile: Codable, Equatable, Sendable {
     func validate(userID: String) throws {
         let ids = Set(organizations.map(\.id))
         guard self.userID == userID, UUID(uuidString: userID) != nil,
-              personalOrganizationID.isEmpty || ids.contains(personalOrganizationID), ids.count == organizations.count,
-              organizations.allSatisfy({ UUID(uuidString: $0.id) != nil && !$0.name.isEmpty && $0.role == "admin" })
+              personalOrganizationID.isEmpty || organizations.contains(where: {
+                  $0.id == personalOrganizationID && $0.role == "admin"
+              }), ids.count == organizations.count,
+              organizations.allSatisfy({
+                  UUID(uuidString: $0.id) != nil && !$0.name.isEmpty && ["admin", "guest"].contains($0.role)
+              })
         else { throw AccountError.invalid }
     }
 }
@@ -32,11 +36,16 @@ struct AccountWorkspace: Decodable, Equatable, Sendable {
     var deleted: Bool?
     var isDefault: Bool?
     var canManage: Bool?
+    var role: CollaborationRole?
+    var documentID: String?
+    var documentKey: String?
 
     func validate(organizationID: String?, inTrash: Bool = false) throws {
         guard UUID(uuidString: id)?.uuidString == id, UUID(uuidString: self.organizationID) != nil,
               organizationID == nil || self.organizationID == organizationID,
               (deleted ?? false) == inTrash, (revision ?? 0) >= 0,
+              documentID.map({ UUID(uuidString: $0)?.uuidString == $0 && role != nil && role != .owner }) ?? true,
+              role == nil || role == .owner || canManage != true,
               !name.isEmpty else { throw AccountError.invalid }
     }
 }
@@ -52,8 +61,8 @@ struct AccountAPI: Sendable, Equatable {
         lhs.server == rhs.server && lhs.userID == rhs.userID && lhs.sessionToken == rhs.sessionToken
     }
 
-    private func send(_ method: String, path: String, query: [URLQueryItem] = [],
-                      body: Data? = nil) async throws -> Data {
+    func send(_ method: String, path: String, query: [URLQueryItem] = [],
+              body: Data? = nil) async throws -> Data {
         do {
             return try await AccountHTTP.send(method, server: server, path: path, token: sessionToken,
                                               query: query, body: body)
@@ -64,7 +73,8 @@ struct AccountAPI: Sendable, Equatable {
     }
 
     func me() async throws -> AccountProfile {
-        let profile = try await AccountHTTP.decode(AccountProfile.self, from: send("GET", path: "me"))
+        let query = [URLQueryItem(name: "sharing", value: "1")]
+        let profile = try await AccountHTTP.decode(AccountProfile.self, from: send("GET", path: "me", query: query))
         try profile.validate(userID: userID)
         try await onProfile?(self, profile)
         return profile
