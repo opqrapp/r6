@@ -4,27 +4,14 @@ import AppKit
 // at that position. Only the typed parts, never these local tokens, reach SQLite.
 @MainActor
 final class WorkspaceContent {
-    private struct FileRow: Encodable {
-        let id: UInt64
-        let parent: UInt64
-        let text: String
-        let style: RowStyle
-        let language: String?
-    }
-
-    private struct FileBody: Encodable {
-        let version = 2
-        var rows: [FileRow] = []
-    }
-
-    var ids: [UInt64: String] = [:]
+    var ids = WorkspaceIDs()
     private var originals: [UInt64: (text: String, parts: [WorkspacePart])] = [:]
     private var tokens: [Data: Unicode.Scalar] = [:]
     private let encoder = JSONEncoder()
     private var symbols: [Unicode.Scalar: WorkspacePart] = [:]
     private var plain: [Unicode.Scalar: Unicode.Scalar] = [:]
     private var next: UInt32 = 0xe000
-    private static let reserved: ClosedRange<UInt32> = 0xe000...0xf8ff
+    nonisolated private static let reserved: ClosedRange<UInt32> = 0xe000...0xf8ff
     private static let token = NSAttributedString.Key("com.opqrapp.r6.part")
     private let attachments = NSCache<NSNumber, NSTextAttachment>()
 
@@ -34,48 +21,64 @@ final class WorkspaceContent {
     }
 
     func load(_ rows: [WorkspaceRow]) throws -> Outline {
-        var path: [UInt64] = []
-        var seen = Set<String>()
-        var file = FileBody()
-        for row in rows {
-            guard (0...path.count).contains(row.depth), !row.id.isEmpty, seen.insert(row.id).inserted else {
+        var seen = Set<String>(minimumCapacity: rows.count)
+        ids.reserveCapacity(rows.count)
+        let preorder = try rows.enumerated().map { index, row in
+            guard !row.id.isEmpty, seen.insert(row.id).inserted else {
                 throw CocoaError(.fileReadCorruptFile)
             }
-            let id = UInt64(file.rows.count) + 1
+            let id = UInt64(rows.index(after: index))
             ids[id] = row.id
-            path.removeLast(path.count - row.depth)
             var parts = row.content
             let header = parts.first?.type == .style ? parts.removeFirst() : nil
             let style = try header?.validatedStyle() ?? .normal
             let text = try encode(parts)
-            // Preserve existing part boundaries in unedited rows.
-            if parts.count != 1 || parts.first?.type != .text {
+            // Keep original boundaries and any metadata even on a single text part.
+            if parts.count != 1 || parts[0] != WorkspacePart(type: .text, text: parts[0].text) {
                 originals[id] = (text, parts)
             }
-            file.rows.append(FileRow(id: id, parent: path.last ?? 0, text: text, style: style,
-                                     language: header?.language))
-            path.append(id)
+            if style == .code, text.unicodeScalars.contains("\u{2028}") { throw CocoaError(.fileReadCorruptFile) }
+            let body = style == .code ? text.replacingOccurrences(of: "\n", with: "\u{2028}") : text
+            return Row(id: id, depth: row.depth, text: body, style: style, language: header?.language)
         }
         attachments.countLimit = 128
-        return try Outline(data: JSONEncoder().encode(file))
+        return try Outline(preorder: preorder)
     }
 
     // Undo can restore the Blood allocator too. Only inherit IDs from live rows.
-    func updateIDs(_ rows: [Row]) {
-        var result = [UInt64: String](minimumCapacity: rows.count)
+    func updateIDs(_ rows: OutlineRows) {
+        // Moves and style changes can share the same ID map with undo.
+        if rows.count == ids.count, rows.allSatisfy({ ids[$0.id] != nil }) { return }
+        var result = WorkspaceIDs()
+        result.reserveCapacity(rows.count)
         for row in rows { result[row.id] = ids[row.id] ?? UUID().uuidString }
         ids = result
     }
 
-    func rows(_ source: [Row]) throws -> [WorkspaceRow] {
-        try source.map {
-            guard let id = ids[$0.id] else { throw CocoaError(.fileWriteUnknown) }
-            let text = $0.storedText
-            if let original = originals[$0.id], original.text.utf8.elementsEqual(text.utf8) {
-                return WorkspaceRow(id: id, row: $0, parts: original.parts)
+    // Only value types cross to the autosave worker. AppKit attachments stay on the main actor.
+    struct Export: Sendable {
+        let ids: WorkspaceIDs
+        let originals: [UInt64: (text: String, parts: [WorkspacePart])]
+        let symbols: [Unicode.Scalar: WorkspacePart]
+
+        func row(_ source: Row) throws -> WorkspaceRow {
+            guard let id = ids[source.id] else { throw CocoaError(.fileWriteUnknown) }
+            let text = source.storedText
+            if let original = originals[source.id], sameUTF8(original.text, text) {
+                return WorkspaceRow(id: id, row: source, parts: original.parts)
             }
-            return WorkspaceRow(id: id, row: $0, parts: parts(in: text))
+            return WorkspaceRow(id: id, row: source, parts: WorkspaceContent.parts(in: text, symbols: symbols))
         }
+
+        func rows(_ source: some Collection<Row>) throws -> [WorkspaceRow] {
+            try source.map(row)
+        }
+    }
+
+    var export: Export { Export(ids: ids, originals: originals, symbols: symbols) }
+
+    func rows(_ source: some Collection<Row>) throws -> [WorkspaceRow] {
+        try export.rows(source)
     }
 
     // Tokens remain immutable while old trees and typing groups can be undone.
@@ -111,8 +114,12 @@ final class WorkspaceContent {
         try allocatingTokens { try encodeText(text) }
     }
 
+    nonisolated private static func containsReservedScalar(_ text: String) -> Bool {
+        text.unicodeScalars.contains { Self.reserved.contains($0.value) }
+    }
+
     private func encodeText(_ text: String) throws -> String {
-        guard text.unicodeScalars.contains(where: { Self.reserved.contains($0.value) }) else { return text }
+        guard Self.containsReservedScalar(text) else { return text }
         var result = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
             guard Self.reserved.contains(scalar.value) else { result.append(scalar); continue }
@@ -149,7 +156,11 @@ final class WorkspaceContent {
     }
 
     func parts(in text: String) -> [WorkspacePart] {
-        if symbols.isEmpty { return [.init(type: .text, text: text)] }
+        Self.parts(in: text, symbols: symbols)
+    }
+
+    nonisolated private static func parts(in text: String, symbols: [Unicode.Scalar: WorkspacePart]) -> [WorkspacePart] {
+        if symbols.isEmpty || !containsReservedScalar(text) { return [.init(type: .text, text: text)] }
         var result: [WorkspacePart] = []
         var run = ""
         for scalar in text.unicodeScalars {
@@ -168,7 +179,7 @@ final class WorkspaceContent {
         var offset = 0
         for scalar in source.unicodeScalars {
             defer { offset += scalar.utf16.count }
-            guard let part = symbols[scalar] else { continue }
+            guard Self.reserved.contains(scalar.value), let part = symbols[scalar] else { continue }
             let range = NSRange(location: offset, length: 1)
             if part.type == .text {
                 if let value = part.text { body.replaceCharacters(in: range, with: value) }

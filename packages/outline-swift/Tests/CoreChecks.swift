@@ -3,6 +3,7 @@ import Foundation
 @MainActor
 func checkCore() throws {
     checkOutlineRows()
+    try checkOutlineBufferEdits()
     let original = try Outline()
     let mixed = "값가👩🏽‍💻" + String(repeating: "목요일 발송", count: 300)
     try original.setText(mixed, at: 0)
@@ -57,7 +58,8 @@ func checkCore() throws {
     precondition(r6_set_style(handle, 1, 1) == 0 && r6_set_style(handle, 0, 12) == 0)
     precondition(r6_save(handle, &short, 1) > 1)
     precondition(r6_close(handle))
-    precondition(r6_copy(handle) == 0 && !r6_close(handle))
+    precondition(r6_next_id(handle) == 0 && !r6_close(handle))
+    try checkRowReuse()
     try checkRowStyles(outline)
     try checkCodeBlockStorage()
 }
@@ -140,4 +142,16 @@ private func checkCodeLanguage() throws {
     try outline.setLanguage(nil, at: 0)
     let cleared = try outline.data()
     precondition(cleared == plain)
+}
+
+@MainActor
+private func checkRowReuse() throws {
+    let (base, _) = try Outline().editing(.paste, 0...0, "앞\n가\n뒤")!
+    let decomposed = "\u{1100}\u{1161}"
+    let (changed, _) = try base.editing(.replace, 1...1, decomposed)!
+    precondition(changed.rows[1].text.utf8.elementsEqual(decomposed.utf8))
+    let (nested, _) = try changed.editingRows(.indent, [(1...1, "")])!
+    precondition(nested.rows.map(\.depth) == [0, 1, 0])
+    let (remaining, _) = try nested.editing(.deleteRows, 1...1)!
+    precondition(remaining.rows.map(\.id) == [base.rows[0].id, base.rows[2].id])
 }

@@ -1,10 +1,19 @@
 import Foundation
 
 extension OutlineEditor {
-    func workspaceRows() throws -> [WorkspaceRow] {
+    func workspaceExport() throws -> WorkspaceContent.Export {
         guard let workspace else { throw CocoaError(.fileWriteUnknown) }
         endTypingGroup()
-        return try workspace.rows(outline.rows)
+        return workspace.export
+    }
+
+    func workspaceRows(at indices: IndexSet? = nil) throws -> [WorkspaceRow] {
+        let workspace = try workspaceExport()
+        guard let indices else { return try workspace.rows(outline.rows) }
+        guard let last = indices.last, outline.rows.indices.contains(last) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return try workspace.rows(indices.map { outline.rows[$0] })
     }
 
     func fileData() throws -> Data {

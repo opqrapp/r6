@@ -4,7 +4,7 @@ import AppKit
 struct ListNumbers {
     private var counts: [Int] = []
 
-    init(rows: [Row], startingAt first: Int) {
+    init(rows: OutlineRows, startingAt first: Int) {
         // A focused branch can begin partway through a numbered list.
         guard first > 0, rows[first].style == .numbered else { return }
         let depth = rows[first].depth

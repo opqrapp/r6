@@ -21,7 +21,7 @@ extension WorkspaceWindow {
         guard targets.contains(previous.id), activeEntry?.revision != currentRevision else { return }
         let point = editor.selection()
         let original = editor.lines[editor.selectedLines.lowerBound].row
-        let ids = editor.workspace?.ids ?? [:]
+        let ids = editor.workspace?.ids ?? WorkspaceIDs()
         // A fresh session invalidates undo actions for rows moved to a different document.
         try openDocument(previous.id, reload: true, reveal: false)
         guard let replacement = self.editor, let rows = replacement.workspace?.ids else { return }

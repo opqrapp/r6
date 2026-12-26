@@ -5,7 +5,7 @@ extension OutlineEditor {
     // cannot reconstruct that boundary, or tell an empty code row from a separator.
     struct CutRestoration {
         weak var original: Outline?
-        let ids: [UInt64: String]?
+        let ids: WorkspaceIDs?
         let folds: Set<UInt64>
         let caret: Selection
         let destination: NSRange

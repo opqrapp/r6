@@ -47,13 +47,6 @@ pub fn validate_row(style: u64, data: [u8], language: [u8]) -> bool {
     style == CODE_STYLE && valid_language(key)
 }
 
-@export("r6_copy")
-pub fn copy_document(handle: u64) -> u64 {
-    std.hot.try_with_box<Tree, u64>(handle) { tree =>
-        std.hot.box_new(tree.clone())
-    } ?? 0
-}
-
 @export("r6_close")
 pub fn close_document(handle: u64) -> bool {
     std.hot.try_box_drop<Tree>(handle)

@@ -82,7 +82,7 @@ extension OutlineEditor {
         }
     }
 
-    func paragraphs(reusing: Bool, oldRows: [Row], oldLines: [Line], base: Int)
+    func paragraphs(reusing: Bool, oldRows: OutlineRows, oldLines: [Line], base: Int)
         -> (body: NSMutableAttributedString, first: Int, oldEnd: Int) {
         // The IME may have changed storage already; only reuse paragraphs on structural edits.
         var first = 0, oldEnd = oldLines.count, end = lines.count

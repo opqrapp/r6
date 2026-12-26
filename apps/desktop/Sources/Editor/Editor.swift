@@ -231,7 +231,7 @@ class OutlineEditor: NSTextView {
     }
 
     func replaceTree(_ tree: Outline, at caret: Selection, name: String, original: Selection? = nil,
-                     motion: RowMotion.Change? = nil, scrollToCaret: Bool = true, restoringIDs: [UInt64: String]? = nil,
+                     motion: RowMotion.Change? = nil, scrollToCaret: Bool = true, restoringIDs: WorkspaceIDs? = nil,
                      expanding: Set<UInt64> = [], collapsing: Set<UInt64> = []) {
         let previous = outline
         let before = original ?? selection()
