@@ -195,6 +195,7 @@ final class Outline {
         let next = try Outline(handle: Self.checked(r6_copy(handle)))
         var limit = rows.count
         var focus: UInt64 = 0
+        var changed = false
         for index in edits.indices.reversed() {
             let edit = edits[index]
             guard edit.rows.lowerBound >= 0, edit.rows.upperBound < limit else { return nil }
@@ -207,10 +208,12 @@ final class Outline {
                 let original = rows[edit.rows].map(\.text).joined(separator: "\n")
                 guard original.utf8.elementsEqual(edit.text.utf8) else { return nil }
                 focus = rows[edit.rows.upperBound].id
-                if edits.count == 1 && suffix.isEmpty { return (self, focus) }
+            } else {
+                changed = true
             }
         }
         guard focus != 0 else { return nil }
+        if !changed && suffix.isEmpty { return (self, focus) }
         try next.readRows()
         if !suffix.isEmpty {
             guard let index = next.rows.firstIndex(where: { $0.id == focus }) else { return nil }

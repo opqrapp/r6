@@ -54,6 +54,7 @@ extension OutlineEditor {
         }
         do {
             guard let (tree, id) = try outline.editing(op, range, text) else { return }
+            if (op == .replace || op == .backspace) && protectRemovedParent(at: range.upperBound, in: tree) { return }
             let source = outline.rows[range.lowerBound]
             // A split at column zero keeps the original ID on the following text.
             if (op == .split || op == .newRow), id != source.id, let style = source.style.nextListItem,

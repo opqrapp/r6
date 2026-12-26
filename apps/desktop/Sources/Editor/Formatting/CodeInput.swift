@@ -89,6 +89,11 @@ extension OutlineEditor {
         }
         do {
             guard let (tree, _) = try outline.replacing(edits) else { return false }
+            if tree === outline {
+                present(outline, at: caret)
+                return true
+            }
+            if before == nil && value.isEmpty && protectRemovedParent(at: last, in: tree) { return false }
             replaceTree(tree, at: caret, name: "편집", original: before)
             return true
         } catch {

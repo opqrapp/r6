@@ -100,6 +100,16 @@ extension OutlineEditor {
         return false
     }
 
+    // A caret deletion must reveal children before removing their parent.
+    // An explicit selection can still merge the titles of two branches.
+    func protectRemovedParent(at row: Int, in tree: Outline) -> Bool {
+        let id = outline.rows[row].id
+        guard visibility.folded.contains(id), selectedRanges.count == 1, selectedRange().length == 0,
+              !tree.rows.contains(where: { $0.id == id }),
+              let line = lines.first(where: { $0.row == row }) else { return false }
+        return protectFoldedChildren(of: line)
+    }
+
     func protect(_ range: NSRange) -> Bool {
         let first = line(at: range.location)
         guard first < line(at: NSMaxRange(range)) else { return false }

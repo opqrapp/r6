@@ -95,6 +95,7 @@ func checkCodeInput() throws {
     precondition(editor.outline.rows.map(\.storedText) == ["전", "A\nB\nC"])
 
     try checkComposedCodeBoundaries()
+    try checkFoldedCodeMerges()
     try checkDisjointCodeSelections()
 
     let source = [
@@ -143,6 +144,14 @@ private func checkComposedCodeBoundaries() throws {
     let plain = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "앞")])
     let code = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code, language: "swift"),
                                                 .init(type: .text, text: "🟠\n나\n다")])
+    try editor.loadWorkspace([plain, code])
+    editor.setSelectedRange(NSRange(location: 1, length: 1))
+    mark("ㅎ")
+    type("\n")
+    let unchanged = try editor.workspaceRows()
+    precondition(unchanged == [plain, code] && editor.selectedRange() == NSRange(location: 2, length: 0))
+    precondition(window.undoManager?.canUndo == false)
+
     let next = WorkspaceRow(depth: 0, content: code.content)
     for rows in [[plain, code], [code, plain], [code, next]] {
         try editor.loadWorkspace(rows)
@@ -200,4 +209,48 @@ private func checkDisjointCodeSelections() throws {
     try check([2, 5], rows: ["전환A", "\nC", "끝!"], caret: 4)
     try check([2, 5], paste: "한\r\n\t🟠", rows: ["전환한", "\t🟠A\n\nC", "끝!"], caret: 7)
     try check([0, 2], paste: "첫\n둘", rows: ["첫", "둘환A", "B\nC", "끝!"], caret: 3)
+}
+
+@MainActor
+private func checkFoldedCodeMerges() throws {
+    let first = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code),
+                                                 .init(type: .text, text: "첫\n끝")])
+    let plain = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "일반")])
+    let code = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code, language: "swift"),
+                                                .init(type: .text, text: "A\nB")])
+    let child = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "자식")])
+    let leaf = WorkspaceRow(depth: 2, content: [.init(type: .text, text: "손자")])
+    for parent in [code, plain] {
+        let source = [first, parent, child, leaf]
+        try editor.loadWorkspace(source)
+        let start = editor.lines[1].start
+        editor.setSelectedRange(NSRange(location: start, length: 0))
+        editor.collapseRow(nil)
+        if parent == code {
+            editor.setSelectedRange(NSRange(location: start - 1, length: 0))
+            editor.deleteForward(nil)
+        } else {
+            editor.deleteBackward(nil)
+        }
+        let preserved = try editor.workspaceRows()
+        precondition(preserved == source && editor.lines.count == source.count)
+        precondition(window.undoManager?.canUndo == false)
+    }
+
+    // A partial join keeps the parent, so its folded branch need not open.
+    try editor.loadWorkspace([plain, code, child, leaf])
+    editor.setSelectedRange(NSRange(location: editor.lines[1].start, length: 0))
+    editor.collapseRow(nil)
+    editor.setSelectedRange(NSRange(location: 2, length: 0))
+    editor.deleteForward(nil)
+    let joined = try editor.workspaceRows()
+    precondition(editor.string == "일반A\nB" && editor.lines[1].controls.collapsed)
+    precondition(joined[1].id == code.id && joined.dropFirst(2) == [child, leaf])
+
+    editor.undo(nil)
+    precondition(editor.lines[1].controls.collapsed)
+    editor.selectAll(nil)
+    type("합친 제목")
+    let merged = try editor.workspaceRows()
+    precondition(editor.string == "합친 제목\n자식\n손자" && merged.dropFirst() == [child, leaf])
 }
