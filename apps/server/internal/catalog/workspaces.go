@@ -114,7 +114,11 @@ func (s *Store) Candidates(ctx context.Context, user, org string, after int64) (
 }
 
 func (s *Store) WorkspaceIDs(ctx context.Context, org string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id FROM workspaces WHERE organization_id=? LIMIT ?", org, MaxSpaces+1)
+	return workspaceIDs(ctx, s.db, org)
+}
+
+func workspaceIDs(ctx context.Context, db queryer, org string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, "SELECT id FROM workspaces WHERE organization_id=? LIMIT ?", org, MaxSpaces+1)
 	if err != nil {
 		return nil, err
 	}

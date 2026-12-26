@@ -71,6 +71,9 @@ func migrate(db *sql.DB) error {
 	default:
 		return errors.New("unsupported catalog version")
 	}
+	if _, err = tx.Exec(teamSchema); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -89,9 +92,10 @@ type Profile struct {
 }
 
 type Organization struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Role string `json:"role"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Role             string `json:"role"`
+	CanManageMembers bool   `json:"canManageMembers"`
 }
 
 // Login accepts a verified Google subject or the local worktree's reserved empty subject.
@@ -160,8 +164,10 @@ func (s *Store) Profile(ctx context.Context, user string) (Profile, error) {
 	if err := s.db.QueryRowContext(ctx, "SELECT email FROM users WHERE id=?", user).Scan(&p.Email); err != nil {
 		return p, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT o.id,o.name,m.role,coalesce(o.personal_for_user_id=? ,0)
+	rows, err := s.db.QueryContext(ctx, `SELECT o.id,o.name,m.role,coalesce(o.personal_for_user_id=? ,0),
+        o.personal_for_user_id IS NULL AND t.creator IS NOT NULL AND m.role='admin'
         FROM memberships m JOIN organizations o ON o.id=m.organization_id
+        LEFT JOIN team_registrations t ON t.organization_id=o.id AND t.creator=m.user_id
         WHERE m.user_id=? ORDER BY o.name,o.id`, user, user)
 	if err != nil {
 		return p, err
@@ -170,7 +176,7 @@ func (s *Store) Profile(ctx context.Context, user string) (Profile, error) {
 	for rows.Next() {
 		var o Organization
 		var personal bool
-		if err := rows.Scan(&o.ID, &o.Name, &o.Role, &personal); err != nil {
+		if err := rows.Scan(&o.ID, &o.Name, &o.Role, &personal, &o.CanManageMembers); err != nil {
 			return p, err
 		}
 		if personal {
