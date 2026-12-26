@@ -1,9 +1,37 @@
 import Foundation
 
 extension WorkspaceStore {
-    // A remote event that precedes a pending edit in the server log must share
-    // its original base. Disjoint inserts and content edits commute when existing rows keep their ranks.
-    func versionAfterReceiving(_ change: SyncChange, in operation: SyncOperation) throws -> String {
+    // A pre-collaboration server can never have accepted an operation containing
+    // spans. Keep the bytes of all older requests, including retries, untouched.
+    func prepareLegacyQueue() throws -> Bool {
+        let positions = try db.query("SELECT position FROM sync_previous ORDER BY position") { try $0.number(0) }
+        guard !positions.isEmpty else { return false }
+        return try db.transaction {
+            for position in positions {
+                let raw = try db.one("SELECT payload FROM sync_outbox WHERE position=?", [String(position)]) {
+                    try $0.string(0)
+                }
+                var operation = try SyncOperation.decode(raw)
+                guard operation.changes.contains(where: { $0.rows.contains { $0.crdt != nil } }) else { continue }
+                operation.changes = operation.changes.map { change in
+                    let rows = change.rows.map {
+                        SyncRow(id: $0.id, parent: $0.parent, rank: $0.rank, content: $0.content)
+                    }
+                    return SyncChange(id: change.id, base: change.base, kind: change.kind, parent: change.parent,
+                                      name: change.name, asset: change.asset, rows: rows, removed: change.removed)
+                }
+                try db.run("UPDATE sync_outbox SET payload=? WHERE position=?",
+                           [try operation.outboxPayload(), String(position)])
+            }
+            // The old protocol uses visible scalar indices as the only identity.
+            try db.execute("DELETE FROM sync_previous; DELETE FROM sync_crdt;")
+            return true
+        }
+    }
+
+    // Old outboxes have no CRDT predecessors. Keep the conservative disjoint-row path
+    // for them rather than guessing which of their changes were deletions.
+    func rebaseLegacy(_ change: SyncChange, in operation: SyncOperation) throws -> String {
         let previous = try syncVersion(change.id)
         var expected = change.base
         var next = operation.operation

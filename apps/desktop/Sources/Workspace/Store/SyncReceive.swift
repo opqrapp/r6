@@ -4,9 +4,12 @@ import Foundation
 extension WorkspaceStore {
     // Pull is the only acknowledgement path. An HTTP response can skip unrelated
     // events or arrive after a newer local save has already changed the same row.
-    func receiveSync(_ event: SyncEvent, files: [String: URL]) throws {
+    // Return a row only if the committed change can refresh one plain-text paragraph.
+    @discardableResult
+    func receiveSync(_ event: SyncEvent, files: [String: URL]) throws -> String? {
         let operation = event.operation
         var installed: [URL] = []
+        var textRow: String?
         do {
             try db.transaction {
                 guard let binding = try syncBinding() else { throw SyncFailure.invalid }
@@ -21,7 +24,7 @@ extension WorkspaceStore {
                     if operation.seed {
                         guard pending == nil, try entries().isEmpty else { throw WorkspaceStoreError.conflict }
                     }
-                    try applyRemote(operation, files: files, installed: &installed)
+                    textRow = try applyRemote(operation, files: files, installed: &installed)
                 }
                 try db.run("UPDATE sync_state SET cursor=?", [String(next)])
                 guard db.changed() else { throw WorkspaceStoreError.corrupt }
@@ -30,9 +33,10 @@ extension WorkspaceStore {
             for url in installed { try? FileManager.default.removeItem(at: url) }
             throw error
         }
+        return textRow
     }
 
-    private func applyRemote(_ operation: SyncOperation, files: [String: URL], installed: inout [URL]) throws {
+    private func applyRemote(_ operation: SyncOperation, files: [String: URL], installed: inout [URL]) throws -> String? {
         let duplicate = try db.one("SELECT EXISTS(SELECT 1 FROM sync_outbox WHERE operation=?)",
                                    [operation.operation]) { try $0.number(0) }
         guard duplicate == 0 else { throw WorkspaceStoreError.conflict }
@@ -46,6 +50,11 @@ extension WorkspaceStore {
             return id
         }
 
+        let plan = try rebasePlan(operation)
+        let replay = !plan.positions.isEmpty && !plan.legacy
+        if replay { try rewindPending(plan.positions) }
+        let boundary = try replay ? syncRowBoundary(operation, rewound: true) : nil
+
         // Seed order reflects local creation order, even after reparenting.
         try db.execute("PRAGMA defer_foreign_keys=ON")
         var seen = Set<String>()
@@ -54,7 +63,13 @@ extension WorkspaceStore {
                   change.base != operation.operation, !operation.seed || change.base == nil else {
                 throw SyncFailure.invalid
             }
-            let version = try versionAfterReceiving(change, in: operation)
+            let version: String
+            if plan.legacy {
+                version = try rebaseLegacy(change, in: operation)
+            } else {
+                guard try syncVersion(change.id) == change.base else { throw WorkspaceStoreError.conflict }
+                version = operation.operation
+            }
             try applyEntry(change, asset: try change.asset.map(resolve))
             try setSyncVersion(change.id, version)
         }
@@ -68,12 +83,31 @@ extension WorkspaceStore {
                 throw WorkspaceStoreError.conflict
             }
         }
+        var textRow: String?
         for change in operation.changes where change.kind == "document" {
             if !change.rows.isEmpty || !change.removed.isEmpty || change.base == nil {
-                try applyDocument(change, resolve: resolve)
+                let row = try applyDocument(change, resolve: resolve)
+                if operation.changes.count == 1 { textRow = row }
             }
         }
         guard referenced.count == ids.count else { throw SyncFailure.invalid }
+        try recordSpans(operation.changes)
+        guard replay else { return textRow }
+        let textOnly = try replayPending(plan, after: operation, boundary: boundary, textRow: textRow)
+        let merged = try entries(onCycle: .conflict)
+        if textOnly, let textRow, let final = try currentReplica(textRow),
+           seen.contains(final.document), final.row.plainText != nil {
+            _ = try WorkspaceContent().load([WorkspaceRow(id: textRow, depth: 0, content: final.row.content)])
+            return textRow
+        }
+        for entry in merged where entry.kind == .document && plan.entries.contains(entry.id) {
+            let id = entry.id
+            let stored = try snapshot(id)
+            guard stored.rows.count <= SyncOperation.maxRows else { throw SyncFailure.size }
+            _ = try WorkspaceContent().load(stored.rows)
+            if !seen.contains(id) { _ = try advance(id, stored.revision) }
+        }
+        return nil
     }
 
     private func applyEntry(_ change: SyncChange, asset: String?) throws {
@@ -93,8 +127,9 @@ extension WorkspaceStore {
         guard db.changed() else { throw WorkspaceStoreError.conflict }
     }
 
-    private func applyDocument(_ change: SyncChange, resolve: (String) throws -> String) throws {
+    private func applyDocument(_ change: SyncChange, resolve: (String) throws -> String) throws -> String? {
         guard change.rows.count <= SyncOperation.maxRows else { throw SyncFailure.size }
+        let textRevision = try unchangedLayoutRevision(change)
         var seen = Set<String>()
         for id in change.removed {
             guard UUID(uuidString: id)?.uuidString == id, seen.insert(id).inserted else { throw SyncFailure.invalid }
@@ -112,9 +147,31 @@ extension WorkspaceStore {
             try applyRemoteRow(SyncRow(id: row.id, parent: row.parent, rank: row.rank, content: parts),
                                document: change.id)
         }
+        if let textRevision {
+            _ = try advance(change.id, textRevision)
+            return change.rows.first?.id
+        }
         let stored = try snapshot(change.id)
         guard stored.rows.count <= SyncOperation.maxRows else { throw SyncFailure.size }
         _ = try WorkspaceContent().load(stored.rows)
         if change.base != nil { _ = try advance(change.id, stored.revision) }
+        return nil
+    }
+
+    // A replacement of plain text cannot alter the validated tree, its references
+    // or the document's attachment-token budget. Validate just that row in this case.
+    private func unchangedLayoutRevision(_ change: SyncChange) throws -> Int64? {
+        guard change.base != nil, change.removed.isEmpty, change.rows.count == 1,
+              let row = change.rows.first, row.plainText != nil else { return nil }
+        let saved = try db.query("""
+            SELECT r.id,r.parent_id,r.rank,r.content,e.revision FROM rows r
+            JOIN entries e ON r.document_id=e.id WHERE e.id=? AND r.id=?
+            """, [change.id, row.id]) {
+                try (StoredRow($0), $0.number(4))
+            }.first
+        guard let (prior, revision) = saved, revision > 0, prior.rank == row.rank, prior.parent == row.parent,
+              try prior.syncRow(in: self).plainText != nil else { return nil }
+        _ = try WorkspaceContent().load([WorkspaceRow(id: row.id, depth: 0, content: row.content)])
+        return revision
     }
 }
