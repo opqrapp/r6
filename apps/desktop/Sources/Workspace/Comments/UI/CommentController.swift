@@ -119,6 +119,7 @@ final class CommentController: NSObject {
         pendingReload = false
         do {
             try changes.apply(to: &threads, from: comments)
+            if changes != .status { drafts.refreshEdit(in: threads, from: comments) }
             changes = .status
             readError = nil
         } catch {
@@ -260,8 +261,10 @@ final class CommentController: NSObject {
                 try comments.reply(to: thread, body: body, mentions: draft.mentions, mentionRanges: draft.submittedRanges)
                 id = thread
             case .edit(let thread, let message):
-                try comments.edit(message, in: thread, body: body, mentions: draft.mentions,
-                                  mentionRanges: draft.submittedRanges)
+                if drafts.hasChanges(draft) {
+                    try comments.edit(message, in: thread, body: body, mentions: draft.mentions,
+                                      mentionRanges: draft.submittedRanges)
+                }
                 id = thread
             }
             drafts.show(.thread(id), discardCurrent: true)

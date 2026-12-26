@@ -34,6 +34,7 @@ final class CommentDrafts {
 
     private var entries = [Entry]()
     private let composer: CommentComposer
+    private var editSource: CommentDraft?
     private(set) var screen = CommentScreen.list
     private(set) var workspace = ""
     private(set) var document: String?
@@ -70,21 +71,50 @@ final class CommentDrafts {
         }
     }
 
+    // Opening an edit pre-fills the saved comment. Only actual edits belong to this window.
+    func hasChanges(_ input: CommentDraft) -> Bool {
+        guard let editSource else { return true }
+        return !input.sameContent(as: editSource)
+    }
+
+    func refreshEdit(in threads: [CommentThread], from comments: WorkspaceComments) {
+        guard case .edit(let id, let target) = screen, !composer.input.hasMarkedText(),
+              let thread = threads.first(where: { $0.id == id }),
+              let message = thread.messages.first(where: { $0.id == target && !$0.deleted }) else { return }
+        let latest = comments.editDraft(for: message, document: thread.documentID)
+        guard hasChanges(latest), !hasChanges(composer.draft) else { return }
+        editSource = latest
+        composer.restore(latest, reply: false, editing: true)
+    }
+
     func show(_ next: CommentScreen, initial: CommentDraft = CommentDraft(), discardCurrent: Bool = false) {
         guard next != screen || discardCurrent else { return }
         if screen != .list, let document {
             entries.removeAll { current($0) && $0.screen == screen }
             let input = composer.draft
-            if !discardCurrent && !input.body.isEmpty {
+            if !discardCurrent && !input.body.isEmpty && hasChanges(input) {
                 entries.append(Entry(workspace: workspace, document: document, screen: screen, input: input))
             }
         }
         screen = next
+        editSource = nil
         let draft = entries.first { current($0) && $0.screen == next }?.input ?? initial
         switch next {
         case .thread: composer.restore(draft, reply: true)
-        case .edit: composer.restore(draft, reply: false, editing: true)
+        case .edit:
+            editSource = initial
+            composer.restore(draft, reply: false, editing: true)
         case .new, .list: composer.restore(draft, reply: false)
         }
+    }
+}
+
+private extension CommentDraft {
+    func sameContent(as other: Self) -> Bool {
+        guard body.utf8.elementsEqual(other.body.utf8), marks.count == other.marks.count else { return false }
+        // Positions can be grouped by recipient in the editor and sorted by position on the wire.
+        let left = marks.sorted { $0.range.location < $1.range.location }
+        let right = other.marks.sorted { $0.range.location < $1.range.location }
+        return left.elementsEqual(right) { $0.id == $1.id && $0.range == $1.range }
     }
 }

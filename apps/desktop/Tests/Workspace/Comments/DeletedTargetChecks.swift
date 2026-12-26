@@ -73,6 +73,33 @@ func checkDeletedCommentTargets(_ fixture: SyncServerFixture, sender: SyncEndpoi
         }
         return view.subviews.contains { visible(body, in: $0) }
     }
+    // Closing an untouched edit must not save the previous body over a later revision.
+    func receive(_ body: String) async throws {
+        let edit = CommentOperation(id: UUID().uuidString, threadID: id, documentID: document,
+                                    body: body, targetID: id)
+        _ = try await sender.submitComment(edit)
+        try await sync.drain()
+        try await awaitComment { visible(body, in: ui.panel) }
+    }
+    ui.open(id)
+    try await awaitComment { visible("질문", in: ui.panel) }
+    ui.manage(.edit, messageID: id, in: id)
+    guard input.string == "질문" else { throw SyncFailure.invalid }
+    ui.panel.close.performClick(nil)
+    ui.open(id)
+    try await receive("첫 수정")
+    ui.manage(.edit, messageID: id, in: id)
+    guard input.string == "첫 수정" else { throw SyncFailure.invalid }
+    try await receive("두 번째 수정")
+    guard input.string == "두 번째 수정" else { throw SyncFailure.invalid }
+    input.insertText(" 중", replacementRange: here)
+    try await receive("세 번째 수정")
+    guard input.string == "두 번째 수정 중" else { throw SyncFailure.invalid }
+    ui.panel.back.performClick(nil)
+    ui.manage(.edit, messageID: id, in: id)
+    guard input.string == "세 번째 수정" else { throw SyncFailure.invalid }
+    ui.panel.composer.confirm()
+    guard try log.pending() == nil, ui.screen == .thread(id) else { throw SyncFailure.invalid }
     for target in [id, sent.id] {
         ui.open(id)
         try await awaitComment { ui.screen == .thread(id) && !ui.panel.composer.isHidden && ui.panel.retry.isHidden }
