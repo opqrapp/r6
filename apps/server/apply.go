@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"golang.org/x/text/unicode/norm"
+	"r6/server/internal/canonical"
 )
 
 // Bound validation of accumulated state as well as individual requests.
@@ -79,7 +79,7 @@ func requireChange(result sql.Result, err error) error {
 
 func (c change) saveEntry(ctx context.Context, tx *sql.Tx, version string) error {
 	// Swift compares canonically equivalent sibling names as equal.
-	name := norm.NFC.String(c.Name)
+	name := canonical.NFC(c.Name)
 	if c.Base == nil {
 		return requireChange(tx.ExecContext(ctx, `INSERT INTO entries(id,kind,parent,name,asset,version)
 			VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, c.ID, c.Kind, c.Parent, name, c.Asset, version))

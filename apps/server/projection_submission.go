@@ -5,8 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"golang.org/x/text/unicode/norm"
-
+	"r6/server/internal/canonical"
 	"r6/server/internal/catalog"
 )
 
@@ -58,7 +57,7 @@ func (g submission) validate(ctx context.Context, tx *sql.Tx, op operation) erro
 	if err != nil {
 		return err
 	}
-	if norm.NFC.String(c.Name) != name {
+	if canonical.NFC(c.Name) != name {
 		return errReadOnly
 	}
 	// A stale edit may restore a link removed by another writer. Permit the

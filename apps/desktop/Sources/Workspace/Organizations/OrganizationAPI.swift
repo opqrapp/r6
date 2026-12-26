@@ -8,8 +8,10 @@ struct OrganizationMember: Decodable, Equatable, Sendable {
 
 extension AccountAPI {
     static func organizationName(_ name: String) throws -> String {
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
-        guard WorkspaceLibrary.isValidName(title) else {
+        // NSString's precomposition can truncate a long run of expanding combining marks.
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let title = trimmed.applyingTransform(StringTransform("NFC"), reverse: false),
+              WorkspaceLibrary.isValidName(title) else {
             throw WorkspaceIssue("조직 이름은 180바이트 이내로 입력하세요. 점으로 시작하거나 /, \\, : 기호를 쓸 수 없습니다.")
         }
         return title

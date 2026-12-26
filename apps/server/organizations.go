@@ -8,8 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/text/unicode/norm"
-
+	"r6/server/internal/canonical"
 	"r6/server/internal/catalog"
 )
 
@@ -47,7 +46,7 @@ func (s *server) changeOrganization(w http.ResponseWriter, r *http.Request) {
 		if !readRequest(w, r, &in) {
 			return
 		}
-		name = norm.NFC.String(strings.TrimSpace(in.Name))
+		name = canonical.NFC(strings.TrimSpace(in.Name))
 		if !validWorkspaceName(name) || len(name) > 180 || strings.HasPrefix(name, ".") || strings.Contains(name, ":") {
 			fault(w, errInvalid)
 			return

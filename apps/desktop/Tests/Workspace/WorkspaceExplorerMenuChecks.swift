@@ -42,6 +42,13 @@ func checkWorkspaceExplorerMenus() throws {
     }
     let composed = try AccountAPI.organizationName("  기록. Cafe\u{301}  ")
     precondition(composed.utf8.elementsEqual("기록. Café".utf8))
+    for count in [31, 32, 45] {
+        let exact = try AccountAPI.organizationName("A" + String(repeating: "\u{0344}", count: count))
+        let expected = "Ä\u{301}" + String(repeating: "\u{308}\u{301}", count: count - 1)
+        precondition(exact.utf8.elementsEqual(expected.utf8))
+    }
+    let tooLong = "A" + String(repeating: "\u{0344}", count: 46)
+    precondition((try? AccountAPI.organizationName(tooLong)) == nil)
     precondition(panel.validationMessage(for: composed, organization: team.id, excluding: nil) == nil)
     let pending = WorkspaceCopy(name: "초안", path: url.path, localID: UUID().uuidString,
                                 organizationID: team.id, requestID: UUID().uuidString, remoteID: nil)
