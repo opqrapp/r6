@@ -20,10 +20,33 @@ type workspacePage struct {
 	NextCursor string              `json:"nextCursor,omitempty"`
 }
 
+func workspaceCursor(q url.Values) (catalog.WorkspaceCursor, bool) {
+	var cursor catalog.WorkspaceCursor
+	if !q.Has("after") {
+		return cursor, true
+	}
+	if len(q["after"]) != 1 {
+		return cursor, false
+	}
+	raw := q.Get("after")
+	key, current := strings.CutPrefix(raw, "w")
+	if !current {
+		offset, err := strconv.ParseInt(raw, 10, 64)
+		cursor.LegacyOffset = offset
+		return cursor, err == nil && offset >= 0 && offset <= 1_000_000
+	}
+	order, alias, hasAlias := strings.Cut(key, ".")
+	row, err := strconv.ParseInt(order, 10, 64)
+	if err != nil || row <= 0 || order != strconv.FormatInt(row, 10) || (hasAlias && !uuid.MatchString(alias)) {
+		return cursor, false
+	}
+	return catalog.WorkspaceCursor{RegistrationOrder: row, Alias: alias}, true
+}
+
 func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
-	after, ok := number(r, "after")
-	if err != nil || !ok || after > 1_000_000 ||
+	after, ok := workspaceCursor(q)
+	if err != nil || !ok ||
 		(q.Has("trash") && (len(q["trash"]) != 1 || q.Get("trash") != "1")) ||
 		(q.Has("organization") && (len(q["organization"]) != 1 || !uuid.MatchString(q.Get("organization")))) {
 		fault(w, errInvalid)
@@ -47,8 +70,12 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	out := workspacePage{Workspaces: []catalog.Workspace{}}
 	if len(candidates) > catalog.PageSize {
 		candidates = candidates[:catalog.PageSize]
-		// Advance by candidate count so the cursor never reveals an unpublished UUID.
-		out.NextCursor = strconv.FormatInt(after+catalog.PageSize, 10)
+		// Never include the source UUID, even when the entire page is unpublished.
+		last := candidates[len(candidates)-1]
+		out.NextCursor = "w" + strconv.FormatInt(last.RegistrationOrder, 10)
+		if last.DocumentID != "" {
+			out.NextCursor += "." + last.ID
+		}
 	}
 	defaults := make(map[string]string)
 	for _, ws := range candidates {

@@ -31,6 +31,7 @@ type Workspace struct {
 	DocumentKey       string `json:"documentKey,omitempty"`
 	RegisteredBy      string `json:"-"`
 	SourceID          string `json:"-"`
+	RegistrationOrder int64  `json:"-"`
 	Email             string `json:"-"`
 }
 
@@ -93,7 +94,7 @@ const accessible = `WITH access(id,source,document,role,inherited) AS (
 ) SELECT a.id,w.id,a.document,w.organization_id,
      CASE WHEN a.document='' THEN coalesce(d.display_name,w.name) ELSE '' END,
      w.registered_by,coalesce(d.revision,0),coalesce(d.deleted,0),a.role,a.inherited,` + publicEmail + `,
-     a.role='owner' AND EXISTS(SELECT 1 FROM legacy_bindings b WHERE b.workspace_id=w.id AND b.user_id=?1)
+     a.role='owner' AND EXISTS(SELECT 1 FROM legacy_bindings b WHERE b.workspace_id=w.id AND b.user_id=?1),w.rowid
      FROM access a JOIN workspaces w ON w.id=a.source JOIN users u ON u.id=?1
      LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
      WHERE (a.role='owner' OR coalesce(d.deleted,0)=0)`
@@ -101,7 +102,7 @@ const accessible = `WITH access(id,source,document,role,inherited) AS (
 func scanWorkspace(row interface{ Scan(...any) error }) (Workspace, error) {
 	var ws Workspace
 	err := row.Scan(&ws.ID, &ws.SourceID, &ws.DocumentID, &ws.OrganizationID, &ws.Name, &ws.RegisteredBy,
-		&ws.Revision, &ws.Deleted, &ws.Role, &ws.Inherited, &ws.Email, &ws.CanMigrateLocalV2)
+		&ws.Revision, &ws.Deleted, &ws.Role, &ws.Inherited, &ws.Email, &ws.CanMigrateLocalV2, &ws.RegistrationOrder)
 	ws.CanManage = ws.Role == "owner"
 	if ws.DocumentID != "" {
 		// This is a lookup key, never a grant. The same document has a
@@ -118,7 +119,13 @@ func (s *Store) Workspace(ctx context.Context, user, id string) (Workspace, erro
 
 const PageSize = 32
 
-func (s *Store) Candidates(ctx context.Context, user, org string, after int64) ([]Workspace, error) {
+type WorkspaceCursor struct {
+	RegistrationOrder int64
+	Alias             string
+	LegacyOffset      int64
+}
+
+func (s *Store) Candidates(ctx context.Context, user, org string, after WorkspaceCursor) ([]Workspace, error) {
 	if org != "" {
 		var member int
 		if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM memberships WHERE user_id=?1 AND organization_id=?2
@@ -128,7 +135,13 @@ func (s *Store) Candidates(ctx context.Context, user, org string, after int64) (
 			return nil, err
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, accessible+" AND (?='' OR w.organization_id=?) ORDER BY w.rowid,a.id LIMIT ? OFFSET ?", user, org, org, PageSize+1, after)
+	// Earlier memberships or grants may disappear between pages. Only document
+	// grants share a registration order and need a second key.
+	rows, err := s.db.QueryContext(ctx, accessible+`
+        AND (?2='' OR w.organization_id=?2)
+        AND (w.rowid>?3 OR (w.rowid=?3 AND ?4<>'' AND a.document<>'' AND a.id>?4))
+        ORDER BY w.rowid,a.id LIMIT ?5 OFFSET ?6`,
+		user, org, after.RegistrationOrder, after.Alias, PageSize+1, after.LegacyOffset)
 	if err != nil {
 		return nil, err
 	}
