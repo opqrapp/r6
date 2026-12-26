@@ -67,22 +67,7 @@ extension WorkspaceApplication {
                     before == (library.profile, library.available, library.trash, library.offline) {
                     return
                 }
-                let removed = Set(library.trash.map(\.id))
-                let organizations = library.profile.organizationsByID
-                let visible = Set(library.available.map(\.id))
-                for window in windows where window.window?.isExcludedFromWindowsMenu == false {
-                    guard let binding = try WorkspaceStore.readBinding(window.store.db),
-                          let account = binding.account else { continue }
-                    let group = organizations[account.organizationID]
-                    let access = window.collaboration.access
-                    let missing = access.map { $0.role != .owner } == true && !visible.contains(binding.workspace)
-                    if removed.contains(binding.workspace) || group == nil ||
-                        (library.offline ? group?.allowsWorkspace(access) != true : missing) {
-                        revoke(window)
-                    }
-                }
-                try requireCurrent(library)
-                updateExplorers(library, reload: !background)
+                try applyCatalog(library, reload: !background)
                 if manual, let cacheFailure { report(cacheFailure) }
             } catch {
                 guard !Task.isCancelled, current === library else { return }
@@ -90,6 +75,26 @@ extension WorkspaceApplication {
                 if manual { report(error) }
             }
         }
+    }
+
+    func applyCatalog(_ library: WorkspaceLibrary, reload: Bool) throws {
+        try requireCurrent(library)
+        let removed = Set(library.trash.map(\.id))
+        let organizations = library.profile.organizationsByID
+        let visible = Set(library.available.map(\.id))
+        for window in windows where window.window?.isExcludedFromWindowsMenu == false {
+            guard let binding = try WorkspaceStore.readBinding(window.store.db),
+                  let account = binding.account else { continue }
+            let group = organizations[account.organizationID]
+            let access = window.collaboration.access
+            let missing = access.map { $0.role != .owner } == true && !visible.contains(binding.workspace)
+            if removed.contains(binding.workspace) || group == nil ||
+                (library.offline ? group?.allowsWorkspace(access) != true : missing) {
+                revoke(window)
+            }
+        }
+        try requireCurrent(library)
+        updateExplorers(library, reload: reload)
     }
 
     private func performExplorerAction(_ action: WorkspaceExplorerAction, from owner: WorkspaceWindow,
