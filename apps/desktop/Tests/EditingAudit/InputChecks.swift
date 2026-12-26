@@ -130,3 +130,27 @@ import AppKit
     view.redo(nil)
     try document("Q1 redo")
 }
+
+// A trailing empty row shares the preceding paragraph's TextKit fragment.
+@MainActor func formattedInput() throws {
+    for prefix in ["#", "[]", "[x]", "1.", ">"] {
+        try load("일반")
+        view.moveToEndOfDocument(nil)
+        view.insertNewline(nil)
+        type(prefix)
+        type(" ")
+        settle()
+        guard let blank = view.visibleRows().last else { preconditionFailure("서식 행이 보이지 않음") }
+        precondition(blank.first.width == 0 && abs(blank.first.minX - caret().minX) < 1)
+        precondition(view.paintedHandle(for: blank) == blank.handle)
+        precondition(abs(anchor().minX - caret().minX) < 1 && abs(anchor().minY - caret().minY) < 1)
+        mark("ㅎ")
+        mark("한")
+        type("한")
+        settle()
+        guard let filled = view.visibleRows().last else { preconditionFailure("조합 확정 후 행이 보이지 않음") }
+        precondition(blank.handle == filled.handle && view.paintedHandle(for: filled) == filled.handle)
+        precondition(abs(anchor().minX - caret().minX) < 1 && abs(anchor().minY - caret().minY) < 1)
+        try document("서식 행 입력 " + prefix, expected: "일반\n한")
+    }
+}

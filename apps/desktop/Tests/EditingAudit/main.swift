@@ -25,7 +25,7 @@ final class AuditEditor: OutlineEditor {
         let origin = fragment.layoutFragmentFrame.origin
         let inset = textContainerOrigin
         let first = paint.localFirst.offsetBy(dx: origin.x + inset.x, dy: origin.y + inset.y)
-        return RowLayout.handle(for: first)
+        return RowLayout.handle(for: first.offsetBy(dx: -paint.controls.markerWidth, dy: 0))
     }
 
     override func drawControls(for rows: [RowLayout], at point: CGPoint) {
@@ -128,6 +128,7 @@ case nil:
     try wrappedCaret()
     try caretAfterReflow()
     try multilineHandles()
+    try formattedInput()
 case "--crash" where arguments.count == 1:
     try replaceEarlierRow()
 case "--viewport", "--composition", "--stress", "--edges", "--probes", "--ranges":
