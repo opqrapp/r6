@@ -35,6 +35,7 @@ extension OutlineEditor {
         }
         let rows = rows(in: fragment)
         setHoveredRow(rows.first { $0.grip(at: point) != nil })
+        if let (_, part) = attachment(at: point), workspace?.pageTitle(for: part) != nil { return true }
         return hoveredRow != nil || rows.contains {
             $0.backButton?.contains(point) == true
                 || (isEditable && $0.taskButton?.contains(point) == true)
@@ -63,7 +64,8 @@ extension OutlineEditor {
     }
 
     func attachment(at point: NSPoint) -> (Int, WorkspacePart)? {
-        guard let workspace, let storage = textStorage, let manager = textLayoutManager else { return nil }
+        guard let workspace, workspace.hasAttachments, let storage = textStorage,
+              let manager = textLayoutManager else { return nil }
         let index = characterIndexForInsertion(at: point)
         for i in [index, index - 1] {
             guard let part = workspace.part(in: storage, at: i),
@@ -94,8 +96,9 @@ extension OutlineEditor {
         guard let index = finishComposition(mapping: NSRange(location: hit, length: 1))?.location,
               let storage = textStorage, workspace?.part(in: storage, at: index) == part else { return nil }
         let menu = NSMenu()
-        var actions = [("첨부 열기", #selector(openPart(_:)))]
-        if isEditable { actions.append(("표시 설정…", #selector(editPart(_:)))) }
+        let page = workspace?.pageTitle(for: part) != nil
+        var actions = [(page ? "페이지 열기" : "첨부 열기", #selector(openPart(_:)))]
+        if isEditable && !page { actions.append(("표시 설정…", #selector(editPart(_:)))) }
         for (title, action) in actions {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = self
@@ -137,7 +140,9 @@ extension OutlineEditor {
         setHoveredRow(nil)
         rowDrag = nil
         let point = convert(event.locationInWindow, from: nil)
-        if event.clickCount == 2, let (_, part) = attachment(at: point) {
+        let singleClick = event.clickCount == 1 && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+        if event.clickCount == 2 || singleClick, let (_, part) = attachment(at: point),
+           event.clickCount == 2 || workspace?.pageTitle(for: part) != nil {
             finishComposition()
             onOpenPart?(part)
             return
@@ -174,8 +179,7 @@ extension OutlineEditor {
         stopMotion()
         super.mouseDown(with: event)
         // Let TextKit finish a drag or word selection before interpreting a click.
-        if let onOpenComment, event.clickCount == 1, selectedRanges.count == 1, selectedRange().length == 0,
-           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+        if let onOpenComment, singleClick, selectedRanges.count == 1, selectedRange().length == 0,
            let thread = commentHighlights.thread(at: point, in: self) {
             onOpenComment(thread.id, thread.position)
         }

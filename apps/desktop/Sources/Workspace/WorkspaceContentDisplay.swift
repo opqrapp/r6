@@ -13,7 +13,32 @@ extension WorkspacePart {
         return NSImage(cgImage: image, size: .zero)
     }
 
-    func attachment(resolve: ((String) -> URL?)?) -> NSTextAttachment {
+    private func pageLink(_ title: String) -> NSTextAttachment {
+        let symbol = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [.linkColor]))
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let label = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: 17, weight: .medium),
+            .foregroundColor: NSColor.linkColor,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .paragraphStyle: style
+        ])
+        let bounds = NSRect(x: 0, y: -5, width: min(250, ceil(label.size().width) + 23), height: 24)
+        let image = NSImage(size: bounds.size, flipped: false) { rect in
+            symbol?.draw(in: NSRect(x: 0, y: 4, width: 16, height: 16))
+            label.draw(in: NSRect(x: 21, y: 1, width: rect.width - 21, height: 22))
+            return true
+        }
+        image.accessibilityDescription = "페이지 열기 · " + title
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        attachment.bounds = bounds
+        return attachment
+    }
+
+    func attachment(resolve: ((String) -> URL?)?, pageTitle: String? = nil) -> NSTextAttachment {
+        if let pageTitle { return pageLink(pageTitle) }
         let icon = switch type {
         case .image: "photo"
         case .audio: "waveform"

@@ -14,6 +14,8 @@ final class WorkspaceContent {
     nonisolated private static let reserved: ClosedRange<UInt32> = 0xe000...0xf8ff
     private static let token = NSAttributedString.Key("com.opqrapp.r6.part")
     private let attachments = NSCache<NSNumber, NSTextAttachment>()
+    var pageTitles: [String: String] = [:]
+    var hasAttachments: Bool { !tokens.isEmpty }
 
     init() {
         // Encoded parts double as lookup keys, including before the first load.
@@ -93,7 +95,7 @@ final class WorkspaceContent {
 
     // A failed paste must not reserve symbols for parts that were never inserted.
     // Published tokens, including those referenced by undo, always precede the checkpoint.
-    private func allocatingTokens(_ encode: () throws -> String) rethrows -> String {
+    private func allocatingTokens<T>(_ encode: () throws -> T) rethrows -> T {
         let checkpoint = next
         do {
             return try encode()
@@ -131,6 +133,14 @@ final class WorkspaceContent {
 
     func encode(_ content: [WorkspacePart]) throws -> String {
         try allocatingTokens { try encodeParts(content) }
+    }
+
+    func withPageLink(to id: String, insert: (String) throws -> Void) throws {
+        try allocatingTokens {
+            let token = try encodeParts([.init(type: .link, fileID: id, name: "새 페이지")])
+            assert(token.utf16.count == 1)
+            try insert(token)
+        }
     }
 
     private func encodeParts(_ content: [WorkspacePart]) throws -> String {
@@ -186,10 +196,42 @@ final class WorkspaceContent {
                 continue
             }
             let key = NSNumber(value: scalar.value)
-            let attachment = attachments.object(forKey: key) ?? part.attachment(resolve: resolve)
+            let attachment = attachments.object(forKey: key)
+                ?? part.attachment(resolve: resolve, pageTitle: pageTitle(for: part))
             attachments.setObject(attachment, forKey: key)
             body.replaceCharacters(in: range, with: "\u{fffc}")
             body.addAttributes([.attachment: attachment, .cursor: NSCursor.pointingHand, Self.token: key], range: range)
+        }
+    }
+
+    func pageTitle(for part: WorkspacePart) -> String? {
+        guard part.type == .link, let id = part.fileID else { return nil }
+        return pageTitles[id]
+    }
+
+    // A rename changes only the attachment image. Keep the saved token, selection and undo stack intact.
+    func refreshPageTitles(_ names: [String: String], in storages: [NSTextStorage]) {
+        let previous = pageTitles
+        pageTitles = names
+        var updates: [NSNumber: NSTextAttachment] = [:]
+        for (scalar, part) in symbols where part.type == .link {
+            guard let id = part.fileID, previous[id] != names[id] else { continue }
+            let key = NSNumber(value: scalar.value)
+            let attachment = part.attachment(resolve: nil, pageTitle: names[id])
+            attachments.setObject(attachment, forKey: key)
+            updates[key] = attachment
+        }
+        guard !updates.isEmpty else { return }
+        for storage in storages {
+            storage.beginEditing()
+            let all = NSRange(location: 0, length: storage.length)
+            storage.enumerateAttribute(.attachment, in: all) { current, range, _ in
+                guard current != nil,
+                      let key = storage.attribute(Self.token, at: range.location, effectiveRange: nil) as? NSNumber,
+                      let attachment = updates[key] else { return }
+                storage.addAttribute(.attachment, value: attachment, range: range)
+            }
+            storage.endEditing()
         }
     }
 
@@ -230,7 +272,8 @@ final class WorkspaceContent {
         // In the plain fallback a filename must not create extra outline rows.
         let plain = parts.map { part in
             if let text = part.text { return text }
-            let name = (part.name ?? "첨부").split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            let label = pageTitle(for: part) ?? part.name ?? "첨부"
+            let name = label.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
             return "[" + name.joined(separator: " ") + "]"
         }.joined()
         guard board.setString(plain, forType: .string) else { return false }
@@ -245,5 +288,13 @@ final class WorkspaceContent {
         if let copied = Self.copied, board.name == copied.board, board.changeCount == copied.change,
            copied.workspace == workspace { return try encode(copied.parts) }
         return try literal(text)
+    }
+}
+
+extension OutlineEditor {
+    func refreshPageTitles(_ names: [String: String]) {
+        // Split views share one token table but each owns its text storage.
+        let editors = documentSession?.editors ?? [self]
+        workspace?.refreshPageTitles(names, in: editors.compactMap(\.textStorage))
     }
 }
