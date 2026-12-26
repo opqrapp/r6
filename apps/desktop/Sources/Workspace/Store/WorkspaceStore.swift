@@ -1,13 +1,37 @@
 import Darwin
 import Foundation
 
-@MainActor
+// A store and its SQLite connection stay on one executor. Autosave owns a separate instance.
 final class WorkspaceStore {
     let url: URL
     let id: String
     let name: String
-    let db: WorkspaceSQL
+    private let connection: WorkspaceSQL
+    private lazy var writer = WorkspaceWriter()
+    private var pendingWrite: WorkspaceCommit?
+    @MainActor var beforeAutosaveCommit: (@Sendable () throws -> Void)?
     var onSyncQueued: (() -> Void)?
+
+    // Synchronous readers, remote receipts and other local writes must follow the whole commit.
+    var db: WorkspaceSQL {
+        if let pendingWrite {
+            pendingWrite.join()
+            self.pendingWrite = nil
+        }
+        return connection
+    }
+
+    @MainActor var hasPendingWrite: Bool { pendingWrite?.running == true }
+
+    @MainActor func waitForPendingWrite() async {
+        while let pendingWrite, pendingWrite.running { await pendingWrite.finished() }
+    }
+
+    @MainActor func submit(request: WorkspaceSaveRequest) -> WorkspaceCommit {
+        let commit = writer.submit(request, url: url, workspace: id, beforeCommit: beforeAutosaveCommit)
+        pendingWrite = commit
+        return commit
+    }
 
     private static let schema = """
         CREATE TABLE workspace (
@@ -76,7 +100,7 @@ final class WorkspaceStore {
                 throw WorkspaceStoreError.corrupt
             }
             self.url = root
-            self.db = db
+            self.connection = db
             self.id = id
             self.name = name
             _ = try entries()

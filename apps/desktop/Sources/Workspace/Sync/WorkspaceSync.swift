@@ -1,7 +1,7 @@
 import Foundation
 import Network
 
-/// The store is MainActor-isolated. HTTP, hashing and transfers run outside it.
+/// Sync uses the window's connection. Await a pending autosave before accessing it.
 /// Only a long poll or retry sleep may be interrupted by a new local commit.
 @MainActor
 final class WorkspaceSync {
@@ -109,7 +109,8 @@ final class WorkspaceSync {
         try await drain(wait: false)
     }
 
-    private func ensureCurrent() throws {
+    private func ensureCurrent() async throws {
+        await store.waitForPendingWrite()
         try Task.checkCancellation()
         guard try store.syncBinding() == endpoint.binding else { throw CancellationError() }
     }
@@ -119,11 +120,11 @@ final class WorkspaceSync {
         var receipt: Int64?
         var rejectedAt: Int64?
         while true {
-            try ensureCurrent()
+            try await ensureCurrent()
             let cursor = try store.syncCursor()
             let page = try await endpoint.changes(after: cursor, wait: longPoll)
             longPoll = false
-            try ensureCurrent()
+            try await ensureCurrent()
             waiting = false
             guard try store.syncCursor() == cursor else { continue }
 
@@ -140,11 +141,11 @@ final class WorkspaceSync {
             }
             onStatus?(.pending)
             let operation = try await endpoint.decode(payload)
-            try ensureCurrent()
+            try await ensureCurrent()
             for asset in operation.assets {
                 guard let file = try store.syncAssetURL(asset) else { throw WorkspaceStoreError.missingAsset }
                 try await endpoint.upload(asset, from: file)
-                try ensureCurrent()
+                try await ensureCurrent()
             }
             do {
                 // A POST receipt may skip peer events. Only ordered GET results advance the cursor.
@@ -161,7 +162,7 @@ final class WorkspaceSync {
 
     private func apply(_ event: SyncEvent) async throws {
         let operation = event.operation
-        try ensureCurrent()
+        try await ensureCurrent()
         if let pending = try store.pendingSync(), pending.utf8.elementsEqual(event.payload.utf8) {
             try store.receiveSync(event, files: [:])
             return
@@ -178,7 +179,7 @@ final class WorkspaceSync {
             } else {
                 files[asset.hash] = try await endpoint.fetch(asset)
             }
-            try ensureCurrent()
+            try await ensureCurrent()
         }
         // The user may have started composing while a large attachment was downloading.
         guard canApply?(ids) != false else { throw SyncFailure.busy }

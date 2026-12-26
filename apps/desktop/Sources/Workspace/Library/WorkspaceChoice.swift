@@ -57,6 +57,8 @@ extension WorkspaceLibrary {
                 let remote = try await verifiedWorkspace(id, restoreAccess: false)
                 guard remote.organizationID == copy.organizationID else { throw AccountError.notFound }
             }
+            // The metadata check opens a separate connection to the same package.
+            await opened?.waitForPendingWrite()
             try Task.checkCancellation()
             guard try currentChoice(choice).copy?.localID == copy.localID else { throw AccountError.notFound }
             return try snapshot(copy, opened: opened)
