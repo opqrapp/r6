@@ -194,6 +194,27 @@ private func checkQuoteMatching() throws {
     precondition(ambiguous.range(in: "새로 같은 행 같음 또 같음") == nil)
     let edited = capture("앞의 검토 일정 확정", "검토 일정")
     precondition(edited.range(in: "앞의 검토 예정 일정 확정") == NSRange(location: 3, length: "검토 예정 일정".utf16.count))
+
+    // Normalization can change the UTF-16 lengths of both the prefix and the quote.
+    let prefix = "👨‍👩‍👧‍👦 회의 "
+    let sentence = prefix + "한 건"
+    let original = capture(sentence, "한")
+    let decomposed = sentence.decomposedStringWithCanonicalMapping
+    let syllable = "한".decomposedStringWithCanonicalMapping
+    let expanded = (decomposed as NSString).range(of: syllable, options: .literal)
+    precondition(original.range(in: decomposed + " / " + sentence) == expanded)
+    precondition(original.range(in: "앞 " + decomposed + " / " + sentence) == nil)
+    precondition(original.range(in: decomposed + " / 한") == expanded)
+    let compact = capture(decomposed, syllable)
+    precondition(compact.range(in: sentence) == NSRange(location: prefix.utf16.count, length: 1))
+    precondition(compact.range(in: prefix + " 건") == nil)
+    let bare = CommentSegment(rowID: id, start: 3, quote: "한", prefix: "", suffix: "")
+    precondition(bare.range(in: "한, " + syllable + ", 한") == NSRange(location: 3, length: 3))
+    precondition(capture("한한", "한한").range(in: "앞 " + syllable + "한한") == nil)
+    let preceding = "한 건 abcdefghijkl한xyz"
+    let removed = capture(preceding + "한 건", "한")
+    precondition(removed.range(in: (preceding + " 건").decomposedStringWithCanonicalMapping) == nil)
+
     let emoji = String(repeating: "👩🏽‍💻", count: 20)
     let bounded = capture(emoji + "보고서" + emoji, "보고서")
     precondition(bounded.prefix.utf8.count <= 128 && bounded.suffix.utf8.count <= 128)

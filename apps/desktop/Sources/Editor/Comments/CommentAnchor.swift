@@ -82,73 +82,80 @@ struct CommentSegment: Codable, Equatable, Sendable {
         return NSRange(location: source.length - trailing, length: length)
     }
 
+    private func anchored(_ snippet: String, in source: NSString, at offset: Int) -> NSRange? {
+        guard (0...source.length).contains(offset) else { return nil }
+        if snippet.isEmpty { return NSRange(location: offset, length: 0) }
+        let tail = NSRange(location: offset, length: source.length - offset)
+        let match = source.range(of: snippet, options: .anchored, range: tail)
+        return match.location == offset ? match : nil
+    }
+
+    // The live row may spell the same Korean syllable with a different number of UTF-16 units.
+    private func quoteRange(_ match: NSRange, in text: String, left: String = "", right: String = "") -> NSRange? {
+        guard let range = Range(match, in: text) else { return nil }
+        let selected = text[range].dropFirst(left.count).dropLast(right.count)
+        guard selected == quote else { return nil }
+        return NSRange(selected.startIndex..<selected.endIndex, in: text)
+    }
+
     // A preceding edit may have moved the gap left by a deletion. Short,
     // repeated fragments alone cannot distinguish that from ordinary typing.
     private func shiftedDeletion(in source: NSString, original: NSString, unique: (String) -> NSRange?) -> Bool {
         guard !prefix.isEmpty, !suffix.isEmpty else { return false }
-        let position = NSRange(location: start, length: quote.utf16.count)
-        if NSMaxRange(position) <= source.length,
-           source.compare(quote, options: .literal, range: position) == .orderedSame { return false }
         let joined = prefix + suffix
-        guard original.range(of: joined, options: .literal).location == NSNotFound,
+        guard original.range(of: joined).location == NSNotFound,
               let gap = unique(joined) else { return false }
+        // A shifted neighbour can put another copy of the quote at the old offset.
+        if let kept = anchored(quote, in: source, at: start), NSIntersectionRange(kept, gap).length == 0 {
+            return false
+        }
         if suffix.count == Self.contextCharacters, unique(suffix) != nil { return true }
         return start > prefix.utf16.count && NSMaxRange(gap) == source.length && unique(prefix) != nil
     }
 
-    // Literal comparisons keep UTF-16 offsets exact, including decomposed Korean.
     private func match(in text: String) -> NSRange? {
         let source = text as NSString
         let left = prefix.utf16.count
-        let length = quote.utf16.count
         let full = prefix + quote + suffix
         let original = NSRange(location: start - left, length: full.utf16.count)
-        if original.location >= 0, NSMaxRange(original) <= source.length,
-           source.compare(full, options: .literal, range: original) == .orderedSame {
-            return NSRange(location: start, length: length)
+        if let match = anchored(full, in: source, at: original.location) {
+            return quoteRange(match, in: text, left: prefix, right: suffix)
         }
 
         if let kept = trimmedMatch(in: source, context: full as NSString, original: original) { return kept }
 
         // A distant copy can share all captured context. If the original neighbours
         // now touch at the old offset, don't move this comment to that copy.
-        if original.location >= 0, start <= source.length, !prefix.isEmpty || start == 0,
-           source.compare(prefix, options: .literal,
-                          range: NSRange(location: original.location, length: left)) == .orderedSame {
-            let tail = NSRange(location: start, length: source.length - start)
-            func starts(with text: String) -> Bool {
-                source.range(of: text, options: [.literal, .anchored], range: tail).location == start
-            }
+        if !prefix.isEmpty || start == 0,
+           let preceding = anchored(prefix, in: source, at: original.location) {
+            let offset = NSMaxRange(preceding)
             // A short suffix must reach the row end, or an inserted space could look like a deletion.
-            let fits = suffix.count == Self.contextCharacters || tail.length == suffix.utf16.count
             // Pasting the captured suffix before an intact quote also joins the two neighbours.
-            if fits, suffix.isEmpty || starts(with: suffix), !starts(with: quote),
-               !starts(with: suffix + quote + suffix) { return nil }
+            if let gap = anchored(suffix, in: source, at: offset),
+               suffix.count == Self.contextCharacters || NSMaxRange(gap) == source.length,
+               anchored(quote, in: source, at: offset) == nil,
+               anchored(suffix + quote + suffix, in: source, at: offset) == nil { return nil }
         }
 
         func unique(_ snippet: String) -> NSRange? {
-            let first = source.range(of: snippet, options: .literal)
+            let first = source.range(of: snippet)
             guard first.location != NSNotFound,
-                  first == source.range(of: snippet, options: [.backwards, .literal]) else { return nil }
+                  first == source.range(of: snippet, options: .backwards) else { return nil }
             // Deleting one of two identical phrases can make the wrong one unique.
             let previous = full as NSString
-            guard previous.range(of: snippet, options: .literal)
-                    == previous.range(of: snippet, options: [.backwards, .literal]) else { return nil }
+            guard previous.range(of: snippet)
+                    == previous.range(of: snippet, options: .backwards) else { return nil }
             return first
         }
 
         if let match = unique(full) {
-            return NSRange(location: match.location + left, length: length)
+            return quoteRange(match, in: text, left: prefix, right: suffix)
         }
         if shiftedDeletion(in: source, original: full as NSString, unique: unique) { return nil }
-        let before = prefix.isEmpty ? nil : unique(prefix + quote)
-        let after = suffix.isEmpty ? nil : unique(quote + suffix)
-        if let before {
-            let position = before.location + left
-            if let after, after.location != position { return nil }
-            return NSRange(location: position, length: length)
-        }
-        if let after { return NSRange(location: after.location, length: length) }
+        let before = prefix.isEmpty ? nil : unique(prefix + quote).flatMap { quoteRange($0, in: text, left: prefix) }
+        let after = suffix.isEmpty ? nil : unique(quote + suffix).flatMap { quoteRange($0, in: text, right: suffix) }
+        if let before, let after, before != after { return nil }
+        if let match = before ?? after { return match }
 
         // A small edit inside the quote may leave both boundaries intact. An empty
         // gap means deletion, even when another copy of the quote survives elsewhere.
@@ -158,7 +165,7 @@ struct CommentSegment: Codable, Equatable, Sendable {
             guard lower < upper else { return nil }
             let candidate = NSRange(location: lower, length: upper - lower)
             if candidate.length <= CommentAnchor.maxBytes,
-               source.range(of: quote, options: .literal, range: candidate).location == NSNotFound,
+               source.range(of: quote, options: [], range: candidate).location == NSNotFound,
                let range = Range(candidate, in: text),
                quote.count > 1, let first = quote.first, let last = quote.last,
                text[range].first == first, text[range].last == last {
