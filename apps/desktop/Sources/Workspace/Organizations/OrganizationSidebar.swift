@@ -10,6 +10,11 @@ final class OrganizationSidebar: NSView {
     private(set) var reading: Task<Void, Never>?
     private var offline = false
     private var saving = false
+    private enum RosterPosition {
+        case bottom
+        case member(id: String, row: Int, offset: CGFloat)
+    }
+    private var pendingPosition: RosterPosition?
 
     private let title = NSTextField(labelWithString: "조직 관리")
     private let progress = NSProgressIndicator()
@@ -110,12 +115,40 @@ final class OrganizationSidebar: NSView {
         let listHeight = max(0, min(bottom - top - messageHeight, CGFloat(members.count) * roster.rowHeight))
         peopleScroll.frame = NSRect(x: 0, y: top, width: w, height: listHeight)
         roster.sizeLastColumnToFit()
+        restoreRosterPosition()
         notice.frame = NSRect(x: 15, y: peopleScroll.frame.maxY + 4, width: width, height: messageHeight)
+    }
+
+    // A reload clears the roster while checking access. Keep only its position, even across repeated refreshes.
+    private func rememberRosterPosition() {
+        guard pendingPosition == nil, let last = members.indices.last else { return }
+        let visible = roster.visibleRect
+        let row = roster.rows(in: visible).location
+        guard visible.minY > 0, members.indices.contains(row) else { return }
+        if visible.maxY >= roster.rect(ofRow: last).maxY {
+            pendingPosition = .bottom
+        } else {
+            let offset = visible.minY - roster.rect(ofRow: row).minY
+            pendingPosition = .member(id: members[row].userID, row: row, offset: offset)
+        }
+    }
+
+    private func restoreRosterPosition() {
+        guard let position = pendingPosition, let last = members.indices.last, peopleScroll.frame.height > 0 else { return }
+        pendingPosition = nil
+        switch position {
+        case .bottom:
+            roster.scrollRowToVisible(last)
+        case let .member(id, row, offset):
+            let index = members.firstIndex { $0.userID == id } ?? min(row, last)
+            roster.scroll(NSPoint(x: 0, y: roster.rect(ofRow: index).minY + offset))
+        }
     }
 
     func clear() {
         reading?.cancel()
         reading = nil
+        pendingPosition = nil
         source = nil
         groups = []
         selected = nil
@@ -149,6 +182,7 @@ final class OrganizationSidebar: NSView {
         spaces.title = "워크스페이스 \(count)개  ›"
         spaces.setAccessibilityLabel("\(selectedTitle) 워크스페이스 \(count)개, 탐색기에서 보기")
         guard changed || reload else { updateControls(); return }
+        if changed { pendingPosition = nil } else { rememberRosterPosition() }
         readMembers()
     }
 
@@ -183,6 +217,7 @@ final class OrganizationSidebar: NSView {
             display("조직 권한이 바뀌었습니다. 새로 고침을 눌러 주세요.", error: true)
             return
         }
+        rememberRosterPosition()
         members = people
         display(personal ? "개인 조직은 나만 사용합니다. 함께 작업하려면 새 조직을 만드세요." : "")
     }
@@ -196,13 +231,14 @@ final class OrganizationSidebar: NSView {
     }
 
     private func display(_ message: String, error: Bool = false) {
+        if error { pendingPosition = nil }
         notice.stringValue = message
         notice.toolTip = message
         notice.isHidden = message.isEmpty
         notice.textColor = error ? .systemRed : .secondaryLabelColor
         heading.stringValue = members.isEmpty ? "멤버" : "멤버 \(members.count)명"
         roster.reloadData()
-        if !members.isEmpty { roster.scrollRowToVisible(0) }
+        if !members.isEmpty && pendingPosition == nil { roster.scrollRowToVisible(0) }
         updateControls()
     }
 

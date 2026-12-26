@@ -45,6 +45,7 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
 
     try await checkOrganizationNavigation(app, owner: owner, group: group)
     try await checkDuplicateAddresses(view, window: window, group: group, library: library)
+    try checkRosterPosition(panel, group: group, library: library)
     view.add.performClick(nil)
     try await answerOrganizationSheet(window, "추가", input: "A@example.invalid")
     try await eventuallyShared("멤버 추가") { view.members.count == 2 && view.canChange }
