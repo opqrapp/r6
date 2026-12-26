@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor
 func clearNavigationHistory(_ store: WorkspaceStore) {
-    for prefix in ["r6.document.", "r6.pins.", "r6.recent."] {
+    for prefix in ["r6.document.", "r6.caret.", "r6.pins.", "r6.recent."] {
         UserDefaults.standard.removeObject(forKey: prefix + store.id)
     }
 }

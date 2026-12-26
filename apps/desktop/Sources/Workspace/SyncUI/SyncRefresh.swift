@@ -27,16 +27,20 @@ extension WorkspaceWindow {
             try applyRemote(transition)
             return
         }
-        let point = editor.selection()
-        let original = editor.lines[editor.selectedLines.lowerBound].row
-        let ids = editor.workspace?.ids ?? WorkspaceIDs()
         // A fresh session invalidates undo actions for rows moved to a different document.
         let editingComment = window?.firstResponder === commentUI.panel.composer.input
         try openDocument(previous.id, reload: true, reveal: false)
         if editingComment, !commentUI.panel.composer.isHiddenOrHasHiddenAncestor {
             window?.makeFirstResponder(commentUI.panel.composer.input)
         }
-        guard let replacement = self.editor, let rows = replacement.workspace?.ids else { return }
+        if let replacement = self.editor { restorePosition(from: editor, in: replacement) }
+    }
+
+    func restorePosition(from editor: OutlineEditor, in replacement: OutlineEditor) {
+        assert(editor !== replacement && editor.workspaceID == replacement.workspaceID)
+        guard let ids = editor.workspace?.ids, let rows = replacement.workspace?.ids else { return }
+        let point = editor.selection()
+        let original = editor.lines[editor.selectedLines.lowerBound].row
         func newIndex(_ previousID: UInt64) -> Int? {
             guard let id = ids[previousID] else { return nil }
             return replacement.outline.rows.firstIndex { rows[$0.id] == id }

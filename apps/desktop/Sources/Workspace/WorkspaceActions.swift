@@ -276,7 +276,7 @@ extension WorkspaceWindow {
     func prepareToClose() -> Bool {
         guard !importing else { return false }
         do {
-            try saveCurrent()
+            try saveForClose()
             return true
         } catch {
             showError(error)
@@ -288,7 +288,7 @@ extension WorkspaceWindow {
 
     func windowWillClose(_ notification: Notification) {
         // Programmatic close can bypass windowShouldClose.
-        do { try saveCurrent() }
+        do { try saveForClose() }
         catch { NSLog("창 닫기 중 저장 실패: %@", error.localizedDescription) }
         previews.cancelAll()
         panel.organizations.clear()

@@ -1,6 +1,31 @@
 import AppKit
 
 extension WorkspaceWindow {
+    private var caretKey: String { "r6.caret." + store.id }
+
+    func saveForClose() throws {
+        try saveCurrent()
+        guard let editor, let currentID, let currentRevision, let row = editor.workspaceRowID else { return }
+        // A new window should never reopen with text or a whole branch selected for deletion.
+        let caret: [String: Any] = [
+            "document": currentID, "revision": currentRevision, "row": row,
+            "index": editor.lines[editor.selectedLines.lowerBound].row, "column": editor.selection().start
+        ]
+        UserDefaults.standard.set(caret, forKey: caretKey)
+    }
+
+    func restoreSavedCaret() {
+        guard let editor, let currentID, let currentRevision,
+              let caret = UserDefaults.standard.dictionary(forKey: caretKey),
+              caret["document"] as? String == currentID, caret["revision"] as? Int64 == currentRevision,
+              let index = caret["index"] as? Int, editor.outline.rows.indices.contains(index),
+              let id = caret["row"] as? String, let column = caret["column"] as? Int else { return }
+        let row = editor.outline.rows[index]
+        guard editor.workspace?.ids[row.id] == id, row.collaborationColumn(column) == column else { return }
+        editor.restore(.init(row.id, column))
+        editor.scrollRangeToVisible(editor.selectedRange())
+    }
+
     func connectNavigation() {
         panel.controller = self
         rail.connect(to: self)

@@ -92,6 +92,7 @@ func checkWorkspaceSyncUI() throws {
     precondition(host.editor?.string == "서버판\n추가된 자식\n값")
 
     try checkRemoteBranchVisibility(host, directory: directory)
+    try checkRemoteReturn(host, away: other.id)
 
     let binding = SyncBinding(server: AppChannel.dev.server, workspace: store.id)
     let secret = SyncLocation(store: store, binding: binding)
@@ -226,4 +227,51 @@ private func checkRemoteBranchDeletion(_ host: WorkspaceWindow, asset: String) t
         try host.refreshRemote([document.id])
         precondition(!host.editor!.isOutlineMode && host.editor!.selectedRange().length == 0)
     }
+}
+
+@MainActor
+private func checkRemoteReturn(_ host: WorkspaceWindow, away: String) throws {
+    let store = host.store
+    let root = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "집중")])
+    var child = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "가나다")])
+    let prefix = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "앞에 추가")])
+    let doc = try store.create(.document, name: "다시 열기", parent: nil, rows: [root, child])
+    try host.openDocument(doc.id)
+    let editor = host.editor!
+    editor.allowsMotion = false
+    editor.focusInRow(nil)
+    editor.setSelectedRange(NSRange(location: editor.lines[1].start, length: 0))
+    editor.insertText("첫", replacementRange: NSRange(location: NSNotFound, length: 0))
+    try host.saveCurrent()
+    child = try store.load(doc.id).rows[1]
+    precondition(host.window?.undoManager?.canUndo == true)
+    let selected = NSRange(location: editor.lines[1].start + 1, length: 1)
+    editor.setSelectedRange(selected)
+
+    func updateWhileAway(_ rows: [WorkspaceRow]) throws -> OutlineEditor {
+        let before = host.editor!
+        let revision = host.currentRevision!
+        try host.openDocument(away)
+        let other = host.editor!
+        _ = try store.save(doc.id, revision: revision, rows: rows)
+        try host.refreshRemote([doc.id])
+        precondition(host.editor === other)
+        try host.openDocument(doc.id)
+        let back = host.editor!
+        precondition(back !== before && back.focusedWorkspaceRow == root)
+        precondition(host.window?.undoManager?.canUndo == false)
+        return back
+    }
+
+    let unchanged = try updateWhileAway([prefix, root, child])
+    precondition(unchanged.workspaceRowID == child.id && unchanged.selectedRange() == selected)
+    child.content[0].text = "👩🏽‍💻"
+    let changed = try updateWhileAway([prefix, root, child])
+    precondition(changed.workspaceRowID == child.id)
+    precondition(changed.selectedRange() == NSRange(location: changed.lines[1].start, length: 0))
+    let deleted = try updateWhileAway([prefix, root])
+    precondition(deleted.workspaceRowID == root.id && deleted.selectedRange() == NSRange(location: 0, length: 0))
+    try host.openDocument(doc.id, reload: true)
+    precondition(host.editor?.focusID == nil && host.editor?.workspaceRowID == prefix.id)
+    print("다른 문서를 보는 동안 갱신된 문서의 집중·선택 복원과 변경·삭제된 행 보호 통과")
 }

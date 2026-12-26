@@ -7,8 +7,7 @@ private func withWorkspace(_ run: (WorkspaceStore, WorkspaceWindow) throws -> Vo
     let store = try WorkspaceStore(url: url, create: true)
     defer {
         try? files.removeItem(at: url)
-        UserDefaults.standard.removeObject(forKey: "r6.document." + store.id)
-        UserDefaults.standard.removeObject(forKey: "r6.recent." + store.id)
+        clearNavigationHistory(store)
     }
     let controller = WorkspaceWindow(store: store)
     defer { controller.close() }

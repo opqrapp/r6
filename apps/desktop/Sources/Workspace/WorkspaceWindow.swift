@@ -85,6 +85,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         if let first = documents.first(where: { $0.id == preferred }) ?? documents.first {
             do {
                 try openDocument(first.id)
+                if first.id == preferred { restoreSavedCaret() }
                 return
             } catch {
                 // A single unreadable document must not lock the user out of the workspace.
@@ -132,13 +133,14 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         guard let entry = entries.first(where: { $0.id == id && $0.kind == .document }) else {
             throw WorkspaceIssue("문서를 찾을 수 없습니다.")
         }
-        if !reload, let cached = sessions.first(where: {
-            $0.editor.workspaceID == store.id && $0.id == id && $0.revision == entry.revision
-        }) {
+        let cached = reload ? nil : sessions.first { $0.editor.workspaceID == store.id && $0.id == id }
+        if let cached, cached.revision == entry.revision {
             cached.editor.resolveAsset = { [weak store] id in try? store?.assetURL(id) }
             return cached
         }
         let next = try DocumentSession(id: id, snapshot: store.load(id), store: store)
+        // A peer changed this document while another was visible. Keep the position, never stale undo.
+        if let cached { restorePosition(from: cached.editor, in: next.editor) }
         next.editor.onWorkspaceChange = { [weak self, weak next] change in
             guard let self, let next, self.current === next else { return }
             next.changed(change)

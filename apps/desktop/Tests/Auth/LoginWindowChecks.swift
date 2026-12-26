@@ -35,6 +35,8 @@ func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
             throw WorkspaceIssue("개인 워크스페이스의 등록 상태 또는 저장한 본문이 일치하지 않습니다.")
         }
 
+        let caret = NSRange(location: "첫 문서에".utf16.count, length: 0)
+        editor.setSelectedRange(caret)
         first.window?.performClose(nil)
         guard visibleWorkspaceWindows().isEmpty, application.applicationOpenUntitledFile(NSApp) else {
             throw WorkspaceIssue("편집 창을 닫은 뒤 개인 워크스페이스를 다시 열지 못했습니다.")
@@ -43,7 +45,7 @@ func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
         guard restored.store.url == first.store.url, restored.store.id == first.store.id,
               try WorkspaceStore.connection(at: restored.store.url) == binding,
               restored.currentID == documentID, let reopened = restored.editor,
-              reopened.string == text, restored.window?.firstResponder === reopened else {
+              reopened.string == text, reopened.selectedRange() == caret, restored.window?.firstResponder === reopened else {
             throw WorkspaceIssue("다시 연 창에서 같은 사본의 문서와 본문, 입력 위치를 복원하지 못했습니다.")
         }
 
