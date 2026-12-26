@@ -11,6 +11,7 @@ func checkWorkspaceApplication() throws {
     try files.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: false)
     let previous = try WorkspaceStore(url: legacy, create: true)
     try checkAppChannels(previous)
+    try checkAppStorage(in: root)
 
     let api = AccountAPI(server: AppChannel.dev.server, userID: UUID().uuidString, sessionToken: "test")
     let old = try WorkspaceStore(url: root.appending(component: "기존.r6workspace"), create: true)
