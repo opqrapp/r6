@@ -52,6 +52,45 @@ func checkDisjointParagraphs() throws {
         precondition(undone == [blank])
     }
 
+    // A paste replaces all selected bodies, inserting only at the first.
+    for copied in [[code], [title, code]] {
+        try editor.loadWorkspace(copied)
+        editor.selectAll(nil)
+        editor.copy(nil)
+        let target = [middle, title, tail]
+        try editor.loadWorkspace(target)
+        let ranges = [0, 2].map { NSValue(range: editor.textRange($0...$0)) }
+        editor.setSelectedRanges(ranges, affinity: .downstream, stillSelecting: false)
+        editor.paste(nil)
+        let pasted = try editor.workspaceRows()
+        precondition(pasted.count == copied.count + 2)
+        precondition(pasted.prefix(copied.count).map(\.content) == copied.map(\.content))
+        precondition(pasted[copied.count] == title && pasted.last?.id == tail.id)
+        precondition(editor.outline.rows.last?.style == .checked && editor.outline.rows.last?.text == "")
+        precondition(editor.selectedRange() == NSRange(location: editor.lines[copied.count].start - 1, length: 0))
+        editor.undo(nil)
+        let restored = try editor.workspaceRows()
+        precondition(restored == target && editor.selectedRanges == ranges)
+        editor.redo(nil)
+        let repeated = try editor.workspaceRows()
+        precondition(repeated == pasted)
+    }
+
+    // A partial selection or a code destination keeps its surrounding style.
+    try editor.loadWorkspace([title])
+    editor.selectAll(nil)
+    editor.copy(nil)
+    for first in [middle, code] {
+        try editor.loadWorkspace([first, tail])
+        let body = first == code ? editor.textRange(0...0) : NSRange(location: 0, length: 1)
+        let ranges = [body, editor.textRange(1...1)].map(NSValue.init(range:))
+        editor.setSelectedRanges(ranges, affinity: .downstream, stillSelecting: false)
+        editor.paste(nil)
+        let row = editor.outline.rows[0]
+        precondition(row.style == (first == code ? .code : .normal))
+        precondition(row.text == (first == code ? "제목" : "제목이"))
+    }
+
     let child = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "숨김")])
     let folded = [title, child, middle, code, tail]
     for cutting in [false, true] {

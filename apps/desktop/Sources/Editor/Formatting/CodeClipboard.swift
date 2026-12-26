@@ -50,7 +50,15 @@ extension OutlineEditor {
         if !isOutlineMode {
             let range = selectedRange()
             let last = lines[line(at: NSMaxRange(range))]
-            guard selectedRanges.count == 1, range.location == lines[line(at: range.location)].start else { return plain }
+            guard range.location == lines[line(at: range.location)].start else { return plain }
+            if selectedRanges.count > 1 {
+                // Only the first body takes the copied rows. Joining other
+                // paragraphs would also change where their styles belong.
+                guard range.length > 0, last.controls.style != .code, selectedRanges.allSatisfy({
+                    let part = $0.rangeValue
+                    return line(at: part.location) == line(at: NSMaxRange(part))
+                }) else { return plain }
+            }
             beforeRow = beforeRow && (range.length == 0 || selectsWholeParagraphs)
             guard beforeRow || NSMaxRange(range) == last.start + outline.rows[last.row].text.utf16.count else { return plain }
         }

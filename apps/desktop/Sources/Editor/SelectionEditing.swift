@@ -85,7 +85,7 @@ extension OutlineEditor {
         }
         do {
             guard let (edited, id) = try outline.replacing(edits, pasting: parts.count > 1, suffix: suffix) else { return }
-            let tree = styles.count == parts.count && ranges.count == 1
+            let tree = styles.count == parts.count
                 ? try applyingPasteStyles(styles, to: edited, at: primary) : edited
             var offset = primary.location - first.start + (parts.last?.utf16.count ?? 0)
             if parts.count > 1 || styles.first?.literal != nil, let row = tree.rows.first(where: { $0.id == id }) {
