@@ -7,6 +7,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     var onWorkspaceMenu: ((WorkspaceChoice) -> NSMenu)?
     var onAction: ((WorkspaceAction, WorkspaceEntry?) -> Void)?
     var onMove: ((WorkspaceEntry, String?) -> Void)?
+    var canOrganize = true
     var isPinned: ((String) -> Bool)?
     var onTogglePin: ((WorkspaceEntry) -> Void)?
     var onSelect: (() -> Void)?

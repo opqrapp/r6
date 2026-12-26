@@ -71,6 +71,7 @@ extension WorkspaceWindow {
     }
 
     func performAction(_ action: WorkspaceAction, _ entry: WorkspaceEntry?) {
+        guard canOrganize || action == .open else { NSSound.beep(); return }
         let parent = entry?.kind == .folder ? entry?.id : entry?.parent
         do {
             switch action {
@@ -144,6 +145,7 @@ extension WorkspaceWindow {
     }
 
     func importDocument(_ source: URL, named name: String, parent: String?) throws {
+        guard canOrganize else { throw AccountError.rejected(403) }
         let outline = try Outline(data: Data(contentsOf: source))
         let rows = outline.rows.map { WorkspaceRow(row: $0, parts: [.init(type: .text, text: $0.storedText)]) }
         try saveCurrent()
@@ -152,7 +154,7 @@ extension WorkspaceWindow {
     }
 
     @objc(saveDocumentAs:) func duplicateDocument(_ sender: Any?) {
-        guard let entry = activeEntry,
+        guard canOrganize, let entry = activeEntry,
               let name = askName("현재 문서의 사본 저장", initial: suggested(entry.name + " 사본", parent: entry.parent),
                                  button: "저장") else { return }
         do {
@@ -165,6 +167,7 @@ extension WorkspaceWindow {
     @objc func copyBranch(_ sender: Any?) { chooseTarget(copy: true) }
 
     private func chooseTarget(copy: Bool) {
+        guard canOrganize else { return }
         let documents = entries.filter { $0.kind == .document && $0.id != currentID }
         let verb = copy ? "복사" : "이동"
         do {
@@ -179,6 +182,7 @@ extension WorkspaceWindow {
     }
 
     func transferBranch(to target: WorkspaceEntry, copy: Bool) throws {
+        guard canOrganize else { throw AccountError.rejected(403) }
         try saveCurrent()
         guard let source = currentID, let revision = currentRevision, let row = editor?.workspaceRowID else {
             throw WorkspaceIssue("옮길 행을 선택해 주세요.")
@@ -214,7 +218,7 @@ extension WorkspaceWindow {
     }
 
     @objc func attachFile(_ sender: Any?) {
-        guard editor != nil, let source = chooseFile("파일 첨부") else { return }
+        guard canEdit, editor != nil, let source = chooseFile("파일 첨부") else { return }
         editor?.finishComposition()
         importAsset(source) { [self] asset in
             try insert(Self.attachment(asset, name: source.lastPathComponent))
@@ -241,6 +245,7 @@ extension WorkspaceWindow {
             catch { result = .failure(error) }
             window.endSheet(sheet)
             importing = false
+            guard canEdit else { return }
             do { try apply(result.get()) } catch { showError(error) }
         }
     }
@@ -249,5 +254,34 @@ extension WorkspaceWindow {
         guard let editor else { throw WorkspaceIssue("첨부할 문서를 열어 주세요.") }
         window?.makeFirstResponder(editor)
         try editor.insertPart(part)
+    }
+}
+
+extension WorkspaceWindow {
+    @objc(saveDocument:) func saveWorkspace(_ sender: Any?) {
+        do { try saveCurrent() } catch { showError(error) }
+    }
+
+    func prepareToClose() -> Bool {
+        guard !importing else { return false }
+        do {
+            try saveCurrent()
+            return true
+        } catch {
+            showError(error)
+            return false
+        }
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { prepareToClose() }
+
+    func windowWillClose(_ notification: Notification) {
+        // Programmatic close can bypass windowShouldClose.
+        do { try saveCurrent() }
+        catch { NSLog("창 닫기 중 저장 실패: %@", error.localizedDescription) }
+        previews.cancelAll()
+        syncUI.stop()
+        lease = nil
+        onClose?()
     }
 }

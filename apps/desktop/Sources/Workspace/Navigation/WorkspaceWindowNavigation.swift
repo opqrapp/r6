@@ -7,7 +7,7 @@ extension WorkspaceWindow {
         sidebar.isPinned = { [weak self] id in self?.navigation.pins.contains(.document(id)) == true }
         sidebar.onTogglePin = { [weak self] entry in self?.togglePin(.document(entry.id)) }
         sidebar.onMove = { [weak self] entry, parent in
-            guard let self else { return }
+            guard let self, self.canOrganize else { return }
             do {
                 try self.store.update(entry.id, name: entry.name, parent: parent)
                 try self.refresh(selectID: entry.id)

@@ -5,6 +5,9 @@ import UniformTypeIdentifiers
 extension WorkspaceWindow {
     func attachmentURL(_ part: WorkspacePart) throws -> URL {
         if let fileID = part.fileID {
+            if try WorkspaceStore.hasDocumentScope(store.db) {
+                throw WorkspaceIssue("이 링크의 원본은 공유 범위에 포함되지 않습니다. 소유자에게 파일 첨부를 요청하세요.")
+            }
             guard let id = try store.entries().first(where: { $0.id == fileID })?.assetID else {
                 throw WorkspaceStoreError.missingAsset
             }
