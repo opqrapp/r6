@@ -18,7 +18,7 @@ macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
 
 **첫 버전**에서는 소속 조직의 게시된 모든 공간에 읽기와 쓰기를 허용한다. 로그인하면 개인 조직의 기본 공간을 바로 열고 신규 사용자에게는 빈 문서에 입력할 수 있도록 커서를 둔다. 워크스페이스 전환 UI는 추후 논의한다. 기존 로컬 파일은 직접 선택하고 확인한 뒤에만 서버에 올린다.
 
-조직 초대와 탈퇴, 역할 차등, 개인 조직 공유, 조직 간 워크스페이스 이동과 소유권 양도는 다음 논의로 남긴다. 여러 멤버가 있는 조직은 이번에 테스트 데이터로 검증한다.
+이후 [공동 조직과 초대](../apps/server/README.md#공동-조직과-초대)를 추가했다. 새 공동 조직의 개설자만 일회용 코드를 발급하고 멤버를 제외할 수 있다. 참여한 멤버는 해당 조직에 게시한 모든 공간에서 문서와 [선택 댓글](../apps/desktop/README.md#함께-댓글-주고받기)을 함께 편집한다. 개인 조직 공유, 직접 탈퇴, 역할 차등, 조직 간 워크스페이스 이동과 소유권 양도는 지원하지 않는다.
 
 ## 2. 구현 순서와 완료 기준
 
@@ -37,12 +37,13 @@ macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
 
 ## 3. 서버 데이터와 API
 
-[서버](../apps/server/main.go)는 요청마다 세션과 조직 멤버십을 확인한 뒤 UUID로 저장 폴더를 고른다. [공간별 SQLite](../apps/server/store.go)에는 사용자, 조직, 공간 표시명이 없다. 새 `v2/catalog.sqlite`가 인증과 소속을 관리하고 `v2/<UUID>/`는 기존 이벤트와 첨부 형식을 유지한다. 서버 경로의 v2와 Mac 패키지 형식의 버전은 독립적이다.
+[서버](../apps/server/main.go)는 요청마다 세션과 조직 멤버십을 확인한 뒤 UUID로 저장 폴더를 고른다. `v2/catalog.sqlite`가 인증, 조직 소속과 공간 표시명을 관리한다. `v2/<UUID>/`의 [공간별 SQLite](../apps/server/store.go)는 기존 문서 이벤트와 첨부 형식을 유지한다. [댓글 기록](../apps/server/internal/comments/store.go)에는 작성 당시의 사용자 ID와 이메일을 저장한다. 서버 경로의 v2와 Mac 패키지 형식의 버전은 독립적이다.
 
 | 테이블 | 주요 열과 제약 |
 |---|---|
 | `users` | 내부 `id`, `google_sub UNIQUE NOT NULL`, 표시용 이메일. 검증된 Google 발급자의 `sub`로 같은 계정을 찾는다. |
 | `organizations` | `id`, `name`, `personal_for_user_id UNIQUE`. 일반 조직은 이 값이 비어 있다. 개인 조직 표시와 기본 선택에만 쓴다. |
+| `team_registrations` | 새 공동 조직의 개설자와 생성 요청 ID를 기록한다. 초대 코드의 해시는 서버 메모리에만 두며 재시작하면 만료된다. |
 | `memberships` | `(user_id, organization_id)` 복합 기본 키, `role`은 현재 `admin`만 허용한다. |
 | `workspaces` | 서버 발급 `id`, `organization_id NOT NULL`, `name`, 등록자와 요청 ID의 유일 조합. 등록자는 재시도와 최초 게시 확인에 쓴다. |
 | `legacy_bindings` | 이관 도구가 확인한 기존 서버·원격 UUID, 대상 공간과 기존 사용자 ID. 이전 Mac 사본을 연결할 때만 사용한다. |
@@ -57,6 +58,8 @@ macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
 | `POST /v1/auth/google/start` | `redirectURI, codeChallenge`를 받고 `attemptID, clientID, nonce, expiresAt`을 돌려준다. |
 | `POST /v1/auth/google/finish` | `attemptID, code, verifier`를 검증하고 `userID, sessionToken, expiresAt`을 돌려준다. |
 | `GET /v1/me` | 현재 사용자 ID·표시용 이메일·개인 조직 ID와 소속 조직별 ID·이름·역할을 반환한다. 빈 조직도 포함한다. |
+| `/v1/teams` 및 하위 경로 | [공동 조직](../apps/server/README.md#공동-조직과-초대) 개설, 초대 코드 발급과 미리 보기, 참여, 멤버 관리에 사용한다. |
+| `/v1/workspaces/{workspace}/members`, `…/comments` | 멘션할 멤버와 [선택 댓글](../apps/server/README.md#선택-댓글과-답글)을 조회한다. 댓글 작성자와 작성 시각은 서버가 결정한다. |
 | `DELETE /v1/session` | 현재 세션을 폐기한다. 다른 기기는 유지한다. |
 | `POST /v1/workspaces/default` | 요청 본문 없이 개인 조직의 기본 공간을 반환한다. 이미 기본 공간이 있으면 그대로 사용하고, 없으면 등록순으로 첫 게시 공간을 찾는다. 게시된 공간도 없을 때만 새 기본 공간과 빈 문서를 만든다. |
 | `GET /v1/workspaces` | 소속 조직의 공간별 `id, organizationID, name`과 `nextCursor`를 반환한다. 선택적인 `organization` 필터와 `after` 커서를 지원한다. |
