@@ -178,6 +178,7 @@ extension OutlineEditor {
         finishComposition()
         let ranges = selectedParts
         guard ranges.count > 1 else { return false }
+        if deleteThroughLastBody() { return true }
         editSelections(ranges)
         return true
     }

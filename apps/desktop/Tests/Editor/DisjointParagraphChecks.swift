@@ -14,6 +14,9 @@ func checkDisjointParagraphs() throws {
     let tail = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .checked),
                                                .init(type: .text, text: "끝")])
     let blank = WorkspaceRow(depth: 0, content: [])
+    try checkLastBody([title, middle, code], blank: blank)
+    let nested = WorkspaceRow(depth: 1, content: tail.content)
+    try checkLastBody([title, middle, code, nested], blank: blank)
     let source = [title, middle, code, tail]
     let board = editor.editingPasteboard
     func select() {
@@ -133,5 +136,40 @@ func checkDisjointParagraphs() throws {
         let expanded = try editor.workspaceRows()
         precondition(expanded == folded && editor.lines.count == folded.count)
         precondition(board.changeCount == change && window.undoManager?.canUndo == false)
+    }
+}
+
+@MainActor
+private func checkLastBody(_ source: [WorkspaceRow], blank: WorkspaceRow) throws {
+    for cutting in [false, true] {
+        try editor.loadWorkspace(source)
+        let ranges = [0...0, 2...(source.count - 1)].map {
+            NSValue(range: editor.textRange($0, includingBreak: true))
+        }
+        editor.setSelectedRanges(ranges, affinity: .downstream, stillSelecting: false)
+        if cutting {
+            editor.cut(nil)
+        } else {
+            editor.copy(nil)
+            editor.deleteForward(nil)
+        }
+        let removed = try editor.workspaceRows()
+        precondition(removed.count == 2 && removed[0] == source[1] && removed[1].id == source[2].id)
+        let code = editor.outline.rows[1]
+        precondition(code.style == .code && code.language == "swift" && code.text.isEmpty)
+        precondition(editor.selectedRange() == NSRange(location: editor.lines[1].start, length: 0))
+        editor.undo(nil)
+        let restored = try editor.workspaceRows()
+        precondition(restored == source && editor.selectedRanges == ranges)
+        editor.redo(nil)
+        let repeated = try editor.workspaceRows()
+        precondition(repeated == removed)
+
+        try editor.loadWorkspace([blank])
+        editor.paste(nil)
+        let pasted = try editor.workspaceRows()
+        let copied = [source[0]] + source.dropFirst(2)
+        precondition(pasted.map(\.content) == copied.map(\.content))
+        precondition(pasted.map(\.depth) == copied.map(\.depth))
     }
 }

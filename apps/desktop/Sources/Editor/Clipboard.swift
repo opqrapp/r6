@@ -45,9 +45,9 @@ extension OutlineEditor {
         if isOutlineMode {
             groups = selectedRowGroups
         } else if selectedRanges.count > 1 {
-            guard selectsWholeParagraphs else { return nil }
+            separator = selectsWholeParagraphs
+            guard separator || selectsThroughLastBody else { return nil }
             groups = selectedRowGroups
-            separator = true
         } else {
             let range = selectedRange()
             let first = lines[line(at: range.location)]
