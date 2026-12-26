@@ -1,5 +1,11 @@
 import Foundation
 
+struct OpenWorkspace {
+    let store: WorkspaceStore
+    let lease: WorkspaceLease
+    let binding: SyncBinding
+}
+
 extension WorkspaceLibrary {
     static func isValidName(_ name: String) -> Bool {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)

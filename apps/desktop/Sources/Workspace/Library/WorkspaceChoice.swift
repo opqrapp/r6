@@ -1,5 +1,18 @@
 import Foundation
 
+struct WorkspaceCopy: Codable, Equatable {
+    var name: String
+    let path: String
+    let localID: String
+    let organizationID: String
+    let requestID: String
+    var remoteID: String?
+    var isDefault: Bool?
+    var isRecovery: Bool?
+    var access: CollaborationAccess?
+    var url: URL { URL(fileURLWithPath: path, isDirectory: true) }
+}
+
 struct WorkspaceChoice {
     let id: String
     let name: String

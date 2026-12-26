@@ -17,6 +17,22 @@ extension WorkspaceApplication: NSMenuItemValidation {
         openFile(url)
     }
 
+    func openDefault() {
+        guard windows.isEmpty else { return }
+        runOperation { [weak self] library in
+            guard let self else { return }
+            let opened = try await defaultWorkspace(library)
+            try present(opened, library: library)
+        }
+    }
+
+    func defaultWorkspace(_ library: WorkspaceLibrary) async throws -> OpenWorkspace {
+        if let copy = library.copies.first(where: { $0.isDefault == true }) {
+            outgoing.cancel(path: copy.path)
+        }
+        return try await library.openDefault()
+    }
+
     func openFile(_ url: URL) {
         guard let library = current else { return }
         if !url.isFileURL {
@@ -48,6 +64,22 @@ extension WorkspaceApplication: NSMenuItemValidation {
                 }
             }
         } catch { report(error) }
+    }
+
+    func activate(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        outgoing.cancel(path: path)
+        guard let window = windows.first(where: { $0.store.url.path == path }) else { return false }
+        if window.window?.isExcludedFromWindowsMenu == true {
+            runOperation { [weak self] library in
+                guard let self else { return }
+                do { try await unlock(window, library: library) }
+                catch AccountError.notFound { revoke(window) }
+            }
+        } else {
+            window.window?.makeKeyAndOrderFront(nil)
+        }
+        return true
     }
 
     func openCopy(_ item: WorkspaceCopy, library: WorkspaceLibrary) async throws {
