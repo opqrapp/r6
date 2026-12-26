@@ -22,11 +22,10 @@ extension RowLayout {
 extension OutlineEditor {
     func copyCode(id: UInt64) {
         guard let row = outline.rows.first(where: { $0.id == id }), row.style == .code else { return }
-        let text = workspace?.parts(in: row.storedText).map { $0.text ?? "[\($0.name ?? "첨부")]" }.joined()
-            ?? row.storedText
+        let text = row.storedText
         let board = editingPasteboard
         board.clearContents()
-        if board.setString(text, forType: .string) {
+        if workspace?.copy(text, to: board, workspace: workspaceID) ?? board.setString(text, forType: .string) {
             warn("코드를 복사했습니다.")
         }
     }

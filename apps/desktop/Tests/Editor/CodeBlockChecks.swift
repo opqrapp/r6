@@ -70,6 +70,7 @@ func checkCodeBlock() throws {
     editor.copy(nil)
     editor.paste(nil)
     try editor.verifySaved(mixed)
+    try checkCodeButtonAttachment()
     try checkWholeRowPaste()
     try checkNestedBlockClipboard()
     try checkCodeParagraphIndentation()
@@ -143,4 +144,35 @@ private func checkCodeParagraphIndentation() throws {
         let undone = try editor.workspaceRows()
         precondition(undone == indented)
     }
+}
+
+@MainActor
+private func checkCodeButtonAttachment() throws {
+    let previous = editor.workspaceID
+    defer { editor.workspaceID = previous }
+    editor.workspaceID = UUID().uuidString
+    let header = WorkspacePart(type: .style, style: .code, language: "swift")
+    let file = WorkspacePart(type: .file, assetID: "report", name: "검토\n시안.pdf")
+    let body = "코드\n\t👩🏽‍💻\u{e000}"
+    let source = WorkspaceRow(depth: 0, content: [header, .init(type: .text, text: body), file])
+    let child = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "제외")])
+    try editor.loadWorkspace([source, child])
+    editor.copyCode(id: editor.outline.rows[0].id)
+    let plain = body + "[검토 시안.pdf]"
+    precondition(editor.editingPasteboard.string(forType: .string) == plain)
+
+    let blank = WorkspaceRow(depth: 0, content: [header])
+    try editor.loadWorkspace([blank])
+    editor.paste(nil)
+    let same = try editor.workspaceRows()
+    precondition(same.count == 1 && same[0].content == source.content)
+    editor.undo(nil)
+    let restored = try editor.workspaceRows()
+    precondition(restored == [blank])
+
+    editor.workspaceID = UUID().uuidString
+    try editor.loadWorkspace([blank])
+    editor.paste(nil)
+    let other = try editor.workspaceRows()
+    precondition(other.count == 1 && other[0].content == [header, .init(type: .text, text: plain)])
 }
