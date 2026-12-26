@@ -119,7 +119,8 @@ private func checkFilesAndMove(_ fixture: SyncServerFixture, sender: WorkspaceSy
     try requireSync(shared != local)
     let folder = try a.create(.folder, name: "회의", parent: nil)
     let file = try a.create(.file, name: "자료", parent: folder.id, assetID: shared)
-    let branch = WorkspaceRow(depth: 0, content: [.init(type: .file, assetID: shared),
+    let branch = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .heading2),
+                                                 .init(type: .file, assetID: shared),
                                                  .init(type: .link, fileID: file.id)])
     let from = try a.create(.document, name: "출발", parent: folder.id, rows: [branch])
     let to = try a.create(.document, name: "도착", parent: nil)
@@ -134,7 +135,8 @@ private func checkFilesAndMove(_ fixture: SyncServerFixture, sender: WorkspaceSy
     try requireSync(try a.load(from.id).rows == b.load(from.id).rows)
     let target = try b.load(to.id).rows
     try requireSync(target.count == 2 && target[1].id == branch.id)
-    try requireSync(target[1].content[0].assetID == local && target[1].content[1].fileID == file.id)
+    try requireSync(target[1].content[0].style == .heading2)
+    try requireSync(target[1].content[1].assetID == local && target[1].content[2].fileID == file.id)
     let list = try b.entries()
     try requireSync(list.contains { $0.id == folder.id && $0.name == "12월" })
     guard let changed = list.first(where: { $0.id == file.id && $0.parent == nil && $0.name == "최종" }),

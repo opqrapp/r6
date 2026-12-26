@@ -40,9 +40,14 @@ extension WorkspaceStore {
         var links: Set<String> = []
 
         mutating func collect(_ parts: [WorkspacePart]) throws {
-            for part in parts {
-                guard (part.width ?? 1) > 0 else { throw WorkspaceStoreError.invalidRows }
+            for (index, part) in parts.enumerated() {
+                guard (part.width ?? 1) > 0, part.style == nil || part.type == .style else {
+                    throw WorkspaceStoreError.invalidRows
+                }
                 switch part.type {
+                case .style:
+                    guard index == 0 else { throw WorkspaceStoreError.invalidRows }
+                    _ = try part.validatedStyle()
                 case .text:
                     guard let text = part.text, part.fileID == nil, part.assetID == nil,
                           text.unicodeScalars.allSatisfy({ scalar in

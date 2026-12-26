@@ -78,6 +78,13 @@ import Foundation
     revision = try store.save(doc.id, revision: revision, rows: edited)
     try check(revision == doc.revision + 2)
     let missing = WorkspacePart(type: .file, assetID: UUID().uuidString)
+    let style = WorkspacePart(type: .style, style: .quote)
+    let text = WorkspacePart(type: .text, text: "제목")
+    for parts in [[style, style], [text, style], [.init(type: .style)], [.init(type: .style, style: .normal)],
+                  [.init(type: .style, style: .numbered, text: "숨김")], [.init(type: .text, style: .quote, text: "")]] {
+        let invalid = WorkspaceRow(depth: 0, content: parts)
+        reject { _ = try store.save(doc.id, revision: revision, rows: [invalid]) }
+    }
     for invalid in [[], [second], [first, first], [WorkspaceRow(depth: 0, content: [missing])],
                     [WorkspaceRow(depth: 0, content: [.init(type: .link, fileID: doc.id)])]] {
         reject { _ = try store.save(doc.id, revision: revision, rows: invalid) }

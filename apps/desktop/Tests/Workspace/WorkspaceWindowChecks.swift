@@ -73,6 +73,11 @@ func checkWorkspaceWindow() throws {
     try outline.data().write(to: old)
     try controller.importDocument(old, named: "기존", parent: folder.id)
     precondition(controller.editor!.string.utf8.elementsEqual("가가".utf8))
+    try outline.setStyle(.heading2, at: 0)
+    let styled = directory.appendingPathComponent("제목.r6")
+    try outline.data().write(to: styled)
+    try controller.importDocument(styled, named: "제목", parent: folder.id)
+    precondition(controller.editor!.outline.rows[0].style == .heading2)
     let file = directory.appendingPathComponent("견적서.txt")
     try Data("A".utf8).write(to: file)
     let asset = try store.importAsset(file)
@@ -91,9 +96,9 @@ func checkWorkspaceWindow() throws {
     defer { reopened.window?.close() }
     precondition(reopened.currentID == controller.currentID)
     let parts = try reopened.editor!.workspaceRows()[0].content
-    precondition(parts.map(\.type) == [.file, .link, .text])
-    let pinned = try Data(contentsOf: reopened.attachmentURL(parts[0]))
-    let latest = try Data(contentsOf: reopened.attachmentURL(parts[1]))
+    precondition(parts.map(\.type) == [.style, .file, .link, .text] && parts[0].style == .heading2)
+    let pinned = try Data(contentsOf: reopened.attachmentURL(parts[1]))
+    let latest = try Data(contentsOf: reopened.attachmentURL(parts[2]))
     precondition(pinned == Data("A".utf8) && latest == Data("B".utf8))
     // A damaged last document must not prevent recovery of other documents.
     try store.db.run("UPDATE rows SET content='[' WHERE document_id=?", [reopened.currentID])

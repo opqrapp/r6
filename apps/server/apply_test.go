@@ -24,6 +24,35 @@ func line(id, position int, text string) string {
 	return fmt.Sprintf(`{"id":%q,"position":%d,"content":[{"type":"text","text":%q}]}`, uid(id), position, text)
 }
 
+func TestRowStyle(t *testing.T) {
+	dir := t.TempDir()
+	h := serve(t, dir)
+	plain := line(20, 0, "기준")
+	initial := op(1, document(10, 0, plain))
+	expect(t, call(h, "POST", changes, initial), 200)
+	const text = `{"type":"text","text":"기준"}`
+	const heading = `{"type":"style","style":1}`
+	edit := func(content string) string {
+		return op(2, document(10, 1, strings.Replace(plain, text, content, 1)))
+	}
+	for _, invalid := range []string{
+		`{"type":"style"}`, `{"type":"style","style":0}`, `{"type":"style","style":11}`,
+		`{"type":"style","style":1,"text":"숨김"}`, `{"type":"text","text":"기준","style":1}`,
+		text + "," + heading, heading + "," + heading,
+	} {
+		expect(t, call(h, "POST", changes, edit(invalid)), 400)
+	}
+	styled := edit(heading + "," + text)
+	expect(t, call(h, "POST", changes, styled), 200)
+	reopened := serve(t, dir)
+	reset := op(3, document(10, 2, plain))
+	expect(t, call(reopened, "POST", changes, reset), 200)
+	log := events(t, reopened, 0).Events
+	if len(log) != 3 || log[0].Payload != initial || log[1].Payload != styled || log[2].Payload != reset {
+		t.Fatal("row style changes did not round-trip")
+	}
+}
+
 func TestAtomicMoveAndOfflineFollowup(t *testing.T) {
 	dir := t.TempDir()
 	h := serve(t, dir)

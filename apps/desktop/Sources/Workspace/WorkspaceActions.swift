@@ -146,7 +146,7 @@ extension WorkspaceWindow {
 
     func importDocument(_ source: URL, named name: String, parent: String?) throws {
         let outline = try Outline(data: Data(contentsOf: source))
-        let rows = outline.rows.map { WorkspaceRow(depth: $0.depth, content: [.init(type: .text, text: $0.text)]) }
+        let rows = outline.rows.map { WorkspaceRow(row: $0, parts: [.init(type: .text, text: $0.text)]) }
         try saveCurrent()
         let added = try store.create(.document, name: name, parent: parent, rows: rows)
         try openDocument(added.id)

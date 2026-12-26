@@ -99,6 +99,7 @@ Litestream 0.5.21 실행 파일 경로를 `LITESTREAM_BIN`에 지정하고 `apps
 - 최초 작업은 `seed: true`로 전체 항목을 게시합니다. 이후 작업은 `seed: false`로 바뀐 항목을 하나 이상 보냅니다.
 - 항목에는 `id`, `kind`, `name`, `rows`, `removed`가 필요합니다. 생성 후에는 해당 항목을 마지막으로 변경한 작업 UUID를 `base`로 보냅니다. 하위 항목의 `parent`는 상위 폴더 UUID입니다. `file`은 `asset`에 원본 해시를 넣습니다.
 - `document`의 `rows`에는 추가·수정된 행의 `id`, 상위 행이 있으면 `parent`, 0부터 시작하는 형제 순번 `position`, `content`를 넣습니다. `removed`는 삭제할 행 ID 목록입니다. 문서 간 이동은 출발 문서부터 두 항목을 한 작업에 넣습니다.
+- 서식이 있는 행은 `content` 첫 요소에만 `{"type":"style","style":1}`과 같은 서식을 넣습니다. 1~6은 제목 단계, 7은 인용, 8은 번호, 9와 10은 각각 미완료와 완료입니다. 기본 행은 이 요소를 생략합니다. 이전 서버와 앱은 이 요소를 읽을 수 없으므로 서버와 각 기기를 업데이트한 후 서식을 사용하세요.
 - `assets`는 이 작업에서 참조하는 원본의 `hash`, `size`, `format` 목록입니다. 콘텐츠의 `asset_id`는 원본 해시이고 `file_id`는 현재 파일을 가리키는 항목 UUID입니다. [Swift 전송 타입](../desktop/Sources/Workspace/Sync/SyncProtocol.swift)과 [행 모델](../desktop/Sources/Workspace/WorkspaceTypes.swift)을 참고하세요.
 - 서버는 모든 항목의 버전과 트리, 참조를 검증하고 전체 작업과 기록을 한 트랜잭션으로 저장합니다. 응답을 잃으면 최초 요청과 같은 바이트를 같은 작업 ID로 다시 보냅니다. 재전송에는 처음 처리한 순번이 돌아옵니다.
 - 조회 결과의 `events` 배열은 각 작업의 `seq`, 요청 원문 문자열 `payload`, 원문의 SHA-256 `digest`를 담습니다. `hasMore`가 참이면 이어서 조회합니다. 수신 커서는 순차 조회한 작업을 로컬에 저장할 때만 갱신합니다.

@@ -41,6 +41,7 @@ type row struct {
 
 type part struct {
 	Type    string  `json:"type"`
+	Style   *int64  `json:"style"`
 	Text    *string `json:"text"`
 	Asset   *string `json:"asset_id"`
 	File    *string `json:"file_id"`
@@ -106,8 +107,13 @@ func invalidText(r rune) bool {
 	return r != '\t' && (unicode.IsControl(r) || r == 0x2028 || r == 0x2029)
 }
 
-func (p part) valid(assets map[string]bool, files map[string]bool) bool {
-	if p.Width != nil && *p.Width <= 0 {
+func (p part) valid(index int, assets map[string]bool, files map[string]bool) bool {
+	if p.Type == "style" {
+		// Matches RowStyle in outline-swift. Normal rows omit this part.
+		return index == 0 && p.Style != nil && *p.Style >= 1 && *p.Style <= 10 &&
+			p == (part{Type: "style", Style: p.Style})
+	}
+	if p.Style != nil || (p.Width != nil && *p.Width <= 0) {
 		return false
 	}
 	switch p.Type {
@@ -137,8 +143,8 @@ func (r row) valid(assets map[string]bool, files map[string]bool) bool {
 	if err := json.Unmarshal(r.Content, &content, json.RejectUnknownMembers(true)); err != nil || content == nil {
 		return false
 	}
-	for _, p := range content {
-		if !p.valid(assets, files) {
+	for index, p := range content {
+		if !p.valid(index, assets, files) {
 			return false
 		}
 	}

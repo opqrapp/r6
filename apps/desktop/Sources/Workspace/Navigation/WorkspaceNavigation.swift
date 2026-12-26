@@ -32,7 +32,7 @@ struct SidebarDestination: Equatable {
 
 extension WorkspaceRow {
     var navigationTitle: String {
-        let label = content.map { part in
+        let label = content.lazy.filter { $0.type != .style }.map { part in
             part.type == .text ? (part.text ?? "") : (part.caption ?? part.name ?? "첨부")
         }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
         return label.isEmpty ? "빈 행" : label

@@ -8,10 +8,11 @@ final class WorkspaceContent {
         let id: UInt64
         let parent: UInt64
         let text: String
+        let style: RowStyle
     }
 
     private struct FileBody: Encodable {
-        let version = 1
+        let version = 2
         var rows: [FileRow] = []
     }
 
@@ -38,12 +39,14 @@ final class WorkspaceContent {
             let id = UInt64(file.rows.count) + 1
             ids[id] = row.id
             path.removeLast(path.count - row.depth)
-            let text = try encode(row.content)
+            var parts = row.content
+            let style: RowStyle = parts.first?.type == .style ? try parts.removeFirst().validatedStyle() : .normal
+            let text = try encode(parts)
             // Preserve existing part boundaries in unedited rows.
-            if row.content.count != 1 || row.content.first?.type != .text {
-                originals[id] = (text, row.content)
+            if parts.count != 1 || parts.first?.type != .text {
+                originals[id] = (text, parts)
             }
-            file.rows.append(FileRow(id: id, parent: path.last ?? 0, text: text))
+            file.rows.append(FileRow(id: id, parent: path.last ?? 0, text: text, style: style))
             path.append(id)
         }
         attachments.countLimit = 128
@@ -61,9 +64,9 @@ final class WorkspaceContent {
         try source.map {
             guard let id = ids[$0.id] else { throw CocoaError(.fileWriteUnknown) }
             if let original = originals[$0.id], original.text.utf8.elementsEqual($0.text.utf8) {
-                return WorkspaceRow(id: id, depth: $0.depth, content: original.parts)
+                return WorkspaceRow(id: id, row: $0, parts: original.parts)
             }
-            return WorkspaceRow(id: id, depth: $0.depth, content: parts(in: $0.text))
+            return WorkspaceRow(id: id, row: $0, parts: parts(in: $0.text))
         }
     }
 
@@ -93,6 +96,7 @@ final class WorkspaceContent {
     func encode(_ content: [WorkspacePart]) throws -> String {
         var text = ""
         for part in content {
+            guard part.type != .style, part.style == nil else { throw CocoaError(.fileReadCorruptFile) }
             if part.type == .text {
                 guard let value = part.text else { throw CocoaError(.fileReadCorruptFile) }
                 text += try literal(value)
