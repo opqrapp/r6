@@ -186,9 +186,12 @@ func (s *server) applySharingChange(r *http.Request, member catalog.Collaborator
 		}
 		return list, err
 	}
-	s.presence.remove(ws.SourceID, grant.UserID, document)
-	s.notifyWorkspace(filepath.Join(s.root, ws.SourceID))
-	s.collectProjections(r, ws, grant.Removed)
+	// A retried request must not interrupt following a collaborator's live selection.
+	if grant.Changed {
+		s.presence.remove(ws.SourceID, grant.UserID, document)
+		s.notifyWorkspace(filepath.Join(s.root, ws.SourceID))
+		s.collectProjections(r, ws, grant.Removed)
+	}
 	if ws.CanManage {
 		list.Collaborators, err = s.catalog.Collaborators(r.Context(), ws.SourceID, document)
 	}

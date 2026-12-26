@@ -227,3 +227,43 @@ func TestSeparateDocumentGrantsDoNotConferMembership(t *testing.T) {
 		t.Fatal("a collaborator was added to the organization", err)
 	}
 }
+
+func TestSharingRetryKeepsLiveSelection(t *testing.T) {
+	h := serve(t, t.TempDir())
+	b := login(t, h, "b", otherToken)
+	expect(t, call(h, "POST", changes, op(1, document(10, 0, rankedLine(20, "8")))), 200)
+	editor := shareRequest(b.Email, "editor")
+	revoke := collaboratorsPath + "/" + b.UserID
+	join := func(scope string) {
+		t.Helper()
+		expect(t, call(h, "PUT", scope, editor), 200)
+		path := spaces + "/" + guestWorkspace(t, h, otherToken).ID + "/presence"
+		cursor := anchoredPresence(presenceJSON(2, 10, 20, "editing"))
+		expect(t, requestAs(h, otherToken, "POST", path, cursor), 200)
+	}
+	check := func(want int) {
+		t.Helper()
+		owner := presenceJSON(1, 10, 20, "viewing")
+		peers := presenceResponse(t, call(h, "POST", prefix+"/presence", owner)).Participants
+		if len(peers) != want || want == 1 && (peers[0].UserID != b.UserID || peers[0].EndAnchor == nil) {
+			t.Fatalf("want %d live selections, got %+v", want, peers)
+		}
+	}
+	join(collaboratorsPath)
+	check(1)
+	expect(t, call(h, "PUT", collaboratorsPath, editor), 200)
+	check(1)
+	expect(t, call(h, "DELETE", revoke, ""), 200)
+	check(0)
+
+	doc := documentCollaborators(10)
+	join(doc)
+	check(1)
+	// The earlier workspace removal can be retried after a new document invitation.
+	expect(t, call(h, "DELETE", revoke, ""), 200)
+	check(1)
+	expect(t, call(h, "PUT", doc, editor), 200)
+	check(1)
+	expect(t, call(h, "PUT", doc, shareRequest(b.Email, "viewer")), 200)
+	check(0)
+}

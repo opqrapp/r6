@@ -57,6 +57,7 @@ func (s *Store) Collaborators(ctx context.Context, source, document string) ([]C
 // the catalog revokes its access even if the process stops before collection.
 type GrantChange struct {
 	UserID  string
+	Changed bool
 	Removed []string
 }
 
@@ -68,7 +69,8 @@ func (s *Store) LeaveShare(ctx context.Context, user, workspace string) (GrantCh
 	err := s.db.QueryRowContext(ctx, `DELETE FROM grants WHERE user_id=?1 AND
         ((document='' AND workspace_id=?2) OR (document<>'' AND id=?2)) RETURNING document`,
 		user, workspace).Scan(&document)
-	if err == nil && document != "" {
+	change.Changed = err == nil
+	if change.Changed && document != "" {
 		change.Removed = []string{workspace}
 	}
 	return change, err
@@ -134,14 +136,14 @@ func (s *Store) ChangeGrant(ctx context.Context, actor, source, document string,
 				return change, ErrConflict
 			}
 		}
-		change.Removed, err = removeGrants(ctx, tx, source, document, member.UserID, false)
+		err = change.removeGrants(ctx, tx, source, document, false)
 	} else {
 		if document == "" {
 			// A later workspace revocation must not revive a previous document grant.
-			change.Removed, err = removeGrants(ctx, tx, source, document, member.UserID, true)
+			err = change.removeGrants(ctx, tx, source, document, true)
 		}
 		if err == nil {
-			err = putGrant(ctx, tx, source, document, member, snapshot)
+			err = change.putGrant(ctx, tx, source, document, member.Role, snapshot)
 		}
 	}
 	if err != nil {
@@ -168,15 +170,20 @@ func recipient(ctx context.Context, tx *sql.Tx, email string) (string, error) {
 	}
 }
 
-func putGrant(ctx context.Context, tx *sql.Tx, source, document string, member Collaborator, snapshot func(string) error) error {
-	var id, matching string
-	err := tx.QueryRowContext(ctx, `SELECT id,document FROM grants WHERE workspace_id=? AND user_id=?
-        AND (document='' OR document=?)`, source, member.UserID, document).Scan(&id, &matching)
+func (change *GrantChange) putGrant(ctx context.Context, tx *sql.Tx, source, document, role string,
+	snapshot func(string) error) error {
+	var id, matching, previous string
+	err := tx.QueryRowContext(ctx, `SELECT id,document,role FROM grants WHERE workspace_id=? AND user_id=?
+        AND (document='' OR document=?)`, source, change.UserID, document).Scan(&id, &matching, &previous)
 	if err == nil {
 		if matching != document {
 			return ErrConflict
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE grants SET role=? WHERE id=?", member.Role, id)
+		if previous == role {
+			return nil
+		}
+		change.Changed = true
+		_, err = tx.ExecContext(ctx, "UPDATE grants SET role=? WHERE id=?", role, id)
 		return err
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -184,7 +191,7 @@ func putGrant(ctx context.Context, tx *sql.Tx, source, document string, member C
 	}
 	var outgoing, incoming int
 	err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM grants WHERE workspace_id=?),
-        (SELECT count(*) FROM grants WHERE user_id=?)`, source, member.UserID).Scan(&outgoing, &incoming)
+        (SELECT count(*) FROM grants WHERE user_id=?)`, source, change.UserID).Scan(&outgoing, &incoming)
 	if err != nil {
 		return err
 	}
@@ -195,30 +202,31 @@ func putGrant(ctx context.Context, tx *sql.Tx, source, document string, member C
 	if err != nil {
 		return err
 	}
+	change.Changed = true
 	_, err = tx.ExecContext(ctx, "INSERT INTO grants(id,workspace_id,document,user_id,role) VALUES(?,?,?,?,?)",
-		id, source, document, member.UserID, member.Role)
+		id, source, document, change.UserID, role)
 	if err != nil || document == "" {
 		return err
 	}
 	return snapshot(id)
 }
 
-func removeGrants(ctx context.Context, tx *sql.Tx, source, document, user string, replacing bool) ([]string, error) {
+func (change *GrantChange) removeGrants(ctx context.Context, tx *sql.Tx, source, document string, replacing bool) error {
 	rows, err := tx.QueryContext(ctx, `DELETE FROM grants WHERE workspace_id=? AND user_id=? AND
-        CASE WHEN ? THEN document<>'' ELSE document=? END RETURNING id,document`, source, user, replacing, document)
+        CASE WHEN ? THEN document<>'' ELSE document=? END RETURNING id,document`, source, change.UserID, replacing, document)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	var removed []string
 	for rows.Next() {
 		var id, doc string
 		if err := rows.Scan(&id, &doc); err != nil {
-			return nil, err
+			return err
 		}
+		change.Changed = true
 		if doc != "" {
-			removed = append(removed, id)
+			change.Removed = append(change.Removed, id)
 		}
 	}
-	return removed, rows.Err()
+	return rows.Err()
 }
