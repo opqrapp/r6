@@ -2,7 +2,7 @@ import AppKit
 
 extension OutlineEditor {
     struct Composition {
-        fileprivate(set) var pending: (line: Line, lastRow: Int, suffix: Int, before: Selection, typing: Bool)?
+        fileprivate(set) var pending: (line: Line, lastRow: Int, suffix: Int, before: Selection, typing: Bool, affected: NSRange)?
         fileprivate(set) var depth = 0
     }
 
@@ -34,8 +34,12 @@ extension OutlineEditor {
             return (id, 0, length - (storage.length - position) - line.start)
         }
         let prefix = storage.mutableString.substring(with: NSRange(location: line.start, length: position - line.start))
-        if line.controls.style == .code { return (id, 0, prefix.codeLines.utf16.count) }
-        let parts = prefix.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        if line.controls.style == .code, composition.pending?.lastRow == line.row {
+            return (id, 0, prefix.codeLines.utf16.count)
+        }
+        let parts = prefix.split(omittingEmptySubsequences: false) {
+            $0.isNewline && !(line.controls.style == .code && $0 == "\u{2028}")
+        }
         return (id, parts.count - 1, parts.last?.utf16.count ?? 0)
     }
 
@@ -152,7 +156,7 @@ extension OutlineEditor {
     }
 
     private func commitInput() {
-        guard composition.depth == 0, !hasMarkedText(), let (line, lastRow, suffix, before, typing) = composition.pending,
+        guard composition.depth == 0, !hasMarkedText(), let (line, lastRow, suffix, before, typing, affected) = composition.pending,
               let storage = textStorage else { return }
         // The unchanged suffix bounds the edit even when the input method commits multiple lines.
         let end = storage.length - suffix
@@ -186,7 +190,26 @@ extension OutlineEditor {
         } else {
             let selected = inputRange(selectedRange(), in: storage)
             composition.pending = nil
-            let parts = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            // A marked replacement can span a row boundary. Keep the code outside
+            // the original range intact, just as for a direct replacement.
+            if line.row != lastRow, outline.rows[lastRow].style == .code {
+                let last = lines[self.line(at: NSMaxRange(affected))]
+                let tail = last.start + outline.rows[lastRow].text.utf16.count - NSMaxRange(affected)
+                let start = affected.location - line.start
+                let body = text as NSString
+                let stop = body.length - tail
+                guard start <= stop, validSelection([NSRange(location: start, length: stop - start)], in: body),
+                      replaceEndingInCode(from: line.row, through: lastRow, prefix: body.substring(to: start),
+                                          value: body.substring(with: NSRange(location: start, length: stop - start)),
+                                          suffix: body.substring(from: stop), before: before) else {
+                    present(outline, at: before)
+                    return
+                }
+                return
+            }
+            let parts = text.split(omittingEmptySubsequences: false) {
+                $0.isNewline && !(line.controls.style == .code && $0 == "\u{2028}")
+            }
             if outline.rows[line.row...lastRow].elementsEqual(parts, by: { $0.text.utf8.elementsEqual($1.utf8) }) {
                 // The composition ended without changing the tree. Keep its final caret, not the old selection.
                 present(outline, at: resolve(selected, in: outline) ?? before)
@@ -246,7 +269,7 @@ extension OutlineEditor {
             let first = lines[line(at: affected.location)]
             let last = crossesLine ? lines[line(at: NSMaxRange(affected))] : first
             let suffix = storage.length - last.start - outline.rows[last.row].text.utf16.count
-            composition.pending = (first, last.row, suffix, selection(), typing)
+            composition.pending = (first, last.row, suffix, selection(), typing, affected)
         }
         if let pending = composition.pending { useTypingStyle(of: pending.line) }
         return true

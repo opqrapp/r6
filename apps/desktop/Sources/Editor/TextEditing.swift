@@ -32,16 +32,13 @@ extension OutlineEditor {
             scrollRangeToVisible(caret)
             return
         }
-        let suffix = String(last.text[right])
-        let splitSuffix = !inCode && last.style == .code && (first.style != .code || inserted.count > 1)
-        let offset = (inserted.count > 1 ? 0 : start) + (inserted.last?.utf16.count ?? 0)
-        if splitSuffix, inserted.count == 1, let split = suffix.firstIndex(of: "\u{2028}") {
-            let merged = first.text[left] + replacement + suffix[..<split]
-            mergeCodeLine(from: a.row, through: b.row, merged: String(merged),
-                          remaining: String(suffix[suffix.index(after: split)...]), offset: offset)
+        if a.row != b.row && last.style == .code {
+            _ = replaceEndingInCode(from: a.row, through: b.row, prefix: String(first.text[left]),
+                                    value: replacement, suffix: String(last.text[right]))
             return
         }
-        let text = first.text[left] + replacement + (splitSuffix ? suffix.plainLines : suffix)
+        let offset = (inserted.count > 1 ? 0 : start) + (inserted.last?.utf16.count ?? 0)
+        let text = first.text[left] + replacement + last.text[right]
         let split = newline && a.row == b.row && !inCode
         let child = start > 0 && a.controls.parent && !a.controls.collapsed
         let op: Edit = split ? (child ? .splitChild : .split) : .replace

@@ -59,17 +59,36 @@ extension OutlineEditor {
         return true
     }
 
-    // Joining a normal row to a code block consumes only the first remaining line.
-    // The rest stays in the original block, including its children and formatting.
-    func mergeCodeLine(from first: Int, through last: Int, merged: String, remaining: String, offset: Int) {
-        guard isEditable else { return }
+    // Keep an unselected code suffix on its original row, with its language and children.
+    // When deleting the boundary, only the first code line can join a non-code row.
+    func replaceEndingInCode(from first: Int, through last: Int, prefix: String, value: String,
+                             suffix: String, before: Selection? = nil) -> Bool {
+        guard isEditable else { return false }
         assert(first < last && outline.rows[last].style == .code)
+        let edits: [(ClosedRange<Int>, String)]
+        let caret: Selection
+        if let split = value.firstIndex(where: \.isNewline) {
+            let head = prefix + String(value[..<split])
+            let body = String(value[value.index(after: split)...]).codeLines
+            edits = [(first...(last - 1), head), (last...last, body + suffix)]
+            caret = Selection(outline.rows[last].id, body.utf16.count)
+        } else {
+            let head = prefix + value
+            caret = Selection(outline.rows[first].id, head.utf16.count)
+            if outline.rows[first].style != .code, let split = suffix.firstIndex(of: "\u{2028}") {
+                let remaining = String(suffix[suffix.index(after: split)...])
+                edits = [(first...(last - 1), head + String(suffix[..<split])), (last...last, remaining)]
+            } else {
+                edits = [(first...last, head + suffix)]
+            }
+        }
         do {
-            let edits = [(first...(last - 1), merged), (last...last, remaining)]
-            guard let (tree, _) = try outline.replacing(edits) else { return }
-            replaceTree(tree, at: Selection(outline.rows[first].id, offset), name: "행 합치기")
+            guard let (tree, _) = try outline.replacing(edits) else { return false }
+            replaceTree(tree, at: caret, name: "편집", original: before)
+            return true
         } catch {
             presentError(error)
+            return false
         }
     }
 
