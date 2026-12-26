@@ -132,18 +132,20 @@ final class WorkspaceComments {
     }
 
     @discardableResult
-    func add(documentID: String, anchor: CommentAnchor, body: String, mentions: [String] = []) throws -> String {
+    func add(documentID: String, anchor: CommentAnchor, body: String, mentions: [String] = [],
+             mentionRanges: [CommentMentionRange]? = nil) throws -> String {
         let id = UUID().uuidString
         try save(CommentOperation(id: id, threadID: id, documentID: documentID,
-                                  anchor: anchor, body: body, mentions: mentions))
+                                  anchor: anchor, body: body, mentions: mentions, mentionRanges: mentionRanges))
         return id
     }
 
-    func reply(to threadID: String, body: String, mentions: [String] = []) throws {
+    func reply(to threadID: String, body: String, mentions: [String] = [],
+               mentionRanges: [CommentMentionRange]? = nil) throws {
         let target = try thread(threadID)
         guard !target.resolved else { throw WorkspaceIssue("해결한 댓글을 다시 연 뒤 답글을 남길 수 있습니다.") }
         try save(CommentOperation(id: UUID().uuidString, threadID: target.id, documentID: target.documentID,
-                                  body: body, mentions: mentions))
+                                  body: body, mentions: mentions, mentionRanges: mentionRanges))
     }
 
     func resolve(_ threadID: String, resolved: Bool) throws {
@@ -153,17 +155,19 @@ final class WorkspaceComments {
                                   resolved: resolved))
     }
 
-    func editRecipients(for message: CommentMessage, document: String) -> [CommentMention] {
-        guard documentID == document, message.authorID == userID, !message.mentions.isEmpty else { return [] }
+    func editDraft(for message: CommentMessage, document: String) -> CommentDraft {
+        guard documentID == document, message.authorID == userID, !message.mentions.isEmpty else {
+            return CommentDraft(body: message.body)
+        }
         let directory = members.isEmpty ? recentDirectories.first { $0.document == document }?.members : members
-        return CommentMention.restored(in: message.body, mentions: message.mentions,
-                                       members: directory ?? [], excluding: userID)
+        return CommentDraft(message: message, members: directory ?? [])
     }
 
-    func edit(_ messageID: String, in threadID: String, body: String, mentions: [String] = []) throws {
+    func edit(_ messageID: String, in threadID: String, body: String, mentions: [String] = [],
+              mentionRanges: [CommentMentionRange]? = nil) throws {
         let target = try ownMessage(messageID, in: threadID)
         try save(CommentOperation(id: UUID().uuidString, threadID: threadID, documentID: target.documentID,
-                                  body: body, mentions: mentions, targetID: messageID),
+                                  body: body, mentions: mentions, mentionRanges: mentionRanges, targetID: messageID),
                  preserving: target.mentions)
     }
 

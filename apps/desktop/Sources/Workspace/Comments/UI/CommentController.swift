@@ -253,12 +253,14 @@ final class CommentController: NSObject {
                 guard owner.editor?.hasCommentTarget(anchor, requireAll: true) == true else {
                     throw WorkspaceIssue("원문이 바뀌어 위치를 찾지 못했습니다. 본문에서 다시 선택해 주세요.")
                 }
-                id = try comments.add(documentID: document, anchor: anchor, body: body, mentions: draft.mentions)
+                id = try comments.add(documentID: document, anchor: anchor, body: body,
+                                      mentions: draft.mentions, mentionRanges: draft.submittedRanges)
             case .thread(let thread):
-                try comments.reply(to: thread, body: body, mentions: draft.mentions)
+                try comments.reply(to: thread, body: body, mentions: draft.mentions, mentionRanges: draft.submittedRanges)
                 id = thread
             case .edit(let thread, let message):
-                try comments.edit(message, in: thread, body: body, mentions: draft.mentions)
+                try comments.edit(message, in: thread, body: body, mentions: draft.mentions,
+                                  mentionRanges: draft.submittedRanges)
                 id = thread
             }
             drafts.show(.thread(id), discardCurrent: true)
@@ -274,8 +276,7 @@ final class CommentController: NSObject {
               message.authorID == comments.userID, !message.deleted, message.delivery == .sent else { return }
         switch action {
         case .edit:
-            let recipients = comments.editRecipients(for: message, document: thread.documentID)
-            let draft = CommentDraft(body: message.body, recipients: recipients)
+            let draft = comments.editDraft(for: message, document: thread.documentID)
             let restored = draft.mentions.count == message.mentions.count
             if !restored && comments.members.isEmpty {
                 comments.refreshMembers()
