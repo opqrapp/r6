@@ -38,9 +38,16 @@ final class WorkspaceComments {
             if recentDirectories.count > 8 { recentDirectories.removeFirst() }
         }
         self.documentID = next
-        members = []
+        if !members.isEmpty {
+            members = []
+            onChange?(.status)
+        }
         worker?.documentID = next
         refreshMembers()
+    }
+
+    func members(for document: String?) -> [CommentMember] {
+        document == documentID ? members : []
     }
 
     func setCanPost(_ allowed: Bool) {

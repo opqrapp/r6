@@ -14,10 +14,11 @@ struct CommentContent {
         panel.quote = nil
         let screen = drafts.screen
         let comments = owner.syncUI.comments
-        let rows = CommentRows(userID: comments.userID, members: comments.members)
+        let members = comments.members(for: owner.currentID)
+        let rows = CommentRows(userID: comments.userID, members: members)
         let failed = threads.contains { $0.delivery == .failed && !$0.deleted }
         let error = readError ?? comments.syncError ?? (failed ? "전송하지 못한 댓글이 있습니다." : nil)
-        panel.composer.setMembers(comments.members, userID: comments.userID, local: comments.isLocal)
+        panel.composer.setMembers(members, userID: comments.userID, local: comments.isLocal)
         switch screen {
         case .list:
             panel.show("댓글", filter: filter, unread: unread, resolved: nil, canEdit: owner.canComment,

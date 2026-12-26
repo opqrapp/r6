@@ -51,11 +51,11 @@ final class CommentController: NSObject {
         panel.onShowMore = { [weak self] in self?.render() }
         NotificationCenter.default.addObserver(self, selector: #selector(readIfVisible),
                                                name: NSWindow.didBecomeKeyNotification, object: owner.window)
-        comments.onChange = { [weak self] change in
-            self?.editingAccessChanged()
-            self?.scheduleReload(change)
-            if change != .status { self?.owner.findContentChanged() }
-        }
+    }
+
+    func commentsChanged(_ change: CommentChange) {
+        editingAccessChanged()
+        scheduleReload(change)
     }
 
     func showDocument() {
@@ -66,7 +66,9 @@ final class CommentController: NSObject {
             filter = .open
             panel.startAtTop()
         }
-        comments.showDocument(owner.currentID)
+        if owner.window?.isKeyWindow == true || owner.paneWindows.count == 1 {
+            comments.showDocument(owner.currentID)
+        }
         shortcut.canComment = owner.canComment
         shortcut.observe(owner.editor, in: owner.detail.body)
         popup.observeEditor()
@@ -75,7 +77,11 @@ final class CommentController: NSObject {
         }
         if switched {
             changes = .all
-            reload()
+            pendingReload = false
+            if owner.store.hasPendingWrite {
+                threads.removeAll()
+                scheduleReload(.all)
+            } else { reload() }
         } else { render() }
     }
 
@@ -103,8 +109,9 @@ final class CommentController: NSObject {
         changes.include(change)
         guard !pendingReload else { return }
         pendingReload = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self, pendingReload else { return }
+        Task { [weak self, weak owner, store = owner.store] in
+            await store.waitForPendingWrite()
+            guard let self, owner?.store === store, pendingReload else { return }
             reload()
         }
     }

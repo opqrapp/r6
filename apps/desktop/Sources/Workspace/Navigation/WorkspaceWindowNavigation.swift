@@ -4,7 +4,12 @@ extension WorkspaceWindow {
     private var caretKey: String { "r6.caret." + store.id }
 
     func saveForClose() throws {
-        try saveAll()
+        // Save conflicts must be resolved in a window that actually contains the document.
+        var saved = Set<String>()
+        for id in paneLayout.panes {
+            guard let session = panes.contents[id]?.session, saved.insert(session.id).inserted else { continue }
+            try saveSession(session)
+        }
         savePaneArchive()
         guard let editor, let currentID, let currentRevision, let row = editor.workspaceRowID else { return }
         // A new window should never reopen with text or a whole branch selected for deletion.
@@ -78,7 +83,7 @@ extension WorkspaceWindow {
             // A newly typed branch might not exist in the store until this save.
             if adding, case .branch = target { try saveCurrent() }
             navigation.toggle(target)
-            updateNavigation()
+            for owner in paneWindows { owner.updateNavigation() }
             if adding { panel.revealPin(target) }
         } catch { showError(error) }
     }

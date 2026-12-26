@@ -19,8 +19,10 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     private var body: NSView { detail.body }
     private(set) var sidebarItem: NSSplitViewItem?
     var temporarilyRevealed = false
-    let panes = WorkspacePanes()
-    let saves = PaneSaves()
+    private(set) var panes: WorkspacePanes
+    var saves: PaneSaves { panes.saves }
+    var detachedWindows: [WorkspaceWindow] = []
+    var closedPanes: [ClosedPanes] = []
     var paneLayout = PaneLayout()
     let paneView = WorkspacePaneView()
     private(set) var paneNames = [String: String]()
@@ -30,7 +32,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     var currentID: String? { current?.id }
     // A refreshed sidebar can already list a newer revision than the visible editor.
     var currentRevision: Int64? { current?.revision }
-    var editor: OutlineEditor? { current?.editor }
+    var editor: OutlineEditor? { paneLayout.activePane.flatMap { panes.contents[$0]?.editor } }
     func textEditHint(at row: Int) -> CRDTEditHint? { current?.textEditHint(at: row) }
 
     var onClose: (() -> Void)?
@@ -44,19 +46,29 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     private var lastDocumentKey: String { "r6.document." + store.id }
     var activeEntry: WorkspaceEntry? { entries.first { $0.id == currentID } }
 
-    init(store: WorkspaceStore) {
+    init(store: WorkspaceStore, sharing source: WorkspaceWindow? = nil) {
+        assert(source == nil || source?.store === store)
         self.store = store
+        panes = source?.panes ?? WorkspacePanes()
         displayName = store.name
-        navigation = WorkspaceNavigation(store: store)
+        navigation = source?.navigation ?? WorkspaceNavigation(store: store)
         panel = NavigationSidebar(name: store.name)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 690),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         super.init(window: window)
+        if let source {
+            lease = source.lease
+            remoteID = source.remoteID
+            entries = source.entries
+            panel.organizationID = source.panel.organizationID
+        } else {
+            panes.primary = self
+        }
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
-        updateName(store.name)
+        updateName(source?.displayName ?? store.name)
         window.contentMinSize = NSSize(width: 630, height: 340)
         sidebarItem = detail.install(in: window, for: self)
         connectNavigation()
@@ -105,8 +117,16 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     func refresh(selectID: String? = nil) throws {
-        entries = try store.entries()
+        publishEntries(try store.entries())
         refreshChrome(selectID: selectID)
+    }
+
+    private func publishEntries(_ list: [WorkspaceEntry]) {
+        entries = list
+        for other in paneWindows where other !== self {
+            other.entries = list
+            other.refreshPaneChrome()
+        }
     }
 
     func refreshPaneChrome() { refreshChrome(selectID: currentID) }
@@ -115,7 +135,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         paneNames = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.name) })
         if current != nil { paneView.render(in: self) }
         if selectID != nil { panel.list.deselectAll(nil) }
-        updateNavigation()
+        if !store.hasPendingWrite { updateNavigation() }
         findContentChanged()
         sidebar.reload(entries, currentID: currentID, selectID: selectID)
     }
@@ -149,11 +169,12 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func show(_ next: DocumentSession, entries list: [WorkspaceEntry], reveal: Bool) throws {
-        entries = list
+        publishEntries(list)
         if let target = panes.preferred(next.id, in: paneLayout) {
             try replaceViews(with: next, resetting: target)
             activatePane(target)
         } else {
+            if let old = panes.session(for: next.id), old !== next { try replaceViews(with: next) }
             var layout = paneLayout
             if layout.activePane == nil { layout.newTab(UUID()) }
             guard let id = layout.activePane else { throw WorkspaceIssue("문서를 열 수 없습니다.") }
@@ -180,9 +201,15 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         let selected = documents.first { $0.id == preferred } ?? documents.first
         let next = try selected.map { try document($0.id, in: destination, entries: list) }
         try saveForClose()
-        try leaving()
+        if paneWindows.count == 1 { try leaving() }
         window?.makeFirstResponder(nil)
-        panes.leaveWorkspace()
+        if leavePaneWindows() {
+            panes = WorkspacePanes()
+            panes.primary = self
+        } else {
+            panes.leaveWorkspace()
+        }
+        closedPanes.removeAll()
         paneLayout = PaneLayout()
         paneView.render(in: self)
         saves.failures.removeAll()
@@ -221,7 +248,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
             // Transfer every conflicted view to the rescued copy, never re-submit the stale source.
             try replaceViews(with: next, replacing: session)
             saves.failures[session.id] = nil
-            entries = list
+            publishEntries(list)
             refreshChrome(selectID: copy.id)
         } else {
             try show(next, entries: list, reveal: true)
@@ -229,7 +256,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     func setEditingAccess() {
-        for editor in panes.contents.values.map(\.editor) where editor.isEditable != canEdit {
+        for editor in paneLayout.panes.compactMap({ panes.contents[$0]?.editor }) where editor.isEditable != canEdit {
             if !canEdit { editor.finishComposition() }
             editor.isEditable = canEdit
         }

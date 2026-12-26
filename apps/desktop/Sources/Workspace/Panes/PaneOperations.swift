@@ -21,7 +21,7 @@ extension WorkspaceWindow {
             case .back, .forward:
                 let back: Bool
                 if case .back = action { back = true } else { back = false }
-                if let id = panes.step(back: back) { activatePane(id) }
+                if let id = panes.step(back: back, in: paneLayout) { activatePane(id) }
             default: rearrange(action)
             }
         } catch { showError(error) }
@@ -129,13 +129,19 @@ extension WorkspaceWindow {
             restorePosition(from: original.editor, in: view.editor)
             staged[id] = view
         }
-        let active = old === current
-        let focused = active && window?.firstResponder === editor
-        if active { clearFindHighlight() }
-        if focused { window?.makeFirstResponder(nil) }
-        for (id, view) in staged { attach(view, at: id) }
-        if active { applyLayout(paneLayout, focusEditor: focused, replacing: true) }
-        else { paneView.render(in: self) }
+        for owner in paneWindows {
+            let local = owner.paneLayout.panes.filter { staged[$0] != nil }
+            guard !local.isEmpty else { continue }
+            let active = old === owner.current
+            let focused = active && owner.window?.firstResponder === owner.editor
+            if active { owner.clearFindHighlight() }
+            if focused { owner.window?.makeFirstResponder(nil) }
+            for id in local {
+                if let view = staged[id] { owner.attach(view, at: id) }
+            }
+            if active { owner.applyLayout(owner.paneLayout, focusEditor: focused, replacing: true) }
+            else { owner.paneView.render(in: owner) }
+        }
     }
 
     private func closePanes(_ ids: [UUID], tab: UUID?) throws {
@@ -148,12 +154,13 @@ extension WorkspaceWindow {
         if let tab { guard next.closeTab(tab) else { return } }
         else { guard next.close(id) else { return } }
         editor?.finishComposition()
-        let remaining = Set(next.panes.compactMap { panes.contents[$0]?.session.id })
+        let closing = Set(ids)
+        let remaining = Set(panes.contents.compactMap { closing.contains($0.key) ? nil : $0.value.session.id })
         for session in panes.sessions where !remaining.contains(session.id) { try saveSession(session) }
 
         let closed = ClosedPanes(layout: paneLayout, tab: tab, contents: panes.contents, ids: ids)
-        panes.closed.append(closed)
-        if panes.closed.count > 12 { panes.closed.removeFirst() }
+        closedPanes.append(closed)
+        if closedPanes.count > 12 { closedPanes.removeFirst() }
         let removedActive = paneLayout.activePane != next.activePane
         if removedActive {
             finding.opening = nil

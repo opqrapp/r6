@@ -2,9 +2,13 @@ import AppKit
 
 extension WorkspaceWindow {
     func canApplyRemote(_ targets: Set<String>, saving: Bool = false) -> Bool {
-        guard !importing, NSApp.modalWindow == nil, window?.attachedSheet == nil else { return false }
-        if let currentID, targets.contains(currentID) {
-            guard !commentUI.isComposing, !(panel.isSearching && panel.search.input.hasMarkedText()) else { return false }
+        guard NSApp.modalWindow == nil else { return false }
+        for owner in paneWindows {
+            guard !owner.importing, owner.window?.attachedSheet == nil else { return false }
+            guard let document = owner.currentID, targets.contains(document) else { continue }
+            if owner.commentUI.isComposing || (owner.panel.isSearching && owner.panel.search.input.hasMarkedText()) {
+                return false
+            }
         }
         for session in panes.sessions where targets.contains(session.id) {
             guard session.editors.allSatisfy({ $0.canFollow }) else { return false }
@@ -18,9 +22,11 @@ extension WorkspaceWindow {
 
     func refreshRemote(_ targets: Set<String>, transitions: [String: RemoteEdit] = [:]) throws {
         guard canApplyRemote(targets) else { throw SyncFailure.busy }
-        let searching = panel.search.currentEditor() != nil
-        defer { if searching && panel.isSearching { window?.makeFirstResponder(panel.search) } }
-        let editingComment = window?.firstResponder === commentUI.panel.composer.input
+        let searching = paneWindows.filter { $0.panel.search.currentEditor() != nil }
+        defer {
+            for owner in searching where owner.panel.isSearching { owner.window?.makeFirstResponder(owner.panel.search) }
+        }
+        let editingComment = paneWindows.filter { $0.window?.firstResponder === $0.commentUI.panel.composer.input }
         try refresh()
         guard current != nil else {
             if let first = entries.first(where: { $0.kind == .document && targets.contains($0.id) }) {
@@ -32,13 +38,14 @@ extension WorkspaceWindow {
             guard let revision = entries.first(where: { $0.id == session.id })?.revision,
                   revision != session.revision else { continue }
             if let edit = transitions[session.id] {
-                if session === current { clearFindHighlight() }
+                let active = paneWindows.filter { $0.current === session }
+                for owner in active { owner.clearFindHighlight() }
                 let previous = session.editor.workspace
                 try session.receive(edit, from: store, revision: revision)
-                if session === current {
-                    commentUI.panel.quote?.refresh(in: session.editor)
-                    if session.editor.workspace !== previous { detail.presence.didShowDocument() }
-                    else { detail.presence.committed() }
+                for owner in active {
+                    if let editor = owner.editor { owner.commentUI.panel.quote?.refresh(in: editor) }
+                    if session.editor.workspace !== previous { owner.detail.presence.didShowDocument() }
+                    else { owner.detail.presence.committed() }
                 }
             } else {
                 // A transfer invalidates undo targets in every view of the old document.
@@ -46,9 +53,9 @@ extension WorkspaceWindow {
             }
         }
         findContentChanged()
-        updateNavigation()
-        if editingComment, !commentUI.panel.composer.isHiddenOrHasHiddenAncestor {
-            window?.makeFirstResponder(commentUI.panel.composer.input)
+        for owner in paneWindows { owner.updateNavigation() }
+        for owner in editingComment where !owner.commentUI.panel.composer.isHiddenOrHasHiddenAncestor {
+            owner.window?.makeFirstResponder(owner.commentUI.panel.composer.input)
         }
     }
 

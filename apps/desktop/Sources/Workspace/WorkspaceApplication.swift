@@ -184,24 +184,28 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         controller.lease = opened.lease
         controller.remoteID = opened.binding.workspace
         connectExplorer(controller, library: library)
-        controller.onClose = { [weak self, weak controller] in
-            guard let self else { return }
-            windows.removeAll { $0 === controller }
-        }
         try controller.start()
         try authorize(controller, library: library)
-        windows.append(controller)
+        registerWindow(controller)
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
         refreshExplorer(library)
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    func registerWindow(_ controller: WorkspaceWindow) {
+        controller.onClose = { [weak self, weak controller] in
+            self?.windows.removeAll { $0 === controller }
+        }
+        windows.append(controller)
+    }
+
     func authorize(_ window: WorkspaceWindow, library: WorkspaceLibrary) throws {
-        guard let binding = try window.store.syncBinding() else { return }
+        let primary = window.panes.primary === window
+        guard let binding = try primary ? window.store.syncBinding() : window.syncUI.binding else { return }
         let api = library.api
         window.collaboration.configure(in: window, library: library, binding: binding)
-        if try window.store.syncCursor() == 0 {
+        if primary, try window.store.syncCursor() == 0 {
             // The catalog omits new spaces until the first upload has committed.
             window.syncUI.onFirstSync = { [weak self, weak library] in
                 guard let self, let library, current === library,

@@ -64,7 +64,17 @@ extension WorkspaceWindow {
             defaults.removeObject(forKey: paneArchiveKey)
             return
         }
-        let archive = PaneArchive(layout: paneLayout, locations: panes.contents.mapValues { PaneLocation($0) })
+        // A workspace has one launch archive. Keep detached tabs with their entire split tree.
+        var layout = paneLayout
+        for other in paneWindows where other !== self {
+            for tab in other.paneLayout.tabs {
+                layout.restoreTab(tab.id, from: other.paneLayout, at: layout.tabs.endIndex)
+            }
+        }
+        if let active = paneLayout.activeTab { layout.selectTab(active.id) }
+        let open = Set(layout.panes)
+        let locations = panes.contents.filter { open.contains($0.key) }.mapValues { PaneLocation($0) }
+        let archive = PaneArchive(layout: layout, locations: locations)
         guard let data = try? PropertyListEncoder().encode(archive), data.count <= 2_000_000 else {
             defaults.removeObject(forKey: paneArchiveKey)
             return
@@ -107,7 +117,7 @@ extension WorkspaceWindow {
     }
 
     func reopenPanes() throws {
-        guard let closed = panes.closed.last, let id = closed.locations.keys.first else { return }
+        guard let closed = closedPanes.last, let id = closed.locations.keys.first else { return }
         var layout = paneLayout
         if let tab = closed.tab {
             guard layout.restoreTab(tab, from: closed.layout) else { return }
@@ -116,7 +126,7 @@ extension WorkspaceWindow {
         }
         editor?.finishComposition()
         let staged = try prepareLocations(closed.locations)
-        panes.closed.removeLast()
+        closedPanes.removeLast()
         for (id, content) in staged { attach(content, at: id) }
         applyLayout(layout)
     }

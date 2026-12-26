@@ -304,12 +304,15 @@ extension WorkspaceWindow {
 
     func windowWillClose(_ notification: Notification) {
         // Programmatic close can bypass windowShouldClose.
-        do { try saveForClose() }
-        catch { NSLog("창 닫기 중 저장 실패: %@", error.localizedDescription) }
+        // The last tab can move while its autosave is still in flight.
+        if !paneLayout.tabs.isEmpty {
+            do { try saveForClose() }
+            catch { NSLog("창 닫기 중 저장 실패: %@", error.localizedDescription) }
+        }
         stopFinding()
         previews.cancelAll()
         panel.organizations.clear()
-        syncUI.stop()
+        if !leavePaneWindows() { syncUI.stop() }
         lease = nil
         onClose?()
     }

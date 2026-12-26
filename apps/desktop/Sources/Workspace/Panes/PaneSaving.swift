@@ -14,21 +14,22 @@ extension WorkspaceWindow {
     func scheduleAutosave(_ session: DocumentSession) {
         let id = session.id
         guard saves.tasks[id] == nil else { return }
-        updateStatus()
+        for owner in paneWindows { owner.updateStatus() }
         let shared = collaboration.access != nil && !syncUI.paused
-        saves.tasks[id] = Task { [weak self, weak session, weak store] in
+        // The scheduling window may be gone by the time the tab reaches its destination.
+        saves.tasks[id] = Task { [weak panes, weak session, weak store] in
             do {
                 try await Task.sleep(for: shared ? .milliseconds(250) : .seconds(1))
-                guard let session, let store, self?.store === store else { return }
+                guard let session, let store, panes?.primary?.store === store else { return }
                 try await session.autosave(to: store)
-                guard let self, !Task.isCancelled, self.store === store else { return }
-                self.saves.tasks[id] = nil
-                self.didSave(session)
-                if session.dirty { self.scheduleAutosave(session) }
+                guard let owner = panes?.primary, !Task.isCancelled, owner.store === store else { return }
+                owner.saves.tasks[id] = nil
+                owner.didSave(session)
+                if session.dirty { owner.scheduleAutosave(session) }
             } catch {
-                guard let self, !Task.isCancelled, self.store === store else { return }
-                self.saves.tasks[id] = nil
-                self.recordFailure(error, id: id)
+                guard let owner = panes?.primary, !Task.isCancelled, owner.store === store else { return }
+                owner.saves.tasks[id] = nil
+                owner.recordFailure(error, id: id)
             }
         }
     }
@@ -36,7 +37,7 @@ extension WorkspaceWindow {
     func updateStatus() {
         let status = detail.status
         let error = currentID.flatMap { saves.failures[$0] }
-        window?.isDocumentEdited = panes.contents.values.contains { $0.session.dirty }
+        window?.isDocumentEdited = paneLayout.panes.contains { panes.contents[$0]?.session.dirty == true }
         status.isHidden = current == nil
         status.title = error != nil ? "저장 실패 · 다시 시도" : (current?.dirty == true ? "저장 대기 중" : (canEdit ? "저장됨" : "보기 전용"))
         status.contentTintColor = error == nil ? .secondaryLabelColor : .systemRed
@@ -45,8 +46,10 @@ extension WorkspaceWindow {
 
     private func recordFailure(_ error: Error, id: String) {
         saves.failures[id] = error
-        updateStatus()
-        paneView.render(in: self)
+        for owner in paneWindows {
+            owner.updateStatus()
+            owner.paneView.render(in: owner)
+        }
     }
 
     func saveCurrent(commitInput: Bool = true) throws {
@@ -62,8 +65,13 @@ extension WorkspaceWindow {
             didSave(session)
         } catch {
             recordFailure(error, id: session.id)
-            if current !== session, let id = panes.preferred(session.id, in: paneLayout) {
-                activatePane(id)
+            if current !== session {
+                if let id = panes.preferred(session.id, in: paneLayout) {
+                    activatePane(id)
+                } else if case WorkspaceStoreError.conflict = error {
+                    let title = paneNames[session.id] ?? "문서"
+                    throw WorkspaceIssue("다른 창의 ‘\(title)’에 저장 충돌이 있습니다. 해당 창에서 다시 저장해 주세요.")
+                }
             }
             throw error
         }
@@ -74,10 +82,13 @@ extension WorkspaceWindow {
     }
 
     private func didSave(_ session: DocumentSession) {
-        recordRevision(session)
-        if saves.failures.removeValue(forKey: session.id) != nil { paneView.render(in: self) }
-        updateStatus()
-        if current === session { detail.presence.committed() }
-        if !store.hasPendingWrite { updateNavigation() }
+        let recovered = saves.failures.removeValue(forKey: session.id) != nil
+        for owner in paneWindows {
+            owner.recordRevision(session)
+            if recovered { owner.paneView.render(in: owner) }
+            owner.updateStatus()
+            if owner.current === session { owner.detail.presence.committed() }
+            if !store.hasPendingWrite { owner.updateNavigation() }
+        }
     }
 }

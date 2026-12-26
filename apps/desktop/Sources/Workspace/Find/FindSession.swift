@@ -11,7 +11,7 @@ extension WorkspaceWindow {
     }
 
     func findContentChanged() {
-        let windows = finding.application?.windows ?? [self]
+        let windows = finding.application?.windows ?? paneWindows
         for window in windows where window.finding.active {
             window.finding.refreshLocal(self)
         }

@@ -2,7 +2,8 @@ import AppKit
 
 @MainActor
 final class WorkspaceSyncUI: NSObject {
-    let comments = WorkspaceComments()
+    private(set) var comments = WorkspaceComments()
+    private var primary: WorkspaceSyncUI { owner?.panes.primary?.syncUI ?? self }
     let button = WorkspaceButton(title: "동기화 설정", target: nil, action: nil)
     private weak var owner: WorkspaceWindow?
     private var worker: WorkspaceSync?
@@ -23,10 +24,23 @@ final class WorkspaceSyncUI: NSObject {
     }
 
     func start(in owner: WorkspaceWindow) {
-        owner.collaboration.reset()
         self.owner = owner
-        comments.open(owner.store)
+        comments = WorkspaceComments()
+        owner.collaboration.reset()
         onFirstSync = nil
+        if primary !== self {
+            comments = primary.comments
+            binding = primary.binding
+            paused = primary.paused
+            mirrorButton(primary.button)
+            return
+        }
+        comments.open(owner.store)
+        comments.onChange = { [weak panes = owner.panes] change in
+            guard let window = panes?.primary else { return }
+            for peer in window.paneWindows { peer.commentUI.commentsChanged(change) }
+            if change != .status { window.findContentChanged() }
+        }
         paused = false
         conflict = false
         binding = nil
@@ -47,6 +61,10 @@ final class WorkspaceSyncUI: NSObject {
 
     func authorize(_ next: SyncEndpoint) throws {
         guard binding == next.binding else { throw SyncFailure.invalid }
+        if primary !== self {
+            if primary.worker != nil { owner?.collaboration.start() }
+            return
+        }
         stop()
         endpoint = next
         if !paused { run(next) }
@@ -66,8 +84,23 @@ final class WorkspaceSyncUI: NSObject {
         return active
     }
 
+    // The active worker follows the remaining windows, even during a long poll.
+    func handoff(to next: WorkspaceSyncUI) {
+        assert(next !== self && next === primary && next.comments === comments)
+        owner?.collaboration.disconnect()
+        next.worker = worker
+        next.endpoint = endpoint
+        next.conflict = conflict
+        next.onFirstSync = onFirstSync
+        if next.onAccessFailure == nil { next.onAccessFailure = onAccessFailure }
+        worker = nil
+        endpoint = nil
+        onFirstSync = nil
+    }
+
     func stop() {
         owner?.collaboration.disconnect()
+        guard primary === self else { return }
         comments.stop()
         endpoint = nil
         worker?.stop()
@@ -79,55 +112,54 @@ final class WorkspaceSyncUI: NSObject {
         let next = WorkspaceSync(store: owner.store, endpoint: endpoint)
         next.canPush = owner.canEdit
         worker = next
-        next.onAccessFailure = { [weak self, weak next] failure in
-            guard let self, let next, worker === next else { return }
-            if case .rejected(403) = failure, let collaboration = self.owner?.collaboration,
+        let current = { [weak panes = owner.panes, weak next] () -> WorkspaceSyncUI? in
+            guard let ui = panes?.primary?.syncUI, let next, ui.worker === next else { return nil }
+            return ui
+        }
+        next.onAccessFailure = { failure in
+            guard let ui = current() else { return }
+            if case .rejected(403) = failure, let collaboration = ui.owner?.collaboration,
                collaboration.access != nil {
                 Task { await collaboration.verifyAccess() }
                 return
             }
-            self.onAccessFailure?(failure)
+            ui.onAccessFailure?(failure)
         }
-        next.onStatus = { [weak self, weak next] status in
-            guard let self, let next, worker === next else { return }
-            display(status)
-        }
-        next.canApply = { [weak self, weak next] ids in
-            guard let self, let next, worker === next else { return false }
-            return self.owner?.canApplyRemote(ids, saving: true) == true
-        }
+        next.onStatus = { current()?.display($0) }
+        next.canApply = { current()?.owner?.canApplyRemote($0, saving: true) == true }
         var transitions = [String: RemoteEdit]()
-        next.willApply = { [weak self] operation, targets in
-            transitions = try self?.owner?.captureRemote(operation, targets: targets) ?? [:]
+        next.willApply = { operation, targets in
+            transitions = try current()?.owner?.captureRemote(operation, targets: targets) ?? [:]
         }
-        next.onApplied = { [weak self, weak next] ids, textRow in
-            guard let self, let next, worker === next else { return }
+        next.onApplied = { ids, textRow in
+            guard let ui = current() else { return }
             defer { transitions.removeAll() }
             for id in transitions.keys { transitions[id]?.single = textRow }
-            do { try self.owner?.refreshRemote(ids, transitions: transitions) }
+            do { try ui.owner?.refreshRemote(ids, transitions: transitions) }
             catch {
-                stop()
-                display(.stopped("화면을 갱신하지 못했습니다. 워크스페이스를 다시 여세요. " + error.localizedDescription))
+                ui.stop()
+                ui.display(.stopped("화면을 갱신하지 못했습니다. 워크스페이스를 다시 여세요. " + error.localizedDescription))
             }
         }
         next.start()
-        owner.collaboration.start()
+        for peer in owner.paneWindows { peer.collaboration.start() }
         comments.setCanPost(owner.canEdit)
         comments.start(endpoint) { [weak next] failure in next?.onAccessFailure?(failure) }
     }
 
     func setCanPush(_ allowed: Bool) {
         comments.setCanPost(allowed)
-        guard let worker, worker.canPush != allowed else { return }
+        guard let worker = primary.worker, worker.canPush != allowed else { return }
         worker.canPush = allowed
         worker.wake()
     }
 
     func requestChanges() {
-        if !conflict { worker?.wake() }
+        if !primary.conflict { primary.worker?.wake() }
     }
 
     func retry() {
+        if primary !== self { primary.retry(); return }
         guard let owner, let binding else { return }
         if let worker, !conflict {
             comments.retry()
@@ -136,22 +168,28 @@ final class WorkspaceSyncUI: NSObject {
         }
         let key = SyncLocation(store: owner.store, binding: binding)
         UserDefaults.standard.removeObject(forKey: key.pauseKey)
-        paused = false
-        owner.finding.catalogChanged(in: owner)
+        for peer in owner.paneWindows {
+            peer.syncUI.paused = false
+            peer.finding.catalogChanged(in: peer)
+        }
         if let endpoint { run(endpoint) }
+        else { display(.checking) }
     }
 
     func pause() {
+        if primary !== self { primary.pause(); return }
         guard let owner, let binding else { return }
-        owner.collaboration.disconnect()
         comments.stop()
         worker?.stop()
         worker = nil
         let key = SyncLocation(store: owner.store, binding: binding)
         UserDefaults.standard.set(true, forKey: key.pauseKey)
-        paused = true
-        owner.finding.catalogChanged(in: owner)
-        showPause()
+        for peer in owner.paneWindows {
+            peer.collaboration.disconnect()
+            peer.syncUI.paused = true
+            peer.finding.catalogChanged(in: peer)
+            peer.syncUI.showPause()
+        }
     }
 
     private func showPause() {
@@ -187,10 +225,20 @@ final class WorkspaceSyncUI: NSObject {
             button.contentTintColor = .systemRed
             button.toolTip = message + " 클릭하여 설정을 확인하세요."
         }
+        if let owner {
+            for peer in owner.paneWindows where peer !== owner { peer.syncUI.mirrorButton(button) }
+        }
+    }
+
+    private func mirrorButton(_ source: WorkspaceButton) {
+        button.title = source.title
+        button.contentTintColor = source.contentTintColor
+        button.toolTip = source.toolTip
+        button.isEnabled = source.isEnabled
     }
 
     @objc func configure() {
-        guard let owner, let binding, endpoint != nil else { return }
+        guard let owner, let binding, primary.endpoint != nil else { return }
         let alert = NSAlert()
         alert.messageText = owner.displayName + " · " + button.title
         alert.informativeText = button.toolTip ?? ""

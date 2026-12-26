@@ -4,7 +4,7 @@ import Foundation
 // A tab owns one split tree and one focus. Edits work on values and publish only after the
 // destination has accepted the move. The empty layout is used before the first document opens.
 struct PaneLayout: Equatable, Codable {
-    private static let tabLimit = 128
+    static let tabLimit = 128
     private(set) var tabs: [PaneTab] = []
     private var selection: UUID?
 
@@ -232,12 +232,14 @@ struct PaneLayout: Equatable, Codable {
     }
 
     @discardableResult
-    mutating func restoreTab(_ tab: UUID, from previous: PaneLayout) -> Bool {
+    mutating func restoreTab(_ tab: UUID, from previous: PaneLayout, at destination: Int? = nil) -> Bool {
         guard tabs.count < Self.tabLimit, let index = previous.tabs.firstIndex(where: { $0.id == tab }) else {
             return false
         }
+        let insertion = destination ?? min(index, tabs.count)
+        guard (0...tabs.count).contains(insertion) else { return false }
         var candidate = self
-        candidate.tabs.insert(previous.tabs[index], at: min(index, tabs.count))
+        candidate.tabs.insert(previous.tabs[index], at: insertion)
         candidate.selection = tab
         guard candidate.isValid else { return false }
         self = candidate

@@ -25,11 +25,12 @@ struct PaneContent {
 
 @MainActor
 final class WorkspacePanes {
+    weak var primary: WorkspaceWindow?
+    let saves = PaneSaves()
     private(set) var contents: [UUID: PaneContent] = [:]
     private var idle: [DocumentSession] = []
     private var visits: [UUID] = []
     private var position = 0
-    var closed: [ClosedPanes] = []
     var switching = false
 
     var sessions: [DocumentSession] {
@@ -50,8 +51,9 @@ final class WorkspacePanes {
         if let active = layout.activePane, matches(active) { return active }
         let here = layout.activeTab?.panes ?? []
         let order = visits.prefix(position + 1).reversed()
+        let local = layout.panes
         return order.first { here.contains($0) && matches($0) } ?? here.first { matches($0) }
-            ?? order.first { matches($0) } ?? layout.panes.first { matches($0) }
+            ?? order.first { local.contains($0) && matches($0) } ?? local.first { matches($0) }
     }
 
     func install(_ content: PaneContent, at id: UUID) {
@@ -76,7 +78,6 @@ final class WorkspacePanes {
         for id in Array(contents.keys) { release(id) }
         visits.removeAll()
         position = 0
-        closed.removeAll()
     }
 
     func visit(_ id: UUID) {
@@ -89,18 +90,18 @@ final class WorkspacePanes {
         position = visits.count - 1
     }
 
-    func step(back: Bool) -> UUID? {
-        let step = back ? -1 : 1
-        var i = position + step
-        while visits.indices.contains(i) {
-            let id = visits[i]
-            if contents[id] != nil, id != visits[position] {
-                position = i
-                return id
-            }
-            i += step
+    func step(back: Bool, in layout: PaneLayout) -> UUID? {
+        guard visits.indices.contains(position) else { return nil }
+        let local = Set(layout.panes)
+        let earlier = visits.indices.prefix(upTo: position)
+        let later = visits.indices.suffix(from: visits.index(after: position))
+        func eligible(_ index: Int) -> Bool {
+            let id = visits[index]
+            return id != layout.activePane && local.contains(id)
         }
-        return nil
+        guard let index = back ? earlier.last(where: eligible) : later.first(where: eligible) else { return nil }
+        position = index
+        return visits[index]
     }
 }
 
@@ -130,10 +131,10 @@ extension WorkspaceWindow {
         view.onWorkspaceChange = { [weak self, weak session, weak view] change in
             guard let self, let session, let view, panes.contents[id]?.editor === view else { return }
             session.changed(change, from: view)
-            if current === session, let editor {
-                clearFindHighlight()
-                commentUI.panel.quote?.refresh(in: editor, change: change)
-                detail.presence.edited(change)
+            for owner in paneWindows where owner.current === session {
+                owner.clearFindHighlight()
+                if let editor = owner.editor { owner.commentUI.panel.quote?.refresh(in: editor, change: change) }
+                owner.detail.presence.edited(change)
             }
             findContentChanged()
             scheduleAutosave(session)
@@ -168,14 +169,16 @@ extension WorkspaceWindow {
         paneLayout = layout
         detail.paneMinimumWidth = max(300, layout.activeTab?.tiled.minimumSize.width ?? 0)
         panes.visit(id)
-        content.session.activate(content.editor)
+        if !paneWindows.contains(where: { $0 !== self && $0.window?.isKeyWindow == true && $0.current === content.session }) {
+            content.session.activate(content.editor)
+        }
         if paneView.superview == nil {
             detail.body.subviews.forEach { $0.removeFromSuperview() }
             paneView.frame = detail.body.bounds
             paneView.autoresizingMask = [.width, .height]
             detail.body.addSubview(paneView)
         }
-        assert(Set(layout.panes) == Set(panes.contents.keys))
+        assert(layout.panes.allSatisfy { panes.contents[$0] != nil })
         paneView.render(in: self)
         window?.initialFirstResponder = content.editor
         if focusEditor && window?.firstResponder !== content.editor { window?.makeFirstResponder(content.editor) }
