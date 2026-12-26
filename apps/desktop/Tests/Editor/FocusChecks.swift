@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkFocus() throws {
+    try checkFoldedSelections()
     try checkIndentShortcutFocus()
     try checkFocusAfterUndo()
     let data = Data(#"{"version":1,"rows":[{"id":1,"parent":0,"text":"전"},{"id":2,"parent":0,"text":"결정"},{"id":3,"parent":2,"text":"발송"},{"id":4,"parent":3,"text":"목요일"},{"id":5,"parent":0,"text":"후"}]}"#.utf8)
@@ -118,4 +119,48 @@ private func checkFocusAfterUndo() throws {
     precondition(editor.string == "X")
     editor.focusOutRow(nil)
     precondition(editor.string == "P\nX")
+}
+
+@MainActor
+private func checkFoldedSelections() throws {
+    let rows = [("HEAD", 0), ("leaf", 1), ("TAIL", 0), ("other", 0)].map {
+        WorkspaceRow(depth: $1, content: [.init(type: .text, text: $0)])
+    }
+    try editor.loadWorkspace(rows)
+    // Folding "D\nlea" must select only "D", never the prefix or the next line break.
+    editor.setSelectedRange(NSRange(location: 3, length: 5))
+    editor.collapseRow(nil)
+    precondition(editor.selectedRange() == NSRange(location: 3, length: 1))
+    editor.insertText("z", replacementRange: NSRange(location: NSNotFound, length: 0))
+    precondition(editor.string == "HEAz\nTAIL\nother")
+    editor.undo(nil)
+    let restored = try editor.workspaceRows()
+    precondition(restored == rows && editor.selectedRange() == NSRange(location: 3, length: 1))
+
+    // A disclosure may hide an entire selection, leaving the caret on the parent.
+    editor.expandRow(nil)
+    editor.setSelectedRange(NSRange(location: 6, length: 1))
+    editor.fold(true, at: 0)
+    precondition(editor.selectedRange() == NSRange(location: 0, length: 0))
+
+    for outline in [false, true] {
+        try editor.loadWorkspace(rows)
+        let before = [NSRange(location: 0, length: 1), NSRange(location: 5, length: 9)]
+        editor.setSelectedRanges(before.map(NSValue.init(range:)), affinity: .downstream, stillSelecting: false)
+        if outline { editor.toggleOutlineMode(nil) }
+        editor.collapseRow(nil)
+        let visible = [before[0], NSRange(location: 5, length: 4)]
+        precondition(editor.selectedRanges.map(\.rangeValue) == visible)
+        editor.duplicateRows(nil)
+        precondition(editor.string == "HEAD\nTAIL\nHEAD\nTAIL\nother")
+        editor.undo(nil)
+        precondition(editor.isOutlineMode == outline && editor.selectedRanges.map(\.rangeValue) == visible)
+        editor.groupRows(nil)
+        precondition(editor.outline.rows.map(\.depth) == [0, 1, 2, 1, 0])
+        editor.focusInRow(nil)
+        precondition(editor.string == "\nHEAD\nTAIL")
+        editor.undo(nil)
+        precondition(editor.focusID == nil && editor.string == "HEAD\nTAIL\nother")
+        precondition(editor.isOutlineMode == outline && editor.selectedRanges.map(\.rangeValue) == visible)
+    }
 }

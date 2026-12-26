@@ -178,7 +178,7 @@ extension OutlineEditor {
         var caret = selection()
         if collapse {
             // Keep endpoints visible so restoring the selection does not reopen a branch.
-            func visibleAncestor(_ index: Int) -> UInt64 {
+            func visibleAncestor(_ index: Int) -> Int {
                 var row = lines[index].row
                 var depth = outline.rows[row].depth
                 for i in outline.rows.indices[..<row].reversed() {
@@ -187,22 +187,32 @@ extension OutlineEditor {
                     depth = outline.rows[i].depth
                     if visibility.folded.contains(outline.rows[i].id) { row = i }
                 }
-                return outline.rows[row].id
+                return row
             }
             let parts = [caret] + caret.additional
             var kept: [Selection] = []
             for (part, value) in zip(parts, selectedRanges) {
                 let range = lineRange(value.rangeValue)
-                let first = visibleAncestor(range.lowerBound)
+                var first = visibleAncestor(range.lowerBound)
                 let last = visibleAncestor(range.upperBound)
-                if first != part.first && kept.last?.last == first { continue }
-                kept.append(Selection(first, first == part.first ? part.start : 0,
-                                      through: last, end: last == part.last ? part.end : 0,
+                if first != lines[range.lowerBound].row {
+                    // Omit a fully hidden selection. Keep any selected siblings after the fold.
+                    guard first != last else { continue }
+                    first = branch(first).upperBound
+                }
+                let a = outline.rows[first], b = outline.rows[last]
+                // A hidden end stops at the parent's text, before its line break.
+                kept.append(Selection(a.id, a.id == part.first ? part.start : 0,
+                                      through: b.id, end: b.id == part.last ? part.end : b.text.utf16.count,
                                       outline: isOutlineMode, reversed: selectingUp))
             }
             if let first = kept.first {
                 caret = first
                 caret.additional = Array(kept.dropFirst())
+            } else {
+                // Clicking a disclosure can hide the entire selection.
+                let parent = outline.rows[visibleAncestor(selectedLines.lowerBound)]
+                caret = Selection(parent.id, 0, outline: isOutlineMode)
             }
         }
         present(outline, at: caret, motion: .fold(changed, collapse: collapse))
