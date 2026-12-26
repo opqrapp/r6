@@ -37,17 +37,21 @@ extension WorkspaceApplication {
             let choice = try await library.resolve(link)
             try requireCurrent(library)
             if let copy = choice.copy { outgoing.cancel(path: copy.path) }
+            // A comparison copy shares the remote ID, but must keep its own document and selection.
+            let destination: WorkspaceStore
             if let target = windows.first(where: { $0.store.url.path == choice.copy?.path }) {
+                destination = target.store
                 if target.window?.isExcludedFromWindowsMenu == true { try await unlock(target, library: library) }
                 updateExplorers(library)
             } else {
                 let opened = try await library.openChoice(choice)
+                destination = opened.store
                 try present(opened, library: library)
             }
             try requireCurrent(library)
             guard let target = windows.first(where: {
-                $0.remoteID == choice.id && $0.window?.isExcludedFromWindowsMenu == false &&
-                    $0.syncUI.binding?.account?.userID == library.api.userID
+                $0.store === destination && $0.remoteID == choice.id &&
+                    $0.window?.isExcludedFromWindowsMenu == false && $0.syncUI.binding?.account?.userID == library.api.userID
             }) else { throw AccountError.notFound }
             try await target.visit(link)
         }

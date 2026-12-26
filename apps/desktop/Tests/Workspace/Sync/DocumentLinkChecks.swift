@@ -41,3 +41,43 @@ func checkDeniedLink(_ link: DocumentLink, in library: WorkspaceLibrary) async t
         throw SyncFailure.invalid
     } catch is WorkspaceIssue {}
 }
+
+// A paused comparison can be the first window when the primary copy has been closed.
+@MainActor
+func checkDocumentLinkWithComparison(_ app: WorkspaceApplication) async throws {
+    guard let library = app.current, let original = app.windows.first, let id = original.remoteID,
+          let initial = original.currentID else { throw SyncFailure.invalid }
+    let row = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "링크가 가리키는 행")])
+    let document = try original.store.create(.document, name: "링크 대상", parent: nil, rows: [row])
+    try original.refresh()
+    original.syncUI.requestChanges()
+    try await eventuallyShared("행 링크 대상 게시") { try original.store.pendingSync() == nil }
+    let remote = try await library.verifiedWorkspace(id)
+    guard let link = remote.link(to: document.id, row: row.id), let url = URL(string: link.string) else {
+        throw SyncFailure.invalid
+    }
+    try await app.present(library.download(remote, to: library.destination("비교용")), library: library)
+    await app.catalogRefresh?.value
+    guard let comparison = app.windows.last, comparison !== original else { throw SyncFailure.invalid }
+    defer { comparison.close() }
+    comparison.syncUI.pause()
+    try comparison.openDocument(initial)
+    original.window?.performClose(nil)
+    guard app.windows.count == 1 else { throw SyncFailure.invalid }
+
+    func followLink() async throws -> WorkspaceWindow {
+        app.application(NSApp, open: [url])
+        await app.operation?.value
+        await app.catalogRefresh?.value
+        guard app.windows.count == 2, comparison.currentID == initial,
+              let primary = app.windows.first(where: { $0.store.url == original.store.url }),
+              primary.currentID == document.id, primary.editor?.workspaceRowID == row.id else {
+            throw WorkspaceIssue("행 링크가 주 사본 대신 비교용 사본의 문서를 바꿨습니다.")
+        }
+        return primary
+    }
+    let reopened = try await followLink()
+    try reopened.openDocument(initial)
+    guard try await followLink() === reopened else { throw SyncFailure.invalid }
+    print("비교용 사본을 유지한 채 행 링크로 주 사본 다시 열기와 기존 창 이동 통과")
+}
