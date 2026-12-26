@@ -3,6 +3,7 @@ import Foundation
 @MainActor
 func checkWorkspaceSyncStore() throws {
     try checkCRDTSequence()
+    try checkPresenceTextPositions()
     try checkCRDTStores()
     try checkLegacyServerQueue()
     func check(_ condition: @autoclosure () throws -> Bool, line: UInt = #line) throws {

@@ -56,13 +56,27 @@ func checkConcurrentCollaborators(_ host: WorkspaceWindow, _ client: WorkspaceWi
     try await eventuallyShared("세 편집자와 열람자의 초기 본문", ready)
     let baseline = firstLine(host)!
     // Do not yield to the sync workers until all three outboxes are durable.
-    for (window, letter) in zip(writers, ["봄", "여", "름"]) { try write(letter, window) }
+    let letters = ["봄", "여", "름"]
+    for (window, letter) in zip(writers, letters) { try write(letter, window) }
     try await eventuallyShared("같은 위치에서 세 사람이 입력한 글을 관찰자까지 수신", ready)
     let joined = firstLine(host)!
     guard Set(joined.prefix(3)) == Set("봄여름"), joined.dropFirst(3) == baseline,
           let actual = try host.editor?.workspaceRows() else { throw SyncFailure.invalid }
     for target in all {
         guard try target.editor?.workspaceRows() == actual else { throw SyncFailure.invalid }
+    }
+    try await eventuallyShared("열람자를 포함한 모든 창에서 각 편집자의 글자 뒤에 커서 표시") {
+        for (source, letter) in zip(writers, letters) {
+            let column = NSMaxRange((joined as NSString).range(of: letter))
+            let id = source.detail.presence.clientID
+            guard source.editor?.selectedRange() == NSRange(location: column, length: 0) else { return false }
+            for window in all where window !== source {
+                guard let peer = window.detail.presence.peers.first(where: { $0.clientID == id }),
+                      peer.location.endRowID == actual.first?.id, peer.location.endOffset == column,
+                      peer.location.endAnchor != nil, !peer.location.hasSelection else { return false }
+            }
+        }
+        return true
     }
     client.editor?.undo(nil)
     try await eventuallyShared("세 사람 중 한 명의 입력만 취소") {

@@ -68,6 +68,7 @@ func checkCollaboration(library: WorkspaceLibrary, directory: URL) async throws 
     _ = try await library.api.share(scope, with: member.email, as: .editor, existing: member.userID)
     try await eventuallyShared("열람자에서 편집자로 전환") { remote.isEditable && !client.canOrganize }
     try await checkLiveEdits(host, client, first: local, second: remote)
+    try await checkSameBlockPresence(host, client)
     try await checkLiveBoundary(host, client, first: local, second: remote)
     try await checkConcurrentCollaborators(host, client, owner: library, scope: scope, directory: directory)
     _ = try await library.api.share(scope, with: member.email, as: .viewer, existing: member.userID)
