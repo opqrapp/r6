@@ -99,12 +99,16 @@ extension OutlineEditor {
         } else {
             replace(range, with: "\n", newline: true)
         }
-        // Keep the other selections only when Return inserted a break in place.
+        shiftSecondarySelections(secondary, after: range.location, by: 1)
+    }
+
+    // Keep the other selections only when Return inserted a break in place.
+    func shiftSecondarySelections(_ secondary: ArraySlice<NSValue>, after position: Int, by length: Int) {
         let caret = selectedRange()
-        if !secondary.isEmpty, caret.location == range.location + 1 {
+        if !secondary.isEmpty, caret.location == position + length {
             let shifted = secondary.map { value in
                 let part = value.rangeValue
-                return NSValue(range: NSRange(location: part.location + 1, length: part.length))
+                return NSValue(range: NSRange(location: part.location + length, length: part.length))
             }
             setSelectedRanges([NSValue(range: caret)] + shifted, affinity: .downstream, stillSelecting: false)
         }

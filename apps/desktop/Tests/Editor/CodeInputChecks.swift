@@ -97,6 +97,7 @@ func checkCodeInput() throws {
     try checkComposedCodeBoundaries()
     try checkFoldedCodeMerges()
     try checkDisjointCodeSelections()
+    try checkDisjointCodeIndentation()
 
     let source = [
         WorkspaceRow(depth: 0, content: [.init(type: .text, text: "전")]),
@@ -253,4 +254,36 @@ private func checkFoldedCodeMerges() throws {
     type("합친 제목")
     let merged = try editor.workspaceRows()
     precondition(editor.string == "합친 제목\n자식\n손자" && merged.dropFirst() == [child, leaf])
+}
+
+@MainActor
+private func checkDisjointCodeIndentation() throws {
+    let first = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "앞")])
+    let code = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code, language: "swift"),
+                                                .init(type: .text, text: "\tABCD\n\tKEEP\n\tXYZ")])
+    let last = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "뒤")])
+    let rows = [first, code, last]
+    try editor.loadWorkspace(rows)
+    func part(_ offset: Int, _ length: Int = 1) -> NSValue {
+        NSValue(range: NSRange(location: editor.lines[1].start + offset, length: length))
+    }
+    let ranges = [part(1), part(3), part(13, 4)]
+    editor.setSelectedRanges(ranges, affinity: .downstream, stillSelecting: false)
+    editor.insertTab(nil)
+    precondition(editor.outline.rows[1].storedText == "\t\tABCD\n\tKEEP\n\t\tXYZ")
+    precondition(editor.selectedRanges == [part(2), part(4), part(15, 4)])
+    editor.insertBacktab(nil)
+    let restored = try editor.workspaceRows()
+    precondition(restored == rows && editor.selectedRanges == ranges)
+    editor.undo(nil)
+    editor.undo(nil)
+    precondition(editor.selectedRanges == ranges)
+
+    editor.insertNewline(nil)
+    precondition(editor.outline.rows[1].storedText == "\t\n\tBCD\n\tKEEP\n\tXYZ")
+    editor.undo(nil)
+    editor.setSelectedRanges([part(1, 0), part(3)], affinity: .downstream, stillSelecting: false)
+    editor.insertLineBreak(nil)
+    precondition(editor.outline.rows[1].storedText == "\t\n\tABCD\n\tKEEP\n\tXYZ")
+    precondition(editor.selectedRanges == [part(3, 0), part(5)])
 }

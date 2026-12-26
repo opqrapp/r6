@@ -2,13 +2,15 @@ import AppKit
 
 extension OutlineEditor {
     // A soft break is one UTF-16 unit. It belongs to the row even in a focused branch.
-    private func codeSelection(includingBreak: Bool = false) -> (index: Int, range: NSRange)? {
-        guard isEditable, !isOutlineMode, selectedRanges.count == 1 else { return nil }
-        let range = selectedRange()
-        let first = lines[line(at: range.location)]
-        let last = includingBreak ? selectedLines.upperBound : line(at: NSMaxRange(range))
-        guard first.controls.style == .code, first.row == lines[last].row else { return nil }
-        return (first.row, NSRange(location: range.location - first.start, length: range.length))
+    private func codeSelection() -> (index: Int, ranges: [NSRange])? {
+        guard isEditable, !isOutlineMode, let last = selectedRanges.last?.rangeValue else { return nil }
+        let first = lines[line(at: selectedRange().location)]
+        let end = lineRange(last).upperBound
+        guard first.controls.style == .code, first.row == lines[end].row else { return nil }
+        let ranges = selectedRanges.map {
+            NSRange(location: $0.rangeValue.location - first.start, length: $0.rangeValue.length)
+        }
+        return (first.row, ranges)
     }
 
     override func insertLineBreak(_ sender: Any?) {
@@ -17,49 +19,76 @@ extension OutlineEditor {
     }
 
     func insertCodeLine() -> Bool {
-        guard let (index, range) = codeSelection() else { return false }
+        guard let (index, ranges) = codeSelection(), let range = ranges.first else { return false }
         let text = outline.rows[index].text as NSString
+        guard NSMaxRange(range) <= text.length else { return false }
         let start = text.lineRange(for: range).location
         let left = text.substring(with: NSRange(location: start, length: range.location - start))
         let indent = left.prefix { $0 == " " || $0 == "\t" }
-        replace(selectedRange(), with: "\u{2028}" + indent)
+        let inserted = "\u{2028}" + indent
+        let selection = selectedRange()
+        let secondary = selection.length == 0 ? selectedRanges.dropFirst() : []
+        replace(selection, with: String(inserted))
+        shiftSecondarySelections(secondary, after: selection.location, by: inserted.utf16.count)
         return true
     }
 
     func indentCode(outdent: Bool) -> Bool {
         finishComposition()
-        guard let (index, selected) = codeSelection(includingBreak: true) else { return false }
-        if !outdent && selected.length == 0 {
+        guard let (index, ranges) = codeSelection() else { return false }
+        if !outdent && ranges.count == 1 && ranges.first?.length == 0 {
             replace(selectedRange(), with: "\t")
             return true
         }
 
         let row = outline.rows[index]
         let source = row.text as NSString
-        // A paragraph selection may include the outline separator. Keep it selected
-        // without passing it to NSString or replacing it with a literal tab.
-        var range = selected
-        if NSMaxRange(range) > source.length { range.length -= 1 }
-        var position = source.lineRange(for: range).location
-        var text = source.substring(to: position)
-        var start = range.location, end = NSMaxRange(selected)
-        repeat {
-            let line = source.lineRange(for: NSRange(location: position, length: 0))
-            let body = source.substring(with: line)
-            if outdent {
-                let removed = body.hasPrefix("\t") ? 1 : body.prefix(4).prefix { $0 == " " }.count
-                text += body.dropFirst(removed)
-                start -= min(removed, max(0, range.location - position))
-                end -= min(removed, NSMaxRange(range) - position)
-            } else {
-                text += "\t" + body
-                if position <= range.location { start += 1 }
-                end += 1
+        var edits = ArraySlice<NSRange>()
+        for selected in ranges {
+            // Keep a selected outline separator outside the code buffer.
+            var range = selected
+            if NSMaxRange(range) > source.length { range.length -= 1 }
+            var position = source.lineRange(for: range).location
+            repeat {
+                let line = source.lineRange(for: NSRange(location: position, length: 0))
+                position = NSMaxRange(line)
+                // Two selections can touch the same logical line.
+                if edits.last?.location == line.location { continue }
+                var removed = 0
+                if outdent {
+                    let body = source.substring(with: line)
+                    removed = body.hasPrefix("\t") ? 1 : body.prefix(4).prefix { $0 == " " }.count
+                }
+                edits.append(NSRange(location: line.location, length: removed))
+            } while position < NSMaxRange(range)
+        }
+        let replacement = outdent ? "" : "\t"
+        var text = ""
+        var cursor = 0
+        for edit in edits {
+            text += source.substring(with: NSRange(location: cursor, length: edit.location - cursor))
+            text += replacement
+            cursor = NSMaxRange(edit)
+        }
+        text += source.substring(from: cursor)
+
+        // AppKit's ranges are ordered. Walk each edit once, clamping a caret
+        // inside removed indentation to the new beginning of that line.
+        var shift = 0
+        func adjusted(_ offset: Int, start: Bool) -> Int {
+            while let edit = edits.first, edit.location < offset || (start && edit.location == offset) {
+                if offset < NSMaxRange(edit) { return edit.location + shift }
+                shift += replacement.utf16.count - edit.length
+                edits.removeFirst()
             }
-            position = NSMaxRange(line)
-        } while position < NSMaxRange(range)
-        text += source.substring(from: position)
-        let selection = Selection(row.id, start, end: end)
+            return offset + shift
+        }
+        let parts = ranges.map { range in
+            let start = adjusted(range.location, start: true)
+            return Selection(row.id, start, end: adjusted(NSMaxRange(range), start: false))
+        }
+        guard var selection = parts.first else { return true }
+        selection.additional = Array(parts.dropFirst())
         changeText(text, at: index, before: self.selection(), restore: selection)
         return true
     }
