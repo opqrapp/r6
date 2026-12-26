@@ -69,6 +69,25 @@ class Publish(unittest.TestCase):
         for channel, data in (("beta", feed(BETA, 12)), ("prod", self.remote[PROD])):
             self.assertEqual((publish.PAGES / channel / "appcast.xml").read_bytes(), data)
 
+    def test_recover_approved_feeds_without_uploading(self):
+        self.current.update(release(BETA, True))
+        expected = {"prod": self.remote[PROD], "beta": feed(BETA, 12)}
+        digests = {key: hashlib.sha256(value).hexdigest() for key, value in expected.items()}
+        publish.recover(self.releases, digests)
+        self.run_command.assert_not_called()
+        for channel, data in expected.items():
+            self.assertEqual((publish.PAGES / channel / publish.FEED).read_bytes(), data)
+
+    def test_recovery_refuses_missing_or_unapproved_channels(self):
+        self.current.update(release(BETA, True))
+        expected = {"prod": hashlib.sha256(self.remote[PROD]).hexdigest(),
+                    "beta": hashlib.sha256(self.remote[PREVIOUS]).hexdigest()}
+        for releases in ([self.current], self.releases):
+            with self.assertRaises(SystemExit):
+                publish.recover(releases, expected)
+        self.run_command.assert_not_called()
+        self.assertFalse(publish.PAGES.exists())
+
     def test_retry_without_replacing_published_files(self):
         self.current.update(release(BETA, True))
         publish.prepare(BETA, 12, self.releases)

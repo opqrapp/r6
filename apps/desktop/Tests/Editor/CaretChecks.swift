@@ -1,9 +1,21 @@
 import AppKit
 
 // Exercise AppKit's focus path without taking keyboard focus from the user's window.
-private final class CaretWindow: NSWindow {
+final class CaretWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
+
+    // A queued mouseUp can change coordinates when AppKit positions the window on its first event.
+    var pendingMouseUp: NSEvent?
+
+    override func nextEvent(matching mask: NSEvent.EventTypeMask, until expiration: Date?,
+                            inMode mode: RunLoop.Mode, dequeue: Bool) -> NSEvent? {
+        guard mask.contains(.leftMouseUp), let release = pendingMouseUp else {
+            return super.nextEvent(matching: mask, until: expiration, inMode: mode, dequeue: dequeue)
+        }
+        if dequeue { pendingMouseUp = nil }
+        return release
+    }
 }
 
 @MainActor
