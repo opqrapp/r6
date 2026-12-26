@@ -59,16 +59,13 @@ private extension Dictionary where Key == String, Value == WorkspaceEntry {
     }
 }
 
-/// Pins keep the user's order. Recently opened documents are unique, newest first.
+/// Pins keep the user's order within a workspace.
 @MainActor
 final class WorkspaceNavigation {
     private let store: WorkspaceStore
     private let defaults: UserDefaults
     private let pinKey: String
-    private let recentKey: String
-    private let recentLimit = 5
     private(set) var pins: [SidebarTarget]
-    private(set) var recent: [String]
 
     private static func pinKey(_ id: String) -> String { "r6.pins." + id }
 
@@ -82,22 +79,9 @@ final class WorkspaceNavigation {
         self.store = store
         self.defaults = defaults
         pinKey = Self.pinKey(store.id)
-        recentKey = "r6.recent." + store.id
         var seen = Set<SidebarTarget>()
         let stored = defaults.stringArray(forKey: pinKey) ?? []
         pins = stored.compactMap(SidebarTarget.init(preference:)).filter { seen.insert($0).inserted }
-        let visits = defaults.stringArray(forKey: recentKey) ?? []
-        var visited = Set<String>()
-        recent = Array(visits.filter { UUID(uuidString: $0) != nil && visited.insert($0).inserted }.prefix(recentLimit))
-    }
-
-    func visit(_ documentID: String) {
-        guard recent.first != documentID else { return }
-        recent.removeAll { $0 == documentID }
-        recent.insert(documentID, at: 0)
-        if recent.count > recentLimit { recent.removeLast() }
-        assert(recent.first == documentID && recent.count <= recentLimit)
-        defaults.set(recent, forKey: recentKey)
     }
 
     func toggle(_ target: SidebarTarget) {
@@ -143,18 +127,5 @@ final class WorkspaceNavigation {
                 }
             }
         }
-    }
-
-    func results(_ query: String, entries: [WorkspaceEntry], pins: [SidebarDestination]) -> [SidebarDestination] {
-        let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty else { return recent.compactMap(byID.document) }
-
-        let matches = pins.filter { $0.documentID != nil && $0.title.localizedStandardContains(term) }
-        let shown = Set(matches.map(\.target))
-        let documents = entries.filter {
-            $0.kind == .document && !shown.contains(.document($0.id)) && $0.name.localizedStandardContains(term)
-        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        return matches + documents.compactMap { byID.document($0.id) }
     }
 }

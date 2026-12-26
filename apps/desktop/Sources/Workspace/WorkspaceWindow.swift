@@ -183,7 +183,6 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window?.initialFirstResponder = next.editor
         window?.makeFirstResponder(next.editor)
         UserDefaults.standard.set(id, forKey: lastDocumentKey)
-        navigation.visit(id)
         refreshChrome(selectID: reveal ? id : nil)
         updateStatus()
         commentUI.showDocument()

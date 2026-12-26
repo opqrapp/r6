@@ -35,14 +35,6 @@ func checkWorkspaceNavigation() throws {
     precondition(pins.map(\.target) == [document, branch])
     precondition(pins.map(\.path) == ["회의  ›  출시", "회의  ›  출시  ›  회의록"])
     precondition(pins[1].title == "견적 검토")
-    let entries = try store.entries()
-    let documents = restored.results(" 회의록 ", entries: entries, pins: pins)
-    precondition(documents.map(\.target) == [document, .document(second.id)])
-    precondition(documents[1].path.isEmpty)
-    precondition(restored.results("견적", entries: entries, pins: pins) == [pins[1]])
-    precondition(restored.results("안건", entries: entries, pins: pins).isEmpty)
-    precondition(restored.results("", entries: entries, pins: pins).isEmpty)
-
     try store.update(first.id, name: "새 회의록", parent: folder.id)
     try store.transfer(row: parent.id, from: first.id, revision: first.revision,
                        to: second.id, targetRevision: second.revision, copy: true)
@@ -65,22 +57,11 @@ func checkWorkspaceNavigation() throws {
     try store.db.run("UPDATE rows SET content='[' WHERE id=?", [parent.id])
     pins = try destinations()
     precondition(pins[0].documentID == first.id && pins[1].documentID == nil)
-    precondition(restored.results("대상", entries: entries, pins: pins).isEmpty)
-
-    let work = try (1...6).map { try store.create(.document, name: "Plan \($0)", parent: nil) }
-    for item in work { restored.visit(item.id) }
-    restored.visit(work[2].id)
-    let recent = WorkspaceNavigation(store: store, defaults: defaults)
-    let all = try store.entries()
-    let expected = [work[2], work[5], work[4], work[3], work[1]]
-    precondition(recent.recent == expected.map(\.id))
-    precondition(recent.results(" ", entries: all, pins: []).map(\.title) == expected.map(\.name))
-    precondition(recent.results("plan", entries: all, pins: []).map(\.title) == work.map(\.name))
     let other = try WorkspaceStore(url: directory.appendingPathComponent("다른.r6workspace"), create: true)
     let separate = WorkspaceNavigation(store: other, defaults: defaults)
-    precondition(separate.pins.isEmpty && separate.recent.isEmpty)
+    precondition(separate.pins.isEmpty)
     let attachment = WorkspacePart(type: .image, name: "스케치.png", caption: "스케치")
     precondition(WorkspaceRow(depth: 0, content: [attachment]).navigationTitle == "스케치")
     precondition(WorkspaceStore.blankRow().navigationTitle == "빈 행")
-    print("워크스페이스별 바로가기와 최근 문서, 가지 이동·복사·삭제와 이름 검색 통과")
+    print("워크스페이스별 바로가기와 가지 이동·복사·삭제 통과")
 }
