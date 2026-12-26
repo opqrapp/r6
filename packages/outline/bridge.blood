@@ -33,6 +33,16 @@ pub fn apply(handle: u64, op: u64, start: u64, end: u64, data: [u8]) -> u64 {
     } ?? 0
 }
 
+@export("r6_set_style")
+pub fn set_style(handle: u64, index: u64, style: u64) -> u64 {
+    if !valid_style(style) { return 0 }
+    std.hot.try_with_box_mut<Tree, u64>(handle) { mut tree =>
+        if index >= tree.rows.len() { return 0 }
+        tree.rows[index].style = style
+        tree.rows[index].id
+    } ?? 0
+}
+
 @export("r6_place_branch")
 pub fn place(handle: u64, source: u64, target: u64, placement: u64, copy: bool) -> u64 {
     std.hot.try_with_box_mut<Tree, u64>(handle) { mut tree =>
@@ -49,13 +59,14 @@ priv fn write(text: str, mut out: [u8]) -> u64 {
 
 @export("r6_row")
 pub fn read_row(handle: u64, index: u64, mut info: [u64], mut out: [u8]) -> u64 {
-    if info.len() < 3 { return 0 }
+    if info.len() < 4 { return 0 }
     let .Some(pair) = std.hot.try_with_box<Tree, Option<(u64, Row)>>(handle) { tree =>
         if index >= tree.rows.len() { .None } else { .Some((tree.rows.len(), tree.rows[index].clone())) }
     } ?? .None else { return 0 }
     info[0] = pair.0
     info[1] = pair.1.depth
     info[2] = write(pair.1.text, mut out)
+    info[3] = pair.1.style
     pair.1.id
 }
 

@@ -10,10 +10,18 @@ enum BranchPlacement: UInt64 {
     case before = 1, after, firstChild
 }
 
+// Raw values are shared with the Blood core and persisted in documents.
+enum RowStyle: Int, Codable, Sendable, CaseIterable {
+    case normal = 0
+    case heading1 = 1, heading2 = 2, heading3 = 3, heading4 = 4, heading5 = 5, heading6 = 6
+    case quote = 7, numbered = 8, unchecked = 9, checked = 10
+}
+
 struct Row {
     let id: UInt64
     let depth: Int
     var text: String
+    var style: RowStyle = .normal
 }
 
 @MainActor
@@ -46,19 +54,22 @@ final class Outline {
     isolated deinit { _ = r6_close(handle) }
 
     private func readRows() throws {
-        var info = [UInt64](repeating: 0, count: 3)
+        let infoCount = 4
+        var info = [UInt64](repeating: 0, count: infoCount)
         var buffer = [UInt8](repeating: 0, count: 256)
         repeat {
             let count = buffer.count
-            let id = try Self.checked(r6_row(handle, UInt64(rows.count), &info, 3, &buffer, count))
-            guard id != 0 else { throw CocoaError(.fileReadCorruptFile) }
+            let id = try Self.checked(r6_row(handle, UInt64(rows.count), &info, infoCount, &buffer, count))
+            guard id != 0, let rawStyle = Int(exactly: info[3]), let style = RowStyle(rawValue: rawStyle)
+            else { throw CocoaError(.fileReadCorruptFile) }
             let length = Int(info[2])
             if length > count {
                 buffer = [UInt8](repeating: 0, count: length)
                 continue
             }
             if rows.isEmpty { rows.reserveCapacity(Int(info[0])) }
-            rows.append(Row(id: id, depth: Int(info[1]), text: String(decoding: buffer.prefix(length), as: UTF8.self)))
+            let text = String(decoding: buffer.prefix(length), as: UTF8.self)
+            rows.append(Row(id: id, depth: Int(info[1]), text: text, style: style))
         } while rows.count < info[0]
     }
 
@@ -75,6 +86,20 @@ final class Outline {
         guard !rows[index].text.utf8.elementsEqual(text.utf8) else { return }
         guard try apply(.replace, index...index, text) != 0 else { throw CocoaError(.fileWriteInapplicableStringEncoding) }
         rows[index].text = text
+    }
+
+    func setStyle(_ style: RowStyle, at index: Int) throws {
+        guard rows.indices.contains(index) else { throw CocoaError(.coderInvalidValue) }
+        guard rows[index].style != style else { return }
+        let id = try Self.checked(r6_set_style(handle, UInt64(index), UInt64(style.rawValue)))
+        guard id == rows[index].id else { throw CocoaError(.coderInvalidValue) }
+        rows[index].style = style
+    }
+
+    func copying() throws -> Outline {
+        let next = try Outline(handle: Self.checked(r6_copy(handle)))
+        next.rows = rows
+        return next
     }
 
     // Keep the prior tree for undo only on structural edits. Typing updates one row.

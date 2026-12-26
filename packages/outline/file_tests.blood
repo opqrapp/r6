@@ -11,10 +11,24 @@ test "file preserves order, IDs and exact Unicode text" {
     assert encode(tree) == json
 }
 
+test "styled documents keep empty rows and return to v1 when the style is removed" {
+    let json = r#"{"version":2,"rows":[{"id":1,"parent":0,"text":"","style":10},{"id":2,"parent":1,"text":"하위","style":0}]}"#
+    let .Some(t) = decode(json) else { assert false; return }
+    assert t.rows[0].style == 10 && t.rows[1].style == 0
+    assert encode(t) == json
+    t.rows[0].style = 11
+    assert encode(t).is_empty()
+    t.rows[0].style = 0
+    assert encode(t) == r#"{"version":1,"rows":[{"id":1,"parent":0,"text":""},{"id":2,"parent":1,"text":"하위"}]}"#
+}
+
 test "file rejects malformed or incompatible documents" {
     assert decode("").is_none()
     assert decode(r#"{"version":1,"rows":[]}"#).is_none()
     assert decode(r#"{"version":2,"rows":[{"id":1,"parent":0,"text":""}]}"#).is_none()
+    assert decode(r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"","style":1}]}"#).is_none()
+    assert decode(r#"{"version":2,"rows":[{"id":1,"parent":0,"text":"","style":11}]}"#).is_none()
+    assert decode(r#"{"version":3,"rows":[{"id":1,"parent":0,"text":"","style":1}]}"#).is_none()
     assert decode(r#"{"version":1,"rows":[{"id":1,"text":"missing parent"}]}"#).is_none()
     assert decode(r#"{"version":1,"rows":[{"id":1,"id":2,"parent":0,"text":""}]}"#).is_none()
     assert decode(r#"{"version":1,"rows":[{"id":1,"parent":0,"depth":1,"text":""}]}"#).is_none()

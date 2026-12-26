@@ -1,7 +1,12 @@
 namespace outline
 
-pub struct Row { id: u64, depth: u64, text: str }
+pub struct Row { id: u64, depth: u64, text: str, style: u64 = 0 }
 pub struct Tree { rows: Vec<Row>, next_id: u64 }
+
+// These numbers are persisted in .r6 files and match Swift's RowStyle.
+pub fn valid_style(style: u64) -> bool {
+    style <= 10
+}
 
 pub fn valid_text(text: str) -> bool {
     for c in text.chars() {
@@ -51,9 +56,10 @@ priv fn attach(mut rows: Vec<Row>, start: u64, stop: u64) {
 priv fn remove_rows(mut rows: Vec<Row>, first: u64, stop: u64) -> u64 {
     let n = rows.len()
     if stop - first == n {
-        if n == 1 && rows[0].text.is_empty() { return 0 }
+        if n == 1 && rows[0].text.is_empty() && rows[0].style == 0 { return 0 }
         rows.truncate(1)
         rows[0].text = ""
+        rows[0].style = 0
         return rows[0].id
     }
     rotate(mut rows, first, stop, n)

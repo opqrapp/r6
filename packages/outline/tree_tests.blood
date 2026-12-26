@@ -33,6 +33,21 @@ test "split then merge preserves UTF-8 and the first id" {
     assert t.rows.len() == 6
 }
 
+test "row style follows the surviving ID and resets when the outline is cleared" {
+    let t = meeting()
+    t.rows[0].style = 7
+    assert edit(mut t, 2, 0, 0, "보\n류") == 7
+    assert t.rows[0].style == 7 && t.rows[1].style == 0
+    t.rows[1].style = 8
+    assert edit(mut t, 4, 1, 1, "") == 1
+    assert t.rows[0].style == 7 && t.rows[0].text == "보류"
+    assert edit(mut t, 10, 0, 5, "") == 1
+    assert t.rows[0].style == 0
+    t.rows[0].style = 1
+    assert edit(mut t, 10, 0, 0, "") == 1
+    assert t.rows[0].style == 0
+}
+
 test "Return before a parent, inside its title and at the first child" {
     let t = meeting()
     assert edit(mut t, 2, 1, 1, "\n결정") == 2

@@ -45,9 +45,30 @@ func checkCore() throws {
     let handle = r6_new()
     var short = [UInt8](repeating: 0, count: 1)
     precondition(r6_edit(handle, 1, 0, 0, [0xff], 1) == 0)
+    precondition(r6_set_style(handle, 1, 1) == 0 && r6_set_style(handle, 0, 11) == 0)
     precondition(r6_save(handle, &short, 1) > 1)
     precondition(r6_close(handle))
     precondition(r6_copy(handle) == 0 && !r6_close(handle))
+    try checkRowStyles(outline)
+}
+
+@MainActor
+private func checkRowStyles(_ outline: Outline) throws {
+    let draft = try outline.copying()
+    for style in RowStyle.allCases {
+        try draft.setStyle(style, at: 0)
+        let reopened = try Outline(data: draft.data())
+        precondition(reopened.rows[0].style == style && reopened.rows[0].text == "결정")
+    }
+    try draft.setStyle(.heading2, at: 0)
+    try draft.setStyle(.checked, at: 1)
+    try draft.setText("송부", at: 1)
+    precondition(outline.rows.allSatisfy { $0.style == .normal } && outline.rows[1].text == "발송")
+    let (copy, _) = try draft.editing(.duplicate, 0...1)!
+    precondition(copy.rows.map(\.style) == [.heading2, .checked, .heading2, .checked, .normal])
+    let (moved, _) = try draft.placingBranch(at: 0, .after, target: 2)!
+    precondition(moved.rows.map(\.style) == [.normal, .heading2, .checked])
+    precondition(moved.rows[2].text == "송부" && moved.rows[2].id == draft.rows[1].id)
 }
 
 @MainActor
