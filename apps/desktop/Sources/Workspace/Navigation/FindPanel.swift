@@ -1,0 +1,272 @@
+import AppKit
+
+/// The query belongs to the window. Switching workspaces changes the source, never the search.
+final class FindPanel: NSView {
+    struct SavedSearch {
+        var query = ""
+        var options = FindOptions()
+        var selection: FindHit.ID?
+        var limit = 30
+        var scroll = NSPoint.zero
+
+        var hasQuery: Bool {
+            options.regex ? !query.isEmpty : !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    weak var panel: NavigationSidebar?
+    let header = FindHeader()
+    var search: QuickMoveField { header.search }
+    let list = FindList()
+    private let scroll = NSScrollView()
+    private let message = NSTextField(wrappingLabelWithString: "")
+    private var state = SavedSearch()
+    private(set) var pins: [SavedSearch] = []
+    var pinIndex: Int? { pins.firstIndex { $0.query == state.query && $0.options == state.options } }
+    private var source: [FindItem] = []
+    private var progress: String?
+    private var error: String?
+    private var more = false
+    private var followFirstResult = false
+    private var restoring = false
+    private var pendingEnter = false
+    private var pendingStep = false
+    private(set) var searchTask: Task<Void, Never>?
+
+    override var isFlipped: Bool { true }
+
+    init() {
+        super.init(frame: .zero)
+        search.find = self
+        header.find = self
+        list.find = self
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = list
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled),
+                                              name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+        message.font = .systemFont(ofSize: 12)
+        message.textColor = .secondaryLabelColor
+        message.maximumNumberOfLines = 3
+        addSubview(header)
+        addSubview(scroll)
+        addSubview(message)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        header.frame = NSRect(x: 0, y: 0, width: width, height: 99)
+        let inset = max(0, width - 24)
+        let size = message.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: inset, height: 50))
+        let height = message.isHidden ? 0 : min(50, ceil(size?.height ?? 16)) + 4
+        message.frame = NSRect(x: 12, y: header.frame.maxY, width: inset, height: height)
+        let available = max(0, bounds.height - message.frame.maxY)
+        let row = list.selectedRow
+        let keepVisible = row >= 0 && available < scroll.frame.height &&
+            scroll.documentVisibleRect.intersects(list.rect(ofRow: row))
+        scroll.frame = NSRect(x: 0, y: message.frame.maxY, width: width, height: available)
+        list.sizeLastColumnToFit()
+        if keepVisible { list.scrollRowToVisible(row) }
+    }
+
+    func start() {
+        progress = "검색 중…"
+        render()
+        panel?.controller?.startFinding { [weak self] items, status in
+            guard let self, panel?.isSearching == true else { return }
+            source = items
+            progress = status
+            if items.isEmpty {
+                // A revoked workspace must disappear immediately, even with a search in flight.
+                list.show([], keeping: nil)
+                panel?.controller?.previewFindHit(nil)
+            }
+            run()
+        }
+    }
+
+    func stop() {
+        remember()
+        cancelWork()
+        source = []
+        list.show([], keeping: nil)
+        panel?.controller?.stopFinding()
+    }
+
+    func reset() {
+        state = SavedSearch()
+        search.stringValue = ""
+        header.options = state.options
+    }
+
+    func queryChanged() {
+        guard panel?.isSearching == true else { return }
+        pendingEnter = false
+        guard !search.input.hasMarkedText() else { return }
+        let query = search.stringValue
+        guard query != state.query || header.options != state.options else { return }
+        remember()
+        replace(with: SavedSearch(query: query, options: header.options), restoring: false)
+    }
+
+    private func replace(with searchState: SavedSearch, restoring: Bool) {
+        cancelWork()
+        panel?.controller?.finding.opening = nil
+        panel?.controller?.previewFindHit(nil)
+        state = searchState
+        list.show([], keeping: nil)
+        followFirstResult = state.hasQuery
+        self.restoring = restoring
+        run()
+    }
+
+    private func cancelWork() {
+        searchTask?.cancel()
+        searchTask = nil
+        pendingEnter = false
+        pendingStep = false
+        followFirstResult = false
+        restoring = false
+        more = false
+        error = nil
+    }
+
+    private func run() {
+        searchTask?.cancel()
+        error = nil
+        searchTask = Task { [weak self, source, state] in
+            guard !Task.isCancelled else { return }
+            let worker = Task.detached(priority: .userInitiated) {
+                FindMatcher.search(source, query: state.query, options: state.options, limit: state.limit)
+            }
+            let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard let self, !Task.isCancelled else { return }
+            apply(result)
+        }
+        render()
+    }
+
+    private func apply(_ result: FindResults) {
+        let oldSelection = list.selected?.id
+        let origin = list.items.isEmpty ? state.scroll : scroll.documentVisibleRect.origin
+        more = result.more
+        error = result.error
+        list.show(result.hits, keeping: state.selection)
+        if let selected = list.selected { state.selection = selected.id }
+        if oldSelection != nil && list.selected == nil { panel?.controller?.previewFindHit(nil) }
+        searchTask = nil
+        render()
+        layoutSubtreeIfNeeded()
+        list.scroll(origin)
+        guard !search.input.hasMarkedText(), error == nil else {
+            pendingEnter = false
+            return
+        }
+        if pendingStep {
+            pendingStep = false
+            step(1)
+        }
+        if list.selected != nil {
+            if pendingEnter || restoring {
+                activate()
+            } else if followFirstResult, search.currentEditor() != nil {
+                followSelection()
+            }
+        }
+        if list.selected != nil || panel?.controller?.finding.isLoading != true {
+            pendingEnter = false
+            restoring = false
+            followFirstResult = false
+        }
+        scrolled()
+    }
+
+    private func render() {
+        let searching = searchTask != nil && list.items.isEmpty
+        let empty = list.items.isEmpty ? "검색 결과가 없습니다." : ""
+        let status = error ?? progress ?? (searching ? "검색 중…" : empty)
+        message.stringValue = status
+        message.toolTip = status
+        message.isHidden = status.isEmpty
+        message.textColor = error == nil ? .secondaryLabelColor : .systemRed
+        header.render(position: list.selectedRow + 1, total: list.items.count, more: more,
+                      canPin: state.hasQuery && error == nil && !searching,
+                      pinned: pinIndex != nil, hasPins: !pins.isEmpty)
+        needsLayout = true
+    }
+
+    @objc private func scrolled() {
+        guard more, searchTask == nil, !list.items.isEmpty, panel?.isSearching == true else { return }
+        let last = list.rect(ofRow: list.items.count - 1)
+        if scroll.documentVisibleRect.maxY + 80 >= last.maxY { nextPage() }
+    }
+
+    private func nextPage() {
+        guard searchTask == nil, more, state.limit <= Int.max - 30 else { return }
+        state.limit += 30
+        run()
+    }
+
+    func step(_ delta: Int) {
+        guard !search.input.hasMarkedText(), delta == 1 || delta == -1 else { return }
+        if search.currentEditor() == nil { window?.makeFirstResponder(search) }
+        let target = max(0, list.selectedRow + delta)
+        pendingStep = target == list.items.count && more
+        if pendingStep { nextPage() }
+        else { list.select(min(target, list.items.count - 1)) }
+    }
+
+    func followSelection() {
+        guard let hit = list.selected else { return }
+        panel?.controller?.finding.opening = nil
+        state.selection = hit.id
+        followFirstResult = false
+        restoring = false
+        render()
+        panel?.controller?.followFindHit(hit)
+    }
+
+    func activate() {
+        guard !search.input.hasMarkedText(), error == nil, panel?.isSearching == true else { return }
+        guard let hit = list.selected else {
+            pendingEnter = state.selection == nil && (searchTask != nil || panel?.controller?.finding.isLoading == true)
+            return
+        }
+        state.selection = hit.id
+        pendingEnter = false
+        restoring = false
+        followFirstResult = false
+        render()
+        panel?.controller?.openFindHit(hit)
+    }
+
+    private func remember() {
+        state.scroll = scroll.documentVisibleRect.origin
+        if let index = pinIndex { pins[index] = state }
+    }
+
+    func togglePin() {
+        if let index = pinIndex {
+            pins.remove(at: index)
+        } else if state.hasQuery && error == nil {
+            remember()
+            pins.append(state)
+        }
+        render()
+    }
+
+    func restorePin(at index: Int) {
+        guard pins.indices.contains(index) else { return }
+        remember()
+        let saved = pins[index]
+        search.stringValue = saved.query
+        header.options = saved.options
+        replace(with: saved, restoring: saved.selection != nil)
+        window?.makeFirstResponder(search)
+    }
+}

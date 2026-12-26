@@ -23,7 +23,7 @@ final class NavigationCell: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
-    func show(_ item: SidebarDestination, mode: NavigationList.Mode, current: Bool) {
+    func show(_ item: SidebarDestination, current: Bool) {
         let symbol: String
         let kind: String
         switch item.target {
@@ -41,7 +41,7 @@ final class NavigationCell: NSTableCellView {
         name.font = .systemFont(ofSize: 13, weight: current ? .semibold : .regular)
         name.textColor = missing ? .secondaryLabelColor : .labelColor
         name.stringValue = item.title
-        path.stringValue = mode == .pins ? item.pinSubtitle ?? item.path : item.path
+        path.stringValue = item.pinSubtitle ?? item.path
         let fullName = item.path.isEmpty ? item.title : item.path + "  ›  " + item.title
         toolTip = fullName
         setAccessibilityLabel(kind + ", " + fullName + (current ? ", 현재 위치" : ""))

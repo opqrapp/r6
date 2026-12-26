@@ -5,7 +5,8 @@ final class NavigationSidebar: NSVisualEffectView {
 
     let tree: WorkspaceSidebar
     let organizations = OrganizationSidebar()
-    let search = QuickMoveField()
+    let find = FindPanel()
+    var search: QuickMoveField { find.search }
     let list = NavigationList()
     private let scroll = NSScrollView()
     let refresh = WorkspaceButton()
@@ -18,8 +19,6 @@ final class NavigationSidebar: NSVisualEffectView {
     private let section = WorkspaceButton()
     private let disclosure = NSImageView()
     private let hint = NSTextField(labelWithString: "경로 옆 별표로 추가하세요")
-    private let listHeading = NSTextField(labelWithString: "")
-    private let empty = NSTextField(wrappingLabelWithString: "")
     private var collapsed = false
     private(set) var mode = Mode.pins
     private var modeBeforeSearch = Mode.pins
@@ -55,7 +54,7 @@ final class NavigationSidebar: NSVisualEffectView {
         shares.action = #selector(showShares)
         tree.onOrganizationMenu = { [weak self] in self?.organizationMenu(for: $0) ?? NSMenu() }
         tree.onWorkspaceMenu = { [weak self] in self?.workspaceMenu(for: $0) ?? NSMenu() }
-        search.panel = self
+        find.panel = self
         list.panel = self
         organizations.panel = self
         organizations.isHidden = true
@@ -71,19 +70,13 @@ final class NavigationSidebar: NSVisualEffectView {
         disclosure.setAccessibilityElement(false)
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = .secondaryLabelColor
-        listHeading.font = section.font
-        listHeading.textColor = .secondaryLabelColor
-        listHeading.lineBreakMode = .byTruncatingTail
-        empty.font = .systemFont(ofSize: 13)
-        empty.textColor = .secondaryLabelColor
-        empty.alignment = .center
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = list
         // The full-width button above the decorative chevron handles both clicks.
-        for view in [title, refresh, shares, search, disclosure, section,
-                     scroll, hint, empty, listHeading, tree, organizations] {
+        for view in [title, refresh, shares, find, disclosure, section,
+                     scroll, hint, tree, organizations] {
             addSubview(view)
         }
         tree.onSelect = { [weak self] in self?.list.deselectAll(nil) }
@@ -97,43 +90,32 @@ final class NavigationSidebar: NSVisualEffectView {
             organizations.frame = bounds
             return
         }
+        if isSearching {
+            find.frame = bounds
+            return
+        }
         let w = bounds.width
         let h = bounds.height
         refresh.frame = NSRect(x: w - 36, y: 9, width: 26, height: 26)
         title.frame = NSRect(x: 14, y: 12, width: max(0, w - 52), height: 20)
-        search.frame = NSRect(x: 12, y: 42, width: max(0, w - 24), height: 26)
         shares.frame = NSRect(x: 14, y: 40, width: max(0, w - 28), height: 25)
         let sectionY = shares.isHidden ? 42 : shares.frame.maxY + 5
         section.frame = NSRect(x: 16, y: sectionY, width: max(0, w - 28), height: 24)
         disclosure.frame = NSRect(x: w - SidebarTree.disclosureInset - 8, y: section.frame.midY - 8,
                                   width: 16, height: 16)
-        let inTree = list.mode == .pins
-        listHeading.frame = NSRect(x: 14, y: 79, width: max(0, w - 28), height: 19)
-        var y = inTree ? section.frame.maxY : listHeading.frame.maxY + 3
-        var height = max(0, h - y)
-        if inTree {
-            let needed = list.numberOfRows > 0
-                ? list.rect(ofRow: list.numberOfRows - 1).maxY + list.rect(ofRow: 0).minY + 2 : 0
-            height = collapsed ? 0 : min(needed, height * 0.45)
-        }
-        // Keep a visible keyboard selection in view without undoing a manual scroll.
-        let row = list.selectedRow
-        let keepVisible = isSearching && height < scroll.frame.height && row >= 0
-            && scroll.documentVisibleRect.intersects(list.rect(ofRow: row))
+        var y = section.frame.maxY
+        let needed = list.numberOfRows > 0
+            ? list.rect(ofRow: list.numberOfRows - 1).maxY + list.rect(ofRow: 0).minY + 2 : 0
+        let height = collapsed ? 0 : min(needed, max(0, h - y) * 0.45)
         scroll.frame = NSRect(x: 0, y: y, width: w, height: height)
         list.sizeLastColumnToFit()
-        if keepVisible { list.scrollRowToVisible(row) }
-        empty.frame = NSRect(x: 12, y: y + 18, width: max(0, w - 24), height: 47)
         y += height
         if !hint.isHidden {
             hint.frame = NSRect(x: 14, y: y + 3, width: max(0, w - 28), height: 19)
             y += 26
         }
-        // A hidden tree keeps its previous viewport so switching modes won't lose the scroll position.
-        if inTree {
-            y += 7
-            tree.frame = NSRect(x: 0, y: y, width: w, height: max(0, h - y))
-        }
+        y += 7
+        tree.frame = NSRect(x: 0, y: y, width: w, height: max(0, h - y))
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -149,43 +131,24 @@ final class NavigationSidebar: NSVisualEffectView {
     func render() {
         guard let controller else { return }
         organizations.isHidden = mode != .organizations
-        listHeading.isHidden = !isSearching
+        find.isHidden = !isSearching
+        search.isHidden = !isSearching
         controller.rail.refresh()
         needsLayout = true
-        if mode == .organizations {
-            for view in [title, refresh, shares, search, disclosure, section,
-                         scroll, hint, empty, tree] {
-                view.isHidden = true
-            }
-            return
+        for view in [title, disclosure, section, tree] {
+            view.isHidden = mode != .pins
         }
-        let items: [SidebarDestination]
-        let query = isSearching ? search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) : nil
-        if let term = query {
-            items = controller.navigation.results(term, entries: controller.entries, pins: pins)
-            listHeading.stringValue = term.isEmpty ? "최근 문서" : "검색 결과"
-            empty.stringValue = term.isEmpty ? "최근에 연 문서가 없습니다." : "일치하는 제목이 없습니다."
-        } else {
-            items = pins
-            let symbol = collapsed ? "chevron.right" : "chevron.down"
-            disclosure.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        }
-        title.isHidden = false
-        title.stringValue = isSearching ? "빠른 이동" : "탐색기"
-        shares.isHidden = isSearching || shares.title.isEmpty
-        refresh.isHidden = isSearching || explorerLibrary == nil
-        search.isHidden = !isSearching
-        section.isHidden = isSearching
-        disclosure.isHidden = isSearching
-        hint.isHidden = isSearching || !pins.isEmpty || collapsed
-        section.toolTip = isSearching ? nil : (collapsed ? "바로가기 펼치기" : "바로가기 접기")
+        shares.isHidden = mode != .pins || shares.title.isEmpty
+        refresh.isHidden = mode != .pins || explorerLibrary == nil
+        hint.isHidden = mode != .pins || !pins.isEmpty || collapsed
+        scroll.isHidden = mode != .pins || pins.isEmpty || collapsed
+        guard mode == .pins else { return }
+        let symbol = collapsed ? "chevron.right" : "chevron.down"
+        disclosure.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        section.toolTip = collapsed ? "바로가기 펼치기" : "바로가기 접기"
         section.setAccessibilityLabel(section.title)
-        section.setAccessibilityExpanded(!isSearching && !collapsed)
-        tree.isHidden = isSearching
-        scroll.isHidden = items.isEmpty || (!isSearching && collapsed)
-        empty.isHidden = !isSearching || !items.isEmpty
-        list.show(items, query: query, current: controller.currentTarget,
-                  narrow: !isSearching && frame.width < 230)
+        section.setAccessibilityExpanded(!collapsed)
+        list.show(pins, current: controller.currentTarget, narrow: frame.width < 230)
     }
 
     func updateName(_ name: String) {
@@ -220,10 +183,12 @@ final class NavigationSidebar: NSVisualEffectView {
 
     func show(_ mode: Mode) {
         let leavingSearch = isSearching && mode != .search
+        let enteringSearch = !isSearching && mode == .search
         if self.mode == .organizations && mode != .organizations { organizations.clear() }
         self.mode = mode
-        if leavingSearch { search.stringValue = "" }
+        if leavingSearch { find.stop() }
         render()
+        if enteringSearch { find.start() }
         if leavingSearch { controller?.restoreAfterSearch() }
         if mode == .organizations { organizations.configure() }
     }
@@ -238,7 +203,10 @@ final class NavigationSidebar: NSVisualEffectView {
     }
 
     func cancel() {
-        if isSearching { show(modeBeforeSearch) }
+        if isSearching {
+            show(modeBeforeSearch)
+            find.reset()
+        }
         window?.makeFirstResponder(controller?.editor)
     }
 

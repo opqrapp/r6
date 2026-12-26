@@ -1,6 +1,67 @@
 import AppKit
 
 extension WorkspaceWindow {
+    // The first match and subsequent arrow keys follow the same selection.
+    // Keep previews in the current document reversible until Return.
+    func followFindHit(_ hit: FindHit) {
+        let id = hit.item.id
+        if id.workspaceID == (remoteID ?? store.id), id.documentID == currentID {
+            switch id.target {
+            case .row, .attachment:
+                previewFindHit(hit)
+                return
+            case .comment: break
+            }
+        }
+        openFindHit(hit, following: true)
+    }
+
+    func openFindHit(_ hit: FindHit, following: Bool = false) {
+        guard !importing, window?.attachedSheet == nil else { return }
+        finding.opening = nil
+        previewFindHit(nil)
+        if hit.item.id.workspaceID == (remoteID ?? store.id) {
+            do {
+                if try revealFindHit(hit) { return }
+            } catch {
+                showError(error)
+                return
+            }
+        }
+        guard let app = finding.application, let library = app.current else {
+            window?.subtitle = "검색 결과가 바뀌었습니다. 다시 찾아 주세요."
+            return
+        }
+        let request = UUID()
+        finding.opening = request
+        // Workspace operations are serialized. Only the most recent selection
+        // may resume after a previous open finishes.
+        if let operation = app.operation {
+            Task { [weak self, weak app] in
+                await operation.value
+                guard let self, finding.opening == request else { return }
+                finding.opening = nil
+                guard app?.current === library, panel.isSearching, !panel.search.input.hasMarkedText(),
+                      !following || panel.search.currentEditor() != nil,
+                      let selected = panel.find.list.selected, selected.id == hit.id else { return }
+                openFindHit(selected, following: following)
+            }
+            return
+        }
+        app.runOperation { [weak self, weak app] library in
+            guard let self, let app, finding.opening == request else { return }
+            defer { if finding.opening == request { finding.opening = nil } }
+            do {
+                let target = try await app.openFoundDocument(hit, from: self, request: request,
+                                                             library: library, following: following)
+                try await revealAfterSync(hit, in: target, app: app, library: library, request: request,
+                                          following: following)
+            } catch {
+                if finding.opening == request { throw error }
+            }
+        }
+    }
+
     // Sample the selection immediately before changing documents. The user
     // can still move the caret while another workspace is loading.
     fileprivate var findInputRange: NSRange? {

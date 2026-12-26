@@ -162,7 +162,7 @@ outline.command("다른 문서로 가지 이동…", #selector(WorkspaceWindow.m
 outline.command("다른 문서로 가지 복사…", #selector(WorkspaceWindow.copyBranch(_:)))
 
 let view = menu("보기")
-view.command("빠른 이동…", #selector(WorkspaceWindow.quickMove(_:)), "k")
+view.command("찾기…", #selector(WorkspaceWindow.quickMove(_:)), "k")
 view.command("사이드바 가리기", #selector(WorkspaceWindow.toggleNavigation(_:)), "s", [.control, .command])
 view.command("탐색기에서 보기", #selector(WorkspaceWindow.revealCurrentDocument(_:)))
 view.command("댓글 보기", #selector(WorkspaceWindow.toggleComments(_:)))

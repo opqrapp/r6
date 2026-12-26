@@ -1,11 +1,8 @@
 import AppKit
 
-/// Pins and search results share the same list.
+/// Only sidebar shortcuts can be reordered by dragging.
 final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDelegate {
-    enum Mode { case pins, search }
     private static let dragType = NSPasteboard.PasteboardType("com.opqrapp.r6.pin")
-    private var query: String?
-    var mode: Mode { query == nil ? .pins : .search }
     private(set) var items: [SidebarDestination] = []
     private var current: SidebarTarget?
     private var narrow = false
@@ -22,6 +19,7 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         backgroundColor = .clear
         intercellSpacing = NSSize(width: 0, height: 0)
         allowsEmptySelection = true
+        setAccessibilityLabel("바로가기")
         dataSource = self
         delegate = self
         target = self
@@ -32,27 +30,18 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
 
     required init?(coder: NSCoder) { nil }
 
-    func show(_ items: [SidebarDestination], query: String?, current: SidebarTarget?, narrow: Bool) {
-        guard self.query != query || self.items != items || self.current != current || self.narrow != narrow else { return }
-        let returningToPins = self.query != nil && query == nil
-        // A collaborator can change the order of search results just before Return.
-        let newQuery = self.query != query
-        let keep = newQuery ? nil : item(at: selectedRow)?.target
-        let selection = keep.flatMap { target in items.firstIndex { $0.target == target } }
-        self.query = query
+    func show(_ items: [SidebarDestination], current: SidebarTarget?, narrow: Bool) {
+        guard self.items != items || self.current != current || self.narrow != narrow else { return }
+        let keep = item(at: selectedRow)?.target
         self.items = items
         self.current = current
         self.narrow = narrow
-        setAccessibilityLabel(mode == .search ? "빠른 이동 결과" : "바로가기")
         reloadData()
-        if mode == .search && !items.isEmpty && (newQuery || selection != nil) {
-            select(selection ?? 0)
-        } else if let index = selection {
+        if let index = items.firstIndex(where: { $0.target == keep }) {
             selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         } else {
             deselectAll(nil)
         }
-        if returningToPins { scroll(.zero) }
         window?.invalidateCursorRects(for: self)
     }
 
@@ -60,11 +49,6 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         guard items.indices.contains(row) else { return }
         selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         scrollRowToVisible(row)
-    }
-
-    func step(_ delta: Int) {
-        guard !items.isEmpty else { return }
-        select(min(items.count - 1, max(0, selectedRow + delta)))
     }
 
     private func item(at row: Int) -> SidebarDestination? {
@@ -105,7 +89,6 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        if mode == .search { return items[row].path.isEmpty ? 30 : 41 }
         if narrow && !items[row].path.isEmpty { return 41 }
         return 27
     }
@@ -113,7 +96,7 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let item = item(at: row) else { return nil }
         let cell = makeView(withIdentifier: NavigationCell.key, owner: self) as? NavigationCell ?? NavigationCell()
-        cell.show(item, mode: mode, current: item.target == current)
+        cell.show(item, current: item.target == current)
         return cell
     }
 
@@ -133,13 +116,11 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
             add("탐색기에서 보기", #selector(reveal(_:)))
             menu.addItem(.separator())
         }
-        if mode == .pins {
-            add("위로 이동", #selector(movePin(_:)), enabled: row > 0)
-            menu.items.last?.tag = -1
-            add("아래로 이동", #selector(movePin(_:)), enabled: row + 1 < items.count)
-            menu.items.last?.tag = 1
-            menu.addItem(.separator())
-        }
+        add("위로 이동", #selector(movePin(_:)), enabled: row > 0)
+        menu.items.last?.tag = -1
+        add("아래로 이동", #selector(movePin(_:)), enabled: row + 1 < items.count)
+        menu.items.last?.tag = 1
+        menu.addItem(.separator())
         let pinned = controller.navigation.pins.contains(item.target)
         add(pinned ? "바로가기에서 해제" : "바로가기에 추가", #selector(togglePin(_:)))
         return menu
@@ -168,14 +149,14 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
 
     // Only the pin list accepts insertion lines. The file tree has its own pasteboard type.
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-        guard mode == .pins, items.indices.contains(row) else { return nil }
+        guard items.indices.contains(row) else { return nil }
         let writer = NSPasteboardItem()
         writer.setString(String(row), forType: Self.dragType)
         return writer
     }
 
     private func pinMove(_ info: NSDraggingInfo, before row: Int) -> (SidebarTarget, Int)? {
-        guard mode == .pins, info.draggingSource as? NavigationList === self, (0...items.count).contains(row),
+        guard info.draggingSource as? NavigationList === self, (0...items.count).contains(row),
               let value = info.draggingPasteboard.string(forType: Self.dragType), let from = Int(value),
               let item = item(at: from) else { return nil }
         let to = from < row ? row - 1 : row

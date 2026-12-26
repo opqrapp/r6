@@ -37,7 +37,7 @@ final class NavigationRail: NSVisualEffectView {
             addSubview(button)
         }
         add(explorer, "folder", "탐색기")
-        add(search, "magnifyingglass", "빠른 이동 (⌘K)")
+        add(search, "magnifyingglass", "찾기 (⌘K)")
         add(organizations, "building.2", "조직 관리")
         // Dragging the split divider can collapse the panel without a menu or button action.
         collapseObservation = controller.sidebarItem?.observe(\.isCollapsed, options: [.initial]) { [weak self] _, _ in
