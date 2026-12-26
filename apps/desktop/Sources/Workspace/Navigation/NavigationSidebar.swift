@@ -24,6 +24,7 @@ final class NavigationSidebar: NSVisualEffectView {
     private let empty = NSTextField(wrappingLabelWithString: "")
     private var collapsed = false
     private(set) var mode = Mode.pins
+    private var modeBeforeSearch = Mode.pins
     var isSearching: Bool { mode == .search }
     private(set) var pins: [SidebarDestination] = []
     weak var controller: WorkspaceWindow?
@@ -255,18 +256,21 @@ final class NavigationSidebar: NSVisualEffectView {
         self.mode = mode
         if leavingSearch { search.stringValue = "" }
         render()
-        if mode == .organizations { organizations.configure() }
         if leavingSearch { controller?.restoreAfterSearch() }
+        if mode == .organizations { organizations.configure() }
     }
 
-    func beginSearch() { show(.search) }
+    func beginSearch() {
+        if !isSearching { modeBeforeSearch = mode }
+        show(.search)
+    }
 
     func endSearch() {
         if isSearching { show(.pins) }
     }
 
     func cancel() {
-        endSearch()
+        if isSearching { show(modeBeforeSearch) }
         window?.makeFirstResponder(controller?.editor)
     }
 

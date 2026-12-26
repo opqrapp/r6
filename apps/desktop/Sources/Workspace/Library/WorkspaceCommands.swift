@@ -119,7 +119,7 @@ extension WorkspaceApplication: NSMenuItemValidation {
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(newDocumentHere(_:)),
            let workspace = NSApp.mainWindow?.windowController as? WorkspaceWindow {
-            return current != nil && workspace.canOrganize
+            return current != nil && workspace.canAddToSelection
         }
         return current != nil
     }

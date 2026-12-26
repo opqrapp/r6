@@ -43,6 +43,7 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
           !view.spaces.frame.intersects(view.newSpace.frame), panel.organizationID == group.id,
           library.profile.managedOrganization(group.id) == group else { throw SyncFailure.invalid }
 
+    try await checkOrganizationNavigation(app, owner: owner, group: group)
     try await checkDuplicateAddresses(view, window: window, group: group, library: library)
     view.add.performClick(nil)
     try await answerOrganizationSheet(window, "추가", input: "A@example.invalid")
