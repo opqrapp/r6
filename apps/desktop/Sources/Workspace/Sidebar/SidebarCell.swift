@@ -42,6 +42,21 @@ final class SidebarCell: NSTableCellView {
 
     @objc private func showMenu() { onMenu?(more) }
 
+    func showOrganization(_ organization: SidebarOrganization) {
+        more.isHidden = true
+        onMenu = nil
+        let symbol = organization.personal ? "person" : "building.2"
+        imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        imageView?.contentTintColor = .secondaryLabelColor
+        textField?.stringValue = organization.title
+        textField?.font = .systemFont(ofSize: 13, weight: .semibold)
+        textField?.textColor = .labelColor
+        textField?.lineBreakMode = .byTruncatingMiddle
+        toolTip = organization.title
+        setAccessibilityLabel(organization.title + ", 조직")
+        needsLayout = true
+    }
+
     func showSpace(_ space: SidebarSpace, name: String, current: Bool, offline: Bool) {
         let access = space.choice?.remote?.access ?? space.choice?.copy?.access
         let shared = access?.isDirectShare == true
@@ -60,6 +75,7 @@ final class SidebarCell: NSTableCellView {
         if let choice = space.choice, choice.remote == nil, choice.copy?.remoteID == nil { details.append("등록 대기") }
         if offline { details.append("오프라인") }
         textField?.stringValue = name
+        textField?.lineBreakMode = .byTruncatingTail
         textField?.font = .systemFont(ofSize: 13, weight: current ? .bold : .semibold)
         textField?.textColor = .labelColor
         toolTip = details.joined(separator: " · ")
@@ -75,6 +91,7 @@ final class SidebarCell: NSTableCellView {
         onMenu = nil
         imageView?.image = nil
         textField?.stringValue = notice.text
+        textField?.lineBreakMode = .byTruncatingTail
         textField?.textColor = notice.failed ? .systemRed : .secondaryLabelColor
         textField?.font = .systemFont(ofSize: 12)
         toolTip = notice.text
@@ -100,6 +117,7 @@ final class SidebarCell: NSTableCellView {
         imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         imageView?.contentTintColor = current || entry.kind == .folder ? .controlAccentColor : .secondaryLabelColor
         textField?.stringValue = entry.name
+        textField?.lineBreakMode = .byTruncatingTail
         textField?.font = .systemFont(ofSize: 13, weight: current ? .semibold : .regular)
         toolTip = entry.name
         setAccessibilityLabel(current ? "\(entry.name), 현재 문서" : entry.name)

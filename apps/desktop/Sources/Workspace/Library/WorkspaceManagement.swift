@@ -47,29 +47,19 @@ extension NavigationSidebar {
         if !groups.contains(where: { $0.id == organizationID }) {
             organizationID = activeOrganizationID ?? groups.first?.id
         }
-        organizationPicker.removeAllItems()
-        for group in groups {
-            let item = NSMenuItem(title: library.profile.organizationTitle(group), action: nil, keyEquivalent: "")
-            item.representedObject = group.id
-            organizationPicker.menu?.addItem(item)
-            if group.id == organizationID { organizationPicker.select(item) }
-        }
-        organizationPicker.toolTip = "조직 선택 · " + organizationPicker.title
         refresh.toolTip = library.offline ? "오프라인 · 다시 연결" : "워크스페이스 새로 고침"
         refresh.setAccessibilityLabel(refresh.toolTip)
         organizations.configure()
         render()
     }
 
-    func explorerAddMenu() -> NSMenu {
-        guard let library = explorerLibrary else { return tree.addMenu() }
-        let menu = activeOrganizationID == organizationID && tree.selectedSpace == nil ? tree.addMenu() : NSMenu()
+    func organizationMenu(for id: String) -> NSMenu {
+        let menu = NSMenu()
+        guard let library = explorerLibrary, library.profile.managedOrganization(id) != nil else { return menu }
         menu.autoenablesItems = false
-        if !menu.items.isEmpty { menu.addItem(.separator()) }
-        let enabled = !library.offline && library.profile.managedOrganization(organizationID) != nil
         addExplorerItem(menu, "새 워크스페이스…", "rectangle.stack.badge.plus",
-                        #selector(newWorkspace), enabled: enabled)
-        addExplorerItem(menu, "휴지통…", "trash", #selector(showTrash), enabled: enabled)
+                        #selector(newWorkspace(_:)), id, enabled: !library.offline)
+        addExplorerItem(menu, "휴지통…", "trash", #selector(showTrash(_:)), id, enabled: !library.offline)
         if library.offline { menu.addItem(.sectionHeader(title: "오프라인 · 이 Mac에 저장된 공간만 표시")) }
         return menu
     }
@@ -94,11 +84,11 @@ extension NavigationSidebar {
 
     @discardableResult
     private func addExplorerItem(_ menu: NSMenu, _ title: String, _ symbol: String, _ action: Selector,
-                                 _ choice: WorkspaceChoice? = nil, enabled: Bool) -> NSMenuItem {
+                                 _ representedObject: Any, enabled: Bool) -> NSMenuItem {
         let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
         item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         item.target = self
-        item.representedObject = choice
+        item.representedObject = representedObject
         item.isEnabled = enabled
         return item
     }
@@ -108,9 +98,13 @@ extension NavigationSidebar {
         onExplorerAction?(.open(choice))
     }
 
-    @objc func newWorkspace() {
-        guard let organizationID else { return }
-        editWorkspace(nil, in: organizationID)
+    @objc private func newWorkspace(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? String else { return }
+        createWorkspace(in: id)
+    }
+
+    func createWorkspace(in id: String) {
+        editWorkspace(nil, in: id)
     }
 
     @objc private func renameWorkspace(_ item: NSMenuItem) {
@@ -134,7 +128,8 @@ extension NavigationSidebar {
         alert.addButton(withTitle: "취소")
         name.selectText(nil)
         while alert.runModal() == .alertFirstButtonReturn {
-            guard explorerLibrary === library, !library.offline else { return }
+            guard explorerLibrary === library, !library.offline,
+                  library.profile.managedOrganization(id) == group else { return }
             let title = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if title == remote?.name { return }
             if let message = validationMessage(for: title, organization: id, excluding: remote?.id) {
@@ -163,19 +158,22 @@ extension NavigationSidebar {
 
     @objc private func confirmTrash(_ item: NSMenuItem) {
         guard let choice = item.representedObject as? WorkspaceChoice, let remote = choice.remote,
-              !choice.isDefault, let library = explorerLibrary, !library.offline else { return }
+              !choice.isDefault, let library = explorerLibrary, !library.offline,
+              let group = library.profile.managedOrganization(remote.organizationID) else { return }
         let alert = NSAlert()
         alert.messageText = "‘\(remote.name)’ 워크스페이스를 휴지통으로 옮길까요?"
-        alert.informativeText = "문서와 첨부 파일도 함께 이동합니다. 조직의 모든 멤버에게 적용되며 휴지통에서 복원할 수 있습니다."
+        let organization = library.profile.organizationTitle(group)
+        alert.informativeText = "문서와 첨부 파일도 함께 이동합니다. ‘\(organization)’ 조직의 모든 멤버에게 적용되며 휴지통에서 복원할 수 있습니다."
         alert.addButton(withTitle: "취소")
         alert.addButton(withTitle: "휴지통으로 이동").hasDestructiveAction = true
-        guard alert.runModal() == .alertSecondButtonReturn, explorerLibrary === library else { return }
+        guard alert.runModal() == .alertSecondButtonReturn, explorerLibrary === library, !library.offline,
+              library.profile.managedOrganization(group.id) == group else { return }
         onExplorerAction?(.moveToTrash(remote))
     }
 
-    @objc private func showTrash() {
-        guard let library = explorerLibrary, !library.offline,
-              let group = library.profile.managedOrganization(organizationID) else { return }
+    @objc private func showTrash(_ item: NSMenuItem) {
+        guard let id = item.representedObject as? String, let library = explorerLibrary, !library.offline,
+              let group = library.profile.managedOrganization(id) else { return }
         let deleted = library.trash.filter { $0.organizationID == group.id }
         let alert = NSAlert()
         alert.messageText = library.profile.organizationTitle(group) + " · 워크스페이스 휴지통"
@@ -197,8 +195,10 @@ extension NavigationSidebar {
         alert.accessoryView = picker
         alert.addButton(withTitle: "복원")
         alert.addButton(withTitle: "취소")
-        guard alert.runModal() == .alertFirstButtonReturn, explorerLibrary === library,
-              let selected = picker.selectedItem?.representedObject as? AccountWorkspace else { return }
+        guard alert.runModal() == .alertFirstButtonReturn, explorerLibrary === library, !library.offline,
+              library.profile.managedOrganization(id) == group,
+              let selected = picker.selectedItem?.representedObject as? AccountWorkspace,
+              selected.organizationID == id, library.trash.contains(selected) else { return }
         onExplorerAction?(.restore(selected))
     }
 }

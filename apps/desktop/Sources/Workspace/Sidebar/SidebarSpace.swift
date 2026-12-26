@@ -4,7 +4,6 @@ import AppKit
 final class SidebarItem: NSObject {
     weak var space: SidebarSpace?
     var entry: WorkspaceEntry
-    var expandedChildren: Set<String> = []
 
     init(_ entry: WorkspaceEntry, space: SidebarSpace) {
         self.space = space
@@ -17,9 +16,23 @@ final class SidebarNotice: NSObject {
     var failed = false
 }
 
+final class SidebarOrganization: NSObject {
+    let id: String
+    var title = ""
+    var personal = false
+    var spaces: [SidebarSpace] = []
+    var expandedSpaces: Set<String> = []
+    let notice = SidebarNotice()
+
+    init(id: String) {
+        self.id = id
+    }
+}
+
 final class SidebarSpace: NSObject {
     var choice: WorkspaceChoice?
-    var expandedChildren: Set<String> = []
+    // A collapsed preview releases its items. Remember expanded folders by parent ID across reloads.
+    var expandedChildren: [String?: Set<String>] = [:]
     private(set) var items: [String: SidebarItem] = [:]
     private(set) var children: [String?: [SidebarItem]] = [:]
     private var sortLocale = Locale.current
@@ -46,6 +59,11 @@ final class SidebarSpace: NSObject {
             next[entry.id] = item
         }
         items = next
+        if !items.isEmpty {
+            expandedChildren = expandedChildren.filter { parent, _ in
+                parent.map { items[$0]?.entry.kind == .folder } ?? true
+            }
+        }
         let ordered = items.values.sorted { a, b in
             let l = a.entry, r = b.entry
             if (l.kind == .folder) != (r.kind == .folder) { return l.kind == .folder }

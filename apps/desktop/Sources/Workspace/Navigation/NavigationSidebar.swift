@@ -8,15 +8,13 @@ final class NavigationSidebar: NSVisualEffectView {
     let search = QuickMoveField()
     let list = NavigationList()
     private let scroll = NSScrollView()
-    let organizationPicker = NSPopUpButton()
     let refresh = WorkspaceButton()
     let shares = WorkspaceButton()
     weak var explorerLibrary: WorkspaceLibrary?
     var organizationID: String?
     var activeOrganizationID: String?
     var onExplorerAction: ((WorkspaceExplorerAction) -> Void)?
-    private let title = NSTextField(labelWithString: "빠른 이동")
-    private let add = WorkspaceButton()
+    private let title = NSTextField(labelWithString: "탐색기")
     private let section = WorkspaceButton()
     private let disclosure = NSImageView()
     private let hint = NSTextField(labelWithString: "경로 옆 별표로 추가하세요")
@@ -37,15 +35,7 @@ final class NavigationSidebar: NSVisualEffectView {
         material = .sidebar
         blendingMode = .behindWindow
         updateName(name)
-        organizationPicker.addItem(withTitle: "탐색기")
-        organizationPicker.isBordered = false
-        organizationPicker.font = .systemFont(ofSize: 14, weight: .semibold)
-        organizationPicker.alignment = .left
-        organizationPicker.cell?.lineBreakMode = .byTruncatingTail
-        organizationPicker.setAccessibilityLabel("탐색기 조직")
-        organizationPicker.target = self
-        organizationPicker.action = #selector(selectOrganization)
-        title.font = organizationPicker.font
+        title.font = .systemFont(ofSize: 14, weight: .semibold)
         refresh.isBordered = false
         refresh.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
         refresh.imagePosition = .imageOnly
@@ -63,14 +53,8 @@ final class NavigationSidebar: NSVisualEffectView {
         shares.isHidden = true
         shares.target = self
         shares.action = #selector(showShares)
+        tree.onOrganizationMenu = { [weak self] in self?.organizationMenu(for: $0) ?? NSMenu() }
         tree.onWorkspaceMenu = { [weak self] in self?.workspaceMenu(for: $0) ?? NSMenu() }
-        add.isBordered = false
-        add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
-        add.imagePosition = .imageOnly
-        add.toolTip = "항목 추가"
-        add.setAccessibilityLabel("항목 추가")
-        add.target = self
-        add.action = #selector(showAddMenu)
         search.panel = self
         list.panel = self
         organizations.panel = self
@@ -98,7 +82,7 @@ final class NavigationSidebar: NSVisualEffectView {
         scroll.autohidesScrollers = true
         scroll.documentView = list
         // The full-width button above the decorative chevron handles both clicks.
-        for view in [organizationPicker, refresh, shares, title, add, search, disclosure, section,
+        for view in [title, refresh, shares, search, disclosure, section,
                      scroll, hint, empty, listHeading, tree, organizations] {
             addSubview(view)
         }
@@ -115,10 +99,8 @@ final class NavigationSidebar: NSVisualEffectView {
         }
         let w = bounds.width
         let h = bounds.height
-        organizationPicker.frame = NSRect(x: 10, y: 9, width: max(0, w - 80), height: 26)
-        refresh.frame = NSRect(x: w - 64, y: 9, width: 26, height: 26)
-        title.frame = NSRect(x: 14, y: 12, width: max(0, w - 28), height: 20)
-        add.frame = NSRect(x: w - 36, y: 9, width: 26, height: 26)
+        refresh.frame = NSRect(x: w - 36, y: 9, width: 26, height: 26)
+        title.frame = NSRect(x: 14, y: 12, width: max(0, w - 52), height: 20)
         search.frame = NSRect(x: 12, y: 42, width: max(0, w - 24), height: 26)
         shares.frame = NSRect(x: 14, y: 40, width: max(0, w - 28), height: 25)
         let sectionY = shares.isHidden ? 42 : shares.frame.maxY + 5
@@ -147,12 +129,11 @@ final class NavigationSidebar: NSVisualEffectView {
             hint.frame = NSRect(x: 14, y: y + 3, width: max(0, w - 28), height: 19)
             y += 26
         }
-        if inTree {
-            listHeading.frame.origin.y = y + 7
-            y += 28
-        }
         // A hidden tree keeps its previous viewport so switching modes won't lose the scroll position.
-        if inTree { tree.frame = NSRect(x: 0, y: y, width: w, height: max(0, h - y)) }
+        if inTree {
+            y += 7
+            tree.frame = NSRect(x: 0, y: y, width: w, height: max(0, h - y))
+        }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -168,11 +149,11 @@ final class NavigationSidebar: NSVisualEffectView {
     func render() {
         guard let controller else { return }
         organizations.isHidden = mode != .organizations
-        listHeading.isHidden = mode == .organizations
+        listHeading.isHidden = !isSearching
         controller.rail.refresh()
         needsLayout = true
         if mode == .organizations {
-            for view in [organizationPicker, refresh, shares, title, add, search, disclosure, section,
+            for view in [title, refresh, shares, search, disclosure, section,
                          scroll, hint, empty, tree] {
                 view.isHidden = true
             }
@@ -186,15 +167,13 @@ final class NavigationSidebar: NSVisualEffectView {
             empty.stringValue = term.isEmpty ? "최근에 연 문서가 없습니다." : "일치하는 제목이 없습니다."
         } else {
             items = pins
-            listHeading.stringValue = explorerLibrary == nil ? "폴더와 문서" : "워크스페이스"
             let symbol = collapsed ? "chevron.right" : "chevron.down"
             disclosure.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         }
-        organizationPicker.isHidden = isSearching
+        title.isHidden = false
+        title.stringValue = isSearching ? "빠른 이동" : "탐색기"
         shares.isHidden = isSearching || shares.title.isEmpty
         refresh.isHidden = isSearching || explorerLibrary == nil
-        add.isHidden = isSearching
-        title.isHidden = !isSearching
         search.isHidden = !isSearching
         section.isHidden = isSearching
         disclosure.isHidden = isSearching
@@ -213,19 +192,8 @@ final class NavigationSidebar: NSVisualEffectView {
         tree.name = name
     }
 
-    @objc private func selectOrganization() {
-        guard let id = organizationPicker.selectedItem?.representedObject as? String,
-              id != organizationID else { return }
-        organizationID = id
-        onExplorerAction?(.organization(id))
-    }
-
     @objc private func refreshExplorer() {
         onExplorerAction?(.refresh)
-    }
-
-    @objc private func showAddMenu() {
-        explorerAddMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: add.bounds.maxY), in: add)
     }
 
     @objc private func toggleSection() {

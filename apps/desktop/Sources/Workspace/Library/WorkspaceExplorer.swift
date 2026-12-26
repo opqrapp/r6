@@ -8,9 +8,9 @@ extension WorkspaceApplication {
             owner.previews.expand(choice, library: library, sidebar: owner.sidebar, opened: store)
         }
         owner.sidebar.onCollapse = { [weak owner] choice in owner?.previews.collapse(choice) }
-        owner.sidebar.onOpenSpace = { [weak self, weak owner] choice, entry in
+        owner.sidebar.onSpaceAction = { [weak self, weak owner] choice, action, entry in
             guard let self, let owner else { return }
-            performExplorerAction(.open(choice), from: owner, entry: entry)
+            performExplorerAction(.open(choice), from: owner, itemAction: action, entry: entry)
         }
         owner.panel.onExplorerAction = { [weak self, weak owner] action in
             guard let self, let owner else { return }
@@ -27,16 +27,16 @@ extension WorkspaceApplication {
             owner.collaboration.configure(in: owner, library: library, binding: binding)
         }
         owner.panel.configureExplorer(library: library, currentID: id)
-        var choices = library.choices.filter { $0.organizationID == owner.panel.organizationID }
+        var choices = library.choices
         // A comparison window shows its own entries under an explicitly labelled root.
         if let copy = library.copies.first(where: { $0.path == owner.store.url.path }),
-           copy.isRecovery == true, copy.organizationID == owner.panel.organizationID {
+           copy.isRecovery == true {
             choices.removeAll { $0.id == id }
             choices.insert(WorkspaceChoice(id: id, name: name, organizationID: copy.organizationID,
                                            remote: nil, copy: copy, isDefault: false), at: 0)
         }
         if reload { owner.previews.cancelAll() }
-        owner.sidebar.configure(choices: choices, currentID: id, offline: library.offline)
+        owner.sidebar.configure(profile: library.profile, choices: choices, currentID: id, offline: library.offline)
         if reload {
             for choice in choices where choice.id != id && owner.sidebar.isExpanded(choice) {
                 owner.sidebar.onExpand?(choice)
@@ -98,12 +98,12 @@ extension WorkspaceApplication {
     }
 
     private func performExplorerAction(_ action: WorkspaceExplorerAction, from owner: WorkspaceWindow,
-                                       entry: WorkspaceEntry? = nil) {
+                                       itemAction: WorkspaceAction = .open, entry: WorkspaceEntry? = nil) {
         guard let library = current, windows.contains(where: { $0 === owner }),
               owner.window?.isExcludedFromWindowsMenu == false else { return }
         if case .organization(let id) = action {
             owner.panel.organizationID = id
-            configure(owner, library: library)
+            owner.panel.organizations.configure()
             return
         }
         guard operation == nil, !owner.importing, owner.window?.attachedSheet == nil else {
@@ -118,8 +118,8 @@ extension WorkspaceApplication {
         if case .open(let choice) = action, let copy = choice.copy, activate(copy.url) {
             if let target = windows.first(where: { $0.store.url.path == copy.path }),
                target.window?.isExcludedFromWindowsMenu == false {
-                if let entry { target.performAction(.open, entry) }
-                if let id = target.currentID { target.revealDocument(id) }
+                target.performPreviewAction(itemAction, in: choice, entry: entry)
+                if itemAction == .open, let id = target.currentID { target.revealDocument(id) }
             }
             return
         }
@@ -132,7 +132,8 @@ extension WorkspaceApplication {
             switch action {
             case .open(let choice):
                 let opened = try await library.openChoice(choice)
-                try replace(owner, with: opened, entry: entry, library: library)
+                try replace(owner, with: opened, entry: itemAction == .open ? entry : nil, library: library)
+                if itemAction != .open { owner.performPreviewAction(itemAction, in: choice, entry: entry) }
                 if choice.remote == nil { refreshExplorer(library) }
             case .create(let name, let organization):
                 guard !library.offline else { throw WorkspaceIssue("인터넷 연결 후 다시 시도하세요.") }
@@ -181,5 +182,22 @@ extension WorkspaceApplication {
             configure(owner, library: library)
         }
         try authorize(owner, library: library)
+    }
+}
+
+private extension WorkspaceWindow {
+    // The catalog and folder contents may have changed while the workspace was opening.
+    func performPreviewAction(_ action: WorkspaceAction, in choice: WorkspaceChoice, entry: WorkspaceEntry?) {
+        guard remoteID == choice.id, panel.activeOrganizationID == choice.organizationID,
+              !importing, window?.attachedSheet == nil else { NSSound.beep(); return }
+        if let entry {
+            guard let current = entries.first(where: { $0.id == entry.id && $0.kind == entry.kind }) else {
+                showError(WorkspaceIssue("선택한 항목을 찾을 수 없습니다. 탐색기를 새로 고쳐 주세요."))
+                return
+            }
+            performAction(action, current)
+        } else if action != .open {
+            performAction(action, nil)
+        }
     }
 }

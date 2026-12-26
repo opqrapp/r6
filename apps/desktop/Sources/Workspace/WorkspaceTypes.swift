@@ -89,7 +89,7 @@ struct WorkspaceSnapshot {
 
 enum WorkspaceAction {
     case newDocument, newFolder, addFile, importOutline
-    case open, rename, move, replaceFile, attach, link
+    case open, togglePin, rename, move, replaceFile, attach, link
 }
 
 struct WorkspaceIssue: LocalizedError {

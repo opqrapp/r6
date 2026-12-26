@@ -62,8 +62,7 @@ extension WorkspaceWindow {
     @objc func importOutline(_ sender: Any?) { addToSelection(.importOutline) }
 
     private func addToSelection(_ action: WorkspaceAction) {
-        guard sidebar.selectedSpace == nil,
-              panel.organizationID == nil || panel.organizationID == panel.activeOrganizationID else {
+        guard canAddToSelection else {
             showError(WorkspaceIssue("항목을 추가할 워크스페이스의 문서를 먼저 열어 주세요."))
             return
         }
@@ -71,7 +70,7 @@ extension WorkspaceWindow {
     }
 
     func performAction(_ action: WorkspaceAction, _ entry: WorkspaceEntry?) {
-        guard canOrganize || action == .open else { NSSound.beep(); return }
+        guard canOrganize || action == .open || action == .togglePin else { NSSound.beep(); return }
         let parent = entry?.kind == .folder ? entry?.id : entry?.parent
         do {
             switch action {
@@ -86,6 +85,8 @@ extension WorkspaceWindow {
             case .open:
                 if let entry, entry.kind == .document { try openDocument(entry.id) }
                 else if let entry { openAttachment(.init(type: .link, fileID: entry.id, name: entry.name)) }
+            case .togglePin:
+                if let entry, entry.kind == .document { togglePin(.document(entry.id)) }
             case .rename:
                 guard let entry, let name = askName("이름 변경", initial: entry.name, button: "변경") else { return }
                 try store.update(entry.id, name: name, parent: entry.parent)

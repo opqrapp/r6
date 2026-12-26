@@ -4,6 +4,7 @@ final class SidebarTree: NSOutlineView {
     static let disclosureInset: CGFloat = 23
 
     weak var sidebar: WorkspaceSidebar?
+    private(set) var reloadingItems = false
     private var lastRightEdge: CGFloat = 0
     private var rightEdge: CGFloat { enclosingScrollView?.contentView.bounds.maxX ?? visibleRect.maxX }
 
@@ -28,7 +29,48 @@ final class SidebarTree: NSOutlineView {
         rowHeight = 26
         indentationPerLevel = 13
         allowsEmptySelection = true
-        setAccessibilityLabel("워크스페이스 탐색기")
+        setAccessibilityLabel("파일 탐색기")
+    }
+
+    // AppKit can send expansion notifications while reloading an already expanded workspace.
+    func reloadContents(of space: SidebarSpace? = nil) {
+        reloadingItems = true
+        defer { reloadingItems = false }
+        if let space { reloadItem(space, reloadChildren: true) }
+        else { reloadData() }
+    }
+
+    func rememberExpansion(of node: Any) {
+        if let organization = node as? SidebarOrganization {
+            organization.expandedSpaces = Set(organization.spaces.compactMap {
+                isItemExpanded($0) ? $0.choice?.id : nil
+            })
+            return
+        }
+        let folder = node as? SidebarItem
+        guard let space = (node as? SidebarSpace) ?? folder?.space, !space.items.isEmpty else { return }
+        let parent = folder?.entry.id
+        let expanded = Set((space.children[parent] ?? []).compactMap { child in
+            isItemExpanded(child) ? child.entry.id : nil
+        })
+        space.expandedChildren[parent] = expanded.isEmpty ? nil : expanded
+    }
+
+    func restoreExpansion(of node: Any) {
+        if let organization = node as? SidebarOrganization {
+            for space in organization.spaces {
+                guard let id = space.choice?.id, organization.expandedSpaces.contains(id) else { continue }
+                expandItem(space)
+            }
+            organization.expandedSpaces.removeAll()
+            return
+        }
+        let folder = node as? SidebarItem
+        guard let space = (node as? SidebarSpace) ?? folder?.space, !space.items.isEmpty,
+              let expanded = space.expandedChildren.removeValue(forKey: folder?.entry.id) else { return }
+        for child in space.children[folder?.entry.id] ?? [] where expanded.contains(child.entry.id) {
+            expandItem(child)
+        }
     }
 
     func fitColumn() {

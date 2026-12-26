@@ -30,7 +30,6 @@ extension WorkspaceWindow {
         panel.controller = self
         rail.connect(to: self)
         sidebar.isPinned = { [weak self] id in self?.navigation.pins.contains(.document(id)) == true }
-        sidebar.onTogglePin = { [weak self] entry in self?.togglePin(.document(entry.id)) }
         sidebar.onMove = { [weak self] entry, parent in
             guard let self, self.canOrganize else { return }
             do {
@@ -118,9 +117,6 @@ extension WorkspaceWindow {
     }
 
     func revealDocument(_ id: String) {
-        if let org = panel.activeOrganizationID, panel.organizationID != org {
-            panel.onExplorerAction?(.organization(org))
-        }
         temporarilyRevealed = false
         panel.show(.pins)
         sidebarItem?.isCollapsed = false

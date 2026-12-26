@@ -2,7 +2,8 @@ import AppKit
 
 extension WorkspaceWindow: NSMenuItemValidation {
     var canAddToSelection: Bool {
-        canOrganize && sidebar.selectedSpace == nil && sidebar.activeSpaceVisible
+        canOrganize && visiblePanel != .organizations && sidebar.activeSpaceVisible
+            && sidebar.selectedOrganizationID == nil && sidebar.selectedSpace == nil
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {

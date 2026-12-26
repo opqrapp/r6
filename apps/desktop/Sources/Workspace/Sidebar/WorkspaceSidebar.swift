@@ -3,13 +3,13 @@ import AppKit
 final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     var onExpand: ((WorkspaceChoice) -> Void)?
     var onCollapse: ((WorkspaceChoice) -> Void)?
-    var onOpenSpace: ((WorkspaceChoice, WorkspaceEntry?) -> Void)?
+    var onSpaceAction: ((WorkspaceChoice, WorkspaceAction, WorkspaceEntry?) -> Void)?
+    var onOrganizationMenu: ((String) -> NSMenu)?
     var onWorkspaceMenu: ((WorkspaceChoice) -> NSMenu)?
     var onAction: ((WorkspaceAction, WorkspaceEntry?) -> Void)?
     var onMove: ((WorkspaceEntry, String?) -> Void)?
     var canOrganize = true
     var isPinned: ((String) -> Bool)?
-    var onTogglePin: ((WorkspaceEntry) -> Void)?
     var onSelect: (() -> Void)?
     var shortcutDocument: WorkspaceEntry? {
         didSet {
@@ -23,7 +23,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     var name: String
-    private var reloading = false
+    private var restoringSelection = false
     private let scroll = NSScrollView()
     let tree = SidebarTree()
     private var currentID: String?
@@ -31,7 +31,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     private(set) var activeSpaceID: String?
     private(set) var active = SidebarSpace()
     private var spaces: [String: SidebarSpace] = [:]
-    private var roots: [SidebarSpace] = []
+    private var roots: [SidebarOrganization] = []
     private var offline = false
     private let empty = SidebarNotice()
     var activeSpaceVisible: Bool {
@@ -71,13 +71,17 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         if let selectID, activeSpaceVisible { selected = active.items[selectID] }
         else { selected = node(at: tree.selectedRow) }
         let origin = scroll.documentVisibleRect.origin
-        reloading = true
+        restoringSelection = true
         defer {
             if selectID == nil { tree.scroll(origin) }
-            reloading = false
+            restoringSelection = false
         }
-        tree.reloadData()
-        if activeSpaceVisible && activeSpaceID != nil && (expandRoot || selectID != nil) { tree.expandItem(active) }
+        tree.reloadContents()
+        if activeSpaceVisible, expandRoot || selectID != nil,
+           let organization = roots.first(where: { $0.id == active.choice?.organizationID }) {
+            tree.expandItem(organization)
+            tree.expandItem(active)
+        }
         tree.fitColumn()
         guard let selected else { tree.deselectAll(nil); return }
         if selectID != nil, let item = selected as? SidebarItem, item.space === active {
@@ -110,6 +114,10 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     private func children(of item: Any?) -> [NSObject] {
+        if let organization = item as? SidebarOrganization {
+            if organization.spaces.isEmpty { return [organization.notice] }
+            return organization.spaces
+        }
         if let group = item as? SidebarSpace {
             if let entries = group.children[nil] { return entries }
             return [group.notice]
@@ -129,7 +137,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
-        item is SidebarSpace || (item as? SidebarItem)?.entry.kind == .folder
+        item is SidebarOrganization || item is SidebarSpace || (item as? SidebarItem)?.entry.kind == .folder
     }
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
@@ -137,36 +145,23 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     func outlineViewItemWillCollapse(_ notification: Notification) {
-        guard let node = notification.userInfo?["NSObject"] else { return }
-        let expanded = Set(children(of: node).compactMap { child in
-            tree.isItemExpanded(child) ? (child as? SidebarItem)?.entry.id : nil
-        })
-        (node as? SidebarItem)?.expandedChildren = expanded
-        (node as? SidebarSpace)?.expandedChildren = expanded
+        guard !tree.reloadingItems, let node = notification.userInfo?["NSObject"] else { return }
+        tree.rememberExpansion(of: node)
     }
 
     func outlineViewItemDidExpand(_ notification: Notification) {
-        guard let node = notification.userInfo?["NSObject"] else { return }
-        restoreExpansion(node)
+        guard !tree.reloadingItems, let node = notification.userInfo?["NSObject"] else { return }
+        tree.restoreExpansion(of: node)
         tree.fitColumn()
-        if !reloading, let group = node as? SidebarSpace, group !== active, let choice = group.choice {
+        if let group = node as? SidebarSpace, group !== active, let choice = group.choice {
             onExpand?(choice)
         }
     }
 
-    private func restoreExpansion(_ node: Any) {
-        if let space = node as? SidebarSpace, space.items.isEmpty { return }
-        let expanded = (node as? SidebarItem)?.expandedChildren ?? (node as? SidebarSpace)?.expandedChildren ?? []
-        for case let child as SidebarItem in children(of: node) where expanded.contains(child.entry.id) {
-            tree.expandItem(child)
-        }
-        (node as? SidebarItem)?.expandedChildren.removeAll()
-        (node as? SidebarSpace)?.expandedChildren.removeAll()
-    }
-
     func outlineViewItemDidCollapse(_ notification: Notification) {
+        guard !tree.reloadingItems else { return }
         tree.fitColumn()
-        if !reloading, let group = notification.userInfo?["NSObject"] as? SidebarSpace,
+        if let group = notification.userInfo?["NSObject"] as? SidebarSpace,
            group !== active, let choice = group.choice {
             onCollapse?(choice)
             group.update([], message: "불러오는 중…")
@@ -174,6 +169,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     func outlineView(_ outlineView: NSOutlineView, objectValueFor tableColumn: NSTableColumn?, byItem item: Any?) -> Any? {
+        if let organization = item as? SidebarOrganization { return organization.title }
         if let space = item as? SidebarSpace { return space.choice?.name ?? name }
         if let notice = item as? SidebarNotice { return notice.text }
         return (item as? SidebarItem)?.entry.name
@@ -181,7 +177,9 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         let cell = tree.makeView(withIdentifier: SidebarCell.key, owner: self) as? SidebarCell ?? SidebarCell()
-        if let space = item as? SidebarSpace {
+        if let organization = item as? SidebarOrganization {
+            cell.showOrganization(organization)
+        } else if let space = item as? SidebarSpace {
             cell.showSpace(space, name: space.choice?.name ?? name, current: space === active, offline: offline)
             cell.onMenu = { [weak self, weak space] sender in
                 guard let self, let space else { return }
@@ -196,7 +194,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     func outlineViewSelectionDidChange(_ notification: Notification) {
-        guard !reloading, tree.selectedRow >= 0 else { return }
+        guard !restoringSelection, !tree.reloadingItems, tree.selectedRow >= 0 else { return }
         shortcutDocument = nil
         onSelect?()
     }
@@ -218,7 +216,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     func activate(row: Int, openFile: Bool) {
-        if let root = node(at: row) as? SidebarSpace {
+        if let root = node(at: row), root is SidebarOrganization || root is SidebarSpace {
             if tree.isItemExpanded(root) { tree.collapseItem(root) }
             else { tree.expandItem(root) }
             return
@@ -226,7 +224,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         guard let item = item(at: row) else { return }
         if item.space !== active, item.entry.kind != .folder {
             if let choice = item.space?.choice, item.entry.kind == .document || openFile {
-                onOpenSpace?(choice, item.entry)
+                onSpaceAction?(choice, .open, item.entry)
             }
             return
         }
@@ -243,28 +241,51 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 }
 
 extension WorkspaceSidebar {
+    var selectedOrganizationID: String? {
+        (node(at: tree.selectedRow) as? SidebarOrganization)?.id
+    }
+
+    func revealOrganization(_ id: String) {
+        guard let root = roots.first(where: { $0.id == id }) else { return }
+        tree.expandItem(root)
+        let row = tree.row(forItem: root)
+        guard row >= 0 else { return }
+        tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        let frame = tree.rect(ofRow: row)
+        tree.scrollToVisible(NSRect(x: 0, y: frame.minY, width: tree.visibleRect.width, height: frame.height))
+    }
+
     var selectedSpace: WorkspaceChoice? {
         let space = (node(at: tree.selectedRow) as? SidebarSpace) ?? item(at: tree.selectedRow)?.space
         return space === active ? nil : space?.choice
     }
 
-    func configure(choices: [WorkspaceChoice], currentID: String, offline: Bool) {
+    func configure(profile: AccountProfile, choices: [WorkspaceChoice], currentID: String, offline: Bool) {
         let previous = active
         var existing = spaces
         let wasVisible = activeSpaceVisible
         existing[activeSpaceID ?? currentID] = active
-        roots = []
+        let existingRoots = Dictionary(uniqueKeysWithValues: roots.map { ($0.id, $0) })
+        let grouped = Dictionary(grouping: choices, by: \.organizationID)
         spaces = [:]
-        for choice in choices where spaces[choice.id] == nil {
-            let group = existing[choice.id] ?? SidebarSpace()
-            group.choice = choice
-            if choice.id != currentID, existing[choice.id] == nil {
-                group.update([], message: "불러오는 중…")
+        roots = profile.organizations.map { organization in
+            let root = existingRoots[organization.id] ?? SidebarOrganization(id: organization.id)
+            root.title = profile.organizationTitle(organization)
+            root.personal = profile.personalOrganizationID == root.id
+            root.notice.text = offline ? "저장된 워크스페이스가 없습니다." : "워크스페이스가 없습니다."
+            root.spaces = []
+            for choice in grouped[root.id] ?? [] where spaces[choice.id] == nil {
+                let group = existing[choice.id] ?? SidebarSpace()
+                group.choice = choice
+                if choice.id != currentID, existing[choice.id] == nil {
+                    group.update([], message: "불러오는 중…")
+                }
+                spaces[choice.id] = group
+                root.spaces.append(group)
             }
-            spaces[choice.id] = group
-            roots.append(group)
+            return root
         }
-        empty.text = offline ? "저장된 워크스페이스가 없습니다." : "워크스페이스가 없습니다."
+        empty.text = "조직이 없습니다."
         for (id, group) in existing where spaces[id] == nil {
             if let choice = group.choice { onCollapse?(choice) }
         }
@@ -285,8 +306,8 @@ extension WorkspaceSidebar {
         guard let group = spaces[id], group !== active, tree.isItemExpanded(group) else { return }
         group.update(entries, message: error ?? "빈 워크스페이스", failed: error != nil)
         let origin = scroll.documentVisibleRect.origin
-        tree.reloadItem(group, reloadChildren: true)
-        restoreExpansion(group)
+        tree.reloadContents(of: group)
+        tree.restoreExpansion(of: group)
         tree.fitColumn()
         tree.scroll(origin)
     }

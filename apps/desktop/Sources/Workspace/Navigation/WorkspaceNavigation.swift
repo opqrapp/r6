@@ -70,10 +70,18 @@ final class WorkspaceNavigation {
     private(set) var pins: [SidebarTarget]
     private(set) var recent: [String]
 
+    private static func pinKey(_ id: String) -> String { "r6.pins." + id }
+
+    static func isPinned(_ documentID: String, in copy: WorkspaceCopy?) -> Bool {
+        guard let copy else { return false }
+        let pins = UserDefaults.standard.stringArray(forKey: pinKey(copy.localID))
+        return pins?.contains(SidebarTarget.document(documentID).preference) == true
+    }
+
     init(store: WorkspaceStore, defaults: UserDefaults = .standard) {
         self.store = store
         self.defaults = defaults
-        pinKey = "r6.pins." + store.id
+        pinKey = Self.pinKey(store.id)
         recentKey = "r6.recent." + store.id
         var seen = Set<SidebarTarget>()
         let stored = defaults.stringArray(forKey: pinKey) ?? []
