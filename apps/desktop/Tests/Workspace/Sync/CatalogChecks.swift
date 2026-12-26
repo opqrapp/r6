@@ -123,6 +123,17 @@ private func checkDefaultCopy(_ library: WorkspaceLibrary, sync: Bool) async thr
               try opened.store.entries().first?.id == document.id else {
             throw WorkspaceIssue("최근에 연 다른 공간이나 비교용 사본이 기본 공간을 대신했습니다.")
         }
+        if sync && offline {
+            // The connection can return before the next catalog refresh.
+            let verified = try await fresh.verifiedWorkspace(remote.id)
+            let restored = try await fresh.download(verified, to: fresh.destination("재연결 후 비교용"))
+            guard restored.store.id != primary.id, restored.binding == opened.binding,
+                  try restored.store.entries() == primary.entries(),
+                  fresh.choices.first(where: { $0.id == remote.id })?.copy?.localID == primary.id else {
+                throw WorkspaceIssue("재연결 후 서버판이 열리지 않거나 기본 사본이 바뀌었습니다.")
+            }
+            print("오프라인에서 재연결 직후 서버판 따로 가져오기 통과")
+        }
     }
     print("기본 공간 첫 수신과 온라인·오프라인에서 같은 사본 복원 통과")
 }

@@ -46,7 +46,7 @@ extension WorkspaceLibrary {
     }
 
     func open(_ location: URL, asDefault remoteDefault: AccountWorkspace? = nil,
-              asRecovery: Bool? = nil, confirm: (String) -> Bool) async throws -> OpenWorkspace {
+              downloadedAsRecovery: Bool? = nil, confirm: (String) -> Bool) async throws -> OpenWorkspace {
         try Task.checkCancellation()
         let url = try WorkspaceStore.packageRoot(at: location)
         let lease = try WorkspaceLease(url: url)
@@ -62,11 +62,13 @@ extension WorkspaceLibrary {
         let known = copies.first { $0.path == url.path && $0.remoteID == existing.workspace }
         var title = remoteDefault?.name ?? known?.name
         var access = remoteDefault?.access ?? known?.access
+        // A download can finish after reconnecting, before the catalog notices.
+        let downloaded = downloadedAsRecovery != nil
         let target: SyncBinding
         if let remoteDefault {
             target = try binding(for: remoteDefault)
             guard existing == target else { throw WorkspaceStoreError.conflict }
-        } else if offline {
+        } else if offline && !downloaded {
             guard let known, known.organizationID == existing.account?.organizationID else {
                 throw WorkspaceIssue("처음 여는 사본은 인터넷 연결 후 확인해야 합니다.")
             }
@@ -98,12 +100,12 @@ extension WorkspaceLibrary {
         }
         let store = try WorkspaceStore(url: url, create: false)
         if existing.account != nil, known?.localID != store.id {
-            guard !offline, remoteDefault == nil || known == nil else { throw WorkspaceStoreError.conflict }
+            guard !offline || downloaded, remoteDefault == nil || known == nil else { throw WorkspaceStoreError.conflict }
             guard confirm("이 위치의 사본을 연결하면 미전송 편집도 이 조직에 전송됩니다.") else {
                 throw CancellationError()
             }
         }
-        let recovery = asRecovery ?? known?.isRecovery ?? copies.contains {
+        let recovery = downloadedAsRecovery ?? known?.isRecovery ?? copies.contains {
             $0.remoteID == existing.workspace && $0.path != url.path && $0.isRecovery != true
         }
         try remember(WorkspaceCopy(name: title ?? store.name, path: store.url.path, localID: store.id,
@@ -129,6 +131,6 @@ extension WorkspaceLibrary {
         let endpoint = try SyncEndpoint(api: api, binding: binding(for: workspace))
         try await SyncDownload.save(endpoint, to: url)
         try Task.checkCancellation()
-        return try await open(url, asRecovery: asRecovery, confirm: { _ in true })
+        return try await open(url, downloadedAsRecovery: asRecovery, confirm: { _ in true })
     }
 }
