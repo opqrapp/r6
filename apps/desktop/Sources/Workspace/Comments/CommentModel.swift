@@ -1,0 +1,165 @@
+import Foundation
+
+enum CommentDelivery: String, Sendable {
+    case sent, pending, failed
+}
+
+struct CommentMessage: Equatable, Sendable {
+    let id: String
+    let authorID: String
+    let authorEmail: String
+    let createdAt: Date
+    fileprivate(set) var body: String
+    fileprivate(set) var mentions: [String]
+    fileprivate(set) var delivery: CommentDelivery
+    fileprivate(set) var edited = false
+    fileprivate(set) var deleted = false
+    fileprivate var seen: Bool
+}
+
+struct CommentThread: Equatable, Sendable {
+    let id: String
+    let documentID: String
+    let anchor: CommentAnchor
+    private(set) var messages: [CommentMessage] = []
+    private(set) var resolved = false
+    private(set) var delivery = CommentDelivery.sent
+    private let userID: String
+    private var positions: [String: Int] = [:]
+
+    init(id: String, documentID: String, anchor: CommentAnchor, userID: String) {
+        self.id = id
+        self.documentID = documentID
+        self.anchor = anchor
+        self.userID = userID
+    }
+
+    var received: Bool { hasReceived(unreadOnly: false) }
+    var unread: Bool { hasReceived(unreadOnly: true) }
+
+    private func hasReceived(unreadOnly: Bool) -> Bool {
+        var participating = false
+        for message in messages where !message.deleted {
+            if message.authorID == userID {
+                if message.delivery != .failed { participating = true }
+            } else if (!unreadOnly || !message.seen) && (participating || message.mentions.contains(userID)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    mutating func apply(_ event: CommentEvent, delivery: CommentDelivery, seen: Bool) throws {
+        let operation = event.operation
+        guard operation.documentID == documentID, operation.threadID == id,
+              (operation.anchor != nil) == messages.isEmpty else { throw WorkspaceStoreError.corrupt }
+        if delivery == .failed || self.delivery == .sent { self.delivery = delivery }
+        if let status = operation.resolved {
+            if delivery != .failed { resolved = status }
+        } else if let target = operation.targetID {
+            guard let index = positions[target], messages[index].authorID == event.authorID else {
+                throw WorkspaceStoreError.corrupt
+            }
+            // A deletion received while our edit was offline must never resurrect its target.
+            if messages[index].deleted { return }
+            messages[index].delivery = delivery
+            if operation.deleted == true {
+                guard delivery != .failed else { return }
+                messages[index].deleted = true
+                messages[index].edited = false
+                messages[index].body = "삭제된 댓글"
+                messages[index].mentions = []
+            } else if let body = operation.body {
+                if operation.mentions.contains(userID) && !messages[index].mentions.contains(userID) {
+                    messages[index].seen = seen
+                }
+                messages[index].edited = true
+                messages[index].body = body
+                messages[index].mentions = operation.mentions
+            }
+        } else {
+            guard let body = operation.body else { throw WorkspaceStoreError.corrupt }
+            positions[operation.id] = messages.count
+            messages.append(CommentMessage(id: operation.id, authorID: event.authorID, authorEmail: event.authorEmail,
+                                           createdAt: event.createdAt, body: body, mentions: operation.mentions,
+                                           delivery: delivery, seen: seen))
+        }
+    }
+}
+
+/// Only these fields can be submitted. Identity, sequence and time come from the server.
+struct CommentOperation: Codable, Equatable, Sendable {
+    let id: String
+    let threadID: String
+    let documentID: String
+    var anchor: CommentAnchor?
+    var body: String?
+    var mentions: [String] = []
+    var resolved: Bool?
+    var targetID: String?
+    var deleted: Bool?
+
+    func validate() throws {
+        guard [id, threadID, documentID].allSatisfy({ UUID(uuidString: $0)?.uuidString == $0 }),
+              (id == threadID) == (anchor != nil), anchor?.isValid != false else {
+            throw WorkspaceIssue("선택한 문장을 확인하세요. 댓글은 최대 64개 행, 16 KiB까지 선택할 수 있습니다.")
+        }
+        if let targetID {
+            guard UUID(uuidString: targetID)?.uuidString == targetID, targetID != id,
+                  anchor == nil, resolved == nil else { throw SyncFailure.invalid }
+        }
+        if let deleted, !deleted || targetID == nil { throw SyncFailure.invalid }
+        if resolved != nil || deleted != nil {
+            guard anchor == nil, body == nil, mentions.isEmpty else { throw SyncFailure.invalid }
+            return
+        }
+        guard let body, body.utf8.count <= 16 << 10, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              body.unicodeScalars.allSatisfy({ scalar in
+                  scalar.value == 9 || scalar.value == 10 || scalar.properties.generalCategory != .control
+              }) else {
+            throw WorkspaceIssue("댓글 내용을 확인하세요. 공백 이외의 글자를 포함해 최대 16 KiB까지 쓸 수 있습니다.")
+        }
+        guard mentions.count <= 16, Set(mentions).count == mentions.count,
+              mentions.allSatisfy({ UUID(uuidString: $0)?.uuidString == $0 }) else {
+            throw WorkspaceIssue("댓글 하나에 최대 16명을 멘션할 수 있습니다.")
+        }
+    }
+}
+
+struct CommentEvent: Codable, Sendable {
+    let operation: CommentOperation
+    let seq: Int64
+    let authorID: String
+    let authorEmail: String
+    let createdAt: Date
+
+    init(operation: CommentOperation, author: CommentMember) {
+        self.operation = operation
+        seq = 0
+        authorID = author.userID
+        authorEmail = author.email
+        createdAt = Date()
+    }
+
+    private enum CodingKeys: CodingKey { case seq, authorID, authorEmail, createdAt }
+
+    init(from decoder: Decoder) throws {
+        operation = try CommentOperation(from: decoder)
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        seq = try fields.decode(Int64.self, forKey: .seq)
+        authorID = try fields.decode(String.self, forKey: .authorID)
+        authorEmail = try fields.decode(String.self, forKey: .authorEmail)
+        createdAt = try fields.decode(Date.self, forKey: .createdAt)
+        guard seq >= 0, CommentMember(userID: authorID, email: authorEmail).isValid else { throw SyncFailure.invalid }
+        try operation.validate()
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try operation.encode(to: encoder)
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(seq, forKey: .seq)
+        try fields.encode(authorID, forKey: .authorID)
+        try fields.encode(authorEmail, forKey: .authorEmail)
+        try fields.encode(createdAt, forKey: .createdAt)
+    }
+}
