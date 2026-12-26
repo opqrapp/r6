@@ -302,8 +302,15 @@ final class WorkspaceLibrary {
         // A confirmed loss takes effect even if Keychain or the next catalog page fails.
         let ids = Set(items.filter { lost.contains($0.organizationID) }.compactMap(\.remoteID))
         denied.formUnion(ids)
+        let checks = ids.map { ($0, workspaceChecks.begin($0)) }
         // Closing the last editor can cancel this task. Let the session persist the change first.
-        defer { if !lost.isEmpty { onMembershipLoss?(ids) } }
+        defer {
+            // Another window can confirm a new grant even if caching it offline fails.
+            let remaining = Set(checks.compactMap { id, check in
+                workspaceChecks.finish(check) ? id : nil
+            })
+            if !lost.isEmpty && (ids.isEmpty || !remaining.isEmpty) { onMembershipLoss?(remaining) }
+        }
         try await api.onProfile?(api, current)
     }
 
@@ -315,8 +322,8 @@ final class WorkspaceLibrary {
         if joined { groups.append(group) }
         let next = AccountProfile(userID: profile.userID, email: profile.email,
                                   personalOrganizationID: profile.personalOrganizationID, organizations: groups)
+        assert(next.organizations.contains(where: { $0.id == group.id }) == joined)
         try await applyProfile(next)
-        assert(profile.organizations.contains(group) == joined)
     }
 
     func refreshForAccessCheck() async throws {

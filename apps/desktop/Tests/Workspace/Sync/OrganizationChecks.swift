@@ -44,6 +44,8 @@ func checkOrganizationManagement(owner: WorkspaceLibrary, directory: URL) async 
     if sync {
         try await checkOrganizationEditor(opened, owner: owner, other: other)
         try await checkRevocationDuringRefresh(other, workspace: opened.binding.workspace)
+        try await checkRejoinDuringProfileSave(other, owner: owner.api, groupID: group.id,
+                                              workspace: opened.binding.workspace)
     } else {
         guard other.choices.isEmpty else { throw WorkspaceIssue("미게시 공간이 다른 멤버에게 노출되었습니다.") }
     }
@@ -202,6 +204,86 @@ private func checkRevocationDuringRefresh(_ member: WorkspaceLibrary, workspace:
     guard library.choices.contains(where: { $0.id == workspace && $0.copy != nil }) else {
         throw WorkspaceIssue("새 요청으로 확인한 조직 멤버의 접근 권한이 복구되지 않았습니다.")
     }
+}
+
+@MainActor
+private func checkRejoinDuringProfileSave(_ member: WorkspaceLibrary, owner: AccountAPI, groupID: String,
+                                          workspace: String) async throws {
+    guard let group = member.profile.organizationsByID[groupID], group.role == "member" else {
+        throw SyncFailure.invalid
+    }
+    for leaving in [false, true] {
+        var api = member.api
+        weak var pending: WorkspaceLibrary?
+        api.onProfile = { _, profile in
+            guard let current = pending else { return }
+            pending = nil
+            guard profile.organizationsByID[groupID] == nil,
+                  !current.copies.contains(where: { $0.remoteID == workspace }) else { throw SyncFailure.invalid }
+            // Another window confirms the new membership before the earlier save returns.
+            _ = try await owner.addOrganizationMember(profile.email, to: groupID)
+            try await current.refreshForAccessCheck()
+        }
+        let library = try WorkspaceLibrary(api: api, profile: member.profile, offline: false)
+        var closed = Set<String>()
+        library.onMembershipLoss = { closed.formUnion($0) }
+        pending = library
+        if leaving {
+            try await api.leaveOrganization(groupID)
+            try await library.recordMembership(group, joined: false)
+        } else {
+            _ = try await owner.removeOrganizationMember(api.userID, from: groupID)
+            try await library.refresh()
+        }
+        guard pending == nil, !closed.contains(workspace), library.profile.organizations.contains(group),
+              library.choices.first(where: { $0.id == workspace })?.copy?.access?.inherited == true else {
+            throw WorkspaceIssue("이전 멤버십 해제 알림이 재가입을 확인한 워크스페이스를 닫았습니다.")
+        }
+    }
+    print("내보내기·탈퇴 프로필 저장 중 다른 창에서 재가입을 확인한 공간 유지 통과")
+    try await checkReinvitedViewerCache(member, owner: owner, groupID: groupID, workspace: workspace)
+}
+
+@MainActor
+private func checkReinvitedViewerCache(_ member: WorkspaceLibrary, owner: AccountAPI, groupID: String,
+                                        workspace: String) async throws {
+    guard let copy = member.copies.first(where: { $0.remoteID == workspace }) else { throw SyncFailure.invalid }
+    var api = member.api
+    weak var pending: WorkspaceLibrary?
+    api.onProfile = { _, profile in
+        guard let current = pending else { return }
+        pending = nil
+        let scope = ShareScope(workspace: workspace, document: nil)
+        _ = try await owner.share(scope, with: profile.email, as: .viewer)
+        // The new grant is valid online even if the old offline copy must stay hidden.
+        let root = copy.url.deletingLastPathComponent().deletingLastPathComponent()
+        let link = root.appending(component: "재초대 목록 저장 실패")
+        try FileManager.default.linkItem(at: root.appending(component: "copies.json"), to: link)
+        defer { try? FileManager.default.removeItem(at: link) }
+        do {
+            try await current.refreshForAccessCheck()
+            throw SyncFailure.invalid
+        } catch is WorkspaceIssue {}
+    }
+    let library = try WorkspaceLibrary(api: api, profile: member.profile, offline: false)
+    var closed = Set<String>()
+    library.onMembershipLoss = { closed.formUnion($0) }
+    pending = library
+    _ = try await owner.removeOrganizationMember(api.userID, from: groupID)
+    try await library.refresh()
+    let offline = try WorkspaceLibrary(api: member.api, profile: member.profile, offline: true)
+    guard pending == nil, !closed.contains(workspace),
+          library.available.first(where: { $0.id == workspace })?.role == .viewer,
+          !offline.copies.contains(where: { $0.remoteID == workspace }) else {
+        throw WorkspaceIssue("목록 저장 실패 후 재초대된 열람 창 또는 오프라인 사본의 권한이 다릅니다.")
+    }
+    _ = try await owner.addOrganizationMember(member.profile.email, to: groupID)
+    try await library.refresh()
+    let restored = try WorkspaceLibrary(api: member.api, profile: library.profile, offline: true)
+    guard restored.copies.first(where: { $0.remoteID == workspace })?.access?.inherited == true else {
+        throw WorkspaceIssue("재가입 후 목록을 저장했지만 오프라인 사본을 다시 열 수 없습니다.")
+    }
+    print("재초대된 열람 창 유지와 목록 저장 실패 시 오프라인 권한 차단·복구 통과")
 }
 
 @MainActor
