@@ -89,8 +89,14 @@ final class OrganizationSidebar: NSView {
         progress.frame = refresh.frame.insetBy(dx: 5, dy: 5)
         let rows = min(CGFloat(groups.count), max(2, floor(h / 120)))
         let inset = groups.isEmpty ? 0 : directory.rect(ofRow: 0).minY
-        groupScroll.frame = NSRect(x: 0, y: 38, width: w, height: rows * directory.rowHeight + 2 * inset)
+        let height = rows * directory.rowHeight + 2 * inset
+        let row = directory.selectedRow
+        // Keep the active organization in sight without undoing a user's scroll to another group.
+        let keepVisible = height < groupScroll.frame.height && groups.indices.contains(row)
+            && directory.visibleRect.intersects(directory.rect(ofRow: row))
+        groupScroll.frame = NSRect(x: 0, y: 38, width: w, height: height)
         directory.sizeLastColumnToFit()
+        if keepVisible { directory.scrollRowToVisible(row) }
         separator.frame = NSRect(x: 14, y: groupScroll.frame.maxY + 5, width: width, height: 1)
         let spaceWidth = newSpace.isHidden ? width : max(0, width - 29)
         spaces.frame = NSRect(x: 14, y: separator.frame.maxY + 7, width: spaceWidth, height: 26)

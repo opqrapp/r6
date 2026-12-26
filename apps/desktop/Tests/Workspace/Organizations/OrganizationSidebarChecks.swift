@@ -23,6 +23,7 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
           view.add.isHidden, view.exit.isHidden, view.create.isEnabled, view.newSpace.isEnabled else {
         throw WorkspaceIssue("개인 조직의 멤버 목록이나 관리 버튼 상태가 잘못됐습니다.")
     }
+    try checkOrganizationResize(owner, api: library.api)
 
     view.create.performClick(nil)
     try await answerOrganizationSheet(window, "만들기", input: " \(name) ")
@@ -88,6 +89,39 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
         owner.rail.organizations.performClick(nil)
         await view.reading?.value
         try await checkMembershipPanel(app, owner: owner, peer: peer)
+    }
+}
+
+@MainActor
+private func checkOrganizationResize(_ owner: WorkspaceWindow, api: AccountAPI) throws {
+    let root = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let groups = (0..<12).map { AccountOrganization(id: UUID().uuidString, name: "팀 \($0)", role: "admin") }
+    let profile = AccountProfile(userID: api.userID, email: "test@example.invalid",
+                                 personalOrganizationID: groups[0].id, organizations: groups)
+    let library = try WorkspaceLibrary(api: api, profile: profile, offline: true, applicationSupport: root)
+    let panel = NavigationSidebar(name: "창 크기")
+    panel.controller = owner
+    panel.explorerLibrary = library
+    panel.organizationID = groups.last?.id
+    panel.show(.organizations)
+    let table = panel.organizations.directory
+    func resize(_ height: CGFloat) {
+        panel.setFrameSize(NSSize(width: 220, height: height))
+        panel.layoutSubtreeIfNeeded()
+    }
+    resize(840)
+    let row = groups.count - 1
+    table.scrollRowToVisible(row)
+    resize(340)
+    guard table.selectedRow == row, table.visibleRect.intersects(table.rect(ofRow: row)) else {
+        throw WorkspaceIssue("창을 줄이자 관리 중인 조직이 화면에서 사라졌습니다.")
+    }
+    resize(840)
+    table.scrollRowToVisible(0)
+    resize(340)
+    guard table.selectedRow == row, table.visibleRect.intersects(table.rect(ofRow: 0)) else {
+        throw WorkspaceIssue("다른 조직을 둘러보던 위치가 창 크기에 따라 바뀌었습니다.")
     }
 }
 
