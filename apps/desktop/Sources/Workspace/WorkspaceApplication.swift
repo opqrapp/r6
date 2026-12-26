@@ -7,6 +7,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     private var library: WorkspaceLibrary?
     private(set) var windows: [WorkspaceWindow] = []
     private var queued: [URL] = []
+    private var reopenRequested = false
     let outgoing = WorkspaceOutgoing()
     var catalogRefresh: Task<Void, Never>?
     private(set) var operation: Task<Void, Never>?
@@ -36,7 +37,10 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
 
     func applicationOpenUntitledFile(_ sender: NSApplication) -> Bool {
         if current == nil { session.showLogin() }
-        else if windows.isEmpty { openDefault() }
+        else if windows.isEmpty {
+            reopenRequested = true
+            processOpenRequests()
+        }
         return true
     }
 
@@ -53,12 +57,16 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     func application(_ sender: NSApplication, open urls: [URL]) {
         let supported = urls.lazy.filter { $0.isFileURL || DocumentLink($0) != nil }
         queued.append(contentsOf: supported.prefix(max(0, 32 - queued.count)))
-        if current == nil { session.showLogin() } else { nextFile() }
+        if current == nil { session.showLogin() } else { processOpenRequests() }
     }
 
-    private func nextFile() {
-        guard operation == nil, !queued.isEmpty, current != nil else { return }
-        openFile(queued.removeFirst())
+    private func processOpenRequests() {
+        guard current != nil else { return }
+        // Activating an existing window completes synchronously, without a task to resume the queue.
+        while operation == nil, !queued.isEmpty { openFile(queued.removeFirst()) }
+        guard operation == nil, reopenRequested else { return }
+        reopenRequested = false
+        openDefault()
     }
 
     private func cancelPending() {
@@ -71,6 +79,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         operation?.cancel()
         operation = nil
         queued.removeAll()
+        reopenRequested = false
         documents.cancelPending()
     }
 
@@ -95,7 +104,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
                 doc.showWindows()
             }
             let opening = documents.resumePending()
-            if !queued.isEmpty && windows.isEmpty { nextFile(); return }
+            if !queued.isEmpty && windows.isEmpty { processOpenRequests(); return }
             if opening && windows.isEmpty { return }
             if windows.isEmpty {
                 openDefault()
@@ -132,6 +141,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
                 } else if !(error is CancellationError) {
                     if windows.isEmpty && documents.documents.isEmpty {
                         operation = nil
+                        reopenRequested = false
                         retryOpening(error, library: library)
                         return
                     }
@@ -140,7 +150,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
             }
             guard !Task.isCancelled, current === library else { return }
             operation = nil
-            nextFile()
+            processOpenRequests()
         }
     }
 
@@ -155,6 +165,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         guard current === library else { return }
         if choice == .alertFirstButtonReturn { openDefault() }
         if choice == .alertSecondButtonReturn { logout(nil) }
+        if choice == .alertThirdButtonReturn { processOpenRequests() }
     }
 
     func present(_ opened: OpenWorkspace, library: WorkspaceLibrary) throws {

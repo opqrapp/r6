@@ -14,7 +14,7 @@ extension WorkspaceApplication: NSMenuItemValidation {
         panel.allowedContentTypes = [.r6Workspace, UTType(filenameExtension: "r6") ?? .json]
         panel.treatsFilePackagesAsDirectories = false
         guard panel.runModal() == .OK, let url = panel.url, current === library else { return }
-        openFile(url)
+        application(NSApp, open: [url])
     }
 
     func openDefault() {
@@ -111,7 +111,9 @@ extension WorkspaceApplication: NSMenuItemValidation {
             workspace.newWorkspaceDocument(sender)
         } else if NSApp.mainWindow?.windowController?.document is OutlineDocument {
             NSDocumentController.shared.newDocument(sender)
-        } else { openDefault() }
+        } else {
+            _ = applicationOpenUntitledFile(NSApp)
+        }
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {

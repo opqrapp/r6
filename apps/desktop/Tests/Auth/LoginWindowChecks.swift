@@ -49,8 +49,10 @@ func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
 
         try await checkWorkspaceExplorer(application, first: restored)
         try await checkOrganizationSidebar(application, owner: restored, peer: peer)
+        try await checkWindowRequests(application)
         if WorktreeProfile.current?.isSync == true {
             try await checkCancelledLogout(application, documents: documents)
+            try await checkDocumentLinkWithComparison(application)
         }
         application.logout(nil)
         for _ in 0..<200 {
