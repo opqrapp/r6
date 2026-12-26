@@ -244,6 +244,12 @@ private let sample = "가나다라마바사아자차카타파하"
     try view.verifySaved(before)
     precondition(view.selectedRange() == position)
 
+    // 27225/50. Undo after reopening a long document, then clear its
+    // wrapped final word. The viewport used to jump into the first long row.
+    try replay(8, "나jssqePZb")
+    check("clear final word after undo")
+    precondition(view.string.hasSuffix("\n가\n나\n") && view.selectedRange().location == view.string.utf16.count)
+
     // 316227767/6. A single-character undo can leave the next row unpainted, too.
     scroll.scrollerStyle = .overlay
     try replay(6, "BjUWNiUFZ")

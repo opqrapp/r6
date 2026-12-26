@@ -192,7 +192,11 @@ extension OutlineEditor {
             composition.pending = nil
             changeText(text, at: line.row, before: before, typing: typing)
             highlighting.committed(line, in: self)
-            if lines.last?.start == storage.length {
+            if suffix == 0, text.isEmpty, selectedRange() == NSRange(location: storage.length, length: 0) {
+                // Clearing the last wrapped paragraph can invalidate TextKit's
+                // height estimate after undo. Lay it out before revealing the caret.
+                finishLayout(scrollToCaret: true)
+            } else if lines.last?.start == storage.length {
                 repairTrailingBlank()
             } else if suffix == 0, !typing || before.start == 0,
                       visibleRect.maxY >= bounds.maxY - textContainerInset.height {
