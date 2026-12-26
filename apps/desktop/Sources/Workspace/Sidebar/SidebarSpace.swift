@@ -22,12 +22,22 @@ final class SidebarSpace: NSObject {
     var expandedChildren: Set<String> = []
     private(set) var items: [String: SidebarItem] = [:]
     private(set) var children: [String?: [SidebarItem]] = [:]
+    private var sortLocale = Locale.current
     let notice = SidebarNotice()
 
     func update(_ entries: [WorkspaceEntry], message: String = "빈 워크스페이스", failed: Bool = false) {
         notice.text = message
         notice.failed = failed
         // Preserve node identities so NSOutlineView can keep each branch expanded.
+        // Opening another document often changes only revisions and the current selection.
+        if entries.count == items.count, sortLocale == Locale.current, entries.allSatisfy({ entry in
+            guard let old = items[entry.id]?.entry else { return false }
+            return old.parent == entry.parent && old.kind == entry.kind && old.name.utf8.elementsEqual(entry.name.utf8)
+        }) {
+            for entry in entries { items[entry.id]?.entry = entry }
+            return
+        }
+        sortLocale = Locale.current
         var next: [String: SidebarItem] = [:]
         next.reserveCapacity(entries.count)
         for entry in entries {

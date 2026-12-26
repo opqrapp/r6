@@ -4,6 +4,12 @@ import AppKit
 final class OutlineDocument: NSDocument, NSWindowDelegate {
     private static let initialFrame = NSRect(x: 0, y: 0, width: 760, height: 640)
     let editor = OutlineEditor(frame: initialFrame)
+    private let scroll: NSScrollView
+
+    override init() {
+        scroll = editor.makeScrollView()
+        super.init()
+    }
 
     override class var autosavesInPlace: Bool { true }
 
@@ -58,10 +64,6 @@ final class OutlineDocument: NSDocument, NSWindowDelegate {
         window.delegate = self
         if let profile = WorktreeProfile.current { window.subtitle = profile.name }
         window.contentMinSize = NSSize(width: 360, height: 220)
-        let scroll = NSScrollView(frame: Self.initialFrame)
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.documentView = editor
         window.contentView = scroll
         window.initialFirstResponder = editor
         window.center()

@@ -15,6 +15,16 @@ func checkSidebarSpaces() {
     let folder = WorkspaceEntry(id: "f", parent: nil, name: "자료", kind: .folder)
     let local = WorkspaceEntry(id: "d", parent: "f", name: "작업 문서", kind: .document)
     let remote = WorkspaceEntry(id: "d", parent: "f", name: "기록 문서", kind: .document)
+    let model = SidebarSpace()
+    model.update([folder, local])
+    let node = model.items[local.id]
+    var revised = local
+    revised.revision = 2
+    model.update([revised, folder])
+    precondition(model.children[folder.id]?.first === node && node?.entry == revised)
+    let moved = WorkspaceEntry(id: local.id, parent: nil, name: "첫 문서", kind: .document)
+    model.update([folder, moved])
+    precondition(model.children[folder.id] == nil && model.children[nil]?.last === node && node?.entry == moved)
     var requested: [String] = []
     var opened: (String, WorkspaceEntry?)?
     view.onExpand = { requested.append($0.id) }

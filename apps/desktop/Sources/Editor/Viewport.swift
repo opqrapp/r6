@@ -1,6 +1,15 @@
 import AppKit
 
 extension OutlineEditor {
+    // Clip before loading so TextKit lays out the viewport instead of the whole document.
+    func makeScrollView() -> NSScrollView {
+        let scroll = NSScrollView(frame: frame)
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = self
+        return scroll
+    }
+
     // At a soft wrap one UTF-16 position can belong to either visual line.
     override func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
         var result = super.firstRect(forCharacterRange: range, actualRange: actualRange)
