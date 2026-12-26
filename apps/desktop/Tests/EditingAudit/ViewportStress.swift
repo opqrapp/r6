@@ -256,6 +256,11 @@ private let sample = "가나다라마바사아자차카타파하"
     try replay(9, "YUBUeOj가bWkTpHvpqCUNmjf")
     check("delete final line break while scrolled")
 
+    // 2026122603/82. Reopening after a resize remeasures the wrapped final paragraph.
+    try replay(12, "hujmq")
+    check("reopen wrapped final paragraph")
+    precondition(view.selectedRange().location == view.string.utf16.count)
+
     // 316227767/6. A single-character undo can leave the next row unpainted, too.
     scroll.scrollerStyle = .overlay
     try replay(6, "BjUWNiUFZ")

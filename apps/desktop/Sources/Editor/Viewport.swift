@@ -77,6 +77,11 @@ extension OutlineEditor {
         if bounds.width < previous.width, previous.height <= visibleRect.height {
             scrollRangeToVisible(selectedRange())
             refreshViewportAndCaret()
+        } else if bounds.height != previous.height, composition.depth == 0, composition.pending == nil,
+                  selectedRange().location == textStorage?.length,
+                  subviews.contains(where: { $0 is NSTextInsertionIndicator && $0.isHidden }) {
+            // Measuring the last paragraph after a jump can hide the caret at its estimated position.
+            updateInsertionPointStateAndRestartTimer(false)
         }
     }
 
