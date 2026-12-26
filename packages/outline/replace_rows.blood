@@ -82,7 +82,8 @@ priv fn replace_rows(mut tree: Tree, op: u64, start: u64, end: u64, text: str) -
         attach(mut tree.rows, at + added, n + added)
         return if paste_rows { first_id } else { tree.next_id - 1 }
     } else if !changed {
-        return 0
+        // Paste consumes indentation. Only the core can distinguish a normalized match from rejection.
+        return if paste { tree.rows[end].id } else { 0 }
     } else {
         attach(mut tree.rows, end + 1, n)
     }

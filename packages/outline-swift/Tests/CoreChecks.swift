@@ -22,6 +22,14 @@ func checkCore() throws {
 
     let (outline, last) = try original.editing(.paste, 0...0, "결정\n\t발송\n보류")!
     precondition(outline.rows.map(\.depth) == [0, 1, 0] && outline.rows[2].id == last)
+    for indent in ["\t", "    "] {
+        let (same, caret) = try outline.replacing([(0...1, "결정\n\(indent)발송")], pasting: true)!
+        precondition(same === outline && caret == outline.rows[1].id)
+    }
+    let (flat, _) = try outline.replacing([(0...1, "결정\n발송")], pasting: true)!
+    precondition(flat !== outline && flat.rows[1].depth == 0)
+    let invalidPaste = try outline.replacing([(0...1, "결정\n\u{0}발송")], pasting: true)
+    precondition(invalidPaste == nil)
     let (copy, copied) = try outline.editing(.duplicate, 0...1)!
     precondition(copy.rows[2].id == copied && copy.rows.map(\.depth) == [0, 1, 0, 1, 0])
     let (moved, _) = try copy.editing(.upRows, 2...3, "2")!

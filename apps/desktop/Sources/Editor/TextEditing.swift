@@ -162,6 +162,8 @@ extension OutlineEditor {
             let limit = end.start + outline.rows[end.row].text.utf16.count
             text += sourceText(storage, NSRange(location: cursor, length: limit - cursor))
             if edits.isEmpty && parts.count > 1 {
+                // New rows inserted before hidden children could change their parent.
+                if protectFoldedChildren(of: end) { return }
                 // Existing whitespace after the caret is body text, never pasted indentation.
                 let prefix = primary.location - start.start
                 let boundary = prefix + parts.joined(separator: "\n").utf16.count
@@ -175,7 +177,7 @@ extension OutlineEditor {
             let tree = styles.count == parts.count && ranges.count == 1
                 ? try applyingPasteStyles(styles, to: edited, at: primary) : edited
             var offset = primary.location - first.start + (parts.last?.utf16.count ?? 0)
-            if parts.count > 1 || styles.first?.code != nil, let row = tree.rows.first(where: { $0.id == id }) {
+            if parts.count > 1 || styles.first?.literal != nil, let row = tree.rows.first(where: { $0.id == id }) {
                 offset = row.text.utf16.count - suffix.utf16.count
                 assert(offset >= 0)
             }

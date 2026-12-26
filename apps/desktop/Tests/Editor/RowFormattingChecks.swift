@@ -11,6 +11,7 @@ func checkRowFormatting() throws {
     let source = rows.map { depth, style, text in
         WorkspaceRow(depth: depth, content: [.init(type: .style, style: style), .init(type: .text, text: text)])
     }
+    try checkFoldedParentPaste(Array(source[1...3]))
     try editor.loadWorkspace(source)
     precondition(editor.lines.map(\.controls.number) == [0, 1, 1, 2, 2, 0, 1, 0])
     editor.setSelectedRange(NSRange(location: editor.lines[1].start, length: 0))
@@ -83,4 +84,28 @@ func checkRowFormatting() throws {
     type("본문")
     precondition(font(at: 2) == editor.rowFont && editor.string == "일반\n한\n본문")
     print("제목·체크박스 표시, 같은 부모의 연속 번호, 행 복사와 서식 검증 통과")
+}
+
+@MainActor
+private func checkFoldedParentPaste(_ branch: [WorkspaceRow]) throws {
+    try editor.loadWorkspace(branch)
+    editor.collapseRow(nil)
+    precondition(editor.lines.count == 1)
+    editor.selectAll(nil)
+    let board = editor.editingPasteboard
+    board.clearContents()
+    precondition(board.setString("새 부모\n다음 행", forType: .string))
+    editor.paste(nil)
+    let unchanged = try editor.workspaceRows()
+    precondition(unchanged == branch && editor.lines.count == branch.count)
+    precondition(window.undoManager?.canUndo == false)
+
+    editor.collapseRow(nil)
+    editor.selectAll(nil)
+    board.clearContents()
+    precondition(board.setString("제목만 변경", forType: .string))
+    editor.paste(nil)
+    let renamed = try editor.workspaceRows()
+    precondition(editor.lines.count == 1 && renamed[0].content.last?.text == "제목만 변경")
+    precondition(renamed.dropFirst() == branch.dropFirst())
 }

@@ -199,9 +199,11 @@ final class Outline {
             let edit = edits[index]
             guard edit.rows.lowerBound >= 0, edit.rows.upperBound < limit else { return nil }
             limit = edit.rows.lowerBound
-            focus = try next.apply(pasting && index == 0 ? .paste : .replace, edit.rows, edit.text)
+            let op: Edit = pasting && index == 0 ? .paste : .replace
+            focus = try next.apply(op, edit.rows, edit.text)
             if focus == 0 {
-                // The core also returns zero for a byte-identical replacement.
+                // A valid paste always returns its destination, even after normalizing indentation.
+                guard op == .replace else { return nil }
                 let original = rows[edit.rows].map(\.text).joined(separator: "\n")
                 guard original.utf8.elementsEqual(edit.text.utf8) else { return nil }
                 focus = rows[edit.rows.upperBound].id
@@ -213,6 +215,13 @@ final class Outline {
         if !suffix.isEmpty {
             guard let index = next.rows.firstIndex(where: { $0.id == focus }) else { return nil }
             try next.setText(next.rows[index].text + suffix, at: index)
+        }
+        // A normalized match consumes the selection without registering an empty undo step.
+        if pasting, edits.count == 1, rows.count == next.rows.count, let range = edits.first?.rows,
+           rows[range].elementsEqual(next.rows[range], by: {
+               $0.depth == $1.depth && $0.text.utf8.elementsEqual($1.text.utf8)
+           }) {
+            return (self, focus)
         }
         return (next, focus)
     }

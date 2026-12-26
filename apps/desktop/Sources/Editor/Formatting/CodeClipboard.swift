@@ -26,19 +26,17 @@ extension OutlineEditor {
     struct PastedRow {
         let style: RowStyle
         let language: String?
-        let code: String?
+        let literal: String?
 
         @MainActor func apply(to tree: Outline, at index: Int) throws {
             try tree.setStyle(style, at: index)
-            if let code {
-                try tree.setLanguage(language, at: index)
-                try tree.setText(code, at: index)
-            }
+            if style == .code { try tree.setLanguage(language, at: index) }
+            if let literal { try tree.setText(literal, at: index) }
         }
     }
 
-    // Paste the hierarchy first. A code block's tabs and newlines are literal text,
-    // so they cannot be passed through the indentation parser.
+    // Keep leading whitespace and code breaks out of the indentation parser.
+    // Ordinary text can go through unchanged, including identical replacements.
     func rowPaste(_ text: String, copied: [CopiedRow]) -> (text: String, rows: [PastedRow]) {
         guard !copied.isEmpty else { return (text, []) }
         if !isOutlineMode {
@@ -52,17 +50,19 @@ extension OutlineEditor {
         var rows: [PastedRow] = []
         for row in copied {
             guard row.breaks < remaining.count, let line = remaining.first else { return (text, []) }
-            var code: String?
-            if row.style == .code {
-                let prefix = String(repeating: "\t", count: row.depth)
-                guard line.hasPrefix(prefix) else { return (text, []) }
-                let body = remaining.prefix(row.breaks + 1).joined(separator: "\u{2028}")
-                code = String(body.dropFirst(row.depth))
+            let prefix = String(repeating: "\t", count: row.depth)
+            guard line.hasPrefix(prefix) else { return (text, []) }
+            let body = line.dropFirst(row.depth)
+            let literal: String?
+            if row.style == .code || body.first?.isWhitespace == true {
+                let block = remaining.prefix(row.breaks + 1).joined(separator: "\u{2028}")
+                literal = String(block.dropFirst(row.depth))
                 hierarchy.append(prefix)
             } else {
+                literal = nil
                 hierarchy.append(String(line))
             }
-            rows.append(PastedRow(style: row.style, language: row.language, code: code))
+            rows.append(PastedRow(style: row.style, language: row.language, literal: literal))
             remaining.removeFirst(row.breaks + 1)
         }
         guard remaining.isEmpty else { return (text, []) }

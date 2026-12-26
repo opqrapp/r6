@@ -83,17 +83,22 @@ extension OutlineEditor {
         }
     }
 
+    func protectFoldedChildren(of line: Line) -> Bool {
+        guard line.controls.collapsed else { return false }
+        let row = outline.rows[line.row]
+        visibility.folded.remove(row.id)
+        present(outline, at: Selection(row.id, row.text.utf16.count))
+        protectedKey = NSApp.currentEvent?.type == .keyDown ? NSApp.currentEvent?.keyCode : nil
+        warn("접힌 내용을 펼쳤습니다. 내용을 확인한 뒤 다시 선택하세요.")
+        return true
+    }
+
     func protect(_ range: NSRange) -> Bool {
         let first = line(at: range.location)
         let last = line(at: NSMaxRange(range))
         guard first < last else { return false }
-        for i in first..<last where lines[i + 1].row > lines[i].row + 1 {
-            let id = outline.rows[lines[i].row].id
-            visibility.folded.remove(id)
-            present(outline, at: Selection(id, outline.rows[lines[i].row].text.utf16.count))
-            protectedKey = NSApp.currentEvent?.type == .keyDown ? NSApp.currentEvent?.keyCode : nil
-            warn("접힌 내용을 펼쳤습니다. 내용을 확인한 뒤 다시 선택하세요.")
-            return true
+        for i in first..<last {
+            if protectFoldedChildren(of: lines[i]) { return true }
         }
         if outline.rows[lines[first].row].id == focusID {
             warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")

@@ -70,5 +70,48 @@ func checkCodeBlock() throws {
     editor.copy(nil)
     editor.paste(nil)
     try editor.verifySaved(mixed)
+    try checkWholeRowPaste()
     print("코드 블록 화면 표시, 복사 버튼, 외부 줄바꿈과 접힌 가지 붙여넣기 통과")
+}
+
+@MainActor
+private func checkWholeRowPaste() throws {
+    let blank = try Outline().data()
+    let parent = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "제목")])
+    let task = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .checked),
+                                                .init(type: .text, text: "    확인")])
+    let title = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .heading2),
+                                                 .init(type: .text, text: "\t안내")])
+    let empty = WorkspaceRow(depth: 1, content: [.init(type: .style, style: .code, language: "swift")])
+    try editor.loadWorkspace([parent, task, title, empty])
+    editor.selectAll(nil)
+    editor.copy(nil)
+    try editor.load(blank)
+    editor.paste(nil)
+    let rows = editor.outline.rows
+    precondition(rows.map(\.depth) == [0, 0, 0, 1] && rows.map(\.style) == [.normal, .checked, .heading2, .code])
+    precondition(rows.map(\.text) == ["제목", "    확인", "\t안내", ""] && rows[3].language == "swift")
+    editor.undo(nil)
+    try editor.verifySaved(blank)
+    editor.toggleOutlineMode(nil)
+    editor.paste(nil)
+    precondition(editor.outline.rows.dropLast().map(\.text) == rows.map(\.text))
+    precondition(editor.outline.rows.dropLast().map(\.depth) == rows.map(\.depth))
+
+    // The pasted hierarchy is byte-identical after removing its indentation.
+    let code = WorkspaceRow(depth: 1, content: [.init(type: .style, style: .code, language: "swift"),
+                                                .init(type: .text, text: "let x = 1\nprint(x)")])
+    try editor.loadWorkspace([parent, code])
+    editor.selectAll(nil)
+    editor.copy(nil)
+    let destination = [parent, WorkspaceRow(depth: 1, content: [])]
+    try editor.loadWorkspace(destination)
+    editor.selectAll(nil)
+    editor.paste(nil)
+    let pasted = try editor.workspaceRows()
+    precondition(pasted[1].content == code.content && pasted.map(\.id) == destination.map(\.id))
+    precondition(editor.selectedRange() == NSRange(location: editor.string.utf16.count, length: 0))
+    editor.undo(nil)
+    let undone = try editor.workspaceRows()
+    precondition(undone == destination)
 }

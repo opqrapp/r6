@@ -44,7 +44,7 @@ extension OutlineEditor {
         let last = lines[line(at: NSMaxRange(range))]
         guard range.location == first.start else { return [] }
         let base = outline.rows[first.row].depth
-        if NSMaxRange(range) == last.start {
+        if NSMaxRange(range) == last.start, NSMaxRange(range) != textStorage?.length {
             // The trailing newline also starts an empty paragraph at the destination.
             return outline.rows[first.row..<last.row].map { CopiedRow($0, base: base) }
                 + [CopiedRow()]
@@ -74,7 +74,7 @@ extension OutlineEditor {
                 let base = outline.rows[lines[first].row].depth
                 var result = [String]()
                 for (i, body) in parts.enumerated() {
-                    if first + i == last && body.isEmpty {
+                    if first + i == last && body.isEmpty && NSMaxRange(range) != storage.length {
                         result.append("")
                         continue
                     }
@@ -144,7 +144,7 @@ extension OutlineEditor {
               NSMaxRange(range) == last.start + outline.rows[last.row].text.utf16.count,
               styles.count <= tree.rows.count - first.row else { return tree }
         var updated = tree
-        for (i, row) in styles.enumerated() where row.code != nil || tree.rows[first.row + i].style != row.style {
+        for (i, row) in styles.enumerated() where row.literal != nil || tree.rows[first.row + i].style != row.style {
             // Identical text can still replace a row's style. Keep the original tree for undo.
             if updated === outline { updated = try outline.copying() }
             try row.apply(to: updated, at: first.row + i)
