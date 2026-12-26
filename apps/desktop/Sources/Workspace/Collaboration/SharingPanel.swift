@@ -248,7 +248,8 @@ final class SharingPanel: NSObject, NSTextFieldDelegate {
         }
         let alert = NSAlert()
         alert.messageText = "접근 권한을 삭제할까요?"
-        alert.informativeText = "\(member.email) 계정과 ‘\(title.stringValue)’ 공유를 중단합니다. 이미 받은 사본은 회수할 수 없습니다."
+        let account = member.accountLabel(in: roster.members)
+        alert.informativeText = "\(account) 계정과 ‘\(title.stringValue)’ 공유를 중단합니다. 이미 받은 사본은 회수할 수 없습니다."
         alert.addButton(withTitle: "취소")
         alert.addButton(withTitle: "권한 삭제").hasDestructiveAction = true
         alert.beginSheetModal(for: panel) { [weak self] answer in

@@ -154,7 +154,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         updateButtons()
-        updateSuggestions()
+        updateSuggestions(typing: true)
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
@@ -169,6 +169,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         placeholder.isHidden = !input.string.isEmpty
         hint.textColor = tooLarge ? .systemRed : .secondaryLabelColor
         if tooLarge { hint.stringValue = "16 KiB를 초과했습니다" }
+        else if hasSuggestions && index < 0 { hint.stringValue = "멤버가 바뀌었습니다. ↑↓로 다시 선택" }
         else if hasSuggestions { hint.stringValue = "↑↓ 선택 \(index + 1)/\(matches.count) · Return 확정" }
         else if query != nil { hint.stringValue = people.isEmpty ? "다른 멤버 없음 · Esc 닫기" : "일치하는 멤버 없음 · Esc 닫기" }
         else { hint.stringValue = local ? "이 Mac에만 저장" : "⇧Return 줄바꿈" }
@@ -208,7 +209,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         else { onCancel?() }
     }
 
-    private func updateSuggestions() {
+    private func updateSuggestions(typing: Bool = false) {
         guard !local, !input.hasMarkedText(),
               let next = CommentMention.query(in: input.string, selection: input.selectedRange()),
               let range = Range(next, in: input.string) else { dismissSuggestions(); return }
@@ -217,7 +218,9 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         query = next
         let selected = matches.indices.contains(index) ? matches[index].member.userID : nil
         matches = people.filter { term.isEmpty || $0.member.email.localizedCaseInsensitiveContains(term) }
-        index = matches.firstIndex(where: { $0.member.userID == selected }) ?? 0
+        // A refresh can remove the highlighted account just before Return or Tab.
+        let lostSelection = !opening && !typing && (selected != nil || index < 0)
+        index = matches.firstIndex(where: { $0.member.userID == selected }) ?? (lostSelection ? -1 : 0)
         if opening { onMention?() }
         showSuggestions()
     }
@@ -231,7 +234,8 @@ final class CommentComposer: NSView, NSTextViewDelegate {
 
     func step(_ delta: Int) {
         guard !matches.isEmpty else { return }
-        index = (index + delta + matches.count) % matches.count
+        if index < 0 { index = delta > 0 ? 0 : matches.count - 1 }
+        else { index = (index + delta + matches.count) % matches.count }
         showSuggestions()
     }
 
@@ -242,10 +246,11 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         let limit = !isPopup && (superview?.bounds.height ?? 0) >= 380 ? 4 : 2
         let start = max(0, index - limit + 1)
         for row in matches.indices.dropFirst(start).prefix(limit) {
-            let item = WorkspaceButton(title: matches[row].member.email, target: self, action: #selector(selectPerson(_:)))
+            let label = matches[row].member.accountLabel(in: directory ?? [])
+            let item = WorkspaceButton(title: label, target: self, action: #selector(selectPerson(_:)))
             item.tag = row
-            item.toolTip = matches[row].member.email
-            item.setAccessibilityLabel(matches[row].member.email + (row == index ? " · 선택됨" : ""))
+            item.toolTip = label
+            item.setAccessibilityLabel(label + (row == index ? " · 선택됨" : ""))
             item.isBordered = false
             item.alignment = .left
             item.imagePosition = .imageLeading
@@ -253,7 +258,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
                                  accessibilityDescription: nil)
             item.contentTintColor = row == index ? .controlAccentColor : .secondaryLabelColor
             item.font = .systemFont(ofSize: 13, weight: row == index ? .semibold : .regular)
-            item.cell?.lineBreakMode = .byTruncatingTail
+            item.cell?.lineBreakMode = .byTruncatingMiddle
             item.heightAnchor.constraint(equalToConstant: 25).isActive = true
             suggestions.addArrangedSubview(item)
             item.widthAnchor.constraint(equalTo: suggestions.widthAnchor).isActive = true
@@ -264,6 +269,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     }
 
     @objc private func selectPerson(_ sender: NSButton) {
+        guard suggestions.arrangedSubviews.contains(sender) else { return }
         index = sender.tag
         pick()
     }

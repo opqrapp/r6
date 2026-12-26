@@ -56,7 +56,7 @@ final class PresenceAvatars: NSView {
             let title = presence.name(for: peer) + " 따라가는 중"
             let button = buttons[0]
             button.show(peer.person, color: presence.color(for: peer.clientID),
-                        text: title, help: title + " · 중단 (Esc)", following: true)
+                        text: title, help: title + " · " + peer.email + " · 중단 (Esc)", following: true)
             button.frame = NSRect(x: 0, y: y, width: max(28, more.frame.minX), height: 28)
             for button in buttons.dropFirst() { button.isHidden = true }
             return

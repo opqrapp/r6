@@ -104,7 +104,9 @@ struct CommentRows {
 
     private func author(_ message: CommentMessage) -> String {
         if message.authorID == userID { return "나" }
-        return message.authorEmail.isEmpty ? "멤버" : message.authorEmail
+        guard !message.authorEmail.isEmpty else { return "멤버" }
+        let person = CommentMember(userID: message.authorID, email: message.authorEmail)
+        return person.accountLabel(in: members)
     }
 
     private func byline(_ message: CommentMessage) -> NSStackView {
@@ -135,7 +137,8 @@ struct CommentRows {
             initial.centerYAnchor.constraint(equalTo: avatar.centerYAnchor)
         ])
         let who = text(name, weight: .semibold, lines: 1)
-        who.toolTip = message.authorEmail
+        who.toolTip = message.authorID == userID ? message.authorEmail : name
+        who.lineBreakMode = .byTruncatingMiddle
         let time = message.createdAt.timeIntervalSinceNow > -60 ? "방금" :
             message.createdAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)
             .locale(Locale(identifier: "ko_KR")))

@@ -53,7 +53,7 @@ final class MemberListView: NSScrollView, NSTableViewDataSource, NSTableViewDele
         let member = members[index]
         let person = PresencePerson(clientID: member.userID, userID: member.userID, email: member.email,
                                     role: member.role.rawValue)
-        let label = member.email + (member.userID == current ? " (나)" : "")
+        let label = member.accountLabel(in: members) + (member.userID == current ? " (나)" : "")
         let right: NSView
         if editable, !member.readOnly {
             let button = NSPopUpButton()
@@ -61,7 +61,8 @@ final class MemberListView: NSScrollView, NSTableViewDataSource, NSTableViewDele
             button.menu?.addItem(.separator())
             button.addItem(withTitle: "권한 삭제…")
             button.selectItem(at: member.role == .viewer ? 0 : 1)
-            button.setAccessibilityLabel(member.email + " 권한")
+            button.setAccessibilityLabel(label + " 권한")
+            button.identifier = NSUserInterfaceItemIdentifier(member.userID)
             button.tag = index
             button.target = self
             button.action = #selector(change(_:))
@@ -80,6 +81,7 @@ final class MemberListView: NSScrollView, NSTableViewDataSource, NSTableViewDele
     @objc private func change(_ sender: NSPopUpButton) {
         guard editable, members.indices.contains(sender.tag) else { return }
         let member = members[sender.tag]
+        guard sender.identifier?.rawValue == member.userID, !member.readOnly else { return }
         let selected = sender.indexOfSelectedItem
         sender.selectItem(at: member.role == .viewer ? 0 : 1)
         let role: CollaborationRole? = selected == 0 ? .viewer : (selected == 1 ? .editor : nil)
