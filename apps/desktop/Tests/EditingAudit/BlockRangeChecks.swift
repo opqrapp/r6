@@ -100,3 +100,42 @@ func checkBlockRanges() throws {
     }
     print("서식·코드 블록 단일 선택 \(single)건, 다중 선택 \(multiple)건 통과")
 }
+
+// A replacement can reuse a child as its second line. The next keystroke
+// must land there, even if a later sibling has room at the same column.
+@MainActor
+func checkNestedInput() throws {
+    var cases = 0
+    for parents in [[0, 0, 0, 0], [0, 1, 2, 1], [0, 1, 0, 3]] {
+        for code in parents.indices {
+            try loadRows(Array(zip(parents, ["가", "B", "", "D"])))
+            let tree = try Outline(data: view.fileData())
+            for index in parents.indices { try tree.setStyle(index == code ? .code : .checked, at: index) }
+            try tree.setText("x\ny".codeLines, at: code)
+            let source = try tree.data()
+            let length = tree.rows.map { $0.text.utf16.count }.reduce(0, +) + parents.count - 1
+            for start in 0..<length {
+                for end in (start + 1)...length {
+                    for value in ["한", "한\r\n", "한\n글", "\n", "\n끝", ""] {
+                        try autoreleasepool {
+                            try view.load(source)
+                            select(start, end - start)
+                            type(value)
+                            let direct = try view.fileData()
+                            let caret = view.selectedRange()
+                            try view.load(source)
+                            select(start, end - start)
+                            mark("ㅎ")
+                            type(value)
+                            view.finishComposition()
+                            try view.verifySaved(direct)
+                            precondition(view.selectedRange() == caret, "\(parents) \(code) \(start)..<\(end) \(value.debugDescription)")
+                        }
+                        cases += 1
+                    }
+                }
+            }
+        }
+    }
+    print("중첩 블록 직접 입력·조합 확정 비교 \(cases)건 통과")
+}

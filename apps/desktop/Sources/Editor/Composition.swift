@@ -40,7 +40,12 @@ extension OutlineEditor {
         let parts = prefix.split(omittingEmptySubsequences: false) {
             $0.isNewline && !(line.controls.style == .code && $0 == "\u{2028}")
         }
-        return (id, parts.count - 1, parts.last?.utf16.count ?? 0)
+        // Replacement reuses the selected rows at their original depths. Only
+        // additional parts become siblings after the last reused row's children.
+        let part = parts.count - 1
+        let last = composition.pending?.lastRow ?? line.row
+        let reused = min(part, max(0, last - line.row))
+        return (outline.rows[line.row + reused].id, part - reused, parts.last?.utf16.count ?? 0)
     }
 
     private func resolve(_ range: InputRange, in tree: Outline) -> Selection? {
