@@ -56,4 +56,36 @@ func checkMentionHistory(_ composer: CommentComposer) {
     precondition(composer.draft.marks.map(\.range.length) == [4, 8])
     input.insertText("", replacementRange: NSRange(location: 9, length: 4))
     precondition(input.string == "@min @min " && composer.draft.marks.map(\.range.location) == [0])
+
+    // A directory change must not remove a sent mention or add the new namesake.
+    func sent(_ body: String, to ids: [String], members: [CommentMember]) -> CommentDraft {
+        let recipients = CommentMention.restored(in: body, mentions: ids, members: members, excluding: me)
+        return CommentDraft(body: body, recipients: recipients)
+    }
+    let joined = sent("@min 확인", to: [first.userID], members: [second, first])
+    precondition(joined.mentions == [first.userID])
+    let address = "@" + first.email
+    let left = sent(address + " 확인", to: [first.userID], members: [first])
+    precondition(left.mentions == [first.userID])
+    precondition(sent("@min 확인", to: [first.userID], members: [second]).mentions.isEmpty)
+    let repeated = sent(both.body, to: [first.userID], members: [second, first])
+    precondition(repeated.marks.map(\.range.location).sorted() == [0, 5])
+    let long = CommentMember(userID: UUID().uuidString, email: "min.kim@b.example.invalid")
+    let dotted = sent("@min. @min.kim", to: [first.userID, long.userID], members: [long, first])
+    precondition(dotted.marks.map(\.range.length).sorted() == [4, 8])
+    composer.restore(dotted, reply: false, editing: true)
+    precondition(Set(composer.draft.mentions) == [first.userID, long.userID])
+    let departed = sent(address + " @min.kim", to: [first.userID, long.userID], members: [second, first])
+    precondition(departed.marks.map(\.range.length) == [address.utf16.count])
+    composer.restore(departed, reply: false, editing: true)
+    input.insertText("", replacementRange: NSRange(location: 0, length: (address + " ").utf16.count))
+    precondition(input.string == "@min.kim" && composer.draft.mentions.isEmpty)
+
+    let mixed = sent("@min @min@b.example.invalid", to: [first.userID, second.userID], members: [second, first])
+    precondition(Set(mixed.mentions) == [first.userID, second.userID])
+    composer.restore(mixed, reply: false, editing: true)
+    input.insertText("", replacementRange: NSRange(location: 0, length: 5))
+    precondition(composer.draft.mentions == [second.userID])
+    input.undoManager?.undo()
+    precondition(Set(composer.draft.mentions) == [first.userID, second.userID])
 }

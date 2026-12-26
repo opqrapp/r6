@@ -156,8 +156,9 @@ struct CommentRows {
         field.isSelectable = true
         guard !message.mentions.isEmpty else { return column([header, field]) }
         let content = NSMutableAttributedString(attributedString: field.attributedStringValue)
-        for person in CommentMention.choices(members, excluding: message.authorID)
-            where message.mentions.contains(person.member.userID) {
+        let recipients = CommentMention.restored(in: message.body, mentions: message.mentions,
+                                                  members: members, excluding: message.authorID)
+        for person in recipients {
             for range in person.matches(in: message.body) {
                 content.addAttributes([.foregroundColor: NSColor.controlAccentColor,
                                        .font: NSFont.systemFont(ofSize: 14, weight: .medium)], range: range)

@@ -15,6 +15,24 @@ struct CommentMention: Equatable {
         }
     }
 
+    // Joining or leaving can change the suggested label after a comment was sent.
+    // Match full addresses first, then disambiguate short labels among the remaining recipients.
+    static func restored(in body: String, mentions: [String], members: [CommentMember], excluding author: String) -> [Self] {
+        let people = members.filter { mentions.contains($0.userID) }
+        var labels = [Self]()
+        var remaining = [CommentMember]()
+        for label in choices(people, excluding: author) {
+            let address = Self(member: label.member, token: "@" + label.member.email)
+            if !address.matches(in: body).isEmpty {
+                labels.append(address)
+                // A single recipient can have both labels in one message.
+                if label.token == address.token { continue }
+            }
+            remaining.append(label.member)
+        }
+        return labels + choices(remaining, excluding: author)
+    }
+
     static func query(in text: String, selection: NSRange) -> NSRange? {
         guard selection.length == 0, let caret = Range(selection, in: text)?.lowerBound else { return nil }
         let prefix = text[..<caret]
@@ -31,6 +49,10 @@ struct CommentMention: Equatable {
             guard range.lowerBound == text.startIndex || text[text.index(before: range.lowerBound)].isWhitespace,
                   cursor == text.endIndex || text[cursor].isWhitespace || ".,!?…:)]}".contains(text[cursor])
             else { continue }
+            // A departed @min.kim must not turn into a mention of @min.
+            if cursor < text.endIndex, text[cursor] == ".",
+               let next = text[text.index(after: cursor)...].first,
+               next.isLetter || next.isNumber || "_+-".contains(next) { continue }
             ranges.append(NSRange(range, in: text))
         }
         return ranges

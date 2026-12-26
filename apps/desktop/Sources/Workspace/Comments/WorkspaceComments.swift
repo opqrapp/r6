@@ -156,9 +156,8 @@ final class WorkspaceComments {
     func editRecipients(for message: CommentMessage, document: String) -> [CommentMention] {
         guard documentID == document, message.authorID == userID, !message.mentions.isEmpty else { return [] }
         let directory = members.isEmpty ? recentDirectories.first { $0.document == document }?.members : members
-        return CommentMention.choices(directory ?? [], excluding: userID).filter {
-            message.mentions.contains($0.member.userID)
-        }
+        return CommentMention.restored(in: message.body, mentions: message.mentions,
+                                       members: directory ?? [], excluding: userID)
     }
 
     func edit(_ messageID: String, in threadID: String, body: String, mentions: [String] = []) throws {
