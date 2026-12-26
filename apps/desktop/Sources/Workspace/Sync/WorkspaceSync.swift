@@ -10,7 +10,9 @@ final class WorkspaceSync {
     var onAccessFailure: ((SyncFailure) -> Void)?
     var onStatus: ((SyncStatus) -> Void)?
     var canApply: ((Set<String>) -> Bool)?
-    var onApplied: ((Set<String>) -> Void)?
+    var willApply: ((SyncOperation, Set<String>) throws -> Void)?
+    var onApplied: ((Set<String>, String?) -> Void)?
+    var canPush = true
 
     private var task: Task<Void, Never>?
     private var path: NWPathMonitor?
@@ -60,13 +62,13 @@ final class WorkspaceSync {
         schedule()
     }
 
-    private func schedule(wait: Bool = false, delay: Int = 0) {
-        waiting = wait || delay > 0
+    private func schedule(wait: Bool = false, delay: Duration = .zero) {
+        waiting = wait || delay > .zero
         task = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             do {
-                if delay > 0 {
-                    try await Task.sleep(for: .seconds(delay))
+                if delay > .zero {
+                    try await Task.sleep(for: delay)
                     waiting = false
                 }
                 try await drain(wait: wait)
@@ -89,10 +91,10 @@ final class WorkspaceSync {
             if let failure = error as? SyncFailure { onAccessFailure?(failure) }
         case SyncFailure.busy:
             onStatus?(.pending)
-            schedule(delay: 1)
+            schedule(delay: .milliseconds(250))
         case is URLError, SyncFailure.temporary:
             onStatus?(.offline)
-            if path != nil { schedule(delay: retrySeconds) }
+            if path != nil { schedule(delay: .seconds(retrySeconds)) }
             retrySeconds = min(60, retrySeconds * 2)
         case WorkspaceStoreError.conflict:
             blocked = true
@@ -133,11 +135,24 @@ final class WorkspaceSync {
             let through = try store.syncCursor()
             if let receipt, through < receipt { throw SyncFailure.invalid }
             if rejectedAt == through { throw WorkspaceStoreError.conflict }
-            guard let payload = try store.pendingSync() else {
+            guard var payload = try store.pendingSync() else {
                 // An empty log cannot be a successfully downloaded workspace.
                 guard through > 0 else { throw WorkspaceStoreError.conflict }
                 onStatus?(.synced)
                 return
+            }
+            guard canPush else {
+                onStatus?(.stopped("보기 전용입니다. 미전송 변경 사항은 이 Mac에 보관됩니다."))
+                return
+            }
+            if page.supportsCRDT != true {
+                // Older servers reject unknown fields. Negotiate before the first
+                // POST, after reading every receipt that could already exist.
+                guard endpoint.binding.account?.documentID == nil else { throw SyncFailure.invalid }
+                if try store.prepareLegacyQueue() {
+                    guard let previous = try store.pendingSync() else { throw SyncFailure.invalid }
+                    payload = previous
+                }
             }
             onStatus?(.pending)
             let operation = try await endpoint.decode(payload)
@@ -167,7 +182,7 @@ final class WorkspaceSync {
             try store.receiveSync(event, files: [:])
             return
         }
-        let ids = Set(operation.changes.map(\.id))
+        var ids = try store.affectedSyncEntries(operation)
         guard canApply?(ids) != false else { throw SyncFailure.busy }
         var files: [String: URL] = [:]
         defer {
@@ -182,9 +197,11 @@ final class WorkspaceSync {
             try await ensureCurrent()
         }
         // The user may have started composing while a large attachment was downloading.
+        ids = try store.affectedSyncEntries(operation)
         guard canApply?(ids) != false else { throw SyncFailure.busy }
-        try store.receiveSync(event, files: files)
-        onApplied?(ids)
+        try willApply?(operation, ids)
+        let textRow = try store.receiveSync(event, files: files)
+        onApplied?(ids, textRow)
     }
 }
 

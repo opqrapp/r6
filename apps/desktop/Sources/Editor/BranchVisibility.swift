@@ -65,16 +65,6 @@ extension OutlineEditor {
         assert(workspaceRowID == rowID)
     }
 
-    func hasChildren(_ row: Int) -> Bool {
-        row + 1 < outline.rows.count && outline.rows[row + 1].depth > outline.rows[row].depth
-    }
-
-    func branch(_ index: Int) -> Range<Int> {
-        let rows = outline.rows
-        let end = rows.boundary(from: index + 1, depth: rows[index].depth)
-        return index..<end
-    }
-
     func scope(containing caret: Selection) -> Range<Int> {
         let rows = outline.rows
         // Undo may remove the focused row or restore a selection outside it.
@@ -151,18 +141,6 @@ extension OutlineEditor {
     @objc func collapseCompletely(_ sender: Any?) { fold(true, completely: true) }
     @objc func expandCompletely(_ sender: Any?) { fold(false, completely: true) }
 
-    // The last selected row at minimum depth contains the entire remaining selection.
-    func branchLines(_ range: ClosedRange<Int>) -> ClosedRange<Int> {
-        let depth = lines[range].reduce(Int.max) { min($0, outline.rows[$1.row].depth) }
-        if let rows = lines.direct {
-            let limit = rows.boundary(from: range.upperBound + 1, depth: depth)
-            return range.lowerBound...(limit - 1)
-        }
-        var end = range.upperBound
-        while end < lines.count - 1 && outline.rows[lines[end + 1].row].depth > depth { end += 1 }
-        return range.lowerBound...end
-    }
-
     // Keep endpoints visible so restoring a selection does not reopen a branch.
     private func visibleAncestor(of row: Int) -> Int {
         var visible = row
@@ -178,32 +156,45 @@ extension OutlineEditor {
 
     // The same document was reloaded. Only workspace IDs survive the new outline.
     func restoreAfterRefresh(from old: OutlineEditor, row: Int, selection: Selection) {
-        guard let prior = old.workspace?.ids, let ids = workspace?.ids,
-              old.focusID != nil || !old.visibility.folded.isEmpty else {
-            restore(selection)
-            return
-        }
-        var previous = old.visibility
+        let caret = restoreVisibility(old.branchState, at: row, selection: selection)
+        present(outline, at: caret, scrollToCaret: false)
+    }
+
+    struct BranchState {
+        let folds: Set<String>
+        let focus: String?
+        let collapsed: Bool
+    }
+
+    var branchState: BranchState {
+        var previous = visibility
         previous.leaveAllFocus()
-        let folds = Set(previous.folded.compactMap { prior[$0] })
-        let focus = old.focusID.flatMap { prior[$0] }
+        return BranchState(folds: Set(previous.folded.compactMap { workspace?.ids[$0] }),
+                           focus: focusID.flatMap { workspace?.ids[$0] },
+                           collapsed: lines.first?.controls.collapsed == true)
+    }
+
+    func restoreVisibility(_ previous: BranchState, at row: Int, selection: Selection) -> Selection {
+        visibility = BranchVisibility()
+        guard let ids = workspace?.ids, previous.focus != nil || !previous.folds.isEmpty else {
+            return selection
+        }
         var root: Int?
         var collapsed = Set<UInt64>()
         for (index, item) in outline.rows.enumerated() {
             guard let id = ids[item.id] else { continue }
-            if folds.contains(id), hasChildren(index) { collapsed.insert(item.id) }
-            if id == focus { root = index }
+            if previous.folds.contains(id), hasChildren(index) { collapsed.insert(item.id) }
+            if id == previous.focus { root = index }
         }
         visibility.restoreFolds(collapsed)
         if let root, branch(root).contains(row) {
             followParents(of: root)
-            if hasChildren(root), old.lines.first?.controls.collapsed == true {
+            if hasChildren(root), previous.collapsed {
                 visibility.restoreFolds([outline.rows[root].id])
             }
         }
         let visible = visibleAncestor(of: row)
-        let caret = visible == row ? selection : Selection(outline.rows[visible].id, 0)
-        present(outline, at: caret, scrollToCaret: false)
+        return visible == row ? selection : Selection(outline.rows[visible].id, 0)
     }
 
     func fold(_ collapse: Bool, at index: Int? = nil, completely: Bool = false) {

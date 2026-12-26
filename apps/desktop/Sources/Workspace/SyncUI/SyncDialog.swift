@@ -14,7 +14,7 @@ enum SyncDialog {
         name.setAccessibilityLabel("이름")
         let groups = NSPopUpButton()
         groups.setAccessibilityLabel("조직")
-        for group in profile.organizations {
+        for group in profile.organizations where group.role == "admin" {
             let item = NSMenuItem(title: group.name, action: nil, keyEquivalent: "")
             item.representedObject = group.id
             groups.menu?.addItem(item)

@@ -138,6 +138,17 @@ final class DocumentSession {
         edits = WorkspaceEdits()
     }
 
+    func receive(_ edit: RemoteEdit, from store: WorkspaceStore, revision next: Int64) throws {
+        guard !dirty, id == edit.document else { throw SyncFailure.busy }
+        if try edit.replaceText(in: editor, from: store) {
+            revision = next
+        } else {
+            let snapshot = try store.load(id)
+            try edit.install(snapshot.rows, in: editor, from: store)
+            revision = snapshot.revision
+        }
+    }
+
     init(id: String, snapshot: WorkspaceSnapshot, store: WorkspaceStore) throws {
         self.id = id
         revision = snapshot.revision

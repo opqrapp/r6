@@ -5,6 +5,8 @@ class OutlineEditor: NSTextView {
     // Update the outline, line offsets and workspace IDs together here.
     private(set) var outline = try! Outline()
     private(set) var workspace: WorkspaceContent?
+    var trackSharedEdits = false
+    let sharedUndo = SharedUndo()
     var workspaceID: String?
     var onWorkspaceChange: ((WorkspaceChange) -> Void)?
     var onFocusChange: (() -> Void)?
@@ -142,8 +144,9 @@ class OutlineEditor: NSTextView {
         rowMotion = nil
     }
 
-    func present(_ new: Outline, at caret: Selection, motion: RowMotion.Change? = nil,
-                 scrollToCaret: Bool = true, reuse: ParagraphReuse = .none) {
+    func present(_ new: Outline, at selection: Selection, motion: RowMotion.Change? = nil,
+                 scrollToCaret: Bool = true, reuse: ParagraphReuse = .none,
+                 refreshing content: WorkspaceContent? = nil) {
         rowDrag = nil
         pendingCut = nil
         let transition = motion.flatMap { RowMotion(editor: self, change: $0, previous: rowMotion) }
@@ -153,7 +156,13 @@ class OutlineEditor: NSTextView {
         let oldLines = lines
         // Explicit navigation already changed the path. Undo can still change it in scope().
         let previousFocus = oldLines[0].controls.focused ? previous.rows[oldLines[0].row].id : nil
+        let branches = content == nil ? nil : branchState
         outline = new
+        var caret = selection
+        if let content, let branches, let row = new.rows.index(ofID: selection.first) {
+            workspace = content
+            caret = restoreVisibility(branches, at: row, selection: selection)
+        }
         let range = scope(containing: caret)
         let base = new.rows[range.lowerBound].depth
         reveal(caret.first)
@@ -190,32 +199,14 @@ class OutlineEditor: NSTextView {
         }
     }
 
-    private func record(_ name: String, _ action: @escaping @MainActor (OutlineEditor) -> Void) {
-        guard let manager = window?.undoManager else { return }
-        manager.beginUndoGrouping()
-        manager.registerUndo(withTarget: self, handler: action)
-        manager.setActionName(name)
-        manager.endUndoGrouping()
-    }
-
-    @objc func undo(_ sender: Any?) {
-        guard isEditable else { return }
-        finishComposition()
-        window?.undoManager?.undo()
-    }
-
-    @objc func redo(_ sender: Any?) {
-        guard isEditable else { return }
-        finishComposition()
-        window?.undoManager?.redo()
-    }
-
     func replaceTree(_ tree: Outline, at caret: Selection, name: String, original: Selection? = nil,
                      motion: RowMotion.Change? = nil, scrollToCaret: Bool = true, restoringIDs: WorkspaceIDs? = nil,
                      expanding: Set<UInt64> = [], collapsing: Set<UInt64> = [], contentRow: Int? = nil,
                      replayingIDs: Bool = false) {
+        guard isEditable else { return }
         let previous = outline
         let before = original ?? selection()
+        let history = trackSharedEdits ? SharedUndo.Frame(self) : nil
         let ids = workspace?.ids
         let change: WorkspaceChange
         let pairedIDs = restoringIDs == nil || replayingIDs
@@ -241,7 +232,9 @@ class OutlineEditor: NSTextView {
         // Replay only folds changed by the edit. The user can toggle unrelated branches later.
         let opened = folded.subtracting(visibility.folded)
         let closed = visibility.folded.subtracting(folded)
+        let ticket = history.flatMap { sharedUndo.save($0, at: before, in: self, row: contentRow) }
         record(name) { editor in
+            if let ticket, ticket.performIfNeeded(in: editor, named: name) { return }
             editor.replaceTree(previous, at: before, name: name, motion: motion,
                                scrollToCaret: scrollToCaret, restoringIDs: ids, expanding: closed, collapsing: opened,
                                contentRow: contentRow, replayingIDs: pairedIDs)
@@ -255,8 +248,10 @@ class OutlineEditor: NSTextView {
 
     func changeText(_ text: String, at row: Int, before: Selection, typing: Bool = false,
                     restore caret: Selection? = nil) {
+        guard isEditable else { return }
         let old = outline.rows[row].text
         guard !old.utf8.elementsEqual(text.utf8) else { return }
+        let history = trackSharedEdits ? SharedUndo.Frame(self) : nil
         do {
             try outline.setText(text, at: row)
             pendingCut = nil
@@ -265,7 +260,9 @@ class OutlineEditor: NSTextView {
             let continues = typing && typingEnd?.row == row && typingEnd?.offset == before.start
                 && now - (typingEnd?.time ?? 0) < 1
             if !continues {
+                let ticket = history.flatMap { sharedUndo.save($0, at: before, in: self, row: row) }
                 record("입력") { editor in
+                    if let ticket, ticket.performIfNeeded(in: editor, named: "입력") { return }
                     editor.changeText(old, at: row, before: editor.selection(), restore: before)
                 }
             }
