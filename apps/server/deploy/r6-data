@@ -53,8 +53,47 @@ def files(root):
             yield item
 
 
-def check_space(folder, *, published):
+def check_catalog(db):
+    version, = db.execute("PRAGMA user_version").fetchone()
+    require(version in (1, 2, 3), "카탈로그 버전 오류")
+    if version >= 2:
+        db.execute("SELECT workspace_id, display_name, deleted, revision FROM workspace_metadata LIMIT 0")
+    if version >= 3:
+        db.execute("SELECT id, email_verified FROM users LIMIT 0")
+        db.execute("SELECT id, workspace_id, document, user_id, role FROM grants LIMIT 0")
+    return version
+
+
+def sharing_bytes(db, grants):
+    # The catalog and workspace are replicated separately. An older workspace
+    # must not silently drop a guest's initial document or part of its stream.
+    required = {(key, doc) for key, doc in grants if doc}
+    version, = db.execute("PRAGMA user_version").fetchone()
+    if version < 2:
+        require(not required, "문서별 공유 기록이 없습니다.")
+        return 0
+    require(version == 2, "워크스페이스 버전 오류")
+    db.execute("SELECT workspace, reference FROM projected_references LIMIT 0")
+    present = set(db.execute("""SELECT p.id,p.document FROM projections p
+        JOIN projected_events e ON e.workspace=p.id GROUP BY p.id,p.document
+        HAVING min(e.seq)=1 AND max(e.seq)=count(*)"""))
+    require(required <= present, "공유 문서 또는 수신 순번 누락")
+    size = 0
+    for alias, doc, seq, operation, raw in db.execute("""SELECT p.id,p.document,e.seq,v.operation,e.body
+            FROM projections p JOIN projected_events e ON e.workspace=p.id
+            JOIN events v ON v.seq=e.source_seq WHERE e.body IS NOT NULL"""):
+        op = json.loads(raw)
+        require(op["workspace"] == alias and op["operation"] == operation and op["seed"] is (seq == 1)
+                and len(op["changes"]) == 1 and op["changes"][0]["id"] == doc, "공유 문서 작업 ID 오류")
+        size += len(raw.encode())
+    return size
+
+
+def check_space(folder, *, published, sharing=None):
     total = count = 0
+    grants = [] if sharing is None else sharing.execute(
+        "SELECT id,document FROM grants WHERE workspace_id=?", (folder.name,)).fetchall()
+    published = published or bool(grants)
     require(not folder.is_symlink(), "공간이 링크입니다.")
     assets = folder / "assets"
     if assets.exists():
@@ -68,6 +107,7 @@ def check_space(folder, *, published):
     if not published and not db_path.exists():
         return total, 0, 0
     with closing(database(db_path)) as db:
+        total += sharing_bytes(db, grants)
         for seq, operation, checksum, raw in db.execute(
                 "SELECT seq,operation,digest,payload FROM events ORDER BY seq"):
             encoded = raw.encode()
@@ -135,10 +175,11 @@ def restore(target, channel, archive):
         require((copy / ".channel").read_text() == channel, "백업 채널 불일치")
         v2 = copy / "v2"
         with closing(database(v2 / "catalog.sqlite", write=True)) as db, db:
+            sharing = db if check_catalog(db) == 3 else None
             for space, old in db.execute("""SELECT w.id,b.legacy_id FROM workspaces w
                     LEFT JOIN legacy_bindings b ON w.id=b.workspace_id"""):
                 require(ID.fullmatch(space), "공간 ID 오류")
-                check_space(v2 / space, published=old is not None)
+                check_space(v2 / space, published=old is not None, sharing=sharing)
             # Login attempts only live in memory. Restored devices must sign in again.
             db.execute("DELETE FROM sessions")
         copy.rename(target)

@@ -129,15 +129,12 @@ def restore(s3, bucket, prefix, target, channel, *, checkpoint=False):
         v2 = copy / "v2"
         restore_db(bucket, prefix, copy, "v2/catalog.sqlite", txid=txids.get("catalog"))
         with closing(data.database(v2 / "catalog.sqlite", write=True)) as catalog, catalog:
-            version, = catalog.execute("PRAGMA user_version").fetchone()
-            require(version in (1, 2), "카탈로그 버전 오류")
-            if version == 2:
-                catalog.execute("SELECT workspace_id, display_name, deleted, revision FROM workspace_metadata LIMIT 0")
+            sharing = catalog if data.check_catalog(catalog) == 3 else None
             databases = 1 + restore_workspaces(catalog, minimum, txids, bucket, prefix, copy)
             originals = assets.restore(s3, bucket, prefix, v2)
             for space, imported in workspaces(catalog):
                 last = minimum.pop(space, 1)
-                _, count, _ = data.check_space(v2 / space, published=imported or last > 0)
+                _, count, _ = data.check_space(v2 / space, published=imported or last > 0, sharing=sharing)
                 require(count >= last, f"복제본 작업 누락 · {space}")
             require(not minimum, "카탈로그에 등록된 공간 누락")
             catalog.execute("DELETE FROM sessions")
