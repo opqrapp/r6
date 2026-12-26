@@ -137,10 +137,12 @@ struct CommentSegment: Codable, Equatable, Sendable {
                anchored(suffix + quote + suffix, in: source, at: offset) == nil { return nil }
         }
 
+        // Defer the UTF-16 copy until we need repeated forward and backward searches.
+        let searchable = NSString(string: text)
         func unique(_ snippet: String) -> NSRange? {
-            let first = source.range(of: snippet)
+            let first = searchable.range(of: snippet)
             guard first.location != NSNotFound,
-                  first == source.range(of: snippet, options: .backwards) else { return nil }
+                  first == searchable.range(of: snippet, options: .backwards) else { return nil }
             // Deleting one of two identical phrases can make the wrong one unique.
             let previous = full as NSString
             guard previous.range(of: snippet)
