@@ -6,6 +6,8 @@ final class WorkspaceComments {
     private var log: CommentStore?
     private var worker: CommentSync?
     private var documentID: String?
+    // Keep the last directory of recent documents only for restoring existing mention tokens.
+    private var recentDirectories = [(document: String, members: [CommentMember])]()
     private var canEdit = true
     private(set) var canPost = true
     private(set) var members: [CommentMember] = []
@@ -18,6 +20,7 @@ final class WorkspaceComments {
         stop()
         log = nil
         members = []
+        recentDirectories.removeAll()
         canEdit = true
         canPost = true
         syncError = nil
@@ -29,6 +32,11 @@ final class WorkspaceComments {
     func showDocument(_ documentID: String?) {
         let next = log?.binding?.account?.documentID ?? documentID
         guard next != self.documentID else { return }
+        if let previous = self.documentID, !members.isEmpty {
+            recentDirectories.removeAll { $0.document == previous }
+            recentDirectories.append((previous, members))
+            if recentDirectories.count > 8 { recentDirectories.removeFirst() }
+        }
         self.documentID = next
         members = []
         worker?.documentID = next
@@ -58,7 +66,10 @@ final class WorkspaceComments {
         sync.onAccessFailure = { [weak self, weak sync] failure in
             guard let self, worker === sync else { return }
             if case .rejected(403) = failure { updatePermission(false) }
-            else { members = [] }
+            else {
+                members = []
+                recentDirectories.removeAll()
+            }
             accessFailed(failure)
         }
         sync.onMembers = { [weak self, weak sync] members in
@@ -142,10 +153,19 @@ final class WorkspaceComments {
                                   resolved: resolved))
     }
 
+    func editRecipients(for message: CommentMessage, document: String) -> [CommentMention] {
+        guard documentID == document, message.authorID == userID, !message.mentions.isEmpty else { return [] }
+        let directory = members.isEmpty ? recentDirectories.first { $0.document == document }?.members : members
+        return CommentMention.choices(directory ?? [], excluding: userID).filter {
+            message.mentions.contains($0.member.userID)
+        }
+    }
+
     func edit(_ messageID: String, in threadID: String, body: String, mentions: [String] = []) throws {
         let target = try ownMessage(messageID, in: threadID)
         try save(CommentOperation(id: UUID().uuidString, threadID: threadID, documentID: target.documentID,
-                                  body: body, mentions: mentions, targetID: messageID))
+                                  body: body, mentions: mentions, targetID: messageID),
+                 preserving: target.mentions)
     }
 
     func delete(_ messageID: String, in threadID: String) throws {
@@ -154,23 +174,25 @@ final class WorkspaceComments {
                                   targetID: messageID, deleted: true))
     }
 
-    private func ownMessage(_ id: String, in threadID: String) throws -> CommentThread {
+    private func ownMessage(_ id: String, in threadID: String) throws -> (documentID: String, mentions: [String]) {
         let target = try thread(threadID)
         guard let message = target.messages.first(where: { $0.id == id }), !message.deleted,
               message.authorID == userID else { throw WorkspaceIssue("내가 작성한 댓글만 변경할 수 있습니다.") }
         guard message.delivery == .sent else { throw WorkspaceIssue("댓글 전송 후 다시 시도하세요.") }
-        return target
+        return (target.documentID, message.mentions)
     }
 
     func markRead(_ threadID: String) throws {
         if try storage().markRead(threadID) { onChange?(.thread(threadID)) }
     }
 
-    private func save(_ operation: CommentOperation) throws {
+    private func save(_ operation: CommentOperation, preserving previous: [String] = []) throws {
         guard canPost else { throw AccountError.rejected(403) }
         let log = try storage()
         guard operation.mentions.isEmpty || documentID == nil || operation.documentID == documentID,
-              operation.mentions.allSatisfy({ id in members.contains(where: { $0.userID == id }) }) else {
+              operation.mentions.allSatisfy({ id in
+                  members.isEmpty ? previous.contains(id) : members.contains(where: { $0.userID == id })
+              }) else {
             throw WorkspaceIssue("멘션한 사용자가 이 공간에 있는지 확인하세요.")
         }
         let author = members.first(where: { $0.userID == userID }) ?? CommentMember(userID: userID, email: "")

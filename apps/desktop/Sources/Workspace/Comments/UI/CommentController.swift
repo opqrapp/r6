@@ -137,7 +137,7 @@ final class CommentController: NSObject {
     }
 
     private func display(_ next: CommentScreen, focus: Bool = true, initial: CommentDraft = CommentDraft(),
-                         discardCurrent: Bool = false) {
+                         discardCurrent: Bool = false, warning: String? = nil) {
         if next != .list { owner.detail.presence.interact() }
         if screen != next {
             drafts.show(next, initial: initial, discardCurrent: discardCurrent)
@@ -146,7 +146,7 @@ final class CommentController: NSObject {
         panel.isHidden = false
         shortcut.isHidden = true
         owner.detail.displayComments(panel)
-        render(scrollToEnd: true)
+        render(scrollToEnd: true, warning: warning)
         if focus && !panel.composer.isHidden {
             owner.window?.makeFirstResponder(panel.composer.input)
         } else { owner.window?.makeFirstResponder(owner.editor) }
@@ -274,9 +274,16 @@ final class CommentController: NSObject {
               message.authorID == comments.userID, !message.deleted, message.delivery == .sent else { return }
         switch action {
         case .edit:
-            let people = CommentMention.choices(comments.members, excluding: comments.userID)
-            let draft = CommentDraft(body: message.body, recipients: people.filter { message.mentions.contains($0.member.userID) })
-            display(.edit(thread: id, message: messageID), initial: draft)
+            let recipients = comments.editRecipients(for: message, document: thread.documentID)
+            let draft = CommentDraft(body: message.body, recipients: recipients)
+            let restored = draft.mentions.count == message.mentions.count
+            if !restored && comments.members.isEmpty {
+                comments.refreshMembers()
+                render(warning: "멘션을 확인하려면 동기화를 재개한 뒤 다시 수정하세요.")
+                return
+            }
+            display(.edit(thread: id, message: messageID), initial: draft,
+                    warning: restored ? nil : "확인할 수 없는 멘션은 저장할 때 해제됩니다.")
         case .delete:
             guard CommentAction.confirmDeletion(), owner.canComment, screen == .thread(id) else { return }
             do {
@@ -304,7 +311,7 @@ final class CommentController: NSObject {
         owner.window?.makeFirstResponder(owner.editor)
     }
 
-    private func render(scrollToEnd: Bool = false) {
+    private func render(scrollToEnd: Bool = false, warning: String? = nil) {
         let personal = threads.count(where: \.unread)
         let here = threads.filter { $0.documentID == document }
         var anchors = [String: CommentAnchor]()
@@ -314,7 +321,7 @@ final class CommentController: NSObject {
         owner.editor?.setCommentHighlights(anchors, active: screen.threadID ?? "draft")
         guard !panel.isHidden else { return }
         let content = CommentContent(owner: owner, panel: panel, drafts: drafts, filter: filter, threads: threads)
-        content.show(here: here, unread: personal, readError: readError, scrollToEnd: scrollToEnd)
+        content.show(here: here, unread: personal, readError: warning ?? readError, scrollToEnd: scrollToEnd)
         popup.reposition()
     }
 }

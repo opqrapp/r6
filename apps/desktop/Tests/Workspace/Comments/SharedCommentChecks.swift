@@ -99,6 +99,7 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     try await awaitComment { badge?.isHidden == true }
     second.commentUI.manage(.edit, messageID: id, in: id)
     precondition(second.commentUI.screen == .thread(id))
+    try await checkOfflineMentionEdit(first, second, thread: id, document: doc.id, away: elsewhere.id)
     try await checkCommentComposition(first, second, thread: id, document: doc.id)
     let reply = second.commentUI.panel.composer
     second.syncUI.pause()
@@ -123,6 +124,62 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     second.syncUI.stop()
     try await checkShareRemoval(api, scope: scope, member: guest, library: invitee,
                                 store: shared.store, endpoint: receiver)
+}
+
+@MainActor
+private func checkOfflineMentionEdit(_ first: WorkspaceWindow, _ second: WorkspaceWindow,
+                                     thread: String, document: String, away: String) async throws {
+    let comments = first.syncUI.comments
+    let receiver = second.syncUI.comments
+    first.syncUI.pause()
+    try checkUncachedMentionEdit(first.store, thread: thread, document: document, away: away)
+    try first.openDocument(away)
+    try first.openDocument(document)
+    guard comments.members.isEmpty else { throw SyncFailure.invalid }
+    do {
+        try comments.reply(to: thread, body: "새 멘션", mentions: [receiver.userID])
+        throw SyncFailure.invalid
+    } catch is WorkspaceIssue {}
+
+    let ui = first.commentUI
+    let composer = ui.panel.composer
+    ui.open(thread)
+    ui.manage(.edit, messageID: thread, in: thread)
+    guard ui.screen == .edit(thread: thread, message: thread), composer.draft.mentions == [receiver.userID] else {
+        throw WorkspaceIssue("오프라인에서 문서를 오간 뒤 기존 멘션이 사라졌습니다.")
+    }
+    composer.input.insertText(" 정정", replacementRange: NSRange(location: NSNotFound, length: 0))
+    composer.confirm()
+    guard try comments.threads().first?.delivery == .pending else { throw SyncFailure.invalid }
+    ui.panel.close.performClick(nil)
+    first.syncUI.retry()
+    try await awaitComment {
+        try comments.threads().first?.delivery == .sent && receiver.threads().first?.messages.first?.edited == true
+    }
+    guard let message = try receiver.threads().first?.messages.first,
+          message.mentions == [receiver.userID], message.body.hasSuffix(" 정정") else {
+        throw WorkspaceIssue("오프라인 수정 후 전달된 멘션이나 본문이 다릅니다.")
+    }
+    print("문서 전환 뒤 오프라인 댓글 수정 시 기존 멘션 유지와 새 멘션 제한 통과")
+}
+
+@MainActor
+private func checkUncachedMentionEdit(_ store: WorkspaceStore, thread: String, document: String, away: String) throws {
+    let fresh = WorkspaceWindow(store: store)
+    defer { fresh.close() }
+    try fresh.start()
+    try fresh.openDocument(document)
+    let ui = fresh.commentUI
+    ui.open(thread)
+    guard ui.screen == .thread(thread), ui.panel.retry.isHidden else { throw SyncFailure.invalid }
+    ui.manage(.edit, messageID: thread, in: thread)
+    guard ui.screen == .thread(thread), !ui.panel.retry.isHidden else {
+        throw WorkspaceIssue("멤버 정보가 없는 새 창에서 멘션을 잃을 수 있는 수정을 허용했습니다.")
+    }
+    try fresh.openDocument(away)
+    guard ui.screen == .list, ui.panel.retry.isHidden else {
+        throw WorkspaceIssue("멘션을 확인하라는 안내가 다른 문서에 남았습니다.")
+    }
 }
 
 @MainActor
