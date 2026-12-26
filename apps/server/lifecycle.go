@@ -50,6 +50,25 @@ func socketListener(socket *os.File, addr string) (net.Listener, error) {
 	return listener, nil
 }
 
+// Serve calls StateNew synchronously. Once it returns no more connections
+// can join, even if a handler is still unwinding after the socket closed.
+func trackConnections(server *http.Server) func() {
+	var connections sync.WaitGroup
+	previous := server.ConnState
+	server.ConnState = func(conn net.Conn, state http.ConnState) {
+		switch state {
+		case http.StateNew:
+			connections.Add(1)
+		case http.StateClosed, http.StateHijacked:
+			connections.Done()
+		}
+		if previous != nil {
+			previous(conn, state)
+		}
+	}
+	return connections.Wait
+}
+
 func (s *server) run(httpServer *http.Server, addr string, activated bool) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -58,18 +77,11 @@ func (s *server) run(httpServer *http.Server, addr string, activated bool) error
 		return err
 	}
 	fmt.Printf("http://%s\n", listener.Addr())
-	var connections sync.WaitGroup
+	var waitForConnections func()
 	if activated {
 		// Only new backend connections can wait on the shared socket during a restart.
 		httpServer.SetKeepAlivesEnabled(false)
-		httpServer.ConnState = func(_ net.Conn, state http.ConnState) {
-			switch state {
-			case http.StateNew:
-				connections.Add(1)
-			case http.StateClosed, http.StateHijacked:
-				connections.Done()
-			}
-		}
+		waitForConnections = trackConnections(httpServer)
 	} else {
 		httpServer.RegisterOnShutdown(func() { close(s.stopping) })
 	}
@@ -106,11 +118,10 @@ func (s *server) run(httpServer *http.Server, addr string, activated bool) error
 	case <-deadline.Done():
 		return deadline.Err()
 	}
-	// Serve calls StateNew synchronously, so no more connections can join.
 	close(s.stopping)
 	drained := make(chan struct{})
 	go func() {
-		connections.Wait()
+		waitForConnections()
 		close(drained)
 	}()
 	select {

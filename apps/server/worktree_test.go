@@ -72,6 +72,92 @@ func TestWorktreeRestart(t *testing.T) {
 	}
 }
 
+func TestWorktreeDrainsRequestsBeforeClosingCatalog(t *testing.T) {
+	h, err := newHandler(t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input, parent := io.Pipe()
+	defer parent.Close()
+	ready := make(worktreeReady, 1)
+	done := make(chan error, 1)
+	upload := make(chan struct{})
+	afterUpload := make(chan error, 1)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/upload" {
+			close(upload)
+			_, _ = io.Copy(io.Discard, r.Body)
+			// A canceled upload can still need the catalog for cleanup.
+			_, err := h.catalog.Authenticate(t.Context(), testToken, time.Now())
+			afterUpload <- err
+			return
+		}
+		// Trigger EOF after accepting the profile request, before reading its account.
+		parent.Close()
+		select {
+		case <-h.stopping:
+			h.ServeHTTP(w, r)
+		case <-r.Context().Done():
+		}
+	})}
+	go func() { done <- h.serveWorktree(server, input, ready) }()
+	var url string
+	select {
+	case address := <-ready:
+		url = strings.TrimSpace(address)
+	case err := <-done:
+		t.Fatalf("server exited before readiness: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("no server address")
+	}
+	profile := login(t, h, "a", testToken)
+	conn, err := net.DialTimeout("tcp4", strings.TrimPrefix(url, "http://"), 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// Deliberately leave the second byte unsent. Shutdown must interrupt the read.
+	if _, err := io.WriteString(conn, "POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\na"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-upload:
+	case <-time.After(3 * time.Second):
+		t.Fatal("upload did not start")
+	}
+	req, err := http.NewRequest("GET", url+"/v1/me?sharing=1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	client := http.Client{Timeout: 3 * time.Second}
+	response, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK || !strings.Contains(string(body), profile.UserID) {
+		t.Fatalf("profile during shutdown: status %d, error %v", response.StatusCode, err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("server did not finish shutdown")
+	}
+	select {
+	case err := <-afterUpload:
+		if err != nil {
+			t.Fatalf("catalog unavailable during cleanup: %v", err)
+		}
+	default:
+		t.Fatal("catalog closed before upload cleanup")
+	}
+}
+
 func TestWorktreeRejectsPortChanges(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, ws), 0700); err != nil {

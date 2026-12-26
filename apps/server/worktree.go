@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"syscall"
+	"time"
 )
 
 // The lock covers the first port selection as well as the entire server lifetime.
@@ -35,15 +37,28 @@ func (s *server) serveWorktree(server *http.Server, input io.Reader, output io.W
 	if _, err := fmt.Fprintf(output, "http://%s\n", listener.Addr()); err != nil {
 		return err
 	}
+	// Close interrupts incomplete request bodies before their handlers return.
+	// Keep both the database and the directory lock until that work is done.
+	waitForConnections := trackConnections(server)
+	defer waitForConnections()
 	go func() {
 		_, _ = io.Copy(io.Discard, input)
-		_ = server.Close()
+		_ = listener.Close()
 	}()
-	err = server.Serve(listener)
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+	serveErr := server.Serve(listener)
+	if errors.Is(serveErr, net.ErrClosed) || errors.Is(serveErr, http.ErrServerClosed) {
+		serveErr = nil
 	}
-	return err
+
+	// WorktreeSyncServer gives the helper one second after closing stdin.
+	// Leave time for net/http to drain an interrupted request body.
+	close(s.stopping)
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	if err := server.Shutdown(ctx); err != nil {
+		return errors.Join(serveErr, server.Close())
+	}
+	return serveErr
 }
 
 // Every synced workspace stores the full server URL. Never substitute a new port on restart.
