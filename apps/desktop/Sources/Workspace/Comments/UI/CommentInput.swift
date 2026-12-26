@@ -1,0 +1,40 @@
+import AppKit
+
+/// Text editing in the composer must never undo changes in the outline.
+final class CommentInput: NSTextView {
+    private let history = UndoManager()
+    private var composingAtKeyDown = false
+    weak var composer: CommentComposer?
+    override var undoManager: UndoManager? { history }
+
+    override func keyDown(with event: NSEvent) {
+        composingAtKeyDown = hasMarkedText()
+        defer { composingAtKeyDown = false }
+        super.keyDown(with: event)
+    }
+
+    override func doCommand(by selector: Selector) {
+        if composingAtKeyDown || hasMarkedText() {
+            switch selector {
+            case #selector(insertNewline(_:)):
+                if hasMarkedText() { unmarkText() }
+            case #selector(cancelOperation(_:)):
+                if hasMarkedText() { insertText("", replacementRange: markedRange()) }
+            default: super.doCommand(by: selector)
+            }
+            return
+        }
+        guard let composer else { return super.doCommand(by: selector) }
+        switch selector {
+        case #selector(insertNewline(_:)):
+            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+                super.insertNewline(nil)
+            } else { composer.confirm() }
+        case #selector(cancelOperation(_:)): composer.escape()
+        case #selector(moveDown(_:)) where composer.hasSuggestions: composer.step(1)
+        case #selector(moveUp(_:)) where composer.hasSuggestions: composer.step(-1)
+        case #selector(insertTab(_:)) where composer.hasSuggestions: composer.pick()
+        default: super.doCommand(by: selector)
+        }
+    }
+}
