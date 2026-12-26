@@ -28,8 +28,12 @@ final class WorkspaceContent {
     private static let token = NSAttributedString.Key("com.opqrapp.r6.part")
     private let attachments = NSCache<NSNumber, NSTextAttachment>()
 
-    func load(_ rows: [WorkspaceRow]) throws -> Outline {
+    init() {
+        // Encoded parts double as lookup keys, including before the first load.
         encoder.outputFormatting = .sortedKeys
+    }
+
+    func load(_ rows: [WorkspaceRow]) throws -> Outline {
         var path: [UInt64] = []
         var seen = Set<String>()
         var file = FileBody()
