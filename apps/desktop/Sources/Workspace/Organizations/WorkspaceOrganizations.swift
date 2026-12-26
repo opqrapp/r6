@@ -1,0 +1,84 @@
+import AppKit
+
+extension WorkspaceApplication {
+    // Writes share the explorer's operation queue and session cancellation.
+    func manageOrganization(_ change: OrganizationChange, from owner: WorkspaceWindow,
+                            library: WorkspaceLibrary) async throws {
+        try requireCurrent(library)
+        let sidebar = owner.panel.organizations
+        guard owner.panel.explorerLibrary === library, !library.offline else {
+            throw WorkspaceIssue("인터넷에 연결한 뒤 조직 목록을 새로 고쳐 주세요.")
+        }
+        func check(_ group: AccountOrganization, role: String) throws {
+            guard group.role == role, group.id != library.profile.personalOrganizationID,
+                  library.profile.organizations.contains(group) else {
+                throw WorkspaceIssue("조직에 대한 권한을 확인할 수 없습니다. 목록을 새로 고쳐 주세요.")
+            }
+        }
+        sidebar.setSaving(true)
+        defer { sidebar.setSaving(false) }
+        do {
+            let api = library.api
+            switch change {
+            case .create(let name):
+                let group = try await api.createOrganization(name: name)
+                try requireCurrent(library)
+                owner.panel.organizationID = group.id
+                try await library.recordMembership(group, joined: true)
+            case .add(let email, let group):
+                try check(group, role: "admin")
+                let members = try await api.addOrganizationMember(email, to: group.id)
+                try showRoster(members, group: group, library: library)
+            case .remove(let member, let group):
+                try check(group, role: "admin")
+                guard member.role == "member" else { throw AccountError.invalid }
+                let members = try await api.removeOrganizationMember(member.userID, from: group.id)
+                try showRoster(members, group: group, library: library)
+            case .leave(let group):
+                try check(group, role: "member")
+                try await leaveOrganization(group, library: library)
+            case .delete(let group):
+                try check(group, role: "admin")
+                try await api.deleteOrganization(group.id)
+                try requireCurrent(library)
+                try await library.recordMembership(group, joined: false)
+            }
+        } catch {
+            try requireCurrent(library)
+            sidebar.configure(reload: true)
+            refreshExplorer(library)
+            throw error
+        }
+    }
+
+    private func showRoster(_ members: [OrganizationMember], group: AccountOrganization,
+                            library: WorkspaceLibrary) throws {
+        try requireCurrent(library)
+        for owner in windows {
+            owner.panel.organizations.show(members, in: group.id, library: library)
+        }
+    }
+
+    private func leaveOrganization(_ group: AccountOrganization, library: WorkspaceLibrary) async throws {
+        let targets = windows.filter { $0.panel.activeOrganizationID == group.id }
+        for target in targets {
+            guard !target.importing, target.window?.attachedSheet == nil else {
+                throw WorkspaceIssue("가져오기나 편집 작업을 마친 뒤 다시 시도하세요.")
+            }
+            try target.saveCurrent()
+        }
+        // A waiting pull can return 404 before DELETE returns and cancel the last window's operation.
+        for target in targets { target.syncUI.stop() }
+        do {
+            try await library.api.leaveOrganization(group.id)
+        } catch {
+            try requireCurrent(library)
+            for target in targets where windows.contains(where: { $0 === target }) {
+                try authorize(target, library: library)
+            }
+            throw error
+        }
+        try requireCurrent(library)
+        try await library.recordMembership(group, joined: false)
+    }
+}

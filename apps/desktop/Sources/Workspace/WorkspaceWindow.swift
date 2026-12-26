@@ -21,6 +21,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     var temporarilyRevealed = false
     private var sessions: [DocumentSession] = []
     var importing = false
+    var onRevokedImport: (() -> Void)?
     private var autosave: Task<Void, Never>?
     private var current: DocumentSession? {
         guard let session = sessions.last, session.editor.workspaceID == store.id else { return nil }

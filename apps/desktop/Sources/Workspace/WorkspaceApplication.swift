@@ -63,7 +63,10 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     private func cancelPending() {
         catalogRefresh?.cancel()
         outgoing.cancelAll()
-        for owner in windows { owner.previews.cancelAll() }
+        for owner in windows {
+            owner.previews.cancelAll()
+            owner.panel.organizations.clear()
+        }
         operation?.cancel()
         operation = nil
         queued.removeAll()
@@ -75,6 +78,10 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         do {
             let library = try WorkspaceLibrary(api: api, profile: profile, offline: session.isOffline)
             self.library = library
+            library.onMembershipLoss = { [weak self, weak library] ids in
+                guard let self, let library, current === library else { return }
+                closeRevokedSpaces(ids)
+            }
             for doc in documents.documents {
                 for controller in doc.windowControllers { controller.window?.isExcludedFromWindowsMenu = false }
                 doc.showWindows()
@@ -188,11 +195,25 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     func revoke(_ controller: WorkspaceWindow) {
         guard let id = controller.remoteID else { return }
         current?.revoke(id)
-        outgoing.cancel(remoteID: id)
-        for target in windows where target.remoteID == id {
+        closeRevokedSpaces([id])
+    }
+
+    private func closeRevokedSpaces(_ ids: Set<String>) {
+        for id in ids { outgoing.cancel(remoteID: id) }
+        for target in windows {
+            guard let id = target.remoteID, ids.contains(id) else { continue }
             target.syncUI.stop()
             target.previews.cancelAll()
+            target.panel.organizations.clear()
             hideEditor(target.window)
+            // Retain the package lease while an attachment is copying, then discard the insertion.
+            if target.importing {
+                target.onRevokedImport = { [weak self, weak target] in
+                    guard let self, let target, target.window?.isExcludedFromWindowsMenu == true else { return }
+                    revoke(target)
+                }
+                continue
+            }
             if target.prepareToClose() { target.close() }
         }
         if let current {

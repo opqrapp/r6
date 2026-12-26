@@ -8,6 +8,7 @@ enum WorkspaceExplorerAction {
     case open(WorkspaceChoice)
     case refresh
     case organization(String)
+    case manage(OrganizationChange)
 }
 
 private final class WorkspaceNameCell: NSTextFieldCell {
@@ -16,6 +17,23 @@ private final class WorkspaceNameCell: NSTextFieldCell {
     override func fieldEditor(for controlView: NSView) -> NSTextView? {
         input.isFieldEditor = true
         return input
+    }
+}
+
+extension NSAlert {
+    func workspaceInput(_ placeholder: String, value: String = "") -> NSTextField {
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 286, height: 26))
+        field.cell = WorkspaceNameCell(textCell: "")
+        field.isEditable = true
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        field.font = .systemFont(ofSize: 14)
+        field.stringValue = value
+        field.placeholderString = placeholder
+        field.setAccessibilityLabel(placeholder)
+        accessoryView = field
+        window.initialFirstResponder = field
+        return field
     }
 }
 
@@ -31,7 +49,7 @@ extension NavigationSidebar {
         }
         organizationPicker.removeAllItems()
         for group in groups {
-            let item = NSMenuItem(title: group.name, action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: library.profile.organizationTitle(group), action: nil, keyEquivalent: "")
             item.representedObject = group.id
             organizationPicker.menu?.addItem(item)
             if group.id == organizationID { organizationPicker.select(item) }
@@ -39,6 +57,7 @@ extension NavigationSidebar {
         organizationPicker.toolTip = "조직 선택 · " + organizationPicker.title
         refresh.toolTip = library.offline ? "오프라인 · 다시 연결" : "워크스페이스 새로 고침"
         refresh.setAccessibilityLabel(refresh.toolTip)
+        organizations.configure()
         render()
     }
 
@@ -47,9 +66,7 @@ extension NavigationSidebar {
         let menu = activeOrganizationID == organizationID && tree.selectedSpace == nil ? tree.addMenu() : NSMenu()
         menu.autoenablesItems = false
         if !menu.items.isEmpty { menu.addItem(.separator()) }
-        let enabled = !library.offline && library.profile.organizations.contains {
-            $0.id == organizationID && $0.role == "admin"
-        }
+        let enabled = !library.offline && library.profile.managedOrganization(organizationID) != nil
         addExplorerItem(menu, "새 워크스페이스…", "rectangle.stack.badge.plus",
                         #selector(newWorkspace), enabled: enabled)
         addExplorerItem(menu, "휴지통…", "trash", #selector(showTrash), enabled: enabled)
@@ -63,7 +80,8 @@ extension NavigationSidebar {
         let online = explorerLibrary?.offline == false
         let canOpen = choice.copy?.remoteID != nil ||
             (online && (choice.copy != nil || choice.remote?.published == true))
-        let canManage = online && choice.remote?.canManage == true && choice.remote?.revision != nil
+        let canManage = online && choice.remote?.canManage == true && choice.remote?.revision != nil &&
+            explorerLibrary?.profile.managedOrganization(choice.organizationID) != nil
         let pending = choice.copy != nil && choice.copy?.remoteID == nil
         addExplorerItem(menu, pending ? "등록 다시 시도" : "워크스페이스 열기", "arrow.up.forward.square",
                         #selector(openWorkspace(_:)), choice, enabled: canOpen)
@@ -90,7 +108,7 @@ extension NavigationSidebar {
         onExplorerAction?(.open(choice))
     }
 
-    @objc private func newWorkspace() {
+    @objc func newWorkspace() {
         guard let organizationID else { return }
         editWorkspace(nil, in: organizationID)
     }
@@ -102,25 +120,16 @@ extension NavigationSidebar {
 
     private func editWorkspace(_ remote: AccountWorkspace?, in id: String) {
         guard let library = explorerLibrary, !library.offline,
-              let group = library.profile.organizations.first(where: { $0.id == id && $0.role == "admin" }) else { return }
+              let group = library.profile.managedOrganization(id) else { return }
         let alert = NSAlert()
         alert.messageText = remote == nil ? "새 워크스페이스" : "워크스페이스 이름 변경"
+        let organization = library.profile.organizationTitle(group)
         if remote == nil && group.id != library.profile.personalOrganizationID {
-            alert.informativeText = "‘\(group.name)’ 조직의 모든 멤버가 이 공간의 문서와 첨부 파일을 볼 수 있습니다."
+            alert.informativeText = "‘\(organization)’ 조직의 모든 멤버가 이 공간의 문서와 첨부 파일을 보고 편집할 수 있습니다."
         } else {
-            alert.informativeText = "조직 · " + group.name
+            alert.informativeText = "조직 · " + organization
         }
-        let name = NSTextField(frame: NSRect(x: 0, y: 0, width: 286, height: 26))
-        name.cell = WorkspaceNameCell(textCell: "")
-        name.isEditable = true
-        name.isBezeled = true
-        name.bezelStyle = .roundedBezel
-        name.font = .systemFont(ofSize: 14)
-        name.stringValue = remote?.name ?? ""
-        name.placeholderString = "워크스페이스 이름"
-        name.setAccessibilityLabel("워크스페이스 이름")
-        alert.accessoryView = name
-        alert.window.initialFirstResponder = name
+        let name = alert.workspaceInput("워크스페이스 이름", value: remote?.name ?? "")
         alert.addButton(withTitle: remote == nil ? "만들기" : "저장")
         alert.addButton(withTitle: "취소")
         name.selectText(nil)
@@ -129,7 +138,7 @@ extension NavigationSidebar {
             let title = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if title == remote?.name { return }
             if let message = validationMessage(for: title, organization: id, excluding: remote?.id) {
-                alert.informativeText = group.name + " · " + message
+                alert.informativeText = organization + " · " + message
                 name.selectText(nil)
                 continue
             }
@@ -165,12 +174,10 @@ extension NavigationSidebar {
 
     @objc private func showTrash() {
         guard let library = explorerLibrary, !library.offline,
-              let group = library.profile.organizations.first(where: {
-                  $0.id == organizationID && $0.role == "admin"
-              }) else { return }
+              let group = library.profile.managedOrganization(organizationID) else { return }
         let deleted = library.trash.filter { $0.organizationID == group.id }
         let alert = NSAlert()
-        alert.messageText = group.name + " · 워크스페이스 휴지통"
+        alert.messageText = library.profile.organizationTitle(group) + " · 워크스페이스 휴지통"
         guard !deleted.isEmpty else {
             alert.informativeText = "휴지통이 비어 있습니다."
             alert.addButton(withTitle: "닫기")

@@ -65,14 +65,16 @@ extension WorkspaceApplication {
                     return
                 }
                 let removed = Set(library.trash.map(\.id))
-                let allowed = Set(library.profile.organizations.map(\.id))
+                let organizations = library.profile.organizationsByID
                 let visible = Set(library.available.map(\.id))
                 for window in windows where window.window?.isExcludedFromWindowsMenu == false {
                     guard let binding = try WorkspaceStore.readBinding(window.store.db),
                           let account = binding.account else { continue }
-                    let guest = window.collaboration.access.map { $0.role != .owner } ?? false
-                    if removed.contains(binding.workspace) || !allowed.contains(account.organizationID) ||
-                        (guest && !library.offline && !visible.contains(binding.workspace)) {
+                    let group = organizations[account.organizationID]
+                    let access = window.collaboration.access
+                    let missing = access.map { $0.role != .owner } == true && !visible.contains(binding.workspace)
+                    if removed.contains(binding.workspace) || group == nil ||
+                        (library.offline ? group?.allowsWorkspace(access) != true : missing) {
                         revoke(window)
                     }
                 }
@@ -101,6 +103,7 @@ extension WorkspaceApplication {
         }
         if case .refresh = action {
             refreshExplorer(library, manual: true)
+            for window in windows { window.panel.organizations.configure(reload: true) }
             return
         }
         if case .open(let choice) = action, let copy = choice.copy, activate(copy.url) {
@@ -126,6 +129,7 @@ extension WorkspaceApplication {
                 guard !library.offline else { throw WorkspaceIssue("인터넷 연결 후 다시 시도하세요.") }
                 let opened = try await library.create(name: name, organizationID: organization)
                 try replace(owner, with: opened, entry: nil, library: library)
+                if owner.panel.mode == .organizations { owner.panel.show(.pins) }
                 refreshExplorer(library)
             case .rename(let remote, let name):
                 try await library.rename(remote, to: name)
@@ -133,6 +137,8 @@ extension WorkspaceApplication {
                 try await trashWorkspace(remote, library: library)
             case .restore(let remote):
                 try await library.restore(remote)
+            case .manage(let change):
+                try await manageOrganization(change, from: owner, library: library)
             case .organization, .refresh: return
             }
         }

@@ -97,7 +97,7 @@ extension WorkspaceWindow {
             panel.onExplorerAction?(.organization(org))
         }
         temporarilyRevealed = false
-        panel.endSearch()
+        panel.show(.pins)
         sidebarItem?.isCollapsed = false
         panel.list.deselectAll(nil)
         panel.layoutSubtreeIfNeeded()
@@ -109,11 +109,11 @@ extension WorkspaceWindow {
         if let id = currentID { revealDocument(id) }
     }
 
-    var visiblePanel: NavigationList.Mode? {
-        sidebarItem?.isCollapsed == false ? panel.list.mode : nil
+    var visiblePanel: NavigationSidebar.Mode? {
+        sidebarItem?.isCollapsed == false ? panel.mode : nil
     }
 
-    func selectPanel(_ mode: NavigationList.Mode) {
+    func selectPanel(_ mode: NavigationSidebar.Mode) {
         if visiblePanel == mode {
             toggleNavigation(nil)
             return
@@ -121,9 +121,10 @@ extension WorkspaceWindow {
         temporarilyRevealed = false
         sidebarItem?.isCollapsed = false
         switch mode {
-        case .pins:
-            panel.endSearch()
+        case .pins, .organizations:
+            editor?.finishComposition()
             window?.makeFirstResponder(editor)
+            panel.show(mode)
         case .search:
             quickMove(nil)
         }

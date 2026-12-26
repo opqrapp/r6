@@ -1,7 +1,10 @@
 import AppKit
 
 final class NavigationSidebar: NSVisualEffectView {
+    enum Mode { case pins, search, organizations }
+
     let tree: WorkspaceSidebar
+    let organizations = OrganizationSidebar()
     let search = QuickMoveField()
     let list = NavigationList()
     private let scroll = NSScrollView()
@@ -20,7 +23,8 @@ final class NavigationSidebar: NSVisualEffectView {
     private let listHeading = NSTextField(labelWithString: "")
     private let empty = NSTextField(wrappingLabelWithString: "")
     private var collapsed = false
-    private(set) var isSearching = false
+    private(set) var mode = Mode.pins
+    var isSearching: Bool { mode == .search }
     private(set) var pins: [SidebarDestination] = []
     weak var controller: WorkspaceWindow?
 
@@ -68,6 +72,8 @@ final class NavigationSidebar: NSVisualEffectView {
         add.action = #selector(showAddMenu)
         search.panel = self
         list.panel = self
+        organizations.panel = self
+        organizations.isHidden = true
         section.isBordered = false
         section.font = .systemFont(ofSize: 12, weight: .semibold)
         section.alignment = .left
@@ -92,7 +98,7 @@ final class NavigationSidebar: NSVisualEffectView {
         scroll.documentView = list
         // The full-width button above the decorative chevron handles both clicks.
         for view in [organizationPicker, refresh, shares, title, add, search, disclosure, section,
-                     scroll, hint, empty, listHeading, tree] {
+                     scroll, hint, empty, listHeading, tree, organizations] {
             addSubview(view)
         }
         tree.onSelect = { [weak self] in self?.list.deselectAll(nil) }
@@ -102,6 +108,10 @@ final class NavigationSidebar: NSVisualEffectView {
 
     override func layout() {
         super.layout()
+        if mode == .organizations {
+            organizations.frame = bounds
+            return
+        }
         let w = bounds.width
         let h = bounds.height
         organizationPicker.frame = NSRect(x: 10, y: 9, width: max(0, w - 80), height: 26)
@@ -151,6 +161,17 @@ final class NavigationSidebar: NSVisualEffectView {
 
     func render() {
         guard let controller else { return }
+        organizations.isHidden = mode != .organizations
+        listHeading.isHidden = mode == .organizations
+        controller.rail.refresh()
+        needsLayout = true
+        if mode == .organizations {
+            for view in [organizationPicker, refresh, shares, title, add, search, disclosure, section,
+                         scroll, hint, empty, tree] {
+                view.isHidden = true
+            }
+            return
+        }
         let items: [SidebarDestination]
         if isSearching {
             let term = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -179,8 +200,6 @@ final class NavigationSidebar: NSVisualEffectView {
         scroll.isHidden = items.isEmpty || (!isSearching && collapsed)
         empty.isHidden = !isSearching || !items.isEmpty
         list.show(items, mode: isSearching ? .search : .pins, current: controller.currentTarget, narrow: frame.width < 230)
-        controller.rail.refresh()
-        needsLayout = true
     }
 
     func updateName(_ name: String) {
@@ -211,7 +230,7 @@ final class NavigationSidebar: NSVisualEffectView {
         guard let row = pins.firstIndex(where: { $0.target == target }) else { return }
         collapsed = false
         render()
-        if list.mode == .pins {
+        if mode == .pins {
             layoutSubtreeIfNeeded()
             list.scrollRowToVisible(row)
         }
@@ -224,17 +243,20 @@ final class NavigationSidebar: NSVisualEffectView {
         list.select(index)
     }
 
-    func beginSearch() {
-        isSearching = true
+    func show(_ mode: Mode) {
+        let leavingSearch = isSearching && mode != .search
+        if self.mode == .organizations && mode != .organizations { organizations.clear() }
+        self.mode = mode
+        if leavingSearch { search.stringValue = "" }
         render()
+        if mode == .organizations { organizations.configure() }
+        if leavingSearch { controller?.restoreAfterSearch() }
     }
 
+    func beginSearch() { show(.search) }
+
     func endSearch() {
-        guard isSearching else { return }
-        isSearching = false
-        search.stringValue = ""
-        render()
-        controller?.restoreAfterSearch()
+        if isSearching { show(.pins) }
     }
 
     func cancel() {

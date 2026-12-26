@@ -245,10 +245,20 @@ extension WorkspaceWindow {
             do { result = .success(try await store.importAssetInBackground(source)) }
             catch { result = .failure(error) }
             window.endSheet(sheet)
-            importing = false
-            guard canEdit else { return }
+            guard finishAssetImport() else { return }
             do { try apply(result.get()) } catch { showError(error) }
         }
+    }
+
+    func finishAssetImport() -> Bool {
+        precondition(importing)
+        importing = false
+        if let close = onRevokedImport {
+            onRevokedImport = nil
+            close()
+            return false
+        }
+        return canEdit && window?.isExcludedFromWindowsMenu == false
     }
 
     private func insert(_ part: WorkspacePart) throws {
@@ -281,6 +291,7 @@ extension WorkspaceWindow {
         do { try saveCurrent() }
         catch { NSLog("창 닫기 중 저장 실패: %@", error.localizedDescription) }
         previews.cancelAll()
+        panel.organizations.clear()
         syncUI.stop()
         lease = nil
         onClose?()

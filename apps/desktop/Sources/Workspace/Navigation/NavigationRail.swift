@@ -4,6 +4,7 @@ import AppKit
 final class NavigationRail: NSVisualEffectView {
     let explorer = WorkspaceButton()
     let search = WorkspaceButton()
+    let organizations = WorkspaceButton()
     private let selection = NSBox()
     private let divider = NSBox()
     private weak var controller: WorkspaceWindow?
@@ -37,9 +38,15 @@ final class NavigationRail: NSVisualEffectView {
         }
         add(explorer, "folder", "탐색기")
         add(search, "magnifyingglass", "빠른 이동 (⌘K)")
+        add(organizations, "building.2", "조직 관리")
         // Dragging the split divider can collapse the panel without a menu or button action.
         collapseObservation = controller.sidebarItem?.observe(\.isCollapsed, options: [.initial]) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated {
+                self?.refresh()
+                guard let controller = self?.controller, controller.panel.mode == .organizations else { return }
+                let view = controller.panel.organizations
+                if controller.visiblePanel == nil { view.clear() } else { view.configure() }
+            }
         }
     }
 
@@ -47,7 +54,7 @@ final class NavigationRail: NSVisualEffectView {
         super.layout()
         divider.frame = NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height)
         var y: CGFloat = 6
-        for button in [explorer, search] {
+        for button in [explorer, search, organizations] {
             button.frame = NSRect(x: bounds.midX - 17, y: y, width: 34, height: 34)
             if button.state == .on { selection.frame = button.frame }
             y += 40
@@ -65,9 +72,15 @@ final class NavigationRail: NSVisualEffectView {
         }
         update(explorer, mode == .pins)
         update(search, mode == .search)
+        organizations.isEnabled = controller.panel.explorerLibrary != nil
+        update(organizations, mode == .organizations)
     }
 
     @objc private func activate(_ sender: NSButton) {
-        controller?.selectPanel(sender === search ? .search : .pins)
+        if sender === organizations {
+            controller?.selectPanel(.organizations)
+        } else {
+            controller?.selectPanel(sender === search ? .search : .pins)
+        }
     }
 }
