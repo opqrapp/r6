@@ -198,34 +198,8 @@ extension OutlineEditor {
         } else {
             let selected = inputRange(selectedRange(), in: storage)
             composition.pending = nil
-            // A marked replacement can span a row boundary. Keep the code outside
-            // the original range intact, just as for a direct replacement.
-            if line.row != lastRow {
-                let last = lines[self.line(at: NSMaxRange(affected))]
-                let tail = last.start + outline.rows[lastRow].text.utf16.count - NSMaxRange(affected)
-                let start = affected.location - line.start
-                let body = text as NSString
-                let stop = body.length - tail
-                guard start <= stop, validSelection([NSRange(location: start, length: stop - start)], in: body) else {
-                    present(outline, at: before)
-                    return
-                }
-                let value = body.substring(with: NSRange(location: start, length: stop - start))
-                if NSMaxRange(affected) == last.start, value.last?.isNewline == true {
-                    if !replaceParagraphs(from: line.row, before: lastRow, prefix: body.substring(to: start),
-                                          value: value, original: before) {
-                        present(outline, at: before)
-                    }
-                    return
-                }
-                if outline.rows[lastRow].style == .code {
-                    if !replaceEndingInCode(from: line.row, through: lastRow, prefix: body.substring(to: start),
-                                            value: value, suffix: body.substring(from: stop), before: before) {
-                        present(outline, at: before)
-                    }
-                    return
-                }
-            }
+            if line.row != lastRow,
+               commitParagraphInput(text, from: line, affected: affected, before: before) { return }
             let parts = text.split(omittingEmptySubsequences: false) {
                 $0.isNewline && !(line.controls.style == .code && $0 == "\u{2028}")
             }

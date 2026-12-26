@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkCodeReturnAcrossRows() throws {
     try checkParagraphInput()
+    try checkParagraphComposition()
     try checkUnwrapParent()
     let body = "\tAB\n    CD"
     let block = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code, language: "swift"),
@@ -110,4 +111,42 @@ private func checkUnwrapParent() throws {
         let repeated = try editor.workspaceRows()
         precondition(repeated == saved)
     }
+}
+
+@MainActor
+private func checkParagraphComposition() throws {
+    let first = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "앞")])
+    let block = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code, language: "swift"),
+                                                .init(type: .text, text: "a\nb")])
+    let next = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "다음")])
+    for following in [next, block] {
+        let source = [first, following]
+        try editor.loadWorkspace(source)
+        editor.setSelectedRange(NSRange(location: 1, length: 1))
+        mark("ㄱ")
+        editor.deleteToBeginningOfLine(nil)
+        editor.finishComposition()
+        precondition(editor.string == (following == block ? "a\nb" : "다음"), editor.string.debugDescription)
+        precondition(editor.selectedRange() == NSRange(location: 0, length: 0))
+        editor.undo(nil)
+        let restored = try editor.workspaceRows()
+        precondition(restored == source)
+
+        editor.setSelectedRange(NSRange(location: 1, length: 1))
+        mark("ㄱ")
+        mark("\r\n")
+        editor.moveRight(nil)
+        editor.finishComposition()
+        precondition(editor.selectedRange() == NSRange(location: 3, length: 0))
+        let unchanged = try editor.workspaceRows()
+        precondition(unchanged == source)
+    }
+
+    try editor.loadWorkspace([block, first, next])
+    editor.setSelectedRange(NSRange(location: 3, length: editor.lines[2].start - 3))
+    mark("ㅎ")
+    type("한\r\n")
+    let saved = try editor.workspaceRows()
+    precondition(saved.count == 2 && saved.last == next)
+    precondition(saved[0].content.last?.text == "a\nb한")
 }
