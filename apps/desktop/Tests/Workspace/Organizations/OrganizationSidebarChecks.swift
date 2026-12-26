@@ -142,7 +142,7 @@ private func checkMembershipPanel(_ app: WorkspaceApplication, owner: WorkspaceW
         await app.catalogRefresh?.value
         guard let second = app.windows.first(where: { $0.remoteID == shared.id }), second.canEdit,
               second.collaboration.access?.inherited == true,
-              second.panel.explorerAddMenu().items.suffix(2).allSatisfy({ !$0.isEnabled }) else { throw SyncFailure.invalid }
+              second.panel.organizationMenu(for: group.id).items.isEmpty else { throw SyncFailure.invalid }
         // No presence or change-stream callback can close this window on our behalf.
         second.syncUI.pause()
         try await checkRosterConflict(app, first: owner, second: second, peer: peer.api)

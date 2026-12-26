@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkWorkspaceSidebar() throws {
     checkSidebarSpaces()
+    checkExplorerMenuTargets()
     let view = WorkspaceSidebar(name: "회의")
     let window = NSWindow(contentRect: view.frame, styleMask: .titled, backing: .buffered, defer: false)
     window.contentView = view
@@ -24,17 +25,21 @@ func checkWorkspaceSidebar() throws {
     view.reload(entries, currentID: doc.id, selectID: doc.id)
     precondition(tree.numberOfRows == entries.count && view.selection == doc)
     precondition(selectionChanges == 0)
-    precondition(view.addMenu().items.first?.title == "추가 위치 · 회의")
+    precondition(view.contextMenu(row: 2).item(withTitle: "새 문서…") == nil)
     var pinned: WorkspaceEntry?
     view.isPinned = { $0 == pinned?.id }
-    view.onTogglePin = { pinned = pinned == nil ? $0 : nil }
     for title in ["바로가기에 추가", "바로가기에서 해제"] {
         let menu = view.contextMenu(row: 2)
         let pin = menu.indexOfItem(withTitle: title)
         precondition(pin >= 0 && menu.items[pin].isEnabled)
         menu.performActionForItem(at: pin)
-        precondition(pinned == (title == "바로가기에 추가" ? doc : nil))
+        precondition(action == .togglePin && target == doc)
+        pinned = pinned == nil ? target : nil
     }
+    let add = view.contextMenu(row: 1)
+    add.performActionForItem(at: add.indexOfItem(withTitle: "새 문서…"))
+    precondition(action == .newDocument && target == inner && view.selection == doc)
+    action = nil
     precondition(view.contextMenu(row: 0).item(withTitle: "바로가기에 추가") == nil)
     precondition(view.contextMenu(row: 3).item(withTitle: "바로가기에 추가") == nil)
     checkSidebarDrops(view, tree: tree, folder: folder, inner: inner, doc: doc, file: file)
@@ -51,14 +56,14 @@ func checkWorkspaceSidebar() throws {
     view.reload(entries, currentID: doc.id, selectID: nil)
     precondition(tree.numberOfRows == 2 && action == nil)
     precondition(selectionChanges == 0 && view.selection == doc && tree.selectedRow == -1)
-    precondition(view.addMenu().items.first?.title == "추가 위치 · 회의")
+    precondition(view.selection?.parent == inner.id)
     tree.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
     precondition(selectionChanges == 1 && view.shortcutDocument == nil && view.selection == folder)
-    precondition(view.addMenu().items.first?.title == "추가 위치 · 진행 중")
+    precondition(view.contextMenu(row: 0).item(withTitle: "새 폴더…") != nil)
     view.shortcutDocument = doc
     view.selectRoot()
     precondition(selectionChanges == 2 && view.selection == nil)
-    precondition(view.addMenu().items.first?.title == "추가 위치 · 회의 (최상위)")
+    precondition(view.contextMenu(row: -1).item(withTitle: "새 문서…") != nil)
     folderDisclosure(tree, row: 0).performClick(nil)
     precondition(tree.numberOfRows == entries.count && action == nil)
     tree.selectRowIndexes(IndexSet(integer: 2), byExtendingSelection: false)
@@ -119,7 +124,55 @@ func checkWorkspaceSidebar() throws {
     view.reload(entries + documents, currentID: doc.id, selectID: doc.id)
     precondition(view.shortcutDocument == nil && view.selection == doc && selectionChanges == 0)
     precondition(tree.numberOfRows == 94 && scroll.documentVisibleRect.intersects(tree.rect(ofRow: 2)))
-    print("워크스페이스 탐색기 선택·접기·스크롤, 바로가기·추가 메뉴, 폴더 드롭 통과")
+    print("워크스페이스 탐색기 선택·접기·스크롤, 바로가기·우클릭 메뉴, 폴더 드롭 통과")
+}
+
+@MainActor
+func checkExplorerMenuTargets() {
+    let home = AccountOrganization(id: "home", name: "개인", role: "admin")
+    let guest = AccountOrganization(id: "guest", name: "팀", role: "guest")
+    let profile = AccountProfile(userID: "u", email: "u@example.invalid", personalOrganizationID: home.id,
+                                 organizations: [home, guest])
+    let own = WorkspaceChoice(id: "a", name: "자료", organizationID: home.id, remote: nil, copy: nil, isDefault: true)
+    var remote = AccountWorkspace(id: "b", organizationID: guest.id, name: "자료", published: true,
+                                  canMigrateLocalV2: false, role: .editor)
+    let view = WorkspaceSidebar(name: own.name)
+    func configure() {
+        let shared = WorkspaceChoice(id: remote.id, name: remote.name, organizationID: guest.id, remote: remote,
+                                     copy: nil, isDefault: false)
+        view.configure(profile: profile, choices: [own, shared], currentID: own.id, offline: false)
+    }
+    configure()
+    view.revealOrganization(guest.id)
+    let tree = view.tree
+    guard let space = visibleExplorerSpace(tree, id: remote.id) else { preconditionFailure() }
+    tree.expandItem(space)
+    let doc = WorkspaceEntry(id: "d", parent: nil, name: "문서", kind: .document)
+    let file = WorkspaceEntry(id: "f", parent: nil, name: "파일", kind: .file)
+    view.setPreview([doc, file], for: remote.id)
+    func menu(_ item: Any) -> NSMenu { view.contextMenu(row: tree.row(forItem: item)) }
+    let create = menu(space)
+    var routed = false
+    view.onSpaceAction = { choice, action, entry in
+        precondition(choice.id == remote.id && action == .newDocument && entry == nil)
+        routed = true
+    }
+    let index = create.indexOfItem(withTitle: "새 문서…")
+    precondition(index >= 0)
+    create.performActionForItem(at: index)
+    precondition(routed && view.activeSpaceID == own.id)
+    precondition(menu(space.items[file.id]!).item(withTitle: "현재 문서에 첨부") == nil)
+    routed = false
+    remote.role = .viewer
+    configure()
+    create.performActionForItem(at: index)
+    precondition(!routed && menu(space).items.isEmpty)
+    precondition(menu(space.items[doc.id]!).items.map(\.title) == ["열기", "바로가기에 추가"])
+    remote.role = .editor
+    remote.documentID = doc.id
+    configure()
+    precondition(menu(space.items[doc.id]!).item(withTitle: "이름 변경…") == nil)
+    print("다른 조직의 워크스페이스 우클릭 대상과 권한 변경 후 작업 차단 통과")
 }
 
 @MainActor

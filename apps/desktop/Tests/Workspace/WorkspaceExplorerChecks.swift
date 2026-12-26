@@ -26,11 +26,14 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
     }
 
     func selectDocument(_ id: String, _ document: String) async throws {
-        guard let root = explorerRoot(tree, id: id) else { throw WorkspaceIssue("워크스페이스 루트가 없습니다.") }
+        let editor = first.editor
+        let current = first.currentID
+        guard let root = visibleExplorerSpace(tree, id: id) else { throw WorkspaceIssue("탐색기에 워크스페이스가 보이지 않습니다.") }
         if !tree.isItemExpanded(root) { try activateExplorerRow(tree, row: tree.row(forItem: root)) }
         for _ in 0..<200 {
             if let item = root.items[document], tree.row(forItem: item) >= 0 {
-                guard first.remoteID != id, root !== sidebar.active, tree.isItemExpanded(sidebar.active) else {
+                guard first.remoteID != id, root !== sidebar.active, tree.isItemExpanded(sidebar.active),
+                      tree.row(forItem: sidebar.active) >= 0, first.editor === editor, first.currentID == current else {
                     throw WorkspaceIssue("미리보기만 펼쳤는데 편집 공간이 바뀌거나 기존 트리가 접혔습니다.")
                 }
                 try activateExplorerRow(tree, row: tree.row(forItem: item))
@@ -49,8 +52,18 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
 
     try verifyWindow(home)
     try await settleExplorerSync(first)
-    await perform(.create("두 번째 공간", library.profile.personalOrganizationID))
+    let team = try await library.api.createOrganization(name: "탐색기 시험")
+    await perform(.refresh)
+    guard let personal = tree.parent(forItem: sidebar.active) as? SidebarOrganization,
+          personal.id == library.profile.personalOrganizationID, tree.isItemExpanded(personal),
+          let other = (0..<tree.numberOfRows).compactMap({ tree.item(atRow: $0) as? SidebarOrganization })
+            .first(where: { $0.id == team.id }), !tree.isItemExpanded(other) else {
+        throw WorkspaceIssue("개인 조직과 새로 만든 빈 조직이 한 트리에 나타나지 않았습니다.")
+    }
+    await perform(.create("두 번째 공간", team.id))
     guard let second = first.remoteID, second != home, let doc = first.currentID,
+          tree.parent(forItem: sidebar.active) as? SidebarOrganization === other,
+          tree.isItemExpanded(other), tree.isItemExpanded(personal),
           let editor = first.editor, editor.string.isEmpty, first.displayName == "두 번째 공간" else {
         throw WorkspaceIssue("새 워크스페이스의 첫 문서가 열리지 않았습니다.")
     }
@@ -59,6 +72,15 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
     let previousStore = first.store
     try await settleExplorerSync(first)
     await application.catalogRefresh?.value
+    try activateExplorerRow(tree, row: tree.row(forItem: personal))
+    guard visibleExplorerSpace(tree, id: home) == nil, first.editor === editor, first.currentID == doc else {
+        throw WorkspaceIssue("다른 조직을 접었을 때 현재 문서가 바뀌거나 접은 조직의 공간이 남았습니다.")
+    }
+    try activateExplorerRow(tree, row: tree.row(forItem: personal))
+    guard visibleExplorerSpace(tree, id: home) != nil, tree.isItemExpanded(other),
+          first.editor === editor, first.currentID == doc, !first.canAddToSelection else {
+        throw WorkspaceIssue("다른 조직을 펼치자 현재 공간이 바뀌거나 조직에 문서를 추가할 수 있게 됐습니다.")
+    }
     let text = "다른 공간에 쓴 메모"
     editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
     let selection = editor.selectedRange()
@@ -66,7 +88,7 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
     guard window.isDocumentEdited else { throw SyncFailure.invalid }
 
     // Collapse the previous workspace first, so expanding it must fetch a fresh preview.
-    if let root = explorerRoot(tree, id: home), tree.isItemExpanded(root) {
+    if let root = visibleExplorerSpace(tree, id: home), tree.isItemExpanded(root) {
         try activateExplorerRow(tree, row: tree.row(forItem: root))
     }
     try await selectDocument(home, homeDoc)
@@ -97,15 +119,28 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
     guard let remote = library.available.first(where: { $0.id == second }) else { throw SyncFailure.invalid }
     await perform(.rename(remote, "바뀐 이름"))
     guard first.displayName == "바뀐 이름", first.store.url == package,
-          explorerRoot(tree, id: second)?.choice?.name == "바뀐 이름",
+          visibleExplorerSpace(tree, id: second)?.choice?.name == "바뀐 이름",
           let renamed = library.available.first(where: { $0.id == second }) else {
         throw WorkspaceIssue("이름 변경이 탐색기와 편집 창에 함께 반영되지 않았습니다.")
     }
 
-    try await selectDocument(home, homeDoc)
+    guard let target = visibleExplorerSpace(tree, id: home)?.items[homeDoc] else { throw SyncFailure.invalid }
+    let menu = sidebar.contextMenu(row: tree.row(forItem: target))
+    let pin = menu.indexOfItem(withTitle: "바로가기에 추가")
+    guard pin >= 0, menu.items[pin].isEnabled, first.remoteID == second else {
+        throw WorkspaceIssue("다른 조직의 문서를 오른쪽 클릭해도 바로가기에 추가할 수 없습니다.")
+    }
+    menu.performActionForItem(at: pin)
+    await application.operation?.value
+    await application.catalogRefresh?.value
+    try verifyWindow(home)
+    guard first.navigation.pins == [.document(homeDoc)] else {
+        throw WorkspaceIssue("오른쪽 클릭한 문서가 해당 조직의 바로가기에 추가되지 않았습니다.")
+    }
+    first.togglePin(.document(homeDoc))
     await perform(.moveToTrash(renamed))
     try verifyWindow(home)
-    guard explorerRoot(tree, id: second) == nil, let deleted = library.trash.first(where: { $0.id == second }) else {
+    guard visibleExplorerSpace(tree, id: second) == nil, let deleted = library.trash.first(where: { $0.id == second }) else {
         throw WorkspaceIssue("휴지통으로 옮긴 공간이 여전히 탐색기에 있습니다.")
     }
     await perform(.restore(deleted))
@@ -116,10 +151,15 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
     guard let restored = library.available.first(where: { $0.id == second }) else { throw SyncFailure.invalid }
     await perform(.moveToTrash(restored))
     try verifyWindow(home)
-    guard first.editor?.string == originalText, explorerRoot(tree, id: second) == nil else {
+    guard first.editor?.string == originalText, visibleExplorerSpace(tree, id: second) == nil else {
         throw WorkspaceIssue("활성 공간을 삭제한 후 기본 문서로 돌아오지 못했습니다.")
     }
-    print("AppKit 단일 창에서 다중 공간 펼침, 문서 전환, 이름 변경과 휴지통 복원 통과")
+    try await library.api.deleteOrganization(team.id)
+    await perform(.refresh)
+    guard tree.row(forItem: other) < 0, sidebar.selection?.id == homeDoc else {
+        throw WorkspaceIssue("조직을 삭제한 뒤 탐색기 목록이나 현재 문서 선택이 잘못됐습니다.")
+    }
+    print("AppKit 단일 창에서 여러 조직 펼침, 조직 간 문서 전환, 이름 변경과 휴지통 복원 통과")
 }
 
 @MainActor
@@ -134,7 +174,7 @@ private func settleExplorerSync(_ owner: WorkspaceWindow) async throws {
 }
 
 @MainActor
-private func explorerRoot(_ tree: SidebarTree, id: String) -> SidebarSpace? {
+func visibleExplorerSpace(_ tree: SidebarTree, id: String) -> SidebarSpace? {
     for row in 0..<tree.numberOfRows {
         if let root = tree.item(atRow: row) as? SidebarSpace, root.choice?.id == id { return root }
     }

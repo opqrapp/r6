@@ -36,10 +36,9 @@ func checkWorkspaceExplorerMenus() throws {
     let panel = NavigationSidebar(name: space.name)
     panel.configureExplorer(library: library, currentID: space.id)
     panel.updateName("바뀐 이름")
-    precondition(panel.organizationID == team.id && panel.organizationPicker.title == team.name)
-    let add = panel.explorerAddMenu().items.map(\.title)
-    precondition(add.contains("새 문서…") && add.contains("새 폴더…"))
-    precondition(add.suffix(2) == ["새 워크스페이스…", "휴지통…"])
+    precondition(panel.organizationID == team.id && panel.activeOrganizationID == team.id)
+    precondition(!panel.subviews.contains { $0 is NSPopUpButton || $0.toolTip == "항목 추가" })
+    precondition(panel.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue == "탐색기" })
     precondition(panel.validationMessage(for: space.name, organization: team.id, excluding: nil) != nil)
     precondition(panel.validationMessage(for: space.name, organization: personal.id, excluding: nil) == nil)
     for title in [".\u{301}팀", "작업:\u{20DD}기록", "날짜/\u{301}항목", "문서\\\u{FE0F}팀"] {
@@ -62,12 +61,18 @@ func checkWorkspaceExplorerMenus() throws {
                                 organizationID: team.id, requestID: UUID().uuidString, remoteID: nil)
     let draft = WorkspaceChoice(id: pending.requestID, name: pending.name, organizationID: team.id,
                                 remote: nil, copy: pending, isDefault: false)
-    panel.tree.configure(choices: [draft, choice], currentID: space.id, offline: false)
-    panel.tree.tree.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-    precondition(panel.explorerAddMenu().items.map(\.title) == ["새 워크스페이스…", "휴지통…"])
+    panel.tree.configure(profile: profile, choices: [draft, choice], currentID: space.id, offline: false)
+    let tree = panel.tree.tree
+    // An empty organization's menu must ignore the active workspace and the organization panel's selection.
+    guard let home = (0..<tree.numberOfRows).first(where: {
+        (tree.item(atRow: $0) as? SidebarOrganization)?.id == personal.id
+    }) else { throw WorkspaceIssue("빈 조직을 탐색기에서 찾을 수 없습니다.") }
+    let actions = panel.tree.contextMenu(row: home).items
+    precondition(actions.map(\.title) == ["새 워크스페이스…", "휴지통…"])
+    precondition(actions.allSatisfy { $0.isEnabled && $0.representedObject as? String == personal.id })
+    precondition(panel.organizationID == team.id && panel.tree.activeSpaceID == space.id)
     let retry = panel.workspaceMenu(for: draft).items
     precondition(retry.first?.title == "등록 다시 시도" && retry.map(\.isEnabled) == [true, false, false])
-    panel.tree.selectRoot()
     let menu = panel.workspaceMenu(for: choice)
     precondition(menu.items.map(\.isEnabled) == [true, true, false])
 
@@ -75,19 +80,13 @@ func checkWorkspaceExplorerMenus() throws {
     panel.onExplorerAction = { event = $0 }
     menu.performActionForItem(at: 0)
     guard case .open(let selected) = event, selected.id == space.id else { preconditionFailure() }
-    panel.organizationPicker.selectItem(at: 0)
-    panel.organizationPicker.sendAction(panel.organizationPicker.action, to: panel)
-    guard case .organization(let id) = event, id == personal.id else { preconditionFailure() }
-    panel.configureExplorer(library: library, currentID: space.id)
-    precondition(panel.organizationID == personal.id)
-    precondition(panel.explorerAddMenu().items.map(\.title) == ["새 워크스페이스…", "휴지통…"])
     panel.refresh.performClick(nil)
     guard case .refresh = event else { preconditionFailure() }
 
     let offline = try WorkspaceLibrary(api: api, profile: profile, offline: true, applicationSupport: base)
     panel.configureExplorer(library: offline, currentID: space.id)
     precondition(panel.workspaceMenu(for: choice).items.map(\.isEnabled) == [true, false, false])
-    precondition(panel.explorerAddMenu().items.prefix(2).allSatisfy { !$0.isEnabled })
+    precondition(panel.tree.contextMenu(row: home).items.prefix(2).map(\.isEnabled) == [false, false])
     try checkOrganizationWorkspaceAccess(library, in: base, previous: choice)
 }
 
@@ -144,7 +143,8 @@ private func checkOrganizationWorkspaceAccess(_ owner: WorkspaceLibrary, in root
     let panel = NavigationSidebar(name: workspace.name)
     panel.configureExplorer(library: member, currentID: workspace.id)
     precondition(panel.organizationID == group.id && panel.sharingMenu(member).items.isEmpty)
-    precondition(panel.explorerAddMenu().items.suffix(2).allSatisfy { !$0.isEnabled })
+    precondition(panel.organizationMenu(for: group.id).items.isEmpty)
+    precondition(panel.organizationMenu(for: personal.id).items.map(\.isEnabled) == [true, true])
     precondition(panel.workspaceMenu(for: previous).items.map(\.isEnabled) == [true, false, false])
 
     // A direct share from the same organization cannot restore the earlier membership.
@@ -158,6 +158,8 @@ private func checkOrganizationWorkspaceAccess(_ owner: WorkspaceLibrary, in root
     try member.changeAccess(direct, for: workspace.id)
     precondition(member.choices.isEmpty)
     let shared = try library("guest", offline: true)
+    panel.configureExplorer(library: shared, currentID: workspace.id)
+    precondition(panel.organizationMenu(for: group.id).items.isEmpty)
     precondition(shared.choices.first?.sharedAccess == direct)
     precondition(panel.sharingMenu(shared).items.contains { $0.title.contains(workspace.name) })
     print("조직 멤버의 공간 편집·관리 제한과 직접 공유 사본의 권한 분리 통과")

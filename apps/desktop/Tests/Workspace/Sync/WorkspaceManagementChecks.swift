@@ -106,8 +106,8 @@ private func checkPreviewCancellation(_ item: WorkspaceChoice, library: Workspac
     let previews = WorkspacePreviews()
     let sidebar = WorkspaceSidebar(name: "탐색기")
     guard let active = library.choices.first(where: { $0.isDefault }) else { throw SyncFailure.invalid }
-    sidebar.configure(choices: [item, active], currentID: active.id, offline: false)
-    guard let group = sidebar.tree.item(atRow: 0) as? SidebarSpace else { throw SyncFailure.invalid }
+    sidebar.configure(profile: library.profile, choices: [item, active], currentID: active.id, offline: false)
+    guard let group = visibleExplorerSpace(sidebar.tree, id: item.id) else { throw SyncFailure.invalid }
     sidebar.onExpand = { [weak sidebar] choice in
         guard let sidebar else { return }
         previews.expand(choice, library: library, sidebar: sidebar, opened: opened.store)

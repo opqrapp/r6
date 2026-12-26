@@ -59,7 +59,7 @@ func checkWorkspaceNavigationWindow() throws {
     checkNavigationRail(controller)
     precondition(controller.editor === editor && controller.currentTarget == first)
     precondition(tree.numberOfRows == 2 && tree.selectedRow == -1 && scroll.documentVisibleRect.origin == origin)
-    precondition(sidebar.addMenu().items.first?.title == "추가 위치 · 회의")
+    precondition(sidebar.selection?.id == a.id && sidebar.selection?.parent == folder.id)
     checkQuickMove(controller, to: [second, first])
     precondition(controller.currentTarget == first && tree.numberOfRows == 2)
     controller.revealCurrentDocument(nil)
