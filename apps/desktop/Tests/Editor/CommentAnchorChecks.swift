@@ -151,8 +151,8 @@ func checkCommentAnchors() throws {
 
 private func checkQuoteMatching() throws {
     let id = UUID().uuidString
-    func capture(_ text: String, _ target: String) -> CommentSegment {
-        let range = (text as NSString).range(of: target, options: [.literal, .backwards])
+    func capture(_ text: String, _ target: String, last: Bool = true) -> CommentSegment {
+        let range = (text as NSString).range(of: target, options: last ? [.literal, .backwards] : .literal)
         return CommentSegment.capture(rowID: id, text: text, range: range)!
     }
     let selected = capture("일정, 일정 확인", "일정")
@@ -161,6 +161,32 @@ private func checkQuoteMatching() throws {
     precondition(selected.range(in: "일정,  확인") == nil)
     precondition(capture("일정, 일정", "일정").range(in: "일정") == nil)
     precondition(capture("앞 일정 완료, 뒤 일정 완료", "일정").range(in: "앞 일정 완료") == nil)
+    let kept = capture("일정, 일정", "일정", last: false)
+    precondition(kept.range(in: "일정, ") == NSRange(location: 0, length: 2))
+    precondition(kept.range(in: "일정") == nil)
+    precondition(capture("일정, 일정", "일정").range(in: "일정, ") == nil)
+    precondition(kept.range(in: ", 일정") == nil)
+    precondition(capture("일정, 일정", "일정").range(in: ", 일정") == NSRange(location: 2, length: 2))
+    precondition(capture("주간 회의 ", "회의").range(in: "주간  회의 ") == NSRange(location: 4, length: 2))
+    let padding = String(repeating: " ", count: 16)
+    let padded = capture("주간 회의" + padding, "회의")
+    precondition(padded.range(in: "주간 " + padding + "회의" + padding) == NSRange(location: 19, length: 2))
+    let gap = " · 🧑🏿‍🚀 긴 문서의 검토 사항을 기록합니다. 다음 항목 "
+    let repeated = "일정 완료" + gap + "일정 완료"
+    let second = capture(repeated, "일정")
+    let first = capture(repeated, "완료", last: false)
+    precondition(second.range(in: "일정 완료" + gap + " 완료") == nil)
+    precondition(first.range(in: "일정 " + gap + "일정 완료") == nil)
+    precondition(second.range(in: "앞 일정 완료" + gap + " 완료") == nil)
+    precondition(first.range(in: "앞 일정 " + gap + "일정 완료") == nil)
+    let tail = " 인용문을 확인하는 사례입니다"
+    let intact = capture("앞 문장 대상" + tail, "대상")
+    precondition(intact.range(in: "앞 문장 대상 유지. 앞 문장 " + tail) == NSRange(location: 5, length: 2))
+    let edge = capture(gap + repeated, "완료")
+    precondition(edge.range(in: gap + "일정 완료" + gap + "일정 ") == nil)
+    let moved = "앞 " + repeated
+    precondition(second.range(in: moved) == (moved as NSString).range(of: "일정", options: .backwards))
+    precondition(capture("검토 일정 완료", "일정").range(in: "일정 완료입니다.") == NSRange(location: 0, length: 2))
     precondition(capture("a", "a").range(in: "a\u{301}") == nil)
     let changed = "일정, 일요일 일정 확인"
     precondition(selected.range(in: changed) == (changed as NSString).range(of: "일정", options: .backwards))
