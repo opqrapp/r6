@@ -141,6 +141,7 @@ final class WorkspaceComments {
 
     func reply(to threadID: String, body: String, mentions: [String] = []) throws {
         let target = try thread(threadID)
+        guard !target.deleted else { throw WorkspaceIssue("삭제된 대화에 답글을 남길 수 없습니다.") }
         guard !target.resolved else { throw WorkspaceIssue("해결한 댓글을 다시 연 뒤 답글을 남길 수 있습니다.") }
         try save(CommentOperation(id: UUID().uuidString, threadID: target.id, documentID: target.documentID,
                                   body: body, mentions: mentions))
@@ -148,6 +149,7 @@ final class WorkspaceComments {
 
     func resolve(_ threadID: String, resolved: Bool) throws {
         let target = try thread(threadID)
+        guard !target.deleted else { throw WorkspaceIssue("삭제된 대화입니다.") }
         guard target.resolved != resolved else { return }
         try save(CommentOperation(id: UUID().uuidString, threadID: target.id, documentID: target.documentID,
                                   resolved: resolved))
@@ -171,6 +173,11 @@ final class WorkspaceComments {
         let target = try ownMessage(messageID, in: threadID)
         try save(CommentOperation(id: UUID().uuidString, threadID: threadID, documentID: target.documentID,
                                   targetID: messageID, deleted: true))
+    }
+
+    func discardReply(_ messageID: String, in threadID: String) throws {
+        try storage().discardReply(messageID, in: threadID)
+        onChange?(.thread(threadID))
     }
 
     private func ownMessage(_ id: String, in threadID: String) throws -> (documentID: String, mentions: [String]) {

@@ -14,13 +14,13 @@ struct CommentContent {
         let screen = drafts.screen
         let comments = owner.syncUI.comments
         let rows = CommentRows(userID: comments.userID, members: comments.members)
-        let failed = threads.contains { $0.delivery == .failed }
+        let failed = threads.contains { $0.delivery == .failed && !$0.deleted }
         let error = readError ?? comments.syncError ?? (failed ? "전송하지 못한 댓글이 있습니다." : nil)
         panel.composer.setMembers(comments.members, userID: comments.userID, local: comments.isLocal)
         switch screen {
         case .list:
             panel.show("댓글", filter: filter, unread: unread, resolved: nil, canEdit: owner.canComment,
-                       error: error, content: list(rows, here: here))
+                       error: error, content: list(rows, here: here, loaded: readError == nil))
         case .new(let anchor):
             panel.show("새 댓글", filter: nil, unread: unread, resolved: nil, canEdit: owner.canComment,
                        error: error, content: quote(rows, anchor))
@@ -41,9 +41,16 @@ struct CommentContent {
                 }
                 content.append(rows.message(message, choose: editing || !owner.canComment ? nil : choose))
             }
+            if thread.deleted && owner.canComment && readError == nil {
+                content.insert(rows.note("삭제된 대화", "답글을 보낼 수 없습니다. 필요한 내용을 복사한 뒤 전송을 취소하세요."), at: 0)
+                if !editing && !panel.composer.input.string.isEmpty {
+                    content.append(rows.unsentReply(panel.composer.input.string))
+                }
+            }
             let title = editing ? "댓글 수정" : (thread.resolved ? "해결된 댓글" : "댓글")
             panel.show(title, filter: nil, unread: unread, resolved: editing ? nil : thread.resolved,
-                       canEdit: owner.canComment, error: error, content: content, scrollToEnd: scrollToEnd, editing: editing)
+                       canEdit: owner.canComment && !thread.deleted, error: error, content: content,
+                       scrollToEnd: scrollToEnd, editing: editing)
         }
     }
 
@@ -54,10 +61,13 @@ struct CommentContent {
         }]
     }
 
-    private func list(_ rows: CommentRows, here: [CommentThread]) -> [NSView] {
+    private func list(_ rows: CommentRows, here: [CommentThread], loaded: Bool) -> [NSView] {
         let items = filter.conversations(threads, here: here)
         var content = [NSView]()
         if filter == .open, owner.canComment {
+            if loaded {
+                for body in drafts.repliesMissingFrom(here) { content.append(rows.unsentReply(body)) }
+            }
             for (anchor, body) in drafts.newComments {
                 content.append(rows.draft(anchor, body: body) { [weak owner] in
                     owner?.commentUI.resume(anchor)

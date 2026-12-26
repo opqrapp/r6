@@ -53,10 +53,19 @@ final class CommentDrafts {
         entries.contains { $0.workspace == workspace && $0.screen == .thread(id) }
     }
 
+    func repliesMissingFrom(_ threads: [CommentThread]) -> [String] {
+        let ids = Set(threads.map(\.id))
+        return entries.compactMap { entry in
+            guard current(entry), case .thread(let id) = entry.screen, !ids.contains(id) else { return nil }
+            return entry.input.body
+        }
+    }
+
     func removeThread(_ id: String) {
         assert(screen.threadID == id)
-        entries.removeAll { current($0) && $0.screen.threadID == id }
-        show(.list, discardCurrent: true)
+        // Unsubmitted replies stay private, separate from any new comment on the same quote.
+        entries.removeAll { current($0) && $0.screen.threadID == id && $0.screen != .thread(id) }
+        show(.list, discardCurrent: screen != .thread(id))
     }
 
     func show(_ next: CommentScreen, initial: CommentDraft = CommentDraft(), discardCurrent: Bool = false) {

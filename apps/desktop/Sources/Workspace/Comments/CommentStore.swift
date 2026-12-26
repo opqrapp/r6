@@ -211,7 +211,27 @@ struct CommentStore {
     func retry() throws -> Bool {
         try ensureCurrent()
         guard try installed() else { return false }
-        try db.run("UPDATE comment_log SET delivery='pending' WHERE scope=? AND delivery='failed'", [scope])
-        return db.changed()
+        let failed = try db.query("SELECT DISTINCT thread FROM comment_log WHERE scope=? AND delivery='failed'",
+                                  [scope]) { try $0.string(0) }
+        guard !failed.isEmpty else { return false }
+        return try db.transaction {
+            var retried = false
+            for id in failed {
+                guard try threads(threadID: id).first?.deleted == false else { continue }
+                try db.run("UPDATE comment_log SET delivery='pending' WHERE scope=? AND thread=? AND delivery='failed'",
+                           [scope, id])
+                retried = true
+            }
+            return retried
+        }
+    }
+
+    func discardReply(_ id: String, in thread: String) throws {
+        guard let message = try threads(threadID: thread).first?.messages.first(where: { $0.id == id }),
+              message.authorID == userID, message.canDiscard else { throw WorkspaceStoreError.conflict }
+        try db.run("""
+            DELETE FROM comment_log WHERE scope=? AND thread=? AND id=? AND id<>thread AND seq=0 AND delivery='failed'
+            """, [scope, thread, id])
+        guard db.changed() else { throw WorkspaceStoreError.conflict }
     }
 }

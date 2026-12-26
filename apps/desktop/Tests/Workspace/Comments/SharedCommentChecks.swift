@@ -111,6 +111,7 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     try await awaitComment { try from.threads().first?.unread == true && to.threads().first?.delivery == .sent }
     guard let received = try from.threads().first?.messages.last, received.authorID == other.userID,
           received.body == "검토했습니다." else { throw SyncFailure.invalid }
+    try await checkFailedReplies(first, second, document: doc.id)
 
     // A workspace switch immediately after posting must finish in the old workspace.
     let outgoing = WorkspaceOutgoing()

@@ -271,7 +271,8 @@ final class CommentController: NSObject {
         guard owner.canComment, screen == .thread(id),
               let thread = threads.first(where: { $0.id == id && $0.documentID == document }),
               let message = thread.messages.first(where: { $0.id == messageID }),
-              message.authorID == comments.userID, !message.deleted, message.delivery == .sent else { return }
+              message.authorID == comments.userID, !message.deleted,
+              action == .discard ? message.canDiscard : message.delivery == .sent else { return }
         switch action {
         case .edit:
             let recipients = comments.editRecipients(for: message, document: thread.documentID)
@@ -284,10 +285,11 @@ final class CommentController: NSObject {
             }
             display(.edit(thread: id, message: messageID), initial: draft,
                     warning: restored ? nil : "확인할 수 없는 멘션은 저장할 때 해제됩니다.")
-        case .delete:
-            guard CommentAction.confirmDeletion(), owner.canComment, screen == .thread(id) else { return }
+        case .delete, .discard:
+            guard action.confirmDeletion(), owner.canComment, screen == .thread(id) else { return }
             do {
-                try comments.delete(messageID, in: id)
+                if action == .discard { try comments.discardReply(messageID, in: id) }
+                else { try comments.delete(messageID, in: id) }
                 reload()
             } catch { owner.showError(error) }
         }
@@ -315,7 +317,7 @@ final class CommentController: NSObject {
         let personal = threads.count(where: \.unread)
         let here = threads.filter { $0.documentID == document }
         var anchors = [String: CommentAnchor]()
-        for thread in here where !thread.resolved { anchors[thread.id] = thread.anchor }
+        for thread in here where !thread.resolved && !thread.deleted { anchors[thread.id] = thread.anchor }
         owner.detail.updateComments(open: anchors.count, unread: personal)
         if case .new(let anchor) = screen { anchors["draft"] = anchor }
         owner.editor?.setCommentHighlights(anchors, active: screen.threadID ?? "draft")

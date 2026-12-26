@@ -1,15 +1,22 @@
 import AppKit
 
 enum CommentAction {
-    case edit, delete
+    case edit, delete, discard
 
     @MainActor
-    static func confirmDeletion() -> Bool {
+    func confirmDeletion() -> Bool {
         let alert = NSAlert()
-        alert.messageText = "이 댓글을 삭제할까요?"
-        alert.informativeText = "대화에서 이 댓글을 지웁니다. 답글과 변경 이력에 저장된 원문은 남습니다."
-        alert.addButton(withTitle: "취소")
-        alert.addButton(withTitle: "삭제").hasDestructiveAction = true
+        if self == .discard {
+            alert.messageText = "답글 전송을 취소할까요?"
+            alert.informativeText = "전송에 실패한 이 답글을 이 Mac에서 지웁니다."
+            alert.addButton(withTitle: "유지")
+            alert.addButton(withTitle: "전송 취소").hasDestructiveAction = true
+        } else {
+            alert.messageText = "이 댓글을 삭제할까요?"
+            alert.informativeText = "대화에서 이 댓글을 지웁니다. 답글과 변경 이력에 저장된 원문은 남습니다."
+            alert.addButton(withTitle: "취소")
+            alert.addButton(withTitle: "삭제").hasDestructiveAction = true
+        }
         return alert.runModal() == .alertSecondButtonReturn
     }
 }
@@ -17,10 +24,17 @@ enum CommentAction {
 final class CommentOptions: NSButton {
     private let choose: (CommentAction) -> Void
 
-    init(_ choose: @escaping (CommentAction) -> Void) {
+    init(_ choose: @escaping (CommentAction) -> Void, discard: Bool) {
         self.choose = choose
         super.init(frame: .zero)
         isBordered = false
+        target = self
+        if discard {
+            title = "전송 취소"
+            font = .systemFont(ofSize: 12)
+            action = #selector(discardReply)
+            return
+        }
         imagePosition = .imageOnly
         image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
         contentTintColor = .secondaryLabelColor
@@ -28,7 +42,6 @@ final class CommentOptions: NSButton {
         setAccessibilityLabel(toolTip)
         widthAnchor.constraint(equalToConstant: 24).isActive = true
         heightAnchor.constraint(equalToConstant: 22).isActive = true
-        target = self
         action = #selector(showOptions)
         let options = NSMenu()
         for (title, symbol, action) in [("댓글 수정…", "pencil", #selector(editComment)),
@@ -48,4 +61,5 @@ final class CommentOptions: NSButton {
 
     @objc private func editComment() { choose(.edit) }
     @objc private func deleteComment() { choose(.delete) }
+    @objc private func discardReply() { choose(.discard) }
 }

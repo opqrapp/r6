@@ -20,6 +20,9 @@ struct CommentMessage: Equatable, Sendable {
     let authorID: String
     let authorEmail: String
     let createdAt: Date
+    // A failed edit of an existing reply does not make the reply itself unsent.
+    let unsentReply: Bool
+    var canDiscard: Bool { unsentReply && delivery == .failed }
     fileprivate(set) var body: String
     fileprivate(set) var mentions: [String]
     fileprivate(set) var delivery: CommentDelivery
@@ -47,6 +50,9 @@ struct CommentThread: Equatable, Sendable {
 
     var received: Bool { hasReceived(unreadOnly: false) }
     var unread: Bool { hasReceived(unreadOnly: true) }
+    var deleted: Bool {
+        messages.first?.deleted == true && !messages.contains { !$0.deleted && !$0.unsentReply }
+    }
 
     private func hasReceived(unreadOnly: Bool) -> Bool {
         var participating = false
@@ -92,7 +98,8 @@ struct CommentThread: Equatable, Sendable {
             guard let body = operation.body else { throw WorkspaceStoreError.corrupt }
             positions[operation.id] = messages.count
             messages.append(CommentMessage(id: operation.id, authorID: event.authorID, authorEmail: event.authorEmail,
-                                           createdAt: event.createdAt, body: body, mentions: operation.mentions,
+                                           createdAt: event.createdAt, unsentReply: operation.anchor == nil && delivery != .sent,
+                                           body: body, mentions: operation.mentions,
                                            delivery: delivery, seen: seen))
         }
     }

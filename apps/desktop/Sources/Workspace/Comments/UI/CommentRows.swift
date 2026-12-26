@@ -78,6 +78,12 @@ struct CommentRows {
         column([text(title, size: 14, weight: .semibold), text(explanation, color: .secondaryLabelColor)])
     }
 
+    func unsentReply(_ body: String) -> NSView {
+        let draft = text(body, size: 14)
+        draft.isSelectable = true
+        return column([text("삭제된 대화의 초안 · 창을 닫기 전에 복사하세요", size: 12, color: .secondaryLabelColor), draft])
+    }
+
     func quote(_ anchor: CommentAnchor, missing: Bool, action: @escaping () -> Void) -> NSView {
         let title = missing ? "원문 위치를 찾을 수 없음" : "본문으로 이동 ↗"
         let label = text(anchor.quote, size: 14, lines: 4)
@@ -148,9 +154,9 @@ struct CommentRows {
 
     func message(_ message: CommentMessage, choose: ((CommentAction) -> Void)?) -> NSView {
         let header = byline(message)
-        if message.authorID == userID, !message.deleted, message.delivery == .sent, let choose {
+        if message.authorID == userID, !message.deleted, message.delivery == .sent || message.canDiscard, let choose {
             header.addArrangedSubview(NSView())
-            header.addArrangedSubview(CommentOptions(choose))
+            header.addArrangedSubview(CommentOptions(choose, discard: message.canDiscard))
         }
         let field = text(message.body, size: 14, color: message.deleted ? .secondaryLabelColor : .labelColor)
         field.isSelectable = true
@@ -181,7 +187,8 @@ struct CommentRows {
         if draft { status.append("답글 작성 중") }
         let replies = thread.messages.dropFirst().count { !$0.deleted }
         if replies > 0 { status.append("답글 \(replies)개") }
-        if thread.resolved { status.append("해결됨") }
+        if thread.deleted { status.append("삭제된 대화") }
+        else if thread.resolved { status.append("해결됨") }
         let caption = status.joined(separator: "  ·  ")
         if !caption.isEmpty { rows.append(text(caption, size: 12, color: .controlAccentColor)) }
         return CommentTile(column(rows), label: "\(quote.stringValue) · \(author(last)) · \(last.body) \(caption)",
