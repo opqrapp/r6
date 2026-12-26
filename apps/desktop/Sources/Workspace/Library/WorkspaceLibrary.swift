@@ -356,6 +356,12 @@ final class WorkspaceLibrary {
         guard item.remoteID == nil else { return try await open(item.url, confirm: { _ in false }) }
         guard profile.managedOrganization(item.organizationID) != nil else { throw AccountError.notFound }
         let lease = try WorkspaceLease(url: item.url)
+        // A rejected retry must not leave an invisible registration blocking organization deletion.
+        if let existing = try WorkspaceStore.connection(at: item.url, matching: item.localID) {
+            let account = WorkspaceAccount(userID: api.userID, organizationID: item.organizationID,
+                                           localOnly: WorktreeProfile.current?.isSync == false)
+            guard existing.server == api.server, existing.account == account else { throw WorkspaceStoreError.conflict }
+        }
         let registered = try await api.register(organizationID: item.organizationID,
                                                 name: item.name, requestID: item.requestID)
         try Task.checkCancellation()

@@ -60,11 +60,44 @@ func checkPendingRegistration(_ library: WorkspaceLibrary, request: String,
         throw SyncFailure.invalid
     } catch is WorkspaceIssue {}
     guard try WorkspaceStore.connection(at: store.url) == nil else { throw SyncFailure.invalid }
-    let resumed = try await library.openChoice(item)
-    guard resumed.binding.workspace == registered.id,
-          library.choices.filter({ $0.copy?.remoteID == registered.id }).count == 1 else {
-        throw WorkspaceIssue("등록 재시도 중 공간이 중복되었습니다.")
+    do {
+        let resumed = try await library.openChoice(item)
+        guard resumed.binding.workspace == registered.id,
+              library.choices.filter({ $0.copy?.remoteID == registered.id }).count == 1 else {
+            throw WorkspaceIssue("등록 재시도 중 공간이 중복되었습니다.")
+        }
     }
+    // A crash after binding can leave the index at its pre-registration state.
+    let payload = try store.pendingSync()
+    try library.remember(copy)
+    let replay = try await library.openChoice(item)
+    guard replay.binding.workspace == registered.id, try replay.store.pendingSync() == payload else {
+        throw WorkspaceIssue("목록을 복구하면서 최초 게시 작업이 바뀌었습니다.")
+    }
+    try await checkReplacedRegistration(library, binding: replay.binding)
+}
+
+@MainActor
+private func checkReplacedRegistration(_ library: WorkspaceLibrary, binding: SyncBinding) async throws {
+    let group = try await library.api.createOrganization(name: "등록 취소")
+    try await library.refresh()
+    let store = try WorkspaceStore(url: library.destination("교체한 공간"), create: true)
+    func reject(_ localID: String) async throws {
+        let pending = WorkspaceCopy(name: store.name, path: store.url.path, localID: localID,
+                                    organizationID: group.id, requestID: UUID().uuidString)
+        do {
+            _ = try await library.resume(pending)
+            throw SyncFailure.invalid
+        } catch WorkspaceStoreError.conflict {}
+    }
+    try await reject(UUID().uuidString)
+    try store.enableSync(server: binding.server, workspace: binding.workspace, publish: false, account: binding.account)
+    try await reject(store.id)
+    // Unpublished registrations may be absent from the list, but still prevent deletion.
+    guard try await library.api.workspaces(organizationID: group.id).isEmpty else { throw SyncFailure.invalid }
+    try await library.api.deleteOrganization(group.id)
+    try await library.refresh()
+    print("등록 전 사본 ID·조직 불일치 거절 및 미게시 공간 없이 조직 삭제 통과")
 }
 
 @MainActor

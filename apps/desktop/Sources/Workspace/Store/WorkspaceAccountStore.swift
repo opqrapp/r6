@@ -2,11 +2,17 @@ import Foundation
 
 extension WorkspaceStore {
     /// Read only connection metadata until the active session has been authorized.
-    static func connection(at url: URL) throws -> SyncBinding? {
+    static func connection(at url: URL, matching localID: String? = nil) throws -> SyncBinding? {
         let root = try packageRoot(at: url)
         guard try isDirectory(root) else { throw WorkspaceStoreError.corrupt }
         let db = try WorkspaceSQL(url: root.appending(component: "workspace.sqlite"), create: false)
-        return try db.transaction(write: false) { try readBinding(db) }
+        return try db.transaction(write: false) {
+            if let localID {
+                let id = try db.one("SELECT id FROM workspace") { try $0.string(0) }
+                guard id == localID else { throw WorkspaceStoreError.conflict }
+            }
+            return try readBinding(db)
+        }
     }
 
     static func readBinding(_ db: WorkspaceSQL) throws -> SyncBinding? {
