@@ -18,7 +18,7 @@ extension WorkspaceWindow {
             }
             return
         }
-        guard targets.contains(previous.id), activeEntry?.revision != previous.revision else { return }
+        guard targets.contains(previous.id), activeEntry?.revision != currentRevision else { return }
         let point = editor.selection()
         let ids = editor.workspace?.ids ?? [:]
         // A fresh session invalidates undo actions for rows moved to a different document.

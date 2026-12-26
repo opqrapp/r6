@@ -25,6 +25,8 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         return session
     }
     var currentID: String? { current?.id }
+    // A refreshed sidebar can already list a newer revision than the visible editor.
+    var currentRevision: Int64? { current?.revision }
     var editor: OutlineEditor? { current?.editor }
     var onClose: (() -> Void)?
     private(set) var entries: [WorkspaceEntry] = []

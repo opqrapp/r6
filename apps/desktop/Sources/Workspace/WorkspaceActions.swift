@@ -180,16 +180,16 @@ extension WorkspaceWindow {
 
     func transferBranch(to target: WorkspaceEntry, copy: Bool) throws {
         try saveCurrent()
-        guard let source = activeEntry, let row = editor?.workspaceRowID else {
+        guard let source = currentID, let revision = currentRevision, let row = editor?.workspaceRowID else {
             throw WorkspaceIssue("옮길 행을 선택해 주세요.")
         }
-        try store.transfer(row: row, from: source.id, revision: source.revision,
+        try store.transfer(row: row, from: source, revision: revision,
                            to: target.id, targetRevision: target.revision, copy: copy) { rows in
             // Check the editor's attachment and outline limits before removing the source.
             _ = try WorkspaceContent().load(rows)
         }
         // Never replay pre-transfer undo operations against another document's rows.
-        if !copy { try openDocument(source.id, reload: true) }
+        if !copy { try openDocument(source, reload: true) }
         try openDocument(target.id, reload: true)
         editor?.scrollToEndOfDocument(nil)
     }

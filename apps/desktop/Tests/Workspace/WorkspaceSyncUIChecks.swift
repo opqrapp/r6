@@ -69,6 +69,26 @@ func checkWorkspaceSyncUI() throws {
     try replaceFirstRow(with: "서버판")
     precondition(host.editor?.selectedRange() == NSRange(location: 0, length: 0))
 
+    // A sidebar refresh must not authorize moving a child that only the other writer saw.
+    let visible = try store.load(first.id)
+    let child = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "추가된 자식")])
+    let remoteRows = [visible.rows[0], child] + visible.rows.dropFirst()
+    let untouched = try store.load(other.id)
+    _ = try store.save(first.id, revision: visible.revision, rows: remoteRows)
+    try host.refresh()
+    precondition(host.editor?.string == "서버판\n값")
+    for copy in [true, false] {
+        do {
+            try host.transferBranch(to: other, copy: copy)
+            preconditionFailure("보지 못한 가지를 전송했습니다.")
+        } catch WorkspaceStoreError.conflict {}
+    }
+    let source = try store.load(first.id)
+    let destination = try store.load(other.id)
+    precondition(source.rows == remoteRows && destination.rows == untouched.rows)
+    try host.refreshRemote(target)
+    precondition(host.editor?.string == "서버판\n추가된 자식\n값")
+
     let binding = SyncBinding(server: "https://example.invalid", workspace: store.id)
     let secret = SyncLocation(store: store, binding: binding)
     let copyURL = directory.appendingPathComponent("사본.r6workspace")
