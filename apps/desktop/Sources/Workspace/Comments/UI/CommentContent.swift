@@ -1,0 +1,79 @@
+import AppKit
+
+/// Build the visible rows from one snapshot. Inline conversations use the
+/// highlighted text itself as the quote, while the sidebar includes a link.
+@MainActor
+struct CommentContent {
+    let owner: WorkspaceWindow
+    let panel: CommentPanel
+    let drafts: CommentDrafts
+    let filter: CommentFilter
+    let threads: [CommentThread]
+
+    func show(here: [CommentThread], unread: Int, readError: String?, scrollToEnd: Bool) {
+        let screen = drafts.screen
+        let comments = owner.syncUI.comments
+        let rows = CommentRows(userID: comments.userID, members: comments.members)
+        let failed = threads.contains { $0.delivery == .failed }
+        let error = readError ?? comments.syncError ?? (failed ? "전송하지 못한 댓글이 있습니다." : nil)
+        panel.composer.setMembers(comments.members, userID: comments.userID, local: comments.isLocal)
+        switch screen {
+        case .list:
+            panel.show("댓글", filter: filter, unread: unread, resolved: nil, error: error,
+                       content: list(rows, here: here))
+        case .new(let anchor):
+            panel.show("새 댓글", filter: nil, unread: unread, resolved: nil, error: error,
+                       content: quote(rows, anchor))
+        case .thread(let id), .edit(let id, _):
+            guard let thread = here.first(where: { $0.id == id }) else {
+                panel.show("댓글", filter: nil, unread: unread, resolved: nil, error: error,
+                           content: [rows.note("댓글을 불러오지 못했습니다", "목록으로 돌아가 다시 시도하세요.")])
+                panel.composer.isHidden = true
+                return
+            }
+            var content = quote(rows, thread.anchor)
+            let page = panel.page(thread.messages)
+            if page.startIndex > 0 { content.append(panel.more("이전 답글 보기")) }
+            let editing = screen != .thread(id)
+            for message in page {
+                let messageID = message.id
+                let choose: (CommentAction) -> Void = { [weak owner] in
+                    owner?.commentUI.manage($0, messageID: messageID, in: id)
+                }
+                content.append(rows.message(message, choose: editing ? nil : choose))
+            }
+            let title = editing ? "댓글 수정" : (thread.resolved ? "해결된 댓글" : "댓글")
+            panel.show(title, filter: nil, unread: unread, resolved: editing ? nil : thread.resolved,
+                       error: error, content: content, scrollToEnd: scrollToEnd, editing: editing)
+        }
+    }
+
+    private func quote(_ rows: CommentRows, _ anchor: CommentAnchor) -> [NSView] {
+        guard !panel.isPopup else { return [] }
+        return [rows.quote(anchor, missing: owner.editor?.hasCommentTarget(anchor) != true) { [weak owner] in
+            owner?.commentUI.reveal(anchor)
+        }]
+    }
+
+    private func list(_ rows: CommentRows, here: [CommentThread]) -> [NSView] {
+        let items = filter.conversations(threads, here: here)
+        var content = [NSView]()
+        if filter == .open {
+            for (anchor, body) in drafts.newComments {
+                content.append(rows.draft(anchor, body: body) { [weak owner] in
+                    owner?.commentUI.resume(anchor)
+                })
+            }
+        }
+        for thread in items.prefix(panel.limit) {
+            let id = thread.id
+            let name = filter == .inbox ? owner.entries.first { $0.id == thread.documentID }?.name : nil
+            content.append(rows.summary(thread, document: name, draft: drafts.hasReply(id)) { [weak owner] in
+                owner?.commentUI.open(id)
+            })
+        }
+        if items.count > panel.limit { content.append(panel.more("댓글 더 보기")) }
+        if content.isEmpty { content.append(filter.empty(rows)) }
+        return content
+    }
+}

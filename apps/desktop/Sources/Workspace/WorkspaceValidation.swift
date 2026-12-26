@@ -3,6 +3,10 @@ import AppKit
 extension WorkspaceWindow: NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(addComment(_:)):
+            return window?.firstResponder === editor && commentUI.anchor != nil
+        case #selector(toggleComments(_:)):
+            item.title = commentUI.isSidebarOpen ? "댓글 가리기" : "댓글 보기"
         case #selector(newWorkspaceDocument(_:)), #selector(newWorkspaceFolder(_:)),
              #selector(addFile(_:)), #selector(importOutline(_:)):
             return sidebar.selectedSpace == nil && sidebar.activeSpaceVisible

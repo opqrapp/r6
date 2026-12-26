@@ -4,7 +4,8 @@ extension WorkspaceWindow {
     func canApplyRemote(_ targets: Set<String>) -> Bool {
         guard !importing, NSApp.modalWindow == nil, window?.attachedSheet == nil else { return false }
         guard let currentID, targets.contains(currentID), let editor else { return true }
-        return !panel.isSearching && window?.isDocumentEdited == false && !editor.hasMarkedText() &&
+        return !panel.isSearching && !commentUI.panel.composer.input.hasMarkedText() &&
+            window?.isDocumentEdited == false && !editor.hasMarkedText() &&
             editor.composition.pending == nil && editor.composition.depth == 0 && editor.rowDrag == nil
     }
 
@@ -23,7 +24,11 @@ extension WorkspaceWindow {
         let original = editor.lines[editor.selectedLines.lowerBound].row
         let ids = editor.workspace?.ids ?? WorkspaceIDs()
         // A fresh session invalidates undo actions for rows moved to a different document.
+        let editingComment = window?.firstResponder === commentUI.panel.composer.input
         try openDocument(previous.id, reload: true, reveal: false)
+        if editingComment, !commentUI.panel.composer.isHiddenOrHasHiddenAncestor {
+            window?.makeFirstResponder(commentUI.panel.composer.input)
+        }
         guard let replacement = self.editor, let rows = replacement.workspace?.ids else { return }
         func newIndex(_ previousID: UInt64) -> Int? {
             guard let id = ids[previousID] else { return nil }

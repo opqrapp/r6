@@ -12,6 +12,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     let rail = NavigationRail()
     let panel: NavigationSidebar
     let detail = WorkspaceDetail()
+    lazy var commentUI = CommentController(owner: self)
     var sidebar: WorkspaceSidebar { panel.tree }
     private var body: NSView { detail.body }
     private var status: WorkspaceButton { detail.status }
@@ -87,6 +88,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         refreshChrome(selectID: nil)
         updateStatus()
         detail.showEmpty(message, for: self)
+        commentUI.showDocument()
     }
 
     func refresh(selectID: String? = nil) throws {
@@ -155,6 +157,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         navigation.visit(id)
         refreshChrome(selectID: reveal ? id : nil)
         updateStatus()
+        commentUI.showDocument()
     }
 
     // The old editor stays attached until both the destination and the current save are valid.

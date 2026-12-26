@@ -7,6 +7,14 @@ final class WorkspaceDetail: NSView {
     private let title = NSTextField(labelWithString: "")
     private let star = WorkspaceButton()
     private let attach = WorkspaceButton()
+    let comments = WorkspaceButton()
+    private let unread = CommentBadge()
+    private var editorEdge: NSLayoutConstraint?
+    private var commentPane: CommentPanel?
+    var showsCommentSidebar: Bool {
+        guard let pane = commentPane else { return false }
+        return !pane.isHidden && !pane.isPopup
+    }
 
     func install(in window: NSWindow, for owner: WorkspaceWindow) -> NSSplitViewItem {
         let split = NSSplitViewController()
@@ -34,6 +42,8 @@ final class WorkspaceDetail: NSView {
         }
         button(star, "star", "바로가기에 추가", #selector(owner.toggleCurrentPin(_:)))
         button(attach, "paperclip", "파일 첨부", #selector(owner.attachFile(_:)))
+        button(comments, "bubble.left", "댓글 보기", #selector(owner.toggleComments(_:)))
+        comments.addSubview(unread)
         title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
         title.lineBreakMode = .byTruncatingHead
         title.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -42,7 +52,7 @@ final class WorkspaceDetail: NSView {
         status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         status.target = owner
         status.action = #selector(owner.saveWorkspace(_:))
-        let bar = NSStackView(views: [title, star, status, owner.syncUI.button, attach])
+        let bar = NSStackView(views: [title, star, status, owner.syncUI.button, comments, attach])
         bar.distribution = .fill
         bar.spacing = 7
         let line = NSBox()
@@ -51,6 +61,8 @@ final class WorkspaceDetail: NSView {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
+        let edge = body.trailingAnchor.constraint(equalTo: trailingAnchor)
+        editorEdge = edge
         NSLayoutConstraint.activate([
             bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
@@ -62,7 +74,7 @@ final class WorkspaceDetail: NSView {
             body.topAnchor.constraint(equalTo: line.bottomAnchor),
             body.bottomAnchor.constraint(equalTo: bottomAnchor),
             body.leadingAnchor.constraint(equalTo: leadingAnchor),
-            body.trailingAnchor.constraint(equalTo: trailingAnchor)
+            edge
         ])
         let right = NSViewController()
         right.view = self
@@ -90,6 +102,44 @@ final class WorkspaceDetail: NSView {
         ])
         window.contentViewController = root
         return item
+    }
+
+    func updateComments(open: Int, unread count: Int) {
+        let symbol = open == 0 && count == 0 ? "bubble.left" : "bubble.left.fill"
+        comments.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        comments.contentTintColor = showsCommentSidebar ? .controlAccentColor : .secondaryLabelColor
+        comments.toolTip = "댓글 \(open)개 · 읽지 않은 멘션과 답글 \(count)개"
+        comments.setAccessibilityLabel(comments.toolTip)
+        unread.update(count)
+    }
+
+    func displayComments(_ pane: CommentPanel) {
+        // Keep the same input (including its selection and undo history) in both modes.
+        if pane.superview == nil {
+            commentPane = pane
+            addSubview(pane)
+        }
+        updateEditorWidth()
+        needsLayout = true
+        window?.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    override func layout() {
+        super.layout()
+        guard showsCommentSidebar, let pane = commentPane else { return }
+        let width = min(bounds.width, CommentPanel.width)
+        pane.frame = NSRect(x: bounds.maxX - width, y: body.frame.minY, width: width, height: body.frame.height)
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateEditorWidth()
+    }
+
+    private func updateEditorWidth() {
+        // Overlay the panel in compact windows so the text view keeps its minimum width.
+        let reserve = showsCommentSidebar && bounds.width >= CommentPanel.width + 300
+        editorEdge?.constant = reserve ? -CommentPanel.width : 0
     }
 
     func showEmpty(_ message: String, for owner: WorkspaceWindow) {
