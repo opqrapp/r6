@@ -50,9 +50,43 @@ func checkRowDrag(in view: OutlineEditor) throws {
         let focus = view.focusID
         let end = NSMaxRange(view.textRange(target.index...target.index))
         // Create events in timestamp order, but queue mouseUp before NSTextView starts tracking.
+        let mode = ProcessInfo.processInfo.environment["PROBE"] ?? "base"
+        let w = window as! CaretWindow
+        if mode == "drain" { NSApp.discardEvents(matching: [.leftMouseDragged, .leftMouseUp], before: nil) }
+        if mode == "peek" {
+            let peek = NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .distantPast, inMode: .eventTracking, dequeue: false)
+            print("peek", peek?.type.rawValue ?? 0, peek?.locationInWindow ?? .zero)
+        }
+        if mode == "hit" { print("hit", view.characterIndexForInsertion(at: point)) }
+        if mode == "loop" { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        if mode == "reset" { view.setSelectedRange(view.selectedRange()) }
         let down = event(.leftMouseDown, point)
-        NSApp.postEvent(event(.leftMouseUp, point), atStart: true)
-        view.mouseDown(with: down)
+        let up = event(.leftMouseUp, point)
+        if mode == "location" { w.fakeLocation = down.locationInWindow }
+        if mode == "fake" { w.release = up }
+        if mode == "observe" {
+            _ = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { e in
+                print("monitored", e.type.rawValue, e.locationInWindow)
+                return e
+            }
+        }
+        NSApp.postEvent(up, atStart: true)
+        switch mode {
+        case "dispatch":
+            NSApp.postEvent(down, atStart: true)
+            let d = NSApp.nextEvent(matching: .leftMouseDown, until: .distantPast, inMode: .default, dequeue: true)!
+            NSApp.sendEvent(d)
+        case "window": window.sendEvent(down)
+        case "app": NSApp.sendEvent(down)
+        case "dragged":
+            NSApp.postEvent(event(.leftMouseDragged, point), atStart: true)
+            view.mouseDown(with: down)
+        default: view.mouseDown(with: down)
+        }
+        print("RESULT", mode, target.id, down.locationInWindow, view.selectedRange(), "expected", end, view.focusID == focus)
+        if view.selectedRange() != NSRange(location: end, length: 0) { exit(5) }
+        w.fakeLocation = nil
+        if w.release != nil { w.release = nil }
         precondition(view.focusID == focus && view.selectedRange() == NSRange(location: end, length: 0))
     }
     func click(_ point: NSPoint, releaseAt end: NSPoint? = nil) {

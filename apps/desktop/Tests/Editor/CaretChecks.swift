@@ -1,7 +1,23 @@
 import AppKit
 
 // Exercise AppKit's focus path without taking keyboard focus from the user's window.
-private final class CaretWindow: NSWindow {
+final class CaretWindow: NSWindow {
+    var fakeLocation: NSPoint?
+    var release: NSEvent?
+    override var mouseLocationOutsideOfEventStream: NSPoint {
+        fakeLocation ?? super.mouseLocationOutsideOfEventStream
+    }
+    override func nextEvent(matching mask: NSEvent.EventTypeMask, until expiration: Date?,
+                            inMode mode: RunLoop.Mode, dequeue: Bool) -> NSEvent? {
+        if mask.contains(.leftMouseUp), let release {
+            if dequeue { self.release = nil }
+            print("returning fake release")
+            return release
+        }
+        let e = super.nextEvent(matching: mask, until: expiration, inMode: mode, dequeue: dequeue)
+        if mask.contains(.leftMouseUp) { print("received", e?.type.rawValue ?? 0, e?.locationInWindow ?? .zero) }
+        return e
+    }
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
 }
