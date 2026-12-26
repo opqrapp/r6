@@ -5,6 +5,7 @@ struct WorkspaceAccount: Equatable, Sendable {
     let userID: String
     let organizationID: String
     let localOnly: Bool
+    var documentID: String?
 }
 
 struct SyncBinding: Equatable, Sendable {
@@ -41,12 +42,14 @@ struct SyncRow: Codable, Equatable, Sendable {
     let parent: String?
     let rank: String
     let content: [WorkspacePart]
+    let crdt: [CRDTSpan]?
 
-    init(id: String, parent: String?, rank: String, content: [WorkspacePart]) {
+    init(id: String, parent: String?, rank: String, content: [WorkspacePart], crdt: [CRDTSpan]? = nil) {
         self.id = id
         self.parent = parent
         self.rank = rank
         self.content = content
+        self.crdt = crdt
     }
 
     private enum Legacy: String, CodingKey { case position }
@@ -57,9 +60,22 @@ struct SyncRow: Codable, Equatable, Sendable {
         id = try fields.decode(String.self, forKey: .id)
         parent = try fields.decodeIfPresent(String.self, forKey: .parent)
         content = try fields.decode([WorkspacePart].self, forKey: .content)
+        if fields.contains(.crdt) {
+            var source = try fields.nestedUnkeyedContainer(forKey: .crdt)
+            guard source.count ?? 0 <= CRDTSpan.maxRuns else { throw SyncFailure.size }
+            var spans: [CRDTSpan] = []
+            while !source.isAtEnd {
+                guard spans.count < CRDTSpan.maxRuns else { throw SyncFailure.size }
+                spans.append(try source.decode(CRDTSpan.self))
+            }
+            try CRDTSpan.validate(spans, content: content)
+            crdt = spans
+        } else {
+            crdt = nil
+        }
         if old.contains(.position) {
             let position = try old.decode(Int64.self, forKey: .position)
-            guard position >= 0, !fields.contains(.rank) else { throw SyncFailure.invalid }
+            guard position >= 0, crdt == nil, !fields.contains(.rank) else { throw SyncFailure.invalid }
             rank = RowRank.legacy(position)
         } else {
             rank = try fields.decode(String.self, forKey: .rank)
@@ -106,6 +122,10 @@ struct SyncOperation: Codable, Equatable, Sendable {
             throw SyncFailure.invalid
         }
         for asset in assets { try asset.validate() }
+        if let document = binding.account?.documentID {
+            guard changes.count == 1, let entry = changes.first, entry.id == document,
+                  entry.kind == "document", entry.parent == nil else { throw SyncFailure.invalid }
+        }
     }
 }
 
@@ -142,6 +162,7 @@ struct SyncEvent: Decodable, Sendable {
 struct SyncPage: Decodable, Sendable {
     let events: [SyncEvent]
     let hasMore: Bool
+    var supportsCRDT: Bool?
 }
 
 enum SyncStatus: Equatable {

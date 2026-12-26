@@ -1,6 +1,23 @@
 import Foundation
 
 extension WorkspaceStore {
+    struct StoredRow {
+        let id: String
+        let parent: String?
+        let rank: String
+        let json: String
+
+        init(_ row: WorkspaceSQL.Record) throws {
+            id = try row.string(0)
+            rank = try row.string(2)
+            guard UUID(uuidString: id) != nil, RowRank.valid(rank) else {
+                throw WorkspaceStoreError.corrupt
+            }
+            parent = try row.optional(1)
+            json = try row.string(3)
+        }
+    }
+
     // Recognize only our sorted-key encoding of one unescaped text part.
     // Every other spelling, escape and metadata field goes through JSONDecoder.
     nonisolated static func plainText(in json: String) -> String? {
