@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 func singleRowQuestion(id, document, row int, quote, body string) string {
@@ -139,4 +140,67 @@ func TestCommentInvitationSnapshot(t *testing.T) {
 		t.Fatal("workspace grant did not retain full history", raw)
 	}
 	expect(t, requestAs(h, thirdToken, "POST", commentsPath, reply), 403)
+}
+
+func TestCommentSnapshotDistinguishesRepeatedQuotes(t *testing.T) {
+	// The receiving editor won't get the old context. Decide whether the
+	// quoted occurrence survived while both the context and the row exist.
+	const prefix = "항을 기록합니다. 다음 항목 "
+	const gap = " · 🧑🏿‍🚀 긴 문서의 검토 사" + prefix
+	const fullSuffix = " 인용문을 확인하는 사례입니다"
+	const astronauts = "🧑🏿‍🚀🧑🏿‍🚀🧑🏿‍🚀🧑🏿‍🚀"
+	for _, tc := range []struct {
+		name, before, quote, after, current string
+		visible                             bool
+	}{
+		{"second deleted", "일정, ", "일정", "", "일정, ", false},
+		{"first survives", "", "일정", ", 일정", "일정, ", true},
+		{"first deleted", "", "일정", ", 일정", ", 일정", false},
+		{"second survives", "일정, ", "일정", "", ", 일정", true},
+		{"inserted space", "검토 ", "일정", " ", "검토  일정 ", true},
+		{"inserted emoji suffix", "검토 ", "일정", astronauts, "검토 " + astronauts + "일정" + astronauts, true},
+		{"inserted punctuation", "", "일정", ".", ".일정.", true},
+		{"interior deleted", "일정 완료" + gap, "일정", " 완료", "일정 완료" + gap + " 완료", false},
+		{"same context elsewhere", prefix + "일정 완료" + gap, "일정", " 완료", prefix + "일정 완료" + gap + " 완료", false},
+		{"bounded suffix", "일정, ", "일정", fullSuffix + " 후속", "일정, " + fullSuffix + " 후속", false},
+		{"second removed after insertion", "일정 완료" + gap, "일정", " 완료", "앞 일정 완료" + gap + " 완료", false},
+		{"first removed after insertion", "일정 ", "완료", gap + "일정 완료", "앞 일정 " + gap + "일정 완료", false},
+		{"same offset with unrelated gap", "앞 문장 ", "대상", fullSuffix, "앞 문장 대상 유지. 앞 문장 " + fullSuffix, true},
+		{"whole quote moved", "일정 완료" + gap, "일정", " 완료", "앞 일정 완료" + gap + "일정 완료", true},
+		{"prefix changed", "검토 ", "일정", " 완료", "일정 완료입니다.", true},
+		{"combining jamo", "👩🏾‍🚀 가 한 ", "한", "글", "👩🏾‍🚀 가 한 글", false},
+		{"quote at same offset", "계획 ", "일정", "일정 확인", "계획 일정 확인", true},
+		{"neighbours joined elsewhere", "안녕 ", "일정", " 완료", "우리 일정 완료. 안녕  완료", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := serve(t, t.TempDir())
+			b := login(t, h, "b", otherToken)
+			initial := line(20, 0, tc.before+tc.quote+tc.after)
+			expect(t, call(h, "POST", changes, op(1, document(10, 0, initial))), 200)
+			before, after := []rune(tc.before), []rune(tc.after)
+			// Use the same 16-character context window for these fixtures.
+			before = before[max(0, len(before)-16):]
+			after = after[:min(16, len(after))]
+			question := fmt.Sprintf(`{"id":%q,"threadID":%q,"documentID":%q,"body":"논의",
+				"anchor":{"segments":[{"rowID":%q,"start":%d,"quote":%q,"prefix":%q,"suffix":%q}]}}`,
+				uid(30), uid(30), uid(10), uid(20), len(utf16.Encode([]rune(tc.before))), tc.quote, string(before), string(after))
+			expect(t, call(h, "POST", commentsPath, question), 200)
+			expect(t, call(h, "POST", changes, op(2, document(10, 1, line(20, 0, tc.current)))), 200)
+			expect(t, call(h, "PUT", documentCollaborators(10), shareRequest(b.Email, "editor")), 200)
+			alias := spaces + "/" + guestWorkspace(t, h, otherToken).ID
+			page := commentPageAt(t, h, otherToken, alias+"/comments", 0)
+			if len(page.Events) != 1 || page.Events[0].Body != "논의" ||
+				page.Events[0].Anchor == nil || len(page.Events[0].Anchor.Segments) != 1 {
+				t.Fatal("missing conversation")
+			}
+			segment := page.Events[0].Anchor.Segments[0]
+			row, quote := uid(20), tc.quote
+			if !tc.visible {
+				row, quote = uid(30), "이전 인용 비공개"
+			}
+			if segment.RowID != row || segment.Quote != quote || segment.Prefix != "" || segment.Suffix != "" {
+				t.Fatalf("unexpected projected anchor %+v", segment)
+			}
+		})
+	}
 }

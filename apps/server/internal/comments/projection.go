@@ -57,6 +57,9 @@ SELECT ?2,row_number() OVER(ORDER BY v.seq),v.seq,v.revision,
         SELECT 1 FROM json_each(e.payload,'$.anchor.segments') segment
         LEFT JOIN row_text r ON r.id=json_extract(segment.value,'$.rowID')
         WHERE r.id IS NULL OR instr(r.body,json_extract(segment.value,'$.quote'))=0
+           OR (instr(r.body,nullif(json_extract(segment.value,'$.prefix')||
+                                   json_extract(segment.value,'$.suffix'),''))>0
+               AND r6_quote_removed(r.body,segment.value))
     ) END
 FROM visible v JOIN comment_events e ON e.seq=v.seq`
 
