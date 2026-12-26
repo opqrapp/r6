@@ -10,10 +10,10 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     let outgoing = WorkspaceOutgoing()
     var catalogRefresh: Task<Void, Never>?
     private(set) var operation: Task<Void, Never>?
-    private var signingOut = false
+    private var logoutTarget: WorkspaceLibrary?
 
     var current: WorkspaceLibrary? {
-        guard !signingOut, session.api == library?.api else { return nil }
+        guard session.api == library?.api else { return nil }
         return library
     }
 
@@ -46,6 +46,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        cancelPending()
         WorktreeProfile.current?.server?.stop()
     }
 
@@ -258,26 +259,25 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     }
 
     @objc func logout(_ sender: Any?) {
-        guard current != nil, windows.allSatisfy({ $0.prepareToClose() }) else { return }
-        signingOut = true
-        cancelPending()
+        guard logoutTarget == nil, let current, windows.allSatisfy({ $0.prepareToClose() }) else { return }
+        // A standalone document can still cancel logout. Keep processing sync and access changes.
+        logoutTarget = current
         documents.closeAllDocuments(withDelegate: self, didCloseAllSelector: #selector(didClose(_:all:context:)),
                                     contextInfo: nil)
     }
 
     @objc private func didClose(_ sender: NSDocumentController, all closed: Bool,
                                 context: UnsafeMutableRawPointer?) {
-        defer { signingOut = false }
-        guard closed, windows.allSatisfy({ $0.prepareToClose() }) else { return }
+        defer { logoutTarget = nil }
+        guard closed, let logoutTarget, logoutTarget === current,
+              windows.allSatisfy({ $0.prepareToClose() }) else { return }
         for window in windows { window.close() }
         lock()
         session.logout()
     }
 
     func prepareToQuit() -> Bool {
-        guard windows.allSatisfy({ $0.prepareToClose() }) else { return false }
-        cancelPending()
-        return true
+        windows.allSatisfy { $0.prepareToClose() }
     }
 
     func report(_ error: Error) { NSAlert(error: error).runModal() }

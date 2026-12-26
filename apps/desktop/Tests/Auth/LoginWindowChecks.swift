@@ -49,6 +49,9 @@ func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
 
         try await checkWorkspaceExplorer(application, first: restored)
         try await checkOrganizationSidebar(application, owner: restored, peer: peer)
+        if WorktreeProfile.current?.isSync == true {
+            try await checkCancelledLogout(application, documents: documents)
+        }
         application.logout(nil)
         for _ in 0..<200 {
             try await Task.sleep(for: .milliseconds(25))
@@ -69,6 +72,43 @@ func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
         throw error
     }
     print("로그인 후 개인 공간 자동 열기, 첫 문서 입력·저장·재열기와 로그아웃 통과")
+}
+
+@MainActor
+private func checkCancelledLogout(_ app: WorkspaceApplication, documents: AuthDocumentController) async throws {
+    await app.operation?.value
+    guard let library = app.current else { throw SyncFailure.invalid }
+    let draft = OutlineDocument()
+    draft.fileType = "com.opqrapp.r6.outline"
+    documents.addDocument(draft)
+    draft.makeWindowControllers()
+    draft.showWindows()
+    defer { draft.close() }
+    draft.updateChangeCount(.changeDone)
+    guard let window = draft.windowControllers.first?.window else { throw SyncFailure.invalid }
+
+    // An in-flight membership change must still be able to finish while AppKit asks about a draft.
+    let gate = AsyncStream<Void>.makeStream()
+    defer { gate.continuation.finish() }
+    var completed = false
+    app.runOperation { source in
+        for await _ in gate.stream {}
+        try app.requireCurrent(source)
+        completed = true
+    }
+    guard let operation = app.operation else { throw SyncFailure.invalid }
+    app.logout(nil)
+    try await eventuallyShared("로그아웃 중 문서 저장 확인") { window.attachedSheet?.isVisible == true }
+    guard let save = window.attachedSheet as? NSSavePanel else { throw SyncFailure.invalid }
+    let active = app.current === library
+    gate.continuation.finish()
+    await operation.value
+    save.cancel(nil)
+    try await eventuallyShared("로그아웃 취소") { window.attachedSheet == nil }
+    guard active, completed, app.current === library, draft.isDocumentEdited else {
+        throw WorkspaceIssue("로그아웃을 취소했지만 조직 변경 처리나 계정 연결이 끊겼습니다.")
+    }
+    print("저장하지 않은 문서의 로그아웃 취소와 진행 중인 조직 작업 유지 통과")
 }
 
 @MainActor
