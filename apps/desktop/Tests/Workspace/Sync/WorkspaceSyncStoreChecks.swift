@@ -2,6 +2,9 @@ import Foundation
 
 @MainActor
 func checkWorkspaceSyncStore() throws {
+    try checkCRDTSequence()
+    try checkCRDTStores()
+    try checkLegacyServerQueue()
     func check(_ condition: @autoclosure () throws -> Bool, line: UInt = #line) throws {
         let valid = try condition()
         precondition(valid, "워크스페이스 동기화 검사 실패 (\(line))")
@@ -161,19 +164,33 @@ func checkWorkspaceSyncStore() throws {
     try a.receiveSync(move, files: [:])
     try check(b.load(other.id).rows == a.load(other.id).rows && b.load(doc.id).rows.last == branch.rows.first)
 
-    // A collision in a later queued edit must undo any earlier rebase in that transaction.
+    // A failed CRDT replay must roll back even earlier successful outbox replacements.
     try edit(a, doc.id, 1, "하나")
     try edit(a, doc.id, 2, "둘")
     let queued = try a.pendingSync()
     try edit(b, doc.id, 2, "충돌")
-    do {
-        try a.receiveSync(pending(b, 8), files: [:])
-        preconditionFailure("동일 행 편집 충돌 감지 실패")
-    } catch WorkspaceStoreError.conflict {}
+    let concurrent = try pending(b, 8)
+    try a.db.execute("""
+        CREATE TEMP TRIGGER reject_replay BEFORE UPDATE ON sync_outbox
+        WHEN OLD.position=(SELECT max(position) FROM sync_outbox)
+        BEGIN SELECT RAISE(ABORT,'중단'); END;
+        """)
+    reject { try a.receiveSync(concurrent, files: [:]) }
+    try a.db.execute("DROP TRIGGER reject_replay")
     let reopened = try WorkspaceStore(url: a.url, create: false)
     try check(reopened.pendingSync() == queued && reopened.syncCursor() == 7)
+    try check(reopened.load(doc.id).rows[2].content[0].text == "둘")
+    try reopened.receiveSync(concurrent, files: [:])
+    try b.receiveSync(concurrent, files: [:])
+    for seq: Int64 in 9...10 {
+        let merged = try pending(reopened, seq)
+        try b.receiveSync(merged, files: [:])
+        try reopened.receiveSync(merged, files: [:])
+    }
     let retained = try reopened.load(doc.id)
-    precondition(retained.rows[2].content[0].text == "둘")
+    try check(b.load(doc.id).rows.dropFirst() == retained.rows.dropFirst() && reopened.pendingSync() == nil)
+    try check(retained.rows[1].content[0].text == "하나")
+    try check(["둘충돌", "충돌둘"].contains(retained.rows[2].content[0].text ?? ""))
     try reopened.detachSync()
     try check(a.syncBinding() == nil && a.pendingSync() == nil && a.load(doc.id).rows == retained.rows)
     try reopened.enableSync(server: server, workspace: UUID().uuidString, publish: true)
