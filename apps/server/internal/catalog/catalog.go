@@ -23,6 +23,9 @@ var schema string
 //go:embed workspace_metadata.sql
 var workspaceMetadata string
 
+//go:embed sharing.sql
+var sharing string
+
 type Store struct{ db *sql.DB }
 
 func Open(root string) (*Store, error) {
@@ -67,7 +70,12 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(workspaceMetadata); err != nil {
 			return err
 		}
+		fallthrough
 	case 2:
+		if _, err = tx.Exec(sharing); err != nil {
+			return err
+		}
+	case 3:
 	default:
 		return errors.New("unsupported catalog version")
 	}
@@ -94,7 +102,8 @@ type Organization struct {
 	Role string `json:"role"`
 }
 
-// Login accepts a verified Google subject or the local worktree's reserved empty subject.
+// Login accepts a verified Google subject and verified email (or an empty address).
+// The reserved empty subject belongs to the local worktree and cannot be invited.
 // One immediate transaction serializes first sign-ins and never restores a removed membership.
 func (s *Store) Login(ctx context.Context, sub, email, token string, now, expires time.Time) (string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -108,7 +117,7 @@ func (s *Store) Login(ctx context.Context, sub, email, token string, now, expire
 	case errors.Is(err, sql.ErrNoRows):
 		id, err = createAccount(ctx, tx, sub, email)
 	case err == nil:
-		_, err = tx.ExecContext(ctx, "UPDATE users SET email=? WHERE id=?", email, id)
+		_, err = tx.ExecContext(ctx, "UPDATE users SET email=?,email_verified=? WHERE id=?", email, sub != "" && email != "", id)
 	}
 	if err != nil {
 		return "", err
@@ -132,7 +141,7 @@ func createAccount(ctx context.Context, tx *sql.Tx, sub, email string) (string, 
 	if err != nil {
 		return "", err
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO users(id,google_sub,email) VALUES(?,?,?)", user, sub, email); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO users(id,google_sub,email,email_verified) VALUES(?,?,?,?)", user, sub, email, sub != "" && email != ""); err != nil {
 		return "", err
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO organizations(id,name,personal_for_user_id) VALUES(?,'개인',?)", org, user); err != nil {
@@ -160,9 +169,18 @@ func (s *Store) Profile(ctx context.Context, user string) (Profile, error) {
 	if err := s.db.QueryRowContext(ctx, "SELECT email FROM users WHERE id=?", user).Scan(&p.Email); err != nil {
 		return p, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT o.id,o.name,m.role,coalesce(o.personal_for_user_id=? ,0)
+	rows, err := s.db.QueryContext(ctx, `SELECT o.id,o.name,m.role,coalesce(o.personal_for_user_id=?1,0)
         FROM memberships m JOIN organizations o ON o.id=m.organization_id
-        WHERE m.user_id=? ORDER BY o.name,o.id`, user, user)
+        WHERE m.user_id=?1
+        UNION ALL
+        SELECT DISTINCT o.id,'공유받은 공간 · ' || coalesce(`+publicEmail+`,o.name),'guest',0
+        FROM grants g JOIN workspaces w ON w.id=g.workspace_id
+        JOIN organizations o ON o.id=w.organization_id
+        LEFT JOIN users u ON u.id=o.personal_for_user_id
+        LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
+        WHERE g.user_id=?1 AND coalesce(d.deleted,0)=0
+          AND NOT EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=?1 AND m.organization_id=o.id)
+        ORDER BY 2,1`, user)
 	if err != nil {
 		return p, err
 	}

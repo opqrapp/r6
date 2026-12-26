@@ -2,7 +2,9 @@ package catalog
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 )
 
@@ -23,7 +25,12 @@ type Workspace struct {
 	Deleted           bool   `json:"deleted"`
 	IsDefault         bool   `json:"isDefault"`
 	CanManage         bool   `json:"canManage"`
+	Role              string `json:"role"`
+	DocumentID        string `json:"documentID,omitempty"`
+	DocumentKey       string `json:"documentKey,omitempty"`
 	RegisteredBy      string `json:"-"`
+	SourceID          string `json:"-"`
+	Email             string `json:"-"`
 }
 
 type Registration struct {
@@ -70,22 +77,40 @@ func (s *Store) Register(ctx context.Context, user string, r Registration) (stri
 	return id, tx.Commit()
 }
 
-const accessible = `SELECT w.id,w.organization_id,coalesce(d.display_name,w.name),w.registered_by,
-     coalesce(d.revision,0),coalesce(d.deleted,0),m.role='admin',
-     EXISTS(SELECT 1 FROM legacy_bindings b WHERE b.workspace_id=w.id AND b.user_id=m.user_id)
-     FROM memberships m JOIN workspaces w ON w.organization_id=m.organization_id
+// A guest only sees grants addressed to their stable account ID. Membership
+// wins over an old grant, including after an administrator is added offline.
+const accessible = `WITH access(id,source,document,role) AS (
+    SELECT w.id,w.id,'','owner' FROM memberships m
+        JOIN workspaces w ON w.organization_id=m.organization_id WHERE m.user_id=?1 AND m.role='admin'
+    UNION ALL
+    SELECT CASE WHEN g.document='' THEN g.workspace_id ELSE g.id END,g.workspace_id,g.document,g.role
+        FROM grants g JOIN workspaces w ON w.id=g.workspace_id
+        WHERE g.user_id=?1 AND NOT EXISTS(SELECT 1 FROM memberships m
+            WHERE m.organization_id=w.organization_id AND m.user_id=?1)
+) SELECT a.id,w.id,a.document,w.organization_id,
+     CASE WHEN a.document='' THEN coalesce(d.display_name,w.name) ELSE '' END,
+     w.registered_by,coalesce(d.revision,0),coalesce(d.deleted,0),a.role,` + publicEmail + `,
+     a.role='owner' AND EXISTS(SELECT 1 FROM legacy_bindings b WHERE b.workspace_id=w.id AND b.user_id=?1)
+     FROM access a JOIN workspaces w ON w.id=a.source JOIN users u ON u.id=?1
      LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
-     WHERE m.user_id=?`
+     WHERE (a.role='owner' OR coalesce(d.deleted,0)=0)`
 
 func scanWorkspace(row interface{ Scan(...any) error }) (Workspace, error) {
 	var ws Workspace
-	err := row.Scan(&ws.ID, &ws.OrganizationID, &ws.Name, &ws.RegisteredBy,
-		&ws.Revision, &ws.Deleted, &ws.CanManage, &ws.CanMigrateLocalV2)
+	err := row.Scan(&ws.ID, &ws.SourceID, &ws.DocumentID, &ws.OrganizationID, &ws.Name, &ws.RegisteredBy,
+		&ws.Revision, &ws.Deleted, &ws.Role, &ws.Email, &ws.CanMigrateLocalV2)
+	ws.CanManage = ws.Role == "owner"
+	if ws.DocumentID != "" {
+		// This is a lookup key, never a grant. The same document has a
+		// different public workspace ID for every document-only recipient.
+		key := sha256.Sum256([]byte("r6-doc-v1/" + ws.SourceID + "/" + ws.DocumentID))
+		ws.DocumentKey = hex.EncodeToString(key[:])
+	}
 	return ws, err
 }
 
 func (s *Store) Workspace(ctx context.Context, user, id string) (Workspace, error) {
-	return scanWorkspace(s.db.QueryRowContext(ctx, accessible+" AND w.id=? AND coalesce(d.deleted,0)=0", user, id))
+	return scanWorkspace(s.db.QueryRowContext(ctx, accessible+" AND a.id=? AND coalesce(d.deleted,0)=0", user, id))
 }
 
 const PageSize = 32
@@ -93,11 +118,14 @@ const PageSize = 32
 func (s *Store) Candidates(ctx context.Context, user, org string, after int64) ([]Workspace, error) {
 	if org != "" {
 		var member int
-		if err := s.db.QueryRowContext(ctx, "SELECT 1 FROM memberships WHERE user_id=? AND organization_id=?", user, org).Scan(&member); err != nil {
+		if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM memberships WHERE user_id=?1 AND organization_id=?2
+            UNION ALL SELECT 1 FROM grants g JOIN workspaces w ON w.id=g.workspace_id
+            LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
+            WHERE g.user_id=?1 AND w.organization_id=?2 AND coalesce(d.deleted,0)=0 LIMIT 1`, user, org).Scan(&member); err != nil {
 			return nil, err
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, accessible+" AND (?='' OR w.organization_id=?) ORDER BY w.rowid LIMIT ? OFFSET ?", user, org, org, PageSize+1, after)
+	rows, err := s.db.QueryContext(ctx, accessible+" AND (?='' OR w.organization_id=?) ORDER BY w.rowid,a.id LIMIT ? OFFSET ?", user, org, org, PageSize+1, after)
 	if err != nil {
 		return nil, err
 	}
@@ -113,22 +141,26 @@ func (s *Store) Candidates(ctx context.Context, user, org string, after int64) (
 	return result, rows.Err()
 }
 
-func (s *Store) WorkspaceIDs(ctx context.Context, org string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id FROM workspaces WHERE organization_id=? LIMIT ?", org, MaxSpaces+1)
+// Each registered workspace maps to the JSON array of its document aliases.
+// Include trashed workspaces so their grants survive restoration.
+func (s *Store) WorkspaceProjections(ctx context.Context, org string) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT w.id,(SELECT json_group_array(g.id) FROM grants g
+        WHERE g.workspace_id=w.id AND g.document<>'')
+        FROM workspaces w WHERE w.organization_id=? LIMIT ?`, org, MaxSpaces+1)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []string
+	ids := make(map[string]string)
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var id, aliases string
+		if err := rows.Scan(&id, &aliases); err != nil {
 			return nil, err
 		}
 		if len(ids) >= MaxSpaces {
 			return nil, ErrLimit
 		}
-		ids = append(ids, id)
+		ids[id] = aliases
 	}
 	return ids, rows.Err()
 }

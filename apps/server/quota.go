@@ -35,6 +35,13 @@ func (s *server) reserveWrite(r *http.Request, size int64) (func(int64), error) 
 	if err != nil {
 		return nil, err
 	}
+	if ws.Role == "viewer" {
+		return nil, errReadOnly
+	}
+	return s.reserveBytes(r.Context(), ws.OrganizationID, size)
+}
+
+func (s *server) reserveBytes(ctx context.Context, org string, size int64) (func(int64), error) {
 	q := &s.quota
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -44,7 +51,7 @@ func (s *server) reserveWrite(r *http.Request, size int64) (func(int64), error) 
 	if q.usage == nil {
 		q.usage = make(map[string]*usage)
 	}
-	u := q.usage[ws.OrganizationID]
+	u := q.usage[org]
 	if u == nil {
 		if len(q.usage) >= 512 {
 			// Only 128 requests can be active.
@@ -55,12 +62,12 @@ func (s *server) reserveWrite(r *http.Request, size int64) (func(int64), error) 
 				}
 			}
 		}
-		used, err := s.countBytes(r.Context(), ws.OrganizationID)
+		used, err := s.countBytes(ctx, org)
 		if err != nil {
 			return nil, err
 		}
 		u = &usage{used: used}
-		q.usage[ws.OrganizationID] = u
+		q.usage[org] = u
 	}
 	if size > maxOrganizationBytes-u.used {
 		return nil, errStorage
@@ -84,21 +91,31 @@ func (s *server) reserveWrite(r *http.Request, size int64) (func(int64), error) 
 	}, nil
 }
 
+// The caller holds the sharing lock while reconstructing usage. A process
+// stop between the catalog commit and workspace cleanup may leave private
+// streams with no matching grant. Never charge for or extend those streams.
 func (s *server) countBytes(ctx context.Context, org string) (int64, error) {
-	ids, err := s.catalog.WorkspaceIDs(ctx, org)
+	ids, err := s.catalog.WorkspaceProjections(ctx, org)
 	if err != nil {
 		return 0, err
 	}
 	var used int64
-	for _, id := range ids {
+	for id, aliases := range ids {
 		if !uuid.MatchString(id) {
 			return 0, errInvalid
 		}
 		dir := filepath.Join(s.root, id)
 		db, err := existingDB(ctx, dir)
 		if err == nil {
+			_, err := db.ExecContext(ctx, `DELETE FROM projections
+                WHERE id NOT IN (SELECT value FROM json_each(?))`, aliases)
+			if err != nil {
+				db.Close()
+				return 0, err
+			}
 			var events int64
-			err = db.QueryRowContext(ctx, "SELECT coalesce(sum(octet_length(payload)),0) FROM events").Scan(&events)
+			err = db.QueryRowContext(ctx, `SELECT (SELECT coalesce(sum(octet_length(payload)),0) FROM events) +
+                (SELECT coalesce(sum(octet_length(body)),0) FROM projected_events)`).Scan(&events)
 			db.Close()
 			if err != nil {
 				return 0, err
