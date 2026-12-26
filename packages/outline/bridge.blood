@@ -13,6 +13,40 @@ pub fn open_document(data: [u8]) -> u64 {
     std.hot.box_new(move tree)
 }
 
+// A window may omit any ancestor and the last allocated ID may already have been deleted.
+@export("r6_scratch")
+pub fn scratch(next_id: u64) -> u64 {
+    if next_id < 2 { return 0 }
+    std.hot.box_new(Tree { rows: [], next_id })
+}
+
+@export("r6_next_id")
+pub fn next_row_id(handle: u64) -> u64 {
+    std.hot.try_with_box<Tree, u64>(handle) { tree => tree.next_id } ?? 0
+}
+
+@export("r6_append_row")
+pub fn append_row(handle: u64, id: u64, depth: u64, style: u64, data: [u8]) -> u64 {
+    let .Ok(text) = try std.text.from_utf8_slice(data) else { return 0 }
+    if id == 0 || depth == u64.MAX || !valid_style(style) || !valid_text(text, style) { return 0 }
+    std.hot.try_with_box_mut<Tree, u64>(handle) { mut tree =>
+        let n = tree.rows.len()
+        if id >= tree.next_id || (n != 0 && depth > tree.rows[n - 1].depth + 1) { return 0 }
+        tree.rows.push(Row { id, depth, text: text.clone(), style })
+        id
+    } ?? 0
+}
+
+@export("r6_validate")
+pub fn validate_row(style: u64, data: [u8], language: [u8]) -> bool {
+    if !valid_style(style) || language.len() > 32 { return false }
+    let .Ok(text) = try std.text.from_utf8_slice(data) else { return false }
+    if !valid_text(text, style) { return false }
+    if language.is_empty() { return true }
+    let .Ok(key) = try std.text.from_utf8_slice(language) else { return false }
+    style == CODE_STYLE && valid_language(key)
+}
+
 @export("r6_copy")
 pub fn copy_document(handle: u64) -> u64 {
     std.hot.try_with_box<Tree, u64>(handle) { tree =>
@@ -62,6 +96,25 @@ pub fn place(handle: u64, source: u64, target: u64, placement: u64, copy: bool) 
     std.hot.try_with_box_mut<Tree, u64>(handle) { mut tree =>
         place_branch(mut tree, source, target, placement, copy)
     } ?? 0
+}
+
+// A same-depth move only needs the original coordinates. The host can
+// exchange the two ranges without decoding or copying either branch.
+@export("r6_move_index")
+pub fn move_index(source: u64, stop: u64, base: u64, target: u64, target_end: u64,
+                  target_depth: u64, placement: u64) -> u64 {
+    if stop <= source { return u64.MAX }
+    let .Some((at, depth)) = destination(source, stop, base, target, target_end,
+                                        target_depth, placement, false) else { return u64.MAX }
+    if depth == base { at } else { u64.MAX }
+}
+
+@export("r6_relocate_branch")
+pub fn relocate(handle: u64, source: u64, target: u64, target_end: u64,
+                target_depth: u64, placement: u64, copy: bool) -> u64 {
+    std.hot.try_with_box_mut<Tree, u64>(handle) { mut tree =>
+        relocate_branch(mut tree, source, target, target_end, target_depth, placement, copy)
+    } ?? u64.MAX
 }
 
 priv fn write(text: str, mut out: [u8]) -> u64 {
