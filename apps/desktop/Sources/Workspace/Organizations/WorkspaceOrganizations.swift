@@ -33,6 +33,19 @@ extension WorkspaceApplication {
                 guard member.role == "member" else { throw AccountError.invalid }
                 let members = try await api.removeOrganizationMember(member.userID, from: group.id)
                 try showRoster(members, group: group, library: library)
+            case .agent(let action, let group):
+                try check(group, role: "admin")
+                let agents = try await api.changeAgent(action, in: group)
+                try requireCurrent(library)
+                for window in windows {
+                    let view = window.panel.organizations
+                    let members = view.members(in: group)
+                    if members.isEmpty {
+                        view.reloadMembers(of: group, library: library)
+                    } else {
+                        view.show(members, in: group.id, library: library, agents: .success(agents))
+                    }
+                }
             case .leave(let group):
                 try check(group, role: "member")
                 try await leaveOrganization(group, library: library)
@@ -46,7 +59,8 @@ extension WorkspaceApplication {
             try requireCurrent(library)
             // Another session may have already added or removed this person.
             switch change {
-            case .add(_, let group), .remove(_, let group), .leave(let group), .delete(let group):
+            case .add(_, let group), .remove(_, let group), .leave(let group), .delete(let group),
+                 .agent(_, let group):
                 for window in windows {
                     window.panel.organizations.reloadMembers(of: group, library: library)
                 }

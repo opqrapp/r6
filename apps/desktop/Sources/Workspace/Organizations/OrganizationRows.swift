@@ -4,13 +4,12 @@ extension OrganizationSidebar: NSOutlineViewDataSource, NSOutlineViewDelegate {
     func outlineView(_ tree: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         guard let item else { return branches.count }
         guard let branch = item as? OrganizationBranch, !branch.personal, !offline else { return 0 }
-        return max(1, branch.people.count)
+        return branch.childCount
     }
 
     func outlineView(_ tree: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
         guard let branch = item as? OrganizationBranch else { return branches[index] }
-        if branch.people.isEmpty { return branch.notice }
-        return branch.people[index]
+        return branch.child(index)
     }
 
     func outlineView(_ tree: NSOutlineView, isItemExpandable item: Any) -> Bool {
@@ -26,7 +25,8 @@ extension OrganizationSidebar: NSOutlineViewDataSource, NSOutlineViewDelegate {
             ?? OrganizationCell()
         if let branch = item as? OrganizationBranch {
             let group = branch.group
-            let count = branch.people.isEmpty ? "" : "(\(branch.people.count)명)"
+            let bots = branch.agents.isEmpty ? "" : " · AI \(branch.agents.count)"
+            let count = branch.people.isEmpty ? "" : "(\(branch.people.count)명\(bots))"
             cell.configure(title(for: group), detail: branch.personal ? "· 나" : count, organization: true)
             if canChange(group) { cell.actions(in: self, group: group) }
         } else if let person = item as? OrganizationPerson,
@@ -41,6 +41,12 @@ extension OrganizationSidebar: NSOutlineViewDataSource, NSOutlineViewDelegate {
             cell.configure(name, detail: labels.joined(separator: " · "))
             if !me && member.role == "member" && canManage(branch.group) && canChange(branch.group) {
                 cell.actions(in: self, group: branch.group, member: member)
+            }
+        } else if let agent = item as? OrganizationAgent,
+                  let branch = tree.parent(forItem: agent) as? OrganizationBranch {
+            cell.configure(agent.name, detail: "AI 에이전트")
+            if canManage(branch.group) && canChange(branch.group) {
+                cell.actions(in: self, group: branch.group, agent: agent)
             }
         } else if let notice = item as? SidebarNotice {
             cell.configure(notice.text, detail: "")
@@ -96,11 +102,12 @@ private final class OrganizationCell: NSTableCellView {
         needsLayout = true
     }
 
-    func actions(in sidebar: OrganizationSidebar, group: AccountOrganization, member: OrganizationMember? = nil) {
+    func actions(in sidebar: OrganizationSidebar, group: AccountOrganization,
+                 member: OrganizationMember? = nil, agent: OrganizationAgent? = nil) {
         more.isHidden = false
         more.toolTip = (textField?.stringValue ?? "") + " 작업"
         more.setAccessibilityLabel(more.toolTip)
-        onMenu = { [weak sidebar] in sidebar?.menu(for: group, member: member) }
+        onMenu = { [weak sidebar] in sidebar?.menu(for: group, member: member, agent: agent) }
     }
 
     @objc private func openMenu() {

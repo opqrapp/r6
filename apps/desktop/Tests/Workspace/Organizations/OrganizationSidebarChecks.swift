@@ -42,7 +42,7 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
     }
     guard let group = view.groups.first(where: { $0.name == name }), view.canManage(group),
           let branch = view.branch(for: group), view.tree.isItemExpanded(branch),
-          view.menu(for: group)?.items.filter({ !$0.isSeparatorItem }).map(\.title) == ["멤버 추가…", "조직 삭제…"],
+          view.menu(for: group)?.items.filter({ !$0.isSeparatorItem }).map(\.title) == ["멤버 추가…", "에이전트 추가…", "조직 삭제…"],
           panel.organizationID == original, library.profile.managedOrganization(group.id) == group else {
         throw WorkspaceIssue("새 팀이 펼쳐지지 않았거나 관리자 메뉴와 탐색기 선택이 잘못됐습니다.")
     }
@@ -53,6 +53,9 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
     await app.catalogRefresh?.value
     try await checkDuplicateAddresses(view, window: window, group: group, library: library)
     try checkRosterPosition(panel, group: group, library: library)
+    if WorktreeProfile.current != nil {
+        try await checkOrganizationAgents(view, window: window, group: group, library: library)
+    }
     try performOrganizationAction(view.menu(for: group), "멤버 추가…")
     try await answerOrganizationSheet(window, "추가", input: "A@example.invalid")
     try await eventuallyShared("멤버 추가") { view.members(in: group).count == 2 && view.canChange(group) }
