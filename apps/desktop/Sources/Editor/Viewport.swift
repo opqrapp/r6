@@ -153,14 +153,19 @@ extension OutlineEditor {
         repairTrailingBlank()
         // Dropping far from the caret should leave the viewport at the destination.
         if scrollToCaret { scrollRangeToVisible(selectedRange()) }
-        // Even a single-character undo can leave the viewport short of a visible row.
-        // Only refresh if the next fragment is already on screen.
-        if let manager = textLayoutManager,
-           let end = manager.textViewportLayoutController.viewportRange?.endLocation,
-           end.compare(manager.documentRange.endLocation) == .orderedAscending,
-           let next = manager.textLayoutFragment(for: end),
-           next.layoutFragmentFrame.minY + textContainerOrigin.y < visibleRect.maxY {
-            refreshViewportAndCaret()
+        if let manager = textLayoutManager, let end = manager.textViewportLayoutController.viewportRange?.endLocation {
+            switch end.compare(manager.documentRange.endLocation) {
+            case .orderedDescending:
+                // Deleting the last break can leave hit testing on an obsolete fragment.
+                refreshViewportAndCaret()
+            case .orderedAscending:
+                // Undo may leave the viewport short of a row already on screen.
+                if let next = manager.textLayoutFragment(for: end),
+                   next.layoutFragmentFrame.minY + textContainerOrigin.y < visibleRect.maxY {
+                    refreshViewportAndCaret()
+                }
+            case .orderedSame: break
+            }
         }
         window?.invalidateCursorRects(for: self)
         needsDisplay = true

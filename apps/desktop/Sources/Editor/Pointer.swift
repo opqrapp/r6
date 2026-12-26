@@ -80,7 +80,15 @@ extension OutlineEditor {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let (hit, part) = attachment(at: convert(event.locationInWindow, from: nil)) else {
-            return super.menu(for: event)
+            let menu = super.menu(for: event) ?? NSMenu()
+            if let controller = window?.windowController as? WorkspaceWindow, controller.commentUI.anchor != nil {
+                menu.insertItem(.separator(), at: 0)
+                let item = menu.insertItem(withTitle: "댓글 추가", action: #selector(controller.addComment(_:)),
+                                           keyEquivalent: "m", at: 0)
+                item.keyEquivalentModifierMask = [.command, .shift]
+                item.target = controller
+            }
+            return menu
         }
         guard let index = finishComposition(mapping: NSRange(location: hit, length: 1))?.location,
               let storage = textStorage, workspace?.part(in: storage, at: index) == part else { return nil }
@@ -148,6 +156,12 @@ extension OutlineEditor {
         isOutlineMode = false
         stopMotion()
         super.mouseDown(with: event)
+        // Let TextKit finish a drag or word selection before interpreting a click.
+        if let onOpenComment, event.clickCount == 1, selectedRanges.count == 1, selectedRange().length == 0,
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+           let thread = commentHighlights.thread(at: point, in: self) {
+            onOpenComment(thread.id, thread.position)
+        }
     }
 
     // At a depth change the two halves facing the same gap can have different parents.

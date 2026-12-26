@@ -9,6 +9,7 @@ class OutlineEditor: NSTextView {
     var onWorkspaceChange: ((WorkspaceChange) -> Void)?
     var onFocusChange: (() -> Void)?
     var onOpenPart: ((WorkspacePart) -> Void)?
+    var onOpenComment: ((String, CommentPosition) -> Void)?
     var resolveAsset: ((String) -> URL?)?
     var workspaceRowID: String? { workspace?.ids[outline.rows[lines[selectedLines.lowerBound].row].id] }
 
@@ -39,6 +40,7 @@ class OutlineEditor: NSTextView {
     var composition = Composition()
     var pendingCut: CutRestoration?
     let highlighting = CodeHighlighting()
+    let commentHighlights = CommentHighlights()
     private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
     private(set) var restoringTree = false
     private var rowMotion: RowMotion?
@@ -180,6 +182,7 @@ class OutlineEditor: NSTextView {
         }
         restore(caret)
         highlighting.refresh(in: self)
+        commentHighlights.refresh(in: self)
         finishLayout(scrollToCaret: scrollToCaret && motion?.dropID == nil)
         if let transition {
             let started = transition.play(in: self, selection: caret.first) { [weak self, weak transition] in
