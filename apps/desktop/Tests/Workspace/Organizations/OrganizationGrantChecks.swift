@@ -2,7 +2,8 @@ import AppKit
 
 @MainActor
 func checkPausedGrant(_ app: WorkspaceApplication, library: WorkspaceLibrary,
-                              owner: AccountAPI, scope: ShareScope, group: String) async throws {
+                      peer: WorkspaceLibrary, scope: ShareScope, group: String) async throws {
+    let owner = peer.api
     guard let choice = library.choices.first(where: { $0.id == scope.workspace }) else { throw SyncFailure.invalid }
     try await app.present(library.openChoice(choice), library: library)
     await app.catalogRefresh?.value
@@ -29,14 +30,25 @@ func checkPausedGrant(_ app: WorkspaceApplication, library: WorkspaceLibrary,
             throw WorkspaceIssue("다른 창에서 확인한 권한이 일시 정지한 창에 반영되지 않았습니다.")
         }
     }
-    // Open the same workspace before a catalog refresh has replaced the guest profile.
+    // Verifying a different space after joining must also update the paused viewer.
+    let second = try await peer.create(name: "함께 공유한 공간", organizationID: group)
+    let endpoint = try SyncEndpoint(api: owner, binding: second.binding)
+    try await WorkspaceSync(store: second.store, endpoint: endpoint).synchronize()
+    let extra = ShareScope(workspace: second.binding.workspace, document: nil)
+    _ = try await owner.share(extra, with: library.profile.email, as: .viewer)
+    try await library.refresh()
+    guard library.profile.organizationsByID[group]?.role == "guest", !guest.canEdit else {
+        throw SyncFailure.invalid
+    }
     _ = try await owner.addOrganizationMember(library.profile.email, to: group)
-    let remote = try await library.verifiedWorkspace(choice.id)
+    let remote = try await library.verifiedWorkspace(extra.workspace, restoreAccess: false)
     let offline = try WorkspaceLibrary(api: library.api, profile: library.profile, offline: true)
     guard remote.inherited == true, library.profile.organizationsByID[group]?.role == "member",
           guest.syncUI.paused, guest.canEdit, guest.syncUI.comments.canPost,
           offline.choices.first(where: { $0.id == choice.id })?.copy?.access == remote.access else {
         throw WorkspaceIssue("조직 참여 직후 기존 공유 공간에서 편집할 수 없습니다.")
     }
-    print("일시 정지한 편집 창의 문서·댓글 권한 변경과 조직 참여 직후 편집 통과")
+    let published = try await owner.workspace(extra.workspace)
+    _ = try await owner.updateWorkspace(published, deleted: true)
+    print("일시 정지한 편집 창의 문서·댓글 권한 변경과 조직 참여 직후 다른 공간에서 확인한 권한 반영 통과")
 }

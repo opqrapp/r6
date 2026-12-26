@@ -99,6 +99,9 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
                     owner.collaboration.configure(in: owner, library: library, binding: binding)
                 }
             }
+            library.onMembershipRefresh = { [weak self] source in
+                try self?.applyCatalog(source, reload: false)
+            }
             for doc in documents.documents {
                 for controller in doc.windowControllers { controller.window?.isExcludedFromWindowsMenu = false }
                 doc.showWindows()

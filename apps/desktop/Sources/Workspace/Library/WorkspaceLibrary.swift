@@ -24,6 +24,7 @@ final class WorkspaceLibrary {
     private(set) var offline: Bool
     private(set) var lastCatalogCheck = -TimeInterval.infinity
     var onMembershipLoss: ((Set<String>) -> Void)?
+    var onMembershipRefresh: ((WorkspaceLibrary) throws -> Void)?
     var onAccessChange: ((String, CollaborationAccess) -> Void)?
 
     init(api: AccountAPI, profile: AccountProfile, offline: Bool,
@@ -328,8 +329,12 @@ final class WorkspaceLibrary {
             // An invitation can turn into membership while the guest still has the old sidebar.
             let joining = remote.inherited == true && profile.organizationsByID[remote.organizationID]?.role == "guest"
             if joining {
-                try await refresh()
+                var cacheFailure: Error?
+                try await refresh(onCacheFailure: { cacheFailure = $0 })
                 try Task.checkCancellation()
+                // This lookup refreshed the whole account, including other paused windows.
+                try onMembershipRefresh?(self)
+                if let cacheFailure { throw cacheFailure }
                 guard !offline else { throw URLError(.notConnectedToInternet) }
             }
             if revision != accessRevision {
@@ -340,7 +345,7 @@ final class WorkspaceLibrary {
             _ = try binding(for: remote)
             // All copies, including recovery copies, share the same server grant.
             if let grant = remote.access,
-               joining || available.contains(where: { $0.id == id && $0.access != grant }) ||
+               available.contains(where: { $0.id == id && $0.access != grant }) ||
                items.contains(where: { $0.remoteID == id && $0.access != grant }) {
                 try changeAccess(grant, for: id)
             }

@@ -156,7 +156,7 @@ private func checkMembershipPanel(_ app: WorkspaceApplication, owner: WorkspaceW
               library.profile.organizations.contains(where: { $0.id == group.id && $0.role == "guest" }) else {
             throw WorkspaceIssue("공간만 공유받은 조직이 조직 관리에 나타납니다.")
         }
-        try await checkPausedGrant(app, library: library, owner: peer.api, scope: scope, group: group.id)
+        try await checkPausedGrant(app, library: library, peer: peer, scope: scope, group: group.id)
         window.makeKeyAndOrderFront(nil)
     } else {
         _ = try await peer.api.addOrganizationMember(library.profile.email, to: group.id)
