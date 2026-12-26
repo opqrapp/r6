@@ -98,6 +98,7 @@ func checkCodeInput() throws {
     try checkFoldedCodeMerges()
     try checkDisjointCodeSelections()
     try checkDisjointCodeIndentation()
+    try checkCodeReturnAcrossRows()
 
     let source = [
         WorkspaceRow(depth: 0, content: [.init(type: .text, text: "전")]),

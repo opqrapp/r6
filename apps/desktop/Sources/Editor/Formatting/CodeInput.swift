@@ -2,7 +2,7 @@ import AppKit
 
 extension OutlineEditor {
     // A soft break is one UTF-16 unit. It belongs to the row even in a focused branch.
-    private func codeSelection() -> (index: Int, ranges: [NSRange])? {
+    private func codeIndentationSelection() -> (index: Int, ranges: [NSRange])? {
         guard isEditable, !isOutlineMode, let last = selectedRanges.last?.rangeValue else { return nil }
         let first = lines[line(at: selectedRange().location)]
         let end = lineRange(last).upperBound
@@ -19,14 +19,18 @@ extension OutlineEditor {
     }
 
     func insertCodeLine() -> Bool {
-        guard let (index, ranges) = codeSelection(), let range = ranges.first else { return false }
-        let text = outline.rows[index].text as NSString
+        // Return edits the primary range, even when a secondary selection is in another row.
+        guard isEditable, !isOutlineMode else { return false }
+        let selection = selectedRange()
+        let line = lines[line(at: selection.location)]
+        guard line.controls.style == .code else { return false }
+        let range = NSRange(location: selection.location - line.start, length: selection.length)
+        let text = outline.rows[line.row].text as NSString
         guard NSMaxRange(range) <= text.length else { return false }
         let start = text.lineRange(for: range).location
         let left = text.substring(with: NSRange(location: start, length: range.location - start))
         let indent = left.prefix { $0 == " " || $0 == "\t" }
         let inserted = "\u{2028}" + indent
-        let selection = selectedRange()
         let secondary = selection.length == 0 ? selectedRanges.dropFirst() : []
         replace(selection, with: String(inserted))
         shiftSecondarySelections(secondary, after: selection.location, by: inserted.utf16.count)
@@ -35,7 +39,7 @@ extension OutlineEditor {
 
     func indentCode(outdent: Bool) -> Bool {
         finishComposition()
-        guard let (index, ranges) = codeSelection() else { return false }
+        guard let (index, ranges) = codeIndentationSelection() else { return false }
         if !outdent && ranges.count == 1 && ranges.first?.length == 0 {
             replace(selectedRange(), with: "\t")
             return true
