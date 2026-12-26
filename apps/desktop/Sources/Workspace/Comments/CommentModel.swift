@@ -5,6 +5,11 @@ struct CommentMember: Decodable, Equatable, Sendable {
     let email: String
     var role: CollaborationRole?
 
+    // A different Unicode spelling can change the UTF-16 length of the next mention.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.userID == rhs.userID && lhs.role == rhs.role && lhs.email.utf8.elementsEqual(rhs.email.utf8)
+    }
+
     var isValid: Bool {
         UUID(uuidString: userID)?.uuidString == userID &&
             email.utf8.count <= 512 && email.rangeOfCharacter(from: .controlCharacters) == nil

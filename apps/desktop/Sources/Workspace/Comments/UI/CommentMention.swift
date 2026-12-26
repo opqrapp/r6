@@ -1,9 +1,14 @@
 import Foundation
 
 /// A notification goes only to a person explicitly picked from the member list.
-struct CommentMention: Equatable {
+struct CommentMention {
     let member: CommentMember
     let token: String
+
+    // matches(in:) searches for literal tokens, even when one recipient has two spellings.
+    func isSamePick(_ other: Self) -> Bool {
+        member.userID == other.member.userID && token.utf8.elementsEqual(other.token.utf8)
+    }
 
     static func choices(_ members: [CommentMember], excluding userID: String) -> [Self] {
         let people = members.filter { !$0.email.isEmpty && $0.userID != userID }
@@ -111,7 +116,7 @@ struct CommentDraft {
             let id = message.mentions[entry.recipient]
             guard id != message.authorID, let person = members.first(where: { $0.userID == id }) else { continue }
             let label = CommentMention(member: person, token: source.substring(with: entry.range))
-            if !recipients.contains(label) { recipients.append(label) }
+            if !recipients.contains(where: label.isSamePick) { recipients.append(label) }
             if !mentions.contains(id) { mentions.append(id) }
             marks.append((id, entry.range))
         }

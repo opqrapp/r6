@@ -100,6 +100,7 @@ func checkSentMentionSelection(_ composer: CommentComposer) throws {
     let anchor = CommentAnchor(segments: [segment])
     let members = CommentMention.choices([person], excluding: me.userID)
     try checkMigratedMention(composer, me: me, document: doc)
+    try checkMentionNormalization(composer, me: me, document: doc, anchor: anchor)
     for start in [3, 8] {
         let input = NSMutableAttributedString(string: "  📝 @min @min ")
         CommentDraft.mark(NSRange(location: start + 2, length: 4), for: person.userID, in: input)
@@ -166,5 +167,39 @@ private func checkMigratedMention(_ composer: CommentComposer, me: CommentMember
                                      body: draft.body.trimmingCharacters(in: .whitespacesAndNewlines),
                                      mentions: draft.mentions, mentionRanges: draft.submittedRanges)
         try reply.validate()
+    }
+}
+
+@MainActor
+private func checkMentionNormalization(_ composer: CommentComposer, me: CommentMember,
+                                       document: String, anchor: CommentAnchor) throws {
+    let name = "가é"
+    let alternate = name.decomposedStringWithCanonicalMapping
+    let recipient = UUID().uuidString
+    let first = CommentMember(userID: recipient, email: name + "@example.invalid", role: .viewer)
+    for role in [CollaborationRole.editor, .viewer] {
+        let second = CommentMember(userID: recipient, email: alternate + "@example.invalid", role: role)
+        composer.restore(CommentDraft(), reply: false)
+        for person in [first, second] {
+            composer.setMembers([person], userID: me.userID, local: false)
+            composer.input.insertText("@가", replacementRange: NSRange(location: NSNotFound, length: 0))
+            precondition(composer.hasSuggestions)
+            composer.pick()
+        }
+        let draft = composer.draft
+        precondition(draft.body.utf8.elementsEqual("@\(name) @\(alternate) ".utf8))
+        precondition(draft.mentions == [recipient] && draft.marks.count == 2)
+        let id = UUID().uuidString
+        let post = CommentOperation(id: id, threadID: id, documentID: document, anchor: anchor,
+                                    body: draft.body.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    mentions: draft.mentions, mentionRanges: draft.submittedRanges)
+        try post.validate()
+        var thread = CommentThread(id: id, documentID: document, anchor: anchor, userID: me.userID)
+        try thread.apply(CommentEvent(operation: post, author: me), delivery: .sent, seen: true)
+        let edit = CommentDraft(message: thread.messages[0], members: [second])
+        composer.restore(edit, reply: false, editing: true)
+        precondition(composer.draft.submittedRanges == post.mentionRanges)
+        composer.input.insertText("", replacementRange: NSRange(location: 0, length: "@가é ".utf16.count))
+        precondition(composer.draft.mentions == [recipient])
     }
 }

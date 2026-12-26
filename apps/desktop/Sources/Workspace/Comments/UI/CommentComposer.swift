@@ -281,11 +281,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         let ids = draft.mentions
         guard ids.contains(person.member.userID) || ids.count < 16 else { NSSound.beep(); return }
         // Joining or leaving can switch a picked name between a short label and a full email.
-        if !chosen.contains(where: {
-            $0.member.userID == person.member.userID && $0.token.utf8.elementsEqual(person.token.utf8)
-        }) {
-            chosen.append(person)
-        }
+        if !chosen.contains(where: person.isSamePick) { chosen.append(person) }
         window?.makeFirstResponder(input)
         input.insertText(person.token + " ", replacementRange: query)
         let range = NSRange(location: query.location, length: person.token.utf16.count)
