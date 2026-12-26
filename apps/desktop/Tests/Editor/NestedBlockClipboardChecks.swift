@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkNestedBlockClipboard() throws {
     try checkParagraphReplacement()
+    try checkPartialCodeCopy()
     let shape: [(Int, RowStyle, String)] = [
         (0, .heading1, "제목"), (0, .numbered, "목록"), (1, .unchecked, "하위"),
         (2, .numbered, "가"), (2, .numbered, "나"), (0, .numbered, "다음"),
@@ -87,5 +88,28 @@ private func checkParagraphReplacement() throws {
         editor.redo(nil)
         let redo = try editor.workspaceRows()
         precondition(redo == result)
+    }
+}
+
+@MainActor
+private func checkPartialCodeCopy() throws {
+    let rows = [
+        WorkspaceRow(depth: 0, content: [.init(type: .style, style: .heading1), .init(type: .text, text: "시작")]),
+        WorkspaceRow(depth: 1, content: [.init(type: .style, style: .code, language: "swift"),
+                                         .init(type: .text, text: "ab\n\tx\n    y")]),
+        WorkspaceRow(depth: 0, content: [.init(type: .style, style: .checked), .init(type: .text, text: "완료")])
+    ]
+    try editor.loadWorkspace(rows)
+    let length = editor.string.utf16.count
+    for start in 0..<length {
+        for end in (start + 1)...length {
+            let range = NSRange(location: start, length: end - start)
+            editor.setSelectedRange(range)
+            editor.copy(nil)
+            editor.paste(nil)
+            let saved = try editor.workspaceRows()
+            precondition(saved == rows && window.undoManager?.canUndo == false, "range \(range)")
+            precondition(editor.selectedRange() == NSRange(location: end, length: 0))
+        }
     }
 }

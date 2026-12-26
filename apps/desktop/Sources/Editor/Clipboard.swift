@@ -67,48 +67,47 @@ extension OutlineEditor {
         return (text.joined(separator: "\n"), rows)
     }
 
-    private func copySelection() -> Bool {
-        let text: String
-        let copied = wholeRows()
-        if let copied {
-            text = copied.text
-        } else {
-            let ranges = selectedParts
-            guard let storage = textStorage, validSelection(ranges, in: storage.mutableString) else { return false }
-            text = ranges.map { range -> String in
-                let value = sourceText(storage, range)
-                let first = line(at: range.location)
-                let last = line(at: NSMaxRange(range))
-                guard first != last else { return value }
-                let parts = value.split(separator: "\n", omittingEmptySubsequences: false)
-                var base = outline.rows[lines[first].row].depth
-                var result = [String]()
-                for (i, body) in parts.enumerated() {
-                    if first + i == last && body.isEmpty && NSMaxRange(range) != storage.length {
-                        result.append("")
-                        continue
-                    }
-                    let row = lines[first + i]
-                    let depth = outline.rows[row.row].depth
-                    base = min(base, depth)
-                    result.append(String(repeating: "\t", count: depth - base) + body)
-                    if row.controls.collapsed && first + i < last {
-                        for child in outline.rows[branch(row.row).dropFirst()] {
-                            result.append(String(repeating: "\t", count: max(0, child.depth - base)) + child.text)
-                        }
+    private func selectionCopy() -> (text: String, rows: [CopiedRow])? {
+        if let whole = wholeRows() { return whole }
+        let ranges = selectedParts
+        guard let storage = textStorage, validSelection(ranges, in: storage.mutableString) else { return nil }
+        let text = ranges.map { range -> String in
+            let value = sourceText(storage, range)
+            let first = line(at: range.location)
+            let last = line(at: NSMaxRange(range))
+            guard first != last else { return value }
+            let parts = value.split(separator: "\n", omittingEmptySubsequences: false)
+            var base = outline.rows[lines[first].row].depth
+            var result = [String]()
+            for (i, body) in parts.enumerated() {
+                if first + i == last && body.isEmpty && NSMaxRange(range) != storage.length {
+                    result.append("")
+                    continue
+                }
+                let row = lines[first + i]
+                let depth = outline.rows[row.row].depth
+                base = min(base, depth)
+                result.append(String(repeating: "\t", count: depth - base) + body)
+                if row.controls.collapsed && first + i < last {
+                    for child in outline.rows[branch(row.row).dropFirst()] {
+                        result.append(String(repeating: "\t", count: max(0, child.depth - base)) + child.text)
                     }
                 }
-                return result.joined(separator: "\n")
-            }.joined()
-            guard !text.isEmpty else { return false }
-        }
+            }
+            return result.joined(separator: "\n")
+        }.joined()
+        return text.isEmpty ? nil : (text, [])
+    }
+
+    private func copySelection() -> Bool {
+        guard let copied = selectionCopy() else { return false }
         let board = editingPasteboard
         board.clearContents()
         Self.copiedRows = nil
-        let plain = text.plainLines
+        let plain = copied.text.plainLines
         guard workspace?.copy(plain, to: board, workspace: workspaceID) ?? board.setString(plain, forType: .string)
         else { return false }
-        if let copied { Self.copiedRows = (board.name, board.changeCount, copied.rows, false) }
+        Self.copiedRows = (board.name, board.changeCount, copied.rows, false)
         return true
     }
 
@@ -192,10 +191,10 @@ extension OutlineEditor {
         let copy = Self.copiedRows
         let matched = copy?.board == board.name && copy?.change == board.changeCount
         let rows = matched ? copy?.rows ?? [] : []
-        // A paste normally anchors every root at the first destination depth.
-        // Replacing the exact same range must not indent the later, shallower rows.
-        if !isOutlineMode, !rows.isEmpty,
-           let current = wholeRows(), current.rows == rows, current.text.plainLines.utf8.elementsEqual(text.utf8) {
+        // Re-parsing a partial selection as plain text would turn code breaks
+        // into rows and indentation into children, even at the original position.
+        if matched, !isOutlineMode, selectedRanges.count == 1, range.length > 0,
+           let current = selectionCopy(), current.rows == rows, current.text.plainLines.utf8.elementsEqual(text.utf8) {
             guard !protect(range) else { return false }
             endTypingGroup()
             let caret = NSRange(location: NSMaxRange(range), length: 0)
