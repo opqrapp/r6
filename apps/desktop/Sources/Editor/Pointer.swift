@@ -79,6 +79,7 @@ extension OutlineEditor {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
+        activateClickedPane()
         guard let (hit, part) = attachment(at: convert(event.locationInWindow, from: nil)) else {
             let menu = super.menu(for: event) ?? NSMenu()
             if let controller = window?.windowController as? WorkspaceWindow, controller.commentUI.anchor != nil {
@@ -116,7 +117,21 @@ extension OutlineEditor {
         do { try insertPart(replacement) } catch { presentError(error) }
     }
 
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        onPaneActivate?()
+        return true
+    }
+
+    private func activateClickedPane() {
+        // Checkboxes and row grips can act before NSTextView requests first responder.
+        guard let onPaneActivate else { return }
+        onPaneActivate()
+        if let window, window.firstResponder !== self { window.makeFirstResponder(self) }
+    }
+
     override func mouseDown(with event: NSEvent) {
+        activateClickedPane()
         onFindInteraction?()
         presence?.interact()
         setHoveredRow(nil)

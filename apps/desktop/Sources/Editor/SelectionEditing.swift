@@ -6,7 +6,7 @@ extension OutlineEditor {
     func contentChange(at index: Int, from old: Outline, to new: Outline,
                        before: Selection, after: Selection) -> WorkspaceChange {
         let fallback = WorkspaceChange.content(index)
-        guard trackSharedEdits else { return fallback }
+        guard tracksReplacement else { return fallback }
         let previous = old.rows[index]
         let updated = new.rows[index]
         guard previous.id == updated.id, !before.outline, !after.outline,
@@ -121,7 +121,7 @@ extension OutlineEditor {
                 scrollRangeToVisible(selectedRange())
                 return
             }
-            let single = trackSharedEdits && source == nil && following == nil && ranges.count == 1 && edits.count == 1 &&
+            let single = tracksReplacement && source == nil && following == nil && ranges.count == 1 && edits.count == 1 &&
                 edits[0].rows.count == 1 && parts.count == 1 && outline.rows.count == tree.rows.count &&
                 outline.rows[first.row].id == tree.rows[first.row].id &&
                 outline.rows[first.row].depth == tree.rows[first.row].depth

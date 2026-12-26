@@ -27,14 +27,57 @@ struct WorkspaceAutosave: Sendable {
     }
 }
 
-/// A cached editor keeps its own undo targets, selection and collapsed branches.
+/// All views of this document share a committed tree, one undo history and one writer.
 @MainActor
 final class DocumentSession {
     let id: String
     private(set) var revision: Int64
-    let editor = OutlineEditor(frame: NSRect(x: 0, y: 0, width: 680, height: 540))
     let undo = UndoManager()
-    let scroll: NSScrollView
+    private struct View {
+        let editor: OutlineEditor
+        let scroll: NSScrollView
+    }
+    private var active: View
+    private var views: [View]
+    var editor: OutlineEditor { active.editor }
+    var scroll: NSScrollView { active.scroll }
+    var editors: [OutlineEditor] { views.map(\.editor) }
+    var hasMultipleViews: Bool { views.count > 1 }
+
+    func duplicateView(from source: OutlineEditor) throws -> NSScrollView {
+        guard let original = views.first(where: { $0.editor === source }) else {
+            throw WorkspaceStoreError.conflict
+        }
+        source.finishComposition()
+        guard source.canFollow else { throw SyncFailure.busy }
+        let editor = OutlineEditor(frame: NSRect(origin: .zero, size: original.scroll.bounds.size))
+        let view = View(editor: editor, scroll: editor.makeScrollView())
+        editor.documentSession = self
+        editor.textContainerInset = source.textContainerInset
+        editor.openPane(from: source)
+        views.append(view)
+        assert(editor.outline === source.outline && editor.workspace === source.workspace)
+        return view.scroll
+    }
+
+    func activate(_ target: OutlineEditor) {
+        guard target !== editor, let next = views.first(where: { $0.editor === target }) else { return }
+        editor.finishComposition()
+        editor.endTypingGroup()
+        active = next
+    }
+
+    func releaseView(_ target: OutlineEditor) {
+        guard let index = views.firstIndex(where: { $0.editor === target }) else { return }
+        target.finishComposition()
+        target.endTypingGroup()
+        // The last view stays with the session while it is in the recent document cache.
+        guard hasMultipleViews else { return }
+        views.remove(at: index)
+        if editor === target { active = views[0] }
+        target.documentSession = nil
+    }
+
     // Once captured, later edits use the pending version as their starting point.
     private var edits = WorkspaceEdits()
     private var pending: UUID?
@@ -46,8 +89,14 @@ final class DocumentSession {
     private var write: Write?
     var dirty: Bool { write != nil || pending != nil || !edits.isEmpty }
 
-    func changed(_ change: WorkspaceChange) {
+    func changed(_ change: WorkspaceChange, from source: OutlineEditor? = nil) {
+        let source = source ?? editor
+        guard source.documentSession === self else { return }
         edits.record(change)
+        for view in views where view.editor !== source {
+            view.editor.reflect(change, from: source)
+        }
+        assert(views.allSatisfy { $0.editor.outline === source.outline && $0.editor.workspace === source.workspace })
         assert(dirty)
     }
 
@@ -160,12 +209,12 @@ final class DocumentSession {
     }
 
     func receive(_ edit: RemoteEdit, from store: WorkspaceStore, revision next: Int64) throws {
-        guard !dirty, id == edit.document else { throw SyncFailure.busy }
-        if try edit.replaceText(in: editor, from: store) {
+        guard !dirty, id == edit.document, views.allSatisfy({ $0.editor.canFollow }) else { throw SyncFailure.busy }
+        if try edit.replaceText(in: editors, from: store) {
             revision = next
         } else {
             let snapshot = try store.load(id)
-            try edit.install(snapshot.rows, in: editor, from: store)
+            try edit.install(snapshot.rows, in: editors, from: store)
             revision = snapshot.revision
         }
     }
@@ -173,9 +222,15 @@ final class DocumentSession {
     init(id: String, snapshot: WorkspaceSnapshot, store: WorkspaceStore) throws {
         self.id = id
         revision = snapshot.revision
+        let editor = OutlineEditor(frame: NSRect(x: 0, y: 0, width: 680, height: 540))
+        editor.textContainerInset.height = 14
+        active = View(editor: editor, scroll: editor.makeScrollView())
+        views = [active]
+        undo.groupsByEvent = false
+        undo.levelsOfUndo = 100
+        editor.documentSession = self
         editor.workspaceID = store.id
         editor.resolveAsset = { [weak store] id in try? store?.assetURL(id) }
-        scroll = editor.makeScrollView()
         try editor.loadWorkspace(snapshot.rows)
     }
 }

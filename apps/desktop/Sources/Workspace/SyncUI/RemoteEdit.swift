@@ -10,8 +10,8 @@ struct RemoteEdit {
 
     /// The ordinary keystroke path keeps the same outline, visible line index
     /// and attachment dictionary. Structural changes use install().
-    func replaceText(in editor: OutlineEditor, from store: WorkspaceStore) throws -> Bool {
-        guard let id = single, let old = before[id], let prior = old.row.plainText,
+    func replaceText(in editors: [OutlineEditor], from store: WorkspaceStore) throws -> Bool {
+        guard let editor = editors.first, let id = single, let old = before[id], let prior = old.row.plainText,
               let current = try store.syncTextPositions(in: document, row: id),
               current.row.parent == old.row.parent, current.row.rank == old.row.rank,
               let text = current.row.plainText, let workspace = editor.workspace,
@@ -20,13 +20,27 @@ struct RemoteEdit {
               }) else { return false }
         let original = editor.outline.rows[index]
         guard original.style == .normal, original.text.utf8.elementsEqual(prior.utf8) else { return false }
-        let viewport = Viewport(editor)
         var target = original
         target.text = text
+        let positions = editors.map { view in
+            (view, Viewport(view), selection(in: view, at: index, target: target, old: old, current: current))
+        }
+        try editor.outline.setText(text, at: index)
+        editor.sharedUndo.receive(before: before, after: [id: current])
+        for (view, viewport, selection) in positions {
+            view.present(editor.outline, at: selection, scrollToCaret: false, reuse: .except(row: index))
+            viewport?.restore(in: view)
+        }
+        return true
+    }
+
+    private func selection(in editor: OutlineEditor, at index: Int, target: Row, old: SyncTextPositions,
+                           current: SyncTextPositions) -> OutlineEditor.Selection {
+        let original = editor.outline.rows[index]
         let point = editor.selection()
         var selection = point
         if point.first == original.id, !point.outline, point.last == point.first, point.additional.isEmpty {
-            selection = Self.textSelection(point, in: target, original: prior, old: old, current: current)
+            selection = Self.textSelection(point, in: target, original: original.text, old: old, current: current)
         } else if point.outline || point.last != point.first || !point.additional.isEmpty {
             // A changed branch must not remain selected for a subsequent cut.
             let intersects = editor.selectedLineGroups.contains { group in
@@ -38,14 +52,11 @@ struct RemoteEdit {
                 selection = .init(point.first, point.first == original.id ? target.collaborationColumn(point.start) : point.start)
             }
         }
-        try editor.outline.setText(text, at: index)
-        editor.sharedUndo.receive(before: before, after: [id: current])
-        editor.present(editor.outline, at: selection, scrollToCaret: false, reuse: .except(row: index))
-        viewport?.restore(in: editor)
-        return true
+        return selection
     }
 
-    func install(_ rows: [WorkspaceRow], in editor: OutlineEditor, from store: WorkspaceStore) throws {
+    func install(_ rows: [WorkspaceRow], in editors: [OutlineEditor], from store: WorkspaceStore) throws {
+        guard let editor = editors.first else { throw SyncFailure.busy }
         var after: [String: SyncTextPositions] = [:]
         for id in Set(before.keys).union(boundary?.ids ?? []) {
             after[id] = try store.syncTextPositions(in: document, row: id)
@@ -53,11 +64,14 @@ struct RemoteEdit {
         try boundary?.alignHead(before: before, after: &after)
         let content = WorkspaceContent()
         let outline = try content.load(rows)
-        let selection = try remap(editor, to: outline, rows: rows, after: after)
+        let positions = try editors.map { view in
+            (view, Viewport(view), try remap(view, to: outline, rows: rows, after: after))
+        }
         editor.sharedUndo.receive(before: before, after: after, boundary: boundary)
-        let viewport = Viewport(editor)
-        editor.present(outline, at: selection, scrollToCaret: false, refreshing: content)
-        viewport?.restore(in: editor, rows: rows)
+        for (view, viewport, selection) in positions {
+            view.present(outline, at: selection, scrollToCaret: false, refreshing: content)
+            viewport?.restore(in: view, remapIDs: true)
+        }
     }
 
     private func remap(_ editor: OutlineEditor, to outline: Outline, rows: [WorkspaceRow],
@@ -127,7 +141,7 @@ struct RemoteEdit {
         return a.utf8.elementsEqual(b.utf8) && !a.unicodeScalars.contains { (0xe000...0xf8ff).contains($0.value) }
     }
 
-    private struct Viewport {
+    struct Viewport {
         let top: String
         let local: UInt64
         let delta: CGFloat
@@ -146,8 +160,9 @@ struct RemoteEdit {
         }
 
         @MainActor
-        func restore(in editor: OutlineEditor, rows: [WorkspaceRow]? = nil) {
-            let row = rows.map { $0.firstIndex(where: { $0.id == top }) } ?? editor.outline.rows.index(ofID: local)
+        func restore(in editor: OutlineEditor, remapIDs: Bool = false) {
+            let row = remapIDs ? editor.outline.rows.firstIndex { editor.workspace?.ids[$0.id] == top }
+                : editor.outline.rows.index(ofID: local)
             if let row, let line = editor.lines.index(ofRow: row),
                let rect = editor.presenceCaret(at: editor.lines[line].start) {
                 editor.scroll(NSPoint(x: editor.visibleRect.minX, y: max(0, rect.minY - delta)))

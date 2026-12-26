@@ -6,7 +6,10 @@ class OutlineEditor: NSTextView {
     private(set) var outline = try! Outline()
     private(set) var workspace: WorkspaceContent?
     var trackSharedEdits = false
-    let sharedUndo = SharedUndo()
+    private(set) var sharedUndo = SharedUndo()
+    weak var documentSession: DocumentSession?
+    var onPaneActivate: (() -> Void)?
+    var tracksReplacement: Bool { trackSharedEdits || documentSession?.hasMultipleViews == true }
     var workspaceID: String?
     private var peerOverlay: PeerOverlay?
     weak var presence: WorkspacePresence? {
@@ -107,7 +110,7 @@ class OutlineEditor: NSTextView {
         rowDrag = nil
         stopMotion()
         super.viewDidMoveToWindow()
-        guard let manager = window?.undoManager else { return }
+        guard documentSession == nil, let manager = window?.undoManager else { return }
         manager.groupsByEvent = false
         manager.levelsOfUndo = 100
     }
@@ -129,6 +132,49 @@ class OutlineEditor: NSTextView {
         try install(content.load(rows), workspace: content)
     }
 
+    func openPane(from source: OutlineEditor) {
+        assert(source.canFollow && source.workspace != nil && source.documentSession === documentSession)
+        workspaceID = source.workspaceID
+        workspace = source.workspace
+        resolveAsset = source.resolveAsset
+        trackSharedEdits = source.trackSharedEdits
+        sharedUndo = source.sharedUndo
+        isEditable = source.isEditable
+        visibility = source.visibility
+        let range = source.selectedRange()
+        let endpoint = source.selectingUp == true ? range.location : NSMaxRange(range)
+        let line = source.lines[source.line(at: endpoint)]
+        let row = source.outline.rows[line.row]
+        let caret = Selection(row.id, row.collaborationColumn(endpoint - line.start))
+        // The split starts with the same visible rows. Reuse their offsets and
+        // attributed text, but give each TextKit stack its own editable storage.
+        guard let body = source.textStorage, let storage = textStorage else {
+            present(source.outline, at: caret, scrollToCaret: false)
+            return
+        }
+        outline = source.outline
+        lines = source.lines
+        deepestLevel = source.deepestLevel
+        styledWidth = source.styledWidth
+        restoringTree = true
+        defer { restoringTree = false }
+        if let last = lines.last { useTypingStyle(of: last) }
+        storage.setAttributedString(body)
+        restore(caret)
+        highlighting.refresh(in: self)
+        finishLayout(scrollToCaret: false)
+        scroll(source.visibleRect.origin)
+    }
+
+    func reflectHiddenText(_ tree: Outline, row: Int) {
+        assert(tree.rows.count == outline.rows.count && tree.rows[row].id == outline.rows[row].id)
+        assert(lines.index(ofRow: row) == nil)
+        // For projected lines a hidden row contributes no characters to TextKit.
+        pendingCut = nil
+        endTypingGroup()
+        outline = tree
+    }
+
     func load(_ data: Data) throws {
         try install(Outline(data: data), workspace: nil)
     }
@@ -136,7 +182,7 @@ class OutlineEditor: NSTextView {
     private func install(_ new: Outline, workspace: WorkspaceContent?) {
         finishComposition()
         self.workspace = workspace
-        window?.undoManager?.removeAllActions()
+        editingUndoManager?.removeAllActions()
         visibility = BranchVisibility()
         present(new, at: Selection(new.rows[0].id, 0))
     }
@@ -278,7 +324,10 @@ class OutlineEditor: NSTextView {
         guard !old.utf8.elementsEqual(text.utf8) else { return }
         let history = trackSharedEdits ? SharedUndo.Frame(self) : nil
         do {
-            try outline.setText(text, at: row)
+            // Keep the old rope root intact until sibling views have mapped their selections.
+            let next = try documentSession?.hasMultipleViews == true ? outline.copying() : outline
+            try next.setText(text, at: row)
+            outline = next
             pendingCut = nil
             let delta = text.utf16.count - old.utf16.count
             let now = ProcessInfo.processInfo.systemUptime

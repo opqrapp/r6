@@ -186,7 +186,7 @@ extension OutlineEditor {
         }
         let text = sourceText(storage, NSRange(location: line.start, length: end - line.start))
         let code = line.controls.style == .code && line.row == lastRow
-        let range = trackSharedEdits ? NSRange(location: affected.location - line.start, length: affected.length) : nil
+        let range = tracksReplacement ? NSRange(location: affected.location - line.start, length: affected.length) : nil
         if code, text.contains(where: { $0.isNewline && $0 != "\u{2028}" }) {
             // Marked text may contain raw CRLFs. Restore the caret after normalizing them.
             let selected = inputRange(selectedRange(), in: storage)

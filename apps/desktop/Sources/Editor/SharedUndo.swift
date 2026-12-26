@@ -132,10 +132,20 @@ extension OutlineEditor {
         }
     }
 
+    var editingUndoManager: UndoManager? { documentSession?.undo ?? window?.undoManager }
+
     func record(_ name: String, _ action: @escaping @MainActor (OutlineEditor) -> Void) {
-        guard let manager = window?.undoManager else { return }
+        guard let manager = editingUndoManager else { return }
         manager.beginUndoGrouping()
-        manager.registerUndo(withTarget: self, handler: action)
+        if let documentSession {
+            // Closing the originating pane must not invalidate this document's undo history.
+            manager.registerUndo(withTarget: documentSession) { [weak self] session in
+                if let self, self.documentSession === session { action(self) }
+                else { action(session.editor) }
+            }
+        } else {
+            manager.registerUndo(withTarget: self, handler: action)
+        }
         manager.setActionName(name)
         manager.endUndoGrouping()
     }
@@ -143,12 +153,12 @@ extension OutlineEditor {
     @objc func undo(_ sender: Any?) {
         guard isEditable else { return }
         finishComposition()
-        window?.undoManager?.undo()
+        editingUndoManager?.undo()
     }
 
     @objc func redo(_ sender: Any?) {
         guard isEditable else { return }
         finishComposition()
-        window?.undoManager?.redo()
+        editingUndoManager?.redo()
     }
 }
