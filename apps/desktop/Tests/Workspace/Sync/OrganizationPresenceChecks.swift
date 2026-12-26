@@ -12,6 +12,7 @@ func checkOrganizationPresence(_ opened: OpenWorkspace, owner: WorkspaceLibrary,
     guard let choice = other.choices.first(where: { $0.id == scope.workspace }),
           choice.sharedAccess?.role == .editor else { throw SyncFailure.invalid }
     let copy = try await other.openChoice(choice)
+    try await checkCachedGrants(other, owner: owner.api, scope: scope)
     try await checkRoleDuringRefresh(other, workspace: choice.id)
     guard let document = try copy.store.entries().first(where: { $0.kind == .document }) else {
         throw SyncFailure.invalid
@@ -44,6 +45,58 @@ func checkOrganizationPresence(_ opened: OpenWorkspace, owner: WorkspaceLibrary,
     try await other.refresh()
     guard other.choices.allSatisfy({ $0.organizationID != group }) else { throw SyncFailure.invalid }
     print("열린 창의 직접 공유에서 조직 권한 전환과 멤버 제거에 따른 접근 종료 통과")
+}
+
+@MainActor
+private func checkCachedGrants(_ guest: WorkspaceLibrary, owner: AccountAPI, scope: ShareScope) async throws {
+    let id = scope.workspace
+    guard let remote = guest.available.first(where: { $0.id == id }) else { throw SyncFailure.invalid }
+    let backup = try await guest.download(remote, to: guest.destination("비교용 사본"))
+    func grant(_ role: CollaborationRole) async throws {
+        _ = try await owner.share(scope, with: guest.profile.email, as: role, existing: guest.api.userID)
+    }
+    func cached() throws -> [WorkspaceCopy] {
+        let offline = try WorkspaceLibrary(api: guest.api, profile: guest.profile, offline: true)
+        return offline.copies.filter { $0.remoteID == id }
+    }
+    func checkViewer() throws {
+        let copies = try cached()
+        guard copies.count == 2, copies.allSatisfy({ $0.access?.role == .viewer }) else {
+            throw WorkspaceIssue("주 사본과 비교용 사본에 같은 열람 권한이 저장되지 않았습니다.")
+        }
+    }
+
+    try await grant(.viewer)
+    _ = try await guest.verifiedWorkspace(id)
+    try checkViewer()
+    let root = backup.store.url.deletingLastPathComponent().deletingLastPathComponent()
+    let index = root.appending(component: "copies.json")
+    let link = root.appending(component: "목록 저장 실패")
+    for live in [false, true] {
+        try await grant(.editor)
+        try await guest.refresh()
+        try await grant(.viewer)
+        // A linked index fails the storage check even when tests run as a privileged user.
+        try FileManager.default.linkItem(at: index, to: link)
+        do {
+            if live {
+                guard let access = try await guest.api.workspace(id).access else { throw SyncFailure.invalid }
+                try guest.changeAccess(access, for: id)
+            } else {
+                try await guest.refresh()
+            }
+            throw SyncFailure.invalid
+        } catch is WorkspaceIssue {}
+        try FileManager.default.removeItem(at: link)
+        guard try cached().isEmpty, guest.access(for: backup.binding, at: backup.store.url)?.role == .viewer else {
+            throw WorkspaceIssue("목록 저장 실패 뒤 이전 편집 권한이 남았습니다.")
+        }
+        try await guest.refresh()
+        try checkViewer()
+    }
+    try await grant(.editor)
+    try await guest.refresh()
+    print("주 사본·비교용 사본의 권한 변경과 목록 저장 실패 후 안전한 복원 통과")
 }
 
 @MainActor

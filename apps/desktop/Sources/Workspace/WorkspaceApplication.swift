@@ -83,6 +83,13 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
                 guard let self, let library, current === library else { return }
                 closeRevokedSpaces(ids)
             }
+            library.onAccessChange = { [weak self, weak library] id, grant in
+                guard let self, let library, current === library else { return }
+                for owner in windows where owner.remoteID == id && owner.collaboration.access != grant {
+                    guard let binding = owner.syncUI.binding, owner.window?.isExcludedFromWindowsMenu == false else { continue }
+                    owner.collaboration.configure(in: owner, library: library, binding: binding)
+                }
+            }
             for doc in documents.documents {
                 for controller in doc.windowControllers { controller.window?.isExcludedFromWindowsMenu = false }
                 doc.showWindows()

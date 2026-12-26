@@ -59,9 +59,12 @@ extension WorkspaceApplication {
                 await operation?.value
                 try requireCurrent(library)
                 let before = (library.profile, library.available, library.trash, library.offline)
-                try await library.refresh()
+                // A cache write failure must not prevent applying confirmed revocations.
+                var cacheFailure: Error?
+                try await library.refresh(onCacheFailure: { cacheFailure = $0 })
                 try requireCurrent(library)
-                if background && before == (library.profile, library.available, library.trash, library.offline) {
+                if background && cacheFailure == nil &&
+                    before == (library.profile, library.available, library.trash, library.offline) {
                     return
                 }
                 let removed = Set(library.trash.map(\.id))
@@ -80,6 +83,7 @@ extension WorkspaceApplication {
                 }
                 try requireCurrent(library)
                 updateExplorers(library, reload: !background)
+                if manual, let cacheFailure { report(cacheFailure) }
             } catch {
                 guard !Task.isCancelled, current === library else { return }
                 if !background { updateExplorers(library) }

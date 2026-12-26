@@ -23,6 +23,7 @@ final class WorkspaceLibrary {
     private(set) var offline: Bool
     private(set) var lastCatalogCheck = -TimeInterval.infinity
     var onMembershipLoss: ((Set<String>) -> Void)?
+    var onAccessChange: ((String, CollaborationAccess) -> Void)?
 
     init(api: AccountAPI, profile: AccountProfile, offline: Bool,
          applicationSupport: URL = .applicationSupportDirectory) throws {
@@ -145,7 +146,7 @@ final class WorkspaceLibrary {
         return try await open(url, asDefault: remote, confirm: { _ in true })
     }
 
-    func refresh() async throws {
+    func refresh(onCacheFailure: (Error) throws -> Void = { throw $0 }) async throws {
         lastCatalogCheck = ProcessInfo.processInfo.systemUptime
         let revision = accessRevision
         do {
@@ -179,7 +180,8 @@ final class WorkspaceLibrary {
             }
             denied.subtract(visible)
             offline = false
-            try cacheNames()
+            do { try cacheNames() }
+            catch { try onCacheFailure(error) }
         } catch let error as URLError where AuthSession.connectionLost(error) {
             try Task.checkCancellation()
             offline = true
@@ -196,7 +198,7 @@ final class WorkspaceLibrary {
             updated[index].name = space.name
             updated[index].access = space.access
         }
-        if updated != items { try saveIndex(updated) }
+        try saveCachedCopies(updated)
     }
 
     func changeAccess(_ access: CollaborationAccess, for id: String) throws {
@@ -209,7 +211,23 @@ final class WorkspaceLibrary {
         for index in updated.indices where updated[index].remoteID == id {
             updated[index].access = access
         }
-        if updated != items { try saveIndex(updated) }
+        // Paused windows have no presence updates. Apply the grant even if persistence fails.
+        defer { onAccessChange?(id, access) }
+        try saveCachedCopies(updated)
+    }
+
+    private func saveCachedCopies(_ updated: [WorkspaceCopy]) throws {
+        assert(updated.count == items.count)
+        guard updated != items else { return }
+        do { try saveIndex(updated) }
+        catch {
+            // Keep the drafts, but never fall back to a stale grant after a failed write.
+            denied.formUnion(zip(items, updated).compactMap { old, new in
+                assert(old.path == new.path)
+                return old.access != new.access ? old.remoteID : nil
+            })
+            throw error
+        }
     }
 
     func rename(_ remote: AccountWorkspace, to name: String) async throws {
@@ -297,6 +315,12 @@ final class WorkspaceLibrary {
                 }
             }
             _ = try binding(for: remote)
+            // All copies, including recovery copies, share the same server grant.
+            if let grant = remote.access,
+               available.contains(where: { $0.id == id && $0.access != grant }) ||
+               items.contains(where: { $0.remoteID == id && $0.access != grant }) {
+                try changeAccess(grant, for: id)
+            }
             // A preview response may arrive after a newer revocation.
             if restoreAccess {
                 // Confirming the same role also supersedes any earlier presence response.

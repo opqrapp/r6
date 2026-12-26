@@ -112,6 +112,8 @@ private func checkMembershipPanel(_ app: WorkspaceApplication, owner: WorkspaceW
               library.profile.organizations.contains(where: { $0.id == group.id && $0.role == "guest" }) else {
             throw WorkspaceIssue("공간만 공유받은 조직이 조직 관리에 나타납니다.")
         }
+        try await checkPausedGrant(app, library: library, owner: peer.api, scope: scope)
+        window.makeKeyAndOrderFront(nil)
     }
     _ = try await peer.api.addOrganizationMember(library.profile.email, to: group.id)
     view.refresh.performClick(nil)
@@ -147,6 +149,38 @@ private func checkMembershipPanel(_ app: WorkspaceApplication, owner: WorkspaceW
     try await peer.api.deleteOrganization(group.id)
     try await peer.refresh()
     print("멤버의 관리 권한 제한과 조직 나가기 통과")
+}
+
+@MainActor
+private func checkPausedGrant(_ app: WorkspaceApplication, library: WorkspaceLibrary,
+                              owner: AccountAPI, scope: ShareScope) async throws {
+    guard let choice = library.choices.first(where: { $0.id == scope.workspace }) else { throw SyncFailure.invalid }
+    try await app.present(library.openChoice(choice), library: library)
+    await app.catalogRefresh?.value
+    guard let guest = app.windows.first(where: { $0.remoteID == choice.id }), !guest.canEdit else {
+        throw SyncFailure.invalid
+    }
+    defer { guest.close() }
+    guest.syncUI.pause()
+    for role in [CollaborationRole.editor, .viewer] {
+        _ = try await owner.share(scope, with: library.profile.email, as: role, existing: library.api.userID)
+        if role == .editor {
+            _ = try await library.verifiedWorkspace(choice.id)
+        } else {
+            // The server confirmed a downgrade, but the background refresh cannot write its index.
+            let root = guest.store.url.deletingLastPathComponent().deletingLastPathComponent()
+            let link = root.appending(component: "백그라운드 목록 저장 실패")
+            try FileManager.default.linkItem(at: root.appending(component: "copies.json"), to: link)
+            app.refreshExplorer(library, background: true)
+            await app.catalogRefresh?.value
+            try FileManager.default.removeItem(at: link)
+        }
+        let allowed = role == .editor
+        guard guest.syncUI.paused, guest.editor?.isEditable == allowed, guest.syncUI.comments.canPost == allowed else {
+            throw WorkspaceIssue("다른 창에서 확인한 권한이 일시 정지한 창에 반영되지 않았습니다.")
+        }
+    }
+    print("일시 정지한 편집 창의 문서·댓글 권한 변경 통과")
 }
 
 @MainActor
