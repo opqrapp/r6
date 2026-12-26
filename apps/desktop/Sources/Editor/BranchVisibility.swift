@@ -61,8 +61,13 @@ extension OutlineEditor {
         while let focusID {
             if let root = rows.firstIndex(where: { $0.id == focusID }), rows[root].depth == visibility.focusPath.count - 1 {
                 let range = branch(root)
-                if rows[range].contains(where: { $0.id == caret.first }),
-                   caret.last == caret.first || rows[range].contains(where: { $0.id == caret.last }) {
+                func contains(_ part: Selection) -> Bool {
+                    rows[range].contains(where: { $0.id == part.first }) &&
+                        (part.last == part.first || rows[range].contains(where: { $0.id == part.last }))
+                }
+                if contains(caret), caret.additional.allSatisfy(contains) {
+                    // Undoing a move can change the ancestors without changing the depth.
+                    followParents(of: root)
                     return range
                 }
             }
@@ -194,17 +199,23 @@ extension OutlineEditor {
     func focus(on row: Int) {
         let target = outline.rows[row]
         guard target.id != focusID else { return }
-        var path = [target.id]
-        var depth = target.depth
+        followParents(of: row)
+        present(outline, at: Selection(target.id, 0), motion: .focus)
+    }
+
+    private func followParents(of row: Int) {
+        var path = [outline.rows[row].id]
+        var depth = outline.rows[row].depth
         for parent in outline.rows[..<row].reversed() {
-            if depth <= visibility.focusPath.count { break }
+            if depth == 0 { break }
             if parent.depth < depth {
                 path.append(parent.id)
                 depth = parent.depth
             }
         }
-        for id in path.reversed() { visibility.enterFocus(id) }
-        present(outline, at: Selection(target.id, 0), motion: .focus)
+        let common = zip(visibility.focusPath, path.reversed()).prefix { $0.id == $1 }.count
+        while visibility.focusPath.count > common { visibility.leaveFocus() }
+        for id in path.reversed().dropFirst(common) { visibility.enterFocus(id) }
     }
 
     @objc func focusOutRow(_ sender: Any?) {

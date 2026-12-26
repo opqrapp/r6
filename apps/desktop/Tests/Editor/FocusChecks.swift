@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkFocus() throws {
     try checkIndentShortcutFocus()
+    try checkFocusAfterUndo()
     let data = Data(#"{"version":1,"rows":[{"id":1,"parent":0,"text":"전"},{"id":2,"parent":0,"text":"결정"},{"id":3,"parent":2,"text":"발송"},{"id":4,"parent":3,"text":"목요일"},{"id":5,"parent":0,"text":"후"}]}"#.utf8)
     try editor.load(data)
     editor.setSelectedRange(NSRange(location: 2, length: 0))
@@ -92,4 +93,29 @@ private func checkIndentShortcutFocus() throws {
         precondition(window.performKeyEquivalent(with: event))
         precondition(editor.outline.rows[1].depth == depth)
     }
+}
+
+@MainActor
+private func checkFocusAfterUndo() throws {
+    try editor.load(Outline().data())
+    type("P\nX\nQ\nY")
+    for index in [1, 3] {
+        editor.setSelectedRange(NSRange(location: editor.lines[index].start, length: 0))
+        editor.indentRow(nil)
+    }
+    let ranges = [NSRange(location: 0, length: 1), NSRange(location: 4, length: 1)]
+    editor.setSelectedRanges(ranges.map(NSValue.init(range:)), affinity: .downstream, stillSelecting: false)
+    editor.lowercaseWord(nil)
+    editor.focus(on: 0)
+    editor.undo(nil)
+    precondition(editor.focusID == nil && editor.selectedRanges.map(\.rangeValue) == ranges)
+
+    editor.setSelectedRange(NSRange(location: 2, length: 0))
+    let (tree, _) = try editor.outline.placingBranch(at: 1, .firstChild, target: 2, copy: false)!
+    editor.replaceTree(tree, at: editor.selection(), name: "가지 이동")
+    editor.focusInRow(nil)
+    editor.undo(nil)
+    precondition(editor.string == "X")
+    editor.focusOutRow(nil)
+    precondition(editor.string == "P\nX")
 }
