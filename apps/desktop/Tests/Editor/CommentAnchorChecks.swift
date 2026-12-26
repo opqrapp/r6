@@ -233,6 +233,8 @@ private func checkQuoteMatching() throws {
     let removed = capture(preceding + "한 건", "한")
     precondition(removed.range(in: (preceding + " 건").decomposedStringWithCanonicalMapping) == nil)
 
+    checkRecomposedCommentAnchors()
+
     // The next whole character can exceed 128 bytes before the 16-character limit.
     let contextLeft = "abcdefghijklm노트 "
     for trailing in [String(repeating: "🧑🏿‍🚀", count: 9), "앞" + String(repeating: syllable, count: 14)] {

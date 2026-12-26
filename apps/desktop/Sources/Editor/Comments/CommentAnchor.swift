@@ -109,7 +109,8 @@ struct CommentSegment: Codable, Equatable, Sendable {
         if character.utf8.count > remaining { return true }
         // If the matched suffix was recomposed, the next syllable may have shrunk too.
         let text = source as String
-        guard character.decomposedStringWithCanonicalMapping.utf8.count > remaining,
+        guard let expanded = character.applyingTransform(StringTransform("NFD"), reverse: false),
+              expanded.utf8.count > remaining,
               let range = Range(next, in: text) else { return false }
         return text[..<range.lowerBound].suffix(suffix.count).utf8.count < suffix.utf8.count
     }
@@ -131,6 +132,50 @@ struct CommentSegment: Codable, Equatable, Sendable {
         return start > prefix.utf16.count && end == source.length && unique(prefix) != nil
     }
 
+    // Pasting can mix composed and decomposed spellings before the captured
+    // context. Only those boundaries whose UTF-16 length can span the old offset
+    // are possible. Walk the row once, without allocating a second copy.
+    private func normalizedStarts(of original: Int, in text: String) -> Range<String.Index> {
+        guard original > 0, !prefix.isEmpty else { return text.startIndex..<text.startIndex }
+        var first: String.Index?
+        var position = text.startIndex
+        var composed = 0, decomposed = 0
+        while position < text.endIndex && composed <= original {
+            if first == nil && decomposed >= original { first = position }
+            let character = text[position]
+            if character.isASCII {
+                composed += 1
+                decomposed += 1
+            } else {
+                let unit = String(character)
+                // The transforms preserve long sequences of expanding combining marks.
+                let nfc = unit.applyingTransform(StringTransform("NFC"), reverse: false) ?? unit
+                let nfd = unit.applyingTransform(StringTransform("NFD"), reverse: false) ?? unit
+                composed += nfc.utf16.count
+                decomposed += nfd.utf16.count
+            }
+            text.formIndex(after: &position)
+        }
+        return (first ?? position)..<position
+    }
+
+    // A short suffix in the middle of a row can be ordinary inserted punctuation.
+    private func joinedEnd(in source: NSString, at position: Int) -> Int? {
+        guard !prefix.isEmpty || start == 0,
+              let preceding = anchored(prefix, in: source, at: position),
+              let gap = anchored(suffix, in: source, at: NSMaxRange(preceding)),
+              prefix.isEmpty || Self.characterRange(preceding, in: source as String) != nil,
+              suffix.isEmpty || Self.characterRange(gap, in: source as String) != nil else { return nil }
+        let end = NSMaxRange(gap)
+        if fullSuffix(in: source, endingAt: end) { return end }
+        if !suffix.isEmpty, anchored(quote + suffix, in: source, at: end) != nil { return end }
+        guard end == source.length else { return nil }
+        // At a short row end either of two adjacent copies could have been removed.
+        // Keep the one still at this offset only if no other full context competes.
+        if suffix.hasPrefix(quote), source.range(of: prefix + quote + suffix).location == NSNotFound { return nil }
+        return end
+    }
+
     private func match(in text: String) -> NSRange? {
         let source = text as NSString
         let left = prefix.utf16.count
@@ -143,18 +188,13 @@ struct CommentSegment: Codable, Equatable, Sendable {
 
         if let kept = trimmedMatch(in: source, context: full as NSString, original: original) { return kept }
 
-        // A distant copy can share all captured context. If the original neighbours
-        // now touch at the old offset, don't move this comment to that copy.
-        if !prefix.isEmpty || start == 0,
-           let preceding = anchored(prefix, in: source, at: original.location) {
-            let offset = NSMaxRange(preceding)
-            // A short suffix must reach the row end, or an inserted space could look like a deletion.
-            // Pasting the captured suffix before an intact quote also joins the two neighbours.
-            if let gap = anchored(suffix, in: source, at: offset),
-               NSMaxRange(gap) == source.length || fullSuffix(in: source, endingAt: NSMaxRange(gap)),
-               anchored(quote, in: source, at: offset) == nil,
-               anchored(suffix + quote + suffix, in: source, at: offset) == nil { return nil }
+        // Joined neighbours indicate deletion, even if the suffix starts with the quote.
+        // Pasting that suffix before the intact quote is the one exception.
+        func afterPaste(_ end: Int) -> NSRange? {
+            guard let match = anchored(quote + suffix, in: source, at: end) else { return nil }
+            return quoteRange(match, in: text, right: suffix)
         }
+        if let end = joinedEnd(in: source, at: original.location) { return afterPaste(end) }
 
         // NSString may also find part of a joined emoji. Count only whole Characters
         // in the live row and the captured context, including overlapping matches.
@@ -165,8 +205,30 @@ struct CommentSegment: Codable, Equatable, Sendable {
             return NSRange(first, in: text)
         }
 
-        if let match = unique(full) {
-            return quoteRange(match, in: text, left: prefix, right: suffix)
+        let match = text.range(of: full)
+        let repeated = match != nil && match != text.range(of: full, options: .backwards)
+        // A unique intact context needs no offset conversion unless the old neighbours now touch.
+        if repeated || (!prefix.isEmpty && text.range(of: prefix + suffix) != nil) {
+            var alternate: NSRange?
+            let starts = normalizedStarts(of: original.location, in: text)
+            for index in text[starts].indices where text[index...].hasPrefix(prefix) {
+                let offset = index.utf16Offset(in: text)
+                if offset == original.location { continue }
+                let candidate: NSRange
+                if let span = anchored(full, in: source, at: offset),
+                   let kept = quoteRange(span, in: text, left: prefix, right: suffix) {
+                    candidate = kept
+                } else if let end = joinedEnd(in: source, at: offset) {
+                    guard let pasted = afterPaste(end) else { return nil }
+                    candidate = pasted
+                } else { continue }
+                guard alternate == nil else { return nil }
+                alternate = candidate
+            }
+            if let alternate { return alternate }
+        }
+        if !repeated, let match {
+            return quoteRange(NSRange(match, in: text), in: text, left: prefix, right: suffix)
         }
         if shiftedDeletion(in: source, original: full as NSString, unique: unique) { return nil }
         let before = prefix.isEmpty ? nil : unique(prefix + quote).flatMap { quoteRange($0, in: text, left: prefix) }
