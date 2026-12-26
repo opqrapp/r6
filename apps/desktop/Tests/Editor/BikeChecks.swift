@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkBike() throws {
+    try checkDisjointRows()
     let original = Data(#"{"version":1,"rows":[{"id":1,"parent":0,"text":"전"},{"id":2,"parent":0,"text":"결정"},{"id":3,"parent":2,"text":"발송"},{"id":4,"parent":2,"text":"회신"},{"id":5,"parent":0,"text":"후"}]}"#.utf8)
     func select(_ start: Int, _ length: Int = 0) {
         editor.setSelectedRange(NSRange(location: start, length: length))

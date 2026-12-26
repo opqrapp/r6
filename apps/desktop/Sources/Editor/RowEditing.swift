@@ -53,7 +53,12 @@ extension OutlineEditor {
                 if tree.rows[target].depth <= tree.rows[last].depth { last = target }
             }
             if isOutlineMode {
-                copies.append(Selection(id, 0, through: tree.rows[last].id, outline: true, reversed: false))
+                // AppKit discards secondary carets. For disjoint copies select each
+                // root's text, using the separator for an empty root.
+                let root = tree.rows[last]
+                let multiple = groups.count > 1
+                copies.append(Selection(id, 0, through: root.id, end: multiple ? max(1, root.text.utf16.count) : 0,
+                                        outline: true, reversed: multiple ? nil : false))
             }
             inserted += range.count
         }
@@ -85,6 +90,12 @@ extension OutlineEditor {
                     return
                 }
             }
+            // Expanding disjoint roots can leave no gap between branches.
+            // Delete adjoining branches together so the caret stays inside focus.
+            if op == .deleteRows, let previous = edits.last?.rows, previous.upperBound + 1 == first {
+                edits[edits.count - 1].rows = previous.lowerBound...rows.upperBound
+                continue
+            }
             var neighbor = ""
             if op == .upRows {
                 guard let previous = lines.last(where: { $0.row < first }) else { return }
@@ -101,9 +112,9 @@ extension OutlineEditor {
             switch op {
             case .deleteRows:
                 // A disjoint text deletion leaves the caret at the last removed paragraph.
-                var target = !isOutlineMode && selectsWholeParagraphs ? ids[groups.count - 1] : id
+                var target = !isOutlineMode && selectsWholeParagraphs ? ids[edits.count - 1] : id
                 // At the end of the view the core's neighbor may be folded or outside focus.
-                if let first = groups.first, let last = lines.last, first.contains(last.row),
+                if let first = edits.first?.rows, let last = lines.last, first.contains(last.row),
                    let previous = lines.last(where: { $0.row < first.lowerBound }) {
                     target = outline.rows[previous.row].id
                 }
