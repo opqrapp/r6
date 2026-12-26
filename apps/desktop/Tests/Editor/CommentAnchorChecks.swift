@@ -188,6 +188,21 @@ private func checkQuoteMatching() throws {
     precondition(second.range(in: moved) == (moved as NSString).range(of: "일정", options: .backwards))
     precondition(capture("검토 일정 완료", "일정").range(in: "일정 완료입니다.") == NSRange(location: 0, length: 2))
     precondition(capture("a", "a").range(in: "a\u{301}") == nil)
+    // A partial match inside an emoji cannot compete with the surviving whole quote.
+    for (quote, joined) in [("👩", "👩‍💻"), ("👧", "👨‍👩‍👧"), ("🇰", "🇰🇷"), ("1", "1️⃣")] {
+        let part = capture(quote, quote)
+        let lead = joined + " 그림 / "
+        let expected = NSRange(location: lead.utf16.count, length: quote.utf16.count)
+        precondition(part.range(in: lead + quote) == expected)
+        precondition(part.range(in: joined) == nil)
+        precondition(part.range(in: lead + quote + " / " + quote) == nil)
+        precondition(capture(joined + " " + quote, quote).range(in: lead + quote) == expected)
+    }
+    let context = capture("그 👩", "그")
+    let inserted = "그 👩‍💻 그림 / "
+    precondition(context.range(in: inserted + "그 👩") == NSRange(location: inserted.utf16.count, length: 1))
+    // Tabs break before a combining mark. Both tabs are whole matches.
+    precondition(capture("검토 \t", "\t").range(in: "\t\u{094D}\u{0306}a\t") == nil)
     let changed = "일정, 일요일 일정 확인"
     precondition(selected.range(in: changed) == (changed as NSString).range(of: "일정", options: .backwards))
     let ambiguous = capture("같음", "같음")

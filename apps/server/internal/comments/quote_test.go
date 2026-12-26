@@ -94,3 +94,34 @@ func TestProjectedQuoteCountsGraphemesInContext(t *testing.T) {
 		t.Fatalf("short suffix hid the surviving quote at %d, got %d", utf16Units(before), got)
 	}
 }
+
+func TestProjectedQuoteIgnoresPartialCopies(t *testing.T) {
+	for _, tc := range []struct {
+		name, prefix, quote, suffix, body string
+		want                              int64
+	}{
+		{"pasted emoji", "", "👩", "", "👩‍💻 그림 / 👩", 11},
+		{"same left context", "그 ", "👩", "", "그 👩‍💻 그림 / 그 👩", 15},
+		{"partial suffix", "", "그", " 👩", "그 👩‍💻 그림 / 그 👩", 13},
+		{"regional indicator", "", "🇰", "", "🇰🇷 🇰", 5},
+		{"skin tone", "", "🧑", "", "🧑🏽 그림 / 🧑", 10},
+		{"both ends partial", "", "❤", "", "❤️ ❤ ❤️", 3},
+		{"end of family", "", "👧", "", "👨‍👩‍👧 👧", 9},
+		{"partial in original", "1️⃣ ", "1", " 회", "총 1 건", 2},
+		{"two remaining", "", "👩", "", "👩‍💻 그림 / 👩 👩", -1},
+		{"deleted with distant copy", "그 ", "👩", " 끝", "그  끝 / 👩‍💻 👩", -1},
+		{"overlapping copies", "", "aa", "", "xaaa", -1},
+		// An intact copy of the entire context can still split a grapheme inside it.
+		{"partial start in moved context", "🇰", "🇷", " 끝", "앞 🇰🇷 끝", -1},
+		{"partial end in moved context", "앞 ", "👩", "\u200d💻 끝", "새 앞 👩‍💻 끝", -1},
+		{"whole in moved context", "🇰🇷 ", "👩‍💻", " 끝", "새 🇰🇷 👩‍💻 끝", 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start := utf16Units(tc.prefix)
+			s := Segment{Prefix: tc.prefix, Quote: tc.quote, Suffix: tc.suffix, Start: &start}
+			if got := s.projectedStart(tc.body, ""); got != tc.want {
+				t.Fatalf("quote %q in %q at %d, want %d", tc.quote, tc.body, got, tc.want)
+			}
+		})
+	}
+}

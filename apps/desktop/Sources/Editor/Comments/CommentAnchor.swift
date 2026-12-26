@@ -92,7 +92,7 @@ struct CommentSegment: Codable, Equatable, Sendable {
 
     // The live row may spell the same Korean syllable with a different number of UTF-16 units.
     private func quoteRange(_ match: NSRange, in text: String, left: String = "", right: String = "") -> NSRange? {
-        guard let range = Range(match, in: text) else { return nil }
+        guard let range = Self.characterRange(match, in: text) else { return nil }
         let selected = text[range].dropFirst(left.count).dropLast(right.count)
         guard selected == quote else { return nil }
         return NSRange(selected.startIndex..<selected.endIndex, in: text)
@@ -118,8 +118,9 @@ struct CommentSegment: Codable, Equatable, Sendable {
         let left = prefix.utf16.count
         let full = prefix + quote + suffix
         let original = NSRange(location: start - left, length: full.utf16.count)
-        if let match = anchored(full, in: source, at: original.location) {
-            return quoteRange(match, in: text, left: prefix, right: suffix)
+        if let match = anchored(full, in: source, at: original.location),
+           let kept = quoteRange(match, in: text, left: prefix, right: suffix) {
+            return kept
         }
 
         if let kept = trimmedMatch(in: source, context: full as NSString, original: original) { return kept }
@@ -137,17 +138,13 @@ struct CommentSegment: Codable, Equatable, Sendable {
                anchored(suffix + quote + suffix, in: source, at: offset) == nil { return nil }
         }
 
-        // Defer the UTF-16 copy until we need repeated forward and backward searches.
-        let searchable = NSString(string: text)
+        // NSString may also find part of a joined emoji. Count only whole Characters
+        // in the live row and the captured context, including overlapping matches.
         func unique(_ snippet: String) -> NSRange? {
-            let first = searchable.range(of: snippet)
-            guard first.location != NSNotFound,
-                  first == searchable.range(of: snippet, options: .backwards) else { return nil }
-            // Deleting one of two identical phrases can make the wrong one unique.
-            let previous = full as NSString
-            guard previous.range(of: snippet)
-                    == previous.range(of: snippet, options: .backwards) else { return nil }
-            return first
+            guard let first = text.range(of: snippet),
+                  first == text.range(of: snippet, options: .backwards),
+                  full.range(of: snippet) == full.range(of: snippet, options: .backwards) else { return nil }
+            return NSRange(first, in: text)
         }
 
         if let match = unique(full) {

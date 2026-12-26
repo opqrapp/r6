@@ -66,7 +66,7 @@ func (s Segment) projectedStart(body, normalized string) int64 {
 	start += utf16Units(s.Prefix)
 	s.Start = &start
 	at := s.snapshotIndex(normalized)
-	if at < 0 || !wholeGraphemes(normalized, at, at+len(s.Quote)) {
+	if at < 0 {
 		return -1
 	}
 	if normalized == body {
@@ -83,26 +83,28 @@ func (s Segment) projectedStart(body, normalized string) int64 {
 	return utf16Units(body[:it.Pos()])
 }
 
-// Swift selections cannot split a Character, even if its first or last
-// scalar is the only literal occurrence in the row.
-func wholeGraphemes(body string, start, end int) bool {
-	// Rows cannot contain CR, so adjacent ASCII bytes always break.
-	boundary := func(i int) bool {
-		return i == 0 || i == len(body) || body[i-1] < utf8.RuneSelf && body[i] < utf8.RuneSelf
-	}
-	if boundary(start) && boundary(end) {
-		return true
-	}
+// A cursor checks successive byte offsets without rescanning the row.
+func boundaries(body string) func(int) bool {
 	it := graphemes.FromString(body)
-	for it.Next() {
-		if it.Start() < start && it.End() > start {
+	return func(i int) bool {
+		// Rows cannot contain CR, so adjacent ASCII bytes always break.
+		if i == 0 || i == len(body) || body[i-1] < utf8.RuneSelf && body[i] < utf8.RuneSelf {
+			return true
+		}
+		for it.End() < i && it.Next() {
+		}
+		return it.End() == i
+	}
+}
+
+func wholeGraphemes(body string, offsets ...int) bool {
+	boundary := boundaries(body)
+	for _, offset := range offsets {
+		if !boundary(offset) {
 			return false
 		}
-		if it.End() >= end {
-			return it.End() == end
-		}
 	}
-	return false
+	return true
 }
 
 // CommentSegment.capture limits neighbours to 16 Characters or 128 bytes.
@@ -139,24 +141,43 @@ func (s Segment) snapshotIndex(body string) int {
 		remaining -= int64(utf16.RuneLen(r))
 		pos += n
 	}
+	right := s.Quote + s.Suffix
+	samePrefix := remaining == 0 && strings.HasSuffix(body[:pos], s.Prefix)
+	if samePrefix && strings.HasPrefix(body[pos:], right) &&
+		wholeGraphemes(body, pos-len(s.Prefix), pos, pos+len(s.Quote), pos+len(right)) {
+		return pos
+	}
+	return s.movedIndex(body, right, pos, samePrefix, remaining == 0)
+}
+
+func (s Segment) movedIndex(body, right string, pos int, samePrefix, aligned bool) int {
+	full := s.Prefix + right
+	// A trimmed or one-sided match still needs both quote boundaries checked.
+	checked := func(at int) int {
+		if !wholeGraphemes(body, at, at+len(s.Quote)) {
+			return -1
+		}
+		return at
+	}
+	tail := body[pos:]
 	// A trimmed row can still identify the surviving occurrence when some
 	// context remains on the shortened side (CommentSegment.trimmedMatch).
-	right := s.Quote + s.Suffix
-	full := s.Prefix + right
-	tail := body[pos:]
-	samePrefix := remaining == 0 && strings.HasSuffix(body[:pos], s.Prefix)
-	if samePrefix && (strings.HasPrefix(tail, right) || (len(tail) > len(s.Quote) && strings.HasPrefix(right, tail))) {
-		return pos
+	if samePrefix && len(tail) > len(s.Quote) && len(tail) < len(right) && strings.HasPrefix(right, tail) {
+		return checked(pos)
 	}
 	if len(body) > len(right) && len(body) < len(full) && strings.HasSuffix(full, body) &&
 		*s.Start == utf16Units(s.Prefix) {
-		return len(body) - len(right)
+		return checked(len(body) - len(right))
 	}
-	sameQuote := remaining == 0 && strings.HasPrefix(tail, s.Quote)
+	sameQuote := aligned && strings.HasPrefix(tail, s.Quote) && wholeGraphemes(body, pos, pos+len(s.Quote))
 	if !sameQuote && samePrefix && (s.Prefix != "" || pos == 0) && s.joinedAtStart(tail) {
 		return -1
 	}
-	if at := strings.Index(body, full); at >= 0 && at == strings.LastIndex(body, full) {
+	if at := uniqueSnippet(body, full); at >= 0 {
+		// The outer boundaries are known. Check the quote inside the matched window.
+		if !wholeGraphemes(full, len(s.Prefix), len(s.Prefix)+len(s.Quote)) {
+			return -1
+		}
 		return at + len(s.Prefix)
 	}
 	if s.shiftedDeletion(body, pos, sameQuote) {
@@ -177,8 +198,9 @@ func (s Segment) snapshotIndex(body string) int {
 	case before >= 0 && after >= 0 && before != after:
 		return -1
 	case before >= 0 || after >= 0:
-		return max(before, after)
+		return checked(max(before, after))
 	}
+	// uniqueContext already verified both quote boundaries.
 	at := uniqueContext(body, full, s.Quote)
 	if at < 0 || s.neighboursTouch(body, full) {
 		return -1
@@ -204,12 +226,43 @@ func (s Segment) neighboursTouch(body, full string) bool {
 }
 
 func uniqueContext(body, full, part string) int {
-	at := strings.Index(body, part)
-	if at < 0 || at != strings.LastIndex(body, part) ||
-		strings.Index(full, part) != strings.LastIndex(full, part) {
+	at := uniqueSnippet(body, part)
+	if at < 0 || uniqueSnippet(full, part) < 0 {
 		return -1
 	}
 	return at
+}
+
+// A partial copy inside an emoji is not an alternative occurrence.
+// Advance both boundaries independently so overlapping matches still count.
+func uniqueSnippet(body, part string) int {
+	first := strings.Index(body, part)
+	if first < 0 {
+		return -1
+	}
+	last := strings.LastIndex(body, part)
+	if first == last {
+		if wholeGraphemes(body, first, first+len(part)) {
+			return first
+		}
+		return -1
+	}
+	left, right := boundaries(body), boundaries(body)
+	match := -1
+	for start := first; start <= last; {
+		if left(start) && right(start+len(part)) {
+			if match >= 0 {
+				return -1
+			}
+			match = start
+		}
+		if start == last {
+			break
+		}
+		start++
+		start += strings.Index(body[start:], part) // last is still ahead.
+	}
+	return match
 }
 
 func (s Segment) joinedAtStart(tail string) bool {
@@ -234,8 +287,8 @@ func (s Segment) shiftedDeletion(body string, pos int, sameQuote bool) bool {
 		return false
 	}
 	joined := s.Prefix + s.Suffix
-	gap := strings.Index(body, joined)
-	if gap < 0 || strings.LastIndex(body, joined) != gap {
+	gap := uniqueSnippet(body, joined)
+	if gap < 0 {
 		return false
 	}
 	// After a shift, the old offset may point into the surviving neighbours
