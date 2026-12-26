@@ -18,18 +18,45 @@ const (
 
 var errPresenceFull = errors.New("too-many-participants")
 
+// A position can refer to an edit still in flight, or to an atom another
+// writer has deleted. Validate its shape without consulting the current row.
+type presenceAnchor struct {
+	Key        string `json:"key"`
+	PreferNext *bool  `json:"preferNext"`
+}
+
+func (a *presenceAnchor) valid() bool {
+	if a == nil {
+		return true
+	}
+	// CRDTSpan.key uses a prefix, eight hex digits and a final '8'.
+	if a.PreferNext == nil || len(a.Key) < 10 || len(a.Key) > 512 || a.Key[len(a.Key)-1] != '8' {
+		return false
+	}
+	for i := range len(a.Key) {
+		b := a.Key[i]
+		if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 type location struct {
-	ClientID      string  `json:"clientID"`
-	DocumentID    string  `json:"documentID"`
-	RowID         string  `json:"rowID"`
-	Offset        int     `json:"offset"`
-	EndRowID      string  `json:"endRowID"`
-	EndOffset     int     `json:"endOffset"`
-	Outline       bool    `json:"outline"`
-	Viewport      *string `json:"viewport,omitempty"`
-	Activity      string  `json:"activity"`
-	PointerRowID  *string `json:"pointerRowID,omitempty"`
-	PointerOffset *int    `json:"pointerOffset,omitzero"`
+	ClientID      string          `json:"clientID"`
+	DocumentID    string          `json:"documentID"`
+	RowID         string          `json:"rowID"`
+	Offset        int             `json:"offset"`
+	EndRowID      string          `json:"endRowID"`
+	EndOffset     int             `json:"endOffset"`
+	Outline       bool            `json:"outline"`
+	Viewport      *string         `json:"viewport,omitempty"`
+	Activity      string          `json:"activity"`
+	PointerRowID  *string         `json:"pointerRowID,omitempty"`
+	PointerOffset *int            `json:"pointerOffset,omitzero"`
+	Anchor        *presenceAnchor `json:"anchor,omitzero"`
+	EndAnchor     *presenceAnchor `json:"endAnchor,omitzero"`
+	PointerAnchor *presenceAnchor `json:"pointerAnchor,omitzero"`
 }
 
 func (p location) valid() bool {
@@ -38,6 +65,8 @@ func (p location) valid() bool {
 		p.Offset >= 0 && p.Offset <= maxPayload && p.EndOffset >= 0 && p.EndOffset <= maxPayload &&
 		(p.PointerRowID == nil) == (p.PointerOffset == nil) && validID(p.PointerRowID) &&
 		(p.PointerOffset == nil || (*p.PointerOffset >= 0 && *p.PointerOffset <= maxPayload)) &&
+		p.Anchor.valid() && p.EndAnchor.valid() && p.PointerAnchor.valid() &&
+		(p.PointerAnchor == nil || p.PointerRowID != nil) &&
 		(p.Activity == "editing" || p.Activity == "viewing" || p.Activity == "idle")
 }
 
@@ -49,9 +78,10 @@ type participant struct {
 }
 
 type presencePage struct {
-	Participants []participant `json:"participants"`
-	Role         string        `json:"role"`
-	Seq          int64         `json:"seq"`
+	Participants    []participant `json:"participants"`
+	Role            string        `json:"role"`
+	Seq             int64         `json:"seq"`
+	SupportsAnchors bool          `json:"supportsAnchors"`
 }
 
 type windowKey struct {
@@ -158,7 +188,7 @@ func (s *server) exchangePresence(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) recordPresence(r *http.Request, here location) (presencePage, error) {
-	var page presencePage
+	page := presencePage{SupportsAnchors: true}
 	ws, db, err := s.openDocument(r, here.DocumentID)
 	if err != nil {
 		return page, err

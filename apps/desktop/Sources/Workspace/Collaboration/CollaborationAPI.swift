@@ -28,6 +28,7 @@ struct PresencePage: Decodable, Sendable {
     let participants: [PresencePeer]
     let role: CollaborationRole
     let seq: Int64
+    let supportsAnchors: Bool?
 }
 
 extension AccountAPI {

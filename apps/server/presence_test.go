@@ -15,12 +15,18 @@ func presenceJSON(client, doc, row int, activity string) string {
 		uid(client), uid(doc), uid(row), uid(row), uid(row), activity, uid(row))
 }
 
+func anchoredPresence(raw string) string {
+	return strings.TrimSuffix(raw, "}") + `,"anchor":{"key":"8000000008","preferNext":false},
+		"endAnchor":{"key":"8000000018","preferNext":true},
+		"pointerAnchor":{"key":"f000000008","preferNext":true}}`
+}
+
 func presenceResponse(t *testing.T, response *httptest.ResponseRecorder) presencePage {
 	t.Helper()
 	body := expect(t, response, 200)
 	var page presencePage
 	if err := json.Unmarshal([]byte(body), &page, json.RejectUnknownMembers(true)); err != nil ||
-		page.Participants == nil || strings.Contains(body, "session") || strings.Contains(body, "expires") {
+		!page.SupportsAnchors || page.Participants == nil || strings.Contains(body, "session") || strings.Contains(body, "expires") {
 		t.Fatalf("bad response %s %v", body, err)
 	}
 	return page
@@ -36,9 +42,10 @@ func TestPresenceAuthorizedAcrossProjections(t *testing.T) {
 	guest := guestWorkspace(t, h, otherToken)
 	const path = prefix + "/presence"
 	alias := spaces + "/" + guest.ID + "/presence"
-	editor := presenceJSON(1, 10, 20, "editing")
+	editor := anchoredPresence(presenceJSON(1, 10, 20, "editing"))
 	viewer := presenceJSON(2, 10, 20, "viewing")
-	otherDoc := presenceJSON(1, 11, 21, "idle")
+	otherDoc := anchoredPresence(presenceJSON(1, 11, 21, "idle"))
+	expect(t, requestAs(h, "", "POST", path, editor), 401)
 	expect(t, requestAs(h, otherToken, "POST", path, viewer), 404)
 	expect(t, requestAs(h, otherToken, "POST", alias, otherDoc), 404)
 	expect(t, requestAs(h, thirdToken, "POST", alias, viewer), 404)
@@ -59,6 +66,13 @@ func TestPresenceAuthorizedAcrossProjections(t *testing.T) {
 		person.Viewport == nil || *person.Viewport != uid(20) || person.PointerOffset == nil || *person.PointerOffset != 0 {
 		t.Fatalf("incorrect authenticated cursor %+v", person)
 	}
+	matches := func(a *presenceAnchor, key string, next bool) bool {
+		return a != nil && a.Key == key && a.PreferNext != nil && *a.PreferNext == next
+	}
+	if !matches(person.Anchor, "8000000008", false) || !matches(person.EndAnchor, "8000000018", true) ||
+		!matches(person.PointerAnchor, "f000000008", true) {
+		t.Fatal("lost a relative position or its affinity across document aliases")
+	}
 	// Reusing a public client ID cannot impersonate or evict a different session.
 	expect(t, requestAs(h, otherToken, "POST", alias, editor), 409)
 	expect(t, requestAs(h, otherToken, "DELETE", alias+"/"+uid(1), ""), 204)
@@ -72,11 +86,13 @@ func TestPresenceAuthorizedAcrossProjections(t *testing.T) {
 	expect(t, call(h, "POST", path, strings.Replace(editor, "editing", "idle", 1)), 200)
 	expect(t, call(h, "POST", changes, op(2, folder(3))), 200)
 	expect(t, call(h, "POST", changes, op(3, document(10, 1, rankedLine(20, "8")))), 200)
-	if p := peer(); p.Seq != 2 || len(p.Participants) != 1 || p.Participants[0].Activity != "idle" {
+	if p := peer(); p.Seq != 2 || len(p.Participants) != 1 || p.Participants[0].Activity != "idle" ||
+		p.Participants[0].Anchor == nil || p.Participants[0].Anchor.Key != person.Anchor.Key {
 		t.Fatal("wrong document cursor or idle state", p)
 	}
 	if p := presenceResponse(t, call(h, "POST", path, editor)); p.Seq != 3 || len(p.Participants) != 1 ||
-		p.Participants[0].UserID != b.UserID || p.Participants[0].Email != b.Email {
+		p.Participants[0].UserID != b.UserID || p.Participants[0].Email != b.Email ||
+		p.Participants[0].Anchor != nil || p.Participants[0].EndAnchor != nil || p.Participants[0].PointerAnchor != nil {
 		t.Fatal(p)
 	}
 	expect(t, requestAs(h, otherToken, "DELETE", alias+"/"+uid(2), ""), 204)
@@ -84,12 +100,12 @@ func TestPresenceAuthorizedAcrossProjections(t *testing.T) {
 		t.Fatal("explicit leave was ignored")
 	}
 	expect(t, call(h, "PUT", documentCollaborators(10), shareRequest(b.Email, "viewer")), 200)
-	viewer = strings.Replace(viewer, "viewing", "editing", 1)
+	viewer = anchoredPresence(strings.Replace(viewer, "viewing", "editing", 1))
 	if p := peer(); p.Role != "viewer" {
 		t.Fatal(p)
 	}
 	if p := presenceResponse(t, call(h, "POST", path, editor)); len(p.Participants) != 1 ||
-		p.Participants[0].Activity != "viewing" || p.Participants[0].Role != "viewer" {
+		p.Participants[0].Activity != "viewing" || p.Participants[0].Role != "viewer" || p.Participants[0].Anchor == nil {
 		t.Fatal("read-only visitor claimed to edit")
 	}
 	h = serve(t, root)
@@ -104,6 +120,72 @@ func TestPresenceAuthorizedAcrossProjections(t *testing.T) {
 	}
 	if len(events(t, h, 0).Events) != 3 {
 		t.Fatal("presence advanced the durable event log")
+	}
+}
+
+func TestPresenceAnchorValidationAndCompatibility(t *testing.T) {
+	h := serve(t, t.TempDir())
+	login(t, h, "a", otherToken)
+	const path = prefix + "/presence"
+	expect(t, call(h, "POST", changes, op(1, document(10, 0, rankedLine(20, "8")))), 200)
+	legacy := presenceJSON(1, 10, 20, "viewing")
+	otherWindow := presenceJSON(2, 10, 20, "idle")
+	post := func(raw string, status int) {
+		t.Helper()
+		expect(t, call(h, "POST", path, raw), status)
+	}
+	raw := anchoredPresence(legacy)
+	for _, invalid := range []string{
+		strings.Replace(raw, `"key":"8000000008",`, "", 1),
+		strings.Replace(raw, `"8000000008"`, "null", 1),
+		strings.Replace(raw, "8000000008", "800000008", 1),
+		strings.Replace(raw, "8000000008", strings.Repeat("8", 513), 1),
+		strings.Replace(raw, "8000000018", "8000000017", 1),
+		strings.Replace(raw, "f000000008", "F000000008", 1),
+		strings.Replace(raw, "8000000018", "g000000018", 1),
+		strings.Replace(raw, `,"preferNext":false`, "", 1),
+		strings.Replace(raw, `"preferNext":true`, `"preferNext":null`, 1),
+		strings.Replace(raw, `"preferNext":true`, `"preferNext":1`, 1),
+		strings.Replace(raw, `"preferNext":true`, `"preferNext":true,"text":"private"`, 1),
+		strings.Replace(raw, `"pointerRowID":"`+uid(20)+`","pointerOffset":0,`, "", 1),
+		strings.Replace(raw, `"anchor":`, `"supportsAnchors":true,"anchor":`, 1),
+	} {
+		post(invalid, 400)
+	}
+	peer := func() *httptest.ResponseRecorder {
+		return requestAs(h, otherToken, "POST", path, otherWindow)
+	}
+	if count := len(presenceResponse(t, peer()).Participants); count != 0 {
+		t.Fatal("invalid anchor was published")
+	}
+	// Either end of a selection can land in an empty row. Other anchors
+	// remain usable even before an inserted character reaches the server.
+	longest := strings.Repeat("a", 511) + "8"
+	one := strings.TrimSuffix(legacy, "}") + `,"endAnchor":{"key":"` + longest + `","preferNext":false}}`
+	post(one, 200)
+	response := peer()
+	got := presenceResponse(t, response)
+	if len(got.Participants) != 1 || got.Participants[0].Anchor != nil || got.Participants[0].EndAnchor == nil ||
+		got.Participants[0].EndAnchor.Key != longest || got.Seq != 1 {
+		t.Fatal("independent selection endpoint was lost")
+	}
+	var oldPage struct {
+		Participants []struct {
+			Offset        int  `json:"offset"`
+			EndOffset     int  `json:"endOffset"`
+			PointerOffset *int `json:"pointerOffset"`
+		} `json:"participants"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &oldPage); err != nil || len(oldPage.Participants) != 1 {
+		t.Fatal("older reader rejected an extended reply", err)
+	}
+	old := oldPage.Participants[0]
+	if old.Offset != 1 || old.EndOffset != 3 || old.PointerOffset == nil || *old.PointerOffset != 0 {
+		t.Fatal("legacy offsets changed")
+	}
+	post(legacy, 200)
+	if raw := expect(t, peer(), 200); strings.Contains(raw, `"endAnchor"`) {
+		t.Fatal("a newer legacy position retained a stale anchor")
 	}
 }
 
@@ -143,6 +225,8 @@ func TestPresenceExpiryAndBounds(t *testing.T) {
 	var registry presenceRegistry
 	start := time.Now()
 	peer := participant{UserID: uid(1), location: location{ClientID: uid(1), DocumentID: uid(10)}}
+	next := false
+	peer.Anchor = &presenceAnchor{Key: "8000000008", PreferNext: &next}
 	for i := range maxUserWindows {
 		peer.ClientID = uid(i + 1)
 		if _, err := registry.exchange(ws, testToken, peer, start); err != nil {
@@ -154,12 +238,43 @@ func TestPresenceExpiryAndBounds(t *testing.T) {
 		t.Fatal("window cap missing")
 	}
 	peer.UserID = uid(2)
+	peer.Anchor = nil
 	peers, err := registry.exchange(ws, otherToken, peer, start.Add(presenceLifetime-time.Nanosecond))
-	if err != nil || len(peers) != maxUserWindows {
+	if err != nil || len(peers) != maxUserWindows || peers[0].Anchor == nil {
 		t.Fatal(err, len(peers))
 	}
 	peers, err = registry.exchange(ws, otherToken, peer, start.Add(presenceLifetime))
 	if err != nil || len(peers) != 0 || len(registry.windows) != 1 {
 		t.Fatal("expired windows retained", err)
+	}
+}
+
+func TestPresencePageWithMaximumAnchors(t *testing.T) {
+	var registry presenceRegistry
+	now := time.Now()
+	next := false
+	anchor := &presenceAnchor{Key: strings.Repeat("f", 511) + "8", PreferNext: &next}
+	row, offset := uid(20), 0
+	here := participant{Email: strings.Repeat("a", 512), Role: "editor", location: location{
+		DocumentID: uid(10), RowID: row, EndRowID: row, PointerRowID: &row, PointerOffset: &offset,
+		Activity: "editing", Anchor: anchor, EndAnchor: anchor, PointerAnchor: anchor,
+	}}
+	var peers []participant
+	for i := range maxParticipants {
+		here.UserID, here.ClientID = uid(i+1), uid(i+1000)
+		var err error
+		peers, err = registry.exchange(ws, here.UserID, here, now)
+		if err != nil || len(peers) != i {
+			t.Fatal("unexpected participant limit", i, err)
+		}
+	}
+	// AccountHTTP accepts at most 2 MiB for the whole response.
+	body, err := json.Marshal(presencePage{Participants: peers, Role: "editor", Seq: 1, SupportsAnchors: true})
+	if err != nil || len(body) > 2<<20 {
+		t.Fatal("presence page exceeds the client's receive bound", len(body), err)
+	}
+	here.ClientID = uid(9999)
+	if _, err := registry.exchange(ws, here.UserID, here, now); err != errPresenceFull || len(registry.windows) != maxParticipants {
+		t.Fatal("a full document accepted another window", err)
 	}
 }
