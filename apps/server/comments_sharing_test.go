@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf16"
+
+	"github.com/clipperhouse/uax29/v2/graphemes"
 )
 
 func singleRowQuestion(id, document, row int, quote, body string) string {
@@ -149,6 +151,15 @@ func TestCommentSnapshotDistinguishesRepeatedQuotes(t *testing.T) {
 	const gap = " · 🧑🏿‍🚀 긴 문서의 검토 사" + prefix
 	const fullSuffix = " 인용문을 확인하는 사례입니다"
 	const astronauts = "🧑🏿‍🚀🧑🏿‍🚀🧑🏿‍🚀🧑🏿‍🚀"
+	const maxSuffix = astronauts + astronauts + "12345678" // 16 characters, 128 bytes.
+	characters := func(text string) []string {
+		var parts []string
+		it := graphemes.FromString(text)
+		for it.Next() {
+			parts = append(parts, it.Value())
+		}
+		return parts
+	}
 	for _, tc := range []struct {
 		name, before, quote, after, current string
 		visible                             bool
@@ -159,6 +170,8 @@ func TestCommentSnapshotDistinguishesRepeatedQuotes(t *testing.T) {
 		{"second survives", "일정, ", "일정", "", ", 일정", true},
 		{"inserted space", "검토 ", "일정", " ", "검토  일정 ", true},
 		{"inserted emoji suffix", "검토 ", "일정", astronauts, "검토 " + astronauts + "일정" + astronauts, true},
+		{"short emoji context", "검토 ", "일정", astronauts, "검토 " + astronauts + "추가 일정" + astronauts, true},
+		{"full emoji context", "일정, ", "일정", maxSuffix + " 후속", "일정, " + maxSuffix + " 후속", false},
 		{"inserted punctuation", "", "일정", ".", ".일정.", true},
 		{"interior deleted", "일정 완료" + gap, "일정", " 완료", "일정 완료" + gap + " 완료", false},
 		{"same context elsewhere", prefix + "일정 완료" + gap, "일정", " 완료", prefix + "일정 완료" + gap + " 완료", false},
@@ -177,13 +190,13 @@ func TestCommentSnapshotDistinguishesRepeatedQuotes(t *testing.T) {
 			b := login(t, h, "b", otherToken)
 			initial := line(20, 0, tc.before+tc.quote+tc.after)
 			expect(t, call(h, "POST", changes, op(1, document(10, 0, initial))), 200)
-			before, after := []rune(tc.before), []rune(tc.after)
+			before, after := characters(tc.before), characters(tc.after)
 			// Use the same 16-character context window for these fixtures.
 			before = before[max(0, len(before)-16):]
 			after = after[:min(16, len(after))]
 			question := fmt.Sprintf(`{"id":%q,"threadID":%q,"documentID":%q,"body":"논의",
 				"anchor":{"segments":[{"rowID":%q,"start":%d,"quote":%q,"prefix":%q,"suffix":%q}]}}`,
-				uid(30), uid(30), uid(10), uid(20), len(utf16.Encode([]rune(tc.before))), tc.quote, string(before), string(after))
+				uid(30), uid(30), uid(10), uid(20), len(utf16.Encode([]rune(tc.before))), tc.quote, strings.Join(before, ""), strings.Join(after, ""))
 			expect(t, call(h, "POST", commentsPath, question), 200)
 			expect(t, call(h, "POST", changes, op(2, document(10, 1, line(20, 0, tc.current)))), 200)
 			expect(t, call(h, "PUT", documentCollaborators(10), shareRequest(b.Email, "editor")), 200)

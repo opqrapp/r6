@@ -8,6 +8,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/clipperhouse/uax29/v2/graphemes"
 	"golang.org/x/text/unicode/norm"
 	"modernc.org/sqlite"
 )
@@ -65,7 +66,7 @@ func (s Segment) projectedStart(body, normalized string) int64 {
 	start += utf16Units(s.Prefix)
 	s.Start = &start
 	at := s.snapshotIndex(normalized)
-	if at < 0 {
+	if at < 0 || !wholeGraphemes(normalized, at, at+len(s.Quote)) {
 		return -1
 	}
 	if normalized == body {
@@ -80,6 +81,39 @@ func (s Segment) projectedStart(body, normalized string) int64 {
 		return -1
 	}
 	return utf16Units(body[:it.Pos()])
+}
+
+// Swift selections cannot split a Character, even if its first or last
+// scalar is the only literal occurrence in the row.
+func wholeGraphemes(body string, start, end int) bool {
+	// Rows cannot contain CR, so adjacent ASCII bytes always break.
+	boundary := func(i int) bool {
+		return i == 0 || i == len(body) || body[i-1] < utf8.RuneSelf && body[i] < utf8.RuneSelf
+	}
+	if boundary(start) && boundary(end) {
+		return true
+	}
+	it := graphemes.FromString(body)
+	for it.Next() {
+		if it.Start() < start && it.End() > start {
+			return false
+		}
+		if it.End() >= end {
+			return it.End() == end
+		}
+	}
+	return false
+}
+
+// CommentSegment.capture limits neighbours to 16 Characters or 128 bytes.
+func fullContext(text string) bool {
+	it := graphemes.FromString(text)
+	for range contextCharacters {
+		if !it.Next() {
+			return false
+		}
+	}
+	return !it.Next()
 }
 
 // A bounded context can follow decomposed text outside the captured prefix.
@@ -165,11 +199,10 @@ func (s Segment) joinedAtStart(tail string) bool {
 		return true
 	}
 	rest, joined := strings.CutPrefix(tail, s.Suffix)
-	if !joined || utf8.RuneCountInString(s.Suffix) < contextCharacters {
+	if !joined || !fullContext(s.Suffix) {
 		return false
 	}
-	// Emoji can occupy several scalars per character. If the entire
-	// suffix was pasted in front of an intact quote, retain the quote.
+	// Pasting the entire suffix before an intact quote also joins the neighbours.
 	after, shifted := strings.CutPrefix(rest, s.Quote)
 	return !shifted || !strings.HasPrefix(after, s.Suffix)
 }
@@ -196,6 +229,6 @@ func (s Segment) shiftedDeletion(body string, pos int, sameQuote bool) bool {
 	}
 	atEnd := gap+len(joined) == len(body)
 	left := atEnd && *s.Start > utf16Units(s.Prefix) && uniqueContext(body, full, s.Prefix) >= 0
-	right := utf8.RuneCountInString(s.Suffix) >= contextCharacters && uniqueContext(body, full, s.Suffix) >= 0
+	right := fullContext(s.Suffix) && uniqueContext(body, full, s.Suffix) >= 0
 	return left || right
 }

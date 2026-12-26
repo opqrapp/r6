@@ -62,3 +62,35 @@ func TestProjectedQuoteAtOldOffsetInsideShiftedGap(t *testing.T) {
 		t.Fatalf("deleted quote was attached to the other occurrence at %d", got)
 	}
 }
+
+func TestProjectedQuoteRequiresWholeGraphemes(t *testing.T) {
+	const prefix = "검토 "
+	start := utf16Units(prefix)
+	for _, tc := range []struct{ quote, current string }{
+		{"👩", "👩🏽‍💻"},
+		{"👧", "👨‍👩‍👧"},
+		{"❤", "❤️"},
+		{"1", "1️⃣"},
+	} {
+		s := Segment{Prefix: prefix, Quote: tc.quote, Suffix: "!", Start: &start}
+		if got := s.projectedStart(prefix+tc.current+"!", ""); got != -1 {
+			t.Errorf("partial quote %q matched in %q at %d", tc.quote, tc.current, got)
+		}
+		s.Quote = tc.current
+		if got := s.projectedStart(prefix+tc.current+"!", ""); got != start {
+			t.Errorf("whole quote %q moved to %d", tc.current, got)
+		}
+	}
+}
+
+func TestProjectedQuoteCountsGraphemesInContext(t *testing.T) {
+	const prefix = "검토 "
+	const suffix = "🧑🏿‍🚀🧑🏿‍🚀🧑🏿‍🚀🧑🏿‍🚀"
+	start := utf16Units(prefix)
+	s := Segment{Prefix: prefix, Quote: "일정", Suffix: suffix, Start: &start}
+	// An insertion begins with four characters that occupy 16 Unicode scalars.
+	before := prefix + suffix + "추가 "
+	if got := s.projectedStart(before+s.Quote+suffix, ""); got != utf16Units(before) {
+		t.Fatalf("short suffix hid the surviving quote at %d, got %d", utf16Units(before), got)
+	}
+}
