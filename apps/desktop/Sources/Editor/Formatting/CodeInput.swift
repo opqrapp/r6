@@ -143,8 +143,10 @@ extension OutlineEditor {
             return
         }
         do {
-            guard let (tree, _) = try outline.editing(.replace, index...index, row.storedText) else { return }
+            guard let (tree, _) = try outline.editing(.replaceParagraphs, index...index, row.storedText) else { return }
             try tree.setStyle(.normal, at: index)
+            // New lines precede existing children. Never hide them inside a folded block.
+            if hasChildren(index) { reveal(outline.rows[index + 1].id) }
             replaceTree(tree, at: Selection(row.id, 0), name: "코드 블록 해제")
         } catch {
             presentError(error)

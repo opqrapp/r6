@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkCodeReturnAcrossRows() throws {
     try checkParagraphInput()
+    try checkUnwrapParent()
     let body = "\tAB\n    CD"
     let block = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code, language: "swift"),
                                                 .init(type: .text, text: body)])
@@ -84,5 +85,29 @@ private func checkParagraphInput() throws {
                 }
             }
         }
+    }
+}
+
+@MainActor
+private func checkUnwrapParent() throws {
+    let code = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code, language: "swift"),
+                                               .init(type: .text, text: "한\n\t글\n")])
+    let child = WorkspaceRow(depth: 1, content: [.init(type: .style, style: .checked), .init(type: .text, text: "완료")])
+    let file = WorkspaceRow(depth: 2, content: [.init(type: .file, assetID: "doc", name: "설명.pdf")])
+    let source = [code, child, file]
+    for folded in [false, true] {
+        try editor.loadWorkspace(source)
+        if folded { editor.collapseRow(nil) }
+        editor.deleteBackward(nil)
+        let saved = try editor.workspaceRows()
+        precondition(editor.string == "한\n\t글\n\n완료\n\u{fffc}")
+        precondition(saved.map(\.depth) == [0, 1, 1, 1, 2])
+        precondition(saved[0].id == code.id && saved.suffix(2) == [child, file])
+        editor.undo(nil)
+        let original = try editor.workspaceRows()
+        precondition(original == source)
+        editor.redo(nil)
+        let repeated = try editor.workspaceRows()
+        precondition(repeated == saved)
     }
 }
