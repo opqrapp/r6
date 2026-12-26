@@ -74,6 +74,24 @@ extension OutlineEditor {
         return result
     }
 
+    // A text-mode move can leave a child behind under a different parent.
+    // Walk back from previously visible rows, opening only their new ancestors.
+    private func foldsToOpen(afterMovingRowsIn tree: Outline) -> Set<UInt64> {
+        guard !visibility.folded.isEmpty else { return [] }
+        let visible = Set(lines.map { outline.rows[$0.row].id })
+        var opening: Set<UInt64> = []
+        var descendantDepth = 0
+        for row in tree.rows.reversed() {
+            if row.depth < descendantDepth {
+                if visibility.folded.contains(row.id) { opening.insert(row.id) }
+                descendantDepth = row.depth
+            } else if visible.contains(row.id) {
+                descendantDepth = row.depth
+            }
+        }
+        return opening
+    }
+
     private func editRows(_ op: Edit) {
         finishComposition()
         guard isEditable else { return }
@@ -125,7 +143,8 @@ extension OutlineEditor {
             case .groupRows:
                 replaceTree(tree, at: Selection(id, 0), name: "행 묶기", motion: .lineBreak(id))
             default:
-                replaceTree(tree, at: selection(), name: "행 이동", motion: .move)
+                let opening = op == .upRows || op == .downRows ? foldsToOpen(afterMovingRowsIn: tree) : []
+                replaceTree(tree, at: selection(), name: "행 이동", motion: .move, expanding: opening)
             }
         } catch {
             presentError(error)

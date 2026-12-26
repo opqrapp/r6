@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkDisjointRows() throws {
+    try checkFoldedRowMoves()
     let parent = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "집중")])
     let first = WorkspaceRow(depth: 1, content: [.init(type: .style, style: .code, language: "swift"),
                                                 .init(type: .text, text: "A\n\t🦊")])
@@ -45,5 +46,42 @@ func checkDisjointRows() throws {
         precondition(undone == source && editor.selectedRanges == ranges && editor.focusID == focus)
         editor.redo(nil)
         precondition(editor.string == "집중" && editor.focusID == focus)
+    }
+}
+
+@MainActor
+private func checkFoldedRowMoves() throws {
+    let rows = [("F", 0), ("X", 1), ("x", 2), ("A", 0), ("B", 1), ("Z", 0), ("z", 1)].map {
+        WorkspaceRow(depth: $1, content: [.init(type: .text, text: $0)])
+    }
+    for up in [false, true] {
+        for bothFolded in [false, true] {
+            try editor.loadWorkspace(rows)
+            editor.fold(true, at: 5)
+            if bothFolded { editor.fold(true, at: 3) }
+            editor.fold(true, at: 1)
+            editor.fold(true, at: 0)
+            let before = editor.visibility.folded
+            let caret = NSRange(location: up ? editor.lines[1].start : 0, length: 0)
+            editor.setSelectedRange(caret)
+            if up { editor.moveRowUp(nil) } else { editor.moveRowDown(nil) }
+
+            // B must not disappear under F or get deleted with it in text mode.
+            let moved = try editor.workspaceRows()
+            let expected = bothFolded ? "A\nF\nZ" : "A\nF\nX\nB\nZ"
+            precondition(editor.string == expected)
+            precondition(editor.visibility.folded == (bothFolded ? before : before.subtracting([editor.outline.rows[1].id])))
+            editor.undo(nil)
+            let restored = try editor.workspaceRows()
+            precondition(restored == rows && editor.visibility.folded == before && editor.selectedRange() == caret)
+            editor.redo(nil)
+            let repeated = try editor.workspaceRows()
+            precondition(repeated == moved && editor.string == expected)
+            if !up && !bothFolded {
+                editor.deleteRows(nil)
+                let remaining = try editor.workspaceRows()
+                precondition(remaining.contains(where: { $0.id == rows[4].id }))
+            }
+        }
     }
 }
