@@ -4,7 +4,8 @@ extension WorkspaceSidebar {
     static let dragType = NSPasteboard.PasteboardType("app.r6.workspace-entry")
 
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
-        guard canOrganize, let node = item as? SidebarItem, node.space === active, onMove != nil else { return nil }
+        guard let node = item as? SidebarItem, node.space === active,
+              node.entry.kind == .document || (canOrganize && onMove != nil) else { return nil }
         let writer = NSPasteboardItem()
         let key = [activeSpaceID ?? "", node.entry.id]
         return writer.setPropertyList(key, forType: Self.dragType) ? writer : nil
