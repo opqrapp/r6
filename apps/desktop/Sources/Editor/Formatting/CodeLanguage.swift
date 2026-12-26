@@ -75,7 +75,7 @@ extension OutlineEditor {
         do {
             let tree = try outline.copying()
             try tree.setLanguage(choice.language, at: index)
-            replaceTree(tree, at: selection(), name: "코드 언어 변경")
+            replaceTree(tree, at: selection(), name: "코드 언어 변경", scrollToCaret: false)
         } catch {
             presentError(error)
         }

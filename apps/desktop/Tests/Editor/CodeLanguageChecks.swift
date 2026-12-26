@@ -106,5 +106,61 @@ func checkCodeLanguage() async throws {
     try editor.load(persisted)
     precondition(editor.outline.rows[0].language == "blood")
     try await waitForColor(0)
+    try checkFormattingViewport()
     print("코드 언어 메뉴·실행 취소·복사, 한글 조합과 블록별 색상 통과")
+}
+
+@MainActor
+private func checkFormattingViewport() throws {
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 320),
+                          styleMask: .titled, backing: .buffered, defer: false)
+    let scroll = NSScrollView(frame: window.contentView!.bounds)
+    let view = OutlineEditor(frame: scroll.bounds)
+    window.contentView = scroll
+    scroll.documentView = view
+    window.makeFirstResponder(view)
+    let manager = view.textLayoutManager!
+    func layout() -> [RowLayout] {
+        view.layoutSubtreeIfNeeded()
+        manager.textViewportLayoutController.layoutViewport()
+        return view.visibleRows()
+    }
+
+    let task = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .unchecked),
+                                                .init(type: .text, text: "검토")])
+    let code = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code)])
+    try view.loadWorkspace([task, code])
+    let rows = layout()
+    let top = rows[1].top
+    precondition(top >= rows[0].bottom && rows[1].languageButton != nil && rows[1].codeCopyButton != nil)
+    view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
+    view.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
+    precondition(layout()[1].top == top && view.hasMarkedText())
+    view.insertText("한", replacementRange: here)
+    precondition(layout()[1].top == top)
+    view.deleteBackward(nil)
+    precondition(layout()[1].top == top)
+    view.moveRowUp(nil)
+    precondition(layout()[0].top >= 0 && layout()[0].languageButton != nil)
+    view.undo(nil)
+    precondition(layout()[1].top == top)
+
+    // A pointer action near the bottom must not jump back to a distant selection.
+    var document = (1...40).map { WorkspaceRow(depth: 0, content: [.init(type: .text, text: String($0))]) }
+    document.insert(contentsOf: [task, code], at: 24)
+    try view.loadWorkspace(document)
+    view.scrollRangeToVisible(NSRange(location: view.lines[26].start, length: 0))
+    let visible = layout()
+    let origin = view.visibleRect.minY
+    let selection = view.selectedRange()
+    precondition(origin > 0 && visible.contains { $0.index == 25 && $0.languageButton != nil })
+    view.toggleTask(at: 24)
+    precondition(view.outline.rows[24].style == .checked)
+    precondition(view.visibleRect.minY == origin && view.selectedRange() == selection)
+    let menu = view.languageMenu(for: view.outline.rows[25].id)!
+    menu.performActionForItem(at: menu.indexOfItem(withTitle: "Swift"))
+    precondition(view.outline.rows[25].language == "swift")
+    precondition(view.visibleRect.minY == origin && view.selectedRange() == selection)
+    view.undo(nil)
+    precondition(view.visibleRect.minY == origin && view.outline.rows[25].language == nil)
 }

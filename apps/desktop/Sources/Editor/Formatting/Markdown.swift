@@ -50,7 +50,8 @@ extension OutlineEditor {
         changeStyle(style, at: line.row, removing: prefix)
     }
 
-    func changeStyle(_ style: RowStyle, at row: Int, removing prefix: Range<String.Index>? = nil) {
+    func changeStyle(_ style: RowStyle, at row: Int, removing prefix: Range<String.Index>? = nil,
+                     scrollToCaret: Bool = true) {
         guard isEditable, composition.pending == nil, !hasMarkedText() else { return }
         do {
             let tree = try outline.copying()
@@ -61,7 +62,7 @@ extension OutlineEditor {
             }
             try tree.setStyle(style, at: row)
             let caret = prefix == nil ? selection() : Selection(original.id, 0)
-            replaceTree(tree, at: caret, name: "행 서식")
+            replaceTree(tree, at: caret, name: "행 서식", scrollToCaret: scrollToCaret)
         } catch {
             presentError(error)
         }
@@ -69,8 +70,8 @@ extension OutlineEditor {
 
     func toggleTask(at row: Int) {
         switch outline.rows[row].style {
-        case .checked: changeStyle(.unchecked, at: row)
-        case .unchecked: changeStyle(.checked, at: row)
+        case .checked: changeStyle(.unchecked, at: row, scrollToCaret: false)
+        case .unchecked: changeStyle(.checked, at: row, scrollToCaret: false)
         default: break
         }
     }

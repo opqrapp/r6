@@ -92,7 +92,7 @@ class OutlineEditor: NSTextView {
         setAccessibilityLabel("개요 편집기")
         addTrackingArea(hoverArea)
         setAccessibilityHelp("왼쪽 점을 클릭하거나 Option Command 오른쪽 화살표로 해당 행에 집중합니다. Option Command 왼쪽 화살표로 한 단계 돌아갑니다. 점을 끌거나 Control Command 위아래 화살표로 가지를 옮깁니다. Escape로 행을 선택하고 Shift 위아래 화살표로 선택을 늘립니다. Command 9로 접고 Command 0으로 펼칩니다.")
-        typingAttributes = attributes(for: 0)
+        useTypingStyle(of: lines[0])
     }
 
     override func viewDidMoveToWindow() {
@@ -168,7 +168,7 @@ class OutlineEditor: NSTextView {
         rowMotion = nil
     }
 
-    func present(_ new: Outline, at caret: Selection, motion: RowMotion.Change? = nil) {
+    func present(_ new: Outline, at caret: Selection, motion: RowMotion.Change? = nil, scrollToCaret: Bool = true) {
         rowDrag = nil
         let transition = motion.flatMap { RowMotion(editor: self, change: $0, previous: rowMotion) }
         stopMotion()
@@ -219,7 +219,7 @@ class OutlineEditor: NSTextView {
         }
         restore(caret)
         highlighting.refresh(in: self)
-        finishLayout(scrollToCaret: motion?.dropID == nil)
+        finishLayout(scrollToCaret: scrollToCaret && motion?.dropID == nil)
         if let transition {
             let started = transition.play(in: self, selection: caret.first) { [weak self, weak transition] in
                 guard let self, let transition, self.rowMotion === transition else { return }
@@ -248,13 +248,14 @@ class OutlineEditor: NSTextView {
     }
 
     func replaceTree(_ tree: Outline, at caret: Selection, name: String, original: Selection? = nil,
-                     motion: RowMotion.Change? = nil, restoringIDs: [UInt64: String]? = nil) {
+                     motion: RowMotion.Change? = nil, scrollToCaret: Bool = true, restoringIDs: [UInt64: String]? = nil) {
         let previous = outline
         let before = original ?? selection()
         let ids = workspace?.ids
         if let restoringIDs { workspace?.ids = restoringIDs } else { workspace?.updateIDs(tree.rows) }
-        record(name) { $0.replaceTree(previous, at: before, name: name, motion: motion, restoringIDs: ids) }
-        present(tree, at: caret, motion: motion)
+        record(name) { $0.replaceTree(previous, at: before, name: name, motion: motion,
+                                      scrollToCaret: scrollToCaret, restoringIDs: ids) }
+        present(tree, at: caret, motion: motion, scrollToCaret: scrollToCaret)
         onWorkspaceChange?()
     }
 

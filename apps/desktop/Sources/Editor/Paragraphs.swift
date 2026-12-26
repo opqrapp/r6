@@ -4,6 +4,7 @@ private struct ParagraphKey: Hashable {
     let depth: Int
     let style: RowStyle
     let marker: CGFloat
+    let spacing: CGFloat
 }
 
 extension OutlineEditor {
@@ -11,18 +12,30 @@ extension OutlineEditor {
         min(CGFloat(depth) * 24, max(0, (width ?? bounds.width) - 210))
     }
 
-    private func paragraphStyle(for depth: Int, marker: CGFloat, format: RowStyle) -> NSParagraphStyle {
+    // TextKit lays out an empty final row with the preceding paragraph's spacing.
+    // Reserve a code header on that paragraph, even after the first character is typed.
+    private func spacing(after index: Int, in lines: [Line]) -> CGFloat {
+        let gap: CGFloat = lines[index].controls.style == .code ? 14 : RowLayout.lineHeight - 24
+        let next = lines.index(after: index)
+        return next < lines.count && lines[next].controls.style == .code ? gap + RowLayout.codeHeaderHeight : gap
+    }
+
+    private func paragraphKey(at index: Int, base: Int) -> ParagraphKey {
+        let line = lines[index]
+        return ParagraphKey(depth: outline.rows[line.row].depth - base, style: line.controls.style,
+                            marker: line.controls.markerWidth, spacing: spacing(after: index, in: lines))
+    }
+
+    private func paragraphStyle(for key: ParagraphKey) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
-        style.firstLineHeadIndent = indent(for: depth) + marker
+        style.firstLineHeadIndent = indent(for: key.depth) + key.marker
         style.headIndent = style.firstLineHeadIndent
         // Continue AppKit's 28pt tab stops past the twelfth. A deeper indent can
         // otherwise leave no stop for a pasted tab and collapse the text layout.
         style.defaultTabInterval = 28
         style.minimumLineHeight = 24
-        style.paragraphSpacing = RowLayout.lineHeight - style.minimumLineHeight
-        if format == .code {
-            style.paragraphSpacingBefore = RowLayout.codeHeaderHeight
-            style.paragraphSpacing = 14
+        style.paragraphSpacing = key.spacing
+        if key.style == .code {
             style.tailIndent = -14
             let interval = ("    " as NSString).size(withAttributes: [.font: font(for: .code)]).width
             style.defaultTabInterval = interval
@@ -45,13 +58,12 @@ extension OutlineEditor {
         }
     }
 
-    func attributes(for depth: Int, style: RowStyle = .normal, marker: CGFloat = 0)
-        -> [NSAttributedString.Key: Any] {
+    private func attributes(for key: ParagraphKey) -> [NSAttributedString.Key: Any] {
         var result: [NSAttributedString.Key: Any] = [
-            .font: font(for: style), .foregroundColor: NSColor.textColor,
-            .paragraphStyle: paragraphStyle(for: depth, marker: marker, format: style)
+            .font: font(for: key.style), .foregroundColor: NSColor.textColor,
+            .paragraphStyle: paragraphStyle(for: key)
         ]
-        if style == .checked {
+        if key.style == .checked {
             result[.foregroundColor] = NSColor.secondaryLabelColor
             result[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
         }
@@ -59,14 +71,14 @@ extension OutlineEditor {
     }
 
     func useTypingStyle(of line: Line) {
-        let depth = outline.rows[line.row].depth - outline.rows[lines[0].row].depth
-        let style = line.controls.style
-        let marker = line.controls.markerWidth
+        let key = paragraphKey(at: self.line(at: line.start), base: outline.rows[lines[0].row].depth)
         let current = typingAttributes
-        if (current[.paragraphStyle] as? NSParagraphStyle)?.firstLineHeadIndent != indent(for: depth) + marker
-            || current[.font] as? NSFont != font(for: style)
-            || (current[.strikethroughStyle] != nil) != (style == .checked) {
-            typingAttributes = attributes(for: depth, style: style, marker: marker)
+        let paragraph = current[.paragraphStyle] as? NSParagraphStyle
+        if paragraph?.firstLineHeadIndent != indent(for: key.depth) + key.marker
+            || paragraph?.paragraphSpacing != key.spacing
+            || current[.font] as? NSFont != font(for: key.style)
+            || (current[.strikethroughStyle] != nil) != (key.style == .checked) {
+            typingAttributes = attributes(for: key)
         }
     }
 
@@ -79,6 +91,7 @@ extension OutlineEditor {
                 let old = oldRows[oldLines[a].row], row = outline.rows[lines[b].row]
                 return old.id == row.id && old.depth == row.depth && old.language == row.language
                     && oldLines[a].controls == lines[b].controls
+                    && spacing(after: a, in: oldLines) == spacing(after: b, in: lines)
                     && old.text.utf8.elementsEqual(row.text.utf8)
             }
             // The last paragraph can gain or lose its newline.
@@ -97,14 +110,14 @@ extension OutlineEditor {
         var run = ""
         func appendRun() {
             guard let key else { return }
-            let attrs = styles[key] ?? attributes(for: key.depth, style: key.style, marker: key.marker)
+            let attrs = styles[key] ?? attributes(for: key)
             styles[key] = attrs
             body.append(NSAttributedString(string: run, attributes: attrs))
             run = ""
         }
         for i in first..<end {
             let row = outline.rows[lines[i].row]
-            let next = ParagraphKey(depth: row.depth - base, style: row.style, marker: lines[i].controls.markerWidth)
+            let next = paragraphKey(at: i, base: base)
             if next != key {
                 appendRun()
                 key = next
@@ -131,7 +144,8 @@ extension OutlineEditor {
         let originalEnd = NSMaxRange(NSRange(location: last.start, length: outline.rows[last.row].text.utf16.count))
         var end = storage.length
         storage.beginEditing()
-        for line in lines.reversed() {
+        for i in lines.indices.reversed() {
+            let line = lines[i]
             var start = line.start
             if let pending = composition.pending, line.row > pending.line.row {
                 // A marked replacement can span multiple rows. Only the suffix retains its offsets from the end.
@@ -141,7 +155,7 @@ extension OutlineEditor {
             assert(start >= 0 && start <= end)
             let depth = outline.rows[line.row].depth - base
             if start < end, changed(depth) || (redrawTail && end == storage.length) {
-                storage.addAttribute(.paragraphStyle, value: paragraphStyle(for: depth, marker: line.controls.markerWidth, format: line.controls.style),
+                storage.addAttribute(.paragraphStyle, value: paragraphStyle(for: paragraphKey(at: i, base: base)),
                                      range: NSRange(location: start, length: end - start))
             }
             end = start
