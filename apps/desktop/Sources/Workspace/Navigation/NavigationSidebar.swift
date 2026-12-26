@@ -133,8 +133,13 @@ final class NavigationSidebar: NSVisualEffectView {
                 ? list.rect(ofRow: list.numberOfRows - 1).maxY + list.rect(ofRow: 0).minY + 2 : 0
             height = collapsed ? 0 : min(needed, height * 0.45)
         }
+        // Keep a visible keyboard selection in view without undoing a manual scroll.
+        let row = list.selectedRow
+        let keepVisible = isSearching && height < scroll.frame.height && row >= 0
+            && scroll.documentVisibleRect.intersects(list.rect(ofRow: row))
         scroll.frame = NSRect(x: 0, y: y, width: w, height: height)
         list.sizeLastColumnToFit()
+        if keepVisible { list.scrollRowToVisible(row) }
         empty.frame = NSRect(x: 12, y: y + 18, width: max(0, w - 24), height: 47)
         y += height
         if !hint.isHidden {
@@ -173,8 +178,8 @@ final class NavigationSidebar: NSVisualEffectView {
             return
         }
         let items: [SidebarDestination]
-        if isSearching {
-            let term = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = isSearching ? search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        if let term = query {
             items = controller.navigation.results(term, entries: controller.entries, pins: pins)
             listHeading.stringValue = term.isEmpty ? "최근 문서" : "검색 결과"
             empty.stringValue = term.isEmpty ? "최근에 연 문서가 없습니다." : "일치하는 제목이 없습니다."
@@ -199,7 +204,8 @@ final class NavigationSidebar: NSVisualEffectView {
         tree.isHidden = isSearching
         scroll.isHidden = items.isEmpty || (!isSearching && collapsed)
         empty.isHidden = !isSearching || !items.isEmpty
-        list.show(items, mode: isSearching ? .search : .pins, current: controller.currentTarget, narrow: frame.width < 230)
+        list.show(items, query: query, current: controller.currentTarget,
+                  narrow: !isSearching && frame.width < 230)
     }
 
     func updateName(_ name: String) {

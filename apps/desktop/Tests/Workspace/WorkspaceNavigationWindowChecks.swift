@@ -13,6 +13,7 @@ func checkWorkspaceNavigationWindow() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
+    try checkQuickMoveResize(directory)
     let url = directory.appendingPathComponent("출시.r6workspace")
     let store = try WorkspaceStore(url: url, create: true)
     defer { clearNavigationHistory(store) }
@@ -263,4 +264,40 @@ private func checkQuickMove(_ controller: WorkspaceWindow, to targets: [SidebarT
     input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     precondition(!panel.isSearching && controller.sidebarItem?.isCollapsed == true)
     precondition(controller.window?.firstResponder === controller.editor)
+}
+
+@MainActor
+private func checkQuickMoveResize(_ directory: URL) throws {
+    let store = try WorkspaceStore(url: directory.appending(component: "검색.r6workspace"), create: true)
+    defer { clearNavigationHistory(store) }
+    let entries = try (1...20).map { try store.create(.document, name: "문서 \($0)", parent: nil) }
+    let owner = WorkspaceWindow(store: store)
+    let window = owner.window!
+    defer { window.close() }
+    try owner.start()
+    let split = (window.contentViewController!.children[0] as! NSSplitViewController).splitView
+    split.setPosition(250, ofDividerAt: 0)
+    owner.quickMove(nil)
+    let input = owner.panel.search.input
+    let list = owner.panel.list
+    input.insertText("문서", replacementRange: NSRange(location: NSNotFound, length: 0))
+    let last = entries.count - 1
+    list.select(last)
+    let rect = list.rect(ofRow: last)
+    precondition(list.visibleRect.intersects(rect))
+    window.setContentSize(NSSize(width: 900, height: 450))
+    window.contentView?.layoutSubtreeIfNeeded()
+    precondition(list.visibleRect.intersects(rect))
+    split.setPosition(210, ofDividerAt: 0)
+    window.contentView?.layoutSubtreeIfNeeded()
+    precondition(list.selectedRow == last)
+    let added = try store.create(.document, name: "문서 0", parent: nil)
+    try owner.refreshRemote([added.id])
+    precondition(list.items[list.selectedRow].documentID == entries.last?.id)
+    list.scrollRowToVisible(0)
+    window.setContentSize(NSSize(width: 900, height: 340))
+    window.contentView?.layoutSubtreeIfNeeded()
+    precondition(list.visibleRect.intersects(list.rect(ofRow: 0)) && !list.visibleRect.intersects(rect))
+    input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    precondition(owner.currentID == entries.last?.id)
 }

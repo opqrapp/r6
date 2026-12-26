@@ -4,7 +4,8 @@ import AppKit
 final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDelegate {
     enum Mode { case pins, search }
     private static let dragType = NSPasteboard.PasteboardType("com.opqrapp.r6.pin")
-    private(set) var mode = Mode.pins
+    private var query: String?
+    var mode: Mode { query == nil ? .pins : .search }
     private(set) var items: [SidebarDestination] = []
     private var current: SidebarTarget?
     private var narrow = false
@@ -31,24 +32,26 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
 
     required init?(coder: NSCoder) { nil }
 
-    func show(_ items: [SidebarDestination], mode: Mode, current: SidebarTarget?, narrow: Bool) {
-        let changedMode = self.mode != mode
-        guard changedMode || self.items != items || self.current != current || self.narrow != narrow else { return }
-        let keep = changedMode || mode == .search ? nil : item(at: selectedRow)?.target
-        self.mode = mode
+    func show(_ items: [SidebarDestination], query: String?, current: SidebarTarget?, narrow: Bool) {
+        guard self.query != query || self.items != items || self.current != current || self.narrow != narrow else { return }
+        let returningToPins = self.query != nil && query == nil
+        // A collaborator can change the order of search results just before Return.
+        let keep = self.query == query ? item(at: selectedRow)?.target : nil
+        let selection = keep.flatMap { target in items.firstIndex { $0.target == target } }
+        self.query = query
         self.items = items
         self.current = current
         self.narrow = narrow
         setAccessibilityLabel(mode == .search ? "빠른 이동 결과" : "바로가기")
         reloadData()
         if mode == .search && !items.isEmpty {
-            select(0)
-        } else if let keep, let index = items.firstIndex(where: { $0.target == keep }) {
+            select(selection ?? 0)
+        } else if let index = selection {
             selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         } else {
             deselectAll(nil)
         }
-        if changedMode && mode != .search { scroll(.zero) }
+        if returningToPins { scroll(.zero) }
         window?.invalidateCursorRects(for: self)
     }
 
