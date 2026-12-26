@@ -2,13 +2,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 mkdir -p .build
-fixture=$(mktemp -d "$PWD/.build/worktree [dev].XXXXXXXX")
+fixture=$(mktemp -d "$PWD/.build/작업 폴더 [dev].XXXXXXXX")
 trap 'find "$fixture" -depth -delete' EXIT
 mkdir -p "$fixture"/{script,bin,apps/desktop,apps/server}
 cp script/{build_and_run,dev_worktree,server,swift_sources}.sh "$fixture/script/"
 cp apps/desktop/Info.plist "$fixture/apps/desktop/"
 mkdir -p "$fixture/apps/desktop/Sources/Auth"
 cp apps/desktop/Sources/Auth/GoogleSignIn.png "$fixture/apps/desktop/Sources/Auth/"
+mkdir -p "$fixture/apps/desktop/Vendor"
+cp -R apps/desktop/Vendor/SwiftHighlight "$fixture/apps/desktop/Vendor/"
 cd "$fixture"
 
 # Use real Git directory resolution without registering any worktree in the checkout.
@@ -26,7 +28,20 @@ cat > bin/tool <<'EOF'
 set -euo pipefail
 case "${0##*/}" in
   xcrun)
-    if [[ $1 == swiftc ]]; then
+    if [[ $1 == --show-sdk-path ]]; then
+      echo "$PWD"
+    elif [[ $1 == swiftc && $2 == -print-target-info ]]; then
+      echo swift6
+    elif [[ $1 == swiftc && $2 == -O ]]; then
+      [[ " $* " == *" -module-name SwiftHighlight -emit-library -static "* ]]
+      echo build >> highlights
+      while [[ $1 != -emit-module-path ]]; do shift; done
+      echo module > "$2"
+      [[ $3 == -o ]]
+      echo library > "$4"
+    elif [[ $1 == swiftc ]]; then
+      while [[ $1 != -I ]]; do shift; done
+      [[ -s "$2/SwiftHighlight.swiftmodule" && $3 == "$2/libSwiftHighlight.a" && -s "$3" ]]
       touch .build/r6
     else
       [[ $1 == swift && $2 == -e && -f "$4/active" ]]
@@ -56,9 +71,13 @@ dev="$PWD/dist/dev/r6 Dev.app"
 sync="$PWD/dist/dev-sync/r6 Dev Sync.app"
 expect_rejection "$build" --build --with-sync
 expect_rejection "$build" --stop
+mkdir -p "$dev/Contents/Resources"
+touch "$dev/Contents/Resources/Prism.js" "$dev/Contents/Resources/Prism-LICENSE.txt"
 "$build" --build
 [[ $(value "$dev" CFBundleIdentifier) == com.opqrapp.r6.dev ]]
 [[ $(value "$dev" CFBundleDocumentTypes.0.LSHandlerRank) == Owner ]]
+cmp apps/desktop/Vendor/SwiftHighlight/LICENSE "$dev/Contents/Resources/SwiftHighlight-LICENSE.txt"
+[[ ! -e "$dev/Contents/Resources/Prism.js" && ! -e "$dev/Contents/Resources/Prism-LICENSE.txt" ]]
 [[ ! -e repository/r6-dev-id ]]
 
 GIT_DIR="$PWD/first"
@@ -67,7 +86,10 @@ expect_rejection "$build" --channel beta --build --with-sync
 expect_rejection "$build" --channel prod --stop
 expect_rejection "$build" --with-sync --stop
 "$build" --channel beta --build
+[[ $(wc -l < highlights) -eq 1 ]]
+echo '// changed' >> apps/desktop/Vendor/SwiftHighlight/Sources/SwiftHighlight/Core/Scope.swift
 "$build" --channel prod --build
+[[ $(wc -l < highlights) -eq 2 ]]
 [[ $(value "dist/beta/r6 Beta.app" CFBundleIdentifier) == com.opqrapp.r6.beta ]]
 for type in 0 1; do
   [[ $(value "dist/beta/r6 Beta.app" "CFBundleDocumentTypes.$type.LSHandlerRank") == Alternate ]]

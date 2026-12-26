@@ -11,8 +11,9 @@ if [[ " $* " == *" --sync "* ]]; then
 fi
 ./script/build_core.sh --test
 source ./script/swift_sources.sh
+build_swift_highlight
 collect_swift_sources checks
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macos15.0 \
-  -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o .build/checks
+  "${highlight_flags[@]}" -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o .build/checks
 .build/checks "$@"
 Tests/WorktreeDev/profiles.sh "$@"

@@ -1,4 +1,42 @@
 # Source this file at the repository root. Each target has its own main.swift.
+copy_desktop_resources() {
+    cp apps/desktop/Sources/Auth/GoogleSignIn.png "$1/"
+    cp apps/desktop/Vendor/SwiftHighlight/LICENSE "$1/SwiftHighlight-LICENSE.txt"
+    # Local builds reuse the previous app bundle.
+    rm -f "$1/Prism.js" "$1/Prism-LICENSE.txt"
+}
+
+# Keep tokenization optimized even when the editor is built with -Onone.
+build_swift_highlight() {
+    local LC_ALL=C compiler sdk key cache
+    local root=apps/desktop/Vendor/SwiftHighlight/Sources/SwiftHighlight
+    local files=("$root"/*.swift "$root"/*/*.swift)
+    local flags=(-O -whole-module-optimization -swift-version 6 -target arm64-apple-macos15.0
+        -enable-upcoming-feature ExistentialAny -parse-as-library -module-name SwiftHighlight
+        -emit-library -static -emit-module)
+    compiler=$(xcrun swiftc -print-target-info)
+    sdk=$(xcrun --show-sdk-path)
+    key=$({
+        printf '%s\n' "$compiler" "$sdk" "${flags[@]}"
+        shasum -a 256 "${files[@]}"
+    } | shasum -a 256)
+    cache=".build/highlight/${key%% *}"
+    highlight_flags=(-I "$cache" "$cache/libSwiftHighlight.a")
+    if [[ -s "$cache/SwiftHighlight.swiftmodule" && -s "$cache/libSwiftHighlight.a" ]]; then
+        return
+    fi
+
+    # Publish only complete artifacts, including when tests and the app build concurrently.
+    mkdir -p "$cache"
+    (
+        stage=$(mktemp -d "$cache/build.XXXXXXXX")
+        trap 'rm -rf "$stage"' EXIT
+        xcrun swiftc "${flags[@]}" "${files[@]}" -emit-module-path "$stage/SwiftHighlight.swiftmodule" \
+            -o "$stage/libSwiftHighlight.a"
+        mv "$stage"/* "$cache/"
+    )
+}
+
 append_swift_directory() {
     local path
     for path in "$1"/*; do

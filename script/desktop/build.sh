@@ -25,6 +25,7 @@ number='(0|[1-9][0-9]*)'
 ./script/desktop/sparkle.sh
 ./script/build_core.sh
 source ./script/swift_sources.sh
+build_swift_highlight
 collect_swift_sources app
 
 stage=$(mktemp -d .build/desktop.XXXXXXXX)
@@ -32,12 +33,12 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/$name.app"
 contents="$app/Contents"
 mkdir -p "$contents"/{MacOS,Frameworks,Resources}
-cp apps/desktop/Sources/Auth/GoogleSignIn.png "$contents/Resources/"
+copy_desktop_resources "$contents/Resources"
 binary="$contents/MacOS/r6"
 xcrun swiftc -O -whole-module-optimization -num-threads 8 -D R6_RELEASE \
   -swift-version 6 -target arm64-apple-macos15.0 -module-name R6 \
   -F .build/sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-  -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o "$binary"
+  "${highlight_flags[@]}" -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o "$binary"
 ditto .build/sparkle/Sparkle.framework "$contents/Frameworks/Sparkle.framework"
 cp .build/sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE.txt"
 

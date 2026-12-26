@@ -99,6 +99,7 @@ stop_app "$bundle"
 ./script/build_core.sh
 
 source ./script/swift_sources.sh
+build_swift_highlight
 collect_swift_sources app
 mkdir -p .build/swift
 # swiftc needs stable paths for the module build record and each source's outputs.
@@ -111,10 +112,10 @@ mkdir -p .build/swift
 ' "${sources[@]}" > .build/swift/outputs.json
 xcrun swiftc -Onone -j 8 -incremental -output-file-map .build/swift/outputs.json \
   -swift-version 6 -target arm64-apple-macos15.0 -module-name R6 \
-  -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o .build/r6
+  "${highlight_flags[@]}" -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o .build/r6
 
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-cp apps/desktop/Sources/Auth/GoogleSignIn.png "$bundle/Contents/Resources/"
+copy_desktop_resources "$bundle/Contents/Resources"
 info="$bundle/Contents/Info.plist"
 cp apps/desktop/Info.plist "$info"
 plutil -replace CFBundleIdentifier -string "$identifier" "$info"
