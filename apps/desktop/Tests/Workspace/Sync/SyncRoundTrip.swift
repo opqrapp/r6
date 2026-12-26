@@ -25,6 +25,7 @@ private func eventually(_ predicate: () throws -> Bool) async throws {
 func checkSyncRoundTrip() async throws {
     try await checkCRDTProjection()
     try await checkCommentRoundTrip()
+    try await checkFindSync()
     let fixture = try SyncServerFixture()
     defer { fixture.cleanUp() }
     let first = try fixture.store("A")
