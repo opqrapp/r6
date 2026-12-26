@@ -8,12 +8,12 @@ func clearNavigationHistory(_ store: WorkspaceStore) {
 }
 
 @MainActor
-func checkWorkspaceNavigationWindow() throws {
+func checkWorkspaceNavigationWindow() async throws {
     try checkWorkspaceExplorerMenus()
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
-    try checkQuickMoveResize(directory)
+    try await checkFindPanel(directory)
     let url = directory.appendingPathComponent("출시.r6workspace")
     let store = try WorkspaceStore(url: url, create: true)
     defer { clearNavigationHistory(store) }
@@ -35,7 +35,7 @@ func checkWorkspaceNavigationWindow() throws {
     let sidebar = controller.sidebar
     let scroll = sidebar.subviews.compactMap { $0 as? NSScrollView }.first!
     let tree = scroll.documentView as! NSOutlineView
-    precondition(panel.pins.isEmpty && list.mode == .pins)
+    precondition(panel.pins.isEmpty && panel.mode == .pins)
     checkPinHeader(controller)
     try controller.openDocument(a.id)
     let editor = controller.editor!
@@ -60,7 +60,7 @@ func checkWorkspaceNavigationWindow() throws {
     precondition(controller.editor === editor && controller.currentTarget == first)
     precondition(tree.numberOfRows == 2 && tree.selectedRow == -1 && scroll.documentVisibleRect.origin == origin)
     precondition(sidebar.selection?.id == a.id && sidebar.selection?.parent == folder.id)
-    checkQuickMove(controller, to: [second, first])
+    try await checkQuickMove(controller)
     precondition(controller.currentTarget == first && tree.numberOfRows == 2)
     controller.revealCurrentDocument(nil)
     precondition(controller.sidebarItem?.isCollapsed == false && tree.numberOfRows == 3)
@@ -154,7 +154,7 @@ private func checkNavigationRail(_ controller: WorkspaceWindow) {
     checkActive(rail.search)
     rail.explorer.performClick(nil)
     checkActive(rail.explorer)
-    precondition(panel.list.mode == .pins && panel.search.isHidden && !controller.temporarilyRevealed)
+    precondition(panel.mode == .pins && panel.search.isHidden && !controller.temporarilyRevealed)
     precondition(!panel.tree.isHidden && controller.editor?.selectedRange() == selection)
 }
 
@@ -220,15 +220,17 @@ private func checkPinOrder(_ list: NavigationList) {
 }
 
 @MainActor
-private func checkQuickMove(_ controller: WorkspaceWindow, to targets: [SidebarTarget]) {
+private func checkQuickMove(_ controller: WorkspaceWindow) async throws {
     let panel = controller.panel
     let search = panel.search
     controller.toggleNavigation(nil)
     precondition(controller.sidebarItem?.isCollapsed == true)
     controller.quickMove(nil)
     precondition(controller.sidebarItem?.isCollapsed == false && panel.isSearching)
-    precondition(panel.list.items.map(\.title) == ["회의록", "후속 작업"])
-    precondition(panel.list.tableView(panel.list, pasteboardWriterForRow: 0) == nil)
+    let list = panel.find.list
+    try await waitForFind { list.items.count == 4 }
+    precondition(Set(list.items.map(\.item.text)) == ["안건", "결정", "배송비"])
+    precondition(panel.list.isHiddenOrHasHiddenAncestor)
     let field = search.currentEditor() as! NSTextView
     precondition(field === search.input)
     let here = NSRange(location: NSNotFound, length: 0)
@@ -249,7 +251,7 @@ private func checkQuickMove(_ controller: WorkspaceWindow, to targets: [SidebarT
                                  charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
     field.keyDown(with: enter)
     precondition(panel.isSearching && !field.hasMarkedText() && field.string == "결")
-    precondition(panel.list.items.map(\.target) == targets)
+    try await waitForFind { list.items.count == 2 && list.items.allSatisfy { $0.item.text == "결정" } }
     field.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     precondition(!panel.isSearching && controller.sidebarItem?.isCollapsed == true)
     precondition(controller.rail.search.state == .off && search.isHidden)
@@ -257,61 +259,16 @@ private func checkQuickMove(_ controller: WorkspaceWindow, to targets: [SidebarT
     let input = search.currentEditor() as! NSTextView
     precondition(input.string.isEmpty)
     input.insertText("결정", replacementRange: here)
-    precondition(panel.list.items.map(\.target) == targets)
-    precondition(panel.list.items.map(\.path) == ["후속 작업", "회의  ›  회의록"])
+    try await waitForFind { list.items.count == 2 }
+    precondition(list.items.contains { $0.item.path.hasSuffix("회의 › 회의록") })
+    precondition(list.items.contains { $0.item.path.hasSuffix("후속 작업") })
     input.doCommand(by: #selector(NSResponder.moveDown(_:)))
-    precondition(panel.list.selectedRow == 1)
-    input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    precondition(list.selectedRow == 1 && controller.currentID == list.selected?.item.id.documentID)
+    precondition(controller.window?.firstResponder === input)
+    input.doCommand(by: #selector(NSResponder.moveUp(_:)))
+    precondition(list.selectedRow == 0 && controller.currentID == list.selected?.item.id.documentID)
+    precondition(controller.window?.firstResponder === input)
+    input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     precondition(!panel.isSearching && controller.sidebarItem?.isCollapsed == true)
     precondition(controller.window?.firstResponder === controller.editor)
-}
-
-@MainActor
-private func checkQuickMoveResize(_ directory: URL) throws {
-    let store = try WorkspaceStore(url: directory.appending(component: "검색.r6workspace"), create: true)
-    defer { clearNavigationHistory(store) }
-    let entries = try (1...20).map { try store.create(.document, name: "문서 \($0)", parent: nil) }
-    let owner = WorkspaceWindow(store: store)
-    let window = owner.window!
-    defer { window.close() }
-    try owner.start()
-    let split = (window.contentViewController!.children[0] as! NSSplitViewController).splitView
-    split.setPosition(250, ofDividerAt: 0)
-    owner.quickMove(nil)
-    let input = owner.panel.search.input
-    let list = owner.panel.list
-    input.insertText("문서", replacementRange: NSRange(location: NSNotFound, length: 0))
-    let last = entries.count - 1
-    list.select(last)
-    let rect = list.rect(ofRow: last)
-    precondition(list.visibleRect.intersects(rect))
-    window.setContentSize(NSSize(width: 900, height: 450))
-    window.contentView?.layoutSubtreeIfNeeded()
-    precondition(list.visibleRect.intersects(rect))
-    split.setPosition(210, ofDividerAt: 0)
-    window.contentView?.layoutSubtreeIfNeeded()
-    precondition(list.selectedRow == last)
-    let added = try store.create(.document, name: "문서 0", parent: nil)
-    try owner.refreshRemote([added.id])
-    precondition(list.items[list.selectedRow].documentID == entries.last?.id)
-    list.scrollRowToVisible(0)
-    window.setContentSize(NSSize(width: 900, height: 340))
-    window.contentView?.layoutSubtreeIfNeeded()
-    precondition(list.visibleRect.intersects(list.rect(ofRow: 0)) && !list.visibleRect.intersects(rect))
-    input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-    precondition(owner.currentID == entries.last?.id)
-
-    // Losing the selected result during sync must not redirect Return to a different document.
-    owner.quickMove(nil)
-    input.insertText("문서", replacementRange: NSRange(location: NSNotFound, length: 0))
-    let removed = entries[1].id
-    list.select(list.items.firstIndex { $0.documentID == removed }!)
-    try store.update(removed, name: "기록", parent: nil)
-    try owner.refreshRemote([removed])
-    precondition(list.selectedRow == -1)
-    input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-    precondition(owner.panel.isSearching && owner.currentID == entries.last?.id)
-    input.doCommand(by: #selector(NSResponder.moveDown(_:)))
-    input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-    precondition(owner.currentID == added.id)
 }

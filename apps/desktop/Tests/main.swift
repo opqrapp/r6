@@ -263,7 +263,7 @@ try checkWorkspaceContent()
 try checkEditorNavigation()
 try checkWorkspaceNavigation()
 try checkWorkspaceSidebar()
-try checkWorkspaceNavigationWindow()
+try checkFindMatcher()
 try checkWorkspaceWindow()
 try checkCommentPanel()
 try checkCommentPlacement()
@@ -277,6 +277,8 @@ try checkWorkspaceRankMigration()
 try checkSyncEndpoint()
 Task { @MainActor in
     do {
+        try await checkWorkspaceNavigationWindow()
+        try await checkWorkspaceFind()
         try checkBloodGrammar()
         if CommandLine.arguments.contains("--benchmark") { try await benchmarkAutosave() }
         try await checkStructuralAutosave()

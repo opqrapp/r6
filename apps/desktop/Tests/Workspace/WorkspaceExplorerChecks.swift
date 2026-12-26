@@ -50,6 +50,21 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
         throw WorkspaceIssue("공간을 펼쳐도 문서가 보이지 않습니다. " + root.notice.text)
     }
 
+    func jumpToFindResult(_ text: String, in id: String) async throws {
+        first.quickMove(nil)
+        let find = first.panel.find
+        find.search.input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await waitForFind { first.remoteID == id && first.finding.opening == nil }
+        try verifyWindow(id)
+        guard find.list.selectedRow == 0, find.list.selected?.item.id.workspaceID == id,
+              window.firstResponder === find.search.input,
+              find.search.input.selectedRange() == NSRange(location: text.utf16.count, length: 0),
+              first.panel.isSearching, find.search.stringValue == text, first.editor?.string == text,
+              first.editor?.findRanges == [NSRange(location: 0, length: text.utf16.count)] else {
+            throw WorkspaceIssue("다른 공간에서 검색 목록이나 본문 강조를 유지하지 못했습니다.")
+        }
+    }
+
     try verifyWindow(home)
     try await settleExplorerSync(first)
     let team = try await library.api.createOrganization(name: "탐색기 시험")
@@ -138,6 +153,61 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
         throw WorkspaceIssue("오른쪽 클릭한 문서가 해당 조직의 바로가기에 추가되지 않았습니다.")
     }
     first.togglePin(.document(homeDoc))
+
+    first.quickMove(nil)
+    let find = first.panel.find
+    let input = find.search.input
+    // Changing the query invalidates a first result queued behind a workspace operation.
+    let gate = AsyncStream<Void>.makeStream()
+    defer { gate.continuation.finish() }
+    application.runOperation { _ in
+        for await _ in gate.stream {}
+    }
+    input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    try await waitForFind { first.finding.opening != nil }
+    input.selectAll(nil)
+    input.insertText(originalText, replacementRange: NSRange(location: NSNotFound, length: 0))
+    gate.continuation.finish()
+    await application.operation?.value
+    try await waitForFind { find.list.selected?.item.id.workspaceID == home && first.finding.opening == nil }
+    try verifyWindow(home)
+
+    // A second key can arrive before the previous workspace has even begun opening.
+    input.selectAll(nil)
+    input.insertText("메모", replacementRange: NSRange(location: NSNotFound, length: 0))
+    try await waitForFind { find.list.items.count == 2 && !first.finding.isLoading && first.finding.opening == nil }
+    guard let row = find.list.items.firstIndex(where: { $0.item.id.workspaceID == second }),
+          first.remoteID == find.list.selected?.item.id.workspaceID else { throw SyncFailure.invalid }
+    let forward = row == 1 ? #selector(NSResponder.moveDown(_:)) : #selector(NSResponder.moveUp(_:))
+    let back = row == 1 ? #selector(NSResponder.moveUp(_:)) : #selector(NSResponder.moveDown(_:))
+    if find.list.selectedRow == row {
+        input.doCommand(by: back)
+        try await waitForFind { first.remoteID == home && first.finding.opening == nil }
+    }
+    input.setSelectedRange(NSRange(location: 1, length: 0))
+    input.doCommand(by: forward)
+    input.doCommand(by: back)
+    input.doCommand(by: forward)
+    try await waitForFind { first.remoteID == second && first.finding.opening == nil }
+    try verifyWindow(second)
+    guard find.list.selected?.item.id.documentID == doc, first.currentID == doc,
+          first.editor?.findRanges == [(text as NSString).range(of: "메모")],
+          window.firstResponder === input, input.string == "메모",
+          input.selectedRange() == NSRange(location: 1, length: 0) else {
+        throw WorkspaceIssue("방향키로 이동한 마지막 문서의 일치 위치나 검색 입력 위치를 유지하지 못했습니다.")
+    }
+    input.doCommand(by: back)
+    try await waitForFind { first.remoteID == home && first.finding.opening == nil }
+    try verifyWindow(home)
+    input.doCommand(by: forward)
+    input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    await application.operation?.value
+    try verifyWindow(home)
+    guard !first.panel.isSearching, window.firstResponder === first.editor else { throw SyncFailure.invalid }
+
+    try await jumpToFindResult(text, in: second)
+    try await jumpToFindResult(originalText, in: home)
+    first.panel.cancel()
     await perform(.moveToTrash(renamed))
     try verifyWindow(home)
     guard visibleExplorerSpace(tree, id: second) == nil, let deleted = library.trash.first(where: { $0.id == second }) else {
