@@ -33,6 +33,10 @@ extension OutlineEditor {
             scrollRangeToVisible(caret)
             return
         }
+        if a.row != b.row, end == 0, replacement.hasSuffix("\n") {
+            _ = replaceParagraphs(from: a.row, before: b.row, prefix: String(first.text[left]), value: replacement)
+            return
+        }
         if a.row != b.row && last.style == .code {
             _ = replaceEndingInCode(from: a.row, through: b.row, prefix: String(first.text[left]),
                                     value: replacement, suffix: String(last.text[right]))
@@ -44,6 +48,32 @@ extension OutlineEditor {
         let child = start > 0 && a.controls.parent && !a.controls.collapsed
         let op: Edit = split ? (child ? .splitChild : .split) : .replace
         perform(op, range: a.row...b.row, text: String(text), offset: offset)
+    }
+
+    // Keep the separator, the next row's identity and its entire subtree.
+    // A single code paragraph still owns all line breaks inside its body.
+    func replaceParagraphs(from first: Int, before next: Int, prefix: String, value: String,
+                           original: Selection? = nil) -> Bool {
+        guard isEditable else { return false }
+        assert(first < next && value.last?.isNewline == true)
+        let rows = first...(next - 1)
+        let code = next == first + 1 && outline.rows[first].style == .code
+        let body = String(value.dropLast()).codeLines
+        let text = prefix + (code ? body : body.plainLines)
+        let caret = Selection(outline.rows[next].id, 0)
+        do {
+            if let (tree, _) = try outline.editing(.replaceParagraphs, rows, text) {
+                replaceTree(tree, at: caret, name: "편집", original: original)
+                return true
+            }
+            let existing = outline.rows[rows].map(\.text).joined(separator: "\n")
+            guard existing.utf8.elementsEqual(text.utf8) else { return false }
+            present(outline, at: caret)
+            return true
+        } catch {
+            presentError(error)
+            return false
+        }
     }
 
     private func perform(_ op: Edit, range: ClosedRange<Int>, text: String = "", offset: Int) {

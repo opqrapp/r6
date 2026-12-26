@@ -65,7 +65,7 @@ extension OutlineEditor {
                 end = lines[line(at: cursor)]
                 if index == 0 {
                     append(inserted, inserting: true)
-                    if literal { insertion = Selection(outline.rows[start].id, text.utf16.count) }
+                    if literal && following == nil { insertion = Selection(outline.rows[start].id, text.utf16.count) }
                 }
                 index += 1
             } while index < ranges.count && lines[line(at: ranges[index].location)].row == end.row
