@@ -206,8 +206,7 @@ extension OutlineEditor {
         return updated
     }
 
-    // Reuse the first group's final newline. Later groups disappear as whole
-    // rows, so none of the surviving paragraphs inherits their IDs or styles.
+    // Reuse the first group's final newline to preserve the following row.
     private func pasteParagraphs(_ value: String, styles: [PastedRow]) -> Bool {
         guard !selectedParts.contains(where: protect) else { return false }
         let groups = selectedLineGroups
@@ -217,11 +216,9 @@ extension OutlineEditor {
         let body = NSRange(location: start, length: after.start - start - 1)
         var base = outline
         if groups.count > 1 {
-            let remaining = groups.dropFirst().map { group in
-                (lines[group.lowerBound].row...lines[group.upperBound].row, "")
-            }
+            let remaining = Array(selectedRowGroups.dropFirst())
             do {
-                guard let (edited, _) = try outline.editingRows(.deleteRows, remaining) else { return false }
+                guard let edited = try deletingParagraphs(remaining) else { return false }
                 base = edited
             } catch {
                 presentError(error)
@@ -262,7 +259,7 @@ extension OutlineEditor {
         // restored before the block when the caret is at its beginning.
         let destination = outline.rows[lines[last].row]
         let plainParagraph = paste.rows.isEmpty && text.last?.isNewline == true &&
-            NSMaxRange(range) == lines[last].start && (selectedRanges.count == 1 || (rows.isEmpty && selectsWholeParagraphs))
+            NSMaxRange(range) == lines[last].start && (selectedRanges.count == 1 || (rows.isEmpty && canReplaceParagraphs))
         if !isOutlineMode, range.length > 0, paste.beforeRow || plainParagraph {
             let value = plainParagraph ? String(text.dropLast()) : paste.text
             return pasteParagraphs(value, styles: paste.rows)

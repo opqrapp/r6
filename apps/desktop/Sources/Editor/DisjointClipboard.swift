@@ -13,21 +13,38 @@ extension OutlineEditor {
         }
     }
 
-    // Keep the final group's first row, as a single body deletion would.
-    // Delete the earlier paragraphs without merging their unselected neighbors.
+    var canReplaceParagraphs: Bool { selectsWholeParagraphs || selectsThroughLastBody }
+
+    // A body without a trailing newline leaves its first row empty. A paste
+    // can clear just that body while replacing the earlier group separately.
+    func deletingParagraphs(_ ranges: [ClosedRange<Int>]) throws -> Outline? {
+        var groups = ranges
+        let final = selectsThroughLastBody ? groups.popLast() : nil
+        if let final, final.lowerBound < final.upperBound {
+            groups.append((final.lowerBound + 1)...final.upperBound)
+        }
+        let tree: Outline
+        if groups.isEmpty {
+            tree = try outline.copying()
+        } else {
+            guard let (edited, _) = try outline.editingRows(.deleteRows, groups.map { ($0, "") }) else { return nil }
+            tree = edited
+        }
+        if let final {
+            let id = outline.rows[final.lowerBound].id
+            guard let index = tree.rows.firstIndex(where: { $0.id == id }) else { return nil }
+            try tree.setText("", at: index)
+        }
+        return tree
+    }
+
     func deleteThroughLastBody() -> Bool {
         guard selectsThroughLastBody else { return false }
         guard isEditable, !selectedParts.contains(where: protect) else { return true }
-        var groups = selectedRowGroups
-        let final = groups.removeLast()
-        let id = outline.rows[final.lowerBound].id
-        if final.lowerBound < final.upperBound {
-            groups.append((final.lowerBound + 1)...final.upperBound)
-        }
+        let groups = selectedRowGroups
         do {
-            guard let (tree, _) = try outline.editingRows(.deleteRows, groups.map { ($0, "") }),
-                  let index = tree.rows.firstIndex(where: { $0.id == id }) else { return true }
-            try tree.setText("", at: index)
+            guard let final = groups.last, let tree = try deletingParagraphs(groups) else { return true }
+            let id = outline.rows[final.lowerBound].id
             replaceTree(tree, at: Selection(id, 0), name: "삭제")
         } catch {
             presentError(error)

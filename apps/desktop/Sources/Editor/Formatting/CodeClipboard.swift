@@ -51,7 +51,7 @@ extension OutlineEditor {
             let range = selectedRange()
             let last = lines[line(at: NSMaxRange(range))]
             guard range.location == lines[line(at: range.location)].start else { return plain }
-            beforeRow = beforeRow && ((range.length == 0 && selectedRanges.count == 1) || selectsWholeParagraphs)
+            beforeRow = beforeRow && ((range.length == 0 && selectedRanges.count == 1) || canReplaceParagraphs)
             if selectedRanges.count > 1 && !beforeRow {
                 // Only the first body takes the copied rows. Joining other
                 // paragraphs would also change where their styles belong.

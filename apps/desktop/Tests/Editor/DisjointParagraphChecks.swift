@@ -141,6 +141,7 @@ func checkDisjointParagraphs() throws {
 
 @MainActor
 private func checkLastBody(_ source: [WorkspaceRow], blank: WorkspaceRow) throws {
+    try checkLastBodyPaste(source)
     for cutting in [false, true] {
         try editor.loadWorkspace(source)
         let ranges = [0...0, 2...(source.count - 1)].map {
@@ -171,5 +172,49 @@ private func checkLastBody(_ source: [WorkspaceRow], blank: WorkspaceRow) throws
         let copied = [source[0]] + source.dropFirst(2)
         precondition(pasted.map(\.content) == copied.map(\.content))
         precondition(pasted.map(\.depth) == copied.map(\.depth))
+    }
+}
+
+@MainActor
+private func checkLastBodyPaste(_ source: [WorkspaceRow]) throws {
+    let child = WorkspaceRow(depth: 1, content: [.init(type: .image, assetID: "image", name: "그림.png")])
+    let target = [source[0], source[1], child] + source.dropFirst(2)
+    for plain in [false, true] {
+        if plain {
+            let board = editor.editingPasteboard
+            board.clearContents()
+            precondition(board.setString("첫째\r\n둘째\r\n", forType: .string))
+        } else {
+            try editor.loadWorkspace([source[2], source[1]])
+            editor.selectParagraph(nil)
+            editor.copy(nil)
+        }
+
+        for folded in [false, true] {
+            try editor.loadWorkspace(target)
+            if folded { editor.fold(true, at: 1) }
+            let last = (folded ? 2 : 3)...(editor.lines.count - 1)
+            let ranges = [0...0, last].map { NSValue(range: editor.textRange($0, includingBreak: true)) }
+            editor.setSelectedRanges(ranges, affinity: .downstream, stillSelecting: false)
+            editor.paste(nil)
+            let result = try editor.workspaceRows()
+            let inserted = plain ? 2 : 1
+            precondition(result.count == inserted + 3 && result.suffix(3).dropLast() == target[1...2])
+            precondition(result.last?.id == source[2].id && editor.outline.rows.last?.text == "")
+            precondition(editor.outline.rows.last?.language == "swift")
+            if plain {
+                precondition(editor.outline.rows.prefix(2).map(\.text) == ["첫째", "둘째"])
+            } else {
+                precondition(result[0].content == source[2].content)
+            }
+            precondition(editor.lines[inserted].controls.collapsed == folded)
+            precondition(editor.selectedRange() == NSRange(location: editor.lines[inserted].start, length: 0))
+            editor.undo(nil)
+            let restored = try editor.workspaceRows()
+            precondition(restored == target && editor.selectedRanges == ranges)
+            editor.redo(nil)
+            let repeated = try editor.workspaceRows()
+            precondition(repeated == result)
+        }
     }
 }
