@@ -43,16 +43,7 @@ jobs:
         run: |
           git branch main refs/remotes/origin/main
           python3 -m unittest discover -s Tests/DesktopRelease
-          set +e
-          PROBE=base ./script/test.sh --no-motion
-          result=$?
-          test -x .build/checks || exit 1
-          for mode in app window dispatch drain peek hit reset location loop fake dragged observe; do
-            PROBE="$mode" .build/checks --no-motion > "$RUNNER_TEMP/$mode.log" 2>&1
-            echo "STATUS $mode $?"
-            grep -E '^(RESULT|monitored|received|returning|peek|hit)' "$RUNNER_TEMP/$mode.log"
-          done
-          exit "$result"
+          ./script/test.sh --no-motion
       - name: 검사 프로세스의 충돌 지점 확인
         if: failure()
         run: |
