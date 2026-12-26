@@ -24,9 +24,9 @@ type Collaborator struct {
 // organization. A document roster includes the people who can open its parent.
 func (s *Store) Collaborators(ctx context.Context, source, document string) ([]Collaborator, error) {
 	rows, err := s.db.QueryContext(ctx, `WITH roster(user_id,role,inherited) AS (
-        SELECT m.user_id,'owner',?2<>''
+        SELECT m.user_id,`+membershipAccess+`,m.role='member' OR ?2<>''
         FROM memberships m JOIN workspaces w ON m.organization_id=w.organization_id
-        WHERE w.id=?1 AND m.role='admin'
+        WHERE w.id=?1
         UNION ALL
         SELECT g.user_id,g.role,g.document<>?2
         FROM grants g JOIN workspaces w ON w.id=g.workspace_id
@@ -34,7 +34,7 @@ func (s *Store) Collaborators(ctx context.Context, source, document string) ([]C
           AND NOT EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=g.user_id AND m.organization_id=w.organization_id)
     ) SELECT u.id,`+publicEmail+`,r.role,r.inherited
         FROM roster r JOIN users u ON u.id=r.user_id
-        ORDER BY r.role='owner' DESC,r.inherited DESC,2,1 LIMIT ?3`, source, document, 2*MaxGrants+1)
+        ORDER BY r.role='owner' DESC,r.inherited DESC,2,1 LIMIT ?3`, source, document, MaxGrants+MaxMembers+1)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +45,7 @@ func (s *Store) Collaborators(ctx context.Context, source, document string) ([]C
 		if err := rows.Scan(&m.UserID, &m.Email, &m.Role, &m.Inherited); err != nil {
 			return nil, err
 		}
-		if len(collaborators) >= 2*MaxGrants {
+		if len(collaborators) >= MaxGrants+MaxMembers {
 			return nil, ErrLimit
 		}
 		collaborators = append(collaborators, m)
@@ -113,13 +113,13 @@ func (s *Store) ChangeGrant(ctx context.Context, actor, source, document string,
 		member.UserID = id
 	}
 	change.UserID = member.UserID
-	var owner bool
+	var inOrganization bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memberships
-        WHERE organization_id=? AND user_id=?)`, org, member.UserID).Scan(&owner)
+        WHERE organization_id=? AND user_id=?)`, org, member.UserID).Scan(&inOrganization)
 	if err != nil {
 		return change, err
 	}
-	if owner {
+	if inOrganization {
 		return change, ErrConflict
 	}
 	if member.Role == "" {

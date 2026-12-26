@@ -25,6 +25,7 @@ type Workspace struct {
 	Deleted           bool   `json:"deleted"`
 	IsDefault         bool   `json:"isDefault"`
 	CanManage         bool   `json:"canManage"`
+	Inherited         bool   `json:"inherited,omitzero"`
 	Role              string `json:"role"`
 	DocumentID        string `json:"documentID,omitempty"`
 	DocumentKey       string `json:"documentKey,omitempty"`
@@ -46,7 +47,7 @@ func (s *Store) Register(ctx context.Context, user string, r Registration) (stri
 	}
 	defer tx.Rollback()
 	var count int
-	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM memberships WHERE user_id=? AND organization_id=?", user, r.OrganizationID).Scan(&count); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM memberships WHERE user_id=? AND organization_id=? AND role='admin'", user, r.OrganizationID).Scan(&count); err != nil {
 		return "", err
 	}
 	var id, org, name string
@@ -77,19 +78,21 @@ func (s *Store) Register(ctx context.Context, user string, r Registration) (stri
 	return id, tx.Commit()
 }
 
+const membershipAccess = `CASE m.role WHEN 'admin' THEN 'owner' WHEN 'member' THEN 'editor' END`
+
 // A guest only sees grants addressed to their stable account ID. Membership
 // wins over an old grant, including after an administrator is added offline.
-const accessible = `WITH access(id,source,document,role) AS (
-    SELECT w.id,w.id,'','owner' FROM memberships m
-        JOIN workspaces w ON w.organization_id=m.organization_id WHERE m.user_id=?1 AND m.role='admin'
+const accessible = `WITH access(id,source,document,role,inherited) AS (
+    SELECT w.id,w.id,'',` + membershipAccess + `,m.role='member' FROM memberships m
+        JOIN workspaces w ON w.organization_id=m.organization_id WHERE m.user_id=?1
     UNION ALL
-    SELECT CASE WHEN g.document='' THEN g.workspace_id ELSE g.id END,g.workspace_id,g.document,g.role
+    SELECT CASE WHEN g.document='' THEN g.workspace_id ELSE g.id END,g.workspace_id,g.document,g.role,0
         FROM grants g JOIN workspaces w ON w.id=g.workspace_id
         WHERE g.user_id=?1 AND NOT EXISTS(SELECT 1 FROM memberships m
             WHERE m.organization_id=w.organization_id AND m.user_id=?1)
 ) SELECT a.id,w.id,a.document,w.organization_id,
      CASE WHEN a.document='' THEN coalesce(d.display_name,w.name) ELSE '' END,
-     w.registered_by,coalesce(d.revision,0),coalesce(d.deleted,0),a.role,` + publicEmail + `,
+     w.registered_by,coalesce(d.revision,0),coalesce(d.deleted,0),a.role,a.inherited,` + publicEmail + `,
      a.role='owner' AND EXISTS(SELECT 1 FROM legacy_bindings b WHERE b.workspace_id=w.id AND b.user_id=?1)
      FROM access a JOIN workspaces w ON w.id=a.source JOIN users u ON u.id=?1
      LEFT JOIN workspace_metadata d ON d.workspace_id=w.id
@@ -98,7 +101,7 @@ const accessible = `WITH access(id,source,document,role) AS (
 func scanWorkspace(row interface{ Scan(...any) error }) (Workspace, error) {
 	var ws Workspace
 	err := row.Scan(&ws.ID, &ws.SourceID, &ws.DocumentID, &ws.OrganizationID, &ws.Name, &ws.RegisteredBy,
-		&ws.Revision, &ws.Deleted, &ws.Role, &ws.Email, &ws.CanMigrateLocalV2)
+		&ws.Revision, &ws.Deleted, &ws.Role, &ws.Inherited, &ws.Email, &ws.CanMigrateLocalV2)
 	ws.CanManage = ws.Role == "owner"
 	if ws.DocumentID != "" {
 		// This is a lookup key, never a grant. The same document has a

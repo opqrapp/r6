@@ -26,6 +26,9 @@ var workspaceMetadata string
 //go:embed sharing.sql
 var sharing string
 
+//go:embed organizations.sql
+var organizations string
+
 type Store struct{ db *sql.DB }
 
 func Open(root string) (*Store, error) {
@@ -75,7 +78,12 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(sharing); err != nil {
 			return err
 		}
+		fallthrough
 	case 3:
+		if _, err = tx.Exec(organizations); err != nil {
+			return err
+		}
+	case 4:
 	default:
 		return errors.New("unsupported catalog version")
 	}
