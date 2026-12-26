@@ -44,7 +44,7 @@ final class SidebarCell: NSTableCellView {
 
     func showSpace(_ space: SidebarSpace, name: String, current: Bool, offline: Bool) {
         let access = space.choice?.remote?.access ?? space.choice?.copy?.access
-        let shared = access?.role == .editor || access?.role == .viewer
+        let shared = access?.isDirectShare == true
         let symbol = shared ? "person.2" : (current ? "square.3.layers.3d.top.filled" : "square.3.layers.3d")
         imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         imageView?.contentTintColor = current ? .controlAccentColor : .secondaryLabelColor
@@ -52,6 +52,8 @@ final class SidebarCell: NSTableCellView {
         if shared, let access {
             details.append(access.documentID == nil ? "공유받은 워크스페이스" : "공유받은 문서")
             details.append(access.role.title)
+        } else if access?.inherited == true {
+            details.append("조직 멤버 · 편집 가능")
         }
         if current { details.append("현재 워크스페이스") }
         if space.choice?.isDefault == true { details.append("기본") }

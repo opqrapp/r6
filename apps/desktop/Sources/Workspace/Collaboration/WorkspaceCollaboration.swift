@@ -93,7 +93,7 @@ final class WorkspaceCollaboration {
     }
 
     private func update(_ page: PresencePage, in owner: WorkspaceWindow) {
-        changeRole(page.role)
+        changeRole(page.role, inherited: page.inherited)
         owner.detail.presence.update(peers: page.participants, in: owner)
         if page.seq != lastSequence, !owner.store.hasPendingWrite, let cursor = try? owner.store.syncCursor() {
             lastSequence = page.seq
@@ -101,11 +101,17 @@ final class WorkspaceCollaboration {
         }
     }
 
-    private func changeRole(_ role: CollaborationRole) {
-        guard let grant = access, grant.role != role, let workspace else { return }
-        apply(CollaborationAccess(role: role, documentID: grant.documentID))
-        do { try library?.changeRole(role, for: workspace) }
+    private func changeRole(_ role: CollaborationRole, inherited: Bool?) {
+        guard let previous = access, let workspace, let library else { return }
+        let grant = CollaborationAccess(role: role, documentID: previous.documentID, inherited: inherited)
+        guard grant != previous else { return }
+        apply(grant)
+        do { try library.changeAccess(grant, for: workspace) }
         catch { owner?.window?.subtitle = "오프라인 권한을 저장하지 못했습니다. " + error.localizedDescription }
+        if previous.isDirectShare != grant.isDirectShare, let app = NSApp.delegate as? WorkspaceApplication,
+           app.current === library, app.operation == nil {
+            app.refreshExplorer(library, background: true)
+        }
     }
 
     func verifyAccess() async {
@@ -113,7 +119,7 @@ final class WorkspaceCollaboration {
         do {
             let remote = try await library.verifiedWorkspace(workspace)
             guard !Task.isCancelled, self.workspace == workspace, self.library === library else { return }
-            if let role = remote.role { changeRole(role) }
+            if let role = remote.role { changeRole(role, inherited: remote.inherited) }
         } catch AccountError.notFound {
             guard !Task.isCancelled, self.workspace == workspace, self.library === library else { return }
             owner.syncUI.onAccessFailure?(.rejected(404))

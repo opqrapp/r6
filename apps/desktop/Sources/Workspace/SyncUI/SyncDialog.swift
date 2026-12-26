@@ -8,14 +8,14 @@ enum SyncDialog {
         let local = WorktreeProfile.current?.isSync == false
         alert.informativeText = local
             ? "원본을 보존하고 이 Mac에 새 사본을 만듭니다."
-            : "원본은 그대로 두고 문서와 첨부 파일을 선택한 조직에 올립니다. 조직의 모든 멤버가 내용을 볼 수 있습니다."
+            : "원본은 그대로 두고 문서와 첨부 파일을 선택한 조직에 올립니다. 조직의 모든 멤버가 내용을 보고 편집할 수 있습니다."
         let name = NSTextField(string: initialName)
         name.placeholderString = "워크스페이스 이름"
         name.setAccessibilityLabel("이름")
         let groups = NSPopUpButton()
         groups.setAccessibilityLabel("조직")
         for group in profile.organizations where group.role == "admin" {
-            let item = NSMenuItem(title: group.name, action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: profile.organizationTitle(group), action: nil, keyEquivalent: "")
             item.representedObject = group.id
             groups.menu?.addItem(item)
             if group.id == profile.personalOrganizationID { groups.select(item) }

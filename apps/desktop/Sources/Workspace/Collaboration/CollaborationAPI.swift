@@ -27,6 +27,7 @@ struct ShareScope: Equatable, Sendable {
 struct PresencePage: Decodable, Sendable {
     let participants: [PresencePeer]
     let role: CollaborationRole
+    let inherited: Bool?
     let seq: Int64
     let supportsAnchors: Bool?
 }
@@ -40,11 +41,9 @@ extension AccountAPI {
         let members = try AccountHTTP.decode(MemberList.self, from: data).members
         guard members.count <= 4096,
               Set(members.map(\.userID)).count == members.count,
-              members.allSatisfy({ member in
-                  UUID(uuidString: member.userID)?.uuidString == member.userID &&
-                      !member.email.isEmpty && member.email.utf8.count <= 512 &&
-                      member.email.rangeOfCharacter(from: .controlCharacters) == nil
-              }) else { throw AccountError.invalid }
+              members.allSatisfy({ Self.validMember(userID: $0.userID, email: $0.email) }) else {
+            throw AccountError.invalid
+        }
         return members
     }
 
@@ -54,13 +53,8 @@ extension AccountAPI {
 
     func share(_ scope: ShareScope, with email: String, as role: CollaborationRole,
                existing userID: String? = nil) async throws -> [ShareMember] {
-        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = address.split(separator: "@", omittingEmptySubsequences: false)
-        guard role != .owner, parts.count == 2, parts.allSatisfy({ !$0.isEmpty }),
-              address.utf8.count <= 512, address.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
-              address.rangeOfCharacter(from: .controlCharacters) == nil else {
-            throw WorkspaceIssue("초대할 계정의 이메일 주소를 확인하세요.")
-        }
+        guard role != .owner else { throw AccountError.invalid }
+        let address = try Self.invitationEmail(email)
         var request = ["email": address, "role": role.rawValue]
         if let userID {
             guard UUID(uuidString: userID)?.uuidString == userID else { throw AccountError.invalid }
@@ -94,7 +88,7 @@ extension AccountAPI {
         let body = try JSONEncoder().encode(location)
         let result = try await send("POST", path: "workspaces/" + workspace + "/presence", body: body)
         let page = try AccountHTTP.decode(PresencePage.self, from: result)
-        guard page.seq >= 0, page.participants.count <= 128,
+        guard page.seq >= 0, page.inherited != true || page.role == .editor, page.participants.count <= 128,
               Set(page.participants.map(\.clientID)).count == page.participants.count,
               page.participants.allSatisfy({
                   $0.location.documentID == location.documentID && $0.clientID != location.clientID

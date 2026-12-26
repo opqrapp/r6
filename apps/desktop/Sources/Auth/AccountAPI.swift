@@ -19,7 +19,7 @@ struct AccountProfile: Codable, Equatable, Sendable {
                   $0.id == personalOrganizationID && $0.role == "admin"
               }), ids.count == organizations.count,
               organizations.allSatisfy({
-                  UUID(uuidString: $0.id) != nil && !$0.name.isEmpty && ["admin", "guest"].contains($0.role)
+                  UUID(uuidString: $0.id) != nil && !$0.name.isEmpty && ["admin", "member", "guest"].contains($0.role)
               })
         else { throw AccountError.invalid }
     }
@@ -37,6 +37,7 @@ struct AccountWorkspace: Decodable, Equatable, Sendable {
     var isDefault: Bool?
     var canManage: Bool?
     var role: CollaborationRole?
+    var inherited: Bool?
     var documentID: String?
     var documentKey: String?
 
@@ -46,6 +47,7 @@ struct AccountWorkspace: Decodable, Equatable, Sendable {
               (deleted ?? false) == inTrash, (revision ?? 0) >= 0,
               documentID.map({ UUID(uuidString: $0)?.uuidString == $0 && role != nil && role != .owner }) ?? true,
               role == nil || role == .owner || canManage != true,
+              inherited != true || (role == .editor && documentID == nil),
               !name.isEmpty else { throw AccountError.invalid }
     }
 }
@@ -59,6 +61,23 @@ struct AccountAPI: Sendable, Equatable {
 
     static func == (lhs: AccountAPI, rhs: AccountAPI) -> Bool {
         lhs.server == rhs.server && lhs.userID == rhs.userID && lhs.sessionToken == rhs.sessionToken
+    }
+
+    static func validMember(userID: String, email: String) -> Bool {
+        UUID(uuidString: userID)?.uuidString == userID &&
+            !email.isEmpty && email.utf8.count <= 512 &&
+            email.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
+    static func invitationEmail(_ email: String) throws -> String {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = address.split(separator: "@", maxSplits: 2, omittingEmptySubsequences: false)
+        guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty }),
+              address.utf8.count <= 512, address.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              address.rangeOfCharacter(from: .controlCharacters) == nil else {
+            throw WorkspaceIssue("초대할 계정의 이메일 주소를 확인하세요.")
+        }
+        return address
     }
 
     func send(_ method: String, path: String, query: [URLQueryItem] = [],
@@ -76,7 +95,6 @@ struct AccountAPI: Sendable, Equatable {
         let query = [URLQueryItem(name: "sharing", value: "1")]
         let profile = try await AccountHTTP.decode(AccountProfile.self, from: send("GET", path: "me", query: query))
         try profile.validate(userID: userID)
-        try await onProfile?(self, profile)
         return profile
     }
 

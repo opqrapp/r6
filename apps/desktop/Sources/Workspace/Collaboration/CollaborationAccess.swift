@@ -16,14 +16,16 @@ enum CollaborationRole: String, Codable, Sendable {
 struct CollaborationAccess: Codable, Equatable, Sendable {
     let role: CollaborationRole
     let documentID: String?
+    var inherited: Bool?
 
+    var isDirectShare: Bool { role != .owner && inherited != true }
     var canEdit: Bool { role != .viewer }
     var canOrganize: Bool { canEdit && documentID == nil }
 }
 
 extension AccountWorkspace {
     var access: CollaborationAccess? {
-        role.map { CollaborationAccess(role: $0, documentID: documentID) }
+        role.map { CollaborationAccess(role: $0, documentID: documentID, inherited: inherited) }
     }
 }
 
@@ -32,8 +34,8 @@ extension WorkspaceLibrary {
         let copy = copies.first { $0.remoteID == binding.workspace && $0.path == url.path }
         if let access = copy?.access { return access }
         if let remote = available.first(where: { $0.id == binding.workspace }) { return remote.access }
-        // Never infer edit access from a guest organization alone.
-        if profile.organizations.contains(where: { $0.id == binding.account?.organizationID && $0.role == "guest" }) {
+        // Only legacy administrator copies can lack explicit access.
+        if profile.managedOrganization(binding.account?.organizationID) == nil {
             return CollaborationAccess(role: .viewer, documentID: binding.account?.documentID)
         }
         return nil

@@ -7,7 +7,7 @@ struct OpenWorkspace {
 }
 
 extension WorkspaceLibrary {
-    static func isValidName(_ name: String) -> Bool {
+    nonisolated static func isValidName(_ name: String) -> Bool {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return !title.isEmpty && title.utf8.count <= 180 && !title.contains("/") && !title.contains(":") &&
             !title.hasPrefix(".") && !title.contains("\\") && title.rangeOfCharacter(from: .controlCharacters) == nil
@@ -15,9 +15,7 @@ extension WorkspaceLibrary {
 
     func create(name: String, organizationID: String, source: URL? = nil) async throws -> OpenWorkspace {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard Self.isValidName(title), profile.organizations.contains(where: {
-            $0.id == organizationID && $0.role == "admin"
-        }) else {
+        guard Self.isValidName(title), profile.managedOrganization(organizationID) != nil else {
             throw WorkspaceStoreError.invalidEntry
         }
         let url = try destination(title)
@@ -116,7 +114,7 @@ extension WorkspaceLibrary {
 extension WorkspaceLibrary {
     func binding(for workspace: AccountWorkspace) throws -> SyncBinding {
         guard let group = profile.organizations.first(where: { $0.id == workspace.organizationID }),
-              group.role == "admin" || workspace.role == .viewer || workspace.role == .editor else {
+              group.allowsWorkspace(workspace.access) else {
             throw AccountError.notFound
         }
         let account = WorkspaceAccount(userID: api.userID, organizationID: workspace.organizationID,

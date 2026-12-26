@@ -102,15 +102,15 @@ final class SharingPanel: NSObject, NSTextFieldDelegate {
         roster.onChange = { [weak self] member, role in self?.change(member, to: role) }
         place(roster, 20, 68, 478, top - 76)
         status.font = .systemFont(ofSize: 12)
-        if canShare {
-            place(status, 23, 10, 365, 48)
-        } else {
+        if access.isDirectShare {
             leave.target = self
             leave.action = #selector(leaveShare)
             leave.contentTintColor = .systemRed
             leave.isBordered = false
             place(leave, 17, 17, 100, 28)
             place(status, 129, 10, 264, 48)
+        } else {
+            place(status, 23, 10, 365, 48)
         }
         let done = WorkspaceButton(title: "완료", target: self, action: #selector(close))
         done.bezelStyle = .rounded
@@ -210,7 +210,7 @@ final class SharingPanel: NSObject, NSTextFieldDelegate {
     }
 
     @objc private func leaveShare() {
-        guard !canShare, task == nil else { return }
+        guard access.isDirectShare, task == nil else { return }
         let alert = NSAlert()
         let space = access.documentID == nil
         alert.messageText = space ? "‘\(name)’ 워크스페이스에서 나갈까요?" : "이 문서의 공유에서 나갈까요?"
@@ -268,9 +268,15 @@ final class SharingPanel: NSObject, NSTextFieldDelegate {
             do {
                 let members = try await request(api, target)
                 guard let self, !Task.isCancelled else { return }
-                roster.show(members, current: api.userID)
+                roster.show(members, current: api.userID, document: sharedDocument)
                 if success != nil { email.stringValue = "" }
-                status.stringValue = success ?? (canShare ? "초대하면 상대방의 r6에 표시됩니다. 이메일은 발송되지 않습니다." : "내 권한 · " + access.role.title)
+                if canShare {
+                    status.stringValue = success ?? "초대하면 상대방의 r6에 표시됩니다. 이메일은 발송되지 않습니다."
+                } else if access.inherited == true {
+                    status.stringValue = "조직 멤버로 이 워크스페이스를 편집할 수 있습니다."
+                } else {
+                    status.stringValue = "내 권한 · " + access.role.title
+                }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 status.textColor = .systemRed

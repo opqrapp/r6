@@ -2,7 +2,7 @@ import AppKit
 
 extension WorkspaceChoice {
     var sharedAccess: CollaborationAccess? {
-        guard let access = remote?.access ?? copy?.access, access.role != .owner else { return nil }
+        guard let access = remote?.access ?? copy?.access, access.isDirectShare else { return nil }
         return access
     }
 }
@@ -29,7 +29,7 @@ extension NavigationSidebar {
             let items = choices.filter { $0.organizationID == group.id }
             guard !items.isEmpty else { continue }
             if !menu.items.isEmpty { menu.addItem(.separator()) }
-            menu.addItem(.sectionHeader(title: group.name))
+            menu.addItem(.sectionHeader(title: library.profile.organizationTitle(group)))
             for choice in items {
                 guard let access = choice.sharedAccess else { continue }
                 let label = choice.name + "  ·  " + access.role.title

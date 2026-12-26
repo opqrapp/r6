@@ -4,6 +4,7 @@ import AppKit
 final class MemberListView: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
     private let table = NSTableView()
     private var current = ""
+    private var parentScope = ""
     private(set) var members: [ShareMember] = []
     var colors = [String: NSColor]()
     var editable = false {
@@ -37,8 +38,9 @@ final class MemberListView: NSScrollView, NSTableViewDataSource, NSTableViewDele
         table.sizeLastColumnToFit()
     }
 
-    func show(_ list: [ShareMember], current: String) {
+    func show(_ list: [ShareMember], current: String, document: Bool = false) {
         self.current = current
+        parentScope = document ? "공간 · " : "조직 · "
         members = list
         table.reloadData()
         if !list.isEmpty { table.scrollRowToVisible(0) }
@@ -66,13 +68,13 @@ final class MemberListView: NSScrollView, NSTableViewDataSource, NSTableViewDele
             right = button
         } else {
             let inherited = member.inherited == true && member.role != .owner
-            let role = NSTextField(labelWithString: (inherited ? "공간 · " : "") + member.role.title)
+            let role = NSTextField(labelWithString: (inherited ? parentScope : "") + member.role.title)
             role.textColor = .secondaryLabelColor
             role.alignment = .right
             role.font = .systemFont(ofSize: 12)
             right = role
         }
-        return MemberCell(label, initial: person.initial, color: colors[member.userID] ?? person.color, right: right)
+        return MemberCell(label, person: person, color: colors[member.userID] ?? person.color, right: right)
     }
 
     @objc private func change(_ sender: NSPopUpButton) {
@@ -87,12 +89,12 @@ final class MemberListView: NSScrollView, NSTableViewDataSource, NSTableViewDele
 
 private final class MemberCell: NSTableCellView {
     private let right: NSView
-    private let initial: String
+    private let person: PresencePerson
     private let color: NSColor
 
-    init(_ email: String, initial: String, color: NSColor, right: NSView) {
+    init(_ email: String, person: PresencePerson, color: NSColor, right: NSView) {
         self.right = right
-        self.initial = initial
+        self.person = person
         self.color = color
         super.init(frame: .zero)
         let label = NSTextField(labelWithString: email)
@@ -115,13 +117,6 @@ private final class MemberCell: NSTableCellView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        let badge = NSRect(x: 3, y: bounds.midY - 13, width: 26, height: 26)
-        color.setFill()
-        NSBezierPath(ovalIn: badge).fill()
-        let style: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
-                                                    .foregroundColor: NSColor.white]
-        let size = initial.size(withAttributes: style)
-        let point = NSPoint(x: badge.midX - size.width / 2, y: badge.midY - size.height / 2)
-        initial.draw(at: point, withAttributes: style)
+        person.drawBadge(in: NSRect(x: 3, y: bounds.midY - 13, width: 26, height: 26), color: color)
     }
 }

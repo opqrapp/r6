@@ -20,6 +20,7 @@ final class WorkspaceLibrary {
     private(set) var trash: [AccountWorkspace] = []
     private(set) var offline: Bool
     private(set) var lastCatalogCheck = -TimeInterval.infinity
+    var onMembershipLoss: ((Set<String>) -> Void)?
 
     init(api: AccountAPI, profile: AccountProfile, offline: Bool,
          applicationSupport: URL = .applicationSupportDirectory) throws {
@@ -62,10 +63,11 @@ final class WorkspaceLibrary {
     }
 
     var copies: [WorkspaceCopy] {
-        let allowed = Set(profile.organizations.map(\.id))
+        let groups = profile.organizationsByID
         // Preserve inaccessible records and pending registrations on disk.
         return items.filter { copy in
-            allowed.contains(copy.organizationID) && !denied.contains(copy.remoteID ?? "") &&
+            groups[copy.organizationID]?.allowsWorkspace(copy.access) == true &&
+                !denied.contains(copy.remoteID ?? "") &&
                 (try? checkLocation(copy)) != nil &&
                 FileManager.default.fileExists(atPath: copy.path)
         }
@@ -146,10 +148,12 @@ final class WorkspaceLibrary {
         do {
             let current = try await api.me()
             try Task.checkCancellation()
-            profile = current
-            let allowed = Set(current.organizations.map(\.id))
-            available.removeAll { !allowed.contains($0.organizationID) }
-            trash.removeAll { !allowed.contains($0.organizationID) }
+            try await applyProfile(current)
+            try Task.checkCancellation()
+            let groups = current.organizationsByID
+            func allowed(_ space: AccountWorkspace) -> Bool {
+                groups[space.organizationID]?.allowsWorkspace(space.access) == true
+            }
             let remote = try await api.workspaces()
             let deleted: [AccountWorkspace]
             do { deleted = try await api.workspaces(trash: true) }
@@ -158,10 +162,10 @@ final class WorkspaceLibrary {
                 deleted = []
             }
             try Task.checkCancellation()
-            trash = deleted.filter { allowed.contains($0.organizationID) }
+            trash = deleted.filter { allowed($0) }
             let removed = Set(trash.map(\.id))
             denied.formUnion(items.compactMap(\.remoteID).filter { removed.contains($0) })
-            available = remote.filter { allowed.contains($0.organizationID) && !removed.contains($0.id) }
+            available = remote.filter { allowed($0) && !removed.contains($0.id) }
             let visible = Set(available.map(\.id))
             for item in items where item.access?.role == .viewer || item.access?.role == .editor {
                 if let id = item.remoteID, !visible.contains(id) { denied.insert(id) }
@@ -188,12 +192,14 @@ final class WorkspaceLibrary {
         if updated != items { try saveIndex(updated) }
     }
 
-    func changeRole(_ role: CollaborationRole, for id: String) throws {
-        if let index = available.firstIndex(where: { $0.id == id }) { available[index].role = role }
+    func changeAccess(_ access: CollaborationAccess, for id: String) throws {
+        if let index = available.firstIndex(where: { $0.id == id }) {
+            available[index].role = access.role
+            available[index].inherited = access.inherited
+        }
         var updated = items
         for index in updated.indices where updated[index].remoteID == id {
-            let document = updated[index].access?.documentID
-            updated[index].access = CollaborationAccess(role: role, documentID: document)
+            updated[index].access = access
         }
         if updated != items { try saveIndex(updated) }
     }
@@ -242,6 +248,34 @@ final class WorkspaceLibrary {
         if items.contains(where: { $0.remoteID == id }) { denied.insert(id) }
     }
 
+    private func applyProfile(_ current: AccountProfile) async throws {
+        let groups = current.organizationsByID
+        let lost = Set(profile.organizations.compactMap { old -> String? in
+            guard let group = groups[old.id] else { return old.id }
+            return old.role != "guest" && group.role != old.role ? old.id : nil
+        })
+        profile = current
+        available.removeAll { groups[$0.organizationID]?.allowsWorkspace($0.access) != true }
+        trash.removeAll { groups[$0.organizationID]?.allowsWorkspace($0.access) != true }
+        // A confirmed loss takes effect even if Keychain or the next catalog page fails.
+        let ids = Set(items.filter { lost.contains($0.organizationID) }.compactMap(\.remoteID))
+        denied.formUnion(ids)
+        // Closing the last editor can cancel this task. Let the session persist the change first.
+        defer { if !lost.isEmpty { onMembershipLoss?(ids) } }
+        try await api.onProfile?(api, current)
+    }
+
+    // The write succeeded. A dropped connection before the next /me must not revive old access.
+    func recordMembership(_ group: AccountOrganization, joined: Bool) async throws {
+        guard group.id != profile.personalOrganizationID else { throw AccountError.invalid }
+        var groups = profile.organizations.filter { $0.id != group.id }
+        if joined { groups.append(group) }
+        let next = AccountProfile(userID: profile.userID, email: profile.email,
+                                  personalOrganizationID: profile.personalOrganizationID, organizations: groups)
+        try await applyProfile(next)
+        assert(profile.organizations.contains(group) == joined)
+    }
+
     func verifiedWorkspace(_ id: String, restoreAccess: Bool = true) async throws -> AccountWorkspace {
         do {
             let remote = try await api.workspace(id)
@@ -277,6 +311,7 @@ final class WorkspaceLibrary {
     func resume(_ item: WorkspaceCopy) async throws -> OpenWorkspace {
         try checkLocation(item)
         guard item.remoteID == nil else { return try await open(item.url, confirm: { _ in false }) }
+        guard profile.managedOrganization(item.organizationID) != nil else { throw AccountError.notFound }
         let lease = try WorkspaceLease(url: item.url)
         let registered = try await api.register(organizationID: item.organizationID,
                                                 name: item.name, requestID: item.requestID)

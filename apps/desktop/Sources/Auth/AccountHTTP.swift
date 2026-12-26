@@ -62,6 +62,8 @@ enum AccountHTTP {
         let url = base.appending(path: "v1/" + path)
         var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query))
         request.httpMethod = method
+        // Older clients only understand admin and guest in the profile.
+        if path == "me" { request.setValue("1", forHTTPHeaderField: "X-R6-Organization-Roles") }
         if let profile = WorktreeProfile.current {
             guard let helper = profile.server, helper.isRunning else { throw AccountError.configuration }
             request.setValue(helper.token, forHTTPHeaderField: "X-R6-Worktree")
