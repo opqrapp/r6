@@ -23,6 +23,7 @@ private func eventually(_ predicate: () throws -> Bool) async throws {
 
 @MainActor
 func checkSyncRoundTrip() async throws {
+    try await checkCommentRoundTrip()
     let fixture = try SyncServerFixture()
     defer { fixture.cleanUp() }
     let first = try fixture.store("A")

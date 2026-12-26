@@ -2,6 +2,7 @@ import Foundation
 
 @MainActor
 func checkWorkspaceSyncStore() throws {
+    try checkLocalComments()
     func check(_ condition: @autoclosure () throws -> Bool, line: UInt = #line) throws {
         let valid = try condition()
         precondition(valid, "워크스페이스 동기화 검사 실패 (\(line))")
