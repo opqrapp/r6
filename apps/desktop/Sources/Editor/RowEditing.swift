@@ -109,8 +109,14 @@ extension OutlineEditor {
         }
     }
 
-    override func insertTab(_ sender: Any?) { indentRow(sender) }
-    override func insertBacktab(_ sender: Any?) { outdentRow(sender) }
+    override func insertTab(_ sender: Any?) {
+        if !indentCode(outdent: false) { indentRow(sender) }
+    }
+
+    override func insertBacktab(_ sender: Any?) {
+        if !indentCode(outdent: true) { outdentRow(sender) }
+    }
+
     @objc func indentRow(_ sender: Any?) { editRows(isOutlineMode ? .indent : .indentRows) }
     @objc func outdentRow(_ sender: Any?) { editRows(isOutlineMode ? .outdent : .outdentRows) }
     @objc func moveRowUp(_ sender: Any?) { editRows(isOutlineMode ? .up : .upRows) }

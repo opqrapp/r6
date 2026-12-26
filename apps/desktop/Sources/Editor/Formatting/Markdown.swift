@@ -11,26 +11,29 @@ extension RowStyle {
 }
 
 extension OutlineEditor {
-    func markdownSpace(in input: Any, replacing range: NSRange) -> Int? {
-        guard input as? String == " " || (input as? NSAttributedString)?.string == " ",
+    func markdownTrigger(in input: Any, replacing range: NSRange) -> Int? {
+        let value = (input as? String) ?? (input as? NSAttributedString)?.string
+        guard value == " " || value == "`",
               composition.depth == 0, composition.pending == nil, !hasMarkedText(),
               isEditable, !isOutlineMode, selectedRanges.count == 1 else { return nil }
         let caret = selectedRange()
-        guard caret.length == 0, range.location == NSNotFound || range == caret else { return nil }
+        guard caret.length == 0, range.location == NSNotFound || range == caret,
+              lines[line(at: caret.location)].controls.style != .code else { return nil }
         return caret.location
     }
 
-    func applyMarkdown(at space: Int) {
+    func applyMarkdown(at trigger: Int) {
         let caret = selectedRange()
         guard composition.pending == nil, !hasMarkedText(), caret.length == 0,
-              caret.location > space, caret.location - space == 1 else { return }
-        let line = lines[line(at: space)]
+              caret.location > trigger, caret.location - trigger == 1 else { return }
+        let line = lines[line(at: trigger)]
         let text = outline.rows[line.row].text
         let length = caret.location - line.start
         guard (2...7).contains(length),
               let prefix = Range(NSRange(location: 0, length: length), in: text) else { return }
         let style: RowStyle
         switch text[prefix] {
+        case "```": style = .code
         case "# ": style = .heading1
         case "## ": style = .heading2
         case "### ": style = .heading3

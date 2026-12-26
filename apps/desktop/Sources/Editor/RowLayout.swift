@@ -18,7 +18,9 @@ struct RowLayout {
     let origin: CGPoint
     let fragment: OutlineFragment?
     let controls: Controls
+    let language: String?
     let backArrowCenter: CGPoint?
+    let right: CGFloat
 
     var parent: Bool { controls.parent }
     var collapsed: Bool { controls.collapsed }
@@ -91,10 +93,11 @@ struct RowLayout {
     }
 
     static let lineHeight: CGFloat = 30
-    var top: CGFloat { first.midY - max(Self.lineHeight, first.height) / 2 }
-    var bottom: CGFloat { last.midY + max(Self.lineHeight, last.height) / 2 }
+    var top: CGFloat { controls.style == .code ? first.minY - Self.codeHeaderHeight : first.midY - max(Self.lineHeight, first.height) / 2 }
+    var bottom: CGFloat { controls.style == .code ? last.maxY + 8 : last.midY + max(Self.lineHeight, last.height) / 2 }
 
     func drawControls() {
+        if controls.style == .code { drawCodeBlock() }
         drawMarker()
         let x = handle.midX, y = handle.midY
         let guides = NSBezierPath()
@@ -131,7 +134,9 @@ final class OutlineFragment: NSTextLayoutFragment {
     override var renderingSurfaceBounds: CGRect {
         let frame = layoutFragmentFrame
         // Include the gutter, guides and back button, even for a deeper trailing blank.
-        let controls = CGRect(x: -frame.minX, y: -6, width: frame.maxX + 48, height: frame.height + 12)
+        let width = max(frame.maxX + 48, textLayoutManager?.textContainer?.size.width ?? 0)
+        let controls = CGRect(x: -frame.minX, y: -RowLayout.codeHeaderHeight, width: width,
+                              height: frame.height + RowLayout.codeHeaderHeight + 10)
         return super.renderingSurfaceBounds.union(controls)
     }
 
@@ -140,7 +145,8 @@ final class OutlineFragment: NSTextLayoutFragment {
     }
 
     override func draw(at point: CGPoint, in context: CGContext) {
-        super.draw(at: point, in: context)
+        // Keep code backgrounds below the glyphs, including during selection.
+        defer { super.draw(at: point, in: context) }
         guard Thread.isMainThread else { return }
         context.saveGState()
         NSGraphicsContext.saveGraphicsState()

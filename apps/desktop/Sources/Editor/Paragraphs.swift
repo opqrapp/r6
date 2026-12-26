@@ -11,7 +11,7 @@ extension OutlineEditor {
         min(CGFloat(depth) * 24, max(0, (width ?? bounds.width) - 210))
     }
 
-    private func paragraphStyle(for depth: Int, marker: CGFloat) -> NSParagraphStyle {
+    private func paragraphStyle(for depth: Int, marker: CGFloat, format: RowStyle) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.firstLineHeadIndent = indent(for: depth) + marker
         style.headIndent = style.firstLineHeadIndent
@@ -20,11 +20,21 @@ extension OutlineEditor {
         style.defaultTabInterval = 28
         style.minimumLineHeight = 24
         style.paragraphSpacing = RowLayout.lineHeight - style.minimumLineHeight
+        if format == .code {
+            style.paragraphSpacingBefore = RowLayout.codeHeaderHeight
+            style.paragraphSpacing = 14
+            style.tailIndent = -14
+            let interval = ("    " as NSString).size(withAttributes: [.font: font(for: .code)]).width
+            style.defaultTabInterval = interval
+            style.tabStops = [NSTextTab(textAlignment: .left, location: style.headIndent + interval)]
+            style.lineBreakMode = .byCharWrapping
+        }
         return style
     }
 
     func font(for style: RowStyle) -> NSFont {
         switch style {
+        case .code: .monospacedSystemFont(ofSize: 16, weight: .regular)
         case .heading1: .systemFont(ofSize: 32, weight: .bold)
         case .heading2: .systemFont(ofSize: 28, weight: .bold)
         case .heading3: .systemFont(ofSize: 25, weight: .semibold)
@@ -39,7 +49,7 @@ extension OutlineEditor {
         -> [NSAttributedString.Key: Any] {
         var result: [NSAttributedString.Key: Any] = [
             .font: font(for: style), .foregroundColor: NSColor.textColor,
-            .paragraphStyle: paragraphStyle(for: depth, marker: marker)
+            .paragraphStyle: paragraphStyle(for: depth, marker: marker, format: style)
         ]
         if style == .checked {
             result[.foregroundColor] = NSColor.secondaryLabelColor
@@ -67,7 +77,8 @@ extension OutlineEditor {
         if reusing, styledWidth == bounds.width, oldRows[oldLines[0].row].depth == base {
             func same(_ a: Int, _ b: Int) -> Bool {
                 let old = oldRows[oldLines[a].row], row = outline.rows[lines[b].row]
-                return old.id == row.id && old.depth == row.depth && oldLines[a].controls == lines[b].controls
+                return old.id == row.id && old.depth == row.depth && old.language == row.language
+                    && oldLines[a].controls == lines[b].controls
                     && old.text.utf8.elementsEqual(row.text.utf8)
             }
             // The last paragraph can gain or lose its newline.
@@ -130,7 +141,7 @@ extension OutlineEditor {
             assert(start >= 0 && start <= end)
             let depth = outline.rows[line.row].depth - base
             if start < end, changed(depth) || (redrawTail && end == storage.length) {
-                storage.addAttribute(.paragraphStyle, value: paragraphStyle(for: depth, marker: line.controls.markerWidth),
+                storage.addAttribute(.paragraphStyle, value: paragraphStyle(for: depth, marker: line.controls.markerWidth, format: line.controls.style),
                                      range: NSRange(location: start, length: end - start))
             }
             end = start

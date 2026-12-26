@@ -244,8 +244,8 @@ private extension RowLayout {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
         highlight?.drawRowSelection(self, in: rect)
         // The fragment may own a second row. Only this sprite's controls belong here.
-        fragment?.drawText(at: origin, in: context)
         drawControls()
+        fragment?.drawText(at: origin, in: context)
         NSGraphicsContext.restoreGraphicsState()
         let sprite = CALayer()
         sprite.name = "row.\(id)"

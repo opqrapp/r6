@@ -3,11 +3,15 @@ import AppKit
 extension OutlineEditor {
     override func resetCursorRects() {
         super.resetCursorRects()
+        codeCursorRects.removeAll(keepingCapacity: true)
         for row in visibleRows() {
             if let grip = row.gripRect { addCursorRect(grip, cursor: .pointingHand) }
             if let task = row.taskButton, isEditable { addCursorRect(task, cursor: .pointingHand) }
+            if isEditable, let button = row.languageButton { codeCursorRects.append(button) }
+            if let button = row.codeCopyButton { codeCursorRects.append(button) }
             if let back = row.backButton { addCursorRect(back, cursor: .pointingHand) }
         }
+        for rect in codeCursorRects { addCursorRect(rect, cursor: .pointingHand) }
         // A scroll or reflow can move handles under a stationary pointer.
         if let window, window.isKeyWindow {
             updateHover(at: window.mouseLocationOutsideOfEventStream)
@@ -18,6 +22,11 @@ extension OutlineEditor {
     @discardableResult
     private func updateHover(at location: NSPoint) -> Bool {
         let point = convert(location, from: nil)
+        // Code headers can extend above the fragment, including into the top inset.
+        if rowDrag == nil, visibleRect.contains(point), codeCursorRects.contains(where: { $0.contains(point) }) {
+            setHoveredRow(nil)
+            return true
+        }
         let position = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
         guard rowDrag == nil, visibleRect.contains(point),
               let fragment = textLayoutManager?.textLayoutFragment(for: position) as? OutlineFragment else {
@@ -27,7 +36,8 @@ extension OutlineEditor {
         let rows = rows(in: fragment)
         setHoveredRow(rows.first { $0.grip(at: point) != nil })
         return hoveredRow != nil || rows.contains {
-            $0.backButton?.contains(point) == true || (isEditable && $0.taskButton?.contains(point) == true)
+            $0.backButton?.contains(point) == true
+                || (isEditable && $0.taskButton?.contains(point) == true)
         }
     }
 
@@ -101,6 +111,16 @@ extension OutlineEditor {
             return
         }
         for row in visibleRows() {
+            if isEditable, let button = row.languageButton, button.contains(point) {
+                finishComposition()
+                languageMenu(for: row.id)?.popUp(positioning: nil, at: NSPoint(x: button.minX, y: button.maxY), in: self)
+                return
+            }
+            if row.codeCopyButton?.contains(point) == true {
+                finishComposition()
+                copyCode(id: row.id)
+                return
+            }
             if isEditable, row.taskButton?.contains(point) == true {
                 finishComposition()
                 if let index = outline.rows.firstIndex(where: { $0.id == row.id }) { toggleTask(at: index) }

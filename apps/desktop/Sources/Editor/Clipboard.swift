@@ -28,21 +28,29 @@ extension OutlineEditor {
     }
 
     // Like attachments, formatting follows the in-app copy only until the pasteboard changes.
-    private static var copiedStyles: (board: NSPasteboard.Name, change: Int, styles: [RowStyle])?
+    private static var copiedRows: (board: NSPasteboard.Name, change: Int, rows: [CopiedRow])?
 
-    private func wholeRowStyles() -> [RowStyle] {
-        if isOutlineMode { return selectedRowGroups.flatMap { outline.rows[$0].map(\.style) } }
+    private func wholeRows() -> [CopiedRow] {
+        if isOutlineMode {
+            return selectedRowGroups.flatMap { group in
+                let rows = outline.rows[group]
+                let base = rows.map(\.depth).min() ?? 0
+                return rows.map { CopiedRow($0, base: base) }
+            }
+        }
         guard selectedRanges.count == 1 else { return [] }
         let range = selectedRange()
         let first = lines[line(at: range.location)]
         let last = lines[line(at: NSMaxRange(range))]
         guard range.location == first.start else { return [] }
+        let base = outline.rows[first.row].depth
         if NSMaxRange(range) == last.start {
             // The trailing newline also starts an empty paragraph at the destination.
-            return outline.rows[first.row..<last.row].map(\.style) + [.normal]
+            return outline.rows[first.row..<last.row].map { CopiedRow($0, base: base) }
+                + [CopiedRow()]
         }
         guard NSMaxRange(range) == last.start + outline.rows[last.row].text.utf16.count else { return [] }
-        return outline.rows[first.row...last.row].map(\.style)
+        return outline.rows[first.row...last.row].map { CopiedRow($0, base: base) }
     }
 
     private func copySelection() -> Bool {
@@ -85,11 +93,12 @@ extension OutlineEditor {
         }
         let board = editingPasteboard
         board.clearContents()
-        Self.copiedStyles = nil
-        guard workspace?.copy(text, to: board, workspace: workspaceID) ?? board.setString(text, forType: .string)
+        Self.copiedRows = nil
+        let plain = text.plainLines
+        guard workspace?.copy(plain, to: board, workspace: workspaceID) ?? board.setString(plain, forType: .string)
         else { return false }
-        let styles = wholeRowStyles()
-        if !styles.isEmpty { Self.copiedStyles = (board.name, board.changeCount, styles) }
+        let rows = wholeRows()
+        if !rows.isEmpty { Self.copiedRows = (board.name, board.changeCount, rows) }
         return true
     }
 
@@ -105,7 +114,7 @@ extension OutlineEditor {
         if copySelection() { delete(sender) }
     }
 
-    private func pasteRows(_ text: String, styles: [RowStyle] = []) -> Bool {
+    private func pasteRows(_ text: String, styles: [PastedRow] = []) -> Bool {
         let at = lines[selectedLines.lowerBound].row
         guard outline.rows[at].id != focusID else { return false }
         let parts = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
@@ -114,7 +123,7 @@ extension OutlineEditor {
                 return false
             }
             if styles.count == parts.count {
-                for (i, style) in styles.enumerated() { try tree.setStyle(style, at: at + i) }
+                for (i, row) in styles.enumerated() { try row.apply(to: tree, at: at + i) }
             }
             let depth = tree.rows[at].depth
             let last = tree.rows[at..<(at + parts.count)].last { $0.depth == depth }
@@ -128,17 +137,17 @@ extension OutlineEditor {
     }
 
     // Only entire destination rows take the copied format. Partial text keeps its surrounding style.
-    func applyingPasteStyles(_ styles: [RowStyle], to tree: Outline, at range: NSRange) throws -> Outline {
+    func applyingPasteStyles(_ styles: [PastedRow], to tree: Outline, at range: NSRange) throws -> Outline {
         let first = lines[line(at: range.location)]
         let last = lines[line(at: NSMaxRange(range))]
         guard range.location == first.start,
               NSMaxRange(range) == last.start + outline.rows[last.row].text.utf16.count,
               styles.count <= tree.rows.count - first.row else { return tree }
         var updated = tree
-        for (i, style) in styles.enumerated() where tree.rows[first.row + i].style != style {
+        for (i, row) in styles.enumerated() where row.code != nil || tree.rows[first.row + i].style != row.style {
             // Identical text can still replace a row's style. Keep the original tree for undo.
             if updated === outline { updated = try outline.copying() }
-            try updated.setStyle(style, at: first.row + i)
+            try row.apply(to: updated, at: first.row + i)
         }
         return updated
     }
@@ -150,15 +159,20 @@ extension OutlineEditor {
         let text: String
         do { text = try workspace?.pasted(value, from: board, workspace: workspaceID) ?? value }
         catch { warn(error.localizedDescription); return false }
-        let styles: [RowStyle]
-        if let copy = Self.copiedStyles, copy.board == board.name, copy.change == board.changeCount {
-            styles = copy.styles
-        } else {
-            styles = []
+        let range = selectedRange()
+        let copy = Self.copiedRows
+        let matched = copy?.board == board.name && copy?.change == board.changeCount
+        let paste = rowPaste(text, copied: matched ? copy?.rows ?? [] : [])
+        if isOutlineMode { return pasteRows(paste.text, styles: paste.rows) }
+        // Only a selection inside one code block treats a copied branch as literal code.
+        let last = line(at: NSMaxRange(range))
+        if selectedRanges.count == 1, lines[last].controls.style == .code,
+           line(at: range.location) == last || paste.rows.isEmpty {
+            replace(range, with: text)
+            return true
         }
-        if isOutlineMode { return pasteRows(text, styles: styles) }
         let parts = selectedParts
-        editSelections(parts.isEmpty ? [selectedRange()] : parts, pasting: text, styles: styles)
+        editSelections(parts.isEmpty ? [range] : parts, pasting: paste.text, styles: paste.rows)
         return true
     }
 

@@ -43,6 +43,7 @@ class OutlineEditor: NSTextView {
     }
 
     var composition = Composition()
+    let highlighting = CodeHighlighting()
     private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
     var caseSelection: NSRange?
     private(set) var restoringTree = false
@@ -51,6 +52,7 @@ class OutlineEditor: NSTextView {
         .inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited
     ], owner: self, userInfo: nil)
     private(set) var hoveredRow: RowLayout?
+    var codeCursorRects: [CGRect] = []
 
     func setHoveredRow(_ row: RowLayout?) {
         let oldValue = hoveredRow
@@ -149,7 +151,7 @@ class OutlineEditor: NSTextView {
     func verifySaved(_ data: Data) throws {
         let copy = try Outline(data: data)
         guard outline.rows.elementsEqual(copy.rows, by: {
-            $0.id == $1.id && $0.depth == $1.depth && $0.style == $1.style
+            $0.id == $1.id && $0.depth == $1.depth && $0.style == $1.style && $0.language == $1.language
                 && $0.text.utf8.elementsEqual($1.text.utf8)
         }) else { throw CocoaError(.fileWriteUnknown) }
     }
@@ -217,6 +219,7 @@ class OutlineEditor: NSTextView {
             storage.replaceCharacters(in: NSRange(location: start, length: limit - start), with: update.body)
         }
         restore(caret)
+        highlighting.refresh(in: self)
         finishLayout(scrollToCaret: motion?.dropID == nil)
         if let transition {
             let started = transition.play(in: self, selection: caret.first) { [weak self, weak transition] in

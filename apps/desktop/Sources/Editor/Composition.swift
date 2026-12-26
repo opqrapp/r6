@@ -34,6 +34,7 @@ extension OutlineEditor {
             return (id, 0, length - (storage.length - position) - line.start)
         }
         let prefix = storage.mutableString.substring(with: NSRange(location: line.start, length: position - line.start))
+        if line.controls.style == .code { return (id, 0, prefix.codeLines.utf16.count) }
         let parts = prefix.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         return (id, parts.count - 1, parts.last?.utf16.count ?? 0)
     }
@@ -68,7 +69,8 @@ extension OutlineEditor {
         let start = left.start + mapped.start
         let end = right.start + mapped.end
         // A parent split may have moved one end past the other or inserted intervening rows.
-        let expected = original.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: "\n")
+        let expected = left.controls.style == .code && left.row == right.row
+            ? original.codeLines : original.codeLines.plainLines
         guard end <= storage.length, end - start == expected.utf16.count else { return nil }
         let result = NSRange(location: start, length: end - start)
         guard storage.mutableString.substring(with: result).utf8.elementsEqual(expected.utf8) else { return nil }
@@ -105,11 +107,11 @@ extension OutlineEditor {
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
-        let space = markdownSpace(in: string, replacing: replacementRange)
+        let trigger = markdownTrigger(in: string, replacing: replacementRange)
         guard let replacementRange = replacementRangeForInput(replacementRange) else { return }
         withInput { super.insertText(string, replacementRange: replacementRange) }
-        // Commit the literal space first so Undo can restore the entire shortcut.
-        if let space { applyMarkdown(at: space) }
+        // Commit the literal trigger first so Undo can restore the entire shortcut.
+        if let trigger { applyMarkdown(at: trigger) }
     }
 
     override func unmarkText() {
@@ -160,9 +162,19 @@ extension OutlineEditor {
             return
         }
         let text = sourceText(storage, NSRange(location: line.start, length: end - line.start))
-        if lastRow == line.row && !text.contains(where: \.isNewline) {
+        let code = line.controls.style == .code && line.row == lastRow
+        if code, text.contains(where: { $0.isNewline && $0 != "\u{2028}" }) {
+            // Marked text may contain raw CRLFs. Restore the caret after normalizing them.
+            let selected = inputRange(selectedRange(), in: storage)
+            composition.pending = nil
+            changeText(text.codeLines, at: line.row, before: before)
+            present(outline, at: resolve(selected, in: outline) ?? before)
+            return
+        }
+        if lastRow == line.row && (code || !text.contains(where: \.isNewline)) {
             composition.pending = nil
             changeText(text, at: line.row, before: before, typing: typing)
+            highlighting.committed(line, in: self)
             if lines.last?.start == storage.length {
                 repairTrailingBlank()
             } else if suffix == 0, !typing || before.start == 0,

@@ -20,7 +20,8 @@ extension OutlineEditor {
         let end = NSMaxRange(range) - b.start
         guard let left = Range(NSRange(location: 0, length: start), in: first.text),
               let right = Range(NSRange(location: end, length: last.text.utf16.count - end), in: last.text) else { return }
-        let inserted = value.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline })
+        let inCode = a.row == b.row && first.style == .code
+        let inserted = inCode ? [value.codeLines[...]] : value.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         let replacement = inserted.joined(separator: "\n")
         // A successful identical replacement still consumes the selection. A rejected edit must not.
         if range.length == replacement.utf16.count, let storage = textStorage,
@@ -31,9 +32,17 @@ extension OutlineEditor {
             scrollRangeToVisible(caret)
             return
         }
-        let text = first.text[left] + replacement + last.text[right]
+        let suffix = String(last.text[right])
+        let splitSuffix = !inCode && last.style == .code && (first.style != .code || inserted.count > 1)
         let offset = (inserted.count > 1 ? 0 : start) + (inserted.last?.utf16.count ?? 0)
-        let split = newline && a.row == b.row
+        if splitSuffix, inserted.count == 1, let split = suffix.firstIndex(of: "\u{2028}") {
+            let merged = first.text[left] + replacement + suffix[..<split]
+            mergeCodeLine(from: a.row, through: b.row, merged: String(merged),
+                          remaining: String(suffix[suffix.index(after: split)...]), offset: offset)
+            return
+        }
+        let text = first.text[left] + replacement + (splitSuffix ? suffix.plainLines : suffix)
+        let split = newline && a.row == b.row && !inCode
         let child = start > 0 && a.controls.parent && !a.controls.collapsed
         let op: Edit = split ? (child ? .splitChild : .split) : .replace
         perform(op, range: a.row...b.row, text: String(text), offset: offset)
@@ -76,6 +85,7 @@ extension OutlineEditor {
     override func insertNewline(_ sender: Any?) {
         finishComposition()
         if isOutlineMode { newRow(sender); return }
+        if insertCodeLine() { return }
         let range = selectedRange()
         let line = lines[line(at: range.location)]
         let row = outline.rows[line.row]
@@ -122,7 +132,7 @@ extension OutlineEditor {
 
     // A paste inserts once at the first selection. Delete leaves the caret at the last.
     // Build each affected paragraph from the original UTF-16 buffer before changing the tree.
-    func editSelections(_ ranges: [NSRange], pasting value: String? = nil, styles: [RowStyle] = []) {
+    func editSelections(_ ranges: [NSRange], pasting value: String? = nil, styles: [PastedRow] = []) {
         guard isEditable, composition.pending == nil, let primary = ranges.first, let storage = textStorage,
               validSelection(ranges, in: storage.mutableString), !ranges.contains(where: protect) else { return }
         let parts = (value ?? "").split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
@@ -165,7 +175,7 @@ extension OutlineEditor {
             let tree = styles.count == parts.count && ranges.count == 1
                 ? try applyingPasteStyles(styles, to: edited, at: primary) : edited
             var offset = primary.location - first.start + (parts.last?.utf16.count ?? 0)
-            if parts.count > 1, let row = tree.rows.first(where: { $0.id == id }) {
+            if parts.count > 1 || styles.first?.code != nil, let row = tree.rows.first(where: { $0.id == id }) {
                 offset = row.text.utf16.count - suffix.utf16.count
                 assert(offset >= 0)
             }
@@ -233,6 +243,10 @@ extension OutlineEditor {
             return
         }
         let row = lines[i].row
+        if outline.rows[row].style == .code && outline.rows[row].text.contains("\u{2028}") {
+            unwrapCode(at: row)
+            return
+        }
         if outline.rows[row].style != .normal {
             changeStyle(.normal, at: row)
             return

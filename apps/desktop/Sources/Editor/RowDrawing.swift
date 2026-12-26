@@ -33,11 +33,13 @@ extension OutlineEditor {
             }
             return RowLayout(index: i, id: item.id, depth: item.depth - base,
                 first: start, last: end, origin: origin, fragment: extra ? nil : fragment,
-                controls: controls, backArrowCenter: backArrowCenter)
+                controls: controls, language: item.language, backArrowCenter: backArrowCenter, right: textRight)
         }
         guard parts.count > 1, last.characterRange.length == 0 else { return [row(index, first, last)] }
-        let primary = row(index, first, parts[parts.count - 2])
         let tail = displayLine(at: textStorage?.length ?? offset)
+        // A final soft break belongs to the code block, even when its last line is empty.
+        if tail == index, lines[index].controls.style == .code { return [row(index, first, last)] }
+        let primary = row(index, first, parts[parts.count - 2])
         return tail > index ? [primary, row(tail, last, last, extra: true)] : [primary]
     }
 

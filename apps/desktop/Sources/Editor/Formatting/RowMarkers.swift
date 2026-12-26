@@ -29,6 +29,7 @@ extension RowLayout.Controls {
     var markerWidth: CGFloat {
         switch style {
         case .checked, .unchecked: 26
+        case .code: 14
         case .quote: 16
         case .numbered: 26 + CGFloat(max(0, String(number).count - 1)) * 10
         default: 0
