@@ -1,4 +1,6 @@
 """Publish verified release assets, then assemble both channels for a single Pages deployment."""
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -96,3 +98,7 @@ if __name__ == "__main__":
         sys.exit("릴리스 대상 저장소와 태그를 확인하세요.")
     pages = api(f"repos/{REPO}/releases?per_page=100", "--paginate", "--slurp")
     prepare(sys.argv[1], int(sys.argv[2]), [release for page in pages for release in page])
+
+    digests = {p.parent.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in PAGES.glob("*/" + FEED)}
+    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        print("digests=" + json.dumps(digests), file=output)

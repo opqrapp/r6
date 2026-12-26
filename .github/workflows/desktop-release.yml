@@ -129,6 +129,8 @@ jobs:
       actions: read
     outputs:
       published_attempt: ${{ github.run_attempt }}
+      artifact: ${{ steps.site.outputs.artifact_id }}
+      digests: ${{ steps.feeds.outputs.digests }}
     steps:
       - *checkout
       - *verify
@@ -138,11 +140,13 @@ jobs:
           merge-multiple: true
           path: dist/release/assets/
       - name: 릴리스 배포 파일 대조 및 두 채널의 피드 생성
+        id: feeds
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_NUMBER: ${{ steps.release.outputs.build }}
         run: python3 script/desktop/publish.py "$GITHUB_REF_NAME" "$BUILD_NUMBER"
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        id: site
         with:
           name: github-pages-${{ github.run_attempt }}
           path: dist/release/pages/
@@ -150,20 +154,24 @@ jobs:
   pages:
     needs: publish
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      url: https://opqrapp.github.io/r6/
     steps:
       - name: 과거 피드로 되돌리는 재배포 차단
         if: needs.publish.outputs.published_attempt != github.run_attempt
         run: |
           echo "::error::두 채널의 최신 피드를 준비하도록 publish 작업부터 다시 실행하세요."
           exit 1
-      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-        id: deploy
-        with:
-          artifact_name: github-pages-${{ github.run_attempt }}
+      - *checkout
+      - name: 두 채널의 피드 게시 및 공개 주소 검증
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_ARTIFACT: ${{ needs.publish.outputs.artifact }}
+          FEED_DIGESTS: ${{ needs.publish.outputs.digests }}
+        run: python3 -I script/desktop/pages.py
