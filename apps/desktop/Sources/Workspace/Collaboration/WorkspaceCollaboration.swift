@@ -46,7 +46,7 @@ final class WorkspaceCollaboration {
             var nextCatalogCheck: TimeInterval = 0
             var failures = 0
             while !Task.isCancelled {
-                guard let self, let owner = self.owner else { return }
+                guard let self, let owner = self.owner, let library = self.library else { return }
                 let now = ProcessInfo.processInfo.systemUptime
                 if now >= nextCatalogCheck, owner.windowIsActive {
                     // Invitations must also appear while no document is open.
@@ -60,11 +60,12 @@ final class WorkspaceCollaboration {
                 do {
                     if let here = ui.snapshot(for: owner, anchored: supportsAnchors && collaborating),
                        here != last || now - lastSent >= heartbeat {
+                        let revision = library.accessRevision
                         let page = try await api.presence(here, in: workspace)
                         try Task.checkCancellation()
                         supportsAnchors = page.supportsAnchors == true
                         if owner.currentID == here.documentID {
-                            update(page, in: owner)
+                            receivePresence(page, since: revision)
                             lastSent = now
                             last = here
                         }
@@ -92,8 +93,10 @@ final class WorkspaceCollaboration {
         }
     }
 
-    private func update(_ page: PresencePage, in owner: WorkspaceWindow) {
-        changeRole(page.role, inherited: page.inherited)
+    func receivePresence(_ page: PresencePage, since revision: UInt64) {
+        guard let owner, let library else { return }
+        // Peer locations remain useful even when a newer grant supersedes the role.
+        if revision == library.accessRevision { changeRole(page.role, inherited: page.inherited) }
         owner.detail.presence.update(peers: page.participants, in: owner)
         if page.seq != lastSequence, !owner.store.hasPendingWrite, let cursor = try? owner.store.syncCursor() {
             lastSequence = page.seq

@@ -17,7 +17,7 @@ final class WorkspaceLibrary {
     private var items: [WorkspaceCopy] = []
     private var opening = Set<String>()
     // A permission change from a live window takes precedence over an older catalog read.
-    private var accessRevision: UInt64 = 0
+    private(set) var accessRevision: UInt64 = 0
     private(set) var available: [AccountWorkspace] = []
     private(set) var trash: [AccountWorkspace] = []
     private(set) var offline: Bool
@@ -298,7 +298,11 @@ final class WorkspaceLibrary {
             }
             _ = try binding(for: remote)
             // A preview response may arrive after a newer revocation.
-            if restoreAccess { denied.remove(id) }
+            if restoreAccess {
+                // Confirming the same role also supersedes any earlier presence response.
+                accessRevision += 1
+                denied.remove(id)
+            }
             return remote
         } catch AccountError.notFound, AccountError.rejected(403) {
             try Task.checkCancellation()

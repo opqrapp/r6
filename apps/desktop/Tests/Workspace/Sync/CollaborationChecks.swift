@@ -78,8 +78,22 @@ func checkCollaboration(library: WorkspaceLibrary, directory: URL) async throws 
     try await checkSameBlockPresence(host, client)
     try await checkLiveBoundary(host, client, first: local, second: remote)
     try await checkConcurrentCollaborators(host, client, owner: library, scope: scope, directory: directory)
+    guard let location = client.detail.presence.snapshot(for: client) else { throw SyncFailure.invalid }
+    let revision = invited.accessRevision
+    let pending = try await second.presence(location, in: choice.id)
+    guard pending.role == .editor else { throw SyncFailure.invalid }
     _ = try await library.api.share(scope, with: member.email, as: .viewer, existing: member.userID)
     try await eventuallyShared("편집 중 권한 회수") { !remote.isEditable && !client.syncUI.comments.canPost }
+    client.collaboration.receivePresence(pending, since: revision)
+    guard !remote.isEditable, !client.canEdit, !client.syncUI.comments.canPost else {
+        throw WorkspaceIssue("늦게 도착한 접속 상태가 회수된 편집 권한을 되살렸습니다.")
+    }
+    let beforeConfirmation = invited.accessRevision
+    await client.collaboration.verifyAccess()
+    client.collaboration.receivePresence(pending, since: beforeConfirmation)
+    guard !client.canEdit else {
+        throw WorkspaceIssue("재확인한 보기 전용 권한이 이전 응답으로 덮어써졌습니다.")
+    }
     let cached = try WorkspaceLibrary(api: second, profile: invited.profile, offline: true)
     guard cached.access(for: received.binding, at: received.store.url)?.role == .viewer else {
         throw WorkspaceIssue("오프라인 열람 권한이 저장되지 않았습니다.")
