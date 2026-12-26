@@ -169,7 +169,8 @@ func newHandler(root string, localOnly bool) (*server, error) {
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if s.worktreeKey != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-R6-Worktree")), []byte(s.worktreeKey)) != 1 {
+	if s.worktreeKey != "" && (len(r.Header.Values("X-R6-Worktree")) != 1 ||
+		subtle.ConstantTimeCompare([]byte(r.Header.Get("X-R6-Worktree")), []byte(s.worktreeKey)) != 1) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		fail(w, http.StatusUnauthorized, "unauthorized")
 		return
@@ -185,9 +186,16 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusServiceUnavailable, "busy")
 		return
 	}
-	if r.URL.Path == "/v1/auth/google/start" || r.URL.Path == "/v1/auth/google/finish" {
+	worktreeLogin := r.Method == http.MethodPost && r.URL.Path == "/v1/auth/worktree" &&
+		s.localOnly && validToken(s.worktreeKey)
+	if worktreeLogin || r.URL.Path == "/v1/auth/google/start" || r.URL.Path == "/v1/auth/google/finish" {
 		if !s.limits.accept("login", 120) {
 			limited(w)
+			return
+		}
+		if worktreeLogin {
+			// Google.Finish rejects empty subjects. Reserve the empty subject for this local account.
+			s.issueSession(w, r, auth.Identity{Subject: "", Email: "worktree@example.invalid"})
 			return
 		}
 	} else {

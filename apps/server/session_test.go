@@ -104,3 +104,63 @@ func TestAdmissionBounds(t *testing.T) {
 	expect(t, call(h, "POST", "/v1/auth/google/start", "{}"), 429)
 	expect(t, requestAs(h, probeToken, "GET", "/internal/status?wait=0", ""), 200)
 }
+
+func TestLocalWorktreeLogin(t *testing.T) {
+	const path = "/v1/auth/worktree"
+	h := serve(t, t.TempDir())
+	local, err := newHandler(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local.catalog = h.catalog
+	request := func(s *server, method, path, token string, keys ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, nil)
+		for _, key := range keys {
+			r.Header.Add("X-R6-Worktree", key)
+		}
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w
+	}
+	// Neither the normal server nor a sync-enabled worktree can issue local sessions.
+	for _, key := range []string{"", thirdToken} {
+		h.worktreeKey = key
+		expect(t, request(h, "POST", path, "", thirdToken), 401)
+		expect(t, request(h, "POST", path, testToken, thirdToken), 404)
+	}
+	expect(t, request(local, "POST", path, ""), 401)
+	local.worktreeKey = "short"
+	expect(t, request(local, "POST", path, "", "short"), 401)
+	local.worktreeKey = thirdToken
+	expect(t, request(local, "POST", path, ""), 401)
+	expect(t, request(local, "POST", path, "", otherToken), 401)
+	expect(t, request(local, "POST", path, "", thirdToken, otherToken), 401)
+	expect(t, request(local, "GET", path, "", thirdToken), 401)
+	expect(t, request(local, "GET", "/v1/me", "", thirdToken), 401)
+
+	account := login(t, local, "a", testToken)
+	var previous sessionResponse
+	for i := range 2 {
+		var session sessionResponse
+		raw := expect(t, request(local, "POST", path, "", thirdToken), 200)
+		if err := json.Unmarshal([]byte(raw), &session); err != nil || session.UserID == account.UserID ||
+			!validToken(session.SessionToken) || !session.ExpiresAt.After(time.Now()) {
+			t.Fatal("missing or invalid local session")
+		}
+		if i > 0 && (session.UserID != previous.UserID || session.SessionToken == previous.SessionToken) {
+			t.Fatal("expected a fresh session for the same worktree account")
+		}
+		var profile catalog.Profile
+		raw = expect(t, request(local, "GET", "/v1/me", session.SessionToken, thirdToken), 200)
+		if err := json.Unmarshal([]byte(raw), &profile); err != nil || profile.UserID != session.UserID ||
+			profile.Email != "worktree@example.invalid" || profile.PersonalOrganizationID == "" {
+			t.Fatal("missing local profile or organization")
+		}
+		expect(t, request(local, "DELETE", "/v1/session", session.SessionToken, thirdToken), 204)
+		expect(t, request(local, "GET", "/v1/me", session.SessionToken, thirdToken), 401)
+		previous = session
+	}
+}

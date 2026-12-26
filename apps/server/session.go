@@ -135,6 +135,10 @@ func (s *server) finish(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "login-rejected")
 		return
 	}
+	s.issueSession(w, r, identity)
+}
+
+func (s *server) issueSession(w http.ResponseWriter, r *http.Request, identity auth.Identity) {
 	now := time.Now().UTC().Truncate(time.Second)
 	token := auth.Secret()
 	expiry := now.Add(30 * 24 * time.Hour)

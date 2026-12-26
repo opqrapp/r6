@@ -94,8 +94,8 @@ type Organization struct {
 	Role string `json:"role"`
 }
 
-// Login is called only with a verified Google subject. One immediate transaction
-// serializes concurrent first sign-ins and never restores a removed membership.
+// Login accepts a verified Google subject or the local worktree's reserved empty subject.
+// One immediate transaction serializes first sign-ins and never restores a removed membership.
 func (s *Store) Login(ctx context.Context, sub, email, token string, now, expires time.Time) (string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

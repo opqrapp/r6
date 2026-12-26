@@ -53,7 +53,9 @@ Litestream 0.5.21 실행 파일 경로를 `LITESTREAM_BIN`에 지정하고 `apps
 
 ## HTTP 계약
 
-로그인 두 요청 외에는 `Authorization: Bearer <r6 세션 토큰>`이 필요합니다. Google 토큰은 서버에 저장하지 않습니다. 기기 세션의 유효 기간은 30일입니다. 앱은 로그인마다 새로 발급된 기기 세션을 키체인에 보관합니다.
+로그인 요청 외에는 `Authorization: Bearer <r6 세션 토큰>`이 필요합니다. Google 토큰은 서버에 저장하지 않습니다. 기기 세션의 유효 기간은 30일입니다. 앱은 Google 로그인으로 발급된 기기 세션을 키체인에 보관합니다.
+
+로컬 편집용 전용 서버(`-worktree -local-only`)에서만 `POST /v1/auth/worktree`로 개발 계정 세션을 발급합니다. 모든 요청에 앱 실행마다 바뀌는 `X-R6-Worktree` 값이 필요합니다. 서버가 정한 개발 계정은 Google 계정과 별개의 개인 조직을 사용합니다.
 
 | 메서드와 경로 | 동작 |
 | --- | --- |
