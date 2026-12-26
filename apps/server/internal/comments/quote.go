@@ -9,8 +9,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/clipperhouse/uax29/v2/graphemes"
-	"golang.org/x/text/unicode/norm"
 	"modernc.org/sqlite"
+
+	"r6/server/internal/canonical"
 )
 
 const contextCharacters = 16
@@ -24,7 +25,7 @@ func init() {
 			if !ok {
 				return nil, errors.New("invalid quote text")
 			}
-			return norm.NFC.String(text), nil
+			return canonical.NFC(text), nil
 		})
 	sqlite.MustRegisterDeterministicScalarFunction("r6_quote_start", 3,
 		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
@@ -55,16 +56,18 @@ type quoteSearch struct {
 	Segment
 	original, normalized string
 	suffixBytes          int
+	contextStart         int64
 }
 
 // Keep the original context's starting position while comparing in NFC.
 // The recipient indexes the current, unmodified row in UTF-16.
 func (s Segment) projectedStart(body, normalized string) int64 {
 	suffixBytes := len(s.Suffix)
-	start := *s.Start - utf16Units(s.Prefix)
-	s.Prefix = norm.NFC.String(s.Prefix)
-	s.Quote = norm.NFC.String(s.Quote)
-	s.Suffix = norm.NFC.String(s.Suffix)
+	contextStart := *s.Start - utf16Units(s.Prefix)
+	start := contextStart
+	s.Prefix = canonical.NFC(s.Prefix)
+	s.Quote = canonical.NFC(s.Quote)
+	s.Suffix = canonical.NFC(s.Suffix)
 	if normalized == "" {
 		normalized = body
 	} else if start > 0 {
@@ -72,7 +75,7 @@ func (s Segment) projectedStart(body, normalized string) int64 {
 	}
 	start += utf16Units(s.Prefix)
 	s.Start = &start
-	search := quoteSearch{s, body, normalized, suffixBytes}
+	search := quoteSearch{s, body, normalized, suffixBytes, contextStart}
 	at := search.originalIndex(search.snapshotIndex())
 	if at < 0 {
 		return -1
@@ -153,7 +156,7 @@ func (s quoteSearch) fullSuffix(end int) bool {
 		return true
 	}
 	// Only consider a decomposed next syllable if the matched suffix also shrank.
-	if len(norm.NFD.String(next.Value())) <= remaining {
+	if decomposedBytes(next.Value()) <= remaining {
 		return false
 	}
 	start := s.originalIndex(end - len(s.Suffix))
@@ -185,10 +188,6 @@ func (s quoteSearch) snapshotIndex() int {
 	}
 	right := s.Quote + s.Suffix
 	samePrefix := remaining == 0 && strings.HasSuffix(body[:pos], s.Prefix)
-	if samePrefix && strings.HasPrefix(body[pos:], right) &&
-		wholeGraphemes(body, pos-len(s.Prefix), pos, pos+len(s.Quote), pos+len(right)) {
-		return pos
-	}
 	return s.movedIndex(right, pos, samePrefix, remaining == 0)
 }
 
@@ -212,9 +211,13 @@ func (s quoteSearch) movedIndex(right string, pos int, samePrefix, aligned bool)
 		*s.Start == utf16Units(s.Prefix) {
 		return checked(len(body) - len(right))
 	}
-	sameQuote := aligned && strings.HasPrefix(tail, s.Quote) && wholeGraphemes(body, pos, pos+len(s.Quote))
-	if !sameQuote && samePrefix && (s.Prefix != "" || pos == 0) && s.joinedAtStart(tail) {
-		return -1
+	if samePrefix {
+		if at, decided := s.atPrefix(pos, right); decided {
+			return at
+		}
+	}
+	if at, found := s.recomposedContext(right); found {
+		return at
 	}
 	if at := uniqueSnippet(body, full); at >= 0 {
 		// The outer boundaries are known. Check the quote inside the matched window.
@@ -223,6 +226,7 @@ func (s quoteSearch) movedIndex(right string, pos int, samePrefix, aligned bool)
 		}
 		return at + len(s.Prefix)
 	}
+	sameQuote := aligned && strings.HasPrefix(tail, s.Quote) && wholeGraphemes(body, pos, pos+len(s.Quote))
 	if s.shiftedDeletion(pos, sameQuote) {
 		return -1
 	}
@@ -308,19 +312,36 @@ func uniqueSnippet(body, part string) int {
 	return match
 }
 
-func (s quoteSearch) joinedAtStart(tail string) bool {
-	// A short suffix reaches the end of the row. Matching a space or
-	// punctuation in the middle can just mean that it was inserted.
-	if tail == s.Suffix {
-		return true
+// The captured prefix ends at pos. Only an intact right side or an
+// entire suffix pasted before it locates the quote unambiguously.
+func (s quoteSearch) atPrefix(pos int, right string) (int, bool) {
+	body := s.normalized
+	begin := pos - len(s.Prefix)
+	tail := body[pos:]
+	if strings.HasPrefix(tail, right) && wholeGraphemes(body, begin, pos, pos+len(s.Quote), pos+len(right)) {
+		return pos, true
 	}
 	rest, joined := strings.CutPrefix(tail, s.Suffix)
-	if !joined || !s.fullSuffix(len(s.normalized)-len(rest)) {
-		return false
+	if !joined || (s.Prefix == "" && pos != 0) {
+		return -1, false
 	}
-	// Pasting the entire suffix before an intact quote also joins the neighbours.
-	after, shifted := strings.CutPrefix(rest, s.Quote)
-	return !shifted || !strings.HasPrefix(after, s.Suffix)
+	end := pos + len(s.Suffix)
+	if !wholeGraphemes(body, begin, pos, end) {
+		return -1, false
+	}
+	if s.Suffix != "" && strings.HasPrefix(rest, right) &&
+		wholeGraphemes(body, end+len(s.Quote), end+len(right)) {
+		return end, true
+	}
+	// A copy at the start of a complete suffix belongs to that suffix.
+	// A shortened row can still keep a unique one-sided match.
+	if s.fullSuffix(end) {
+		return -1, true
+	}
+	if rest != "" || (strings.HasPrefix(tail, s.Quote) && !strings.Contains(body, s.Prefix+right)) {
+		return -1, false
+	}
+	return -1, true
 }
 
 // When a prior insertion also moved the deletion, a surviving quote can
