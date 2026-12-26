@@ -1,27 +1,32 @@
 package comments
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"golang.org/x/text/unicode/norm"
+)
 
 func TestProjectedQuoteMatchesOriginalContext(t *testing.T) {
 	const original = "가 일정 확인 · 나 일정 마감"
 	const insertion = "👩‍💻 앞입력 "
 	start := int64(12)
 	s := Segment{Prefix: "가 일정 확인 · 나 ", Quote: "일정", Suffix: " 마감", Start: &start}
-	shifted := len(insertion + s.Prefix)
+	shifted := utf16Units(insertion + s.Prefix)
 	for _, tc := range []struct {
 		name, body string
-		want       int
+		want       int64
 	}{
 		{"moved", insertion + original, shifted},
 		{"prefix only", insertion + "가 일정 확인 · 나 일정 내일", shifted},
 		{"suffix only", insertion + "가 일정 확인 · 다 일정 마감", shifted},
 		{"ambiguous", insertion + original + original + original, -1},
-		{"exact position", original + original, len(s.Prefix)},
+		{"exact position", original + original, utf16Units(s.Prefix)},
 		{"conflicting sides", insertion + "가 일정 확인 · 나 일정 내일, 다시 일정 마감", -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := s.snapshotIndex(tc.body); got != tc.want {
-				t.Fatalf("quote byte index %d, want %d", got, tc.want)
+			if got := s.projectedStart(tc.body, ""); got != tc.want {
+				t.Fatalf("quote UTF-16 index %d, want %d", got, tc.want)
 			}
 		})
 	}
@@ -30,8 +35,8 @@ func TestProjectedQuoteMatchesOriginalContext(t *testing.T) {
 func TestTrimmedQuotePrefersOriginalOffset(t *testing.T) {
 	start := int64(2)
 	s := Segment{Prefix: "가가", Quote: "가", Suffix: "가가", Start: &start}
-	if got := s.snapshotIndex("가가가가"); got != len(s.Prefix) {
-		t.Fatalf("quote moved despite intact prefix, got byte index %d", got)
+	if got := s.projectedStart("가가가가", ""); got != utf16Units(s.Prefix) {
+		t.Fatalf("quote moved despite intact prefix, got UTF-16 index %d", got)
 	}
 }
 
@@ -111,6 +116,7 @@ func TestProjectedQuoteIgnoresPartialCopies(t *testing.T) {
 		{"two remaining", "", "👩", "", "👩‍💻 그림 / 👩 👩", -1},
 		{"deleted with distant copy", "그 ", "👩", " 끝", "그  끝 / 👩‍💻 👩", -1},
 		{"overlapping copies", "", "aa", "", "xaaa", -1},
+		{"empty suffix before long emoji", "", "한", "", strings.Repeat("👩‍", 20) + "👩한", 62},
 		// An intact copy of the entire context can still split a grapheme inside it.
 		{"partial start in moved context", "🇰", "🇷", " 끝", "앞 🇰🇷 끝", -1},
 		{"partial end in moved context", "앞 ", "👩", "\u200d💻 끝", "새 앞 👩‍💻 끝", -1},
@@ -121,6 +127,51 @@ func TestProjectedQuoteIgnoresPartialCopies(t *testing.T) {
 			s := Segment{Prefix: tc.prefix, Quote: tc.quote, Suffix: tc.suffix, Start: &start}
 			if got := s.projectedStart(tc.body, ""); got != tc.want {
 				t.Fatalf("quote %q in %q at %d, want %d", tc.quote, tc.body, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestUnchangedShortSuffixBeforeNewText(t *testing.T) {
+	const left = "abcdefghijklm노트 "
+	start := utf16Units(left)
+	suffix := "앞" + strings.Repeat("한", 13)
+	segment := Segment{Start: &start, Prefix: left, Quote: "일정", Suffix: suffix}
+	inserted := left + suffix + "확인 "
+	body := inserted + segment.Quote + suffix
+	if got := segment.projectedStart(body, norm.NFC.String(body)); got != utf16Units(inserted) {
+		t.Fatalf("insertion before a surviving quote at %d, got %d", utf16Units(inserted), got)
+	}
+}
+
+func TestProjectedQuoteAtByteLimit(t *testing.T) {
+	const left = "abcdefghijklm노트 "
+	const quote = "일정"
+	for _, tc := range []struct{ name, suffix, next string }{
+		{"emoji", strings.Repeat("🧑🏿‍🚀", 8), "🧑🏿‍🚀"},
+		{"spaces", strings.Repeat(" ", contextCharacters), " "},
+		{"decomposed", "앞" + strings.Repeat("한", 13), "한"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tail := tc.suffix + tc.next
+			before := quote + tail + " / " + left
+			sameLeft := left + quote + " 먼저 / " + left
+			for _, trial := range []struct {
+				lead, body string
+				want       int64
+			}{
+				{before, before + tail, -1},
+				{before, norm.NFC.String(before + tail), -1},
+				{before, norm.NFC.String("앞 " + before + tail), -1},
+				{sameLeft, "앞 " + sameLeft + tail, -1},
+				{before, "앞 " + before + quote + tail, utf16Units("앞 " + before)},
+				{left, "앞 " + left + tc.suffix + quote + tail, utf16Units("앞 " + left + tc.suffix)},
+			} {
+				start := utf16Units(trial.lead)
+				segment := Segment{Start: &start, Prefix: left, Quote: quote, Suffix: tc.suffix}
+				if got := segment.projectedStart(trial.body, norm.NFC.String(trial.body)); got != trial.want {
+					t.Errorf("quote in %q at %d, want %d", trial.body, got, trial.want)
+				}
 			}
 		})
 	}

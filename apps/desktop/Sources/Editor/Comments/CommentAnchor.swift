@@ -98,6 +98,22 @@ struct CommentSegment: Codable, Equatable, Sendable {
         return NSRange(selected.startIndex..<selected.endIndex, in: text)
     }
 
+    // Capture stops before a whole character that would exceed the byte budget.
+    private func fullSuffix(in source: NSString, endingAt end: Int) -> Bool {
+        if suffix.count == Self.contextCharacters || suffix.utf8.count == Self.contextBytes { return true }
+        guard !suffix.isEmpty, end < source.length else { return false }
+        let next = source.rangeOfComposedCharacterSequence(at: end)
+        guard next.location == end else { return false }
+        let character = source.substring(with: next)
+        let remaining = Self.contextBytes - suffix.utf8.count
+        if character.utf8.count > remaining { return true }
+        // If the matched suffix was recomposed, the next syllable may have shrunk too.
+        let text = source as String
+        guard character.decomposedStringWithCanonicalMapping.utf8.count > remaining,
+              let range = Range(next, in: text) else { return false }
+        return text[..<range.lowerBound].suffix(suffix.count).utf8.count < suffix.utf8.count
+    }
+
     // A preceding edit may have moved the gap left by a deletion. Short,
     // repeated fragments alone cannot distinguish that from ordinary typing.
     private func shiftedDeletion(in source: NSString, original: NSString, unique: (String) -> NSRange?) -> Bool {
@@ -109,8 +125,10 @@ struct CommentSegment: Codable, Equatable, Sendable {
         if let kept = anchored(quote, in: source, at: start), NSIntersectionRange(kept, gap).length == 0 {
             return false
         }
-        if suffix.count == Self.contextCharacters, unique(suffix) != nil { return true }
-        return start > prefix.utf16.count && NSMaxRange(gap) == source.length && unique(prefix) != nil
+        let end = NSMaxRange(gap)
+        // The gap is unique even if the suffix overlaps itself. Allow a pasted copy before an intact quote.
+        if fullSuffix(in: source, endingAt: end) { return anchored(quote + suffix, in: source, at: end) == nil }
+        return start > prefix.utf16.count && end == source.length && unique(prefix) != nil
     }
 
     private func match(in text: String) -> NSRange? {
@@ -133,7 +151,7 @@ struct CommentSegment: Codable, Equatable, Sendable {
             // A short suffix must reach the row end, or an inserted space could look like a deletion.
             // Pasting the captured suffix before an intact quote also joins the two neighbours.
             if let gap = anchored(suffix, in: source, at: offset),
-               suffix.count == Self.contextCharacters || NSMaxRange(gap) == source.length,
+               NSMaxRange(gap) == source.length || fullSuffix(in: source, endingAt: NSMaxRange(gap)),
                anchored(quote, in: source, at: offset) == nil,
                anchored(suffix + quote + suffix, in: source, at: offset) == nil { return nil }
         }

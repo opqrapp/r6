@@ -171,6 +171,9 @@ private func checkQuoteMatching() throws {
     let padding = String(repeating: " ", count: 16)
     let padded = capture("주간 회의" + padding, "회의")
     precondition(padded.range(in: "주간 " + padding + "회의" + padding) == NSRange(location: 19, length: 2))
+    precondition(padded.range(in: "앞 주간 " + padding + "회의" + padding) == NSRange(location: 21, length: 2))
+    let longEmoji = String(repeating: "👩‍", count: 20) + "👩"
+    precondition(capture("한", "한").range(in: longEmoji + "한") == NSRange(location: longEmoji.utf16.count, length: 1))
     let gap = " · 🧑🏿‍🚀 긴 문서의 검토 사항을 기록합니다. 다음 항목 "
     let repeated = "일정 완료" + gap + "일정 완료"
     let second = capture(repeated, "일정")
@@ -229,6 +232,26 @@ private func checkQuoteMatching() throws {
     let preceding = "한 건 abcdefghijkl한xyz"
     let removed = capture(preceding + "한 건", "한")
     precondition(removed.range(in: (preceding + " 건").decomposedStringWithCanonicalMapping) == nil)
+
+    // The next whole character can exceed 128 bytes before the 16-character limit.
+    let contextLeft = "abcdefghijklm노트 "
+    for trailing in [String(repeating: "🧑🏿‍🚀", count: 9), "앞" + String(repeating: syllable, count: 14)] {
+        let lead = "일정" + trailing + " / " + contextLeft
+        let part = capture(lead + "일정" + trailing, "일정")
+        precondition(part.suffix.utf8.count == 120)
+        precondition(part.range(in: lead + trailing) == nil)
+        let composed = (lead + trailing).precomposedStringWithCanonicalMapping
+        precondition(part.range(in: composed) == nil && part.range(in: "앞 " + composed) == nil)
+        let other = contextLeft + "일정 먼저 / " + contextLeft
+        precondition(capture(other + "일정" + trailing, "일정").range(in: "앞 " + other + trailing) == nil)
+        let moved = "앞 " + lead + "일정" + trailing
+        precondition(part.range(in: moved) == (moved as NSString).range(of: "일정", options: .backwards))
+    }
+
+    let short = "앞" + String(repeating: syllable, count: 13)
+    let originalShort = capture(contextLeft + "일정" + short, "일정")
+    let insertedShort = contextLeft + short + "확인 "
+    precondition(originalShort.range(in: insertedShort + "일정" + short)?.location == insertedShort.utf16.count)
 
     let emoji = String(repeating: "👩🏽‍💻", count: 20)
     let bounded = capture(emoji + "보고서" + emoji, "보고서")

@@ -51,9 +51,16 @@ func utf16Units(text string) int64 {
 	return n
 }
 
+type quoteSearch struct {
+	Segment
+	original, normalized string
+	suffixBytes          int
+}
+
 // Keep the original context's starting position while comparing in NFC.
 // The recipient indexes the current, unmodified row in UTF-16.
 func (s Segment) projectedStart(body, normalized string) int64 {
+	suffixBytes := len(s.Suffix)
 	start := *s.Start - utf16Units(s.Prefix)
 	s.Prefix = norm.NFC.String(s.Prefix)
 	s.Quote = norm.NFC.String(s.Quote)
@@ -65,22 +72,27 @@ func (s Segment) projectedStart(body, normalized string) int64 {
 	}
 	start += utf16Units(s.Prefix)
 	s.Start = &start
-	at := s.snapshotIndex(normalized)
+	search := quoteSearch{s, body, normalized, suffixBytes}
+	at := search.originalIndex(search.snapshotIndex())
 	if at < 0 {
 		return -1
 	}
-	if normalized == body {
-		return utf16Units(body[:at])
+	return utf16Units(body[:at])
+}
+
+func (s quoteSearch) originalIndex(at int) int {
+	if at < 0 || s.normalized == s.original {
+		return at
 	}
 	var it norm.Iter
-	it.InitString(norm.NFC, body)
+	it.InitString(norm.NFC, s.original)
 	for !it.Done() && at > 0 {
 		at -= len(it.Next())
 	}
 	if at != 0 {
 		return -1
 	}
-	return utf16Units(body[:it.Pos()])
+	return it.Pos()
 }
 
 // A cursor checks successive byte offsets without rescanning the row.
@@ -107,7 +119,6 @@ func wholeGraphemes(body string, offsets ...int) bool {
 	return true
 }
 
-// CommentSegment.capture limits neighbours to 16 Characters or 128 bytes.
 func fullContext(text string) bool {
 	it := graphemes.FromString(text)
 	for range contextCharacters {
@@ -116,6 +127,35 @@ func fullContext(text string) bool {
 		}
 	}
 	return !it.Next()
+}
+
+// Capture stops at 16 characters or before the next whole character would
+// exceed 128 bytes. Measure both parts before NFC shortens decomposed text.
+func (s quoteSearch) fullSuffix(end int) bool {
+	if s.Suffix == "" {
+		return false
+	}
+	if s.suffixBytes == contextBytes || fullContext(s.Suffix) {
+		return true
+	}
+	index := s.originalIndex(end)
+	if index < 0 {
+		return false
+	}
+	next := graphemes.FromString(s.original[index:])
+	if !next.Next() {
+		return false
+	}
+	remaining := contextBytes - s.suffixBytes
+	if next.End() > remaining {
+		return true
+	}
+	// Only consider a decomposed next syllable if the matched suffix also shrank.
+	if len(norm.NFD.String(next.Value())) <= remaining {
+		return false
+	}
+	start := s.originalIndex(end - len(s.Suffix))
+	return start >= 0 && index-start < s.suffixBytes
 }
 
 // A bounded context can follow decomposed text outside the captured prefix.
@@ -134,7 +174,8 @@ func normalizedOffset(body string, offset int64) int64 {
 
 // Match the original neighbours before stripping them for a new reader.
 // A bare quote at the old offset may now refer to a different occurrence.
-func (s Segment) snapshotIndex(body string) int {
+func (s quoteSearch) snapshotIndex() int {
+	body := s.normalized
 	remaining, pos := *s.Start, 0
 	for remaining > 0 && pos < len(body) {
 		r, n := utf8.DecodeRuneInString(body[pos:])
@@ -147,10 +188,11 @@ func (s Segment) snapshotIndex(body string) int {
 		wholeGraphemes(body, pos-len(s.Prefix), pos, pos+len(s.Quote), pos+len(right)) {
 		return pos
 	}
-	return s.movedIndex(body, right, pos, samePrefix, remaining == 0)
+	return s.movedIndex(right, pos, samePrefix, remaining == 0)
 }
 
-func (s Segment) movedIndex(body, right string, pos int, samePrefix, aligned bool) int {
+func (s quoteSearch) movedIndex(right string, pos int, samePrefix, aligned bool) int {
+	body := s.normalized
 	full := s.Prefix + right
 	// A trimmed or one-sided match still needs both quote boundaries checked.
 	checked := func(at int) int {
@@ -180,7 +222,7 @@ func (s Segment) movedIndex(body, right string, pos int, samePrefix, aligned boo
 		}
 		return at + len(s.Prefix)
 	}
-	if s.shiftedDeletion(body, pos, sameQuote) {
+	if s.shiftedDeletion(pos, sameQuote) {
 		return -1
 	}
 	// As in CommentSegment.match, accept one surviving side only if it
@@ -265,14 +307,14 @@ func uniqueSnippet(body, part string) int {
 	return match
 }
 
-func (s Segment) joinedAtStart(tail string) bool {
+func (s quoteSearch) joinedAtStart(tail string) bool {
 	// A short suffix reaches the end of the row. Matching a space or
 	// punctuation in the middle can just mean that it was inserted.
 	if tail == s.Suffix {
 		return true
 	}
 	rest, joined := strings.CutPrefix(tail, s.Suffix)
-	if !joined || !fullContext(s.Suffix) {
+	if !joined || !s.fullSuffix(len(s.normalized)-len(rest)) {
 		return false
 	}
 	// Pasting the entire suffix before an intact quote also joins the neighbours.
@@ -281,8 +323,9 @@ func (s Segment) joinedAtStart(tail string) bool {
 }
 
 // When a prior insertion also moved the deletion, a surviving quote can
-// match one side somewhere else. Require a unique, complete side of context.
-func (s Segment) shiftedDeletion(body string, pos int, sameQuote bool) bool {
+// match one side somewhere else. Only trust a unique gap with a complete side.
+func (s quoteSearch) shiftedDeletion(pos int, sameQuote bool) bool {
+	body := s.normalized
 	if s.Prefix == "" || s.Suffix == "" {
 		return false
 	}
@@ -300,8 +343,10 @@ func (s Segment) shiftedDeletion(body string, pos int, sameQuote bool) bool {
 	if strings.Contains(full, joined) || strings.Contains(body, full) {
 		return false
 	}
-	atEnd := gap+len(joined) == len(body)
-	left := atEnd && *s.Start > utf16Units(s.Prefix) && uniqueContext(body, full, s.Prefix) >= 0
-	right := fullContext(s.Suffix) && uniqueContext(body, full, s.Suffix) >= 0
-	return left || right
+	end := gap + len(joined)
+	// A suffix can overlap itself, or be pasted before a surviving quote.
+	if s.fullSuffix(end) {
+		return !strings.HasPrefix(body[end:], s.Quote+s.Suffix)
+	}
+	return end == len(body) && *s.Start > utf16Units(s.Prefix) && uniqueContext(body, full, s.Prefix) >= 0
 }

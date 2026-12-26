@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	MaxRequest = 128 << 10
-	maxText    = 16 << 10
-	pageSize   = 16
+	MaxRequest   = 128 << 10
+	maxText      = 16 << 10
+	contextBytes = 128
+	pageSize     = 16
 )
 
 var (
@@ -156,7 +157,7 @@ func (a Anchor) validate() error {
 	remaining := maxText
 	seen := make(map[string]bool)
 	for _, s := range a.Segments {
-		if len(s.Quote) > remaining || len(s.Prefix) > 128 || len(s.Suffix) > 128 {
+		if len(s.Quote) > remaining || len(s.Prefix) > contextBytes || len(s.Suffix) > contextBytes {
 			return ErrTooLarge
 		}
 		if !validID(s.RowID) || seen[s.RowID] || s.Start == nil || *s.Start < 0 || *s.Start > 64<<20 ||
