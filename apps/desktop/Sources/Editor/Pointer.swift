@@ -22,7 +22,7 @@ extension OutlineEditor {
     @discardableResult
     private func updateHover(at location: NSPoint) -> Bool {
         let point = convert(location, from: nil)
-        // Code headers can extend outside the text fragment.
+        // Code headers can extend above the fragment, including into the top inset.
         if rowDrag == nil, visibleRect.contains(point), codeCursorRects.contains(where: { $0.contains(point) }) {
             setHoveredRow(nil)
             return true
@@ -79,8 +79,7 @@ extension OutlineEditor {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        let point = convert(event.locationInWindow, from: nil)
-        guard let (hit, part) = attachment(at: point) else {
+        guard let (hit, part) = attachment(at: convert(event.locationInWindow, from: nil)) else {
             return super.menu(for: event)
         }
         guard let index = finishComposition(mapping: NSRange(location: hit, length: 1))?.location,

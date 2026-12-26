@@ -12,19 +12,22 @@ enum PresenceActivity: String, Codable, Sendable {
     }
 }
 
-/// Only row identities and UTF-16 positions cross the wire. Marked text stays local.
+/// Atom IDs travel alongside UTF-16 fallbacks. Marked text stays local.
 struct PresenceLocation: Codable, Equatable, Sendable {
     let clientID: String
     let documentID: String
     let rowID: String
-    let offset: Int
+    var offset: Int
     let endRowID: String
-    let endOffset: Int
+    var endOffset: Int
     let outline: Bool
     let viewport: String?
     let activity: PresenceActivity
     var pointerRowID: String?
     var pointerOffset: Int?
+    var anchor: SyncTextAnchor?
+    var endAnchor: SyncTextAnchor?
+    var pointerAnchor: SyncTextAnchor?
 
     var hasSelection: Bool { outline || rowID != endRowID || offset != endOffset }
 
@@ -39,12 +42,17 @@ struct PresenceLocation: Codable, Equatable, Sendable {
         return offsets.contains(offset) && offsets.contains(endOffset)
             && (pointerRowID == nil) == (pointerOffset == nil)
             && offsets.contains(pointerOffset ?? 0)
+            && (pointerAnchor == nil || pointerRowID != nil)
+            && [anchor, endAnchor, pointerAnchor].compactMap { $0 }.allSatisfy { atom in
+                guard let key = atom.key else { return false }
+                return (10...512).contains(key.utf8.count) && key.hasSuffix("8") && RowRank.valid(key)
+            }
             && ids.allSatisfy { UUID(uuidString: $0)?.uuidString == $0 }
     }
 }
 
 struct PresencePeer: Equatable, Sendable {
-    let location: PresenceLocation
+    var location: PresenceLocation
     let userID: String
     let email: String
     let role: String

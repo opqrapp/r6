@@ -8,6 +8,8 @@ final class WorkspacePresence {
     let share = WorkspacePrimaryButton()
     private(set) var account: PresencePerson?
     private(set) var peers: [PresencePeer] = []
+    private var received: [PresencePeer] = []
+    private let cursors = PresenceCursors()
     private(set) var followingID: String?
     private weak var owner: WorkspaceWindow?
     private weak var editor: OutlineEditor?
@@ -59,27 +61,32 @@ final class WorkspacePresence {
         editor = account == nil ? nil : owner.editor
         editor?.presence = self
         lastTarget = nil
+        committed()
         refreshFollowBorder()
     }
 
     private func clear() {
+        received.removeAll()
+        cursors.reset()
         peers.removeAll()
         colors = account.map { [clientID: $0.color] } ?? [:]
         rowIDs = nil
         lastPointer = nil
         interact()
         avatars.refresh()
-        editor?.needsDisplay = true
+        editor?.invalidatePeerOverlays()
     }
 
     func update(peers values: [PresencePeer], in owner: WorkspaceWindow) {
         guard self.owner === owner, let account, let editor, let documentID,
               owner.currentID == documentID, owner.editor === editor else { return }
         var seen = Set([clientID])
-        let next = values.prefix(128).filter {
+        let incoming = values.prefix(128).filter {
             $0.location.documentID == documentID && seen.insert($0.clientID).inserted
         }.sorted { $0.clientID < $1.clientID }
-        if next != peers {
+        if incoming != received {
+            received = incoming
+            let next = incoming.map { cursors.projected($0, in: owner) }
             let changedPeople = !peers.elementsEqual(next, by: { $0.person == $1.person })
             let changedBadges = changedPeople || !peers.elementsEqual(next, by: {
                 $0.location.sameBadge(as: $1.location)
@@ -88,23 +95,49 @@ final class WorkspacePresence {
                 colors = PresencePerson.colors(for: [account] + next.map(\.person))
             }
             peers = next
-            if peers.isEmpty { rowIDs = nil }
+            if peers.isEmpty {
+                rowIDs = nil
+                cursors.reset()
+            }
             if let followingID, !seen.contains(followingID) { stopFollowing() }
             if followingID != nil && changedPeople { refreshFollowBorder() }
             if changedBadges { avatars.refresh() }
-            editor.setNeedsDisplay(editor.visibleRect)
+            editor.invalidatePeerOverlays()
         }
         if let peer = peers.first(where: { $0.clientID == followingID }) { follow(peer) }
         assert(followingID == nil || peers.contains { $0.clientID == followingID })
+    }
+
+    func committed() {
+        cursors.reset()
+        refreshPositions()
+    }
+
+    // Reapply the original anchors even when the other window hasn't moved.
+    private func refreshPositions(row id: String? = nil) {
+        guard !received.isEmpty, let owner, let editor else { return }
+        assert(peers.count == received.count)
+        var changedBadge = false
+        for index in received.indices {
+            let source = received[index].location
+            if let id, source.rowID != id, source.endRowID != id, source.pointerRowID != id { continue }
+            let next = cursors.projected(received[index], in: owner)
+            if !peers[index].location.sameBadge(as: next.location) { changedBadge = true }
+            peers[index] = next
+        }
+        if changedBadge { avatars.refresh() }
+        editor.invalidatePeerOverlays()
+        if let peer = peers.first(where: { $0.clientID == followingID }) { follow(peer) }
     }
 
     func color(for client: String) -> NSColor {
         colors[client] ?? NSColor(srgbRed: 0.33, green: 0.37, blue: 0.43, alpha: 1)
     }
 
-    func snapshot(for owner: WorkspaceWindow) -> PresenceLocation? {
+    func snapshot(for owner: WorkspaceWindow, anchored: Bool = false) -> PresenceLocation? {
         guard self.owner === owner, let editor, owner.editor === editor, let documentID,
-              owner.currentID == documentID, !editor.restoringTree, editor.composition.depth == 0 else { return nil }
+              owner.currentID == documentID, !editor.restoringTree, editor.composition.depth == 0,
+              !anchored || !owner.store.hasPendingWrite else { return nil }
         let now = ProcessInfo.processInfo.systemUptime
         let active = owner.windowIsActive
         let pointer = active ? editor.presencePointer() : nil
@@ -113,7 +146,9 @@ final class WorkspacePresence {
             if pointer != nil { lastInteraction = now }
         }
         let state = activity(active: active, now: now)
-        return editor.location(clientID: clientID, documentID: documentID, activity: state, pointer: pointer)
+        guard let point = editor.location(clientID: clientID, documentID: documentID,
+                                          activity: state, pointer: pointer) else { return nil }
+        return anchored ? cursors.anchored(point, in: owner) : point
     }
 
     func activity(active: Bool, now: TimeInterval) -> PresenceActivity {
@@ -125,6 +160,10 @@ final class WorkspacePresence {
         guard let editor else { return }
         interact()
         lastEdit = lastInteraction
+        var id: String?
+        if case .content(let index, _) = change { id = editor.workspace?.ids[editor.outline.rows[index].id] }
+        cursors.edited(row: id)
+        defer { refreshPositions(row: id) }
         guard rowIDs != nil else { return }
         switch change {
         case .content, .contentRows:

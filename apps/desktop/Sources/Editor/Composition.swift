@@ -118,6 +118,7 @@ extension OutlineEditor {
         change()
         composition.depth -= 1
         commitInput()
+        invalidatePeerOverlays()
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -143,6 +144,7 @@ extension OutlineEditor {
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting flag: Bool) {
         guard composition.pending != nil, composition.depth == 0, hasMarkedText() else {
             super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: flag)
+            invalidatePeerOverlays()
             return
         }
         // AppKit unmarks inside this call. Keep its original UTF-16 offsets valid

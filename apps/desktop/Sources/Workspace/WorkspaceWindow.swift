@@ -36,6 +36,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         let previous = current.editor.workspace
         try current.receive(edit, from: store, revision: revision)
         if current.editor.workspace !== previous { detail.presence.didShowDocument() }
+        else { detail.presence.committed() }
         updateNavigation()
     }
     var onClose: (() -> Void)?
@@ -262,6 +263,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
             entries[index].revision = session.revision
         }
         updateStatus()
+        detail.presence.committed()
         updateNavigation()
     }
 

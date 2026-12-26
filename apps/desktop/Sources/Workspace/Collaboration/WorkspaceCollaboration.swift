@@ -41,6 +41,7 @@ final class WorkspaceCollaboration {
         guard polling == nil, access != nil, let api = library?.api, let workspace else { return }
         polling = Task { [weak self] in
             var last: PresenceLocation?
+            var supportsAnchors = false
             var lastSent = -TimeInterval.infinity
             var nextCatalogCheck: TimeInterval = 0
             var failures = 0
@@ -53,11 +54,15 @@ final class WorkspaceCollaboration {
                     (NSApp.delegate as? WorkspaceApplication)?.checkShares()
                 }
                 let ui = owner.detail.presence
-                let heartbeat = ui.peers.isEmpty || !owner.windowIsActive ? 1.25 : 0.4
+                // A second visible window can be watching the same block without being key.
+                let collaborating = !ui.peers.isEmpty
+                let heartbeat = collaborating ? 0.22 : 1.25
                 do {
-                    if let here = ui.snapshot(for: owner), here != last || now - lastSent >= heartbeat {
+                    if let here = ui.snapshot(for: owner, anchored: supportsAnchors && collaborating),
+                       here != last || now - lastSent >= heartbeat {
                         let page = try await api.presence(here, in: workspace)
                         try Task.checkCancellation()
+                        supportsAnchors = page.supportsAnchors == true
                         if owner.currentID == here.documentID {
                             update(page, in: owner)
                             lastSent = now
@@ -80,7 +85,8 @@ final class WorkspaceCollaboration {
                     last = nil
                     failures = min(5, failures + 1)
                 }
-                let delay: Duration = failures == 0 ? .milliseconds(160) : .seconds(1 << (failures - 1))
+                let interval = ui.peers.isEmpty ? 160 : 80
+                let delay: Duration = failures == 0 ? .milliseconds(interval) : .seconds(1 << (failures - 1))
                 do { try await Task.sleep(for: delay) } catch { return }
             }
         }
@@ -89,11 +95,9 @@ final class WorkspaceCollaboration {
     private func update(_ page: PresencePage, in owner: WorkspaceWindow) {
         changeRole(page.role)
         owner.detail.presence.update(peers: page.participants, in: owner)
-        if page.seq != lastSequence {
+        if page.seq != lastSequence, !owner.store.hasPendingWrite, let cursor = try? owner.store.syncCursor() {
             lastSequence = page.seq
-            if !owner.store.hasPendingWrite, let cursor = try? owner.store.syncCursor(), page.seq > cursor {
-                owner.syncUI.requestChanges()
-            }
+            if page.seq > cursor { owner.syncUI.requestChanges() }
         }
     }
 

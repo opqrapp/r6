@@ -8,7 +8,10 @@ class OutlineEditor: NSTextView {
     var trackSharedEdits = false
     let sharedUndo = SharedUndo()
     var workspaceID: String?
-    weak var presence: WorkspacePresence?
+    private var peerOverlay: PeerOverlay?
+    weak var presence: WorkspacePresence? {
+        didSet { invalidatePeerOverlays() }
+    }
     var onWorkspaceChange: ((WorkspaceChange) -> Void)?
     var onFocusChange: (() -> Void)?
     var onOpenPart: ((WorkspacePart) -> Void)?
@@ -145,6 +148,19 @@ class OutlineEditor: NSTextView {
         rowMotion = nil
     }
 
+    func invalidatePeerOverlays() {
+        guard !restoringTree, composition.depth == 0 else { return }
+        if presence?.peers.isEmpty == false {
+            if peerOverlay == nil { peerOverlay = PeerOverlay() }
+            peerOverlay?.refresh(in: self)
+        } else {
+            guard let peerOverlay else { return }
+            peerOverlay.removeFromSuperview()
+            self.peerOverlay = nil
+        }
+        setNeedsDisplay(visibleRect)
+    }
+
     func present(_ new: Outline, at selection: Selection, motion: RowMotion.Change? = nil,
                  scrollToCaret: Bool = true, reuse: ParagraphReuse = .none,
                  refreshing content: WorkspaceContent? = nil) {
@@ -179,6 +195,7 @@ class OutlineEditor: NSTextView {
         restoringTree = true
         defer {
             restoringTree = false
+            invalidatePeerOverlays()
             if previousFocus != focusID { onFocusChange?() }
         }
         // TextKit lays out the final empty paragraph using typing attributes.
