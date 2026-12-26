@@ -113,6 +113,7 @@ extension OutlineEditor {
     // AppKit expands the selection to whole words. When we handle the multiline
     // replacement ourselves, AppKit reselects those words using their old length.
     override func insertNewline(_ sender: Any?) {
+        if performPageCommand() { return }
         finishComposition()
         if isOutlineMode { newRow(sender); return }
         if insertCodeLine() { return }

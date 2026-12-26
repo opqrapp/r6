@@ -17,6 +17,12 @@ class OutlineEditor: NSTextView {
     }
     var onWorkspaceChange: ((WorkspaceChange) -> Void)?
     var onFocusChange: (() -> Void)?
+    var onCreatePage: ((NSRange) -> Void)? {
+        didSet { if onCreatePage == nil { pageCommand = nil } }
+    }
+    var pageCommand: PageCommandButton? {
+        didSet { oldValue?.removeFromSuperview() }
+    }
     var onOpenPart: ((WorkspacePart) -> Void)?
     var onOpenComment: ((String, CommentPosition) -> Void)?
     var resolveAsset: ((String) -> URL?)?
@@ -40,6 +46,7 @@ class OutlineEditor: NSTextView {
     var isOutlineMode = false {
         didSet {
             guard isOutlineMode != oldValue else { return }
+            pageCommand = nil
             selectingUp = nil
             typingEnd = nil
             selectionHistory.removeAll()
@@ -106,6 +113,7 @@ class OutlineEditor: NSTextView {
     }
 
     override func viewDidMoveToWindow() {
+        pageCommand = nil
         setHoveredRow(nil)
         rowDrag = nil
         stopMotion()
@@ -216,6 +224,7 @@ class OutlineEditor: NSTextView {
     func present(_ new: Outline, at selection: Selection, motion: RowMotion.Change? = nil,
                  scrollToCaret: Bool = true, reuse: ParagraphReuse = .none,
                  refreshing content: WorkspaceContent? = nil) {
+        pageCommand = nil
         rowDrag = nil
         pendingCut = nil
         let transition = motion.flatMap { RowMotion(editor: self, change: $0, previous: rowMotion) }
@@ -229,6 +238,7 @@ class OutlineEditor: NSTextView {
         outline = new
         var caret = selection
         if let content, let branches, let row = new.rows.index(ofID: selection.first) {
+            content.pageTitles = workspace?.pageTitles ?? [:]
             workspace = content
             caret = restoreVisibility(branches, at: row, selection: selection)
         }

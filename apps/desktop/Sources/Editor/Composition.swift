@@ -123,6 +123,7 @@ extension OutlineEditor {
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         guard let replacementRange = replacementRangeForInput(replacementRange) else { return }
+        pageCommand = nil
         withInput {
             super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         }
@@ -130,8 +131,10 @@ extension OutlineEditor {
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
         let trigger = markdownTrigger(in: string, replacing: replacementRange)
+        let slash = pageCommandStart(in: string, replacing: replacementRange)
         guard let replacementRange = replacementRangeForInput(replacementRange) else { return }
         withInput { super.insertText(string, replacementRange: replacementRange) }
+        if let slash { updatePageCommand(at: slash) }
         // Commit the literal trigger first so Undo can restore the entire shortcut.
         if let trigger { applyMarkdown(at: trigger) }
     }
@@ -142,6 +145,9 @@ extension OutlineEditor {
     }
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting flag: Bool) {
+        if pageCommand != nil, composition.depth == 0, composition.pending == nil, ranges != selectedRanges {
+            pageCommand = nil
+        }
         guard composition.pending != nil, composition.depth == 0, hasMarkedText() else {
             super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: flag)
             invalidatePeerOverlays()
@@ -198,6 +204,7 @@ extension OutlineEditor {
         if lastRow == line.row && (code || !text.contains(where: \.isNewline)) {
             composition.pending = nil
             changeText(text, at: line.row, before: before, typing: typing, replacing: range)
+            if let pageCommand { updatePageCommand(at: pageCommand.start) }
             highlighting.committed(line, in: self)
             commentHighlights.committed(line, in: self)
             if suffix == 0, text.isEmpty, selectedRange() == NSRange(location: storage.length, length: 0) {

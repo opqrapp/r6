@@ -144,7 +144,19 @@ extension WorkspaceWindow {
             updateLocation()
             paneView.render(in: self)
         }
-        view.onOpenPart = { [weak self] part in self?.openAttachment(part) }
+        configurePageCommand(in: view)
+        view.refreshPageTitles(paneNames)
+        session.onPageRename = { [weak panes, weak session] title in
+            if let session { panes?.primary?.pageRenamed(session, to: title) }
+        }
+        view.onOpenPart = { [weak self] part in
+            guard let self else { return }
+            if part.type == .link, let target = part.fileID, paneNames[target] != nil {
+                do { try openDocument(target) } catch { showError(error) }
+            } else {
+                openAttachment(part)
+            }
+        }
     }
 
     func activatePane(_ id: UUID, focusEditor: Bool = true) {

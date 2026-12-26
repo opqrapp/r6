@@ -43,6 +43,15 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
             entries[index].revision = session.revision
         }
     }
+
+    func pageRenamed(_ session: DocumentSession, to title: String) {
+        guard panes.session(for: session.id) === session,
+              let index = entries.firstIndex(where: { $0.id == session.id }) else { return }
+        entries[index].name = title
+        publishEntries(entries)
+        refreshChrome(selectID: nil)
+    }
+
     private var lastDocumentKey: String { "r6.document." + store.id }
     var activeEntry: WorkspaceEntry? { entries.first { $0.id == currentID } }
 
@@ -132,7 +141,9 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     func refreshPaneChrome() { refreshChrome(selectID: currentID) }
 
     private func refreshChrome(selectID: String?) {
-        paneNames = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.name) })
+        let documents = entries.lazy.filter { $0.kind == .document }
+        paneNames = Dictionary(uniqueKeysWithValues: documents.map { ($0.id, $0.name) })
+        for session in panes.sessions { session.editor.refreshPageTitles(paneNames) }
         if current != nil { paneView.render(in: self) }
         if selectID != nil { panel.list.deselectAll(nil) }
         if !store.hasPendingWrite { updateNavigation() }
@@ -256,9 +267,12 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     func setEditingAccess() {
-        for editor in paneLayout.panes.compactMap({ panes.contents[$0]?.editor }) where editor.isEditable != canEdit {
-            if !canEdit { editor.finishComposition() }
-            editor.isEditable = canEdit
+        for editor in paneLayout.panes.compactMap({ panes.contents[$0]?.editor }) {
+            if editor.isEditable != canEdit {
+                if !canEdit { editor.finishComposition() }
+                editor.isEditable = canEdit
+            }
+            configurePageCommand(in: editor)
         }
         if detail.canEdit != canEdit { commentUI.editingAccessChanged() }
         detail.canEdit = canEdit

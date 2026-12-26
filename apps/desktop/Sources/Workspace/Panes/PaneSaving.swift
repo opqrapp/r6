@@ -81,7 +81,7 @@ extension WorkspaceWindow {
         for session in panes.sessions { try saveSession(session) }
     }
 
-    private func didSave(_ session: DocumentSession) {
+    func didSave(_ session: DocumentSession) {
         let recovered = saves.failures.removeValue(forKey: session.id) != nil
         for owner in paneWindows {
             owner.recordRevision(session)
