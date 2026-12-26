@@ -57,6 +57,7 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     }
 
     let here = NSRange(location: NSNotFound, length: 0)
+    try await checkBriefViewerRole(second, owner: api, scope: scope, guest: guest)
     let question = first.commentUI.panel.composer
     let selection = NSRange(location: 0, length: 2)
     first.editor?.setSelectedRange(selection)
@@ -125,6 +126,27 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     second.syncUI.stop()
     try await checkShareRemoval(api, scope: scope, member: guest, library: invitee,
                                 store: shared.store, endpoint: receiver)
+}
+
+@MainActor
+private func checkBriefViewerRole(_ client: WorkspaceWindow, owner: AccountAPI, scope: ShareScope,
+                                  guest: ShareMember) async throws {
+    let comments = client.syncUI.comments
+    func directoryRole() -> CollaborationRole? {
+        comments.members.first { $0.userID == guest.userID }?.role
+    }
+    try await awaitComment { directoryRole() == .editor }
+    // Only the comment directory observes the short-lived downgrade between presence polls.
+    client.collaboration.disconnect()
+    _ = try await owner.share(scope, with: guest.email, as: .viewer, existing: guest.userID)
+    comments.refreshMembers()
+    try await awaitComment { !comments.canPost && directoryRole() == .viewer }
+    guard client.canEdit else { throw SyncFailure.invalid }
+
+    _ = try await owner.share(scope, with: guest.email, as: .editor, existing: guest.userID)
+    client.collaboration.start()
+    try await awaitComment { client.canComment && directoryRole() == .editor }
+    print("두 접속 확인 사이에 열람자로 바뀌었다 돌아온 편집자의 댓글 권한 복구 통과")
 }
 
 @MainActor

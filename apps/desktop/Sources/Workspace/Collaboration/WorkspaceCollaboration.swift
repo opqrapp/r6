@@ -107,7 +107,13 @@ final class WorkspaceCollaboration {
     private func changeRole(_ role: CollaborationRole, inherited: Bool?) {
         guard let previous = access, let workspace, let library else { return }
         let grant = CollaborationAccess(role: role, documentID: previous.documentID, inherited: inherited)
-        guard grant != previous else { return }
+        guard grant != previous else {
+            // The comment directory can observe a brief downgrade between two editor heartbeats.
+            if grant.canEdit, let comments = owner?.syncUI.comments, !comments.canPost {
+                comments.refreshMembers()
+            }
+            return
+        }
         apply(grant)
         do { try library.changeAccess(grant, for: workspace) }
         catch { owner?.window?.subtitle = "오프라인 권한을 저장하지 못했습니다. " + error.localizedDescription }
