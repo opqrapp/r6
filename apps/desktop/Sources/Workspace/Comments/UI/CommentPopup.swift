@@ -85,7 +85,13 @@ final class CommentPopup: NSObject {
         guard let source, !panel.isHidden, let editor = owner.editor,
               !editor.restoringTree, editor.composition.pending == nil, !editor.hasMarkedText() else { return }
         let detail = owner.detail
-        guard let rects = editor.commentRects(for: source.anchor, near: source.position) else {
+        var rects = editor.commentRects(for: source.anchor, near: source.position)
+        // A replacement editor may not have drawn its first frame when the scheduled check runs.
+        if afterLayout, rects == nil, editor.visibleRows().isEmpty {
+            editor.textLayoutManager?.textViewportLayoutController.layoutViewport()
+            rects = editor.commentRects(for: source.anchor, near: source.position)
+        }
+        guard let rects else {
             // A remote refresh installs the editor before restoring the viewport.
             if !afterLayout { schedule() }
             else if owner.window?.isVisible == true { onDismiss?() }
