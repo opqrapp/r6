@@ -254,7 +254,16 @@ extension OutlineEditor {
                 // Let TextKit adjust a selection outside the replacement before rebuilding the tree.
                 guard !protect(affected) else { return false }
             } else {
+                let secondary = selectedRange().length == 0 ? selectedRanges.dropFirst() : []
+                let length = storage.length
                 replace(affected, with: encoded)
+                // Rebuilding the tree bypasses TextKit's adjustment of later selections.
+                if let next = secondary.first, NSMaxRange(affected) <= next.rangeValue.location {
+                    let delta = storage.length - length
+                    if delta == encoded.codeLines.utf16.count - affected.length {
+                        shiftSecondarySelections(secondary, after: NSMaxRange(affected), by: delta)
+                    }
+                }
                 return false
             }
         }

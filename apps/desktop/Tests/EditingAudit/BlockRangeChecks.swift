@@ -139,3 +139,32 @@ func checkNestedInput() throws {
     }
     print("중첩 블록 직접 입력·조합 확정 비교 \(cases)건 통과")
 }
+
+// TextKit retains secondary selections when the first range is a caret.
+// Cover the edits for which the outline rebuilds the entire text storage.
+@MainActor
+func checkSecondarySelections() throws {
+    for action in ["insert", "forward", "backward", "paragraphEnd", "wordBack"] {
+        try loadRows([(0, ""), (0, "한글"), (0, "🍎")])
+        let cursor = action == "backward" || action == "wordBack" ? 1 : 0
+        let initial = [NSRange(location: cursor, length: 0), NSRange(location: 4, length: 2)]
+        view.setSelectedRanges(initial.map(NSValue.init(range:)), affinity: .downstream, stillSelecting: false)
+        precondition(view.selectedRanges.map(\.rangeValue) == initial)
+        switch action {
+        case "insert": type("가\r\n나")
+        case "forward": view.deleteForward(nil)
+        case "backward": view.deleteBackward(nil)
+        case "paragraphEnd": view.deleteToEndOfParagraph(nil)
+        default: view.deleteWordBackward(nil)
+        }
+        let expected = action == "insert" ? "가\n나\n한글\n🍎" : "한글\n🍎"
+        let caret = NSRange(location: action == "insert" ? 3 : 0, length: 0)
+        let selected = [caret, (expected as NSString).range(of: "🍎")]
+        precondition(view.string == expected && view.selectedRanges.map(\.rangeValue) == selected, action)
+        view.undo(nil)
+        precondition(view.string == "\n한글\n🍎" && view.selectedRanges.map(\.rangeValue) == initial, action)
+        view.redo(nil)
+        precondition(view.string == expected && view.selectedRanges.map(\.rangeValue) == selected, action)
+    }
+    print("여러 줄 삽입·삭제와 실행 취소·복귀 후 보조 선택 5건 통과")
+}

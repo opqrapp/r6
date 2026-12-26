@@ -133,6 +133,7 @@ case nil:
 case "--blocks" where arguments.count == 1:
     try checkBlockRanges()
     try checkNestedInput()
+    try checkSecondarySelections()
     try checkParagraphPastes()
 case "--crash" where arguments.count == 1:
     try replaceEarlierRow()

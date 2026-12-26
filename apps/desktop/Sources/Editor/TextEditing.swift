@@ -132,7 +132,7 @@ extension OutlineEditor {
         shiftSecondarySelections(secondary, after: range.location, by: 1)
     }
 
-    // Keep the other selections only when Return inserted a break in place.
+    // Keep the other selections only when the edit moved the caret by the expected amount.
     func shiftSecondarySelections(_ secondary: ArraySlice<NSValue>, after position: Int, by length: Int) {
         let caret = selectedRange()
         if !secondary.isEmpty, caret.location == position + length {
