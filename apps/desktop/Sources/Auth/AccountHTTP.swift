@@ -56,7 +56,7 @@ enum AccountHTTP {
     static func send(_ method: String, server: String, path: String, token: String? = nil,
                      query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
         try Task.checkCancellation()
-        guard let base = URL(string: server), server == AppChannel.current.server else {
+        guard AppChannel.current.allows(server: server), let base = URL(string: server) else {
             throw AccountError.invalid
         }
         let url = base.appending(path: "v1/" + path)

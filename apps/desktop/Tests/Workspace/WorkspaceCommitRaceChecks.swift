@@ -25,7 +25,7 @@ private final class CommitGate: Sendable {
 
 @MainActor
 func checkAutosaveCommitRace(_ session: DocumentSession, in store: WorkspaceStore, document: String) async throws {
-    try store.enableSync(server: "https://example.org", workspace: store.id, publish: true)
+    try store.enableSync(server: AppChannel.dev.server, workspace: store.id, publish: true)
     let seed = try store.pendingSync()!
     let initial = try SyncEvent(seq: 1, payload: seed, digest: SyncEvent.hash(seed))
     try store.receiveSync(initial, files: [:])

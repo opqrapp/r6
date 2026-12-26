@@ -6,7 +6,7 @@ func checkLegacyServerQueue() throws {
     defer { fixture.cleanUp() }
     let store = try fixture.store("old")
     let id = try store.create(.document, name: "이전 버전", parent: nil).id
-    try store.enableSync(server: "https://example.org", workspace: store.id, publish: true)
+    try store.enableSync(server: AppChannel.dev.server, workspace: store.id, publish: true)
     let seed = try store.pendingSync()
     func edit(_ text: String) throws {
         let snapshot = try store.load(id)

@@ -32,7 +32,7 @@ func checkWorkspaceSyncStore() throws {
     let directory = files.temporaryDirectory.appending(component: UUID().uuidString)
     try files.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: directory) }
-    let server = "https://example.org"
+    let server = AppChannel.dev.server
     let workspace = UUID().uuidString
     let a = try WorkspaceStore(url: directory.appending(component: "A.r6workspace"), create: true)
     let b = try WorkspaceStore(url: directory.appending(component: "B.r6workspace"), create: true)

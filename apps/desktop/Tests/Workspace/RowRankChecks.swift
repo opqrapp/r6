@@ -77,7 +77,7 @@ private func checkLaterRankRebalance(_ tight: String) throws {
     let doc = try store.create(.document, name: "서로 다른 부모", parent: nil, rows: rows)
     try store.db.run("UPDATE rows SET rank=? WHERE id=?", [tight, rows[4].id])
     try store.db.run("UPDATE rows SET rank=? WHERE id=?", [tight + "1", rows[5].id])
-    try store.enableSync(server: "https://example.org", workspace: store.id, publish: true)
+    try store.enableSync(server: AppChannel.dev.server, workspace: store.id, publish: true)
     let seed = try store.pendingSync()!
     try store.receiveSync(SyncEvent(seq: 1, payload: seed, digest: SyncEvent.hash(seed)), files: [:])
 

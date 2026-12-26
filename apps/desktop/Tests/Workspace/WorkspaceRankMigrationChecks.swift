@@ -19,7 +19,7 @@ func checkWorkspaceRankMigration() throws {
         let document = try source.create(.document, name: "목록", parent: nil, rows: rows)
         if version != 1 {
             let account = WorkspaceAccount(userID: "사용자", organizationID: "팀", localOnly: false)
-            try source.enableSync(server: "https://example.org", workspace: source.id,
+            try source.enableSync(server: AppChannel.dev.server, workspace: source.id,
                                   publish: true, account: version == 3 ? account : nil)
         }
         let binding = try source.syncBinding()

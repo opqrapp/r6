@@ -69,17 +69,26 @@ private func checkAppChannels(_ store: WorkspaceStore) throws {
         for destination in AppChannel.allCases {
             precondition(channel.allows(server: destination.server) == (channel == destination))
         }
-        precondition(channel.allows(server: "https://example.org/sync") == (channel == .dev))
+        precondition(!channel.allows(server: "https://example.org/sync"))
     }
-    precondition(AppChannel.dev.allows(server: "http://localhost:8080"))
+    for invalid in ["http://127.0.0.1:0", "http://127.0.0.1:65536", "http://127.0.0.1:1234/path",
+                    "http://user@127.0.0.1:1234", "http://127.0.0.1:1234?query"] {
+        precondition(!AppChannel.dev.allows(server: invalid))
+    }
     for channel in [AppChannel.beta, .prod] {
         let variant = channel.server.uppercased() + ".:443/path"
         precondition(!AppChannel.dev.allows(server: variant))
         precondition(!channel.allows(server: channel.server + "/path"))
+        do {
+            try store.enableSync(server: channel.server, workspace: store.id, publish: true)
+            throw SyncFailure.invalid
+        } catch is WorkspaceIssue {}
     }
-
-    try store.enableSync(server: AppChannel.beta.server, workspace: store.id, publish: true)
+    guard try store.syncBinding() == nil else { throw SyncFailure.invalid }
+    try store.enableSync(server: AppChannel.dev.server, workspace: store.id, publish: true)
     let pending = try store.pendingSync()
+    // Simulate a package connected by an older build. Never discard its pending changes.
+    try store.db.run("UPDATE sync_state SET server=?", [AppChannel.beta.server])
     guard let binding = try WorkspaceStore.connection(at: store.url),
           !AppChannel.current.allows(server: binding.server) else { throw SyncFailure.invalid }
     let remaining = try store.pendingSync()

@@ -71,7 +71,7 @@ func checkLocalComments() throws {
 
     // Publishing a copy must not send its old private notes to the new organization.
     let account = WorkspaceAccount(userID: UUID().uuidString, organizationID: UUID().uuidString, localOnly: false)
-    try store.enableSync(server: "https://example.org", workspace: store.id, publish: true, account: account)
+    try store.enableSync(server: AppChannel.dev.server, workspace: store.id, publish: true, account: account)
     reject { try comments.reply(to: privateID, body: "이전 연결에서") }
     comments.open(store)
     guard !comments.isLocal, try comments.threads().isEmpty, try CommentStore(store).pending() == nil else {

@@ -70,21 +70,23 @@ final class SyncServerFixture {
 
 func checkSyncEndpoint() throws {
     let id = UUID().uuidString
-    let accepted = try SyncEndpoint(server: "https://example.org/sync/", workspace: id.lowercased(), token: " hello ")
-    precondition(accepted.binding.server == "https://example.org/sync" && accepted.binding.workspace == id)
+    let canonical = try SyncBinding.validated(server: "https://example.org/sync/", workspace: id.lowercased())
+    precondition(canonical.server == "https://example.org/sync" && canonical.workspace == id)
+    let accepted = try SyncEndpoint(server: AppChannel.dev.server, workspace: id, token: " hello ")
 
     let request = try accepted.request("GET", "changes")
     precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer hello")
     precondition(request.value(forHTTPHeaderField: "X-Exedev-Authorization") == nil)
-    for server in ["http://example.org", "https://user@example.org", "file:///tmp",
-                   "http://localhost@example.org", "https://example.org?token=x", "https://example.org/#x"] {
+    for server in [canonical.server, AppChannel.beta.server, AppChannel.prod.server,
+                   "http://example.org", "https://user@example.org", "file:///tmp", "http://localhost@example.org",
+                   "https://example.org?token=x", "https://example.org/#x"] {
         do {
             _ = try SyncEndpoint(server: server, workspace: id, token: "token")
             throw SyncFailure.invalid
         } catch is WorkspaceIssue {}
     }
     do {
-        _ = try SyncEndpoint(server: "https://example.org", workspace: id, token: "value\r\nHeader")
+        _ = try SyncEndpoint(server: AppChannel.dev.server, workspace: id, token: "value\r\nHeader")
         throw SyncFailure.invalid
     } catch SyncFailure.authentication {}
     try checkChannelCredentials(id)

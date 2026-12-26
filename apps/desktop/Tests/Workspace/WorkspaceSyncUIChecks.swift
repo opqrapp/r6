@@ -93,7 +93,7 @@ func checkWorkspaceSyncUI() throws {
 
     try checkRemoteBranchVisibility(host, directory: directory)
 
-    let binding = SyncBinding(server: "https://example.invalid", workspace: store.id)
+    let binding = SyncBinding(server: AppChannel.dev.server, workspace: store.id)
     let secret = SyncLocation(store: store, binding: binding)
     let copyURL = directory.appendingPathComponent("사본.r6workspace")
     let alias = directory.appendingPathComponent("링크")

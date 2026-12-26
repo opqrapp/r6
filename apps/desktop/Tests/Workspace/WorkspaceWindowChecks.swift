@@ -135,7 +135,7 @@ private func checkIncrementalSave(in directory: URL) throws {
         WorkspaceRow(depth: $0.0, content: [.init(type: .text, text: $0.1)])
     }
     let doc = try store.create(.document, name: "원고", parent: nil, rows: rows)
-    try store.enableSync(server: "https://example.org", workspace: store.id, publish: true)
+    try store.enableSync(server: AppChannel.dev.server, workspace: store.id, publish: true)
     let seed = try store.pendingSync()!
     try store.receiveSync(SyncEvent(seq: 1, payload: seed, digest: SyncEvent.hash(seed)), files: [:])
     let host = WorkspaceWindow(store: store)

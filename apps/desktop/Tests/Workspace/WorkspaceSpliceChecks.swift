@@ -93,7 +93,7 @@ func checkWorkspaceSplices() throws {
     let restored = try store.load(doc.id)
     precondition(restored.rows == rows && restored.rows[8].content[0].text!.utf8.elementsEqual("가8".utf8))
 
-    try store.enableSync(server: "https://example.org", workspace: store.id, publish: true)
+    try store.enableSync(server: AppChannel.dev.server, workspace: store.id, publish: true)
     let seed = try store.pendingSync()!
     try store.receiveSync(SyncEvent(seq: 1, payload: seed, digest: SyncEvent.hash(seed)), files: [:])
     let host = WorkspaceWindow(store: store)

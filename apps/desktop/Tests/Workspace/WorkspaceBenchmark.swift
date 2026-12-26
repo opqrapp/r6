@@ -88,7 +88,7 @@ private func benchmarkStructuralSaves(sync: Bool) throws {
         }
         let item = try store.create(.document, name: "회의록", parent: nil, rows: rows)
         if sync {
-            try store.enableSync(server: "https://example.org", workspace: store.id, publish: true)
+            try store.enableSync(server: AppChannel.dev.server, workspace: store.id, publish: true)
             let seed = try store.pendingSync()!
             try store.receiveSync(SyncEvent(seq: 1, payload: seed, digest: SyncEvent.hash(seed)), files: [:])
         }
@@ -166,7 +166,7 @@ private func benchmarkAutosave(_ edit: AutosaveEdit) async throws {
     let text = String(repeating: "다음 회의 준비", count: 5)
     let rows = (0..<10_000).map { WorkspaceRow(depth: 0, content: [.init(type: .text, text: "\($0) " + text)]) }
     let doc = try store.create(.document, name: "회의록", parent: nil, rows: rows)
-    try store.enableSync(server: "https://example.org", workspace: store.id, publish: true)
+    try store.enableSync(server: AppChannel.dev.server, workspace: store.id, publish: true)
     let seed = try store.pendingSync()!
     try store.receiveSync(SyncEvent(seq: 1, payload: seed, digest: SyncEvent.hash(seed)), files: [:])
     let session = try DocumentSession(id: doc.id, snapshot: store.load(doc.id), store: store)

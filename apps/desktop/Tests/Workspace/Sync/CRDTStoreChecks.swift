@@ -16,7 +16,7 @@ func checkCRDTStores() throws {
     let target = try a.create(.document, name: "가지 이동", parent: nil).id
     for (i, store) in [a, b, c].enumerated() {
         let account = WorkspaceAccount(userID: String(i), organizationID: "조직", localOnly: false)
-        try store.enableSync(server: "https://example.org", workspace: a.id, publish: i == 0, account: account)
+        try store.enableSync(server: AppChannel.dev.server, workspace: a.id, publish: i == 0, account: account)
     }
 
     func edit(_ store: WorkspaceStore, _ id: String, change: (inout [WorkspaceRow]) -> Void) throws {

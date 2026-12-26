@@ -23,30 +23,26 @@ enum AppChannel: String, CaseIterable, Sendable {
         }
     }
 
-    private var vmHost: String? {
-        switch self {
-        case .dev: nil
-        case .beta: "r6-beta.exe.xyz"
-        case .prod: "r6-prod.exe.xyz"
-        }
-    }
-
     var server: String {
-        if self == .dev, let profile = WorktreeProfile.current {
-            return profile.server?.address ?? ""
+        switch self {
+        case .dev:
+            if let profile = WorktreeProfile.current { return profile.server?.address ?? "" }
+            return "http://127.0.0.1:8787"
+        case .beta: return "https://r6-beta.exe.xyz"
+        case .prod: return "https://r6-prod.exe.xyz"
         }
-        guard let vmHost else { return "http://127.0.0.1:8787" }
-        return "https://" + vmHost
     }
 
-    // The URL must already have passed SyncBinding.validated.
+    // Bundled apps have exactly one origin. CLI fixtures use a fresh loopback port per server.
     func allows(server: String) -> Bool {
         if let profile = WorktreeProfile.current {
             return self == .dev && profile.server?.address == server
         }
-        if vmHost != nil { return server == self.server }
-        guard let host = URLComponents(string: server)?.host else { return false }
-        let normalized = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        return !normalized.isEmpty && !Self.allCases.contains { $0.vmHost == normalized }
+        if self == .dev, Bundle.main.bundleIdentifier == nil {
+            let prefix = "http://127.0.0.1:"
+            guard let port = UInt16(server.dropFirst(prefix.count)), port > 0 else { return false }
+            return server == prefix + String(port)
+        }
+        return server == self.server
     }
 }
