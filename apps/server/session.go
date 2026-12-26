@@ -8,10 +8,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"r6/server/internal/auth"
+	"r6/server/internal/catalog"
 )
 
 type accountKey struct{}
@@ -151,7 +153,13 @@ func (s *server) issueSession(w http.ResponseWriter, r *http.Request, identity a
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
-	if err := s.catalog.Logout(r.Context(), bearer(r), time.Now()); err != nil {
+	s.workspaceWrites.Lock()
+	err := s.catalog.Logout(r.Context(), bearer(r), time.Now())
+	if err == nil {
+		s.presence.logout(bearer(r))
+	}
+	s.workspaceWrites.Unlock()
+	if err != nil {
 		fault(w, err)
 		return
 	}
@@ -159,10 +167,21 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) me(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if r.URL.RawQuery != "" && (len(q) != 1 || len(q["sharing"]) != 1 || q.Get("sharing") != "1") {
+		fault(w, errInvalid)
+		return
+	}
 	profile, err := s.catalog.Profile(r.Context(), current(r))
 	if err != nil {
 		fault(w, err)
 		return
+	}
+	if !q.Has("sharing") {
+		// Previous desktop versions reject a profile with any non-admin role.
+		profile.Organizations = slices.DeleteFunc(profile.Organizations, func(o catalog.Organization) bool {
+			return o.Role == "guest"
+		})
 	}
 	writeJSON(w, 200, profile)
 }

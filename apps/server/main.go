@@ -44,6 +44,7 @@ type server struct {
 	google                *auth.Google
 	worktreeKey, probeKey string
 	limits                admission
+	presence              presenceRegistry
 	quota                 quota
 	mux                   *http.ServeMux
 	requests              chan struct{}
@@ -158,12 +159,19 @@ func newHandler(root string, localOnly bool) (*server, error) {
 		return s, nil
 	}
 	const prefix = "/v1/workspaces/{workspace}/"
+	s.mux.HandleFunc("POST "+prefix+"presence", s.exchangePresence)
+	s.mux.HandleFunc("DELETE "+prefix+"presence/{client}", s.leavePresence)
 	s.mux.HandleFunc("GET "+prefix+"entries", s.entries)
 	s.mux.HandleFunc("HEAD "+prefix+"changes", s.head)
 	s.mux.HandleFunc("GET "+prefix+"changes", s.pull)
 	s.mux.HandleFunc("POST "+prefix+"changes", s.push)
 	s.mux.HandleFunc("GET "+prefix+"assets/{hash}", s.download)
 	s.mux.HandleFunc("PUT "+prefix+"assets/{hash}", s.upload)
+	for _, path := range []string{prefix + "collaborators", prefix + "documents/{document}/collaborators"} {
+		s.mux.HandleFunc("GET "+path, s.listCollaborators)
+		s.mux.HandleFunc("PUT "+path, s.changeCollaborator)
+		s.mux.HandleFunc("DELETE "+path+"/{collaborator}", s.changeCollaborator)
+	}
 	return s, nil
 }
 

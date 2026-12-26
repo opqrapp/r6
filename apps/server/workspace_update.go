@@ -40,7 +40,8 @@ func (s *server) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	ws, err := s.catalog.UpdateWorkspace(r.Context(), current(r), id, *patch.Revision, name, patch.Deleted, s.localOnly, s.publication(r))
 	if err == nil && ws.Deleted {
-		s.notify(filepath.Join(s.root, id))
+		s.presence.remove(id, "", "")
+		s.notifyWorkspace(filepath.Join(s.root, id))
 	}
 	s.workspaceWrites.Unlock()
 	if err != nil {
