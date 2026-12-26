@@ -300,4 +300,18 @@ private func checkQuickMoveResize(_ directory: URL) throws {
     precondition(list.visibleRect.intersects(list.rect(ofRow: 0)) && !list.visibleRect.intersects(rect))
     input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     precondition(owner.currentID == entries.last?.id)
+
+    // Losing the selected result during sync must not redirect Return to a different document.
+    owner.quickMove(nil)
+    input.insertText("문서", replacementRange: NSRange(location: NSNotFound, length: 0))
+    let removed = entries[1].id
+    list.select(list.items.firstIndex { $0.documentID == removed }!)
+    try store.update(removed, name: "기록", parent: nil)
+    try owner.refreshRemote([removed])
+    precondition(list.selectedRow == -1)
+    input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    precondition(owner.panel.isSearching && owner.currentID == entries.last?.id)
+    input.doCommand(by: #selector(NSResponder.moveDown(_:)))
+    input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    precondition(owner.currentID == added.id)
 }

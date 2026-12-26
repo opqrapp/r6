@@ -36,7 +36,8 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         guard self.query != query || self.items != items || self.current != current || self.narrow != narrow else { return }
         let returningToPins = self.query != nil && query == nil
         // A collaborator can change the order of search results just before Return.
-        let keep = self.query == query ? item(at: selectedRow)?.target : nil
+        let newQuery = self.query != query
+        let keep = newQuery ? nil : item(at: selectedRow)?.target
         let selection = keep.flatMap { target in items.firstIndex { $0.target == target } }
         self.query = query
         self.items = items
@@ -44,7 +45,7 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         self.narrow = narrow
         setAccessibilityLabel(mode == .search ? "빠른 이동 결과" : "바로가기")
         reloadData()
-        if mode == .search && !items.isEmpty {
+        if mode == .search && !items.isEmpty && (newQuery || selection != nil) {
             select(selection ?? 0)
         } else if let index = selection {
             selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
