@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkDisjointRows() throws {
     try checkFoldedRowMoves()
+    try checkFoldedOutdent()
     let parent = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "집중")])
     let first = WorkspaceRow(depth: 1, content: [.init(type: .style, style: .code, language: "swift"),
                                                 .init(type: .text, text: "A\n\t🦊")])
@@ -84,4 +85,26 @@ private func checkFoldedRowMoves() throws {
             }
         }
     }
+}
+
+@MainActor
+private func checkFoldedOutdent() throws {
+    let rows = [("P", 0), ("F", 1), ("X", 2), ("B", 1), ("Z", 0)].map {
+        WorkspaceRow(depth: $1, content: [.init(type: .text, text: $0)])
+    }
+    try editor.loadWorkspace(rows)
+    editor.fold(true, at: 1)
+    let caret = NSRange(location: editor.lines[1].start, length: 0)
+    editor.setSelectedRange(caret)
+    editor.outdentRow(nil)
+    let after = try editor.workspaceRows()
+    precondition(after.map(\.id) == rows.map(\.id) && after.map(\.depth) == [0, 0, 1, 1, 0])
+    precondition(editor.string == "P\nF\nX\nB\nZ")
+    editor.undo(nil)
+    let restored = try editor.workspaceRows()
+    precondition(restored == rows && editor.string == "P\nF\nB\nZ" && editor.selectedRange() == caret)
+    editor.redo(nil)
+    editor.deleteRows(nil)
+    let remaining = try editor.workspaceRows()
+    precondition(remaining.contains(where: { $0.id == rows[3].id }))
 }

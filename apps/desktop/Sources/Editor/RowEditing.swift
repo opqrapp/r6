@@ -143,7 +143,8 @@ extension OutlineEditor {
             case .groupRows:
                 replaceTree(tree, at: Selection(id, 0), name: "행 묶기", motion: .lineBreak(id))
             default:
-                let opening = op == .upRows || op == .downRows ? foldsToOpen(afterMovingRowsIn: tree) : []
+                let mayReparent = op == .upRows || op == .downRows || op == .outdentRows
+                let opening = mayReparent ? foldsToOpen(afterMovingRowsIn: tree) : []
                 replaceTree(tree, at: selection(), name: "행 이동", motion: .move, expanding: opening)
             }
         } catch {
