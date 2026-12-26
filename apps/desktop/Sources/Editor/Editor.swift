@@ -6,7 +6,7 @@ class OutlineEditor: NSTextView {
     private(set) var outline = try! Outline()
     private(set) var workspace: WorkspaceContent?
     var workspaceID: String?
-    var onWorkspaceChange: (() -> Void)?
+    var onWorkspaceChange: ((WorkspaceChange) -> Void)?
     var onFocusChange: (() -> Void)?
     var onOpenPart: ((WorkspacePart) -> Void)?
     var resolveAsset: ((String) -> URL?)?
@@ -212,11 +212,25 @@ class OutlineEditor: NSTextView {
 
     func replaceTree(_ tree: Outline, at caret: Selection, name: String, original: Selection? = nil,
                      motion: RowMotion.Change? = nil, scrollToCaret: Bool = true, restoringIDs: WorkspaceIDs? = nil,
-                     expanding: Set<UInt64> = [], collapsing: Set<UInt64> = []) {
+                     expanding: Set<UInt64> = [], collapsing: Set<UInt64> = [], contentRow: Int? = nil,
+                     replayingIDs: Bool = false) {
         let previous = outline
         let before = original ?? selection()
         let ids = workspace?.ids
-        if let restoringIDs { workspace?.ids = restoringIDs } else { workspace?.updateIDs(tree.rows) }
+        let change: WorkspaceChange
+        let pairedIDs = restoringIDs == nil || replayingIDs
+        if let contentRow {
+            assert(tree.rows.count == previous.rows.count)
+            assert(tree.rows[contentRow].id == previous.rows[contentRow].id)
+            assert(tree.rows[contentRow].depth == previous.rows[contentRow].depth)
+            change = .content(contentRow)
+        } else if let restoringIDs, !pairedIDs {
+            // A cut can restore UUIDs from a third tree. Its undo and redo must also use a full save.
+            workspace?.ids = restoringIDs
+            change = .all
+        } else {
+            change = workspace?.updateIDs(from: previous, to: tree, restoring: restoringIDs) ?? .all
+        }
         let folded = visibility.folded
         visibility.expand(expanding)
         visibility.restoreFolds(collapsing)
@@ -229,9 +243,10 @@ class OutlineEditor: NSTextView {
         let closed = visibility.folded.subtracting(folded)
         record(name) { editor in
             editor.replaceTree(previous, at: before, name: name, motion: motion,
-                               scrollToCaret: scrollToCaret, restoringIDs: ids, expanding: closed, collapsing: opened)
+                               scrollToCaret: scrollToCaret, restoringIDs: ids, expanding: closed, collapsing: opened,
+                               contentRow: contentRow, replayingIDs: pairedIDs)
         }
-        onWorkspaceChange?()
+        onWorkspaceChange?(change)
     }
 
     func endTypingGroup() {
@@ -260,7 +275,7 @@ class OutlineEditor: NSTextView {
             } else {
                 lines.textChanged(in: outline.rows, at: row, by: delta)
             }
-            onWorkspaceChange?()
+            onWorkspaceChange?(.content(row))
         } catch {
             present(outline, at: before)
             presentError(error)

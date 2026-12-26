@@ -115,6 +115,7 @@ func checkWorkspaceWindow() throws {
     precondition(pinned == Data("A".utf8) && latest == Data("B".utf8))
     try checkAttachmentCopies(reopened, parts: parts, directory: directory)
     try checkTransferredBranchSelection(controller, file: parts[1], link: parts[2])
+    try checkIncrementalSave(in: directory)
     // A damaged last document must not prevent recovery of other documents.
     try store.db.run("UPDATE rows SET content='[' WHERE document_id=?", [reopened.currentID])
     let recovery = WorkspaceWindow(store: other)
@@ -124,6 +125,71 @@ func checkWorkspaceWindow() throws {
     try recovery.openDocument(b.id)
     precondition(recovery.editor?.string.hasPrefix("외부 변경") == true)
     print("워크스페이스 창 전환, 한글 조합, 문서별 실행 취소, 이동, 충돌 복구와 자동 저장 통과")
+}
+
+@MainActor
+private func checkIncrementalSave(in directory: URL) throws {
+    let store = try WorkspaceStore(url: directory.appending(component: "부분 저장.r6workspace"), create: true)
+    defer { clearNavigationHistory(store) }
+    let rows = [(0, "A"), (1, "B"), (1, "C"), (0, "D")].map {
+        WorkspaceRow(depth: $0.0, content: [.init(type: .text, text: $0.1)])
+    }
+    let doc = try store.create(.document, name: "원고", parent: nil, rows: rows)
+    try store.enableSync(server: "https://example.org", workspace: store.id, publish: true)
+    let seed = try store.pendingSync()!
+    try store.receiveSync(SyncEvent(seq: 1, payload: seed, digest: SyncEvent.hash(seed)), files: [:])
+    let host = WorkspaceWindow(store: store)
+    defer { host.window?.close() }
+    try host.start()
+    let editor = host.editor!
+    editor.allowsMotion = false
+    let here = NSRange(location: NSNotFound, length: 0)
+    editor.setSelectedRange(NSRange(location: editor.lines[2].start, length: 0))
+    editor.insertText("가", replacementRange: here)
+    try store.db.execute("""
+        CREATE TEMP TRIGGER reject_save BEFORE INSERT ON sync_outbox
+        BEGIN SELECT RAISE(ABORT,'중단'); END;
+        """)
+    do {
+        try host.saveCurrent()
+        preconditionFailure("동기화 대기열 기록 실패 후 저장 완료")
+    } catch WorkspaceStoreError.sqlite {}
+    let unchanged = try store.load(doc.id)
+    precondition(unchanged.rows == rows && host.window!.isDocumentEdited)
+    try store.db.execute("DROP TRIGGER reject_save")
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    editor.insertText("나", replacementRange: here)
+    try host.saveCurrent()
+    let saved = try store.load(doc.id)
+    precondition(saved.rows.map { $0.content.first?.text } == ["나A", "B", "가C", "D"])
+    let change = try SyncOperation.decode(store.pendingSync()!).changes[0]
+    precondition(change.removed.isEmpty && change.rows.map(\.id) == [rows[0].id, rows[2].id])
+    let original = try SyncOperation.decode(seed).changes[0].rows
+    precondition(change.rows[1].parent == rows[0].id && change.rows[1].rank == original[2].rank)
+
+    // A style change, language choice and soft break keep the same workspace row.
+    editor.changeStyle(.code, at: 0)
+    let language = editor.languageMenu(for: editor.outline.rows[0].id)!
+    language.performActionForItem(at: language.indexOfItem(withTitle: "Swift"))
+    editor.insertNewline(nil)
+    try host.saveCurrent()
+    let code = try store.load(doc.id)
+    precondition(code.rows.count == rows.count && code.rows[0].id == rows[0].id)
+    precondition(code.rows[0].content == [.init(type: .style, style: .code, language: "swift"),
+                                          .init(type: .text, text: "나\nA")])
+    for _ in 0..<3 { editor.undo(nil) }
+    try host.saveCurrent()
+    let restored = try store.load(doc.id)
+    precondition(restored.rows == saved.rows)
+
+    // A split invalidates any dirty indices, including when more typing follows.
+    editor.insertText("다", replacementRange: here)
+    editor.insertNewline(nil)
+    editor.insertText("라", replacementRange: here)
+    try host.saveCurrent()
+    let split = try store.load(doc.id)
+    let expected = try editor.workspaceRows()
+    precondition(split.rows.count == 5 && split.rows == expected)
 }
 
 @MainActor

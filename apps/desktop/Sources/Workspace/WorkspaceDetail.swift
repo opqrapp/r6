@@ -92,6 +92,22 @@ final class WorkspaceDetail: NSView {
         return item
     }
 
+    func showEmpty(_ message: String, for owner: WorkspaceWindow) {
+        let label = NSTextField(wrappingLabelWithString: message)
+        label.alignment = .center
+        label.textColor = .secondaryLabelColor
+        let button = WorkspaceButton(title: "새 문서 만들기", target: owner,
+                                     action: #selector(owner.newWorkspaceDocument(_:)))
+        let hint = NSStackView(views: [label, button])
+        hint.orientation = .vertical
+        hint.spacing = 16
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        body.addSubview(hint)
+        NSLayoutConstraint.activate([hint.centerXAnchor.constraint(equalTo: body.centerXAnchor),
+                                     hint.centerYAnchor.constraint(equalTo: body.centerYAnchor),
+                                     hint.widthAnchor.constraint(lessThanOrEqualTo: body.widthAnchor, constant: -32)])
+    }
+
     func show(path: String?, pinned: Bool) {
         title.stringValue = path ?? "문서를 선택하세요"
         title.toolTip = title.stringValue

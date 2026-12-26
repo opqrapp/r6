@@ -86,28 +86,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window?.initialFirstResponder = nil
         refreshChrome(selectID: nil)
         updateStatus()
-        let label = NSTextField(wrappingLabelWithString: message)
-        label.alignment = .center
-        label.textColor = .secondaryLabelColor
-        let button = WorkspaceButton(title: "새 문서 만들기", target: self, action: #selector(newWorkspaceDocument(_:)))
-        let hint = NSStackView(views: [label, button])
-        hint.orientation = .vertical
-        hint.spacing = 16
-        hint.translatesAutoresizingMaskIntoConstraints = false
-        body.addSubview(hint)
-        NSLayoutConstraint.activate([hint.centerXAnchor.constraint(equalTo: body.centerXAnchor),
-                                     hint.centerYAnchor.constraint(equalTo: body.centerYAnchor),
-                                     hint.widthAnchor.constraint(lessThanOrEqualTo: body.widthAnchor, constant: -32)])
-    }
-
-    func path(_ entry: WorkspaceEntry) -> String {
-        var parts = [entry.name]
-        var parent = entry.parent
-        while let id = parent, parts.count <= entries.count, let folder = entries.first(where: { $0.id == id }) {
-            parts.append(folder.name)
-            parent = folder.parent
-        }
-        return parts.reversed().joined(separator: "  ›  ")
+        detail.showEmpty(message, for: self)
     }
 
     func refresh(selectID: String? = nil) throws {
@@ -145,9 +124,10 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
             return cached
         }
         let next = try DocumentSession(id: id, snapshot: store.load(id), store: store)
-        next.editor.onWorkspaceChange = { [weak self, weak next] in
+        next.editor.onWorkspaceChange = { [weak self, weak next] change in
             guard let self, let next, self.current === next else { return }
-            self.changed(next)
+            next.changed(change)
+            self.scheduleAutosave()
         }
         next.editor.onFocusChange = { [weak self, weak next] in
             guard let self, let next, self.current === next else { return }
@@ -213,16 +193,23 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { current?.undo }
 
-    private func changed(_ session: DocumentSession) {
-        session.dirty = true
+    private func scheduleAutosave() {
         guard autosave == nil else { return }
         updateStatus()
         autosave = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(1)) } catch { return }
-            guard let self else { return }
-            self.autosave = nil
-            do { try self.saveCurrent(commitInput: false) }
-            catch { self.updateStatus(error: error) }
+            do {
+                try await Task.sleep(for: .seconds(1))
+                guard let self, let session = self.current else { return }
+                try await session.autosave(to: self.store)
+                guard !Task.isCancelled, self.current === session else { return }
+                self.autosave = nil
+                self.didSave(session)
+                if session.dirty { self.scheduleAutosave() }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.autosave = nil
+                self?.updateStatus(error: error)
+            }
         }
     }
 
@@ -238,32 +225,44 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     func saveCurrent(commitInput: Bool = true) throws {
         guard let session = current else { return }
         if commitInput { session.editor.finishComposition() }
-        autosave?.cancel()
-        autosave = nil
+        cancelAutosave()
         guard session.dirty else { return }
         do {
-            session.revision = try store.save(session.id, revision: session.revision,
-                                              rows: session.editor.workspaceRows())
-            session.dirty = false
-            if let index = entries.firstIndex(where: { $0.id == session.id }) {
-                entries[index].revision = session.revision
-            }
-            updateStatus()
-            updateNavigation()
+            try session.save(to: store)
+            didSave(session)
         } catch {
             updateStatus(error: error)
             throw error
         }
     }
 
+    private func cancelAutosave() {
+        autosave?.cancel()
+        autosave = nil
+    }
+
+    private func didSave(_ session: DocumentSession) {
+        if let index = entries.firstIndex(where: { $0.id == session.id }) {
+            entries[index].revision = session.revision
+        }
+        updateStatus()
+        updateNavigation()
+    }
+
     /// The original remains untouched if another writer has saved first.
     func saveCopy(named name: String) throws {
         guard let session = current, let original = activeEntry else { return }
         session.editor.finishComposition()
+        cancelAutosave()
+        do { try session.joinWrite(in: store) }
+        catch WorkspaceStoreError.conflict { /* The copy preserves the conflicting edits. */ }
         let rows = try session.editor.workspaceRows().map { WorkspaceRow(depth: $0.depth, content: $0.content) }
         let copy = try store.create(.document, name: name, parent: original.parent, rows: rows)
-        session.dirty = false
-        try openDocument(copy.id)
+        let list = try store.entries()
+        let next = try document(copy.id, in: store, entries: list)
+        show(next, entries: list, reveal: true)
+        // Edits made after the submitted write belong to the copy alone.
+        if session.dirty { sessions.removeAll { $0 === session } }
     }
 
     @objc(saveDocument:) func saveWorkspace(_ sender: Any?) {
@@ -284,7 +283,9 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool { prepareToClose() }
 
     func windowWillClose(_ notification: Notification) {
-        autosave?.cancel()
+        // Programmatic close can bypass windowShouldClose.
+        do { try saveCurrent() }
+        catch { NSLog("창 닫기 중 저장 실패: %@", error.localizedDescription) }
         previews.cancelAll()
         syncUI.stop()
         lease = nil

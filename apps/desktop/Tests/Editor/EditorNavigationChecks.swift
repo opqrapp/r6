@@ -16,7 +16,7 @@ func checkEditorNavigation() throws {
     var changes: [String?] = []
     var edits = 0
     editor.onFocusChange = { [weak editor] in changes.append(editor?.focusedWorkspaceRow?.id) }
-    editor.onWorkspaceChange = { edits += 1 }
+    editor.onWorkspaceChange = { _ in edits += 1 }
     try editor.loadWorkspace(original)
     editor.collapseCompletely(nil)
     precondition(editor.string == "상위\n별도" && changes.isEmpty)

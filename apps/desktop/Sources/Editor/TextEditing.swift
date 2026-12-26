@@ -89,7 +89,7 @@ extension OutlineEditor {
             let source = outline.rows[range.lowerBound]
             // A split at column zero keeps the original ID on the following text.
             if (op == .split || op == .newRow), id != source.id, let style = source.style.nextListItem,
-               let next = tree.rows.firstIndex(where: { $0.id == id }), tree.rows[next].depth == source.depth {
+               let next = tree.rows.index(ofID: id), tree.rows[next].depth == source.depth {
                 try tree.setStyle(style, at: next)
             }
             let motion: RowMotion.Change?
@@ -102,8 +102,9 @@ extension OutlineEditor {
             default:
                 motion = nil
             }
+            let singleRow = op == .replace && range.lowerBound == range.upperBound && tree.rows.count == outline.rows.count
             replaceTree(tree, at: Selection(id, offset), name: op == .backspace ? "행 합치기" : "편집",
-                        motion: motion)
+                        motion: motion, contentRow: singleRow ? range.lowerBound : nil)
         } catch {
             presentError(error)
         }

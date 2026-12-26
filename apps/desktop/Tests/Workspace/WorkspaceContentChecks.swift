@@ -2,6 +2,8 @@ import AppKit
 
 @MainActor
 func checkWorkspaceContent() throws {
+    try checkWorkspaceImport()
+    try checkExportingWorkspaceRows()
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 480),
                           styleMask: .titled, backing: .buffered, defer: false)
     let editor = TestEditor(frame: window.contentView!.bounds)
@@ -19,7 +21,7 @@ func checkWorkspaceContent() throws {
     let second = WorkspaceRow(depth: 0, content: [image])
     let original = [first, second]
     var edits = 0
-    editor.onWorkspaceChange = { edits += 1 }
+    editor.onWorkspaceChange = { _ in edits += 1 }
     try editor.loadWorkspace(original)
     precondition(edits == 0 && editor.workspaceRowID == first.id)
     precondition(editor.attributedString().attribute(.attachment, at: 1, effectiveRange: nil) != nil)
@@ -203,4 +205,57 @@ private func checkWorkspaceBlockCut(_ editor: OutlineEditor) throws {
     let crossSpace = try editor.workspaceRows()
     precondition(crossSpace.count == 2 && crossSpace[1].content == task.content)
     precondition(crossSpace[0].content == [header, .init(type: .text, text: body.text! + "[검토 시안.pdf]")])
+}
+
+@MainActor
+private func checkWorkspaceImport() throws {
+    let parent = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "가")])
+    let code = WorkspacePart(type: .style, style: .code, language: "swift")
+    let child = WorkspaceRow(depth: 1, content: [code, .init(type: .text, text: "가\n끝")])
+    let invalid = WorkspaceRow(depth: 0, content: [code, .init(type: .text, text: "\u{2028}")])
+    let control = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "a\u{0}b")])
+    var deep = child
+    deep.depth = 2
+    for rows in [[], [child], [parent, deep], [parent, parent], [invalid], [control]] {
+        do {
+            _ = try WorkspaceContent().load(rows)
+            preconditionFailure("잘못된 워크스페이스 행을 허용함")
+        } catch CocoaError.fileReadCorruptFile {}
+    }
+    let tree = try WorkspaceContent().load([parent, child])
+    let copy = try Outline(data: tree.data())
+    precondition(copy.rows.map(\.depth) == [0, 1] && copy.rows.last?.language == "swift")
+    precondition(copy.rows[1].storedText.utf8.elementsEqual("가\n끝".utf8))
+    let (added, id) = try tree.editing(.newRow, 1...1)!
+    precondition(id == 3 && added.rows.map(\.id) == [1, 2, 3])
+}
+
+@MainActor
+private func checkExportingWorkspaceRows() throws {
+    let content = WorkspaceContent()
+    let original = ["앞", "가", "다음", "끝"].map { WorkspaceRow(depth: 0, content: [.init(type: .text, text: $0)]) }
+    let tree = try content.load(original)
+    var source = tree.rows
+    source[1].text = "가"
+    source[2].style = .heading2
+    source.insert(Row(id: 5, depth: 0, text: "사이"), at: 1)
+    content.updateIDs(source)
+    let split = try content.export.rows(source)
+    precondition(split[1].content[0].text == "사이" && split[2].content[0].text!.utf8.elementsEqual("가".utf8))
+    source.remove(at: 1)
+    source[2] = Row(id: source[2].id, depth: 1, text: "다음")
+    content.updateIDs(source)
+    let joined = try content.export.rows(source)
+    precondition(joined[1] == split[2] && joined[2].depth == 1 && joined[2].content.count == 1)
+
+    // The same scalar can be an attachment token in the editor and a literal in saved text.
+    let mixed = WorkspaceContent()
+    let file = WorkspacePart(type: .file, assetID: "file", name: "견적서")
+    let parts = [WorkspacePart(type: .text, text: "가"), WorkspacePart(type: .text, text: "나")]
+    let captioned = WorkspacePart(type: .text, text: "설명", name: "이름", width: 80, caption: "유지")
+    let attached = [WorkspaceRow(depth: 0, content: [file]), WorkspaceRow(depth: 1, content: parts),
+                    WorkspaceRow(depth: 1, content: [captioned])]
+    let outline = try mixed.load(attached)
+    let result = try mixed.export.rows(outline.rows)
+    precondition(result == attached)
 }

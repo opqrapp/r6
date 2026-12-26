@@ -49,7 +49,9 @@ extension OutlineEditor {
     }
 
     func languageMenu(for id: UInt64) -> NSMenu? {
-        guard isEditable, let row = outline.rows.first(where: { $0.id == id }), row.style == .code else { return nil }
+        guard isEditable, let index = outline.rows.index(ofID: id) else { return nil }
+        let row = outline.rows[index]
+        guard row.style == .code else { return nil }
         let menu = NSMenu(title: "코드 언어")
         menu.autoenablesItems = false
         func add(_ language: String?, _ title: String) {
@@ -70,12 +72,12 @@ extension OutlineEditor {
     @objc private func chooseLanguage(_ sender: NSMenuItem) {
         finishComposition()
         guard isEditable, let choice = sender.representedObject as? LanguageChoice,
-              let index = outline.rows.firstIndex(where: { $0.id == choice.rowID }),
+              let index = outline.rows.index(ofID: choice.rowID),
               outline.rows[index].style == .code, outline.rows[index].language != choice.language else { return }
         do {
             let tree = try outline.copying()
             try tree.setLanguage(choice.language, at: index)
-            replaceTree(tree, at: selection(), name: "코드 언어 변경", scrollToCaret: false)
+            replaceTree(tree, at: selection(), name: "코드 언어 변경", scrollToCaret: false, contentRow: index)
         } catch {
             presentError(error)
         }

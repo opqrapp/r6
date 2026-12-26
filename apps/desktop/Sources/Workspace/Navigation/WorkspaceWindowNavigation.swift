@@ -20,6 +20,16 @@ extension WorkspaceWindow {
         return currentID.map(SidebarTarget.document)
     }
 
+    func path(_ entry: WorkspaceEntry) -> String {
+        var parts = [entry.name]
+        var parent = entry.parent
+        while let id = parent, parts.count <= entries.count, let folder = entries.first(where: { $0.id == id }) {
+            parts.append(folder.name)
+            parent = folder.parent
+        }
+        return parts.reversed().joined(separator: "  ›  ")
+    }
+
     func updateLocation() {
         var location = activeEntry.map(path)
         if let row = editor?.focusedWorkspaceRow { location?.append("  ›  " + row.navigationTitle) }

@@ -62,7 +62,7 @@ extension OutlineEditor {
             }
             try tree.setStyle(style, at: row)
             let caret = prefix == nil ? selection() : Selection(original.id, 0)
-            replaceTree(tree, at: caret, name: "행 서식", scrollToCaret: scrollToCaret)
+            replaceTree(tree, at: caret, name: "행 서식", scrollToCaret: scrollToCaret, contentRow: row)
         } catch {
             presentError(error)
         }
