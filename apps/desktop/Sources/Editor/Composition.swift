@@ -81,6 +81,14 @@ extension OutlineEditor {
         return result
     }
 
+    // A contextual action can target a character after a multiline mark.
+    func finishComposition(mapping range: NSRange) -> NSRange? {
+        guard hasMarkedText() || composition.pending != nil else { return range }
+        guard let storage = textStorage else { return nil }
+        defer { inputContext?.discardMarkedText() }
+        return commitRange(range, in: storage)
+    }
+
     private func replacementRangeForInput(_ range: NSRange) -> NSRange? {
         guard !isOutlineMode else { return nil }
         var target = range

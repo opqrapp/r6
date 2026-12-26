@@ -10,6 +10,7 @@ func checkWorkspaceContent() throws {
     editor.allowsMotion = false
     window.contentView = editor
     window.makeFirstResponder(editor)
+    try checkWorkspaceAttachmentMenu(editor, window: window)
     let file = WorkspacePart(type: .file, assetID: "one", name: "견적서.pdf")
     let image = WorkspacePart(type: .image, assetID: "two", name: "시안.png", width: 96, caption: "1안")
     let link = WorkspacePart(type: .link, fileID: "latest", name: "최신본")

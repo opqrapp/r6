@@ -62,25 +62,32 @@ extension OutlineEditor {
         setHoveredRow(nil)
     }
 
-    private func attachment(at point: NSPoint) -> (Int, WorkspacePart)? {
-        guard let workspace, let storage = textStorage, let window else { return nil }
+    func attachment(at point: NSPoint) -> (Int, WorkspacePart)? {
+        guard let workspace, let storage = textStorage, let manager = textLayoutManager else { return nil }
         let index = characterIndexForInsertion(at: point)
-        let screen = window.convertPoint(toScreen: convert(point, to: nil))
         for i in [index, index - 1] {
-            guard let part = workspace.part(in: storage, at: i) else { continue }
-            let frame = firstRect(forCharacterRange: NSRange(location: i, length: 1), actualRange: nil)
-            if frame.contains(screen) { return (i, part) }
+            guard let part = workspace.part(in: storage, at: i),
+                  let location = manager.location(manager.documentRange.location, offsetBy: i),
+                  let fragment = manager.textLayoutFragment(for: location) else { continue }
+            // The selection rectangle can be as tall as a neighboring image.
+            let origin = fragment.layoutFragmentFrame.origin
+            let frame = fragment.frameForTextAttachment(at: location)
+                .offsetBy(dx: origin.x + textContainerOrigin.x, dy: origin.y + textContainerOrigin.y)
+            if frame.contains(point) { return (i, part) }
         }
         return nil
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let (index, _) = attachment(at: convert(event.locationInWindow, from: nil)) else {
+        guard let (hit, part) = attachment(at: convert(event.locationInWindow, from: nil)) else {
             return super.menu(for: event)
         }
-        finishComposition()
+        guard let index = finishComposition(mapping: NSRange(location: hit, length: 1))?.location,
+              let storage = textStorage, workspace?.part(in: storage, at: index) == part else { return nil }
         let menu = NSMenu()
-        for (title, action) in [("첨부 열기", #selector(openPart(_:))), ("표시 설정…", #selector(editPart(_:)))] {
+        var actions = [("첨부 열기", #selector(openPart(_:)))]
+        if isEditable { actions.append(("표시 설정…", #selector(editPart(_:)))) }
+        for (title, action) in actions {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.target = self
             item.tag = index
