@@ -1,0 +1,112 @@
+import Foundation
+
+private struct FindPage: Decodable {
+    struct Entry: Decodable {
+        let id: String
+        let parent: String?
+        let name: String
+        let kind: String
+    }
+
+    struct Row: Decodable {
+        let id: String
+        let documentID: String
+        let content: [WorkspacePart]
+    }
+
+    struct Message: Decodable {
+        let id: String
+        let documentID: String
+        let threadID: String
+        let body: String
+    }
+
+    let workspace: String
+    let seq: Int64
+    let commentSeq: Int64
+    let entries: [Entry]
+    let rows: [Row]
+    let comments: [Message]
+    let nextCursor: String?
+
+    var version: FindSnapshot.Version { .init(rows: seq, comments: commentSeq) }
+}
+
+extension FindSource {
+    func remote(ifChangedSince known: FindSnapshot.Version?) async throws -> FindSnapshot? {
+        guard let endpoint else { return nil }
+        do {
+            return try await pages(from: endpoint, unless: known)
+        } catch WorkspaceStoreError.conflict {
+            // A write invalidates a multi-page snapshot. Retry once from a consistent head.
+            try Task.checkCancellation()
+            return try await pages(from: endpoint, unless: known)
+        }
+    }
+
+    private func pages(from endpoint: SyncEndpoint, unless known: FindSnapshot.Version?) async throws -> FindSnapshot? {
+        var result = FindSnapshot()
+        var entries = [WorkspaceEntry]()
+        var paths: [String: String]?
+        var cursor: String?
+        var rowIDs = Set<String>()
+        var messages = Set<String>()
+        var remaining = 256 << 20
+        repeat {
+            try Task.checkCancellation()
+            var query: [URLQueryItem] = []
+            if let cursor {
+                query.append(.init(name: "after", value: cursor))
+            } else if let known {
+                query.append(.init(name: "seq", value: String(known.rows)))
+                query.append(.init(name: "commentSeq", value: String(known.comments)))
+            }
+            let request = try endpoint.request("GET", "search-text", query: query)
+            let url = try await endpoint.download(request, maximum: (64 << 20) + 4096)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            guard data.count <= remaining else { throw SyncFailure.size }
+            remaining -= data.count
+            let page = try JSONDecoder().decode(FindPage.self, from: data)
+            guard page.workspace == id, page.seq >= 0, page.commentSeq >= 0,
+                  result.version == nil || page.version == result.version else { throw SyncFailure.invalid }
+            if page.version == known { return nil }
+            result.version = page.version
+            for entry in page.entries {
+                guard paths == nil, let kind = WorkspaceEntry.Kind(rawValue: entry.kind),
+                      entries.count < SyncOperation.maxEntries,
+                      documentID == nil || (entry.id == documentID && kind == .document && entry.parent == nil)
+                else { throw SyncFailure.invalid }
+                entries.append(WorkspaceEntry(id: entry.id, parent: entry.parent, name: entry.name, kind: kind))
+            }
+            if paths == nil, !page.rows.isEmpty || !page.comments.isEmpty {
+                paths = try self.paths(entries)
+                entries.removeAll()
+            }
+            for row in page.rows {
+                guard let path = paths?[row.documentID], UUID(uuidString: row.id) != nil,
+                      rowIDs.insert(row.id).inserted else {
+                    throw SyncFailure.invalid
+                }
+                result.append(WorkspaceRow(id: row.id, depth: 0, content: row.content), in: id,
+                              document: row.documentID, path: path)
+            }
+            for message in page.comments {
+                guard let path = paths?[message.documentID], UUID(uuidString: message.id) != nil,
+                      UUID(uuidString: message.threadID) != nil, messages.insert(message.id).inserted else {
+                    throw SyncFailure.invalid
+                }
+                result.append(message.body, message: message.id, thread: message.threadID, in: id,
+                              document: message.documentID, path: path)
+            }
+            if let next = page.nextCursor {
+                guard next != cursor, (1...512).contains(next.utf8.count),
+                      !page.entries.isEmpty || !page.rows.isEmpty || !page.comments.isEmpty else {
+                    throw SyncFailure.invalid
+                }
+            }
+            cursor = page.nextCursor
+        } while cursor != nil
+        return result
+    }
+}

@@ -22,16 +22,17 @@ final class WorkspaceSQL {
     private let handle: OpaquePointer
     var beforeCommit: (@Sendable () throws -> Void)?
 
-    init(url: URL, create: Bool) throws {
+    init(url: URL, create: Bool, readOnly: Bool = false) throws {
         try AppStorage.rejectLinks(url)
         var db: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOFOLLOW | (create ? SQLITE_OPEN_CREATE : 0)
+        let flags = (readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE) | SQLITE_OPEN_NOFOLLOW | (create ? SQLITE_OPEN_CREATE : 0)
         let result = sqlite3_open_v2(url.path, &db, flags, nil)
         guard result == SQLITE_OK, let db else {
             defer { sqlite3_close(db) }
             throw WorkspaceStoreError.sqlite(String(cString: sqlite3_errmsg(db)))
         }
         handle = db
+        if readOnly { sqlite3_busy_timeout(db, 500) }
         try execute("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")
     }
 

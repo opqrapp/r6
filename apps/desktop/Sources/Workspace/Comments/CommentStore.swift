@@ -2,7 +2,7 @@ import Foundation
 
 /// Local drafts and confirmed events share one log. A copied or rebound package cannot
 /// upload the old account's drafts. A confirmed sequence is never advanced by a POST.
-@MainActor
+// Like WorkspaceStore, this non-Sendable log belongs to a single connection and executor.
 struct CommentStore {
     let store: WorkspaceStore
     let binding: SyncBinding?
@@ -138,6 +138,17 @@ struct CommentStore {
         return try db.one("SELECT coalesce(max(seq),0) FROM comment_log WHERE scope=? AND seq>0", [scope]) {
             try $0.number(0)
         }
+    }
+
+    // Keep pending deletions even when the last visible reply has disappeared.
+    func unpublishedMessages() throws -> Set<String> {
+        guard !isLocal, try installed() else { return [] }
+        let ids: [String] = try db.query("SELECT event FROM comment_log WHERE scope=? AND seq=0", [scope]) {
+            let op = try JSONDecoder().decode(CommentEvent.self, from: Data($0.string(0).utf8)).operation
+            try checkScope(op)
+            return op.targetID ?? op.id
+        }
+        return Set(ids)
     }
 
     func pending(readyOnly: Bool = false) throws -> CommentOperation? {

@@ -78,7 +78,8 @@ final class WorkspaceStore {
             .appendingPathComponent(url.lastPathComponent, isDirectory: true)
     }
 
-    init(url: URL, create: Bool) throws {
+    init(url: URL, create: Bool, readOnly: Bool = false) throws {
+        precondition(!create || !readOnly)
         let root = try Self.packageRoot(at: url)
         let assets = root.appendingPathComponent("assets", isDirectory: true)
         let database = root.appendingPathComponent("workspace.sqlite")
@@ -89,7 +90,7 @@ final class WorkspaceStore {
         do {
             if create { try files.createDirectory(at: assets, withIntermediateDirectories: false) }
             guard try Self.isDirectory(root), try Self.isDirectory(assets) else { throw WorkspaceStoreError.corrupt }
-            let db = try WorkspaceSQL(url: database, create: create)
+            let db = try WorkspaceSQL(url: database, create: create, readOnly: readOnly)
             if create {
                 let name = root.deletingPathExtension().lastPathComponent
                 try db.transaction {
@@ -107,6 +108,8 @@ final class WorkspaceStore {
             self.connection = db
             self.id = id
             self.name = name
+            // Search snapshots validate the tree inside their own read transaction.
+            if readOnly { return }
             _ = try entries()
             if version <= 3 { try migrateRowRanks() }
             if version != 1 && version != 4 { try db.execute(Self.crdtSchema) }
