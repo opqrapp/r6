@@ -6,6 +6,10 @@ final class TestEditor: OutlineEditor {
 }
 
 let app = NSApplication.shared
+if CommandLine.arguments.contains("--history-memory") {
+    try benchmarkRetainedHistory()
+    exit(EXIT_SUCCESS)
+}
 // NSDocumentController is a process singleton. Register our subclass before any document activity.
 let testSession = AuthSession()
 let testDocuments = AuthDocumentController(session: testSession)
@@ -271,6 +275,7 @@ try checkSyncEndpoint()
 Task { @MainActor in
     do {
         try checkBloodGrammar()
+        if CommandLine.arguments.contains("--benchmark") { try await benchmarkAutosave() }
         try await checkStructuralAutosave()
         try await checkCodeSyntax()
         try await checkCodeAnalysis()

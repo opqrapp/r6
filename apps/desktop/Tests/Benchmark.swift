@@ -72,4 +72,7 @@ func benchmark() throws {
     report("Return으로 행 추가", returns)
     report("Backspace로 행 삭제", deletions)
     try editor.verifySaved(data)
+    try benchmarkWorkspace()
+    try benchmarkStructuralSaves()
+    try benchmarkHistory()
 }
