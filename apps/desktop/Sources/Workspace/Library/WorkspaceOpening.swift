@@ -45,6 +45,36 @@ extension WorkspaceLibrary {
         return try await resume(item)
     }
 
+    func resume(_ item: WorkspaceCopy) async throws -> OpenWorkspace {
+        try checkLocation(item)
+        guard item.remoteID == nil else { return try await open(item.url, confirm: { _ in false }) }
+        guard profile.managedOrganization(item.organizationID) != nil else { throw AccountError.notFound }
+        let lease = try WorkspaceLease(url: item.url)
+        // A rejected retry must not leave an invisible registration blocking organization deletion.
+        if let existing = try WorkspaceStore.connection(at: item.url, matching: item.localID) {
+            let account = WorkspaceAccount(userID: api.userID, organizationID: item.organizationID,
+                                           localOnly: WorktreeProfile.current?.isSync == false)
+            guard existing.server == api.server, existing.account == account else { throw WorkspaceStoreError.conflict }
+        }
+        let registered = try await api.register(organizationID: item.organizationID,
+                                                name: item.name, requestID: item.requestID)
+        try Task.checkCancellation()
+        let target = try binding(for: registered)
+        let previous = try WorkspaceStore.connection(at: item.url)
+        guard previous == target || (previous == nil && !registered.published) else {
+            throw WorkspaceStoreError.conflict
+        }
+        let store = try WorkspaceStore(url: item.url, create: false)
+        guard store.id == item.localID else { throw WorkspaceStoreError.conflict }
+        try store.enableSync(server: target.server, workspace: registered.id, publish: true, account: target.account)
+        var finished = item
+        finished.remoteID = registered.id
+        finished.name = registered.name
+        finished.access = registered.access
+        try remember(finished)
+        return OpenWorkspace(store: store, lease: lease, binding: target)
+    }
+
     func open(_ location: URL, asDefault remoteDefault: AccountWorkspace? = nil,
               downloadedAsRecovery: Bool? = nil, confirm: (String) -> Bool) async throws -> OpenWorkspace {
         try Task.checkCancellation()
