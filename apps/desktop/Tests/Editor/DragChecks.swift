@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor
 func checkRowDrag(in view: OutlineEditor) throws {
-    guard let window = view.window else { preconditionFailure("드래그 시험 창이 없음") }
+    guard let window = view.window as? CaretWindow else { preconditionFailure("드래그 시험 창이 없음") }
     let original = Data("""
     {"version":1,"rows":[{"id":1,"parent":0,"text":"A"},{"id":2,"parent":0,"text":"B"},
     {"id":3,"parent":2,"text":"C"},{"id":4,"parent":2,"text":"D"},{"id":5,"parent":0,"text":"E"}]}
@@ -49,10 +49,10 @@ func checkRowDrag(in view: OutlineEditor) throws {
 
         let focus = view.focusID
         let end = NSMaxRange(view.textRange(target.index...target.index))
-        // Create events in timestamp order, but queue mouseUp before NSTextView starts tracking.
         let down = event(.leftMouseDown, point)
-        NSApp.postEvent(event(.leftMouseUp, point), atStart: true)
+        window.pendingMouseUp = event(.leftMouseUp, point)
         view.mouseDown(with: down)
+        precondition(window.pendingMouseUp == nil)
         precondition(view.focusID == focus && view.selectedRange() == NSRange(location: end, length: 0))
     }
     func click(_ point: NSPoint, releaseAt end: NSPoint? = nil) {
