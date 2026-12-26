@@ -105,7 +105,7 @@ let here = NSRange(location: NSNotFound, length: 0)
 }
 
 func usage() -> Never {
-    print("usage: apps/desktop/Tests/EditingAudit/run.sh [--no-motion] [--viewport [SEED ...] | --composition [SEED ...] | --stress [SEED ...] | --trial SEED NUMBER | --edges [SEED ...] | --probes [SEED ...] | --ranges [SEED ...] | --crash]")
+    print("usage: apps/desktop/Tests/EditingAudit/run.sh [--no-motion] [--viewport [SEED ...] | --composition [SEED ...] | --stress [SEED ...] | --trial SEED NUMBER | --edges [SEED ...] | --probes [SEED ...] | --ranges [SEED ...] | --blocks | --crash]")
     exit(2)
 }
 
@@ -130,6 +130,8 @@ case nil:
     try multilineHandles()
     try formattedInput()
     try codeBlockInput()
+case "--blocks" where arguments.count == 1:
+    try checkBlockRanges()
 case "--crash" where arguments.count == 1:
     try replaceEarlierRow()
 case "--viewport", "--composition", "--stress", "--edges", "--probes", "--ranges":
