@@ -129,6 +129,7 @@ case nil:
     try caretAfterReflow()
     try multilineHandles()
     try formattedInput()
+    try codeBlockInput()
 case "--crash" where arguments.count == 1:
     try replaceEarlierRow()
 case "--viewport", "--composition", "--stress", "--edges", "--probes", "--ranges":

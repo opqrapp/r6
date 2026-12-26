@@ -244,6 +244,8 @@ precondition(storage.attribute(tag, at: 5, effectiveRange: nil) as? Int == 2)
 
 try checkMarkdownRows()
 try checkRowFormatting()
+try checkCodeInput()
+try checkCodeBlock()
 try checkFocus()
 try checkBike()
 try checkCaret()
@@ -262,11 +264,15 @@ try checkWorkspaceSyncStore()
 try checkSyncEndpoint()
 Task { @MainActor in
     do {
+        try checkBloodGrammar()
+        try await checkCodeSyntax()
+        try await checkCodeAnalysis()
+        try await checkCodeLanguage()
         try await checkAuth(testDocuments)
         if CommandLine.arguments.contains("--sync") { try await checkSyncRoundTrip() }
         exit(EXIT_SUCCESS)
     } catch {
-        FileHandle.standardError.write(Data("인증·동기화 검사 실패 \(error)\n".utf8))
+        FileHandle.standardError.write(Data("구문 강조·인증·동기화 검사 실패 \(error)\n".utf8))
         exit(EXIT_FAILURE)
     }
 }

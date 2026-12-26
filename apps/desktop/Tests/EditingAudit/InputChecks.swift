@@ -154,3 +154,43 @@ import AppKit
         try document("서식 행 입력 " + prefix, expected: "일반\n한")
     }
 }
+
+@MainActor func codeBlockInput() throws {
+    try load("설명")
+    view.moveToEndOfDocument(nil)
+    view.insertNewline(nil)
+    for _ in 0..<3 { type("`") }
+    settle()
+    func checkBlock(_ label: String) {
+        let rows = view.visibleRows()
+        guard rows.count == 2, let code = rows.last, code.controls.style == .code else {
+            preconditionFailure("코드 블록의 개요 행이 나뉨")
+        }
+        let c = caret()
+        print(label, "caret", c, "last", code.last, "paint", view.paintedHandle(for: code) == code.handle)
+        precondition(abs(c.minX - anchor().minX) < 1 && abs(c.minY - anchor().minY) < 1)
+        precondition(abs(c.minY - code.last.minY) < 1 && abs(c.minX - code.last.maxX) < 1)
+        precondition(view.paintedHandle(for: code) == code.handle)
+    }
+    checkBlock("빈 코드")
+    type("let text = 1")
+    view.insertNewline(nil)
+    view.insertNewline(nil)
+    settle()
+    checkBlock("코드 끝 빈 줄")
+    mark("ㅎ")
+    mark("한")
+    type("한")
+    settle()
+    checkBlock("코드 안 조합 확정")
+    let saved = try view.fileData()
+    try view.load(saved)
+    view.moveToEndOfDocument(nil)
+    settle()
+    checkBlock("코드 재열기")
+    view.newRow(nil)
+    settle()
+    let rows = view.visibleRows()
+    precondition(rows.count == 3 && rows[1].bottom < rows[2].first.minY)
+    precondition(abs(caret().minX - rows[2].first.minX) < 1)
+}
