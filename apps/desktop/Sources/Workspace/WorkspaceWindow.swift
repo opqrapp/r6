@@ -17,36 +17,30 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     lazy var commentUI = CommentController(owner: self)
     var sidebar: WorkspaceSidebar { panel.tree }
     private var body: NSView { detail.body }
-    private var status: WorkspaceButton { detail.status }
     private(set) var sidebarItem: NSSplitViewItem?
     var temporarilyRevealed = false
-    private var sessions: [DocumentSession] = []
+    let panes = WorkspacePanes()
+    let saves = PaneSaves()
+    var paneLayout = PaneLayout()
+    let paneView = WorkspacePaneView()
+    private(set) var paneNames = [String: String]()
     var importing = false
     var onRevokedImport: (() -> Void)?
-    private var autosave: Task<Void, Never>?
-    private var current: DocumentSession? {
-        guard let session = sessions.last, session.editor.workspaceID == store.id else { return nil }
-        return session
-    }
+    var current: DocumentSession? { paneLayout.activePane.flatMap { panes.contents[$0]?.session } }
     var currentID: String? { current?.id }
     // A refreshed sidebar can already list a newer revision than the visible editor.
     var currentRevision: Int64? { current?.revision }
     var editor: OutlineEditor? { current?.editor }
     func textEditHint(at row: Int) -> CRDTEditHint? { current?.textEditHint(at: row) }
 
-    func applyRemote(_ edit: RemoteEdit) throws {
-        guard let current, current.id == edit.document, let revision = activeEntry?.revision else { throw SyncFailure.busy }
-        clearFindHighlight()
-        let previous = current.editor.workspace
-        try current.receive(edit, from: store, revision: revision)
-        findContentChanged()
-        commentUI.panel.quote?.refresh(in: current.editor)
-        if current.editor.workspace !== previous { detail.presence.didShowDocument() }
-        else { detail.presence.committed() }
-        updateNavigation()
-    }
     var onClose: (() -> Void)?
     private(set) var entries: [WorkspaceEntry] = []
+
+    func recordRevision(_ session: DocumentSession) {
+        if let index = entries.firstIndex(where: { $0.id == session.id }) {
+            entries[index].revision = session.revision
+        }
+    }
     private var lastDocumentKey: String { "r6.document." + store.id }
     var activeEntry: WorkspaceEntry? { entries.first { $0.id == currentID } }
 
@@ -83,6 +77,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     func start() throws {
         entries = try store.entries()
         syncUI.start(in: self)
+        if restorePaneArchive() { return }
         let preferred = UserDefaults.standard.string(forKey: lastDocumentKey)
         let documents = entries.filter { $0.kind == .document }
         var message = "왼쪽에서 문서를 만들거나 기존 개요를 가져오세요."
@@ -114,7 +109,11 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         refreshChrome(selectID: selectID)
     }
 
+    func refreshPaneChrome() { refreshChrome(selectID: currentID) }
+
     private func refreshChrome(selectID: String?) {
+        paneNames = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.name) })
+        if current != nil { paneView.render(in: self) }
         if selectID != nil { panel.list.deselectAll(nil) }
         updateNavigation()
         findContentChanged()
@@ -122,70 +121,46 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     func openDocument(_ id: String, reload: Bool = false, reveal: Bool = true) throws {
-        if id == currentID && !reload {
-            if reveal { editor?.goHome(nil) }
-            window?.makeFirstResponder(editor)
+        if !reload, let existing = panes.preferred(id, in: paneLayout) {
+            activatePane(existing)
             return
         }
         try saveCurrent()
+        if reload, let session = panes.session(for: id), session !== current { try saveSession(session) }
         let list = try store.entries()
         let next = try document(id, in: store, entries: list, reload: reload)
-        show(next, entries: list, reveal: reveal)
+        try show(next, entries: list, reveal: reveal)
     }
 
-    private func document(_ id: String, in store: WorkspaceStore, entries: [WorkspaceEntry],
-                          reload: Bool = false) throws -> DocumentSession {
+    func document(_ id: String, in store: WorkspaceStore, entries: [WorkspaceEntry],
+                  reload: Bool = false) throws -> DocumentSession {
         guard let entry = entries.first(where: { $0.id == id && $0.kind == .document }) else {
             throw WorkspaceIssue("문서를 찾을 수 없습니다.")
         }
-        let cached = reload ? nil : sessions.first { $0.editor.workspaceID == store.id && $0.id == id }
+        if !reload, self.store === store, let open = panes.session(for: id) { return open }
+        let cached = reload ? nil : panes.cached(id, in: store)
         if let cached, cached.revision == entry.revision {
             cached.editor.resolveAsset = { [weak store] id in try? store?.assetURL(id) }
             return cached
         }
         let next = try DocumentSession(id: id, snapshot: store.load(id), store: store)
-        // A peer changed this document while another was visible. Keep the position, never stale undo.
         if let cached { restorePosition(from: cached.editor, in: next.editor) }
-        next.editor.onFindInteraction = { [weak self] in self?.clearFindHighlight() }
-        next.editor.onWorkspaceChange = { [weak self, weak next] change in
-            guard let self, let next, self.current === next else { return }
-            self.clearFindHighlight()
-            next.changed(change)
-            self.commentUI.panel.quote?.refresh(in: next.editor, change: change)
-            self.detail.presence.edited(change)
-            self.findContentChanged()
-            self.scheduleAutosave()
-        }
-        next.editor.onFocusChange = { [weak self, weak next] in
-            guard let self, let next, self.current === next else { return }
-            self.updateLocation()
-        }
-        next.editor.onOpenPart = { [weak self] part in self?.openAttachment(part) }
         return next
     }
 
-    private func show(_ next: DocumentSession, entries list: [WorkspaceEntry], reveal: Bool) {
-        clearFindHighlight()
-        let id = next.id
-        window?.makeFirstResponder(nil)
-        body.subviews.forEach { $0.removeFromSuperview() }
-        sessions.removeAll { $0.id == id && $0.editor.workspaceID == store.id }
-        sessions.append(next)
-        next.editor.trackSharedEdits = syncUI.binding != nil
-        next.editor.isEditable = canEdit
-        // Only clean inactive documents may be evicted.
-        if sessions.count > 8 { sessions.removeFirst() }
+    private func show(_ next: DocumentSession, entries list: [WorkspaceEntry], reveal: Bool) throws {
         entries = list
-        next.scroll.frame = body.bounds
-        next.scroll.autoresizingMask = [.width, .height]
-        body.addSubview(next.scroll)
-        detail.presence.didShowDocument()
-        window?.initialFirstResponder = next.editor
-        window?.makeFirstResponder(next.editor)
-        UserDefaults.standard.set(id, forKey: lastDocumentKey)
-        refreshChrome(selectID: reveal ? id : nil)
-        updateStatus()
-        commentUI.showDocument()
+        if let target = panes.preferred(next.id, in: paneLayout) {
+            try replaceViews(with: next, resetting: target)
+            activatePane(target)
+        } else {
+            var layout = paneLayout
+            if layout.activePane == nil { layout.newTab(UUID()) }
+            guard let id = layout.activePane else { throw WorkspaceIssue("문서를 열 수 없습니다.") }
+            try showContent(next, at: id, layout: layout)
+        }
+        UserDefaults.standard.set(next.id, forKey: lastDocumentKey)
+        refreshChrome(selectID: reveal ? next.id : nil)
     }
 
     // The old editor stays attached until both the destination and the current save are valid.
@@ -204,9 +179,13 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         let documents = list.filter { $0.kind == .document }
         let selected = documents.first { $0.id == preferred } ?? documents.first
         let next = try selected.map { try document($0.id, in: destination, entries: list) }
-        try saveCurrent()
+        try saveForClose()
         try leaving()
         window?.makeFirstResponder(nil)
+        panes.leaveWorkspace()
+        paneLayout = PaneLayout()
+        paneView.render(in: self)
+        saves.failures.removeAll()
         sidebar.shortcutDocument = nil
         navigation = WorkspaceNavigation(store: destination)
         store = destination
@@ -217,90 +196,40 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window?.subtitle = ""
         syncUI.start(in: self)
         configure()
-        if let next { show(next, entries: list, reveal: true) }
-        else { showEmpty("왼쪽에서 문서를 만들거나 기존 개요를 가져오세요.") }
+        if !restorePaneArchive(requested: entry?.kind == .document ? next : nil) {
+            if let next { try show(next, entries: list, reveal: true) }
+            else { showEmpty("왼쪽에서 문서를 만들거나 기존 개요를 가져오세요.") }
+        }
         if let entry, entry.kind == .file { performAction(.open, entry) }
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { current?.undo }
-
-    private func scheduleAutosave() {
-        guard autosave == nil else { return }
-        updateStatus()
-        autosave = Task { [weak self] in
-            do {
-                let shared = self?.collaboration.access != nil && self?.syncUI.paused == false
-                try await Task.sleep(for: shared ? .milliseconds(250) : .seconds(1))
-                guard let self, let session = self.current else { return }
-                try await session.autosave(to: self.store)
-                guard !Task.isCancelled, self.current === session else { return }
-                self.autosave = nil
-                self.didSave(session)
-                if session.dirty { self.scheduleAutosave() }
-            } catch {
-                guard !Task.isCancelled else { return }
-                self?.autosave = nil
-                self?.updateStatus(error: error)
-            }
-        }
-    }
-
-    private func updateStatus(error: Error? = nil) {
-        let dirty = current?.dirty == true
-        window?.isDocumentEdited = dirty
-        status.isHidden = current == nil
-        status.title = error != nil ? "저장 실패 · 다시 시도" : (dirty ? "저장 대기 중" : (canEdit ? "저장됨" : "보기 전용"))
-        status.contentTintColor = error == nil ? .secondaryLabelColor : .systemRed
-        status.toolTip = error?.localizedDescription ?? "지금 저장"
-    }
-
-    func saveCurrent(commitInput: Bool = true) throws {
-        guard let session = current else { return }
-        if commitInput { session.editor.finishComposition() }
-        cancelAutosave()
-        guard session.dirty else { return }
-        do {
-            try session.save(to: store)
-            didSave(session)
-        } catch {
-            updateStatus(error: error)
-            throw error
-        }
-    }
-
-    private func cancelAutosave() {
-        autosave?.cancel()
-        autosave = nil
-    }
-
-    private func didSave(_ session: DocumentSession) {
-        if let index = entries.firstIndex(where: { $0.id == session.id }) {
-            entries[index].revision = session.revision
-        }
-        updateStatus()
-        detail.presence.committed()
-        updateNavigation()
-    }
 
     /// The original remains untouched if another writer has saved first.
     func saveCopy(named name: String) throws {
         guard canOrganize else { throw AccountError.rejected(403) }
         guard let session = current, let original = activeEntry else { return }
         session.editor.finishComposition()
-        cancelAutosave()
+        saves.cancel(session.id)
         do { try session.joinWrite(in: store) }
         catch WorkspaceStoreError.conflict { /* The copy preserves the conflicting edits. */ }
         let rows = try session.editor.workspaceRows().map { WorkspaceRow(depth: $0.depth, content: $0.content) }
         let copy = try store.create(.document, name: name, parent: original.parent, rows: rows)
         let list = try store.entries()
         let next = try document(copy.id, in: store, entries: list)
-        show(next, entries: list, reveal: true)
-        // Edits made after the submitted write belong to the copy alone.
-        if session.dirty { sessions.removeAll { $0 === session } }
+        if session.dirty {
+            // Transfer every conflicted view to the rescued copy, never re-submit the stale source.
+            try replaceViews(with: next, replacing: session)
+            saves.failures[session.id] = nil
+            entries = list
+            refreshChrome(selectID: copy.id)
+        } else {
+            try show(next, entries: list, reveal: true)
+        }
     }
 
     func setEditingAccess() {
-        if let editor, editor.isEditable != canEdit {
+        for editor in panes.contents.values.map(\.editor) where editor.isEditable != canEdit {
             if !canEdit { editor.finishComposition() }
             editor.isEditable = canEdit
         }

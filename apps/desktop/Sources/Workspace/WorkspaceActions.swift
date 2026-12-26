@@ -56,6 +56,19 @@ extension WorkspaceWindow {
         }
     }
 
+    func createInNewTab() {
+        guard canAddToSelection else { return }
+        let item = sidebar.selection
+        let parent = item?.kind == .folder ? item?.id : item?.parent
+        let initial = suggested("제목 없음", parent: parent)
+        guard let name = askName("새 문서", initial: initial, button: "만들기") else { return }
+        do {
+            let added = try store.create(.document, name: name, parent: parent)
+            try refresh(selectID: added.id)
+            try openPaneTab(added.id)
+        } catch { showError(error) }
+    }
+
     @objc func newWorkspaceDocument(_ sender: Any?) { addToSelection(.newDocument) }
     @objc func newWorkspaceFolder(_ sender: Any?) { addToSelection(.newFolder) }
     @objc func addFile(_ sender: Any?) { addToSelection(.addFile) }
@@ -189,8 +202,10 @@ extension WorkspaceWindow {
         guard let source = currentID, let revision = currentRevision, let row = editor?.workspaceRowID else {
             throw WorkspaceIssue("옮길 행을 선택해 주세요.")
         }
+        let destination = panes.session(for: target.id)
+        if let destination { try saveSession(destination) }
         let inserted = try store.transfer(row: row, from: source, revision: revision, to: target.id,
-                                          targetRevision: target.revision, copy: copy) { rows in
+                                          targetRevision: destination?.revision ?? target.revision, copy: copy) { rows in
             // Check the editor's attachment and outline limits before removing the source.
             _ = try WorkspaceContent().load(rows)
         }

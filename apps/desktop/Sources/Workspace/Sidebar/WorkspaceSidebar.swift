@@ -57,6 +57,21 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     required init?(coder: NSCoder) { nil }
 
+    // Panel focus must never rebuild or expand the tree.
+    func activateDocument(_ id: String) {
+        guard currentID != id else { return }
+        currentID = id
+        shortcutDocument = nil
+        restoringSelection = true
+        defer { restoringSelection = false }
+        if let item = active.items[id], tree.row(forItem: item) >= 0 {
+            tree.selectRowIndexes(IndexSet(integer: tree.row(forItem: item)), byExtendingSelection: false)
+        } else {
+            tree.deselectAll(nil)
+            shortcutDocument = active.items[id]?.entry
+        }
+    }
+
     func reload(_ entries: [WorkspaceEntry], currentID: String?, selectID: String?) {
         self.currentID = currentID
         active.update(entries)

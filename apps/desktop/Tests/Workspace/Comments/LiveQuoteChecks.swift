@@ -34,7 +34,7 @@ func checkLiveQuote(_ owner: WorkspaceWindow, thread: String, anchor: CommentAnc
     for replacement in [[copy], rows] {
         let revision = try owner.store.load(document).revision
         _ = try owner.store.save(document, revision: revision, rows: replacement)
-        try owner.refreshRemote([document], transition: edit)
+        try owner.refreshRemote([document], transitions: [document: edit])
         try check(found: replacement == rows)
         guard owner.window?.firstResponder === input else { throw SyncFailure.invalid }
     }

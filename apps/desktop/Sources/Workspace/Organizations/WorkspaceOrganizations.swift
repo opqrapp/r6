@@ -71,7 +71,7 @@ extension WorkspaceApplication {
             guard !target.importing, target.window?.attachedSheet == nil else {
                 throw WorkspaceIssue("가져오기나 편집 작업을 마친 뒤 다시 시도하세요.")
             }
-            try target.saveCurrent()
+            try target.saveAll()
         }
         // A waiting pull can return 404 before DELETE returns and cancel the last window's operation.
         for target in targets { target.syncUI.stop() }

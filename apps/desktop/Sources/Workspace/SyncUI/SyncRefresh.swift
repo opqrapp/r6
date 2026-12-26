@@ -3,40 +3,53 @@ import AppKit
 extension WorkspaceWindow {
     func canApplyRemote(_ targets: Set<String>, saving: Bool = false) -> Bool {
         guard !importing, NSApp.modalWindow == nil, window?.attachedSheet == nil else { return false }
-        guard let currentID, targets.contains(currentID), let editor else { return true }
-        guard editor.canFollow, !commentUI.isComposing,
-              !(panel.isSearching && panel.search.input.hasMarkedText()) else { return false }
-        if saving && window?.isDocumentEdited == true {
-            // A continuous stream of local typing should not starve incoming changes.
-            do { try saveCurrent(commitInput: false) } catch { return false }
+        if let currentID, targets.contains(currentID) {
+            guard !commentUI.isComposing, !(panel.isSearching && panel.search.input.hasMarkedText()) else { return false }
         }
-        return window?.isDocumentEdited == false
+        for session in panes.sessions where targets.contains(session.id) {
+            guard session.editors.allSatisfy({ $0.canFollow }) else { return false }
+            if saving && session.dirty {
+                do { try saveSession(session, commitInput: false) } catch { return false }
+            }
+            if session.dirty { return false }
+        }
+        return true
     }
 
-    func refreshRemote(_ targets: Set<String>, transition: RemoteEdit? = nil) throws {
+    func refreshRemote(_ targets: Set<String>, transitions: [String: RemoteEdit] = [:]) throws {
         guard canApplyRemote(targets) else { throw SyncFailure.busy }
         let searching = panel.search.currentEditor() != nil
         defer { if searching && panel.isSearching { window?.makeFirstResponder(panel.search) } }
-        let previous = activeEntry
+        let editingComment = window?.firstResponder === commentUI.panel.composer.input
         try refresh()
-        guard let previous, let editor else {
+        guard current != nil else {
             if let first = entries.first(where: { $0.kind == .document && targets.contains($0.id) }) {
                 try openDocument(first.id)
             }
             return
         }
-        guard targets.contains(previous.id), activeEntry?.revision != currentRevision else { return }
-        if let transition {
-            try applyRemote(transition)
-            return
+        for session in panes.sessions where targets.contains(session.id) {
+            guard let revision = entries.first(where: { $0.id == session.id })?.revision,
+                  revision != session.revision else { continue }
+            if let edit = transitions[session.id] {
+                if session === current { clearFindHighlight() }
+                let previous = session.editor.workspace
+                try session.receive(edit, from: store, revision: revision)
+                if session === current {
+                    commentUI.panel.quote?.refresh(in: session.editor)
+                    if session.editor.workspace !== previous { detail.presence.didShowDocument() }
+                    else { detail.presence.committed() }
+                }
+            } else {
+                // A transfer invalidates undo targets in every view of the old document.
+                try replaceViews(with: document(session.id, in: store, entries: entries, reload: true))
+            }
         }
-        // A fresh session invalidates undo actions for rows moved to a different document.
-        let editingComment = window?.firstResponder === commentUI.panel.composer.input
-        try openDocument(previous.id, reload: true, reveal: false)
+        findContentChanged()
+        updateNavigation()
         if editingComment, !commentUI.panel.composer.isHiddenOrHasHiddenAncestor {
             window?.makeFirstResponder(commentUI.panel.composer.input)
         }
-        if let replacement = self.editor { restorePosition(from: editor, in: replacement) }
     }
 
     func restorePosition(from editor: OutlineEditor, in replacement: OutlineEditor) {

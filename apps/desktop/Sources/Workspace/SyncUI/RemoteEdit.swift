@@ -173,25 +173,30 @@ struct RemoteEdit {
 }
 
 extension WorkspaceWindow {
-    func captureRemote(_ operation: SyncOperation, targets: Set<String>) throws -> RemoteEdit? {
-        guard let currentID, targets.contains(currentID), let editor, editor.trackSharedEdits else { return nil }
-        var ids = editor.sharedUndo.tracked
+    func captureRemote(_ operation: SyncOperation, targets: Set<String>) throws -> [String: RemoteEdit] {
+        let affected = panes.sessions.filter { targets.contains($0.id) && $0.editor.trackSharedEdits }
+        guard !affected.isEmpty else { return [:] }
         let boundary = try store.syncRowBoundary(operation)
-        if let current = editor.workspaceRowID { ids.insert(current) }
-        if operation.changes.count == 1, let change = operation.changes.first,
-           change.id == currentID, change.removed.isEmpty, change.rows.count == 1,
-           let row = change.rows.first, row.plainText != nil {
-            ids.insert(row.id)
+        var edits = [String: RemoteEdit]()
+        for session in affected {
+            var ids = session.editor.sharedUndo.tracked
+            ids.formUnion(session.editors.compactMap(\.workspaceRowID))
+            if operation.changes.count == 1, let change = operation.changes.first,
+               change.id == session.id, change.removed.isEmpty, change.rows.count == 1,
+               let row = change.rows.first, row.plainText != nil {
+                ids.insert(row.id)
+            }
+            // A pending split may have moved the incoming join to a new row.
+            var rows = Set(boundary?.ids ?? [])
+            for change in operation.changes {
+                for row in change.rows where ids.contains(row.id) { rows.insert(row.id) }
+                for id in change.removed where ids.contains(id) { rows.insert(id) }
+            }
+            var before: [String: SyncTextPositions] = [:]
+            for id in rows { before[id] = try store.syncTextPositions(in: session.id, row: id) }
+            edits[session.id] = RemoteEdit(document: session.id, before: before, boundary: boundary)
         }
-        // A pending split may have moved the incoming join to a new row.
-        var affected = Set(boundary?.ids ?? [])
-        for change in operation.changes {
-            for row in change.rows where ids.contains(row.id) { affected.insert(row.id) }
-            for id in change.removed where ids.contains(id) { affected.insert(id) }
-        }
-        var before: [String: SyncTextPositions] = [:]
-        for id in affected { before[id] = try store.syncTextPositions(in: currentID, row: id) }
-        return RemoteEdit(document: currentID, before: before, boundary: boundary)
+        return edits
     }
 }
 

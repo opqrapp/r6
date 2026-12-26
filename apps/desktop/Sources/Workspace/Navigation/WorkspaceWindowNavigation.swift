@@ -4,7 +4,8 @@ extension WorkspaceWindow {
     private var caretKey: String { "r6.caret." + store.id }
 
     func saveForClose() throws {
-        try saveCurrent()
+        try saveAll()
+        savePaneArchive()
         guard let editor, let currentID, let currentRevision, let row = editor.workspaceRowID else { return }
         // A new window should never reopen with text or a whole branch selected for deletion.
         let caret: [String: Any] = [
@@ -94,8 +95,8 @@ extension WorkspaceWindow {
 
     func openDestination(_ destination: SidebarDestination) throws {
         guard let id = destination.documentID else { throw WorkspaceIssue("바로가기 대상이 없습니다.") }
-        try saveCurrent()
         if case .branch(let row) = destination.target {
+            try saveCurrent()
             guard let header = try store.branchHeader(row) else {
                 updateNavigation()
                 throw WorkspaceIssue("바로가기 대상이 없습니다.")

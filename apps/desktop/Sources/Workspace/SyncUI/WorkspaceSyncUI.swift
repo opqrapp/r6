@@ -96,15 +96,15 @@ final class WorkspaceSyncUI: NSObject {
             guard let self, let next, worker === next else { return false }
             return self.owner?.canApplyRemote(ids, saving: true) == true
         }
-        var transition: RemoteEdit?
+        var transitions = [String: RemoteEdit]()
         next.willApply = { [weak self] operation, targets in
-            transition = try self?.owner?.captureRemote(operation, targets: targets)
+            transitions = try self?.owner?.captureRemote(operation, targets: targets) ?? [:]
         }
         next.onApplied = { [weak self, weak next] ids, textRow in
             guard let self, let next, worker === next else { return }
-            defer { transition = nil }
-            transition?.single = textRow
-            do { try self.owner?.refreshRemote(ids, transition: transition) }
+            defer { transitions.removeAll() }
+            for id in transitions.keys { transitions[id]?.single = textRow }
+            do { try self.owner?.refreshRemote(ids, transitions: transitions) }
             catch {
                 stop()
                 display(.stopped("화면을 갱신하지 못했습니다. 워크스페이스를 다시 여세요. " + error.localizedDescription))

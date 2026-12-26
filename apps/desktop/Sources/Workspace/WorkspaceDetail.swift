@@ -156,9 +156,13 @@ final class WorkspaceDetail: NSView {
         updateEditorWidth()
     }
 
+    var paneMinimumWidth: CGFloat = 300 {
+        didSet { if paneMinimumWidth != oldValue { updateEditorWidth() } }
+    }
+
     private func updateEditorWidth() {
         // Overlay the panel in compact windows so the text view keeps its minimum width.
-        let reserve = showsCommentSidebar && bounds.width >= CommentPanel.width + 300
+        let reserve = showsCommentSidebar && bounds.width >= CommentPanel.width + paneMinimumWidth
         editorEdge?.constant = reserve ? -CommentPanel.width : 0
     }
 
