@@ -17,6 +17,15 @@ extension OutlineEditor {
     }
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if !isEditable {
+            switch item.action {
+            case #selector(undo(_:)), #selector(redo(_:)), #selector(newRow(_:)), #selector(newChild(_:)),
+                 #selector(groupRows(_:)), #selector(duplicateRows(_:)), #selector(deleteRows(_:)),
+                 #selector(indentRow(_:)), #selector(outdentRow(_:)), #selector(moveRowUp(_:)), #selector(moveRowDown(_:)):
+                return false
+            default: break
+            }
+        }
         if isOutlineMode {
             switch item.action {
             case #selector(copy(_:)): return true

@@ -219,11 +219,13 @@ class OutlineEditor: NSTextView {
     }
 
     @objc func undo(_ sender: Any?) {
+        guard isEditable else { return }
         finishComposition()
         window?.undoManager?.undo()
     }
 
     @objc func redo(_ sender: Any?) {
+        guard isEditable else { return }
         finishComposition()
         window?.undoManager?.redo()
     }

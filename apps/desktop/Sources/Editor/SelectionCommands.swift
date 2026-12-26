@@ -152,7 +152,7 @@ extension OutlineEditor {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if window?.firstResponder === self,
+        if isEditable, window?.firstResponder === self,
            event.modifierFlags.intersection([.shift, .control, .option, .command]) == .command {
             switch event.charactersIgnoringModifiers {
             case "]": indentRow(nil); return true

@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkFocus() throws {
+    try checkReadOnlyCommands()
     try checkFoldedSelections()
     try checkIndentShortcutFocus()
     try checkFocusAfterUndo()
@@ -162,5 +163,47 @@ private func checkFoldedSelections() throws {
         editor.undo(nil)
         precondition(editor.focusID == nil && editor.string == "HEAD\nTAIL\nother")
         precondition(editor.isOutlineMode == outline && editor.selectedRanges.map(\.rangeValue) == visible)
+    }
+}
+
+@MainActor
+private func checkReadOnlyCommands() throws {
+    defer { editor.isEditable = true }
+    let title = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .heading1), .init(type: .text, text: "제목")])
+    let code = WorkspaceRow(depth: 1, content: [.init(type: .style, style: .code, language: "swift"),
+                                                .init(type: .text, text: "a\nb")])
+    let menu = NSMenu()
+    for action in [#selector(OutlineEditor.undo(_:)), #selector(OutlineEditor.redo(_:)),
+                   #selector(OutlineEditor.newRow(_:)), #selector(OutlineEditor.deleteRows(_:)),
+                   #selector(OutlineEditor.indentRow(_:)), #selector(OutlineEditor.groupRows(_:))] {
+        let key = action == #selector(OutlineEditor.undo(_:)) ? "z" : ""
+        menu.addItem(withTitle: NSStringFromSelector(action), action: action, keyEquivalent: key).target = editor
+    }
+    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                 windowNumber: window.windowNumber, context: nil, characters: "z",
+                                 charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6)!
+    for outline in [false, true] {
+        try editor.loadWorkspace([title, code])
+        editor.setSelectedRange(NSRange(location: editor.lines[1].start, length: 0))
+        type("값")
+        let edited = try editor.workspaceRows()
+        if outline { editor.toggleOutlineMode(nil) }
+        editor.isEditable = false
+        menu.update()
+        precondition(menu.items.allSatisfy { !$0.isEnabled })
+        _ = menu.performKeyEquivalent(with: event)
+        editor.undo(nil)
+        let unchanged = try editor.workspaceRows()
+        precondition(unchanged == edited && editor.isOutlineMode == outline)
+        editor.isEditable = true
+        editor.undo(nil)
+        editor.isEditable = false
+        editor.redo(nil)
+        let original = try editor.workspaceRows()
+        precondition(original == [title, code])
+        editor.isEditable = true
+        editor.redo(nil)
+        let repeated = try editor.workspaceRows()
+        precondition(repeated == edited)
     }
 }
