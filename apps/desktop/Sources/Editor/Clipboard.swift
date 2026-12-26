@@ -197,6 +197,32 @@ extension OutlineEditor {
         return updated
     }
 
+    // Reuse the first group's final newline. Later groups disappear as whole
+    // rows, so none of the surviving paragraphs inherits their IDs or styles.
+    private func pasteParagraphs(_ value: String, styles: [PastedRow]) -> Bool {
+        guard !selectedParts.contains(where: protect) else { return false }
+        let groups = selectedLineGroups
+        guard let first = groups.first, first.upperBound + 1 < lines.count else { return false }
+        let after = lines[first.upperBound + 1]
+        let start = selectedRange().location
+        let body = NSRange(location: start, length: after.start - start - 1)
+        var base = outline
+        if groups.count > 1 {
+            let remaining = groups.dropFirst().map { group in
+                (lines[group.lowerBound].row...lines[group.upperBound].row, "")
+            }
+            do {
+                guard let (edited, _) = try outline.editingRows(.deleteRows, remaining) else { return false }
+                base = edited
+            } catch {
+                presentError(error)
+                return false
+            }
+        }
+        editSelections([body], pasting: value, styles: styles, following: outline.rows[after.row].id, in: base)
+        return true
+    }
+
     override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
         guard type == .string else { return super.readSelection(from: board, type: type) }
         guard isEditable, let value = board.string(forType: type) else { return false }
@@ -227,15 +253,10 @@ extension OutlineEditor {
         // restored before the block when the caret is at its beginning.
         let destination = outline.rows[lines[last].row]
         let plainParagraph = paste.rows.isEmpty && text.last?.isNewline == true &&
-            selectedRanges.count == 1 && NSMaxRange(range) == lines[last].start
+            NSMaxRange(range) == lines[last].start && (selectedRanges.count == 1 || (rows.isEmpty && selectsWholeParagraphs))
         if !isOutlineMode, range.length > 0, paste.beforeRow || plainParagraph {
-            // Both paragraphs end with a separator. Reuse the existing one so
-            // neither the last code line nor its style spills into the next row.
-            guard !protect(range) else { return false }
-            let body = NSRange(location: range.location, length: range.length - 1)
             let value = plainParagraph ? String(text.dropLast()) : paste.text
-            editSelections([body], pasting: value, styles: paste.rows, following: destination.id)
-            return true
+            return pasteParagraphs(value, styles: paste.rows)
         }
         let canInsert = destination.style != .code || (copy?.cut == true && destination.id != focusID)
         if isOutlineMode || (paste.beforeRow && canInsert) {

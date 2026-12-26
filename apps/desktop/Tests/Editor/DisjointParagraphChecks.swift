@@ -52,6 +52,37 @@ func checkDisjointParagraphs() throws {
         precondition(undone == [blank])
     }
 
+    // Disjoint paragraphs paste once. Adjacent ranges share one final newline.
+    try editor.loadWorkspace(source)
+    select()
+    editor.copy(nil)
+    for indices in [[0, 2], [0, 1, 2]] {
+        try editor.loadWorkspace(source)
+        let parts = indices.map { NSValue(range: editor.textRange($0...$0, includingBreak: true)) }
+        editor.setSelectedRanges(parts, affinity: .downstream, stillSelecting: false)
+        let ranges = editor.selectedRanges
+        editor.paste(nil)
+        let pasted = try editor.workspaceRows()
+        precondition(pasted.prefix(2).map(\.content) == [title.content, code.content])
+        precondition(Array(pasted.dropFirst(2)) == (indices.count == 2 ? [middle, tail] : [tail]))
+        precondition(editor.selectedRange() == NSRange(location: editor.lines[2].start, length: 0))
+        editor.undo(nil)
+        let restored = try editor.workspaceRows()
+        precondition(restored == source && editor.selectedRanges == ranges)
+        editor.redo(nil)
+        let repeated = try editor.workspaceRows()
+        precondition(repeated == pasted)
+    }
+
+    try editor.loadWorkspace(source)
+    select()
+    board.clearContents()
+    precondition(board.setString("첫째\r\n둘째\r\n", forType: .string))
+    editor.paste(nil)
+    let plain = try editor.workspaceRows()
+    precondition(editor.string == "첫째\n둘째\n사이\n끝" && Array(plain.dropFirst(2)) == [middle, tail])
+    precondition(editor.selectedRange() == NSRange(location: editor.lines[2].start, length: 0))
+
     // A paste replaces all selected bodies, inserting only at the first.
     for copied in [[code], [title, code]] {
         try editor.loadWorkspace(copied)
