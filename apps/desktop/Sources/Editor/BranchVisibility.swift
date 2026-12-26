@@ -156,6 +156,49 @@ extension OutlineEditor {
         return range.lowerBound...end
     }
 
+    // Keep endpoints visible so restoring a selection does not reopen a branch.
+    private func visibleAncestor(of row: Int) -> Int {
+        var visible = row
+        var depth = outline.rows[row].depth
+        for i in outline.rows.indices[..<row].reversed() {
+            if depth == 0 { break }
+            guard outline.rows[i].depth < depth else { continue }
+            depth = outline.rows[i].depth
+            if visibility.folded.contains(outline.rows[i].id) { visible = i }
+        }
+        return visible
+    }
+
+    // The same document was reloaded. Only workspace IDs survive the new outline.
+    func restoreAfterRefresh(from old: OutlineEditor, row: Int, selection: Selection) {
+        guard let prior = old.workspace?.ids, let ids = workspace?.ids,
+              old.focusID != nil || !old.visibility.folded.isEmpty else {
+            restore(selection)
+            return
+        }
+        var previous = old.visibility
+        previous.leaveAllFocus()
+        let folds = Set(previous.folded.compactMap { prior[$0] })
+        let focus = old.focusID.flatMap { prior[$0] }
+        var root: Int?
+        var collapsed = Set<UInt64>()
+        for (index, item) in outline.rows.enumerated() {
+            guard let id = ids[item.id] else { continue }
+            if folds.contains(id), hasChildren(index) { collapsed.insert(item.id) }
+            if id == focus { root = index }
+        }
+        visibility.restoreFolds(collapsed)
+        if let root, branch(root).contains(row) {
+            followParents(of: root)
+            if hasChildren(root), old.lines.first?.controls.collapsed == true {
+                visibility.restoreFolds([outline.rows[root].id])
+            }
+        }
+        let visible = visibleAncestor(of: row)
+        let caret = visible == row ? selection : Selection(outline.rows[visible].id, 0)
+        present(outline, at: caret, scrollToCaret: false)
+    }
+
     func fold(_ collapse: Bool, at index: Int? = nil, completely: Bool = false) {
         finishComposition()
         let ranges = index.map { [$0...$0] } ?? selectedLineGroups
@@ -177,24 +220,12 @@ extension OutlineEditor {
         guard let changed else { return }
         var caret = selection()
         if collapse {
-            // Keep endpoints visible so restoring the selection does not reopen a branch.
-            func visibleAncestor(_ index: Int) -> Int {
-                var row = lines[index].row
-                var depth = outline.rows[row].depth
-                for i in outline.rows.indices[..<row].reversed() {
-                    if depth == 0 { break }
-                    guard outline.rows[i].depth < depth else { continue }
-                    depth = outline.rows[i].depth
-                    if visibility.folded.contains(outline.rows[i].id) { row = i }
-                }
-                return row
-            }
             let parts = [caret] + caret.additional
             var kept: [Selection] = []
             for (part, value) in zip(parts, selectedRanges) {
                 let range = lineRange(value.rangeValue)
-                var first = visibleAncestor(range.lowerBound)
-                let last = visibleAncestor(range.upperBound)
+                var first = visibleAncestor(of: lines[range.lowerBound].row)
+                let last = visibleAncestor(of: lines[range.upperBound].row)
                 if first != lines[range.lowerBound].row {
                     // Omit a fully hidden selection. Keep any selected siblings after the fold.
                     guard first != last else { continue }
@@ -211,7 +242,7 @@ extension OutlineEditor {
                 caret.additional = Array(kept.dropFirst())
             } else {
                 // Clicking a disclosure can hide the entire selection.
-                let parent = outline.rows[visibleAncestor(selectedLines.lowerBound)]
+                let parent = outline.rows[visibleAncestor(of: lines[selectedLines.lowerBound].row)]
                 caret = Selection(parent.id, 0, outline: isOutlineMode)
             }
         }

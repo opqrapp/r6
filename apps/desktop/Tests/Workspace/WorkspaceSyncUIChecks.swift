@@ -89,6 +89,8 @@ func checkWorkspaceSyncUI() throws {
     try host.refreshRemote(target)
     precondition(host.editor?.string == "서버판\n추가된 자식\n값")
 
+    try checkRemoteBranchVisibility(host, directory: directory)
+
     let binding = SyncBinding(server: "https://example.invalid", workspace: store.id)
     let secret = SyncLocation(store: store, binding: binding)
     let copyURL = directory.appendingPathComponent("사본.r6workspace")
@@ -117,4 +119,64 @@ func checkWorkspaceSyncUI() throws {
     precondition(paused.validateMenuItem(toggle) && toggle.title == "동기화 재개")
     precondition(!host.validateMenuItem(toggle))
     print("동기화 시 한글 조합과 초안 보호, 원격 행 갱신, 인증 범위와 일시 정지 복원 통과")
+}
+
+@MainActor
+private func checkRemoteBranchVisibility(_ host: WorkspaceWindow, directory: URL) throws {
+    let file = directory.appendingPathComponent("예제.txt")
+    try Data("abc".utf8).write(to: file)
+    let asset = try host.store.importAsset(file)
+    let root = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "집중")])
+    let branch = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "부모")])
+    let leaf = WorkspaceRow(depth: 2, content: [.init(type: .text, text: "숨김")])
+    var code = WorkspaceRow(depth: 1, content: [.init(type: .style, style: .code, language: "swift"),
+                                                .init(type: .text, text: "한\n둘"),
+                                                .init(type: .file, assetID: asset, name: "예제.txt")])
+    let document = try host.store.create(.document, name: "집중 복원", parent: nil, rows: [root, branch, leaf, code])
+    try host.openDocument(document.id)
+    let editor = host.editor!
+    editor.allowsMotion = false
+    editor.collapseCompletely(nil)
+    editor.focusInRow(nil)
+    let selection = NSRange(location: editor.lines.last!.start + 1, length: 3)
+    editor.setSelectedRange(selection)
+
+    func update(_ rows: [WorkspaceRow]) throws -> OutlineEditor {
+        _ = try host.store.save(document.id, revision: host.currentRevision!, rows: rows)
+        try host.refreshRemote([document.id])
+        precondition(host.window?.undoManager?.canUndo == false)
+        return host.editor!
+    }
+
+    // A new attachment before the focused root shifts both outline IDs and local tokens.
+    let prefix = WorkspaceRow(depth: 0, content: [.init(type: .file, assetID: asset, name: "앞.txt")])
+    let refreshed = try update([prefix, root, branch, leaf, code])
+    precondition(refreshed.focusedWorkspaceRow == root && refreshed.workspaceRowID == code.id)
+    precondition(refreshed.string == "집중\n부모\n한\u{2028}둘\u{fffc}" && refreshed.selectedRange() == selection)
+    refreshed.focusOutRow(nil)
+    precondition(refreshed.string == "\u{fffc}\n집중")
+
+    // A changed attachment invalidates the text selection even at the same local token.
+    refreshed.focusInRow(nil)
+    refreshed.setSelectedRange(selection)
+    code.content[2].name = "변경.txt"
+    let changed = try update([prefix, root, branch, leaf, code])
+    precondition(changed.selectedRange() == NSRange(location: selection.location, length: 0))
+
+    // The caret moved outside the branch. Do not reopen the old folded parent.
+    code.depth = 0
+    let moved = try update([prefix, root, branch, leaf, code])
+    precondition(moved.focusID == nil && moved.workspaceRowID == code.id)
+    precondition(moved.lines.map(\.row) == [0, 1, 4])
+
+    code.depth = 1
+    let hidden = try update([prefix, root, branch, leaf, code])
+    precondition(hidden.focusID == nil && hidden.workspaceRowID == root.id && hidden.lines.count == 2)
+    hidden.focusInRow(nil)
+    hidden.setSelectedRange(selection)
+    let deleted = try update([prefix, root, branch, leaf])
+    precondition(deleted.focusedWorkspaceRow == root && deleted.workspaceRowID == root.id)
+    precondition(deleted.string == "집중\n부모" && deleted.selectedRange() == NSRange(location: 0, length: 0))
+    let home = try update([prefix])
+    precondition(home.focusID == nil && home.workspaceRowID == prefix.id)
 }
