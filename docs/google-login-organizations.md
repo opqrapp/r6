@@ -46,6 +46,7 @@ macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
 | `users` | 내부 `id`, `google_sub UNIQUE NOT NULL`, 표시용 이메일. 검증된 Google 발급자의 `sub`로 같은 계정을 찾는다. |
 | `organizations` | `id`, `name`, `personal_for_user_id UNIQUE`. 일반 조직은 이 값이 비어 있다. 개인 조직의 기본 선택과 멤버십 변경·삭제 제한에 쓴다. |
 | `memberships` | `(user_id, organization_id)` 복합 기본 키. 카탈로그 버전 4부터 `role`은 `admin`과 `member`를 허용한다. |
+| `organization_agents` | 카탈로그 버전 5부터 조직별 에이전트의 이름과 설정, 변경할 때마다 교체하는 `revision`, 암호화한 API 토큰을 저장한다. |
 | `workspaces` | 서버 발급 `id`, `organization_id NOT NULL`, `name`, 등록자와 요청 ID의 유일 조합. 등록자는 재시도와 최초 게시 확인에 쓴다. |
 | `legacy_bindings` | 이관 도구가 확인한 기존 서버·원격 UUID, 대상 공간과 기존 사용자 ID. 이전 Mac 사본을 연결할 때만 사용한다. |
 | `sessions` | 토큰 해시, `user_id`, 만료·폐기 시각. 기기별로 독립적으로 폐기한다. |
