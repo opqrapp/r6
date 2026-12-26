@@ -49,9 +49,10 @@ func checkRowDrag(in view: OutlineEditor) throws {
 
         let focus = view.focusID
         let end = NSMaxRange(view.textRange(target.index...target.index))
-        // NSTextView waits for mouseUp inside mouseDown when the click lands in text.
+        // Create events in timestamp order, but queue mouseUp before NSTextView starts tracking.
+        let down = event(.leftMouseDown, point)
         NSApp.postEvent(event(.leftMouseUp, point), atStart: true)
-        view.mouseDown(with: event(.leftMouseDown, point))
+        view.mouseDown(with: down)
         precondition(view.focusID == focus && view.selectedRange() == NSRange(location: end, length: 0))
     }
     func click(_ point: NSPoint, releaseAt end: NSPoint? = nil) {
