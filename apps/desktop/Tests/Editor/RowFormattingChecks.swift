@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkRowFormatting() throws {
+    try checkReusedFoldIDs()
     try checkFoldedOutdent()
     try checkFormattedCaseChanges()
     let blank = try Outline().data()
@@ -179,4 +180,31 @@ private func checkFoldedOutdent() throws {
     editor.undo(nil)
     let restored = try editor.workspaceRows()
     precondition(restored == rows && editor.lines.map(\.row) == [0, 3, 4, 6])
+}
+
+@MainActor
+private func checkReusedFoldIDs() throws {
+    let heading = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "제목")])
+    let child = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "자식")])
+    try editor.loadWorkspace([heading, child])
+    editor.collapseRow(nil)
+    editor.toggleOutlineMode(nil)
+    editor.duplicateRows(nil)
+    precondition(editor.string == "제목\n제목")
+    editor.undo(nil)
+    editor.expandRow(nil)
+    editor.redo(nil)
+    precondition(editor.string == "제목\n자식\n제목")
+    editor.undo(nil)
+
+    // Both a new branch and a new grouping parent can reuse the abandoned copy's ID.
+    editor.duplicateRows(nil)
+    precondition(editor.string == "제목\n자식\n제목\n자식")
+    editor.undo(nil)
+    editor.copy(nil)
+    editor.paste(nil)
+    precondition(editor.string == "제목\n자식\n제목\n자식")
+    editor.undo(nil)
+    editor.groupRows(nil)
+    precondition(editor.string == "\n제목\n자식")
 }

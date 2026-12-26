@@ -253,9 +253,13 @@ class OutlineEditor: NSTextView {
         let before = original ?? selection()
         let ids = workspace?.ids
         if let restoringIDs { workspace?.ids = restoringIDs } else { workspace?.updateIDs(tree.rows) }
-        record(name) { $0.replaceTree(previous, at: before, name: name, motion: motion,
-                                      scrollToCaret: scrollToCaret, restoringIDs: ids) }
         present(tree, at: caret, motion: motion, scrollToCaret: scrollToCaret)
+        let missing = visibility.takeMissingFolds(in: tree.rows)
+        record(name) { editor in
+            editor.visibility.restoreFolds(missing)
+            editor.replaceTree(previous, at: before, name: name, motion: motion,
+                               scrollToCaret: scrollToCaret, restoringIDs: ids)
+        }
         onWorkspaceChange?()
     }
 

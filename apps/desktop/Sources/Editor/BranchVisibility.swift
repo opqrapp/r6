@@ -9,6 +9,23 @@ extension OutlineEditor {
             if folded.contains(source) { folded.insert(copy) }
         }
 
+        // Undo can rewind the row allocator. Keep absent folds with their undo
+        // action so an unrelated new row cannot inherit a recycled ID's fold.
+        mutating func takeMissingFolds(in rows: [Row]) -> Set<UInt64> {
+            guard !folded.isEmpty else { return [] }
+            var missing = folded
+            for row in rows {
+                missing.remove(row.id)
+                if missing.isEmpty { return [] }
+            }
+            folded.subtract(missing)
+            return missing
+        }
+
+        mutating func restoreFolds(_ ids: Set<UInt64>) {
+            folded.formUnion(ids)
+        }
+
         fileprivate mutating func enterFocus(_ id: UInt64) {
             focusPath.append((id, folded.remove(id) != nil))
         }
