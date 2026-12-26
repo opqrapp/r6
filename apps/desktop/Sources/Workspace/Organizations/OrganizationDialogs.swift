@@ -17,7 +17,7 @@ extension OrganizationSidebar {
         let field = alert.workspaceInput("조직 이름")
         alert.addButton(withTitle: "만들기")
         alert.addButton(withTitle: "취소")
-        present(alert, accepting: .alertFirstButtonReturn) {
+        present(alert, for: nil, accepting: .alertFirstButtonReturn) {
             .create(try AccountAPI.organizationName(field.stringValue))
         }
     }
@@ -30,7 +30,7 @@ extension OrganizationSidebar {
         let field = alert.workspaceInput("멤버 이메일")
         alert.addButton(withTitle: "추가")
         alert.addButton(withTitle: "취소")
-        present(alert, accepting: .alertFirstButtonReturn) {
+        present(alert, for: group, accepting: .alertFirstButtonReturn) {
             .add(try AccountAPI.invitationEmail(field.stringValue), to: group)
         }
     }
@@ -74,22 +74,21 @@ extension OrganizationSidebar {
         alert.informativeText = detail
         alert.addButton(withTitle: "취소")
         alert.addButton(withTitle: button).hasDestructiveAction = true
-        present(alert, accepting: .alertSecondButtonReturn) { change }
+        present(alert, for: selected, accepting: .alertSecondButtonReturn) { change }
     }
 
-    private func present(_ alert: NSAlert, accepting answer: NSApplication.ModalResponse,
+    private func present(_ alert: NSAlert, for group: AccountOrganization?, accepting answer: NSApplication.ModalResponse,
                          change: @escaping () throws -> OrganizationChange) {
         guard let library = panel?.explorerLibrary, !library.offline,
               let window, window.attachedSheet == nil else { return }
-        let group = selected
         let detail = alert.informativeText
         // AppKit keeps attachedSheet set until the completion handler returns.
         Task { @MainActor [weak self, weak library] in
             while let self, let library, window.isVisible, window.attachedSheet == nil,
-                  panel?.explorerLibrary === library, panel?.mode == .organizations, selected == group {
+                  panel?.explorerLibrary === library, panel?.mode == .organizations, group == nil || selected == group {
                 let response = await alert.beginSheetModal(for: window)
                 guard response == answer, panel?.explorerLibrary === library, !library.offline,
-                      selected == group, panel?.mode == .organizations else { return }
+                      panel?.mode == .organizations, group == nil || selected == group else { return }
                 do {
                     let action = try change()
                     panel?.onExplorerAction?(.manage(action))

@@ -25,7 +25,17 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
     }
     try checkOrganizationResize(owner, api: library.api)
 
+    // A refresh can remove the previously selected organization while the creation sheet is open.
     view.create.performClick(nil)
+    try await answerOrganizationSheet(window, "만들기", input: "삭제 예정")
+    try await eventuallyShared("삭제할 조직 선택") { view.selected?.name == "삭제 예정" && view.canChange }
+    guard let previous = view.selected else { throw SyncFailure.invalid }
+    view.create.performClick(nil)
+    try await eventuallyShared("새 조직 입력 중") { window.attachedSheet?.isVisible == true }
+    try await library.api.deleteOrganization(previous.id)
+    app.refreshExplorer(library)
+    await app.catalogRefresh?.value
+    guard view.personal else { throw SyncFailure.invalid }
     try await answerOrganizationSheet(window, "만들기", input: " \(name) ")
     try await eventuallyShared("새 조직 선택") { view.selected?.name == name && view.canChange }
     guard let group = view.selected, view.canManage, !view.add.isHidden, view.add.isEnabled,
