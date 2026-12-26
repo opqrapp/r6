@@ -14,7 +14,7 @@ for file in .build/Sparkle-*.tar.xz; do
 done
 cd "$fixture"
 
-# Build the real bundles without launching an app or touching a user's keychain.
+# Build real bundles with a throwaway update key.
 keys=$(xcrun swift -e 'import CryptoKit
 let key = Curve25519.Signing.PrivateKey()
 print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentation.base64EncodedString())')
@@ -37,6 +37,26 @@ check_bundle() {
   local tag=desktop-v1.2.3
   if [[ $channel == beta ]]; then tag+=-beta.1; fi
   SPARKLE_PUBLIC_KEY="$key" python3 script/desktop/package.py build "$tag" 42
+  local staged="dist/release/$name.staged"
+  [[ -d "$staged" && ! -e "dist/release/$name.app" ]]
+  [[ $(plutil -extract R6StagedBuild raw "$staged/Contents/Info.plist") == true ]]
+  # Test the startup guard before and after renaming the ad-hoc build to .app.
+  python3 - "$staged" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+staged = Path(sys.argv[1])
+for bundle in (staged, staged.with_suffix(".app")):
+    if bundle != staged:
+        staged.rename(bundle)
+    result = subprocess.run([bundle / "Contents/MacOS/r6"], timeout=5, capture_output=True, text=True,
+                            env={"HOME": os.getcwd(), "CFFIXED_USER_HOME": os.getcwd()})
+    if result.returncode != 1 or "배포 준비 중인 앱" not in result.stderr:
+        raise SystemExit(f"임시 앱의 실행을 차단하지 못했습니다. {result}")
+PY
+  local contents="dist/release/$name.app/Contents"
   # Exercise Sparkle on both ad-hoc bundles without requiring Apple credentials.
   SPARKLE_PRIVATE_KEY="$secret" python3 - "$tag" <<'PY'
 import sys
@@ -53,10 +73,13 @@ PY
   (cd dist/release/assets && shasum -a 256 -c SHA256SUMS)
   ditto -x -k dist/release/assets/*.zip "$channel"
   codesign --verify --strict --deep "$channel/$name.app"
-  local contents="dist/release/$name.app/Contents"
   local info="$contents/Info.plist"
   [[ $(plutil -extract CFBundleName raw "$info") == "$name" ]]
   [[ $(plutil -extract CFBundleIdentifier raw "$info") == "com.opqrapp.r6.$channel" ]]
+  local scheme=r6
+  if [[ $channel == beta ]]; then scheme=r6-beta; fi
+  [[ $(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes raw "$info") == 1 ]]
+  [[ $(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$info") == "$scheme" ]]
   [[ $(plutil -extract CFBundleShortVersionString raw "$info") == 1.2.3 ]]
   [[ $(plutil -extract CFBundleVersion raw "$info") == 42 ]]
   [[ $(plutil -extract SUFeedURL raw "$info") == "https://opqrapp.github.io/r6/$channel/appcast.xml" ]]

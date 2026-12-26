@@ -44,10 +44,12 @@ cp .build/sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE.txt"
 
 info="$contents/Info.plist"
 cp apps/desktop/Info.plist "$info"
+plutil -insert R6StagedBuild -bool true "$info"
 plutil -replace CFBundleIdentifier -string "com.opqrapp.r6.$channel" "$info"
 scheme=r6
 if [[ $channel == beta ]]; then scheme=r6-beta; fi
-plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes.0 -string "$scheme" "$info"
+# Replacing array element 0 with plutil can leave r6-dev as a second scheme.
+plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes -json "[\"$scheme\"]" "$info"
 plutil -replace CFBundleName -string "$name" "$info"
 plutil -replace CFBundleShortVersionString -string "$version" "$info"
 plutil -replace CFBundleVersion -string "$build" "$info"
@@ -78,5 +80,6 @@ otool -l "$binary" | grep -F '@executable_path/../Frameworks' >/dev/null
 [[ $(plutil -extract SUFeedURL raw "$info") == "https://opqrapp.github.io/r6/$channel/appcast.xml" ]]
 
 mkdir -p dist/release
-rm -rf "dist/release/$name.app"
-mv "$app" dist/release/
+# Keep intermediate builds out of Finder's list of apps and document handlers.
+rm -rf "dist/release/$name.staged"
+mv "$app" "dist/release/$name.staged"

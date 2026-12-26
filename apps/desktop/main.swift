@@ -20,9 +20,24 @@ extension NSMenu {
     }
 }
 
+// Reject a mismatched or unfinished build before AppKit opens the user's defaults.
+let identifier = Bundle.main.bundleIdentifier
+let releaseChannel = identifier == AppChannel.beta.bundleIdentifier || identifier == AppChannel.prod.bundleIdentifier
+#if R6_RELEASE
+guard releaseChannel, Bundle.main.object(forInfoDictionaryKey: "R6StagedBuild") == nil else {
+    FileHandle.standardError.write(Data("배포 준비 중인 앱입니다. GitHub Releases에서 설치하세요.\n".utf8))
+    exit(EXIT_FAILURE)
+}
+#else
+guard !releaseChannel else {
+    FileHandle.standardError.write(Data("개발 빌드로 베타 또는 정식 앱을 실행할 수 없습니다.\n".utf8))
+    exit(EXIT_FAILURE)
+}
+#endif
+
 let app = R6Application.shared
 do {
-    guard Bundle.main.bundleIdentifier != nil else {
+    guard identifier != nil else {
         throw WorkspaceIssue("빌드한 앱 번들을 실행하세요. ./script/build_and_run.sh")
     }
     _ = try WorktreeProfile.startup.get()

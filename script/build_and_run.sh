@@ -2,7 +2,7 @@
 set -euo pipefail
 cd -P "$(dirname "$0")/.."
 usage() {
-  echo "usage: $0 [--channel dev|beta|prod] [--with-sync] [run|--build|--verify|--debug|--logs|--telemetry]" >&2
+  echo "usage: $0 [--channel dev] [--with-sync] [run|--build|--verify|--debug|--logs|--telemetry]" >&2
   echo "       $0 --stop" >&2
   exit 2
 }
@@ -13,7 +13,11 @@ with_sync=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --channel)
-      [[ -z "$channel" && -n "${2:-}" ]] || usage
+      if [[ ${2:-} == beta || ${2:-} == prod ]]; then
+        echo "로컬 빌드는 dev 전용입니다. 베타와 정식 앱은 GitHub Releases에서 설치하세요." >&2
+        exit 2
+      fi
+      [[ -z "$channel" && ${2:-} == dev ]] || usage
       channel="$2"
       shift ;;
     --with-sync)
@@ -26,14 +30,7 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
-channel="${channel:-dev}"
-linked_dev=false
-case "$channel" in
-  dev) name="r6 Dev"; source ./script/dev_worktree.sh ;;
-  beta) name="r6 Beta" ;;
-  prod) name="r6" ;;
-  *) usage ;;
-esac
+source ./script/dev_worktree.sh
 if [[ $with_sync == true || $mode == --stop ]]; then
   if [[ $linked_dev == false ]]; then
     echo "--with-sync와 --stop은 추가 워크트리의 dev 앱에서만 사용할 수 있습니다." >&2
@@ -44,8 +41,9 @@ fi
 
 source ./script/stop_app.sh
 
-identifier="com.opqrapp.r6.$channel"
-bundle="$PWD/dist/$channel/$name.app"
+name="r6 Dev"
+identifier="com.opqrapp.r6.dev"
+bundle="$PWD/dist/dev/$name.app"
 sync_bundle="$PWD/dist/dev-sync/r6 Dev Sync.app"
 if [[ $mode == --stop ]]; then
   stop_app "$bundle"
@@ -94,16 +92,13 @@ copy_desktop_resources "$bundle/Contents/Resources"
 info="$bundle/Contents/Info.plist"
 cp apps/desktop/Info.plist "$info"
 plutil -replace CFBundleIdentifier -string "$identifier" "$info"
-scheme=r6
-if [[ $channel != prod ]]; then scheme="r6-$channel"; fi
+scheme=r6-dev
 if [[ $linked_dev == true ]]; then scheme="r6-$(echo "$identifier" | tr '[:upper:]' '[:lower:]')"; fi
-plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes.0 -string "$scheme" "$info"
+plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes -json "[\"$scheme\"]" "$info"
 plutil -replace CFBundleName -string "$name" "$info"
-if [[ $linked_dev == true || $channel == beta ]]; then
-  for type in 0 1; do
-    plutil -replace "CFBundleDocumentTypes.$type.LSHandlerRank" -string Alternate "$info"
-  done
-fi
+for type in 0 1; do
+  plutil -replace "CFBundleDocumentTypes.$type.LSHandlerRank" -string Alternate "$info"
+done
 cp .build/r6 "$binary"
 if [[ $linked_dev == true ]]; then
   helper="$bundle/Contents/Helpers/r6-sync-server"

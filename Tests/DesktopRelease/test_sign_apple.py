@@ -72,11 +72,11 @@ class AppleSigning(unittest.TestCase):
                         APPLE_KEYCHAIN=str(self.root / "test.keychain-db"),
                         APPLE_API_KEY_FILE=str(key), APPLE_API_KEY_ID="TEST", APPLE_API_ISSUER_ID="TEST")
 
-    def sign(self, beta=True, build="42", **env):
-        bundle = "r6 Beta.app" if beta else "r6.app"
+    def sign(self, beta=True, build="42", staged=True, **env):
+        bundle = "r6 Beta.staged" if beta else "r6.staged"
         contents = self.assets.parent / bundle / "Contents"
         contents.mkdir(parents=True, exist_ok=True)
-        info = dict(CFBundleIdentifier="com.opqrapp.r6." + ("beta" if beta else "prod"),
+        info = dict(R6StagedBuild=staged, CFBundleIdentifier="com.opqrapp.r6." + ("beta" if beta else "prod"),
                     CFBundleShortVersionString="1.2.3", CFBundleVersion="42", CFBundlePackageType="APPL")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         tag = "desktop-v1.2.3" + ("-beta.2" if beta else "")
@@ -114,8 +114,13 @@ class AppleSigning(unittest.TestCase):
                 payload = expanded / "Payload"
                 self.assertEqual(list(payload.iterdir()), [payload / name])
                 self.assertTrue((payload / name / "Contents/ticket").is_file())
+                for parent in (payload, self.assets.parent):
+                    plist = plistlib.loads((parent / name / "Contents/Info.plist").read_bytes())
+                    self.assertNotIn("R6StagedBuild", plist)
+                    self.assertEqual(plist["CFBundleIdentifier"], f"com.opqrapp.r6.{channel}")
 
-    def test_rejects_mismatched_build_and_team_before_signing(self):
+    def test_rejects_unstaged_or_mismatched_build_and_team_before_signing(self):
+        self.assertNotEqual(self.sign(staged=False).returncode, 0)
         self.assertNotEqual(self.sign(build="43").returncode, 0)
         self.assertNotEqual(self.sign(APPLE_TEAM_ID="OTHER12345").returncode, 0)
         self.assertFalse(self.calls.exists())
@@ -127,6 +132,7 @@ class AppleSigning(unittest.TestCase):
                 result = self.sign(**env)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(list(self.assets.iterdir()), [])
+                self.assertFalse(list(self.assets.parent.glob("*.app")))
                 if "BLOCK" in env:
                     self.assertIn('"spctl", "--assess", "--type", "install"', self.calls.read_text())
                 elif "TIMEOUT" in env:

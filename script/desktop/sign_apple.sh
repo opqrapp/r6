@@ -17,13 +17,14 @@ if [[ $channel == beta ]]; then name="r6 Beta"; fi
 release=${tag#desktop-v}
 version=${release%-beta.*}
 identifier="com.opqrapp.r6.$channel"
-app="dist/release/$name.app"
-info="$app/Contents/Info.plist"
+staged="dist/release/$name.staged"
+info="$staged/Contents/Info.plist"
 installer="r6-$release-macos-arm64.pkg"
 assets="dist/release/assets"
 
 [[ -d $assets && ! -e $assets/$installer ]] || fail "설치 패키지의 출력 경로를 확인하세요."
-[[ $(plutil -extract CFBundleIdentifier raw "$info") == "$identifier" &&
+[[ $(plutil -extract R6StagedBuild raw "$info") == true &&
+   $(plutil -extract CFBundleIdentifier raw "$info") == "$identifier" &&
    $(plutil -extract CFBundleShortVersionString raw "$info") == "$version" &&
    $(plutil -extract CFBundleVersion raw "$info") == "$build" ]] || fail "앱과 릴리스 정보가 다릅니다."
 [[ $APPLE_TEAM_ID =~ ^[A-Z0-9]{10}$ &&
@@ -56,6 +57,8 @@ notarize() {
 }
 
 # Sparkle's helpers have distinct entitlements. Sign from the inside out.
+app="$stage/$name.app"
+ditto "$staged" "$app"
 framework="$app/Contents/Frameworks/Sparkle.framework"
 helpers="$framework/Versions/B"
 sign=(codesign --force --sign "$APPLE_APPLICATION_IDENTITY" --timestamp --options runtime --keychain "$APPLE_KEYCHAIN")
@@ -64,6 +67,7 @@ sign=(codesign --force --sign "$APPLE_APPLICATION_IDENTITY" --timestamp --option
 "${sign[@]}" "$helpers/Autoupdate"
 "${sign[@]}" "$helpers/Updater.app"
 "${sign[@]}" "$framework"
+plutil -remove R6StagedBuild "$app/Contents/Info.plist"
 "${sign[@]}" "$app"
 codesign --verify --deep --strict "$app"
 codesign --display --verbose=4 "$app" 2>&1 | grep -Fx "TeamIdentifier=$APPLE_TEAM_ID" >/dev/null ||
@@ -92,4 +96,6 @@ pkgutil --check-signature "$pkg" | grep -F "$APPLE_INSTALLER_IDENTITY" >/dev/nul
   fail "설치 패키지의 서명 인증서가 다릅니다."
 notarize "$pkg" "$pkg"
 spctl --assess --type install --verbose=4 "$pkg"
+rm -rf "dist/release/$name.app"
+mv "$app" dist/release/
 mv "$pkg" "$assets/"

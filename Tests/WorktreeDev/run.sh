@@ -75,30 +75,31 @@ mkdir -p "$dev/Contents/Resources"
 touch "$dev/Contents/Resources/Prism.js" "$dev/Contents/Resources/Prism-LICENSE.txt"
 "$build" --build
 [[ $(value "$dev" CFBundleIdentifier) == com.opqrapp.r6.dev ]]
+[[ $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes) == 1 ]]
 [[ $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes.0) == r6-dev ]]
-[[ $(value "$dev" CFBundleDocumentTypes.0.LSHandlerRank) == Owner ]]
+for type in 0 1; do
+  [[ $(value "$dev" "CFBundleDocumentTypes.$type.LSHandlerRank") == Alternate ]]
+done
 cmp apps/desktop/Vendor/SwiftHighlight/LICENSE "$dev/Contents/Resources/SwiftHighlight-LICENSE.txt"
 [[ ! -e "$dev/Contents/Resources/Prism.js" && ! -e "$dev/Contents/Resources/Prism-LICENSE.txt" ]]
 [[ ! -e repository/r6-dev-id ]]
 
+"$build" --channel dev --build
+[[ $(wc -l < highlights) -eq 1 ]]
+echo '// changed' >> apps/desktop/Vendor/SwiftHighlight/Sources/SwiftHighlight/Core/Scope.swift
+"$build" --build
+[[ $(wc -l < highlights) -eq 2 ]]
+
+for channel in beta prod; do
+  expect_rejection "$build" --channel "$channel" --build
+  grep -Fq 'GitHub Releases' error
+  [[ ! -e "dist/$channel" ]]
+done
 GIT_DIR="$PWD/first"
 expect_rejection ./script/server.sh dev run
 expect_rejection "$build" --channel beta --build --with-sync
 expect_rejection "$build" --channel prod --stop
 expect_rejection "$build" --with-sync --stop
-"$build" --channel beta --build
-[[ $(wc -l < highlights) -eq 1 ]]
-echo '// changed' >> apps/desktop/Vendor/SwiftHighlight/Sources/SwiftHighlight/Core/Scope.swift
-"$build" --channel prod --build
-[[ $(wc -l < highlights) -eq 2 ]]
-[[ $(value "dist/beta/r6 Beta.app" CFBundleIdentifier) == com.opqrapp.r6.beta ]]
-for type in 0 1; do
-  [[ $(value "dist/beta/r6 Beta.app" "CFBundleDocumentTypes.$type.LSHandlerRank") == Alternate ]]
-  [[ $(value dist/prod/r6.app "CFBundleDocumentTypes.$type.LSHandlerRank") == Owner ]]
-done
-[[ $(value dist/prod/r6.app CFBundleIdentifier) == com.opqrapp.r6.prod ]]
-[[ $(value dist/prod/r6.app CFBundleURLTypes.0.CFBundleURLSchemes.0) == r6 ]]
-[[ $(value "dist/beta/r6 Beta.app" CFBundleURLTypes.0.CFBundleURLSchemes.0) == r6-beta ]]
 "$build" --stop
 [[ ! -e first/r6-dev-id ]]
 "$build" --build
@@ -112,6 +113,8 @@ id="com.opqrapp.r6.dev.$(cat first/r6-dev-id)"
 [[ $(value "$sync" CFBundleName) == "r6 Dev Sync · ${PWD##*/}" ]]
 [[ $(tail -n 2 signed) == "$sync/Contents/Helpers/r6-sync-server"$'\n'"$sync" ]]
 for bundle in "$dev" "$sync"; do
+  [[ $(value "$bundle" CFBundleURLTypes.0.CFBundleURLSchemes) == 1 ]]
+  [[ $(value "$bundle" CFBundleURLTypes.0.CFBundleURLSchemes.0) != r6-dev ]]
   for type in 0 1; do
     [[ $(value "$bundle" "CFBundleDocumentTypes.$type.LSHandlerRank") == Alternate ]]
   done
