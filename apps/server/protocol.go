@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -40,14 +41,15 @@ type row struct {
 }
 
 type part struct {
-	Type    string  `json:"type"`
-	Style   *int64  `json:"style"`
-	Text    *string `json:"text"`
-	Asset   *string `json:"asset_id"`
-	File    *string `json:"file_id"`
-	Name    *string `json:"name"`
-	Width   *int64  `json:"width"`
-	Caption *string `json:"caption"`
+	Type     string  `json:"type"`
+	Style    *int64  `json:"style"`
+	Language *string `json:"language"`
+	Text     *string `json:"text"`
+	Asset    *string `json:"asset_id"`
+	File     *string `json:"file_id"`
+	Name     *string `json:"name"`
+	Width    *int64  `json:"width"`
+	Caption  *string `json:"caption"`
 }
 
 func parse(raw []byte, ws string) (operation, error) {
@@ -103,22 +105,35 @@ func (c change) valid(assets map[string]bool) bool {
 	}
 }
 
-func invalidText(r rune) bool {
-	return r != '\t' && (unicode.IsControl(r) || r == 0x2028 || r == 0x2029)
+const codeStyle = 11
+
+var codeLanguageID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+func validText(text string, code bool) bool {
+	for _, r := range text {
+		if r == '\t' || (code && r == '\n') {
+			continue
+		}
+		if unicode.IsControl(r) || r == 0x2028 || r == 0x2029 {
+			return false
+		}
+	}
+	return true
 }
 
-func (p part) valid(index int, assets map[string]bool, files map[string]bool) bool {
+func (p part) valid(index int, code bool, assets map[string]bool, files map[string]bool) bool {
 	if p.Type == "style" {
 		// Matches RowStyle in outline-swift. Normal rows omit this part.
-		return index == 0 && p.Style != nil && *p.Style >= 1 && *p.Style <= 10 &&
-			p == (part{Type: "style", Style: p.Style})
+		return index == 0 && p.Style != nil && *p.Style >= 1 && *p.Style <= codeStyle &&
+			(p.Language == nil || (*p.Style == codeStyle && codeLanguageID.MatchString(*p.Language))) &&
+			p == (part{Type: "style", Style: p.Style, Language: p.Language})
 	}
-	if p.Style != nil || (p.Width != nil && *p.Width <= 0) {
+	if p.Style != nil || p.Language != nil || (p.Width != nil && *p.Width <= 0) {
 		return false
 	}
 	switch p.Type {
 	case "text":
-		return p.Text != nil && p.Asset == nil && p.File == nil && strings.IndexFunc(*p.Text, invalidText) < 0
+		return p.Text != nil && p.Asset == nil && p.File == nil && validText(*p.Text, code)
 	case "link":
 		return p.File != nil && files[*p.File] && p.Text == nil && p.Asset == nil
 	case "file", "image", "audio":
@@ -143,9 +158,13 @@ func (r row) valid(assets map[string]bool, files map[string]bool) bool {
 	if err := json.Unmarshal(r.Content, &content, json.RejectUnknownMembers(true)); err != nil || content == nil {
 		return false
 	}
+	code := false
 	for index, p := range content {
-		if !p.valid(index, assets, files) {
+		if !p.valid(index, code, assets, files) {
 			return false
+		}
+		if p.Type == "style" {
+			code = *p.Style == codeStyle
 		}
 	}
 	return true

@@ -122,7 +122,9 @@ private func checkFilesAndMove(_ fixture: SyncServerFixture, sender: WorkspaceSy
     let branch = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .heading2),
                                                  .init(type: .file, assetID: shared),
                                                  .init(type: .link, fileID: file.id)])
-    let from = try a.create(.document, name: "출발", parent: folder.id, rows: [branch])
+    let code = WorkspaceRow(depth: 1, content: [.init(type: .style, style: .code, language: "swift"),
+                                               .init(type: .text, text: "시작\n\n\t본문\n")])
+    let from = try a.create(.document, name: "출발", parent: folder.id, rows: [branch, code])
     let to = try a.create(.document, name: "도착", parent: nil)
     try a.update(folder.id, name: "12월", parent: nil)
     try a.update(file.id, name: "최종", parent: nil)
@@ -134,7 +136,7 @@ private func checkFilesAndMove(_ fixture: SyncServerFixture, sender: WorkspaceSy
     try await receiver.synchronize()
     try requireSync(try a.load(from.id).rows == b.load(from.id).rows)
     let target = try b.load(to.id).rows
-    try requireSync(target.count == 2 && target[1].id == branch.id)
+    try requireSync(target.count == 3 && target[1].id == branch.id && target[2] == code)
     try requireSync(target[1].content[0].style == .heading2)
     try requireSync(target[1].content[1].assetID == local && target[1].content[2].fileID == file.id)
     let list = try b.entries()

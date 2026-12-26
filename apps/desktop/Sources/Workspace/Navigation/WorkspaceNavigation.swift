@@ -35,7 +35,9 @@ extension WorkspaceRow {
         let label = content.lazy.filter { $0.type != .style }.map { part in
             part.type == .text ? (part.text ?? "") : (part.caption ?? part.name ?? "첨부")
         }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
-        return label.isEmpty ? "빈 행" : label
+        if label.isEmpty { return "빈 행" }
+        guard content.first?.style == .code else { return label }
+        return label.prefix { !$0.isNewline }.trimmingCharacters(in: .whitespaces)
     }
 }
 

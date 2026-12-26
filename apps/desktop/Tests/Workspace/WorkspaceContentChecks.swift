@@ -115,5 +115,27 @@ func checkWorkspaceContent() throws {
     precondition(saved[0].content == first.content)
     try editor.loadWorkspace(saved)
     precondition(editor.outline.rows[0].style == .normal)
-    print("워크스페이스 첨부, 행 ID, 한글 조합, 잘라내기와 실행 취소 통과")
+
+    // Unknown language IDs must survive edits on clients without a matching highlighter.
+    let code = WorkspacePart(type: .style, style: .code, language: "custom-lang_1")
+    let block = WorkspaceRow(depth: 0, content: [
+        code, .init(type: .text, text: "\n  첫 "),
+        .init(type: .text, text: "줄  \n\t"), file, .init(type: .text, text: "\n\n")
+    ])
+    try editor.loadWorkspace([block, second])
+    precondition(block.navigationTitle == "첫 줄")
+    precondition(editor.outline.rows[0].style == .code && editor.lines.count == 2)
+    precondition(editor.outline.rows[0].language == code.language)
+    saved = try editor.workspaceRows()
+    precondition(saved == [block, second])
+    editor.insertText("시작", replacementRange: here)
+    saved = try editor.workspaceRows()
+    precondition(saved[0].id == block.id && saved[0].content == [
+        code, .init(type: .text, text: "시작\n  첫 줄  \n\t"),
+        file, .init(type: .text, text: "\n\n")
+    ])
+    editor.undo(nil)
+    saved = try editor.workspaceRows()
+    precondition(saved == [block, second])
+    print("워크스페이스 첨부, 행 ID, 여러 줄 코드, 한글 조합, 잘라내기와 실행 취소 통과")
 }

@@ -40,19 +40,21 @@ extension WorkspaceStore {
         var links: Set<String> = []
 
         mutating func collect(_ parts: [WorkspacePart]) throws {
+            var style = RowStyle.normal
             for (index, part) in parts.enumerated() {
-                guard (part.width ?? 1) > 0, part.style == nil || part.type == .style else {
+                guard (part.width ?? 1) > 0, part.type == .style || (part.style == nil && part.language == nil) else {
                     throw WorkspaceStoreError.invalidRows
                 }
                 switch part.type {
                 case .style:
                     guard index == 0 else { throw WorkspaceStoreError.invalidRows }
-                    _ = try part.validatedStyle()
+                    style = try part.validatedStyle()
                 case .text:
                     guard let text = part.text, part.fileID == nil, part.assetID == nil,
                           text.unicodeScalars.allSatisfy({ scalar in
                               switch scalar.value {
-                              case 0...8, 10...31, 127...159, 0x2028, 0x2029: false
+                              case 10: style == .code
+                              case 0...8, 11...31, 127...159, 0x2028, 0x2029: false
                               default: true
                               }
                           }) else { throw WorkspaceStoreError.invalidRows }

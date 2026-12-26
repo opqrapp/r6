@@ -36,7 +36,7 @@ func TestRowStyle(t *testing.T) {
 		return op(2, document(10, 1, strings.Replace(plain, text, content, 1)))
 	}
 	for _, invalid := range []string{
-		`{"type":"style"}`, `{"type":"style","style":0}`, `{"type":"style","style":11}`,
+		`{"type":"style"}`, `{"type":"style","style":0}`, `{"type":"style","style":12}`,
 		`{"type":"style","style":1,"text":"숨김"}`, `{"type":"text","text":"기준","style":1}`,
 		text + "," + heading, heading + "," + heading,
 	} {
@@ -50,6 +50,41 @@ func TestRowStyle(t *testing.T) {
 	log := events(t, reopened, 0).Events
 	if len(log) != 3 || log[0].Payload != initial || log[1].Payload != styled || log[2].Payload != reset {
 		t.Fatal("row style changes did not round-trip")
+	}
+}
+
+func TestCodeBlockBreaks(t *testing.T) {
+	dir := t.TempDir()
+	h := serve(t, dir)
+	code := `{"type":"style","style":11}`
+	lines := `{"type":"text","text":"첫 줄\n\n\t들여쓰기\n"}`
+	operation := func(parts string) string {
+		row := strings.Replace(line(20, 0, ""), `{"type":"text","text":""}`, parts, 1)
+		return op(1, document(10, 0, row))
+	}
+	for _, invalid := range []string{
+		lines, `{"type":"style","style":1},` + lines, lines + "," + code,
+		`{"type":"style","style":1,"language":"swift"}`,
+		code + `,{"type":"text","text":"line","language":"swift"}`,
+		`{"type":"style","style":11,"language":""}`,
+		`{"type":"style","style":11,"language":"_js"}`,
+		`{"type":"style","style":11,"language":"Swift"}`,
+		`{"type":"style","style":11,"language":"` + strings.Repeat("a", 33) + `"}`,
+		code + `,{"type":"text","text":"a\rb"}`,
+		code + `,{"type":"text","text":"a\u2028b"}`,
+		code + `,{"type":"text","text":"a\u2029b"}`,
+	} {
+		expect(t, call(h, "POST", changes, operation(invalid)), 400)
+	}
+	payload := operation(code + "," + lines + "," + lines)
+	expect(t, call(h, "POST", changes, payload), 200)
+	language := `{"type":"style","style":11,"language":"custom-lang_1"}`
+	row := strings.Replace(line(20, 0, ""), `{"type":"text","text":""}`, language+","+lines, 1)
+	styled := op(2, document(10, 1, row))
+	expect(t, call(h, "POST", changes, styled), 200)
+	log := events(t, serve(t, dir), 0).Events
+	if len(log) != 2 || log[0].Payload != payload || log[1].Payload != styled {
+		t.Fatal("multiline code did not round-trip as one row")
 	}
 }
 

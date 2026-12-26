@@ -14,6 +14,7 @@ struct WorkspacePart: Codable, Equatable {
     enum Kind: String, Codable { case text, file, image, audio, link, style }
     let type: Kind
     var style: RowStyle? = nil
+    var language: String? = nil
     var text: String? = nil
     var assetID: String? = nil
     var fileID: String? = nil
@@ -22,7 +23,7 @@ struct WorkspacePart: Codable, Equatable {
     var caption: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case type, style, text, name, width, caption
+        case type, style, language, text, name, width, caption
         case assetID = "asset_id"
         case fileID = "file_id"
     }
@@ -30,7 +31,9 @@ struct WorkspacePart: Codable, Equatable {
     // The first part may carry a non-default row style. A distinct kind makes
     // older clients reject the row instead of silently dropping its formatting.
     func validatedStyle() throws -> RowStyle {
-        guard let style, style != .normal, self == WorkspacePart(type: .style, style: style) else {
+        guard let style, style != .normal,
+              language == nil || (style == .code && language?.isCodeLanguageID == true),
+              self == WorkspacePart(type: .style, style: style, language: language) else {
             throw WorkspaceStoreError.invalidRows
         }
         return style
@@ -47,7 +50,7 @@ extension WorkspaceRow {
     init(id: String = UUID().uuidString, row: Row, parts: [WorkspacePart]) {
         self.init(id: id, depth: row.depth, content: parts)
         if row.style != .normal {
-            content.insert(.init(type: .style, style: row.style), at: 0)
+            content.insert(.init(type: .style, style: row.style, language: row.language), at: 0)
         }
     }
 }

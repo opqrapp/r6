@@ -80,8 +80,21 @@ import Foundation
     let missing = WorkspacePart(type: .file, assetID: UUID().uuidString)
     let style = WorkspacePart(type: .style, style: .quote)
     let text = WorkspacePart(type: .text, text: "제목")
-    for parts in [[style, style], [text, style], [.init(type: .style)], [.init(type: .style, style: .normal)],
-                  [.init(type: .style, style: .numbered, text: "숨김")], [.init(type: .text, style: .quote, text: "")]] {
+    let code = WorkspacePart(type: .style, style: .code)
+    let lines = WorkspacePart(type: .text, text: "가\n나")
+    let invalidParts: [[WorkspacePart]] = [
+        [.init(type: .style, style: .heading1, language: "swift")],
+        [code, .init(type: .text, language: "swift", text: "let x = 1")],
+        [.init(type: .style, style: .code, language: "_js")],
+        [.init(type: .style, style: .code, language: "")],
+        [.init(type: .style, style: .code, language: "Swift")],
+        [.init(type: .style, style: .code, language: String(repeating: "a", count: 33))],
+        [lines], [style, lines], [code, .init(type: .text, text: "\r")],
+        [code, .init(type: .text, text: "\u{2028}")], [code, .init(type: .text, text: "\u{2029}")],
+        [style, style], [text, style], [.init(type: .style)], [.init(type: .style, style: .normal)],
+        [.init(type: .style, style: .numbered, text: "숨김")], [.init(type: .text, style: .quote, text: "")]
+    ]
+    for parts in invalidParts {
         let invalid = WorkspaceRow(depth: 0, content: parts)
         reject { _ = try store.save(doc.id, revision: revision, rows: [invalid]) }
     }
