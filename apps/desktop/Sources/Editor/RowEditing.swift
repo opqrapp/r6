@@ -22,6 +22,17 @@ extension OutlineEditor {
         return groups
     }
 
+    // Skip root rows before expanding folded branches. A root cannot move out,
+    // so its hidden children must stay at their current depths too.
+    private var outdentGroups: [ClosedRange<Int>] {
+        selectedLineGroups.flatMap { group in
+            group.split(whereSeparator: { outline.rows[lines[$0].row].depth == 0 }).compactMap { part in
+                guard let first = part.first, let last = part.last else { return nil }
+                return rowRange(first...last)
+            }
+        }
+    }
+
     // In text mode retain the original columns. In outline mode only the
     // roots of copied branches are selected, even when their children are visible.
     private func duplicateSelection(in tree: Outline, groups: [ClosedRange<Int>], ids: [UInt64]) -> Selection {
@@ -61,7 +72,7 @@ extension OutlineEditor {
     private func editRows(_ op: Edit) {
         finishComposition()
         guard isEditable else { return }
-        let groups = selectedRowGroups
+        let groups = op == .outdentRows && focusID == nil ? outdentGroups : selectedRowGroups
         var edits: [(rows: ClosedRange<Int>, neighbor: String)] = []
         for rows in groups {
             let first = rows.lowerBound

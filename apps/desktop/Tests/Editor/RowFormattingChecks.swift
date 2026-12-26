@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkRowFormatting() throws {
+    try checkFoldedOutdent()
     try checkFormattedCaseChanges()
     let blank = try Outline().data()
     let rows: [(Int, RowStyle, String)] = [
@@ -146,4 +147,36 @@ private func checkFormattedCaseChanges() throws {
     editor.selectAll(nil)
     editor.uppercaseWord(nil)
     precondition(editor.focusID != nil && editor.string == "TITLE\nSS A\u{2028}SS Z\u{fffc}")
+}
+
+@MainActor
+private func checkFoldedOutdent() throws {
+    let code = [WorkspacePart(type: .style, style: .code, language: "swift"),
+                WorkspacePart(type: .text, text: "첫\n둘")]
+    let rows = [
+        WorkspaceRow(depth: 0, content: [.init(type: .style, style: .heading1), .init(type: .text, text: "제목")]),
+        WorkspaceRow(depth: 1, content: code),
+        WorkspaceRow(depth: 2, content: [.init(type: .file, assetID: "pdf", name: "안내.pdf")]),
+        WorkspaceRow(depth: 0, content: [.init(type: .text, text: "다음")]),
+        WorkspaceRow(depth: 1, content: code),
+        WorkspaceRow(depth: 2, content: [.init(type: .image, assetID: "image", name: "그림.png")]),
+        WorkspaceRow(depth: 1, content: [.init(type: .text, text: "형제")])
+    ]
+    try editor.loadWorkspace(rows)
+    editor.collapseRow(nil)
+    editor.outdentRow(nil)
+    let unchanged = try editor.workspaceRows()
+    precondition(unchanged == rows && window.undoManager?.canUndo == false)
+
+    editor.setSelectedRange(NSRange(location: editor.lines[2].start, length: 0))
+    editor.collapseRow(nil)
+    editor.selectAll(nil)
+    editor.outdentRow(nil)
+    let moved = try editor.workspaceRows()
+    precondition(moved.map(\.depth) == [0, 1, 2, 0, 0, 1, 0])
+    precondition(moved.map(\.id) == rows.map(\.id) && moved.map(\.content) == rows.map(\.content))
+    precondition(editor.lines.map(\.row) == [0, 3, 4, 6])
+    editor.undo(nil)
+    let restored = try editor.workspaceRows()
+    precondition(restored == rows && editor.lines.map(\.row) == [0, 3, 4, 6])
 }
