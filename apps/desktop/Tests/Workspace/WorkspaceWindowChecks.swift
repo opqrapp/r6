@@ -54,6 +54,8 @@ func checkWorkspaceWindow() throws {
     precondition(blank.rows.count == 1 && blank.rows[0].content.first?.text == "")
 
     let local = controller.editor!
+    precondition(local.workspaceRowID == transferred.rows[1].id)
+    local.setSelectedRange(NSRange(location: 0, length: 0))
     local.insertText("초안 ", replacementRange: here)
     var external = transferred.rows
     external[0].content = [.init(type: .text, text: "외부 변경")]
@@ -112,6 +114,7 @@ func checkWorkspaceWindow() throws {
     let latest = try Data(contentsOf: reopened.attachmentURL(parts[2]))
     precondition(pinned == Data("A".utf8) && latest == Data("B".utf8))
     try checkAttachmentCopies(reopened, parts: parts, directory: directory)
+    try checkTransferredBranchSelection(controller, file: parts[1], link: parts[2])
     // A damaged last document must not prevent recovery of other documents.
     try store.db.run("UPDATE rows SET content='[' WHERE document_id=?", [reopened.currentID])
     let recovery = WorkspaceWindow(store: other)
@@ -147,4 +150,45 @@ private func checkAttachmentCopies(_ window: WorkspaceWindow, parts: [WorkspaceP
     let copy = try Data(contentsOf: target)
     let original = try Data(contentsOf: pinned)
     precondition(copy == Data("B".utf8) && original == Data("A".utf8))
+}
+
+@MainActor
+private func checkTransferredBranchSelection(_ host: WorkspaceWindow, file: WorkspacePart, link: WorkspacePart) throws {
+    let previous = host.currentID!
+    let store = host.store
+    for copy in [false, true] {
+        let title = copy ? "복사" : "이동"
+        let root = WorkspaceRow(depth: 0, content: [.init(type: .text, text: title)])
+        let child = WorkspaceRow(depth: 1, content: [.init(type: .style, style: .code, language: "swift"), file])
+        let source = try store.create(.document, name: title + " 원본", parent: nil, rows: [root, child])
+        let existing = [WorkspaceRow(depth: 0, content: [link])] + (1...80).map {
+            WorkspaceRow(depth: 0, content: [.init(type: .text, text: String($0))])
+        }
+        let target = try store.create(.document, name: title + " 대상", parent: nil, rows: existing)
+        try host.openDocument(source.id)
+        try host.transferBranch(to: target, copy: copy)
+        let editor = host.editor!
+        editor.allowsMotion = false
+        let added = try store.load(target.id).rows
+        let inserted = added[existing.count]
+        precondition((inserted.id != root.id) == copy && editor.workspaceRowID == inserted.id)
+        host.window?.contentView?.layoutSubtreeIfNeeded()
+        precondition(editor.visibleRows().contains { $0.index == existing.count })
+        precondition(host.window?.undoManager?.canUndo == false)
+        editor.toggleOutlineMode(nil)
+        editor.deleteRows(nil)
+        try host.saveCurrent()
+        let remaining = try store.load(target.id)
+        precondition(remaining.rows == existing)
+        editor.undo(nil)
+        try host.saveCurrent()
+        try host.openDocument(source.id)
+        try host.openDocument(target.id, reload: true)
+        let restored = try host.editor!.workspaceRows()
+        precondition(restored == added && restored.last?.content == child.content)
+        let pinned = try Data(contentsOf: host.attachmentURL(restored.last!.content[1]))
+        let latest = try Data(contentsOf: host.attachmentURL(restored[0].content[0]))
+        precondition(pinned == Data("A".utf8) && latest == Data("B".utf8))
+    }
+    try host.openDocument(previous)
 }

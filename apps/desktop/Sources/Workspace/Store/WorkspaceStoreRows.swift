@@ -220,11 +220,12 @@ extension WorkspaceStore {
         }
     }
 
+    @discardableResult
     func transfer(row: String, from: String, revision: Int64, to: String,
                   targetRevision: Int64, copy: Bool,
-                  validateTarget: ([WorkspaceRow]) throws -> Void = { _ in }) throws {
+                  validateTarget: ([WorkspaceRow]) throws -> Void = { _ in }) throws -> String {
         guard from != to else { throw WorkspaceStoreError.invalidRows }
-        try localWrite { edits in
+        return try localWrite { edits in
             let source = try snapshot(from)
             let target = try snapshot(to)
             guard source.revision == revision, target.revision == targetRevision else {
@@ -250,6 +251,7 @@ extension WorkspaceStore {
             }
             edits.append(try writeRows(to, rows: combined))
             _ = try advance(to, targetRevision)
+            return branch[0].id
         }
     }
 }
