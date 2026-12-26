@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"math"
 	"net/url"
@@ -33,10 +34,13 @@ CREATE INDEX IF NOT EXISTS row_order ON rows(document,parent,rank);
 PRAGMA user_version=1;
 `
 
+//go:embed projections.sql
+var projections string
+
 // Version zero used dense integer positions. Preserve the original event bytes and receipts.
 func prepareWorkspace(ctx context.Context, db *sql.DB) error {
 	var version int
-	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version == 1 {
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version == 2 {
 		return err
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -45,19 +49,32 @@ func prepareWorkspace(ctx context.Context, db *sql.DB) error {
 	}
 	defer tx.Rollback()
 	// Another opener may have migrated the database before this immediate transaction.
-	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version == 1 {
+	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version == 2 {
 		return err
 	}
-	if version != 0 {
+	switch version {
+	case 0:
+		if err := prepareRanks(ctx, tx); err != nil {
+			return err
+		}
+	case 1:
+	default:
 		return errors.New("unsupported workspace version")
 	}
+	if _, err = tx.ExecContext(ctx, projections); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func prepareRanks(ctx context.Context, tx *sql.Tx) error {
 	var legacy bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='rows')").Scan(&legacy); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='rows')").Scan(&legacy); err != nil {
 		return err
 	}
 	if legacy {
 		var invalid bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
 			SELECT 1 FROM rows GROUP BY document,parent
 			HAVING min(position)<>0 OR max(position)<>count(*)-1 OR count(DISTINCT position)<>count(*)
 		)`).Scan(&invalid); err != nil {
@@ -66,25 +83,25 @@ func prepareWorkspace(ctx context.Context, db *sql.DB) error {
 		if invalid {
 			return errors.New("invalid legacy row positions")
 		}
-		if _, err = tx.ExecContext(ctx, `
+		if _, err := tx.ExecContext(ctx, `
 			ALTER TABLE entries ADD COLUMN ranked INTEGER NOT NULL DEFAULT 0 CHECK(ranked IN (0,1));
 			DROP INDEX IF EXISTS row_order;
 			ALTER TABLE rows RENAME TO legacy_rows;`); err != nil {
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, schema); err != nil {
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return err
 	}
 	if legacy {
-		if _, err = tx.ExecContext(ctx, `
+		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO rows(id,document,parent,rank,content)
 			SELECT id,document,parent,printf('8%016x8',position),content FROM legacy_rows;
 			DROP TABLE legacy_rows;`); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // Open only for the duration of one transaction. Subscribers hold no SQLite state.
@@ -92,7 +109,7 @@ func openDB(ctx context.Context, dir string) (*sql.DB, error) {
 	path := filepath.Join(dir, "workspace.sqlite")
 	// Start in WAL mode so Litestream can attach during the first write.
 	dsn := url.URL{Scheme: "file", Path: filepath.ToSlash(path),
-		RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"}
+		RawQuery: "_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)"}
 	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return nil, err

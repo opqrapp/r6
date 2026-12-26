@@ -39,6 +39,7 @@ type row struct {
 	Position jsontext.Value `json:"position,omitzero"`
 	Rank     jsontext.Value `json:"rank,omitzero"`
 	Content  jsontext.Value `json:"content"`
+	CRDT     jsontext.Value `json:"crdt,omitzero"`
 }
 
 type part struct {
@@ -168,5 +169,5 @@ func (r row) valid(assets map[string]bool, files map[string]bool) bool {
 			code = *p.Style == codeStyle
 		}
 	}
-	return true
+	return r.CRDT == nil || (r.Position == nil && validCRDT(r.CRDT, content))
 }

@@ -156,8 +156,8 @@ func (c change) saveRows(ctx context.Context, tx *sql.Tx, assets, files map[stri
 			return err
 		}
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO rows(id,document,parent,rank,content) VALUES(?,?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET parent=excluded.parent,rank=excluded.rank,content=excluded.content
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO rows(id,document,parent,rank,content,crdt) VALUES(?,?,?,?,?,nullif(?,''))
+		ON CONFLICT(id) DO UPDATE SET parent=excluded.parent,rank=excluded.rank,content=excluded.content,crdt=excluded.crdt
 		WHERE rows.document=excluded.document`)
 	if err != nil {
 		return err
@@ -170,7 +170,7 @@ func (c change) saveRows(ctx context.Context, tx *sql.Tx, assets, files map[stri
 			return errInvalid
 		}
 		seen[r.ID] = true
-		if err := requireChange(stmt.ExecContext(ctx, r.ID, c.ID, r.Parent, rank, string(r.Content))); err != nil {
+		if err := requireChange(stmt.ExecContext(ctx, r.ID, c.ID, r.Parent, rank, string(r.Content), string(r.CRDT))); err != nil {
 			return err
 		}
 	}
