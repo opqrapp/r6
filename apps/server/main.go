@@ -170,6 +170,7 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s.mux.HandleFunc(presencePattern, s.exchangePresence)
 	s.mux.HandleFunc(leavePresencePattern, s.leavePresence)
 	s.mux.HandleFunc("GET "+prefix+"entries", s.entries)
+	s.mux.HandleFunc("GET "+prefix+"search-text", s.searchText)
 	s.mux.HandleFunc("GET "+prefix+"members", s.members)
 	s.mux.HandleFunc("GET "+prefix+"comments", s.pullComments)
 	s.mux.HandleFunc("POST "+prefix+"comments", s.postComment)

@@ -178,22 +178,25 @@ func receipt(ctx context.Context, tx *sql.Tx, projection string, seq int64) (int
 	return local, err
 }
 
-func Read(ctx context.Context, db *sql.DB, after int64, projection string) (Page, error) {
-	var page Page
-	ok, err := available(ctx, db)
-	if err != nil {
-		return page, err
+func Latest(ctx context.Context, db queryer, projection string) (int64, error) {
+	if ok, err := available(ctx, db); err != nil || !ok {
+		return 0, err
 	}
 	var latest int64
-	if ok {
-		if projection == "" {
-			err = db.QueryRowContext(ctx, "SELECT coalesce(max(seq),0) FROM comment_events").Scan(&latest)
-		} else {
-			err = db.QueryRowContext(ctx, "SELECT coalesce(max(seq),0) FROM projected_comments WHERE workspace=?", projection).Scan(&latest)
-		}
-		if err != nil {
-			return page, err
-		}
+	var err error
+	if projection == "" {
+		err = db.QueryRowContext(ctx, "SELECT coalesce(max(seq),0) FROM comment_events").Scan(&latest)
+	} else {
+		err = db.QueryRowContext(ctx, "SELECT coalesce(max(seq),0) FROM projected_comments WHERE workspace=?", projection).Scan(&latest)
+	}
+	return latest, err
+}
+
+func Read(ctx context.Context, db *sql.DB, after int64, projection string) (Page, error) {
+	var page Page
+	latest, err := Latest(ctx, db, projection)
+	if err != nil {
+		return page, err
 	}
 	if after > latest {
 		return page, ErrConflict

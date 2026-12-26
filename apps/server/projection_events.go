@@ -82,7 +82,11 @@ func recordProjection(ctx context.Context, tx *sql.Tx, id string, seq, source in
 	return nil
 }
 
-func latestProjection(ctx context.Context, db *sql.DB, id string) (int64, error) {
+type rowQueryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func latestProjection(ctx context.Context, db rowQueryer, id string) (int64, error) {
 	var last int64
 	err := db.QueryRowContext(ctx, "SELECT coalesce(max(seq),0) FROM projected_events WHERE workspace=?", id).Scan(&last)
 	if err == nil && last == 0 {
