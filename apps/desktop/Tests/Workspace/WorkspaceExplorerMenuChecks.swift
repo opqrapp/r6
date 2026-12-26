@@ -9,6 +9,11 @@ func checkWorkspaceExplorerMenus() throws {
     let profile = AccountProfile(userID: UUID().uuidString, email: "test@example.invalid",
                                  personalOrganizationID: personal.id, organizations: [personal, team])
     let api = AccountAPI(server: "localhost", userID: profile.userID, sessionToken: "test")
+    let another = AccountOrganization(id: UUID().uuidString, name: team.name, role: "member")
+    let duplicate = AccountProfile(userID: profile.userID, email: profile.email,
+                                   personalOrganizationID: personal.id, organizations: [personal, team, another])
+    precondition(duplicate.organizationTitle(team) != duplicate.organizationTitle(another))
+    precondition(duplicate.organizationTitle(personal) == personal.name)
     let library = try WorkspaceLibrary(api: api, profile: profile, offline: false, applicationSupport: base)
     let space = AccountWorkspace(id: UUID().uuidString, organizationID: team.id, name: "자료", published: true,
                                  canMigrateLocalV2: false, revision: 0, deleted: false, isDefault: true, canManage: true)
@@ -58,4 +63,57 @@ func checkWorkspaceExplorerMenus() throws {
     panel.configureExplorer(library: offline, currentID: space.id)
     precondition(panel.workspaceMenu(for: choice).items.map(\.isEnabled) == [true, false, false])
     precondition(panel.explorerAddMenu().items.prefix(2).allSatisfy { !$0.isEnabled })
+    try checkOrganizationWorkspaceAccess(library, in: base, previous: choice)
+}
+
+@MainActor
+private func checkOrganizationWorkspaceAccess(_ owner: WorkspaceLibrary, in root: URL,
+                                              previous: WorkspaceChoice) throws {
+    guard let personal = owner.profile.managedOrganization(owner.profile.personalOrganizationID),
+          let group = owner.profile.managedOrganization(previous.organizationID),
+          var copy = previous.copy, var workspace = previous.remote else { throw SyncFailure.invalid }
+    func library(_ role: String, offline: Bool) throws -> WorkspaceLibrary {
+        let membership = AccountOrganization(id: group.id, name: group.name, role: role)
+        let profile = AccountProfile(userID: owner.api.userID, email: owner.profile.email,
+                                     personalOrganizationID: personal.id, organizations: [personal, membership])
+        return try WorkspaceLibrary(api: owner.api, profile: profile, offline: offline, applicationSupport: root)
+    }
+
+    let member = try library("member", offline: false)
+    precondition(member.copies.isEmpty && member.profile.managedOrganization(group.id) == nil)
+    do {
+        _ = try member.binding(for: workspace)
+        preconditionFailure("멤버가 이전 관리자 권한으로 공간을 열 수 없습니다.")
+    } catch AccountError.notFound {}
+    workspace.role = .editor
+    workspace.inherited = true
+    workspace.canManage = false
+    copy.access = workspace.access
+    try member.remember(copy)
+    let binding = try member.binding(for: workspace)
+    let offline = try library("member", offline: true)
+    guard let choice = offline.choices.first, choice.id == previous.id, choice.sharedAccess == nil,
+          let access = offline.access(for: binding, at: copy.url), access.canOrganize, !access.isDirectShare else {
+        throw WorkspaceIssue("조직 멤버의 편집 권한과 직접 공유를 구분하지 못했습니다.")
+    }
+    let panel = NavigationSidebar(name: workspace.name)
+    panel.configureExplorer(library: member, currentID: workspace.id)
+    precondition(panel.organizationID == group.id && panel.sharingMenu(member).items.isEmpty)
+    precondition(panel.explorerAddMenu().items.suffix(2).allSatisfy { !$0.isEnabled })
+    precondition(panel.workspaceMenu(for: previous).items.map(\.isEnabled) == [true, false, false])
+
+    // A direct share from the same organization cannot restore the earlier membership.
+    let guest = try library("guest", offline: true)
+    precondition(guest.choices.isEmpty)
+    do {
+        _ = try guest.binding(for: workspace)
+        preconditionFailure("직접 공유로 조직의 전체 자료를 열 수 없습니다.")
+    } catch AccountError.notFound {}
+    let direct = CollaborationAccess(role: .editor, documentID: nil)
+    try member.changeAccess(direct, for: workspace.id)
+    precondition(member.choices.isEmpty)
+    let shared = try library("guest", offline: true)
+    precondition(shared.choices.first?.sharedAccess == direct)
+    precondition(panel.sharingMenu(shared).items.contains { $0.title.contains(workspace.name) })
+    print("조직 멤버의 공간 편집·관리 제한과 직접 공유 사본의 권한 분리 통과")
 }

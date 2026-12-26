@@ -120,8 +120,9 @@ private func checkNavigationRail(_ controller: WorkspaceWindow) {
     let window = controller.window!
     let rail = controller.rail
     let panel = controller.panel
-    let buttons = [rail.explorer, rail.search]
+    let buttons = [rail.explorer, rail.search, rail.organizations]
     precondition(rail.subviews.filter { $0 is NSButton }.count == buttons.count)
+    precondition(rail.organizations.image != nil && !rail.organizations.isEnabled)
     let selection = controller.editor!.selectedRange()
     func checkActive(_ active: NSButton?) {
         window.contentView?.layoutSubtreeIfNeeded()
@@ -134,7 +135,7 @@ private func checkNavigationRail(_ controller: WorkspaceWindow) {
 
     checkActive(rail.explorer)
     let frames = buttons.map { $0.convert($0.bounds, to: nil) }
-    precondition(frames[0].minY >= frames[1].maxY)
+    precondition(frames[0].minY >= frames[1].maxY && frames[1].minY >= frames[2].maxY)
     precondition(rail.convert(rail.bounds, to: nil).maxX <= panel.convert(panel.bounds, to: nil).minX)
     let width = controller.detail.bounds.width
     rail.explorer.performClick(nil)

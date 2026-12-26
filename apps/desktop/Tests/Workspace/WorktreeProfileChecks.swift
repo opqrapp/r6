@@ -40,7 +40,7 @@ func checkWorktreeProfile(session: AuthSession, documents: AuthDocumentControlle
 
     if CommandLine.arguments.contains("--sync-keychain") {
         try await checkLoginWindow(session: session, documents: documents, server: server.address,
-                                   directory: root.appending(component: "Server"))
+                                   directory: root.appending(component: "Server"), peer: library)
     }
 
     let files = FileManager.default
@@ -71,6 +71,7 @@ func checkWorktreeProfile(session: AuthSession, documents: AuthDocumentControlle
     }
     guard try store.syncBinding() == nil else { throw SyncFailure.invalid }
     try await checkWorktreeCredentials(library: library, directory: root.appending(component: "Server"))
+    try await checkOrganizationManagement(owner: library, directory: root.appending(component: "Server"))
     if profile.isSync {
         try await checkCollaboration(library: library, directory: root.appending(component: "Server"))
     }

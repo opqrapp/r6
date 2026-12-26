@@ -3,7 +3,7 @@ import AppKit
 // Called only in a disposable app bundle with an isolated server and a random Keychain service.
 @MainActor
 func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
-                      server: String, directory: URL) async throws {
+                      server: String, directory: URL, peer: WorkspaceLibrary) async throws {
     let token = UUID().uuidString
     let account = try SyncServerFixture.seed(directory: directory, token: token, account: "C")
     let api = AccountAPI(server: server, userID: account.userID, sessionToken: token)
@@ -48,6 +48,7 @@ func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
         }
 
         try await checkWorkspaceExplorer(application, first: restored)
+        try await checkOrganizationSidebar(application, owner: restored, peer: peer)
         application.logout(nil)
         for _ in 0..<200 {
             try await Task.sleep(for: .milliseconds(25))
@@ -100,6 +101,7 @@ func checkLocalLogin(session: AuthSession, documents: AuthDocumentController, re
         guard editor.string.isEmpty else { throw SyncFailure.invalid }
         editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
         try window.saveCurrent()
+        try await checkOrganizationSidebar(application, owner: window)
     }
     window.window?.performClose(nil)
 }
