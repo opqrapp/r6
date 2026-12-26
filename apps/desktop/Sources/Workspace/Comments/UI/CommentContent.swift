@@ -40,7 +40,15 @@ struct CommentContent {
                 let choose: (CommentAction) -> Void = { [weak owner] in
                     owner?.commentUI.manage($0, messageID: messageID, in: id)
                 }
-                content.append(rows.message(message, choose: editing || !owner.canComment ? nil : choose))
+                var ranges: [NSRange] = []
+                if let hit = panel.findHit, hit.item.id.target == .comment(thread: id, message: messageID),
+                   !message.deleted, message.body.utf8.elementsEqual(hit.item.text.utf8) {
+                    ranges = hit.ranges
+                }
+                let view = rows.message(message, choose: editing || !owner.canComment ? nil : choose,
+                                        ranges: ranges)
+                if !ranges.isEmpty { panel.matchedRow = view }
+                content.append(view)
             }
             if thread.deleted && owner.canComment && readError == nil {
                 content.insert(rows.note("삭제된 대화", "답글을 보낼 수 없습니다. 필요한 내용을 복사한 뒤 전송을 취소하세요."), at: 0)

@@ -227,6 +227,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         for id in ids { outgoing.cancel(remoteID: id) }
         for target in windows {
             guard let id = target.remoteID, ids.contains(id) else { continue }
+            target.panel.endSearch()
             target.syncUI.stop()
             target.previews.cancelAll()
             target.panel.organizations.clear()
@@ -279,6 +280,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         cancelPending()
         library = nil
         for window in windows {
+            window.panel.endSearch()
             window.syncUI.stop()
             hideEditor(window.window)
         }

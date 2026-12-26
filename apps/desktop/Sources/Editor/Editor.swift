@@ -26,6 +26,10 @@ class OutlineEditor: NSTextView {
     var keepCaretOnLiveResize = false
     private(set) var deepestLevel = 0
     var visibility = BranchVisibility()
+    var findRanges: [NSRange] = [] {
+        didSet { if !oldValue.isEmpty || !findRanges.isEmpty { needsDisplay = true } }
+    }
+    var onFindInteraction: (() -> Void)?
 
     // Until row navigation begins, Escape preserves the exact text selection.
     var selectingUp: Bool?

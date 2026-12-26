@@ -137,6 +137,7 @@ final class WorkspaceSyncUI: NSObject {
         let key = SyncLocation(store: owner.store, binding: binding)
         UserDefaults.standard.removeObject(forKey: key.pauseKey)
         paused = false
+        owner.finding.catalogChanged(in: owner)
         if let endpoint { run(endpoint) }
     }
 
@@ -149,6 +150,7 @@ final class WorkspaceSyncUI: NSObject {
         let key = SyncLocation(store: owner.store, binding: binding)
         UserDefaults.standard.set(true, forKey: key.pauseKey)
         paused = true
+        owner.finding.catalogChanged(in: owner)
         showPause()
     }
 

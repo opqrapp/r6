@@ -61,7 +61,7 @@ extension WorkspaceApplication {
         guard let library = current, operation == nil, NSApp.modalWindow == nil,
               let owner = windows.first(where: { $0.windowIsActive }),
               owner.collaboration.access != nil, !owner.syncUI.paused, owner.window?.attachedSheet == nil,
-              !owner.importing, !owner.panel.isSearching, owner.editor?.rowDrag == nil,
+              !owner.importing, owner.editor?.rowDrag == nil,
               ProcessInfo.processInfo.systemUptime - library.lastCatalogCheck >= 30 else { return }
         refreshExplorer(library, background: true)
     }

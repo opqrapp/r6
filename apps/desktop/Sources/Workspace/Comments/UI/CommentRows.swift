@@ -173,7 +173,7 @@ struct CommentRows {
         return row
     }
 
-    func message(_ message: CommentMessage, choose: ((CommentAction) -> Void)?) -> NSView {
+    func message(_ message: CommentMessage, choose: ((CommentAction) -> Void)?, ranges: [NSRange] = []) -> NSView {
         let header = byline(message)
         if message.authorID == userID, !message.deleted,
            message.delivery == .sent || message.discardID != nil, let choose {
@@ -182,8 +182,11 @@ struct CommentRows {
         }
         let field = text(message.body, size: 14, color: message.deleted ? .secondaryLabelColor : .labelColor)
         field.isSelectable = true
-        guard !message.mentions.isEmpty else { return column([header, field]) }
+        guard !message.mentions.isEmpty || !ranges.isEmpty else { return column([header, field]) }
         let content = NSMutableAttributedString(attributedString: field.attributedStringValue)
+        for range in ranges where NSMaxRange(range) <= content.length {
+            content.addAttribute(.backgroundColor, value: NSColor.systemYellow.withAlphaComponent(0.55), range: range)
+        }
         let draft = CommentDraft(message: message, members: members)
         for mark in draft.marks {
             content.addAttributes([.foregroundColor: NSColor.controlAccentColor,

@@ -4,6 +4,7 @@ import AppKit
 final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     private(set) var store: WorkspaceStore
     var lease: WorkspaceLease?
+    let finding = FindSession()
     let previews = WorkspacePreviews()
     var remoteID: String?
     private(set) var displayName: String
@@ -35,8 +36,10 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     func applyRemote(_ edit: RemoteEdit) throws {
         guard let current, current.id == edit.document, let revision = activeEntry?.revision else { throw SyncFailure.busy }
+        clearFindHighlight()
         let previous = current.editor.workspace
         try current.receive(edit, from: store, revision: revision)
+        findContentChanged()
         commentUI.panel.quote?.refresh(in: current.editor)
         if current.editor.workspace !== previous { detail.presence.didShowDocument() }
         else { detail.presence.committed() }
@@ -114,6 +117,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     private func refreshChrome(selectID: String?) {
         if selectID != nil { panel.list.deselectAll(nil) }
         updateNavigation()
+        findContentChanged()
         sidebar.reload(entries, currentID: currentID, selectID: selectID)
     }
 
@@ -142,11 +146,14 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         let next = try DocumentSession(id: id, snapshot: store.load(id), store: store)
         // A peer changed this document while another was visible. Keep the position, never stale undo.
         if let cached { restorePosition(from: cached.editor, in: next.editor) }
+        next.editor.onFindInteraction = { [weak self] in self?.clearFindHighlight() }
         next.editor.onWorkspaceChange = { [weak self, weak next] change in
             guard let self, let next, self.current === next else { return }
+            self.clearFindHighlight()
             next.changed(change)
             self.commentUI.panel.quote?.refresh(in: next.editor, change: change)
             self.detail.presence.edited(change)
+            self.findContentChanged()
             self.scheduleAutosave()
         }
         next.editor.onFocusChange = { [weak self, weak next] in
@@ -158,6 +165,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func show(_ next: DocumentSession, entries list: [WorkspaceEntry], reveal: Bool) {
+        clearFindHighlight()
         let id = next.id
         window?.makeFirstResponder(nil)
         body.subviews.forEach { $0.removeFromSuperview() }

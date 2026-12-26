@@ -54,6 +54,7 @@ final class CommentController: NSObject {
         comments.onChange = { [weak self] change in
             self?.editingAccessChanged()
             self?.scheduleReload(change)
+            if change != .status { self?.owner.findContentChanged() }
         }
     }
 
@@ -220,6 +221,20 @@ final class CommentController: NSObject {
         guard owner.canComment else { return }
         filter = .open
         display(.new(anchor))
+    }
+
+    func revealMatch(_ hit: FindHit, thread: String) {
+        changes = .all
+        reload()
+        panel.findHit = hit
+        open(thread)
+        panel.scrollToFindHit()
+    }
+
+    func clearFindHit() {
+        guard panel.findHit != nil else { return }
+        panel.findHit = nil
+        render()
     }
 
     func open(_ threadID: String, fromText: Bool = false, near position: CommentPosition? = nil) {

@@ -2,6 +2,7 @@ import AppKit
 
 extension WorkspaceApplication {
     func connectExplorer(_ owner: WorkspaceWindow, library: WorkspaceLibrary) {
+        owner.finding.application = self
         owner.sidebar.onExpand = { [weak self, weak owner] choice in
             guard let self, let owner, let library = current, owner.remoteID != choice.id else { return }
             let store = windows.first { $0.store.url.path == choice.copy?.path }?.store
@@ -27,6 +28,7 @@ extension WorkspaceApplication {
             owner.collaboration.configure(in: owner, library: library, binding: binding)
         }
         owner.panel.configureExplorer(library: library, currentID: id)
+        owner.finding.catalogChanged(in: owner, force: reload)
         var choices = library.choices
         // A comparison window shows its own entries under an explicitly labelled root.
         if let copy = library.copies.first(where: { $0.path == owner.store.url.path }),

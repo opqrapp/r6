@@ -1,0 +1,230 @@
+import AppKit
+
+extension WorkspaceWindow {
+    func startFinding(_ update: @escaping ([FindItem], String?) -> Void) {
+        finding.start(in: self, update: update)
+    }
+
+    func stopFinding() {
+        previewFindHit(nil)
+        finding.stop()
+    }
+
+    func findContentChanged() {
+        let windows = finding.application?.windows ?? [self]
+        for window in windows where window.finding.active {
+            window.finding.refreshLocal(self)
+        }
+    }
+}
+
+extension FindSource {
+    @MainActor
+    init(choice: WorkspaceChoice, library: WorkspaceLibrary) throws {
+        guard let group = library.profile.organizationsByID[choice.organizationID] else {
+            throw AccountError.notFound
+        }
+        id = choice.id
+        documentID = choice.remote?.documentID ?? choice.copy?.access?.documentID
+        title = documentID == nil ? library.profile.organizationTitle(group) + " › " + choice.name : "공유받은 문서"
+        let account = WorkspaceAccount(userID: library.api.userID, organizationID: group.id,
+                                       localOnly: WorktreeProfile.current?.isSync == false, documentID: documentID)
+        let binding = SyncBinding(server: library.api.server, workspace: id, account: account)
+        var paused = false
+        if let local = choice.copy {
+            try library.checkLocation(local)
+            copy = Copy(url: local.url, localID: local.localID, binding: local.remoteID == nil ? nil : binding)
+            let location = SyncLocation(url: local.url, localID: local.localID, binding: binding)
+            paused = UserDefaults.standard.bool(forKey: location.pauseKey)
+        } else { copy = nil }
+        if !account.localOnly, !library.offline, !paused, choice.remote?.published == true {
+            endpoint = try SyncEndpoint(api: library.api, binding: binding)
+        } else { endpoint = nil }
+    }
+
+    @MainActor
+    init(owner: WorkspaceWindow) throws {
+        let binding = try WorkspaceStore.readBinding(owner.store.db)
+        id = owner.remoteID ?? owner.store.id
+        title = owner.displayName
+        documentID = binding?.account?.documentID
+        copy = Copy(url: owner.store.url, localID: owner.store.id, binding: binding)
+        endpoint = nil
+    }
+}
+
+/// All in-memory text is scoped to an open find panel. A catalog change cancels
+/// the old reads before publishing any results from a different grant.
+@MainActor
+final class FindSession {
+    weak var application: WorkspaceApplication?
+    private var update: (([FindItem], String?) -> Void)?
+    private var sources: [FindSource] = []
+    private var local = [String: FindSnapshot]()
+    private var received = [String: FindSnapshot]()
+    private var items = [String: [FindItem]]()
+    private var loading: Task<Void, Never>?
+    private var refreshing = [String: Task<Void, Never>]()
+    private var partial = false
+    private var offline = false
+    var active: Bool { update != nil }
+    var isLoading: Bool { loading != nil }
+    var preview: FindPreview?
+    var opening: UUID?
+
+    func stop() {
+        loading?.cancel()
+        loading = nil
+        for task in refreshing.values { task.cancel() }
+        refreshing.removeAll()
+        sources = []
+        local.removeAll()
+        received.removeAll()
+        items.removeAll()
+        update = nil
+        opening = nil
+    }
+
+    func start(in owner: WorkspaceWindow, update: @escaping ([FindItem], String?) -> Void) {
+        self.update = update
+        catalogChanged(in: owner, force: true)
+        if let app = application, let library = app.current, app.operation == nil,
+           ProcessInfo.processInfo.systemUptime - library.lastCatalogCheck >= 15 {
+            app.refreshExplorer(library, background: true)
+        }
+    }
+
+    func catalogChanged(in owner: WorkspaceWindow, force: Bool = false) {
+        guard let update else { return }
+        let library = owner.panel.explorerLibrary
+        var next: [FindSource] = []
+        var failed = false
+        if let library {
+            for choice in library.choices {
+                do { next.append(try FindSource(choice: choice, library: library)) }
+                catch { failed = true }
+            }
+        } else if application == nil {
+            do { next = [try FindSource(owner: owner)] }
+            catch { failed = true }
+        }
+        let disconnected = library?.offline == true
+        guard force || offline != disconnected || !sources.elementsEqual(next, by: { a, b in
+            a.id == b.id && a.copy == b.copy && a.title == b.title &&
+                a.documentID == b.documentID && a.endpoint?.binding == b.endpoint?.binding
+        }) else { return }
+        let ids = Set(next.map(\.id))
+        let removed = sources.contains { !ids.contains($0.id) }
+        let pending = opening
+        stop()
+        opening = pending
+        self.update = update
+        sources = next
+        partial = failed
+        offline = disconnected
+        if removed || force {
+            owner.previewFindHit(nil)
+            update([], "검색 중…")
+        }
+        loading = Task { [weak self, weak owner] in
+            guard let self, let owner else { return }
+            let copies = next.filter { $0.copy != nil }
+            for source in copies {
+                guard !Task.isCancelled else { return }
+                let editor = (application?.windows ?? [owner]).first { $0.store.url.path == source.copy?.url.path }
+                await read(source, window: editor)
+                if !Task.isCancelled && source.id == copies.first?.id && copies.count > 1 { publish() }
+            }
+            guard !Task.isCancelled else { return }
+            publish()
+            await loadRemote(next.filter { $0.endpoint != nil }, library: library)
+            guard !Task.isCancelled else { return }
+            loading = nil
+            publish()
+        }
+    }
+
+    private func read(_ source: FindSource, window: WorkspaceWindow?) async {
+        var editing: FindSource.Editing?
+        if let window, window.store.url.path == source.copy?.url.path, window.store.id == source.copy?.localID,
+           let id = window.currentID, let editor = window.editor,
+           let content = editor.workspace?.export, window.window?.isDocumentEdited == true {
+            editing = .init(document: id, content: content, rows: editor.outline.rows)
+        }
+        do {
+            let snapshot = try await source.local(editing: editing)
+            try Task.checkCancellation()
+            local[source.id] = snapshot
+            items[source.id] = snapshot.merging(received[source.id])
+        } catch {
+            if !Task.isCancelled { partial = true }
+        }
+    }
+
+    func refreshLocal(_ window: WorkspaceWindow) {
+        guard let source = sources.first(where: { $0.copy?.url.path == window.store.url.path }) else { return }
+        refreshing[source.id]?.cancel()
+        refreshing[source.id] = Task { [weak self, weak window] in
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            guard let self else { return }
+            await read(source, window: window)
+            guard !Task.isCancelled else { return }
+            refreshing[source.id] = nil
+            publish()
+        }
+    }
+
+    private func publish() {
+        let status: String?
+        if loading != nil { status = "모든 워크스페이스에서 찾는 중…" }
+        else if offline { status = "오프라인 · 이 Mac에 저장된 내용만 표시합니다." }
+        else if partial { status = "일부 내용을 불러오지 못했습니다. 확인된 결과만 표시합니다." }
+        else { status = nil }
+        update?(sources.flatMap { items[$0.id] ?? [] }, status)
+    }
+
+    private func loadRemote(_ requests: [FindSource], library: WorkspaceLibrary?) async {
+        guard let library else { return }
+        await withTaskGroup(of: Void.self) { group in
+            for (index, source) in requests.enumerated() {
+                if index >= 3 { await group.next() }
+                guard !Task.isCancelled else { return }
+                group.addTask { [weak self] in
+                    await self?.fetch(source, library: library)
+                }
+            }
+        }
+    }
+
+    private func fetch(_ source: FindSource, library: WorkspaceLibrary) async {
+        let check = library.workspaceChecks.begin(source.id)
+        defer { library.workspaceChecks.finish(check) }
+        do {
+            let result = try await source.remote(ifChangedSince: local[source.id]?.version)
+            guard !Task.isCancelled, let result,
+                  library.available.contains(where: { $0.id == source.id && $0.documentID == source.documentID })
+            else { return }
+            received[source.id] = result
+            items[source.id] = (local[source.id] ?? FindSnapshot()).merging(result)
+            publish()
+        } catch {
+            guard !Task.isCancelled else { return }
+            partial = true
+            switch error {
+            case SyncFailure.authentication:
+                library.api.onUnauthorized?(library.api)
+            case SyncFailure.rejected(403), SyncFailure.rejected(404):
+                // An older server without the text endpoint also returns 404.
+                guard library.workspaceChecks.isCurrent(check) else { return }
+                do { _ = try await library.verifiedWorkspace(source.id, restoreAccess: false) }
+                catch AccountError.notFound {
+                    guard !Task.isCancelled else { return }
+                    if let open = application?.windows.first(where: { $0.remoteID == source.id }) {
+                        application?.revoke(open)
+                    } else { application?.updateExplorers(library) }
+                } catch { return }
+            default: break
+            }
+        }
+    }
+}

@@ -69,6 +69,7 @@ extension OutlineEditor {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        drawFindMatches(in: rect)
         drawPeerSelections(in: rect)
         commentHighlights.drawUnderlines(in: rect, editor: self)
         if let hoveredRow, let grip = hoveredRow.gripRect, rect.intersects(grip) { hoveredRow.drawHover() }

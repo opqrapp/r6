@@ -4,7 +4,8 @@ extension WorkspaceWindow {
     func canApplyRemote(_ targets: Set<String>, saving: Bool = false) -> Bool {
         guard !importing, NSApp.modalWindow == nil, window?.attachedSheet == nil else { return false }
         guard let currentID, targets.contains(currentID), let editor else { return true }
-        guard !panel.isSearching, editor.canFollow, !commentUI.isComposing else { return false }
+        guard editor.canFollow, !commentUI.isComposing,
+              !(panel.isSearching && panel.search.input.hasMarkedText()) else { return false }
         if saving && window?.isDocumentEdited == true {
             // A continuous stream of local typing should not starve incoming changes.
             do { try saveCurrent(commitInput: false) } catch { return false }
@@ -14,6 +15,8 @@ extension WorkspaceWindow {
 
     func refreshRemote(_ targets: Set<String>, transition: RemoteEdit? = nil) throws {
         guard canApplyRemote(targets) else { throw SyncFailure.busy }
+        let searching = panel.search.currentEditor() != nil
+        defer { if searching && panel.isSearching { window?.makeFirstResponder(panel.search) } }
         let previous = activeEntry
         try refresh()
         guard let previous, let editor else {

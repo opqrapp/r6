@@ -7,6 +7,14 @@ private final class CommentStack: NSStackView {
 final class CommentPanel: NSView {
     static let width: CGFloat = 334
     var quote: CommentQuote?
+    var findHit: FindHit?
+    weak var matchedRow: NSView?
+
+    func scrollToFindHit() {
+        guard let matchedRow else { return }
+        layoutSubtreeIfNeeded()
+        matchedRow.scrollToVisible(matchedRow.bounds)
+    }
     let composer = CommentComposer()
     let back = WorkspaceButton()
     let expand = WorkspaceButton()
@@ -283,6 +291,10 @@ final class CommentPanel: NSView {
         if !atEnd, previousCount > 0, previousCount < messages.count {
             let first = max(0, previousCount - limit)
             limit = max(limit, messages.count - first)
+        }
+        if let hit = findHit, case .comment(_, let id) = hit.item.id.target,
+           let index = messages.firstIndex(where: { $0.id == id }) {
+            limit = max(limit, messages.count - index)
         }
         previousCount = messages.count
         return messages.suffix(limit)
