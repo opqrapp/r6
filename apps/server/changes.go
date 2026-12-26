@@ -194,7 +194,7 @@ func (s *server) poll(w http.ResponseWriter, r *http.Request, topic string,
 		case <-s.stopping:
 			// The first read validated the cursor. Resume from it on the next server.
 			if topic == "comments" {
-				writeJSON(w, http.StatusOK, comments.Page{SupportsMentionRanges: true})
+				writeJSON(w, http.StatusOK, comments.Page{SupportsMentionRanges: true, SupportsAgents: true})
 			} else {
 				writeJSON(w, http.StatusOK, page{SupportsCRDT: true})
 			}
