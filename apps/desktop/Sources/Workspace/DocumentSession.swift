@@ -41,7 +41,7 @@ final class DocumentSession {
     private struct Write {
         let commit: WorkspaceCommit
         let store: WorkspaceStore
-        let indices: IndexSet?
+        let content: WorkspaceEdits?
     }
     private var write: Write?
     var dirty: Bool { write != nil || pending != nil || !edits.isEmpty }
@@ -49,6 +49,27 @@ final class DocumentSession {
     func changed(_ change: WorkspaceChange) {
         edits.record(change)
         assert(dirty)
+    }
+
+    // While SQLite writes a snapshot, displayed anchors still use the preceding saved row.
+    func textEditHint(at row: Int) -> CRDTEditHint? {
+        guard let changed = edits.contentOnly else { return nil }
+        guard let write else { return edits.hints[row] }
+        guard let prior = write.content, let previous = prior.contentOnly else { return nil }
+        guard previous.contains(row) else { return edits.hints[row] }
+        guard changed.contains(row) else { return prior.hints[row] }
+        guard let next = edits.hints[row] else { return nil }
+        return prior.hints[row]?.followed(by: next)
+    }
+
+    private func contentChanges(_ indices: IndexSet) throws -> WorkspaceSaveRequest.Changes {
+        let rows = try editor.workspaceRows(at: indices)
+        assert(rows.count == indices.count)
+        var hints: [String: CRDTEditHint] = [:]
+        if !edits.hints.isEmpty {
+            for (index, row) in zip(indices, rows) { hints[row.id] = edits.hints[index] }
+        }
+        return .content(rows, hints: hints)
     }
 
     private func capture() throws -> WorkspaceAutosave {
@@ -78,21 +99,21 @@ final class DocumentSession {
         try Task.checkCancellation()
         guard write == nil, store.id == editor.workspaceID else { throw WorkspaceStoreError.conflict }
         let changes: WorkspaceSaveRequest.Changes
-        let indices: IndexSet?
+        let submitted: WorkspaceEdits?
         if let prepared {
             guard pending == prepared.ticket else { throw CancellationError() }
             changes = prepared.changes
-            indices = nil
+            submitted = nil
             pending = nil
         } else {
             guard pending == nil, let content = edits.contentOnly, !content.isEmpty else { throw CancellationError() }
-            changes = .content(try editor.workspaceRows(at: content))
-            indices = content
+            changes = try contentChanges(content)
+            submitted = edits
             edits = WorkspaceEdits()
         }
         let request = WorkspaceSaveRequest(id: id, revision: revision, changes: changes)
         let commit = store.submit(request: request)
-        write = Write(commit: commit, store: store, indices: indices)
+        write = Write(commit: commit, store: store, content: submitted)
         return commit
     }
 
@@ -106,7 +127,7 @@ final class DocumentSession {
         do {
             receipt = try commit.wait()
         } catch {
-            if let indices = write.indices, edits.contentOnly != nil {
+            if let indices = write.content?.contentOnly, edits.contentOnly != nil {
                 edits.record(.contentRows(indices))
             } else {
                 edits.record(.all)
@@ -128,7 +149,7 @@ final class DocumentSession {
         guard store.id == editor.workspaceID else { throw WorkspaceStoreError.conflict }
         let changes: WorkspaceSaveRequest.Changes
         if pending == nil, let indices = edits.contentOnly {
-            changes = .content(try editor.workspaceRows(at: indices))
+            changes = try contentChanges(indices)
         } else {
             let snapshot = try capture()
             pending = nil

@@ -3,14 +3,14 @@ import Foundation
 extension SyncRow {
     /// Assign fresh IDs only to new atoms. A single autosave can contain edits
     /// in more than one place. Keep the unchanged islands between them too.
-    func edited(from old: SyncRow) throws -> SyncRow {
+    func edited(from old: SyncRow, hint: CRDTEditHint? = nil) throws -> SyncRow {
         var last: CRDTSpan?
-        return try edited(from: old, continuing: &last)
+        return try edited(from: old, continuing: &last, hint: hint)
     }
 
-    func edited(from old: SyncRow, continuing last: inout CRDTSpan?) throws -> SyncRow {
+    func edited(from old: SyncRow, continuing last: inout CRDTSpan?, hint: CRDTEditHint? = nil) throws -> SyncRow {
         guard old.id == id else { throw SyncFailure.invalid }
-        let retained = CRDTEdit.retained(from: old.content, to: content)
+        let retained = CRDTEdit.retained(from: old.content, to: content, hint: hint)
         var cursor = SpanCursor(old)
         var source = 0
         var target = 0
@@ -33,31 +33,49 @@ extension SyncRow {
     }
 }
 
-private enum CRDTEdit {
-    struct Run {
+enum CRDTEdit {
+    struct Run: Sendable {
         let source: Int
         let target: Int
         var count: Int
     }
 
-    static func retained(from old: [WorkspacePart], to new: [WorkspacePart]) -> [Run] {
+    static func retained(from old: [WorkspacePart], to new: [WorkspacePart], hint: CRDTEditHint? = nil) -> [Run] {
         let oldCount = CRDTBody.count(old)
         let newCount = CRDTBody.count(new)
         let limit = min(oldCount, newCount)
-        var left = CRDTBody(old)
-        var right = CRDTBody(new)
         var head = 0
-        while head < limit, left.next() == right.next() { head += 1 }
-
+        var tail = 0
+        if old.count == 1, new.count == 1, let a = old[0].text, let b = new[0].text,
+           old[0] == WorkspacePart(type: .text, text: a), new[0] == WorkspacePart(type: .text, text: b) {
+            // Long, plain lines need no per-scalar attachment or attribute comparisons.
+            for (x, y) in zip(a.unicodeScalars, b.unicodeScalars) {
+                guard x == y else { break }
+                head += 1
+            }
+            for (x, y) in zip(a.unicodeScalars.reversed(), b.unicodeScalars.reversed()) {
+                guard tail < limit - head, x == y else { break }
+                tail += 1
+            }
+        } else {
+            var left = CRDTBody(old)
+            var right = CRDTBody(new)
+            while head < limit, left.next() == right.next() { head += 1 }
+            var endLeft = CRDTBody(old)
+            var endRight = CRDTBody(new)
+            while tail < limit - head, endLeft.next(backwards: true) == endRight.next(backwards: true) {
+                tail += 1
+            }
+        }
+        // Resolve only ambiguous insertions or deletions. Replacements with
+        // distinct interiors still retain all the ordinary matching islands.
+        if head + tail == limit, let suffix = hint?.matchingSuffix(from: old, to: new, retained: tail),
+           suffix > tail, suffix <= limit {
+            head = limit - suffix
+            tail = suffix
+        }
         var runs: [Run] = []
         if head > 0 { runs.append(Run(source: 0, target: 0, count: head)) }
-        var endLeft = CRDTBody(old)
-        var endRight = CRDTBody(new)
-        var tail = 0
-        while tail < limit - head, endLeft.next(backwards: true) == endRight.next(backwards: true) {
-            tail += 1
-        }
-
         if oldCount - tail > head, newCount - tail > head {
             appendMatches(from: old, to: new, head: head, sourceEnd: oldCount - tail, targetEnd: newCount - tail,
                           into: &runs)

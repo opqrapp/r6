@@ -42,7 +42,7 @@ extension WorkspaceStore {
             } else {
                 rows = try edit.rows.map { row in
                     guard let old = original[row.id] else { return row }
-                    return try row.edited(from: old, continuing: &lastInsertion)
+                    return try row.edited(from: old, continuing: &lastInsertion, hint: edit.hints[row.id])
                 }
             }
             changes.append(SyncChange(id: edit.id, base: base, kind: entry.0, parent: entry.1,

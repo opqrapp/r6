@@ -12,6 +12,7 @@ struct WorkspaceEdits: Sendable {
 
     private var replacements: [Replacement] = []
     private var content = IndexSet()
+    private(set) var hints: [Int: CRDTEditHint] = [:]
     private var full = false
     var isEmpty: Bool { !full && replacements.isEmpty && content.isEmpty }
     var contentOnly: IndexSet? { !full && replacements.isEmpty ? content : nil }
@@ -19,14 +20,23 @@ struct WorkspaceEdits: Sendable {
     mutating func record(_ change: WorkspaceChange) {
         guard !full else { return }
         switch change {
-        case .content(let row):
+        case .content(let row, let hint):
+            // A missing interval invalidates this row until the next save.
+            if replacements.isEmpty, let hint {
+                hints[row] = content.contains(row) ? hints[row]?.followed(by: hint) : hint
+            } else {
+                hints[row] = nil
+            }
             content.insert(row)
         case .contentRows(let indices):
+            if !hints.isEmpty { hints = hints.filter { !indices.contains($0.key) } }
             content.formUnion(indices)
         case let .replace(start, removed, inserted) where replacements.count < 64:
+            hints.removeAll()
             replacements.append(Replacement(contentBefore: content, start: start, removed: removed, inserted: inserted))
             content = []
         default:
+            hints.removeAll()
             full = true
         }
     }

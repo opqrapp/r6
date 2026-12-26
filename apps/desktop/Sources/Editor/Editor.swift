@@ -215,7 +215,7 @@ class OutlineEditor: NSTextView {
             assert(tree.rows.count == previous.rows.count)
             assert(tree.rows[contentRow].id == previous.rows[contentRow].id)
             assert(tree.rows[contentRow].depth == previous.rows[contentRow].depth)
-            change = .content(contentRow)
+            change = contentChange(at: contentRow, from: previous, to: tree, before: before, after: caret)
         } else if let restoringIDs, !pairedIDs {
             // A cut can restore UUIDs from a third tree. Its undo and redo must also use a full save.
             workspace?.ids = restoringIDs
@@ -233,7 +233,7 @@ class OutlineEditor: NSTextView {
         // Replay only folds changed by the edit. The user can toggle unrelated branches later.
         let opened = folded.subtracting(visibility.folded)
         let closed = visibility.folded.subtracting(folded)
-        let ticket = history.flatMap { sharedUndo.save($0, at: before, in: self, row: contentRow) }
+        let ticket = history.flatMap { sharedUndo.save($0, at: before, in: self, row: contentRow, replacing: change.replacedRange) }
         record(name) { editor in
             if let ticket, ticket.performIfNeeded(in: editor, named: name) { return }
             editor.replaceTree(previous, at: before, name: name, motion: motion,
@@ -248,7 +248,7 @@ class OutlineEditor: NSTextView {
     }
 
     func changeText(_ text: String, at row: Int, before: Selection, typing: Bool = false,
-                    restore caret: Selection? = nil) {
+                    restore caret: Selection? = nil, replacing range: NSRange? = nil) {
         guard isEditable else { return }
         let old = outline.rows[row].text
         guard !old.utf8.elementsEqual(text.utf8) else { return }
@@ -261,11 +261,8 @@ class OutlineEditor: NSTextView {
             let continues = typing && typingEnd?.row == row && typingEnd?.offset == before.start
                 && now - (typingEnd?.time ?? 0) < 1
             if !continues {
-                let ticket = history.flatMap { sharedUndo.save($0, at: before, in: self, row: row) }
-                record("입력") { editor in
-                    if let ticket, ticket.performIfNeeded(in: editor, named: "입력") { return }
-                    editor.changeText(old, at: row, before: editor.selection(), restore: before)
-                }
+                let ticket = history.flatMap { sharedUndo.save($0, at: before, in: self, row: row, replacing: range) }
+                recordInput(old, at: row, selection: before, replacing: range, ticket: ticket)
             }
             typingEnd = typing ? (row, before.start + delta, now) : nil
             if let caret {
@@ -273,7 +270,10 @@ class OutlineEditor: NSTextView {
             } else {
                 lines.textChanged(in: outline.rows, at: row, by: delta)
             }
-            onWorkspaceChange?(.content(row))
+            let hint = range.flatMap {
+                CRDTEditHint(replacing: $0, before: old.utf16.count, after: text.utf16.count)
+            }
+            onWorkspaceChange?(.content(row, hint: hint))
         } catch {
             present(outline, at: before)
             presentError(error)

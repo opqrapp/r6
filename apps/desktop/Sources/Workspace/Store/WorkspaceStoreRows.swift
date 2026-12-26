@@ -231,10 +231,13 @@ extension WorkspaceStore {
     }
 
     // A partial save must never insert, delete or reparent a row. Read its location under the revision lock.
-    func saveContent(_ id: String, revision: Int64, rows: [WorkspaceRow]) throws -> Int64 {
+    func saveContent(_ id: String, revision: Int64, rows: [WorkspaceRow],
+                     hints: [String: CRDTEditHint] = [:]) throws -> Int64 {
         try save(id, revision: revision) {
             guard !rows.isEmpty else { throw WorkspaceStoreError.invalidRows }
-            return try contentEdit(id, rows: rows)
+            var edit = try contentEdit(id, rows: rows)
+            edit.hints = hints
+            return edit
         }
     }
 

@@ -29,6 +29,8 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     // A refreshed sidebar can already list a newer revision than the visible editor.
     var currentRevision: Int64? { current?.revision }
     var editor: OutlineEditor? { current?.editor }
+    func textEditHint(at row: Int) -> CRDTEditHint? { current?.textEditHint(at: row) }
+
     func applyRemote(_ edit: RemoteEdit) throws {
         guard let current, current.id == edit.document, let revision = activeEntry?.revision else { throw SyncFailure.busy }
         let previous = current.editor.workspace

@@ -21,9 +21,11 @@ extension SyncRowBoundary {
     // Translate the inverse, not just the live caret. An inverse spanning both
     // halves needs a structural undo and cannot safely use a single-line ticket.
     func undo(row id: String, content: [WorkspacePart], column: Int, before: [String: SyncTextPositions],
-              after: [String: SyncTextPositions]) throws -> (row: String, content: [WorkspacePart], column: Int)? {
+              after: [String: SyncTextPositions], replacing range: NSRange? = nil) throws -> SyncUndoResult? {
         guard ids.contains(id), let value = before[id]?.row else { return nil }
-        let inverse = try SyncRow(id: id, parent: value.parent, rank: value.rank, content: content).edited(from: value)
+        let hint = CRDTEditHint.inverse(of: range, live: value.content, restoring: content)
+        let snapshot = SyncRow(id: id, parent: value.parent, rank: value.rank, content: content)
+        let inverse = try snapshot.edited(from: value, hint: hint)
         let base: SyncRow
         let edit: SyncRow
         if split {
@@ -41,12 +43,8 @@ extension SyncRowBoundary {
             edit = previous
         }
         guard let peer = after[base.id]?.row else { return nil }
-        let merged = try CRDTMerge.body(base: base, local: edit, peer: peer)
-        let updated = SyncRow(id: base.id, parent: peer.parent, rank: peer.rank,
-                              content: merged.content, crdt: merged.spans)
         let anchor = SyncTextPositions(row: inverse).anchor(at: column)
         let (_, mapped) = translated(id, anchor)
-        let offset = SyncTextPositions(row: updated).offset(for: mapped)
-        return (base.id, merged.content, offset)
+        return try SyncUndoResult(base: base, edit: edit, live: peer, anchor: mapped)
     }
 }

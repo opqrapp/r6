@@ -101,6 +101,7 @@ extension WorkspaceStore {
 
     struct LocalEdit {
         let id: String
+        var hints: [String: CRDTEditHint] = [:]
         var rows: [SyncRow] = []
         var removed: [String] = []
         var previous: [StoredRow] = []

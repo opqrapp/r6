@@ -7,10 +7,15 @@ struct WorkspaceRowIdentity: Sendable {
 
 // Indices are relative to the tree immediately before this edit, including hidden rows.
 enum WorkspaceChange: Sendable {
-    case content(Int)
+    case content(Int, hint: CRDTEditHint? = nil)
     case contentRows(IndexSet)
     case replace(start: Int, removed: [WorkspaceRowIdentity], inserted: Int)
     case all
+
+    var replacedRange: NSRange? {
+        guard case .content(_, let hint) = self else { return nil }
+        return hint?.range
+    }
 }
 
 extension WorkspaceContent {

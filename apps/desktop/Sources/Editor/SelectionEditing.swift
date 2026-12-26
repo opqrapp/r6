@@ -1,6 +1,27 @@
 import AppKit
 
 extension OutlineEditor {
+    // Single-row pastes and cuts rebuild the tree rather than going through TextKit input.
+    // Only identify a contiguous replacement if the selection and caret agree on its bounds.
+    func contentChange(at index: Int, from old: Outline, to new: Outline,
+                       before: Selection, after: Selection) -> WorkspaceChange {
+        let fallback = WorkspaceChange.content(index)
+        guard trackSharedEdits else { return fallback }
+        let previous = old.rows[index]
+        let updated = new.rows[index]
+        guard previous.id == updated.id, !before.outline, !after.outline,
+              before.additional.isEmpty, after.additional.isEmpty,
+              before.first == previous.id, before.last == previous.id,
+              after.first == updated.id, after.last == updated.id else { return fallback }
+        let original = previous.text.utf16.count
+        let result = updated.text.utf16.count
+        let delta = result - original
+        guard delta != 0, before.end + delta == after.start || before.start + delta == after.end else { return fallback }
+        let start = min(before.start, after.start)
+        let range = NSRange(location: start, length: before.end - start)
+        return .content(index, hint: CRDTEditHint(replacing: range, before: original, after: result))
+    }
+
     var selectedParts: [NSRange] {
         selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
     }
@@ -100,7 +121,12 @@ extension OutlineEditor {
                 scrollRangeToVisible(selectedRange())
                 return
             }
-            replaceTree(tree, at: caret, name: value == nil ? "삭제" : "붙여넣기")
+            let single = trackSharedEdits && source == nil && following == nil && ranges.count == 1 && edits.count == 1 &&
+                edits[0].rows.count == 1 && parts.count == 1 && outline.rows.count == tree.rows.count &&
+                outline.rows[first.row].id == tree.rows[first.row].id &&
+                outline.rows[first.row].depth == tree.rows[first.row].depth
+            replaceTree(tree, at: caret, name: value == nil ? "삭제" : "붙여넣기",
+                        contentRow: single ? first.row : nil)
         } catch {
             presentError(error)
         }
