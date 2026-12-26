@@ -226,4 +226,21 @@ private func checkMentionInput(_ composer: CommentComposer) throws {
     precondition(!composer.hasSuggestions && !composer.send.isEnabled)
     composer.escape()
     precondition(composer.send.isEnabled && composer.draft.mentions.isEmpty)
+
+    // The same name can appear both as plain text and as a selected recipient.
+    input.selectAll(nil)
+    input.insertText("@jane", replacementRange: here)
+    composer.escape()
+    precondition(composer.draft.mentions.isEmpty)
+    input.insertText(" @ja", replacementRange: here)
+    composer.pick()
+    let mixed = composer.draft
+    precondition(mixed.body == "@jane @jane " && mixed.mentions == [a.userID])
+    composer.restore(mixed, reply: true)
+    input.insertText("", replacementRange: NSRange(location: 6, length: 6))
+    precondition(input.string == "@jane " && composer.draft.mentions.isEmpty)
+    input.undoManager?.undo()
+    precondition(input.string == mixed.body && composer.draft.mentions == [a.userID])
+    input.undoManager?.redo()
+    precondition(input.string == "@jane " && composer.draft.mentions.isEmpty)
 }

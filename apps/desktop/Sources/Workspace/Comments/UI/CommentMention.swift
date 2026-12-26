@@ -38,15 +38,28 @@ struct CommentMention: Equatable {
 }
 
 struct CommentDraft {
-    var body = ""
-    var recipients = [CommentMention]()
+    // Only a picked occurrence carries this attribute. AppKit moves it with the text and restores it on undo.
+    static let mention = NSAttributedString.Key("r6.commentMention")
+    let body: String
+    private(set) var recipients = [CommentMention]()
+    private(set) var marks = [(id: String, range: NSRange)]()
+    var mentions: [String] { recipients.map { $0.member.userID } }
 
-    var mentions: [String] {
-        recipients.compactMap { $0.matches(in: body).isEmpty ? nil : $0.member.userID }
-    }
-
-    mutating func include(_ person: CommentMention) {
-        recipients.removeAll { $0.member.userID == person.member.userID || $0.token == person.token }
-        recipients.append(person)
+    init(body: String = "", recipients: [CommentMention] = [], storage: NSAttributedString? = nil) {
+        self.body = body
+        for person in recipients {
+            let id = person.member.userID
+            let before = marks.count
+            for range in person.matches(in: body) {
+                if let storage {
+                    var marked = NSRange()
+                    let value = storage.attribute(Self.mention, at: range.location,
+                                                  longestEffectiveRange: &marked, in: range)
+                    guard value as? String == id, marked == range else { continue }
+                }
+                marks.append((id, range))
+            }
+            if marks.count > before { self.recipients.append(person) }
+        }
     }
 }

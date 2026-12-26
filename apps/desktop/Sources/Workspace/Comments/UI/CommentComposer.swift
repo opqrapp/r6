@@ -23,7 +23,9 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     var onHeightChange: (() -> Void)?
     var isPopup = false { didSet { needsDisplay = true } }
     var hasSuggestions: Bool { !matches.isEmpty }
-    var draft: CommentDraft { CommentDraft(body: input.string, recipients: chosen) }
+    var draft: CommentDraft {
+        CommentDraft(body: input.string, recipients: chosen, storage: input.textStorage)
+    }
     private var suggestionHeight: CGFloat { suggestions.isHidden ? 0 : suggestions.fittingSize.height + 8 }
     var preferredHeight: CGFloat { (isPopup ? 84 : 94) + suggestionHeight }
     var compactPopupHeight: CGFloat? { isPopup && !needsHint ? 34 : nil }
@@ -118,6 +120,9 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         input.setSelectedRange(NSRange(location: input.string.utf16.count, length: 0))
         input.scrollRangeToVisible(input.selectedRange())
         chosen = draft.recipients
+        for mark in draft.marks {
+            input.textStorage?.addAttribute(CommentDraft.mention, value: mark.id, range: mark.range)
+        }
         placeholder.stringValue = editing ? "댓글 수정…" : (reply ? "답글 남기기…" : "댓글 남기기…")
         input.setAccessibilityLabel(editing ? "댓글 수정" : (reply ? "답글" : "새 댓글"))
         send.toolTip = editing ? "수정 저장 (Return)" : "전송 (Return)"
@@ -261,12 +266,15 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         guard matches.indices.contains(index), let query, !input.hasMarkedText(),
               CommentMention.query(in: input.string, selection: input.selectedRange()) == query else { return }
         let person = matches[index]
-        guard chosen.contains(person) || draft.mentions.count < 16 else { NSSound.beep(); return }
-        var result = draft
-        result.include(person)
-        chosen = result.recipients
+        let ids = draft.mentions
+        guard ids.contains(person.member.userID) || ids.count < 16 else { NSSound.beep(); return }
+        chosen.removeAll { $0.member.userID == person.member.userID || $0.token == person.token }
+        chosen.append(person)
         window?.makeFirstResponder(input)
         input.insertText(person.token + " ", replacementRange: query)
+        let range = NSRange(location: query.location, length: person.token.utf16.count)
+        guard let span = Range(range, in: input.string), input.string[span] == person.token else { return }
+        input.textStorage?.addAttribute(CommentDraft.mention, value: person.member.userID, range: range)
         dismissSuggestions()
     }
 }
