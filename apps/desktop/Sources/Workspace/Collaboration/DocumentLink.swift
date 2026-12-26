@@ -63,7 +63,7 @@ extension AccountWorkspace {
 extension WorkspaceLibrary {
     func resolve(_ link: DocumentLink) async throws -> WorkspaceChoice {
         // A cached offline copy is not sufficient evidence of a current grant.
-        try await refresh()
+        try await refreshForAccessCheck()
         guard !offline else { throw WorkspaceIssue("연결 후 다시 링크를 열어 주세요.") }
         let matches = available.filter { $0.link(to: link.document)?.key == link.key }
         guard matches.count == 1, let remote = matches.first,

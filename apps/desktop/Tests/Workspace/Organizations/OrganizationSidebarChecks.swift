@@ -190,6 +190,7 @@ private func checkMembershipPanel(_ app: WorkspaceApplication, owner: WorkspaceW
           try await peer.api.organizationMembers(group.id).count == 1 else { throw SyncFailure.invalid }
     if let shared {
         try await checkMembershipRemoval(app, owner: owner, space: shared, peer: peer.api)
+        try await checkReinvitedLink(app, space: shared, peer: peer.api)
         _ = try await peer.api.updateWorkspace(shared, deleted: true)
     }
     try await peer.api.deleteOrganization(group.id)

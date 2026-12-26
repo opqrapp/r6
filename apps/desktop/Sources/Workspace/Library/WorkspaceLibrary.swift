@@ -319,6 +319,15 @@ final class WorkspaceLibrary {
         assert(profile.organizations.contains(group) == joined)
     }
 
+    func refreshForAccessCheck() async throws {
+        var cacheFailure: Error?
+        try await refresh(onCacheFailure: { cacheFailure = $0 })
+        try Task.checkCancellation()
+        // Even a rejected link can confirm changes for other, paused windows.
+        try onMembershipRefresh?(self)
+        if let cacheFailure { throw cacheFailure }
+    }
+
     func verifiedWorkspace(_ id: String, restoreAccess: Bool = true) async throws -> AccountWorkspace {
         let revision = accessRevision
         let check = workspaceChecks.begin(id)
@@ -329,12 +338,7 @@ final class WorkspaceLibrary {
             // An invitation can turn into membership while the guest still has the old sidebar.
             let joining = remote.inherited == true && profile.organizationsByID[remote.organizationID]?.role == "guest"
             if joining {
-                var cacheFailure: Error?
-                try await refresh(onCacheFailure: { cacheFailure = $0 })
-                try Task.checkCancellation()
-                // This lookup refreshed the whole account, including other paused windows.
-                try onMembershipRefresh?(self)
-                if let cacheFailure { throw cacheFailure }
+                try await refreshForAccessCheck()
                 guard !offline else { throw URLError(.notConnectedToInternet) }
             }
             if revision != accessRevision {

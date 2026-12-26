@@ -8,6 +8,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     private(set) var windows: [WorkspaceWindow] = []
     private var queued: [URL] = []
     private var reopenRequested = false
+    private var openingLink = false
     let outgoing = WorkspaceOutgoing()
     var catalogRefresh: Task<Void, Never>?
     private(set) var operation: Task<Void, Never>?
@@ -131,9 +132,11 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         guard current === library else { throw CancellationError() }
     }
 
-    func runOperation(_ action: @escaping @MainActor (WorkspaceLibrary) async throws -> Void) {
+    func runOperation(openingLink: Bool = false,
+                      _ action: @escaping @MainActor (WorkspaceLibrary) async throws -> Void) {
         guard operation == nil, let library = current else { return }
         catalogRefresh?.cancel()
+        self.openingLink = openingLink
         operation = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             do { try await action(library) }
@@ -240,6 +243,11 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         }
         if let current {
             if windows.isEmpty {
+                // Losing the old window need not invalidate the link being checked.
+                if operation != nil && openingLink {
+                    reopenRequested = true
+                    return
+                }
                 cancelPending()
                 openDefault()
             } else {

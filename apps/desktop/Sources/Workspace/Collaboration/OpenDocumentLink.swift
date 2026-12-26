@@ -32,7 +32,7 @@ extension WorkspaceApplication {
     }
 
     func openDocumentLink(_ link: DocumentLink) {
-        runOperation { [weak self] library in
+        runOperation(openingLink: true) { [weak self] library in
             guard let self else { return }
             let choice = try await library.resolve(link)
             try requireCurrent(library)
@@ -42,7 +42,6 @@ extension WorkspaceApplication {
             if let target = windows.first(where: { $0.store.url.path == choice.copy?.path }) {
                 destination = target.store
                 if target.window?.isExcludedFromWindowsMenu == true { try await unlock(target, library: library) }
-                updateExplorers(library)
             } else {
                 let opened = try await library.openChoice(choice)
                 destination = opened.store
