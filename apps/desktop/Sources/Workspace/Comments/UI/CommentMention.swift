@@ -11,7 +11,10 @@ struct CommentMention: Equatable {
         return people.map { member in
             let name = String(member.email.prefix { $0 != "@" })
             let unique = counts[name.lowercased()]?.count == 1 && !name.isEmpty
-            return Self(member: member, token: "@" + (unique ? name : member.email))
+            // A migrated account can have a public label like "사용자 AB12CD34".
+            // Keep the directory label intact and insert one word for the mention.
+            let label = unique ? name : member.email
+            return Self(member: member, token: "@" + label.replacingOccurrences(of: " ", with: "-"))
         }
     }
 
@@ -30,7 +33,19 @@ struct CommentMention: Equatable {
             }
             remaining.append(label.member)
         }
-        return labels + choices(remaining, excluding: author)
+        labels += choices(remaining, excluding: author)
+        // An ID-only message may predate the recipient's first verified login.
+        guard body.contains("@사용자") else { return labels }
+        for member in people where member.userID != author && member.email.contains("@") {
+            if labels.contains(where: { $0.member.userID == member.userID && !$0.matches(in: body).isEmpty }) {
+                continue
+            }
+            for prefix in ["@사용자 ", "@사용자-"] {
+                let original = Self(member: member, token: prefix + member.userID.prefix(8))
+                if !original.matches(in: body).isEmpty { labels.append(original) }
+            }
+        }
+        return labels
     }
 
     static func query(in text: String, selection: NSRange) -> NSRange? {
@@ -71,6 +86,9 @@ struct CommentDraft {
         guard !marks.isEmpty, let first = body.rangeOfCharacter(from: .whitespacesAndNewlines.inverted) else {
             return nil
         }
+        // Legacy "@사용자 AB12CD34" edits retain their original body and ID-only format.
+        // A partial list of positions would drop recipients on the receiving device.
+        if recipients.contains(where: { $0.token.contains(" ") }) { return nil }
         // The sender trims leading whitespace before putting the body in the outbox.
         let leading = first.lowerBound.utf16Offset(in: body)
         return marks.map { mark in

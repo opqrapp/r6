@@ -99,6 +99,7 @@ func checkSentMentionSelection(_ composer: CommentComposer) throws {
     let segment = CommentSegment(rowID: UUID().uuidString, start: 0, quote: "안건", prefix: "", suffix: "")
     let anchor = CommentAnchor(segments: [segment])
     let members = CommentMention.choices([person], excluding: me.userID)
+    try checkMigratedMention(composer, me: me, document: doc)
     for start in [3, 8] {
         let input = NSMutableAttributedString(string: "  📝 @min @min ")
         CommentDraft.mark(NSRange(location: start + 2, length: 4), for: person.userID, in: input)
@@ -131,5 +132,39 @@ func checkSentMentionSelection(_ composer: CommentComposer) throws {
             try echo.confirm(different)
             throw WorkspaceIssue("같은 댓글의 다른 멘션 위치를 승인했습니다.")
         } catch SyncFailure.invalid {}
+    }
+}
+
+@MainActor
+private func checkMigratedMention(_ composer: CommentComposer, me: CommentMember, document: String) throws {
+    let id = UUID().uuidString
+    let person = CommentMember(userID: id, email: "사용자 " + id.prefix(8))
+    composer.restore(CommentDraft(), reply: true)
+    composer.setMembers([person], userID: me.userID, local: false)
+    composer.input.insertText("🌐 @사용자", replacementRange: NSRange(location: NSNotFound, length: 0))
+    precondition(composer.hasSuggestions)
+    composer.pick()
+    let picked = composer.draft
+    precondition(picked.body == "🌐 @사용자-" + id.prefix(8) + " ")
+    precondition(picked.submittedRanges?.map(\.range) == [NSRange(location: 3, length: 13)])
+
+    let oldBody = "안녕 @" + person.email + " 메모"
+    let labels = CommentMention.restored(in: oldBody, mentions: [id], members: [person], excluding: me.userID)
+    let existing = CommentDraft(body: oldBody, recipients: labels)
+    precondition(existing.submittedRanges == nil && existing.body == oldBody)
+    let verified = CommentMember(userID: id, email: "verified@example.invalid")
+    let unrelated = "@사용자 다름"
+    let missing = CommentMention.restored(in: unrelated, mentions: [id], members: [verified], excluding: me.userID)
+    precondition(CommentDraft(body: unrelated, recipients: missing).mentions.isEmpty)
+    for draft in [picked, existing] {
+        precondition(draft.mentions == [id])
+        let recovered = CommentMention.restored(in: draft.body, mentions: [id], members: [verified],
+                                                excluding: me.userID)
+        let restored = CommentDraft(body: draft.body, recipients: recovered)
+        precondition(restored.mentions == [id] && restored.submittedRanges == draft.submittedRanges)
+        let reply = CommentOperation(id: UUID().uuidString, threadID: UUID().uuidString, documentID: document,
+                                     body: draft.body.trimmingCharacters(in: .whitespacesAndNewlines),
+                                     mentions: draft.mentions, mentionRanges: draft.submittedRanges)
+        try reply.validate()
     }
 }
