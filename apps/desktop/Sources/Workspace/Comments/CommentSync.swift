@@ -14,6 +14,7 @@ final class CommentSync {
     private var task: Task<Void, Never>?
     private var waiting = false
     private var refreshAt = Date.distantPast
+    private var refreshRequested = false
 
     init(log: CommentStore, endpoint: SyncEndpoint) {
         self.log = log
@@ -27,7 +28,7 @@ final class CommentSync {
     }
 
     func wake(refreshMembers: Bool = false) {
-        if refreshMembers { refreshAt = .distantPast }
+        if refreshMembers { refreshRequested = true }
         guard waiting || task == nil else { return }
         stop()
         task = Task { [weak self] in
@@ -36,10 +37,14 @@ final class CommentSync {
             var wait = false
             while !Task.isCancelled {
                 do {
-                    if refreshAt <= Date() {
+                    if refreshRequested || refreshAt <= Date() {
                         try await checkAccess()
                         let requested = documentID
                         let permission = canPost
+                        // Consume only requests made before this fetch. A later request
+                        // survives the response, and a failed fetch stays due for retry.
+                        refreshRequested = false
+                        refreshAt = .distantPast
                         let members = try await endpoint.commentMembers(documentID: requested)
                         try await checkAccess()
                         guard documentID == requested, canPost == permission else { continue }
@@ -118,7 +123,7 @@ final class CommentSync {
         while true {
             try await checkAccess()
             let cursor = try log.cursor()
-            waiting = try longPoll && (!canPost || log.pending() == nil)
+            waiting = try longPoll && !refreshRequested && (!canPost || log.pending() == nil)
             let page = try await endpoint.comments(after: cursor, wait: waiting)
             try await checkAccess()
             waiting = false

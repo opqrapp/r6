@@ -39,6 +39,7 @@ func checkCommentRoundTrip() async throws {
     let receiver = try SyncEndpoint(server: server, workspace: first.id, token: guestToken, account: b)
     try second.enableSync(server: server, workspace: first.id, publish: false, account: b)
     try await WorkspaceSync(store: second, endpoint: receiver).synchronize()
+    try await checkMemberRefresh(first, sender)
     let anchor = CommentAnchor(segments: [
         CommentSegment(rowID: row.id, start: 3, quote: "👩🏽‍💻", prefix: "예산 ", suffix: " 확인"),
     ])
@@ -161,6 +162,23 @@ func checkCommentRoundTrip() async throws {
     try await checkRejectedCorrections(alice, bob, sender: sender, receiver: receiver,
                                        api: api, scope: scope, outsider: outsider, document: doc.id, anchor: anchor)
     try await checkDeletedCommentTargets(fixture, sender: sender, document: doc.id, anchor: anchor)
+}
+
+// The first page is immediate. Subsequent pages normally wait for a new comment.
+@MainActor
+private func checkMemberRefresh(_ store: WorkspaceStore, _ endpoint: SyncEndpoint) async throws {
+    let sync = try CommentSync(log: CommentStore(store), endpoint: endpoint)
+    defer { sync.stop() }
+    var responses = 0
+    sync.onMembers = { [weak sync] _ in
+        responses += 1
+        guard responses < 3 else { return }
+        sync?.wake(refreshMembers: true)
+        sync?.wake(refreshMembers: true)
+    }
+    sync.wake()
+    try await awaitComment { responses == 3 }
+    print("댓글이 오지 않아도 대기 직전 요청한 멤버 명단 갱신 통과")
 }
 
 @MainActor
