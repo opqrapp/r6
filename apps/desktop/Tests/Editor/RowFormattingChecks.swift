@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkRowFormatting() throws {
+    try checkTrailingParagraphBreak()
     try checkReusedFoldIDs()
     try checkFoldedOutdent()
     try checkFormattedCaseChanges()
@@ -207,4 +208,33 @@ private func checkReusedFoldIDs() throws {
     editor.undo(nil)
     editor.groupRows(nil)
     precondition(editor.string == "\n제목\n자식")
+}
+
+@MainActor
+private func checkTrailingParagraphBreak() throws {
+    let quote = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .quote), .init(type: .text, text: "인용")])
+    let code = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .code, language: "swift"),
+                                               .init(type: .text, text: "x\n\ty")])
+    let task = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .checked), .init(type: .text, text: "완료")])
+    let child = WorkspaceRow(depth: 1, content: [.init(type: .file, assetID: "a", name: "첨부.pdf")])
+    for next in [code, task] {
+        let rows = [quote, next, child]
+        for start in [0, 1] {
+            try editor.loadWorkspace(rows)
+            let range = NSRange(location: start, length: editor.lines[1].start - start)
+            editor.setSelectedRange(range)
+            let board = editor.editingPasteboard
+            board.clearContents()
+            precondition(board.setString("X\r\nY\r\n", forType: .string))
+            editor.paste(nil)
+            let updated = try editor.workspaceRows()
+            precondition(updated.suffix(2) == [next, child])
+            precondition(updated.count == 4 && editor.outline.rows[0].text == (start == 0 ? "X" : "인X"))
+            precondition(editor.outline.rows[1].text == "Y" && editor.outline.rows[1].style == .normal)
+            precondition(editor.selectedRange() == NSRange(location: editor.lines[2].start, length: 0))
+            editor.undo(nil)
+            let restored = try editor.workspaceRows()
+            precondition(restored == rows && editor.selectedRange() == range)
+        }
+    }
 }

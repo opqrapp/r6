@@ -222,12 +222,15 @@ extension OutlineEditor {
         // A copied paragraph is literal inside code. A cut paragraph can be
         // restored before the block when the caret is at its beginning.
         let destination = outline.rows[lines[last].row]
-        if !isOutlineMode, paste.beforeRow, range.length > 0 {
+        let plainParagraph = paste.rows.isEmpty && text.last?.isNewline == true &&
+            selectedRanges.count == 1 && NSMaxRange(range) == lines[last].start
+        if !isOutlineMode, range.length > 0, paste.beforeRow || plainParagraph {
             // Both paragraphs end with a separator. Reuse the existing one so
             // neither the last code line nor its style spills into the next row.
             guard !protect(range) else { return false }
             let body = NSRange(location: range.location, length: range.length - 1)
-            editSelections([body], pasting: paste.text, styles: paste.rows, following: destination.id)
+            let value = plainParagraph ? String(text.dropLast()) : paste.text
+            editSelections([body], pasting: value, styles: paste.rows, following: destination.id)
             return true
         }
         let canInsert = destination.style != .code || (copy?.cut == true && destination.id != focusID)
