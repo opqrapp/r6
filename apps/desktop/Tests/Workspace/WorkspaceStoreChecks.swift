@@ -13,8 +13,7 @@ import Foundation
     }
 
     let files = FileManager.default
-    let build = URL(fileURLWithPath: files.currentDirectoryPath).appendingPathComponent(".build", isDirectory: true)
-    let directory = build.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try files.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: directory) }
     let url = directory.appendingPathComponent("기록.r6workspace", isDirectory: true)
