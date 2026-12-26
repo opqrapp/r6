@@ -22,15 +22,70 @@ CREATE TABLE IF NOT EXISTS events (
 ) STRICT;
 CREATE TABLE IF NOT EXISTS entries (
     id TEXT PRIMARY KEY, kind TEXT NOT NULL, parent TEXT, name TEXT NOT NULL,
-    asset TEXT, version TEXT NOT NULL
+    asset TEXT, version TEXT NOT NULL, ranked INTEGER NOT NULL DEFAULT 0 CHECK(ranked IN (0,1))
 ) STRICT;
 CREATE UNIQUE INDEX IF NOT EXISTS sibling_names ON entries(ifnull(parent,''),name);
 CREATE TABLE IF NOT EXISTS rows (
-    id TEXT PRIMARY KEY, document TEXT NOT NULL, parent TEXT, position INTEGER NOT NULL,
+    id TEXT PRIMARY KEY, document TEXT NOT NULL, parent TEXT, rank TEXT NOT NULL,
     content TEXT NOT NULL
 ) STRICT;
-CREATE INDEX IF NOT EXISTS row_order ON rows(document,parent,position);
+CREATE INDEX IF NOT EXISTS row_order ON rows(document,parent,rank);
+PRAGMA user_version=1;
 `
+
+// Version zero used dense integer positions. Preserve the original event bytes and receipts.
+func prepareWorkspace(ctx context.Context, db *sql.DB) error {
+	var version int
+	if err := db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version == 1 {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Another opener may have migrated the database before this immediate transaction.
+	if err = tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version == 1 {
+		return err
+	}
+	if version != 0 {
+		return errors.New("unsupported workspace version")
+	}
+	var legacy bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='rows')").Scan(&legacy); err != nil {
+		return err
+	}
+	if legacy {
+		var invalid bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+			SELECT 1 FROM rows GROUP BY document,parent
+			HAVING min(position)<>0 OR max(position)<>count(*)-1 OR count(DISTINCT position)<>count(*)
+		)`).Scan(&invalid); err != nil {
+			return err
+		}
+		if invalid {
+			return errors.New("invalid legacy row positions")
+		}
+		if _, err = tx.ExecContext(ctx, `
+			ALTER TABLE entries ADD COLUMN ranked INTEGER NOT NULL DEFAULT 0 CHECK(ranked IN (0,1));
+			DROP INDEX IF EXISTS row_order;
+			ALTER TABLE rows RENAME TO legacy_rows;`); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, schema); err != nil {
+		return err
+	}
+	if legacy {
+		if _, err = tx.ExecContext(ctx, `
+			INSERT INTO rows(id,document,parent,rank,content)
+			SELECT id,document,parent,printf('8%016x8',position),content FROM legacy_rows;
+			DROP TABLE legacy_rows;`); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
 
 // Open only for the duration of one transaction. Subscribers hold no SQLite state.
 func openDB(ctx context.Context, dir string) (*sql.DB, error) {
@@ -45,13 +100,13 @@ func openDB(ctx context.Context, dir string) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 	// Simultaneous creators can hit SQLITE_BUSY immediately during the WAL
 	// transition. Only retry idempotent setup, never the user's transaction.
-	_, err = db.ExecContext(ctx, schema)
+	err = prepareWorkspace(ctx, db)
 	if code, ok := errors.AsType[*sqlite.Error](err); ok && code.Code() == sqlite3.SQLITE_BUSY {
 		select {
 		case <-ctx.Done():
 			err = ctx.Err()
 		case <-time.After(10 * time.Millisecond):
-			_, err = db.ExecContext(ctx, schema)
+			err = prepareWorkspace(ctx, db)
 		}
 	}
 	if err != nil {

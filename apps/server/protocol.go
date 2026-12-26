@@ -36,7 +36,8 @@ type change struct {
 type row struct {
 	ID       string         `json:"id"`
 	Parent   *string        `json:"parent"`
-	Position *int64         `json:"position"`
+	Position jsontext.Value `json:"position,omitzero"`
+	Rank     jsontext.Value `json:"rank,omitzero"`
 	Content  jsontext.Value `json:"content"`
 }
 
@@ -151,7 +152,7 @@ func (p part) valid(index int, code bool, assets map[string]bool, files map[stri
 }
 
 func (r row) valid(assets map[string]bool, files map[string]bool) bool {
-	if !uuid.MatchString(r.ID) || !validID(r.Parent) || r.Position == nil || *r.Position < 0 {
+	if !uuid.MatchString(r.ID) || !validID(r.Parent) {
 		return false
 	}
 	var content []part

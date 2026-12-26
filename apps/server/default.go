@@ -55,8 +55,8 @@ func (s *server) seedPersonal(r *http.Request, id string) error {
 		return errInvalid
 	}
 	derive := func(name string) string { return strings.ToUpper(uuidlib.NewSHA1(namespace, []byte(name)).String()) }
-	seed, position := true, int64(0)
-	blank := row{ID: derive("row"), Position: &position, Content: []byte(`[{"type":"text","text":""}]`)}
+	seed := true
+	blank := row{ID: derive("row"), Rank: []byte(`"8"`), Content: []byte(`[{"type":"text","text":""}]`)}
 	document := change{ID: derive("document"), Kind: "document", Name: "제목 없음", Rows: []row{blank}, Removed: []string{}}
 	op := operation{Workspace: id, ID: derive("seed"), Seed: &seed, Changes: []change{document}, Assets: []asset{}}
 	payload, err := json.Marshal(op)

@@ -156,46 +156,63 @@ func (c change) saveRows(ctx context.Context, tx *sql.Tx, assets, files map[stri
 			return err
 		}
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO rows(id,document,parent,position,content) VALUES(?,?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET parent=excluded.parent,position=excluded.position,content=excluded.content
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO rows(id,document,parent,rank,content) VALUES(?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET parent=excluded.parent,rank=excluded.rank,content=excluded.content
 		WHERE rows.document=excluded.document`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
+	legacy := len(c.Rows) > 0 && c.Rows[0].Position != nil
 	for _, r := range c.Rows {
-		if seen[r.ID] || !r.valid(assets, files) {
+		rank, ok := r.orderKey()
+		if !ok || legacy != (r.Position != nil) || seen[r.ID] || !r.valid(assets, files) {
 			return errInvalid
 		}
 		seen[r.ID] = true
-		if err := requireChange(stmt.ExecContext(ctx, r.ID, c.ID, r.Parent, *r.Position, string(r.Content))); err != nil {
+		if err := requireChange(stmt.ExecContext(ctx, r.ID, c.ID, r.Parent, rank, string(r.Content))); err != nil {
 			return err
 		}
 	}
-	return checkRows(ctx, tx, c.ID)
+	return c.checkRows(ctx, tx, legacy)
 }
 
-func checkRows(ctx context.Context, tx *sql.Tx, doc string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id,coalesce(parent,''),position FROM rows
-		WHERE document=? ORDER BY parent,position LIMIT ?`, doc, maxRows+1)
+func (c change) checkRows(ctx context.Context, tx *sql.Tx, legacy bool) error {
+	var wasRanked bool
+	if err := tx.QueryRowContext(ctx, "SELECT ranked FROM entries WHERE id=?", c.ID).Scan(&wasRanked); err != nil {
+		return err
+	}
+	if wasRanked && legacy {
+		return errConflict
+	}
+	ranked := wasRanked || (!legacy && len(c.Rows) > 0)
+	rows, err := tx.QueryContext(ctx, `SELECT id,coalesce(parent,''),rank FROM rows
+		WHERE document=? ORDER BY parent,rank LIMIT ?`, c.ID, maxRows+1)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	parents := make(map[string]string)
-	previous, next := "", 0
+	previous, last, next := "", "", int64(0)
 	for rows.Next() {
-		var id, parent string
-		var position int
-		if err := rows.Scan(&id, &parent, &position); err != nil {
+		var id, parent, rank string
+		if err := rows.Scan(&id, &parent, &rank); err != nil {
 			return err
 		}
 		if previous != parent {
-			previous, next = parent, 0
+			previous, last, next = parent, "", 0
 		}
-		if position != next {
+		if last == rank {
 			return errConflict
 		}
+		if !ranked && rank != legacyRank(next) {
+			if legacy {
+				return errConflict
+			}
+			// A deletion with no shifted siblings is the first sparse edit.
+			ranked = true
+		}
+		last = rank
 		next++ // SQL limits this pass to maxRows+1.
 		parents[id] = parent
 	}
@@ -208,5 +225,11 @@ func checkRows(ctx context.Context, tx *sql.Tx, doc string) error {
 	if len(parents) > maxRows {
 		return errTooLarge
 	}
-	return checkTree(parents)
+	if err := checkTree(parents); err != nil {
+		return err
+	}
+	if ranked && !wasRanked {
+		return requireChange(tx.ExecContext(ctx, "UPDATE entries SET ranked=1 WHERE id=?", c.ID))
+	}
+	return nil
 }
