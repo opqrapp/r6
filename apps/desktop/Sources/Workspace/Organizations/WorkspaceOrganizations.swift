@@ -15,7 +15,6 @@ extension WorkspaceApplication {
                 throw WorkspaceIssue("조직에 대한 권한을 확인할 수 없습니다. 목록을 새로 고쳐 주세요.")
             }
         }
-        let selectedID = sidebar.selected?.id
         sidebar.setSaving(true)
         defer { sidebar.setSaving(false) }
         do {
@@ -24,7 +23,6 @@ extension WorkspaceApplication {
             case .create(let name):
                 let group = try await api.createOrganization(name: name)
                 try requireCurrent(library)
-                owner.panel.organizationID = group.id
                 try await library.recordMembership(group, joined: true)
             case .add(let email, let group):
                 try check(group, role: "admin")
@@ -47,8 +45,12 @@ extension WorkspaceApplication {
         } catch {
             try requireCurrent(library)
             // Another session may have already added or removed this person.
-            for window in windows where window.panel.organizations.selected?.id == selectedID {
-                window.panel.organizations.configure(reload: true)
+            switch change {
+            case .add(_, let group), .remove(_, let group), .leave(let group), .delete(let group):
+                for window in windows {
+                    window.panel.organizations.reloadMembers(of: group, library: library)
+                }
+            case .create: break
             }
             refreshExplorer(library)
             throw error

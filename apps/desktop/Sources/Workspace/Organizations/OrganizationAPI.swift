@@ -34,7 +34,7 @@ extension AccountAPI {
         do {
             _ = try await organizationRequest("DELETE", path: organizationPath(organizationID))
         } catch AccountError.rejected(409) {
-            throw WorkspaceIssue("등록된 워크스페이스가 남아 있습니다. 공간을 만든 기기에서 등록과 동기화를 마치고 모두 휴지통으로 옮겨 주세요.")
+            throw WorkspaceIssue("조직에 남은 항목이 있습니다. 항목을 만든 기기에서 등록과 동기화를 마친 뒤 탐색기에서 모두 휴지통으로 옮겨 주세요.")
         }
     }
 
@@ -90,6 +90,8 @@ extension AccountAPI {
             throw WorkspaceIssue("조직이나 멤버를 찾을 수 없거나 접근 권한이 없습니다.")
         } catch AccountError.rejected(403) {
             throw WorkspaceIssue("이 조직에서 해당 작업을 할 권한이 없습니다.")
+        } catch AccountError.rejected(409) where method == "GET" || path.contains("/members/") {
+            throw WorkspaceIssue("멤버 정보가 바뀌었습니다. 조직 목록을 새로 고쳐 주세요.")
         } catch AccountError.workspaceLimit {
             throw WorkspaceIssue("계정당 조직 수 또는 조직당 멤버 수 한도에 도달했습니다.")
         }

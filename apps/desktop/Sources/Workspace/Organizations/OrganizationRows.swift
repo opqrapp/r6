@@ -1,147 +1,121 @@
 import AppKit
 
-extension OrganizationSidebar: NSTableViewDataSource, NSTableViewDelegate {
-    func install(_ table: NSTableView, in scroll: NSScrollView, name: String, height: CGFloat) {
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        table.headerView = nil
-        table.backgroundColor = .clear
-        table.style = table === directory ? .inset : .plain
-        table.selectionHighlightStyle = table === directory ? .regular : .none
-        table.intercellSpacing = .zero
-        table.rowHeight = height
-        table.allowsEmptySelection = table !== directory
-        table.setAccessibilityLabel(name)
-        let column = NSTableColumn(identifier: .init(name))
-        column.minWidth = 0
-        table.addTableColumn(column)
-        table.dataSource = self
-        table.delegate = self
-        scroll.documentView = table
-        addSubview(scroll)
+extension OrganizationSidebar: NSOutlineViewDataSource, NSOutlineViewDelegate {
+    func outlineView(_ tree: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        guard let item else { return branches.count }
+        guard let branch = item as? OrganizationBranch, !branch.personal, !offline else { return 0 }
+        return max(1, branch.people.count)
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int {
-        tableView === directory ? groups.count : members.count
+    func outlineView(_ tree: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        guard let branch = item as? OrganizationBranch else { return branches[index] }
+        if branch.people.isEmpty { return branch.notice }
+        return branch.people[index]
     }
 
-    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-        tableView === directory && directory.isEnabled && groups.indices.contains(row)
+    func outlineView(_ tree: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        !offline && (item as? OrganizationBranch)?.personal == false
     }
 
-    func tableViewSelectionDidChange(_ notification: Notification) {
-        guard notification.object as? NSTableView === directory, directory.isEnabled,
-              groups.indices.contains(directory.selectedRow) else { return }
-        let group = groups[directory.selectedRow]
-        if group != selected { panel?.onExplorerAction?(.organization(group.id)) }
+    func outlineView(_ tree: NSOutlineView, shouldSelectItem item: Any) -> Bool {
+        !(item is SidebarNotice)
     }
 
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard let profile = panel?.explorerLibrary?.profile else { return nil }
-        if tableView === directory {
-            guard groups.indices.contains(row) else { return nil }
-            let group = groups[row]
-            return OrganizationCell(group, profile: profile)
-        }
-        guard members.indices.contains(row) else { return nil }
-        let person = members[row]
-        let me = person.userID == profile.userID
-        let cell = OrganizationMemberCell(person, in: members, ownEmail: me ? profile.email : nil)
-        if canManage && !me && person.role == "member" {
-            cell.allowRemoval(enabled: canChange) { [weak self] in self?.confirmRemoval(person) }
+    func outlineView(_ tree: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
+        let cell = tree.makeView(withIdentifier: OrganizationCell.key, owner: self) as? OrganizationCell
+            ?? OrganizationCell()
+        if let branch = item as? OrganizationBranch {
+            let group = branch.group
+            let count = branch.people.isEmpty ? "" : "(\(branch.people.count)명)"
+            cell.configure(title(for: group), detail: branch.personal ? "· 나" : count, organization: true)
+            if canChange(group) { cell.actions(in: self, group: group) }
+        } else if let person = item as? OrganizationPerson,
+                  let branch = tree.parent(forItem: person) as? OrganizationBranch,
+                  let profile = panel?.explorerLibrary?.profile {
+            let member = person.member
+            let me = member.userID == profile.userID
+            let name = member.accountLabel(in: members(in: branch.group), email: me ? profile.email : nil)
+            var labels: [String] = []
+            if member.role == "admin" { labels.append("관리자") }
+            if me { labels.append("나") }
+            cell.configure(name, detail: labels.joined(separator: " · "))
+            if !me && member.role == "member" && canManage(branch.group) && canChange(branch.group) {
+                cell.actions(in: self, group: branch.group, member: member)
+            }
+        } else if let notice = item as? SidebarNotice {
+            cell.configure(notice.text, detail: "")
+            cell.textField?.textColor = notice.failed ? .systemRed : .secondaryLabelColor
+        } else {
+            return nil
         }
         return cell
     }
 }
 
 private final class OrganizationCell: NSTableCellView {
-    private let role = NSTextField(labelWithString: "")
+    static let key = NSUserInterfaceItemIdentifier("OrganizationCell")
 
-    init(_ group: AccountOrganization, profile: AccountProfile) {
-        super.init(frame: .zero)
-        let personal = profile.personalOrganizationID == group.id
-        let title = profile.organizationTitle(group)
-        let icon = NSImageView()
-        icon.image = NSImage(systemSymbolName: personal ? "person" : "building.2", accessibilityDescription: nil)
-        icon.symbolConfiguration = .init(pointSize: 13, weight: .medium)
-        icon.contentTintColor = .secondaryLabelColor
-        let label = NSTextField(labelWithString: title)
-        label.lineBreakMode = .byTruncatingMiddle
-        label.font = .systemFont(ofSize: 13, weight: .medium)
-        role.stringValue = group.role == "admin" ? "관리자" : "멤버"
-        role.alignment = .right
-        role.textColor = .secondaryLabelColor
-        role.font = .systemFont(ofSize: 11)
-        textField = label
-        imageView = icon
-        for view in [label, icon, role] { addSubview(view) }
-        toolTip = "\(title) · \(role.stringValue)"
-        setAccessibilityLabel(toolTip)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func layout() {
-        super.layout()
-        imageView?.frame = NSRect(x: 0, y: bounds.midY - 9, width: 18, height: 18)
-        role.frame = NSRect(x: bounds.maxX - 41, y: bounds.midY - 8, width: 39, height: 16)
-        textField?.frame = NSRect(x: 24, y: bounds.midY - 9, width: max(0, role.frame.minX - 29), height: 18)
-    }
-}
-
-private final class OrganizationMemberCell: NSTableCellView {
     private let detail = NSTextField(labelWithString: "")
-    private let person: PresencePerson
-    private let remove = WorkspaceButton()
-    private var onRemove: (() -> Void)?
+    private let more = WorkspaceButton()
+    private var onMenu: (() -> NSMenu?)?
+    private var organization = false
 
-    init(_ member: OrganizationMember, in members: [OrganizationMember], ownEmail: String?) {
-        let title = member.accountLabel(in: members, email: ownEmail)
-        person = PresencePerson(clientID: member.userID, userID: member.userID, email: ownEmail ?? member.email, role: nil)
-        super.init(frame: .zero)
-        let label = NSTextField(labelWithString: title)
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 180, height: 26))
+        identifier = Self.key
+        clipsToBounds = true
+        let label = NSTextField(labelWithString: "")
+        label.maximumNumberOfLines = 1
         label.lineBreakMode = .byTruncatingMiddle
-        label.font = .systemFont(ofSize: 12, weight: .medium)
         textField = label
-        detail.stringValue = (member.role == "admin" ? "관리자" : "멤버") + (ownEmail == nil ? "" : " · 나")
         detail.textColor = .secondaryLabelColor
         detail.font = .systemFont(ofSize: 11)
-        addSubview(label)
-        addSubview(detail)
-        toolTip = "\(title) · \(detail.stringValue)"
-        remove.toolTip = "\(title) 조직에서 내보내기"
-        setAccessibilityLabel(toolTip)
+        more.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
+        more.imagePosition = .imageOnly
+        more.isBordered = false
+        more.contentTintColor = .secondaryLabelColor
+        more.target = self
+        more.action = #selector(openMenu)
+        for view in [label, detail, more] { addSubview(view) }
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func allowRemoval(enabled: Bool, _ action: @escaping () -> Void) {
-        onRemove = action
-        remove.isEnabled = enabled
-        remove.image = NSImage(systemSymbolName: "minus.circle", accessibilityDescription: nil)
-        remove.isBordered = false
-        remove.imagePosition = .imageOnly
-        remove.contentTintColor = .secondaryLabelColor
-        remove.setAccessibilityLabel(remove.toolTip)
-        remove.target = self
-        remove.action = #selector(removePerson)
-        addSubview(remove)
+    func configure(_ title: String, detail info: String, organization: Bool = false) {
+        self.organization = organization
+        textField?.stringValue = title
+        textField?.textColor = .labelColor
+        textField?.font = organization ? .systemFont(ofSize: 13, weight: .semibold) : .systemFont(ofSize: 12)
+        detail.stringValue = info
+        toolTip = info.isEmpty ? title : title + " " + info
+        setAccessibilityLabel(toolTip)
+        more.isHidden = true
+        more.toolTip = nil
+        more.setAccessibilityLabel(nil)
+        onMenu = nil
+        needsLayout = true
     }
 
-    @objc private func removePerson() { onRemove?() }
+    func actions(in sidebar: OrganizationSidebar, group: AccountOrganization, member: OrganizationMember? = nil) {
+        more.isHidden = false
+        more.toolTip = (textField?.stringValue ?? "") + " 작업"
+        more.setAccessibilityLabel(more.toolTip)
+        onMenu = { [weak sidebar] in sidebar?.menu(for: group, member: member) }
+    }
+
+    @objc private func openMenu() {
+        onMenu?()?.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY), in: more)
+    }
 
     override func layout() {
         super.layout()
-        remove.frame = NSRect(x: bounds.maxX - 35, y: bounds.midY - 13, width: 26, height: 26)
-        let end = onRemove == nil ? bounds.maxX - 12 : remove.frame.minX - 3
-        let width = max(0, end - 48)
-        textField?.frame = NSRect(x: 48, y: bounds.midY, width: width, height: 17)
-        detail.frame = NSRect(x: 48, y: bounds.midY - 16, width: width, height: 16)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        person.drawBadge(in: NSRect(x: 14, y: bounds.midY - 13, width: 26, height: 26))
+        more.frame = NSRect(x: bounds.maxX - 24, y: bounds.midY - 12, width: 24, height: 24)
+        let end = more.isHidden ? bounds.maxX - 4 : more.frame.minX - 3
+        let detailWidth = detail.stringValue.isEmpty ? 0 : ceil(detail.intrinsicContentSize.width)
+        let width = max(0, end - detailWidth - (detailWidth > 0 ? 5 : 0))
+        textField?.frame = NSRect(x: 0, y: bounds.midY - 9, width: width, height: 18)
+        var x = end - detailWidth
+        if organization, let textField { x = min(x, ceil(textField.intrinsicContentSize.width) + 5) }
+        detail.frame = NSRect(x: x, y: bounds.midY - 8, width: detailWidth, height: 16)
     }
 }
