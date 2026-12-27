@@ -135,9 +135,15 @@ final class PaneTile: NSView {
         addSubview(divider)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshHeaderBackground),
+                                               name: AppSettings.changed, object: nil)
     }
 
     required init?(coder: NSCoder) { nil }
+
+    @objc private func refreshHeaderBackground() {
+        setNeedsDisplay(header.frame)
+    }
 
     @objc private func openComments() {
         guard let owner = header.host?.owner, !isHidden, commentHost.isHidden,
@@ -235,5 +241,9 @@ final class PaneTile: NSView {
     override func draw(_ dirtyRect: NSRect) {
         (header.singlePane ? NSColor.padoPaper : NSColor.padoSidebar).setFill()
         bounds.fill()
+        if let scroll {
+            scroll.backgroundColor.setFill()
+            header.frame.fill()
+        }
     }
 }

@@ -2,6 +2,8 @@ import AppKit
 
 @MainActor
 class OutlineEditor: NSTextView {
+    static let horizontalInset: CGFloat = 20
+
     // Update the outline, line offsets and workspace IDs together here.
     private(set) var outline = try! Outline()
     private(set) var workspace: WorkspaceContent?
@@ -100,7 +102,7 @@ class OutlineEditor: NSTextView {
         minSize = NSSize(width: 0, height: frame.height)
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textContainer?.widthTracksTextView = true
-        textContainerInset = NSSize(width: 20, height: 36)
+        textContainerInset = NSSize(width: Self.horizontalInset, height: 36)
         textContainer?.lineFragmentPadding = 31
         font = rowFont
         insertionPointColor = .systemOrange
