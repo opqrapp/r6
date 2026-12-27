@@ -12,6 +12,12 @@ final class InvitationStart: NSObject {
 }
 
 extension OrganizationSidebar {
+    var hasInvitationDrafts: Bool {
+        if !invitationDrafts.isEmpty { return true }
+        guard let popover = composing?.popover else { return false }
+        return !popover.emailField.stringValue.isEmpty || !popover.messageField.string.isEmpty
+    }
+
     func startInvitation(in group: AccountOrganization) {
         guard composing == nil, canManage(group), canChange(group), let library = panel?.explorerLibrary,
               panel?.controller?.visiblePanel == .organizations, let window, window.attachedSheet == nil,

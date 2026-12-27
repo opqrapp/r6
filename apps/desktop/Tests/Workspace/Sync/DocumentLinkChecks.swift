@@ -1,6 +1,7 @@
 import AppKit
 
 func checkServerDocumentLinks() {
+    checkServerInvitationLinks()
     let document = UUID().uuidString
     let key = String(repeating: "a", count: 64)
     let row = UUID().uuidString

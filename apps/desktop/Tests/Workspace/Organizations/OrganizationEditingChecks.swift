@@ -102,7 +102,7 @@ func checkInvitationInput(_ view: OrganizationSidebar, window: NSWindow, group: 
 
     popover.messageField.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     try checkClosed(start)
-    guard window.firstResponder === tree, tree.selectedRow == tree.row(forItem: branch) else {
+    guard window.firstResponder === tree, tree.selectedRow == tree.row(forItem: branch), view.hasInvitationDrafts else {
         throw WorkspaceIssue("Esc로 팝오버를 닫은 뒤 원래 조직으로 돌아오지 못했습니다.")
     }
     let outside = try reopen()

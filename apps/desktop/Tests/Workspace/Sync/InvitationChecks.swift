@@ -35,11 +35,25 @@ func checkInvitations(owner: AccountAPI, member: AccountAPI, group: String) asyn
           try await owner.organizationMembers(group).count == 1 else {
         throw WorkspaceIssue("거절한 초대가 남았거나 멤버 권한이 생겼습니다.")
     }
-    let link = DocumentLink.scheme + "://invitations"
-    guard let inbox = URL(string: link), InvitationFocus.matches(inbox), DocumentLink(inbox) == nil else {
-        throw SyncFailure.invalid
+}
+
+func checkServerInvitationLinks() {
+    let links: [(SyncServer?, String)] = [
+        (.prod, "r6://invitations"), (.beta, "r6://beta/invitations"), (nil, DocumentLink.scheme + "://invitations")
+    ]
+    for (server, raw) in links {
+        let link = InvitationLink(server: server)
+        let channel: AppChannel = server == nil ? .dev : .prod
+        let url = URL(string: raw)!
+        precondition(link.string == raw && InvitationLink(url, channel: channel) == link)
+        precondition(InvitationLink(url, channel: server == nil ? .prod : .dev) == nil)
+        precondition(DocumentLink(url, channel: channel) == nil)
+        for invalid in [raw + "/accept", raw + "?email=other", raw + "#fragment", "wrong-" + raw] {
+            precondition(InvitationLink(URL(string: invalid)!, channel: channel) == nil)
+        }
     }
-    for raw in [link + "/accept", link + "?email=other", "wrong-" + link] {
-        guard let url = URL(string: raw), !InvitationFocus.matches(url) else { throw SyncFailure.invalid }
+    for raw in ["r6-beta://invitations", "r6://beta:443/invitations", "r6://open/invitations"] {
+        precondition(InvitationLink(URL(string: raw)!, channel: .prod) == nil)
     }
+    print("운영·베타·개발 초대함 링크 구분과 계정·참여 지시 차단 통과")
 }

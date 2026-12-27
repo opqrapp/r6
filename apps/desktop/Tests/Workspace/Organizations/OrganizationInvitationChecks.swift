@@ -12,6 +12,7 @@ func checkSentInvitations(_ app: WorkspaceApplication, view: OrganizationSidebar
           view.members(in: group).count == 1, try await library.api.organizationMembers(group.id).count == 1,
           pending.invitation.message == "워크숍 초대\n함께 준비해요.",
           pending.invitation.guidance.contains("워크숍 초대\n함께 준비해요."),
+          pending.invitation.guidance.hasSuffix(InvitationLink().string), !view.hasInvitationDrafts,
           view.tree.row(forItem: pending) == view.tree.row(forItem: branch) + 1,
           let row = view.tree.view(atColumn: 0, row: view.tree.row(forItem: pending), makeIfNecessary: true),
           row.toolTip?.contains("수락 대기 · 메일 발송 미설정") == true,
@@ -138,7 +139,7 @@ func checkJoiningFromSharedDocument(_ app: WorkspaceApplication, peer: AccountAP
     await app.catalogRefresh?.value
     guard app.windows.count == 1, owner.remoteID == choice.id, !owner.canEdit else { throw SyncFailure.invalid }
     let invited = try await peer.inviteOrganizationMember(library.profile.email, to: group)
-    guard let url = URL(string: DocumentLink.scheme + "://invitations") else { throw SyncFailure.invalid }
+    guard let url = URL(string: InvitationLink().string) else { throw SyncFailure.invalid }
     app.application(NSApp, open: [url])
     await app.catalogRefresh?.value
     let inbox = owner.panel.organizations

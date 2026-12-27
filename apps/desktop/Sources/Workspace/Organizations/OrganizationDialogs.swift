@@ -197,10 +197,13 @@ extension OrganizationSidebar {
 extension OrganizationInvitation {
     var guidance: String {
         let note = message.map { "\n\n" + $0 } ?? ""
+        let link = InvitationLink()
+        let server = link.server.map { " \($0.title) 서버" } ?? " 개발 환경"
         return """
-        r6 ‘\(organizationName)’ 조직에 초대합니다.\(note)
+        r6\(server)의 ‘\(organizationName)’ 조직에 초대합니다.\(note)
 
         \(email) 계정으로 Google 로그인 후 조직 관리에서 ‘참여’를 눌러 주세요.
+        \(link.string)
         """
     }
 }

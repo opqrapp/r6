@@ -3,11 +3,32 @@ import AppKit
 enum InvitationFocus: Equatable {
     case badge, firstLogin, link
     case joined(String)
+}
 
-    // A link only opens the signed-in account's inbox. It cannot choose an
-    // identity, server or invitation, and never accepts an invitation.
-    static func matches(_ url: URL) -> Bool {
-        url.absoluteString == DocumentLink.scheme + "://invitations"
+// The only destination is the signed-in account's inbox on a known server.
+struct InvitationLink: Equatable {
+    let server: SyncServer?
+
+    var string: String {
+        switch server {
+        case .prod: "r6://invitations"
+        case .beta: "r6://beta/invitations"
+        case nil: DocumentLink.scheme + "://invitations"
+        }
+    }
+
+    init(server: SyncServer? = SyncServer.current) {
+        self.server = server
+    }
+
+    init?(_ url: URL, channel: AppChannel = .current) {
+        switch (channel, url.host) {
+        case (.prod, "invitations"): server = .prod
+        case (.prod, "beta"): server = .beta
+        case (.dev, "invitations"): server = nil
+        default: return nil
+        }
+        guard url.absoluteString == string else { return nil }
     }
 }
 
