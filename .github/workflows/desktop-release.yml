@@ -57,7 +57,7 @@ jobs:
     if: >-
       !cancelled() && needs.verify.result == 'success' &&
       (needs.verify.outputs.channel == 'prod' || needs.beta_approval.result == 'success')
-    runs-on: macos-26
+    runs-on: ${{ github.repository == 'opqrapp/r6' && vars.R6_DESKTOP_RUNNER == 'tart' && 'r6-tart-m5' || 'macos-26' }}
     timeout-minutes: 75
     # Both release types replace the same app and must use the existing protected signing identity.
     environment: desktop-prod
