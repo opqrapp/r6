@@ -8,13 +8,12 @@ fail() {
   exit 1
 }
 
-[[ $# == 2 && $2 =~ ^[1-9][0-9]*$ ]] || fail "desktop 태그와 양수 빌드 번호가 필요합니다."
+[[ $# == 2 && $2 =~ ^[1-9][0-9]*$ ]] || fail "desktop 베타 태그와 양수 빌드 번호가 필요합니다."
 tag=$1
 build=$2
-python3 -c 'import sys; from script.desktop.verify import parse_tag; parse_tag(sys.argv[1])' "$tag"
+version=$(python3 -c 'import sys; from script.desktop.verify import build_version; print(build_version(sys.argv[1]))' "$tag")
 name=파도파도
 release=${tag#desktop-v}
-version=${release%-beta.*}
 identifier="com.opqrapp.r6.prod"
 staged="dist/release/$name.staged"
 info="$staged/Contents/Info.plist"
@@ -26,7 +25,7 @@ assets="dist/release/assets"
    $(plutil -extract CFBundleName raw "$info") == "$name" &&
    $(plutil -extract CFBundleDisplayName raw "$info") == "$name" &&
    $(plutil -extract CFBundleIdentifier raw "$info") == "$identifier" &&
-   $(plutil -extract R6ReleaseVersion raw "$info") == "$release" &&
+   $(plutil -extract R6ReleaseVersion raw "$info") == "$version" &&
    $(plutil -extract CFBundleShortVersionString raw "$info") == "$version" &&
    $(plutil -extract CFBundleVersion raw "$info") == "$build" ]] || fail "앱과 릴리스 정보가 다릅니다."
 [[ $APPLE_TEAM_ID =~ ^[A-Z0-9]{10}$ &&

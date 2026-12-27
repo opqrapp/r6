@@ -3,7 +3,6 @@ copy_desktop_resources() {
     local icon
     case "${2:-}" in
         dev) icon=AppIconDev.icns ;;
-        beta) icon=AppIconBeta.icns ;;
         prod) icon=AppIcon.icns ;;
         *) echo "알 수 없는 데스크톱 빌드 종류입니다. ${2:-}" >&2; return 2 ;;
     esac

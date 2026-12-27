@@ -73,61 +73,59 @@ class AppleSigning(unittest.TestCase):
                         APPLE_KEYCHAIN=str(self.root / "test.keychain-db"),
                         APPLE_API_KEY_FILE=str(key), APPLE_API_KEY_ID="TEST", APPLE_API_ISSUER_ID="TEST")
 
-    def sign(self, beta=True, build="42", staged=True, version=None, **env):
-        release = "1.2.3" + ("-beta.2" if beta else "")
+    def sign(self, tag="desktop-v1.2.3-beta.2", build="42", staged=True, version="1.2.3", **env):
         contents = self.assets.parent / "파도파도.staged/Contents"
         contents.mkdir(parents=True, exist_ok=True)
         info = dict(R6StagedBuild=staged, CFBundleIdentifier="com.opqrapp.r6.prod",
                     CFBundleName="파도파도", CFBundleDisplayName="파도파도",
-                    R6ReleaseVersion=version or release,
+                    R6ReleaseVersion=version,
                     CFBundleShortVersionString="1.2.3", CFBundleVersion="42", CFBundlePackageType="APPL")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-        tag = "desktop-v" + release
         result = subprocess.run(["script/desktop/sign_apple.sh", tag, build], cwd=self.root,
                                 env=self.env | env, capture_output=True, text=True, timeout=30)
         self.assertFalse(list(self.assets.parent.glob("notary.*")))
         return result
 
-    def test_both_channels_sign_inside_out_and_package_only_the_stapled_app(self):
+    def test_sign_inside_out_and_package_only_the_stapled_production_app(self):
         name = "파도파도.app"
-        for channel, suffix in [("beta", "-beta.2"), ("prod", "")]:
-            with self.subTest(channel=channel):
-                self.calls.write_text("")
-                result = self.sign(beta=channel == "beta")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
-                signed = [cmd for cmd in calls if cmd[:2] == ["codesign", "--force"]]
-                self.assertEqual([Path(cmd[-1]).name for cmd in signed],
-                                 ["Installer.xpc", "Downloader.xpc", "Autoupdate", "Updater.app",
-                                  "Sparkle.framework", name])
-                for cmd in signed:
-                    self.assertEqual(cmd[2:7], ["--sign", APPLICATION, "--timestamp", "--options", "runtime"])
-                self.assertIn("--preserve-metadata=entitlements", signed[1])
-                self.assertEqual([Path(cmd[3]).suffix for cmd in calls if cmd[1:3] == ["stapler", "validate"]],
-                                 [".app", ".pkg"])
-                archive = self.assets / f"r6-1.2.3{suffix}-macos-arm64.pkg"
-                expanded = self.root / channel
-                subprocess.run(["/usr/sbin/pkgutil", "--expand-full", archive, expanded], check=True)
-                info = ElementTree.parse(expanded / "PackageInfo").getroot()
-                self.assertEqual(info.get("identifier"), "com.opqrapp.r6.prod.installer")
-                self.assertEqual(info.get("version"), "1.2.3.42")
-                self.assertEqual(info.get("install-location"), "/Applications")
-                self.assertIsNone(info.find("relocate/bundle"))
-                for rule in ["bundle-version", "strict-identifier", "upgrade-bundle"]:
-                    self.assertEqual(info.find(f"{rule}/bundle").get("id"), "com.opqrapp.r6.prod")
-                payload = expanded / "Payload"
-                self.assertEqual([unicodedata.normalize("NFC", app.name) for app in payload.iterdir()], [name])
-                self.assertTrue((payload / name / "Contents/ticket").is_file())
-                for parent in (payload, self.assets.parent):
-                    plist = plistlib.loads((parent / name / "Contents/Info.plist").read_bytes())
-                    self.assertNotIn("R6StagedBuild", plist)
-                    self.assertEqual(plist["CFBundleIdentifier"], "com.opqrapp.r6.prod")
-                    self.assertEqual(plist["R6ReleaseVersion"], "1.2.3" + suffix)
+        result = self.sign()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        signed = [cmd for cmd in calls if cmd[:2] == ["codesign", "--force"]]
+        self.assertEqual([Path(cmd[-1]).name for cmd in signed],
+                         ["Installer.xpc", "Downloader.xpc", "Autoupdate", "Updater.app",
+                          "Sparkle.framework", name])
+        for cmd in signed:
+            self.assertEqual(cmd[2:7], ["--sign", APPLICATION, "--timestamp", "--options", "runtime"])
+        self.assertIn("--preserve-metadata=entitlements", signed[1])
+        self.assertEqual([Path(cmd[3]).suffix for cmd in calls if cmd[1:3] == ["stapler", "validate"]],
+                         [".app", ".pkg"])
+        archive = self.assets / "r6-1.2.3-beta.2-macos-arm64.pkg"
+        expanded = self.root / "expanded"
+        subprocess.run(["/usr/sbin/pkgutil", "--expand-full", archive, expanded], check=True)
+        info = ElementTree.parse(expanded / "PackageInfo").getroot()
+        self.assertEqual(info.get("identifier"), "com.opqrapp.r6.prod.installer")
+        self.assertEqual(info.get("version"), "1.2.3.42")
+        self.assertEqual(info.get("install-location"), "/Applications")
+        self.assertIsNone(info.find("relocate/bundle"))
+        for rule in ["bundle-version", "strict-identifier", "upgrade-bundle"]:
+            self.assertEqual(info.find(f"{rule}/bundle").get("id"), "com.opqrapp.r6.prod")
+        payload = expanded / "Payload"
+        self.assertEqual([unicodedata.normalize("NFC", app.name) for app in payload.iterdir()], [name])
+        self.assertTrue((payload / name / "Contents/ticket").is_file())
+        for parent in (payload, self.assets.parent):
+            plist = plistlib.loads((parent / name / "Contents/Info.plist").read_bytes())
+            self.assertNotIn("R6StagedBuild", plist)
+            self.assertEqual(plist["CFBundleIdentifier"], "com.opqrapp.r6.prod")
+            self.assertEqual(plist["R6ReleaseVersion"], "1.2.3")
+            self.assertEqual(plist["CFBundleShortVersionString"], "1.2.3")
+            self.assertEqual(plist["CFBundleVersion"], "42")
 
     def test_rejects_unstaged_or_mismatched_build_and_team_before_signing(self):
         self.assertNotEqual(self.sign(staged=False).returncode, 0)
         self.assertNotEqual(self.sign(build="43").returncode, 0)
-        self.assertNotEqual(self.sign(version="1.2.3").returncode, 0)
+        self.assertNotEqual(self.sign(version="1.2.3-beta.2").returncode, 0)
+        self.assertNotEqual(self.sign(tag="desktop-v1.2.3").returncode, 0)
         self.assertNotEqual(self.sign(APPLE_TEAM_ID="OTHER12345").returncode, 0)
         self.assertFalse(self.calls.exists())
 

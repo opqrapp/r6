@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from verify import parse_tag
+from verify import build_version
 
 
 def security(*args):
@@ -84,6 +84,6 @@ def signing_environment():
 
 if __name__ == "__main__":
     tag, build = sys.argv[1:]
-    parse_tag(tag)
+    build_version(tag)
     with signing_environment() as env:
         subprocess.run(["script/desktop/sign_apple.sh", tag, build], env=env, check=True)

@@ -18,15 +18,19 @@ final class ReleaseSettings: NSView {
     override var isFlipped: Bool { true }
 
     init(updates: AppUpdates = .shared, current: SyncServer? = SyncServer.current,
-         version: String? = Bundle.main.object(forInfoDictionaryKey: "R6ReleaseVersion") as? String) {
+         version: String? = Bundle.main.object(forInfoDictionaryKey: "R6ReleaseVersion") as? String,
+         build: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) {
         self.updates = updates
         self.current = current
-        self.version = version
+        if let version, let build {
+            self.version = "\(version) (빌드 \(build))"
+        } else {
+            self.version = nil
+        }
         super.init(frame: NSRect(x: 0, y: 0, width: 308, height: 224))
 
         installed.font = .r6Font(ofSize: 13, weight: .semibold)
-        installed.stringValue = version.map { "현재 버전  " + $0 + ($0.contains("-beta.") ? "" : " 정식") }
-            ?? "\(AppChannel.productName) 개발 버전"
+        installed.stringValue = self.version.map { "현재 버전  " + $0 } ?? "\(AppChannel.productName) 개발 버전"
         installed.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 19)
         installed.lineBreakMode = .byTruncatingMiddle
         installed.toolTip = installed.stringValue
@@ -97,8 +101,6 @@ final class ReleaseSettings: NSView {
             status.stringValue = "업데이트 작업이 끝나면 구독과 서버를 변경할 수 있습니다."
         } else if updates.includesBeta {
             status.stringValue = "정식과 베타를 모두 받습니다. 베타에서도 현재 서버와 문서 원본을 그대로 사용합니다."
-        } else if version?.contains("-beta.") == true {
-            status.stringValue = "지금은 베타를 사용 중입니다. 다음 정식 버전이 나오면 복귀할 수 있습니다."
         } else {
             status.stringValue = "정식 버전만 받습니다. 베타를 구독해도 동기화 서버는 바뀌지 않습니다."
         }

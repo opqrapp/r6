@@ -3,15 +3,13 @@ set -euo pipefail
 cd -P "$(dirname "$0")/../.."
 
 usage() {
-  echo "usage: $0 <desktop-tag> <positive-build-number> <Sparkle-public-key>" >&2
+  echo "usage: $0 <desktop-beta-tag> <positive-build-number> <Sparkle-public-key>" >&2
   exit 2
 }
 
 [[ $# == 3 && $2 =~ ^[1-9][0-9]*$ ]] || usage
-channel=$(python3 -c 'import sys; from script.desktop.verify import parse_tag; print(parse_tag(sys.argv[1])[0])' "$1") || usage
+version=$(python3 -c 'import sys; from script.desktop.verify import build_version; print(build_version(sys.argv[1]))' "$1") || usage
 name=파도파도
-release=${1#desktop-v}
-version=${release%-beta.*}
 build=$2
 public_key=$3
 [[ $public_key =~ ^[A-Za-z0-9+/]{43}=$ ]] || usage
@@ -28,7 +26,7 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/$name.app"
 contents="$app/Contents"
 mkdir -p "$contents"/{MacOS,Frameworks,Resources}
-copy_desktop_resources "$contents/Resources" "$channel"
+copy_desktop_resources "$contents/Resources" prod
 binary="$contents/MacOS/r6"
 xcrun swiftc -O -whole-module-optimization -num-threads 8 -D R6_RELEASE \
   -swift-version 6 -target arm64-apple-macos15.0 -module-name R6 \
@@ -47,7 +45,7 @@ plutil -replace CFBundleName -string "$name" "$info"
 plutil -replace CFBundleDisplayName -string "$name" "$info"
 plutil -replace CFBundleShortVersionString -string "$version" "$info"
 plutil -replace CFBundleVersion -string "$build" "$info"
-plutil -insert R6ReleaseVersion -string "$release" "$info"
+plutil -insert R6ReleaseVersion -string "$version" "$info"
 
 plutil -insert SUFeedURL -string "https://opqrapp.github.io/r6/prod/appcast.xml" "$info"
 plutil -insert SUPublicEDKey -string "$public_key" "$info"

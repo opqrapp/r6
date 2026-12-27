@@ -19,6 +19,13 @@ def parse_tag(tag):
     return ("beta" if beta else "prod", version, int(beta or 0))
 
 
+def build_version(tag):
+    channel, version, _ = parse_tag(tag)
+    if channel != "beta":
+        raise ValueError("정식 릴리스는 새로 빌드할 수 없습니다. 검증한 베타를 승격하세요.")
+    return version
+
+
 def git(*args):
     return subprocess.check_output(["git", *args], text=True).splitlines()
 
