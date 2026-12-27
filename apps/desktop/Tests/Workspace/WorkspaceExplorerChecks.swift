@@ -50,10 +50,13 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
         throw WorkspaceIssue("공간을 펼쳐도 문서가 보이지 않습니다. " + root.notice.text)
     }
 
+    let enter = #selector(NSResponder.insertNewline(_:))
     func jumpToFindResult(_ text: String, in id: String) async throws {
         first.quickMove(nil)
         let find = first.panel.find
         find.search.input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await waitForFind { find.list.selected?.item.id.workspaceID == id }
+        find.search.input.doCommand(by: enter)
         try await waitForFind { first.remoteID == id && first.finding.opening == nil }
         try verifyWindow(id)
         guard find.list.selectedRow == 0, find.list.selected?.item.id.workspaceID == id,
@@ -184,6 +187,8 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
         for await _ in gate.stream {}
     }
     input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    try await waitForFind { find.list.selected?.item.id.workspaceID == second }
+    input.doCommand(by: enter)
     try await waitForFind { first.finding.opening != nil }
     input.selectAll(nil)
     input.insertText(originalText, replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -192,34 +197,43 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
     try await waitForFind { find.list.selected?.item.id.workspaceID == home && first.finding.opening == nil }
     try verifyWindow(home)
 
-    // A second key can arrive before the previous workspace has even begun opening.
+    // A new selection cancels a pending Return. Only the last Return should open a workspace.
     input.selectAll(nil)
     input.insertText("메모", replacementRange: NSRange(location: NSNotFound, length: 0))
     try await waitForFind { find.list.items.count == 2 && !first.finding.isLoading && first.finding.opening == nil }
     guard let row = find.list.items.firstIndex(where: { $0.item.id.workspaceID == second }),
-          first.remoteID == find.list.selected?.item.id.workspaceID else { throw SyncFailure.invalid }
+          first.remoteID == home else { throw SyncFailure.invalid }
     let forward = row == 1 ? #selector(NSResponder.moveDown(_:)) : #selector(NSResponder.moveUp(_:))
     let back = row == 1 ? #selector(NSResponder.moveUp(_:)) : #selector(NSResponder.moveDown(_:))
-    if find.list.selectedRow == row {
-        input.doCommand(by: back)
-        try await waitForFind { first.remoteID == home && first.finding.opening == nil }
-    }
+    if find.list.selectedRow == row { input.doCommand(by: back) }
+    guard find.list.selected?.item.id.workspaceID == home else { throw SyncFailure.invalid }
     input.setSelectedRange(NSRange(location: 1, length: 0))
     input.doCommand(by: forward)
+    guard first.finding.opening == nil, first.remoteID == home else { throw SyncFailure.invalid }
+    input.doCommand(by: enter)
+    guard first.finding.opening != nil else { throw SyncFailure.invalid }
     input.doCommand(by: back)
+    guard first.finding.opening == nil else { throw SyncFailure.invalid }
     input.doCommand(by: forward)
+    input.doCommand(by: enter)
     try await waitForFind { first.remoteID == second && first.finding.opening == nil }
     try verifyWindow(second)
     guard find.list.selected?.item.id.documentID == doc, first.currentID == doc,
           first.editor?.findRanges == [(text as NSString).range(of: "메모")],
           window.firstResponder === input, input.string == "메모",
           input.selectedRange() == NSRange(location: 1, length: 0) else {
-        throw WorkspaceIssue("방향키로 이동한 마지막 문서의 일치 위치나 검색 입력 위치를 유지하지 못했습니다.")
+        let state = "목록 \(find.list.selected?.item.id.documentID == doc), 본문 \(first.currentID == doc), " +
+            "강조 \(String(describing: first.editor?.findRanges)), 입력 포커스 \(window.firstResponder === input), " +
+            "검색어 \(input.string == "메모"), 선택 범위 \(input.selectedRange())"
+        throw WorkspaceIssue("검색 결과를 연 뒤 일치 위치나 검색 입력 위치를 유지하지 못했습니다. \(state)")
     }
     input.doCommand(by: back)
+    input.doCommand(by: enter)
     try await waitForFind { first.remoteID == home && first.finding.opening == nil }
     try verifyWindow(home)
     input.doCommand(by: forward)
+    input.doCommand(by: enter)
+    guard first.finding.opening != nil else { throw SyncFailure.invalid }
     input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     await application.operation?.value
     try verifyWindow(home)
