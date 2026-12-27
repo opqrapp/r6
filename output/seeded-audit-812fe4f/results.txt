@@ -1,0 +1,191 @@
+812001 · 진단과 수정 후 재검사 로그 발췌
+
+수정 전 또는 수정 과정에서 수집한 진단
+
+[layout-seeded-before.log]
+failed PaneNeighborFailure(context: "pane seed 812001 trial 1 step 28", direction: model.PaneDirection.left, source: (12.0, 187.0, 1055.0, 565.0), target: Optional((12.0, 32.0, 525.0, 150.0)))
+
+[history-before.log]
+시드 812001 주 창 뒤로 true 분리 창 뒤로 false
+시드 812001 주 창 앞으로 true 분리 창 앞으로 false
+
+[pre-vm-2.log]
+시드 812001 검사 실패 드래그 WorkspaceIssue(errorDescription: Optional("탭바 삽입 위치 오류 (왼쪽 여백 false, 숨은 탭 앞 false)"))
+댓글 WorkspaceIssue(errorDescription: Optional("시드 812001 댓글 6 에이전트 선택 직후 수정 안내가 잘못됐습니다.\n시드 812001 댓글 6 다시 실행 후 전송 버튼이나 멘션 안내가 잘못됐습니다.\n812001 실행 취소로 빈 답글이 됐는데 전송 버튼이 켜져 있습니다.\n시드 812001 마지막 탭을 분리한 원래 창의 인박스에 이전 문서 이름이 남았습니다."))
+창 WorkspaceIssue(errorDescription: Optional("시드 812001 창별 뒤로 false, 앞으로 false, 원격 삭제 후 비활성 탭 경로 갱신 false"))
+조직 WorkspaceIssue(errorDescription: Optional("시드 812001 전송 중 패널을 닫은 뒤 초대 초안 상태가 잘못됐습니다. 성공 true"))
+제목 입력 중 전환 차단 기대값 true, 실제 false
+비율 복원 기대값 2:1, 실제 [0.5, 0.5]
+검색 복원 기대값 [pins,favorites], 실제 []
+양쪽 숨김 기대값 false, 실제 true
+
+[pre-88-fixed.log]
+시드 812001 댓글 1 (334.0, 142.0) 가시영역 0.0 입력 높이 0.0 글꼴 행 17.0
+시드 812001 댓글 2 (260.0, 88.0) 가시영역 0.0 입력 높이 0.0 글꼴 행 17.0
+
+[probe.log]
+분리 창 · 높이 171.0, 분할 활성화 시 숨은 본문 포커스 false, 인용 클릭 후 본문 가림 true, 포커스 true, 초안 보존 true, 재개 후 일치 true
+검사 실패 WorkspaceIssue(errorDescription: Optional("시드 812001 종료 전 주 창 ‘기록 4’에서 마지막 편집, 모든 본문 저장 후 ‘기록 2’ 복원, 분리 창과 일치 true"))
+최소 창 · 높이 209.0, 이동 전 가림 true, 이동 후 가림 true, 포커스 true, 초안 보존 true
+
+[panes.log]
+checks/CommentPaneChecks.swift:110: Precondition failed
+
+[vm-stop-before.log]
+FAIL: test_stop_keeps_busy_when_shutdown_is_unconfirmed (test_session.SessionTests.test_stop_keeps_busy_when_shutdown_is_unconfirmed) (state='suspended')
+FAIL: test_stop_keeps_busy_when_shutdown_is_unconfirmed (test_session.SessionTests.test_stop_keeps_busy_when_shutdown_is_unconfirmed) (state=None)
+
+[diagnose-sync.log]
+checks/DragChecks.swift:294: Precondition failed
+
+[local-drag-fixed.log]
+댓글 WorkspaceIssue(errorDescription: Optional("분할 활성화 시 숨은 본문 포커스 true, 인용 클릭 후 본문 가림 false, 포커스 true, 초안 보존 true, 재개 후 일치 true"))
+
+[profile-diag.log]
+워크트리 검사 실패 WorkspaceIssue(errorDescription: Optional("검색 결과를 연 뒤 일치 위치나 검색 입력 위치를 유지하지 못했습니다. 목록 true, 본문 true, 강조 Optional([]), 입력 포커스 true, 검색어 true, 선택 범위 {1, 0}"))
+
+[remaining.log]
+viewport 812001 trial 46 4 anchor UThtDrDpBXjuwHQm
+viewport 812001 trial 46 4 outsideY UThtDrDpBXjuwHQm
+clip (0.0, 0.0, 343.0, 220.0) caret (123.0, 216.0, 0.0, 24.0)
+viewport 812001 84 × 25 failed 1 [(key: "anchor", value: 1), (key: "outsideY", value: 1)]
+
+[partial-before.log]
+after (123.0, 216.0, 0.0, 24.0) (123.0, 216.0, 0.0, 4.0) (0.0, 0.0, 343.0, 220.0) ["outsideY", "anchor"]
+
+수정 후 검사
+
+[history-bounds.log]
+시드 812001 주 창 뒤로 true 분리 창 뒤로 true
+시드 812001 주 창 앞으로 true 분리 창 앞으로 true
+두 창 각각 640번 방문, 128개 기록 경계와 뒤로 간 뒤 새 탭 열기 통과
+
+[partial-after.log]
+after (123.0, 216.0, 0.0, 24.0) (123.0, 216.0, 0.0, 24.0) (0.0, 20.0, 343.0, 220.0) []
+
+[own-stop.log]
+UI VM · 미실행 · 원본 있음
+
+[geometry.log]
+로그인 창과 작업 창 크기 분류 6개 통과
+
+[local-blocks.log]
+서식·코드 블록 단일 선택 840건, 다중 선택 6840건 통과
+중첩 블록 직접 입력·조합 확정 비교 2754건 통과
+여러 줄 삽입·삭제와 실행 취소·복귀 후 보조 선택 5건 통과
+문서 간 문단 붙여넣기와 실행 취소·복귀 900건 통과
+
+[local-crash.log]
+I1 replace view "X\n가다" stored "X\n가다" selection {4, 0} marked false
+I1 replace view "X\n가다" stored "X\n가다" selection {4, 0} marked false
+
+[go.log]
+ok  	r6/server	4.854s
+ok  	r6/server/internal/agents	0.378s
+ok  	r6/server/internal/auth	0.307s
+ok  	r6/server/internal/canonical	0.140s
+ok  	r6/server/internal/catalog	0.631s
+ok  	r6/server/internal/comments	0.299s
+ok  	r6/server/internal/invitemail	0.201s
+
+[structure-suites.log]
+파일 길이 검사 통과
+Swift 소스 수집 검사 통과
+
+[panes-fixed.log]
+패널별 탭 전환·이동·분할·교환과 이전 배치 복원 통과
+확대한 패널에서 탭 분리, 문서당 한 탭과 한글 조합, 잘못된 이동 거절, 재시작 복원과 공간 전환 통과
+창 분리와 합치기에서 미전송 댓글 보존, 같은 위치의 서로 다른 초안 덮어쓰기 방지 통과
+분리한 창의 동기화 상태·댓글 공유, 일시 정지와 원래 창 종료 후 연결 유지 통과
+패널별 위치와 접기, 한글 조합 확정, 문서별 저장·실행 취소와 원격 변경 반영 통과
+공간 선택·이름 변경·휴지통·오프라인 접근 차단·원래 사본 복원 통과
+기본 공간 첫 수신과 온라인·오프라인에서 같은 사본 복원 통과
+메뉴에서 연 초대 팝오버, 임시 행 제거, 초안 복원과 명시적 전송 확인 통과
+
+[local-final.log]
+Ran 8 tests in 0.013s
+OK
+소켓 인계, 대기 조회 8개 재접속, 작업 재전송 및 첨부 보존 검사 통과
+ok listed=0 picked=32 executed=32 passed=32 failed=0 skipped=0 refused=0
+pane seed 812001 8 × 100 steps passed
+시드 812001 인박스 이름 갱신, 분리 창의 42개 메시지 중 멘션 열기와 답글 초안 복원 통과
+시드 812001 댓글 수정·답글·멘션·초안 이동 48회 통과
+시드 812001 두 창 탭 방문·편집·이동·저장·원격 갱신 120단계와 복원 통과
+시드 812001 분리 창의 검색 결과·즐겨찾기 이동 24단계 통과
+시드 812001 조직 패널 이동, 에이전트 설정 복원, 초대 실패와 성공 검사 통과
+사이드바 시드 812001 분할·이동·창 크기·검색 복귀 400단계 통과
+댓글 팝업의 여러 행·줄바꿈·클릭·커서·스크롤·창 크기·행 이동 검사 통과
+댓글 선택·한글 조합·첨부·겹침·클릭·행 이동·접기·실행 취소 검사 통과
+댓글 팝업·패널 전환, 미저장 본문, 한글 조합, 초안과 원격 갱신, 답글, 수정·취소, 해결·재개, 멘션 선택 통과
+댓글 팝업 위치, 창 크기, 스크롤 추적, 바깥 클릭과 Esc 검사 통과
+동기화 시 한글 조합과 초안 보호, 원격 행 갱신, 인증 범위와 일시 정지 복원 통과
+동기화 원자 저장·복구, 행별 재적용, 파일 매핑, 가지 이동, 충돌 보존 통과
+동기화 서버 주소와 계정별 인증 검사 통과
+사이드바 아이콘 전환, 즐겨찾기 순서와 원본 보존, 패널 복귀, 한글 검색, 가지 이동과 저장 충돌 통과
+서버 선택과 업데이트 구독의 독립성, 구형 베타와 개발 앱 격리, 서버별 사본 보존 통과
+로그인 키체인 저장·교체·계정 분리·삭제 통과
+댓글이 오지 않아도 대기 직전 요청한 멤버 명단 갱신 통과
+두 기기의 서로 다른 행 편집과 후속 입력 자동 병합 통과
+파도파도 Test · local 전용 폴더·인증·서버 검사 통과
+파도파도 Test · sync 전용 폴더·인증·서버 검사 통과
+워크트리 앱 재실행 후 기존 서버에 미전송 변경 반영 통과
+
+[verify-local.log]
+게스트 Dev.app(767) 전면 창과 전용 서버(770) 실행·종료 확인
+
+[local-final.log]
+동기화 시 한글 조합과 초안 보호, 원격 행 갱신, 인증 범위와 일시 정지 복원 통과
+동기화 원자 저장·복구, 행별 재적용, 파일 매핑, 가지 이동, 충돌 보존 통과
+동기화 서버 주소와 계정별 인증 검사 통과
+서버 사본 저장, 분리한 창의 원격 갱신과 탭 재결합 통과
+같은 행 CRDT 병합, 서버 이력으로 새 사본 복원과 동기화 해제 통과
+AppKit 단일 창에서 여러 조직 펼침, 조직 간 문서 전환, 이름 변경과 휴지통 복원 통과
+로그인 후 개인 공간 자동 열기, 첫 문서 입력·저장·재열기와 로그아웃 통과
+AppKit 단일 창에서 여러 조직 펼침, 조직 간 문서 전환, 이름 변경과 휴지통 복원 통과
+로그인 후 개인 공간 자동 열기, 첫 문서 입력·저장·재열기와 로그아웃 통과
+별도 계정의 문서 한정 초대·보기 전용·접속 및 선택 위치 통과
+
+[local-baseline.log]
+마지막 줄바꿈 삭제 후 댓글의 클릭 위치와 행 표시 검사 통과
+
+[motion-stress.log]
+seed 812001 | 200 × 25 | flagged 0 [:]
+
+[motion-ranges.log]
+ranges 812001 trials 250 reopened 0 failed 0 []
+
+[motion-edges.log]
+PASS 11
+edges 812001 "👩🏽‍💻\n🐈"
+
+[motion-probes.log]
+PASS 24
+probes 812001 motion true
+probes failed 0
+
+[motion-composition.log]
+summary 812001 1000 []
+
+[motion-viewport.log]
+viewport 812001 84 × 25 failed 0 []
+
+[static-stress.log]
+seed 812001 | 200 × 25 | flagged 0 [:]
+
+[static-ranges.log]
+ranges 812001 trials 250 reopened 0 failed 0 []
+
+[static-edges.log]
+PASS 11
+edges 812001 "👩🏽‍💻\n🐈"
+
+[static-probes.log]
+PASS 24
+probes 812001 motion false
+probes failed 0
+
+[static-composition.log]
+summary 812001 1000 []
+
+[static-viewport.log]
+viewport 812001 84 × 25 failed 0 []
