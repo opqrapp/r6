@@ -3,7 +3,7 @@ import AppKit
 /// The editor and comments share the area between the window-wide tab and status bars.
 final class WorkspaceDetail: NSView {
     let body = NSView()
-    let status = WorkspaceStatusButton()
+    let status = WorkspaceStatusButton(.save)
     let presence = WorkspacePresence()
     let notice = NSTextField(labelWithString: "")
     private var subtitleObservation: NSKeyValueObservation?

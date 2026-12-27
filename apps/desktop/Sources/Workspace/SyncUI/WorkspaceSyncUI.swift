@@ -4,7 +4,7 @@ import AppKit
 final class WorkspaceSyncUI: NSObject {
     private(set) var comments = WorkspaceComments()
     private var primary: WorkspaceSyncUI { owner?.panes.primary?.syncUI ?? self }
-    let button = WorkspaceStatusButton()
+    let button = WorkspaceStatusButton(.sync)
     private weak var owner: WorkspaceWindow?
     private var worker: WorkspaceSync?
     private var endpoint: SyncEndpoint? {

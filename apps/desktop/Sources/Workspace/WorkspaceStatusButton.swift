@@ -2,12 +2,16 @@ import AppKit
 
 /// Save and sync activity use the same quiet indicator. Only errors need a visible title.
 final class WorkspaceStatusButton: WorkspaceButton {
+    enum Activity { case save, sync }
+
+    private let activity: Activity
     private var lastEvent: ContinuousClock.Instant?
     private var resetTint: Task<Void, Never>?
     private weak var subject: AnyObject?
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    init(_ activity: Activity) {
+        self.activity = activity
+        super.init(frame: .zero)
         isBordered = false
         font = .r6Font(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         lineBreakMode = .byTruncatingTail
@@ -27,10 +31,11 @@ final class WorkspaceStatusButton: WorkspaceButton {
 
     func show(_ text: String, symbol: String, for subject: AnyObject, name: String,
               help: String, warning: NSColor? = nil, enabled: Bool = true) {
-        if self.subject !== subject || warning != nil || !enabled {
+        let reset = self.subject !== subject || warning != nil || !enabled
+        if reset { lastEvent = nil }
+        if reset || (activity == .sync && title != text) {
             resetTint?.cancel()
             resetTint = nil
-            lastEvent = nil
             layer?.removeAnimation(forKey: "activity")
         }
         self.subject = subject
@@ -56,15 +61,28 @@ final class WorkspaceStatusButton: WorkspaceButton {
         lastEvent = now
         if let previous, now - previous < .milliseconds(1500) { return }
 
-        contentTintColor = .controlAccentColor
-        let flash = CABasicAnimation(keyPath: "backgroundColor")
-        flash.fromValue = NSColor.controlAccentColor.withAlphaComponent(0.22).cgColor
-        flash.toValue = NSColor.clear.cgColor
-        flash.duration = 0.32
+        let flash: CABasicAnimation
+        let duration = 0.32
+        switch activity {
+        case .save:
+            contentTintColor = .controlAccentColor
+            flash = CABasicAnimation(keyPath: "backgroundColor")
+            flash.fromValue = NSColor.controlAccentColor.withAlphaComponent(0.22).cgColor
+            flash.toValue = NSColor.clear.cgColor
+            flash.duration = duration
+        case .sync:
+            contentTintColor = .systemBlue
+            flash = CABasicAnimation(keyPath: "opacity")
+            flash.fromValue = 0.5
+            flash.toValue = 1
+            flash.duration = duration / 2
+            flash.autoreverses = true
+            flash.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        }
         layer?.add(flash, forKey: "activity")
         resetTint?.cancel()
         resetTint = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
+            do { try await Task.sleep(for: .seconds(duration)) } catch { return }
             self?.contentTintColor = .secondaryLabelColor
             self?.resetTint = nil
         }
