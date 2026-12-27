@@ -13,7 +13,8 @@ enum PaneAction {
     case split(UUID, PaneDirection)
     case document(String, UUID, PaneDirection?)
     case move(UUID, UUID, PaneDirection?)
-    case send(UUID, UUID?)
+    case moveTab(UUID, UUID, Int?)
+    case splitTab(UUID, UUID, PaneDirection)
     case reorder(UUID, Int)
     case zoom(UUID)
     case balance

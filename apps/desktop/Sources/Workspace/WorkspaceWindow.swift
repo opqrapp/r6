@@ -29,11 +29,11 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     private(set) var paneEntries = [String: WorkspaceEntry]()
     var importing = false
     var onRevokedImport: (() -> Void)?
-    var current: DocumentSession? { paneLayout.activePane.flatMap { panes.contents[$0]?.session } }
+    var current: DocumentSession? { paneLayout.activeTab.flatMap { panes.contents[$0.id]?.session } }
     var currentID: String? { current?.id }
     // A refreshed sidebar can already list a newer revision than the visible editor.
     var currentRevision: Int64? { current?.revision }
-    var editor: OutlineEditor? { paneLayout.activePane.flatMap { panes.contents[$0]?.editor } }
+    var editor: OutlineEditor? { paneLayout.activeTab.flatMap { panes.contents[$0.id]?.editor } }
     func textEditHint(at row: Int) -> CRDTEditHint? { current?.textEditHint(at: row) }
 
     var onClose: (() -> Void)?
@@ -81,7 +81,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        // The tab bar handles window drags only from its empty space.
+        // Only the title strip handles window drags.
         window.isMovable = false
         updateName(source?.displayName ?? store.name)
         window.contentMinSize = NSSize(width: 630, height: 340)
@@ -99,6 +99,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     func updateName(_ name: String) {
         displayName = name
         window?.title = AppChannel.current == .prod ? name : "\(AppChannel.current.name) · \(name)"
+        paneView.toolbar.updateName(name)
         panel.updateName(name)
         syncUI.refreshName()
     }
@@ -164,11 +165,11 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     func openDocument(_ id: String, reload: Bool = false, reveal: Bool = true, preview: Bool = false) throws {
-        if !reload, let existing = panes.preferred(id, in: paneLayout) {
-            activatePane(existing)
+        if reload || currentID != id { try saveCurrent() }
+        if !reload, focusDocument(id, keep: !preview) {
+            UserDefaults.standard.set(id, forKey: lastDocumentKey)
             return
         }
-        try saveCurrent()
         if reload, let session = panes.session(for: id), session !== current { try saveSession(session) }
         let list = try store.entries()
         let next = try document(id, in: store, entries: list, reload: reload)
@@ -194,22 +195,20 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     private func show(_ next: DocumentSession, entries list: [WorkspaceEntry], reveal: Bool,
                       preview: Bool = false) throws {
         publishEntries(list)
-        if let target = panes.preferred(next.id, in: paneLayout) {
-            try replaceViews(with: next, resetting: target)
-            activatePane(target)
+        if let (_, tab) = panes.owner(of: next.id) {
+            try replaceViews(with: next, resetting: tab)
+            focusDocument(next.id, keep: !preview)
         } else {
-            if let old = panes.session(for: next.id), old !== next { try replaceViews(with: next) }
+            editor?.finishComposition()
             var layout = paneLayout
-            if preview {
-                guard layout.selectPreview() else { throw WorkspaceIssue("탭을 닫은 뒤 문서를 다시 열어 주세요.") }
-            } else if layout.activePane == nil {
-                layout.newTab(UUID())
+            guard preview ? layout.selectPreview() : layout.newTab(UUID()),
+                  let id = layout.activeTab?.id else {
+                throw WorkspaceIssue("탭을 닫은 뒤 문서를 다시 열어 주세요.")
             }
-            guard let id = layout.activePane else { throw WorkspaceIssue("문서를 열 수 없습니다.") }
             try showContent(next, at: id, layout: layout)
         }
         UserDefaults.standard.set(next.id, forKey: lastDocumentKey)
-        refreshChrome(selectID: reveal ? next.id : nil)
+        refreshChrome(selectID: reveal ? currentID : nil)
     }
 
     // The old editor stays attached until both the destination and the current save are valid.
@@ -273,7 +272,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         let list = try store.entries()
         let next = try document(copy.id, in: store, entries: list)
         if session.dirty {
-            // Transfer every conflicted view to the rescued copy, never re-submit the stale source.
+            // Keep the rescued copy in this tab without re-submitting the stale source.
             try replaceViews(with: next, replacing: session)
             saves.failures[session.id] = nil
             publishEntries(list)
@@ -284,7 +283,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     func setEditingAccess() {
-        for editor in paneLayout.panes.compactMap({ panes.contents[$0]?.editor }) {
+        for editor in paneLayout.tabIDs.compactMap({ panes.contents[$0]?.editor }) {
             if editor.isEditable != canEdit {
                 if !canEdit { editor.finishComposition() }
                 editor.isEditable = canEdit

@@ -2,17 +2,15 @@ import AppKit
 
 extension WorkspaceWindow {
     func openSidebarDocument(_ id: String, keepOpen: Bool, reveal: Bool = true) throws {
-        if !keepOpen || currentID != id { try openDocument(id, reveal: reveal, preview: true) }
-        if keepOpen, let tab = paneLayout.activeTab { keepTab(tab.id) }
+        try openDocument(id, reveal: reveal, preview: !keepOpen)
     }
 
     func keepTab(_ id: UUID) {
-        if paneLayout.keepTab(id) { paneView.tabBar.render(in: self) }
+        if paneLayout.keepTab(id) { paneView.render(in: self) }
     }
 
     func keepPreview(for document: String) {
-        guard let tab = paneLayout.previewTabID, let pane = paneLayout.previewPane,
-              panes.contents[pane]?.session.id == document else { return }
+        guard let (owner, tab) = panes.owner(of: document), owner === self else { return }
         keepTab(tab)
     }
 }

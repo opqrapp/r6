@@ -28,7 +28,7 @@ extension WorkspaceWindow {
         }
         let editingComment = paneWindows.filter { $0.window?.firstResponder === $0.commentUI.panel.composer.input }
         try refresh()
-        guard current != nil else {
+        if panes.contents.isEmpty {
             if let first = entries.first(where: { $0.kind == .document && targets.contains($0.id) }) {
                 try openDocument(first.id, preview: true)
             }

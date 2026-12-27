@@ -71,19 +71,22 @@ extension WorkspaceWindow {
 
     // Validate both layouts before touching the responder chain or moving a scroll view.
     @discardableResult
-    func transferTab(_ id: UUID, to target: WorkspaceWindow, at index: Int, creatingWindow: Bool = false) -> Bool {
+    func transferTab(_ id: UUID, to target: WorkspaceWindow, at index: Int, in pane: UUID? = nil,
+                     direction: PaneDirection? = nil, creatingWindow: Bool = false) -> Bool {
         guard canTransferTab(to: target) else { return false }
         var source = paneLayout
         var destination = target.paneLayout
         assert(!creatingWindow || destination.tabs.isEmpty)
-        guard destination.restoreTab(id, from: source, at: index), source.closeTab(id),
-              let tab = destination.activeTab,
-              tab.panes.allSatisfy({ panes.contents[$0] != nil }) else { return false }
+        guard let content = panes.contents[id], source.closeTab(id) else { return false }
+        if let direction {
+            guard let pane, destination.split(pane, adding: id, toward: direction,
+                                              in: target.paneView.paneBounds) else { return false }
+        } else {
+            guard destination.newTab(id, in: pane, at: index) else { return false }
+        }
 
-        let moving = Set(tab.panes.compactMap { panes.contents[$0]?.session.id })
-        let staying = source.panes.compactMap { panes.contents[$0]?.session.id }
         let closingSource = source.tabs.isEmpty && !creatingWindow
-        let documents = closingSource ? nil : moving.subtracting(staying)
+        let documents: Set<String>? = closingSource ? nil : [content.session.id]
         guard commentUI.transferDrafts(to: target.commentUI, documents: documents) else {
             window?.subtitle = "두 창에 같은 댓글의 초안이 있습니다. 한쪽 초안을 정리한 뒤 다시 옮겨 주세요."
             return false
@@ -93,7 +96,6 @@ extension WorkspaceWindow {
         if paneLayout.activeTab?.id == id {
             previewFindHit(nil)
             editor?.finishComposition()
-            if paneLayout.previewTabID != id { destination.keepTab(id) }
             editor?.endTypingGroup()
             window?.makeFirstResponder(nil)
         }
@@ -106,11 +108,9 @@ extension WorkspaceWindow {
             applyLayout(source)
             updateStatus()
         }
-        for pane in tab.panes {
-            if let content = panes.contents[pane] { target.attach(content, at: pane) }
-        }
+        target.attach(content, at: id)
         target.applyLayout(destination)
-        assert(Set(paneWindows.flatMap { $0.paneLayout.panes }) == Set(panes.contents.keys))
+        assert(Set(paneWindows.flatMap { $0.paneLayout.tabIDs }) == Set(panes.contents.keys))
         if closingSource { close() }
         if !creatingWindow { target.window?.makeKeyAndOrderFront(nil) }
         return true
@@ -156,7 +156,7 @@ extension WorkspaceWindow {
             primary.detachedWindows.removeAll { $0 === self }
             syncUI.stop()
         }
-        for id in paneLayout.panes { panes.release(id) }
+        for id in paneLayout.tabIDs { panes.release(id) }
         paneLayout = PaneLayout()
         paneView.render(in: self)
         return true
