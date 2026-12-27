@@ -108,6 +108,15 @@ extension WorkspaceApplication {
             owner.panel.organizations.configure()
             return
         }
+        // The second click can arrive while the first is opening a different workspace.
+        if let operation, itemAction == .keepOpen, let entry, case .open(let choice) = action {
+            Task { [weak owner] in
+                await operation.value
+                guard let owner, owner.remoteID == choice.id, owner.currentID == entry.id else { return }
+                owner.keepPreview(for: entry.id)
+            }
+            return
+        }
         guard operation == nil, !owner.importing, owner.window?.attachedSheet == nil else {
             NSSound.beep()
             return
@@ -121,7 +130,7 @@ extension WorkspaceApplication {
             if let target = windows.first(where: { $0.store.url.path == copy.path }),
                target.window?.isExcludedFromWindowsMenu == false {
                 target.performPreviewAction(itemAction, in: choice, entry: entry)
-                if itemAction == .open, let id = target.currentID { target.revealDocument(id) }
+                if itemAction.opensEntry, let id = target.currentID { target.revealDocument(id) }
             }
             return
         }
@@ -134,8 +143,9 @@ extension WorkspaceApplication {
             switch action {
             case .open(let choice):
                 let opened = try await library.openChoice(choice)
-                try replace(owner, with: opened, entry: itemAction == .open ? entry : nil, library: library)
-                if itemAction != .open { owner.performPreviewAction(itemAction, in: choice, entry: entry) }
+                try replace(owner, with: opened, entry: itemAction.opensEntry ? entry : nil, library: library)
+                if itemAction == .keepOpen, let entry { owner.keepPreview(for: entry.id) }
+                if !itemAction.opensEntry { owner.performPreviewAction(itemAction, in: choice, entry: entry) }
                 if choice.remote == nil { refreshExplorer(library) }
             case .create(let name, let organization):
                 guard !library.offline else { throw WorkspaceIssue("인터넷 연결 후 다시 시도하세요.") }

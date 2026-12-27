@@ -90,6 +90,7 @@ extension WorkspaceWindow {
         if paneLayout.activeTab?.id == id {
             previewFindHit(nil)
             editor?.finishComposition()
+            if paneLayout.previewTabID != id { destination.keepTab(id) }
             editor?.endTypingGroup()
             window?.makeFirstResponder(nil)
         }

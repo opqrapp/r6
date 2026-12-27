@@ -234,34 +234,29 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     @objc private func click() {
         guard tree.clickedRow >= 0 else { selectRoot(); return }
-        activate(row: tree.clickedRow, openFile: false)
+        activate(row: tree.clickedRow)
     }
 
     @objc private func doubleClick() {
-        if item(at: tree.clickedRow)?.entry.kind == .file { activate(row: tree.clickedRow, openFile: true) }
+        activate(row: tree.clickedRow, by: .doubleClick)
     }
 
-    func activate(row: Int, openFile: Bool) {
-        if let root = node(at: row), root is SidebarOrganization || root is SidebarSpace {
-            if tree.isItemExpanded(root) { tree.collapseItem(root) }
-            else { tree.expandItem(root) }
+    enum Activation { case click, doubleClick, enter }
+
+    func activate(row: Int, by input: Activation = .click) {
+        guard let node = node(at: row) else { return }
+        if tree.isExpandable(node) {
+            guard input != .doubleClick else { return }
+            if tree.isItemExpanded(node) { tree.collapseItem(node) }
+            else { tree.expandItem(node) }
             return
         }
-        guard let item = item(at: row) else { return }
-        if item.space !== active, item.entry.kind != .folder {
-            if let choice = item.space?.choice, item.entry.kind == .document || openFile {
-                onSpaceAction?(choice, .open, item.entry)
-            }
-            return
-        }
-        switch item.entry.kind {
-        case .folder:
-            if tree.isItemExpanded(item) { tree.collapseItem(item) }
-            else { tree.expandItem(item) }
-        case .document:
-            onAction?(.open, item.entry)
-        case .file:
-            if openFile { onAction?(.open, item.entry) }
+        guard let item = node as? SidebarItem, item.entry.kind == .document || input != .click else { return }
+        let action: WorkspaceAction = item.entry.kind == .document && input == .doubleClick ? .keepOpen : .open
+        if item.space === active {
+            onAction?(action, item.entry)
+        } else if let choice = item.space?.choice {
+            onSpaceAction?(choice, action, item.entry)
         }
     }
 }

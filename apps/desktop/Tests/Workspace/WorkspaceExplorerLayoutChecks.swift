@@ -55,7 +55,7 @@ func checkExplorerLayout(_ panel: NavigationSidebar) {
     precondition(abs(arrow.midY - frame(cell(3)).midY) <= 0.5)
 
     button.performClick(nil)
-    panel.tree.activate(row: 0, openFile: false)
+    panel.tree.activate(row: 0)
     panel.layoutSubtreeIfNeeded()
     precondition(panel.list.isHiddenOrHasHiddenAncestor && tree.numberOfRows == 2)
     checkDivider(in: panel, below: header, above: cell(0), gap: 12)

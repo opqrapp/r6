@@ -8,7 +8,6 @@ final class WorkspacePaneView: NSView {
     let preview = PanePreview()
     let tabBar = WorkspaceTabBar()
     var tabs: [UUID: PaneHeader] { tabBar.tabs }
-    var newTabAnchor: NSView? { tabBar.window == nil ? nil : tabBar.plus }
     override var isFlipped: Bool { true }
     var paneBounds: CGRect { bounds }
 

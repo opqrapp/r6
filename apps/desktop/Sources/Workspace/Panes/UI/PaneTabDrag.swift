@@ -66,7 +66,7 @@ final class PaneTabDrag {
         let host = owner.paneView
         let tabs = owner.paneLayout.tabs
         var index = tabs.endIndex
-        var x = host.newTabAnchor?.frame.minX ?? point.x
+        var x = host.tabBar.newTabAnchor.minX
         if let tab = host.tabs.values.first(where: { !$0.isHidden && $0.frame.contains(point) }),
            let i = tabs.firstIndex(where: { $0.id == tab.id }) {
             let after = point.x > tab.frame.midX

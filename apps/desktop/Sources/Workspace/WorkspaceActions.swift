@@ -53,19 +53,6 @@ extension WorkspaceWindow {
         }
     }
 
-    func createInNewTab() {
-        guard canAddToSelection else { return }
-        let item = sidebar.selection
-        let parent = item?.kind == .folder ? item?.id : item?.parent
-        let initial = suggested("제목 없음", parent: parent)
-        guard let name = askName("새 문서", initial: initial, button: "만들기") else { return }
-        do {
-            let added = try store.create(.document, name: name, parent: parent)
-            try refresh(selectID: added.id)
-            try openPaneTab(added.id)
-        } catch { showError(error) }
-    }
-
     @objc func newWorkspaceDocument(_ sender: Any?) { addToSelection(.newDocument) }
     @objc func newWorkspaceFolder(_ sender: Any?) { addToSelection(.newFolder) }
     @objc func addFile(_ sender: Any?) { addToSelection(.addFile) }
@@ -80,21 +67,27 @@ extension WorkspaceWindow {
     }
 
     func performAction(_ action: WorkspaceAction, _ entry: WorkspaceEntry?) {
-        guard canOrganize || action == .open || action == .togglePin else { NSSound.beep(); return }
+        guard canOrganize || action.opensEntry || action == .togglePin else { NSSound.beep(); return }
         let parent = entry?.kind == .folder ? entry?.id : entry?.parent
         do {
             switch action {
             case .newDocument, .newFolder:
                 let folder = action == .newFolder
+                guard folder || paneLayout.tabs.count < PaneLayout.tabLimit else {
+                    throw WorkspaceIssue("탭을 닫은 뒤 새 문서를 만들어 주세요.")
+                }
                 let initial = suggested(folder ? "새 폴더" : "제목 없음", parent: parent)
                 guard let name = askName(folder ? "새 폴더" : "새 문서", initial: initial, button: "만들기") else { return }
                 try saveCurrent()
                 let added = try store.create(folder ? .folder : .document, name: name, parent: parent)
-                if folder { try refresh(selectID: added.id) }
-                else { try openDocument(added.id) }
-            case .open:
-                if let entry, entry.kind == .document { try openDocument(entry.id) }
-                else if let entry { openAttachment(.init(type: .link, fileID: entry.id, name: entry.name)) }
+                try refresh(selectID: added.id)
+                if !folder { try openPaneTab(added.id) }
+            case .open, .keepOpen:
+                if let entry, entry.kind == .document {
+                    try openSidebarDocument(entry.id, keepOpen: action == .keepOpen)
+                } else if let entry {
+                    openAttachment(.init(type: .link, fileID: entry.id, name: entry.name))
+                }
             case .togglePin:
                 if let entry, entry.kind == .document { togglePin(.document(entry.id)) }
             case .rename:
@@ -205,6 +198,11 @@ extension WorkspaceWindow {
                                           targetRevision: destination?.revision ?? target.revision, copy: copy) { rows in
             // Check the editor's attachment and outline limits before removing the source.
             _ = try WorkspaceContent().load(rows)
+        }
+        // A transfer edits storage directly without going through an editor callback.
+        for owner in paneWindows {
+            if !copy { owner.keepPreview(for: source) }
+            owner.keepPreview(for: target.id)
         }
         // Never replay pre-transfer undo operations against another document's rows.
         if !copy { try openDocument(source, reload: true) }

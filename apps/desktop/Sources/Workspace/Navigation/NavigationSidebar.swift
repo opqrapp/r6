@@ -219,10 +219,10 @@ final class NavigationSidebar: NSVisualEffectView {
         window?.makeFirstResponder(controller?.editor)
     }
 
-    func activate(_ item: SidebarDestination) {
+    func activate(_ item: SidebarDestination, keepOpen: Bool = false) {
         guard let controller else { return }
         do {
-            try controller.openDestination(item)
+            try controller.openDestination(item, keepOpen: keepOpen)
         } catch {
             controller.showError(error)
         }

@@ -111,8 +111,8 @@ extension WorkspacePaneView {
             return PaneDrop(action: .send(source.id, target.id), frames: [target.frame],
                             title: slot.cut.vertical ? "오른쪽에 놓기" : "아래에 놓기")
         }
-        guard layout.detach(source.id), let anchor = newTabAnchor else { return nil }
-        return PaneDrop(action: .send(source.id, nil), frames: [anchor.frame], title: "새 탭으로 이동")
+        guard layout.detach(source.id) else { return nil }
+        return PaneDrop(action: .send(source.id, nil), frames: [tabBar.newTabAnchor], title: "새 탭으로 이동")
     }
 
     func tileDrop(at point: CGPoint, pane: UUID? = nil, document: String? = nil) -> PaneDrop? {

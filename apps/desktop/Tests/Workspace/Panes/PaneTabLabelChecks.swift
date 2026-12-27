@@ -18,9 +18,29 @@ func checkPaneTabLabels() throws {
     try owner.start()
     window.setContentSize(CGSize(width: 1_260, height: 760))
     window.contentView?.layoutSubtreeIfNeeded()
-    try owner.openDocument(a.id)
+    try owner.openSidebarDocument(a.id, keepOpen: false)
     let first = owner.paneLayout.activeTab!
     let header = owner.paneView.tabs[first.id]!
+    precondition(header.toolTip == owner.path(a) + " · 임시 탭")
+    precondition(header.accessibilityLabel()?.contains("임시 탭") == true)
+    precondition(CTFontGetMatrix(header.title.font!).c > 0)
+    let editor = owner.editor!
+    func clickTitle(_ count: Int) {
+        let point = header.convert(CGPoint(x: 20, y: 16), to: nil)
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                               clickCount: count, pressure: 1)!
+        }
+        header.mouseDown(with: event(.leftMouseDown))
+        header.mouseUp(with: event(.leftMouseUp))
+    }
+    clickTitle(1)
+    precondition(owner.paneLayout.previewTabID == first.id)
+    clickTitle(2)
+    precondition(owner.paneLayout.previewTabID == nil && owner.paneLayout.activeTab?.id == first.id)
+    precondition(owner.editor === editor && CTFontGetMatrix(header.title.font!).c == 0)
+    precondition(header.accessibilityLabel()?.contains("임시 탭") == false)
     precondition(header.title.stringValue == a.name && header.toolTip == owner.path(a))
     owner.editor!.allowsMotion = false
     owner.editor!.focus(on: 1)

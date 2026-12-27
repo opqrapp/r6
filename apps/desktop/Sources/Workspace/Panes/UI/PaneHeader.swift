@@ -77,9 +77,11 @@ final class PaneHeader: NSView {
         assert(isTab && tab.id == id)
         let label = PaneTabLabel(tab.active, in: owner, duplicates: duplicates)
         let panelCount = tab.panes.count
+        let preview = owner.paneLayout.previewTabID == id
         tabDescription = label.path + (panelCount > 1 ? " · 패널 \(panelCount)개" : "")
+        if preview { tabDescription += " · 임시 탭" }
         title.lineBreakMode = label.lineBreak
-        show(label.title, active: owner.paneLayout.activeTab?.id == id)
+        show(label.title, active: owner.paneLayout.activeTab?.id == id, preview: preview)
         updateTabStatus(tab, in: owner)
     }
 
@@ -97,11 +99,14 @@ final class PaneHeader: NSView {
         }
     }
 
-    func show(_ name: String, active: Bool, singlePane: Bool = false, zoomed: Bool = false) {
+    func show(_ name: String, active: Bool, preview: Bool = false, singlePane: Bool = false, zoomed: Bool = false) {
         self.active = active
         if isTab {
             title.textColor = active ? .labelColor : .secondaryLabelColor
-            title.font = .systemFont(ofSize: 13, weight: active ? .semibold : .regular)
+            let font = NSFont.systemFont(ofSize: 13, weight: active ? .semibold : .regular)
+            // The system italic face leaves Hangul fallback glyphs upright.
+            var slant = CGAffineTransform(a: 1, b: 0, c: 0.22, d: 1, tx: 0, ty: 0)
+            title.font = preview ? CTFontCreateCopyWithAttributes(font, 0, &slant, nil) : font
         } else {
             title.isHidden = singlePane
             title.textColor = .labelColor
@@ -209,8 +214,9 @@ final class PaneHeader: NSView {
             return
         }
         origin = nil
-        if event.clickCount == 2 && !isTab { host.owner?.performPaneAction(.zoom(id)) }
-        else { _ = accessibilityPerformPress() }
+        if event.clickCount != 2 { _ = accessibilityPerformPress() }
+        else if isTab { host.owner?.keepTab(id) }
+        else { host.owner?.performPaneAction(.zoom(id)) }
     }
 
     // Crossing a text view cannot steal the drag or start a text insertion session.

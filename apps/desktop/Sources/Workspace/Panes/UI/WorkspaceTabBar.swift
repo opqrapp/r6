@@ -6,11 +6,9 @@ final class WorkspaceTabBar: NSView {
     private(set) var tabs: [UUID: PaneHeader] = [:]
     let preview = PanePreview()
     private(set) var dropBounds = CGRect.zero
+    private(set) var newTabAnchor = CGRect.zero
     private let name = NSTextField(labelWithString: "")
     private let tools = NSStackView()
-    private(set) lazy var plus = PaneButton("plus", "새 탭 (⌘T)") { [weak self] in
-        self?.owner?.performPaneAction(.newTab)
-    }
     private(set) lazy var list = PaneButton("chevron.down", "탭 및 패널 목록") { [weak self] in
         self?.owner?.paneView.showList()
     }
@@ -24,7 +22,7 @@ final class WorkspaceTabBar: NSView {
         name.lineBreakMode = .byTruncatingTail
         name.maximumNumberOfLines = 1
         preview.isHidden = true
-        for view in [name, plus, tools, preview] { addSubview(view) }
+        for view in [name, tools, preview] { addSubview(view) }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -115,8 +113,8 @@ final class WorkspaceTabBar: NSView {
         name.toolTip = owner.window?.title
         dropBounds = CGRect(x: left, y: 0, width: max(0, right - left), height: bounds.height)
 
-        // Always leave a grip for the window next to the new-tab button.
-        let space = max(0, dropBounds.width - 62)
+        // The empty drag grip doubles as a drop target and the ⌘T menu anchor.
+        let space = max(0, dropBounds.width - 36)
         let count = min(model.tabs.count, max(1, Int(space / 110)))
         let selected = model.tabs.firstIndex { $0.id == model.activeTab?.id } ?? 0
         let start = max(0, min(selected - count / 2, model.tabs.count - count))
@@ -129,7 +127,7 @@ final class WorkspaceTabBar: NSView {
             header.frame = CGRect(x: x, y: 6, width: width, height: bounds.height - 6)
             x += width
         }
-        plus.frame = CGRect(x: x + 4, y: 7, width: 28, height: 28)
+        newTabAnchor = CGRect(x: x + 4, y: 7, width: 28, height: 28)
     }
 
     override func draw(_ dirtyRect: NSRect) {

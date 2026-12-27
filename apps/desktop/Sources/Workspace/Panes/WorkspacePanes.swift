@@ -131,7 +131,9 @@ extension WorkspaceWindow {
         view.onWorkspaceChange = { [weak self, weak session, weak view] change in
             guard let self, let session, let view, panes.contents[id]?.editor === view else { return }
             session.changed(change, from: view)
-            for owner in paneWindows where owner.current === session {
+            for owner in paneWindows {
+                owner.keepPreview(for: session.id)
+                guard owner.current === session else { continue }
                 owner.clearFindHighlight()
                 if let editor = owner.editor { owner.commentUI.panel.quote?.refresh(in: editor, change: change) }
                 owner.detail.presence.edited(change)
@@ -177,6 +179,13 @@ extension WorkspaceWindow {
             editor?.finishComposition()
             editor?.endTypingGroup()
             if commentUI.isComposing { commentUI.panel.composer.input.unmarkText() }
+        }
+        // Committing marked text can promote a tab after this layout was prepared.
+        // Only a newly inserted tab can gain preview status.
+        var layout = layout
+        if let preview = layout.previewTabID, preview != paneLayout.previewTabID,
+           paneLayout.tabs.contains(where: { $0.id == preview }) {
+            layout.keepTab(preview)
         }
         paneLayout = layout
         detail.paneMinimumWidth = max(300, layout.activeTab?.tree.minimumSize.width ?? 0)

@@ -24,6 +24,7 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         delegate = self
         target = self
         action = #selector(clicked)
+        doubleAction = #selector(doubleClicked)
         registerForDraggedTypes([Self.dragType])
         setDraggingSourceOperationMask(.move, forLocal: true)
     }
@@ -63,11 +64,14 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         panel?.activate(item)
     }
 
-    @objc private func clicked() {
+    @objc private func clicked() { openClicked(keepOpen: false) }
+    @objc private func doubleClicked() { openClicked(keepOpen: true) }
+
+    private func openClicked(keepOpen: Bool) {
         guard let item = item(at: clickedRow), item.documentID != nil else { return }
         // AppKit finishes assigning table focus after the mouse action. Open with the original result.
         Task { @MainActor [weak self] in
-            self?.panel?.activate(item)
+            self?.panel?.activate(item, keepOpen: keepOpen)
         }
     }
 

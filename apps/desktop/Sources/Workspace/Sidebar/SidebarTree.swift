@@ -145,7 +145,7 @@ final class SidebarTree: NSOutlineView {
 
     override func keyDown(with event: NSEvent) {
         if event.charactersIgnoringModifiers == "\r" || event.charactersIgnoringModifiers == "\u{3}" {
-            sidebar?.activate(row: selectedRow, openFile: true)
+            sidebar?.activate(row: selectedRow, by: .enter)
             return
         }
         super.keyDown(with: event)

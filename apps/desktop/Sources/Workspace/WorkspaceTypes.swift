@@ -89,7 +89,9 @@ struct WorkspaceSnapshot {
 
 enum WorkspaceAction {
     case newDocument, newFolder, addFile, importOutline
-    case open, togglePin, rename, move, replaceFile, attach, link
+    case open, keepOpen, togglePin, rename, move, replaceFile, attach, link
+
+    var opensEntry: Bool { self == .open || self == .keepOpen }
 }
 
 struct WorkspaceIssue: LocalizedError {

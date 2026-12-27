@@ -72,6 +72,16 @@ func checkWorkspaceSidebar() throws {
                                  charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
     tree.keyDown(with: enter)
     precondition(action == .open && target == doc)
+    view.activate(row: 2, by: .doubleClick)
+    precondition(action == .keepOpen && target == doc)
+    view.activate(row: 2)
+    precondition(action == .open && target == doc)
+    action = nil
+    view.activate(row: 1, by: .doubleClick)
+    view.activate(row: 3)
+    precondition(action == nil && tree.numberOfRows == entries.count)
+    view.activate(row: 3, by: .doubleClick)
+    precondition(action == .open && target == file)
 
     let row = tree.rect(ofRow: 3)
     let point = tree.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
