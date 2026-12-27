@@ -57,6 +57,7 @@ func checkPaneLayout() {
     let widths = layout.geometry(in: paneArea).frames.values.map(\.width)
     precondition(widths.max()! - widths.min()! <= 1)
     checkPaneSizes()
+    checkPaneNeighbors()
     print("패널별 탭 전환·이동·분할·교환과 이전 배치 복원 통과")
 }
 
@@ -132,4 +133,24 @@ private func checkPaneSizes() {
         })
         precondition(!frames[a]!.intersects(frames[b]!))
     }
+}
+
+private func checkPaneNeighbors() {
+    var layout = PaneLayout()
+    precondition(layout.newTab(UUID()))
+    let left = layout.activePane!
+    precondition(layout.split(left, adding: UUID(), toward: .right, in: paneArea))
+    let right = layout.activePane!
+    precondition(layout.split(right, adding: UUID(), toward: .down, in: paneArea))
+    precondition(layout.neighbor(of: left, toward: .up, in: paneArea) == nil)
+    precondition(layout.neighbor(of: left, toward: .down, in: paneArea) == nil)
+    precondition(layout.neighbor(of: left, toward: .right, in: paneArea) == right)
+
+    precondition(layout.split(left, adding: UUID(), toward: .right, in: paneArea))
+    let middle = layout.activePane!
+    precondition(layout.split(left, adding: UUID(), toward: .down, in: paneArea))
+    precondition(layout.balance())
+    let tall = CGRect(x: 0, y: 0, width: 900, height: 1_400)
+    precondition(layout.neighbor(of: left, toward: .right, in: tall) == middle)
+    precondition(layout.neighbor(of: right, toward: .left, in: tall) == middle)
 }

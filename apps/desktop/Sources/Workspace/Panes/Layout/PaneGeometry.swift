@@ -54,7 +54,7 @@ struct PaneGeometry: Equatable {
         guard let source = frames[pane] else { return nil }
         let horizontal = direction.verticalDivider
         let sign: CGFloat = direction.before ? -1 : 1
-        var nearest: (id: UUID, rank: (Int, CGFloat, CGFloat, CGFloat))?
+        var nearest: (id: UUID, rank: (CGFloat, CGFloat, CGFloat, CGFloat))?
         for (other, rect) in frames where other != pane {
             let dx = rect.midX - source.midX
             let dy = rect.midY - source.midY
@@ -63,8 +63,11 @@ struct PaneGeometry: Equatable {
             let across = abs(horizontal ? dy : dx)
             let overlap = horizontal ? min(source.maxY, rect.maxY) - max(source.minY, rect.minY)
                 : min(source.maxX, rect.maxX) - max(source.minX, rect.minX)
-            // Prefer a shared edge. Equal distances favor the top or left neighbor.
-            let rank = (overlap > 0 ? 0 : 1, along + across, rect.minY, rect.minX)
+            guard overlap > 0 else { continue }
+            // A closer center can be behind a tall or wide neighbor. Compare edges first.
+            let edge = horizontal ? (direction.before ? rect.maxX : rect.minX)
+                : (direction.before ? rect.maxY : rect.minY)
+            let rank = (sign * edge, along + across, rect.minY, rect.minX)
             if let nearest, nearest.rank <= rank { continue }
             nearest = (other, rank)
         }

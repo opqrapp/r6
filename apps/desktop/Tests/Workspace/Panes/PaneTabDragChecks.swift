@@ -248,5 +248,36 @@ func checkPaneTabDragging() throws {
     precondition(host.preview.isHidden && upper.tabBar.preview.isHidden)
     precondition(owner.paneLayout.groups.count == 1 && owner.paneLayout.activePane == top)
     precondition(owner.paneLayout.tabIDs == [second, first])
+    func dropInStrip(_ id: UUID, x: CGFloat) -> CGFloat? {
+        let header = bar.tabs[id]!
+        let point = barPoint(x)
+        start(header)
+        header.mouseDragged(with: mouse(.leftMouseDragged, header, at: point))
+        let marker = bar.preview.drop?.frames.first?.midX
+        header.mouseUp(with: mouse(.leftMouseUp, header, at: point))
+        return marker
+    }
+
+    let leadingEdge = bar.tabs[second]!.frame.minX
+    let leadingMarker = dropInStrip(first, x: 1)
+    let leading = leadingMarker == leadingEdge && owner.paneLayout.tabIDs == [first, second]
+
+    // On an overflowing strip, the next tab may be hidden beyond the insertion line.
+    let left = owner.paneLayout.tabIDs[0]
+    let right = owner.paneLayout.tabIDs[1]
+    let extra = try store.create(.document, name: "숨은 탭", parent: nil)
+    try owner.refresh()
+    try owner.openPaneTab(extra.id)
+    let hidden = owner.paneLayout.activeTab!.id
+    owner.performPaneAction(.selectTab(left))
+    bar.setFrameSize(CGSize(width: PaneLayout.minimumSize.width, height: bar.bounds.height))
+    bar.positionTabs()
+    precondition(bar.tabs[hidden]!.isHidden && !bar.tabs[right]!.isHidden)
+    let trailingEdge = bar.tabs[right]!.frame.maxX
+    let trailingMarker = dropInStrip(left, x: trailingEdge + 2)
+    let trailing = trailingMarker == trailingEdge && owner.paneLayout.tabIDs == [right, left, hidden]
+    guard leading && trailing else {
+        throw WorkspaceIssue("탭바 삽입 위치 오류 (왼쪽 여백 \(leading), 숨은 탭 앞 \(trailing))")
+    }
     print("탭 순서 변경·가장자리 분할·페인 간 이동·창 밖 분리·미리보기 취소·겹친 창 합치기 통과")
 }
