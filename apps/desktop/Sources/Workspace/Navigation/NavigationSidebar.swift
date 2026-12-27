@@ -1,7 +1,7 @@
 import AppKit
 
 final class NavigationSidebar: NSView {
-    enum Mode { case pins, search, organizations, settings }
+    enum Mode { case pins, search, organizations, comments, settings }
 
     let explorer: ExplorerPanes
     var tree: WorkspaceSidebar { explorer.tree }
@@ -67,6 +67,8 @@ final class NavigationSidebar: NSView {
     override func layout() {
         super.layout()
         switch mode {
+        case .comments:
+            if let comments = controller?.commentUI.panel, comments.superview === self { comments.frame = bounds }
         case .organizations: organizations.frame = bounds
         case .settings: settings.frame = bounds
         case .search: find.frame = bounds
@@ -125,6 +127,8 @@ final class NavigationSidebar: NSView {
             if visible { organizations.configure() } else { organizations.suspend() }
         } else if mode == .settings {
             if visible { settings.refresh() } else { settings.dismissPopover() }
+        } else if mode == .comments {
+            controller?.commentUI.setSidebarVisible(visible)
         }
     }
 

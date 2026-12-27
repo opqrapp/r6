@@ -5,15 +5,26 @@ extension WorkspaceWindow {
     // Keep previews in the current document reversible until Return.
     func followFindHit(_ hit: FindHit) {
         let id = hit.item.id
-        if id.workspaceID == (remoteID ?? store.id), id.documentID == currentID {
-            switch id.target {
-            case .row, .attachment:
+        switch id.target {
+        case .comment:
+            // Only a click or Return should replace Find and mark a conversation read.
+            previewFindHit(hit)
+        case .row, .attachment:
+            if id.workspaceID == (remoteID ?? store.id), id.documentID == currentID {
                 previewFindHit(hit)
-                return
-            case .comment: break
+            } else {
+                openFindHit(hit, following: true)
             }
         }
-        openFindHit(hit, following: true)
+    }
+
+    func matchingComment(_ hit: FindHit) throws -> CommentThread? {
+        guard case .comment(let thread, let message) = hit.item.id.target,
+              let current = try syncUI.comments.threads(documentID: hit.item.id.documentID, threadID: thread).first,
+              current.messages.contains(where: {
+                  $0.id == message && !$0.deleted && !$0.detachedEdit && $0.body.utf8.elementsEqual(hit.item.text.utf8)
+              }) else { return nil }
+        return current
     }
 
     func openFindHit(_ hit: FindHit, following: Bool = false) {
@@ -111,12 +122,9 @@ extension WorkspaceWindow {
         }
         detail.presence.interact()
         switch hit.item.id.target {
-        case .comment(let thread, let message):
-            guard let current = try syncUI.comments.threads(documentID: id, threadID: thread).first,
-                  current.messages.contains(where: {
-                      $0.id == message && !$0.deleted && $0.body.utf8.elementsEqual(hit.item.text.utf8)
-                  }) else { return false }
-            commentUI.revealMatch(hit, thread: thread)
+        case .comment:
+            guard let current = try matchingComment(hit) else { return false }
+            commentUI.revealMatch(hit, thread: current.id)
         case .row, .attachment:
             guard showRowMatch(hit, commit: true) else { return false }
         }

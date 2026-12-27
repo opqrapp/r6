@@ -3,7 +3,7 @@ import AppKit
 extension WorkspaceWindow {
     var canComment: Bool { canEdit && syncUI.comments.canPost }
 
-    @objc func toggleComments(_ sender: Any?) { commentUI.toggle() }
+    @objc func toggleComments(_ sender: Any?) { selectPanel(.comments) }
     @objc func addComment(_ sender: Any?) { commentUI.compose() }
 }
 
@@ -23,7 +23,7 @@ final class CommentController: NSObject {
     let panel = CommentPanel()
     let shortcut: CommentShortcut
     private let popup: CommentPopup
-    var isSidebarOpen: Bool { owner.detail.showsCommentSidebar }
+    var isSidebarOpen: Bool { owner.visiblePanel == .comments }
     var isPopupOpen: Bool { !panel.isHidden && panel.isPopup }
     var isComposing: Bool { panel.composer.input.hasMarkedText() }
     var hasDrafts: Bool { isComposing || drafts.hasUnsubmittedChanges }
@@ -74,6 +74,7 @@ final class CommentController: NSObject {
         if switched || document != owner.currentID {
             if isPopupOpen { hide() }
             drafts.visit(workspace: owner.store.id, document: owner.currentID)
+            panel.findHit = nil
             filter = .open
             panel.startAtTop()
         }
@@ -128,7 +129,7 @@ final class CommentController: NSObject {
     }
 
     @objc private func readIfVisible() {
-        guard !panel.isHidden, owner.window?.isKeyWindow == true, panel.atEnd,
+        guard isSidebarOpen || isPopupOpen, !panel.isHidden, owner.window?.isKeyWindow == true, panel.atEnd,
               case .thread(let id) = screen, threads.contains(where: { $0.id == id && $0.unread }) else { return }
         do { try comments.markRead(id) }
         catch { readError = error.localizedDescription }
@@ -158,7 +159,7 @@ final class CommentController: NSObject {
     }
 
     private func display(_ next: CommentScreen, focus: Bool = true, initial: CommentDraft = CommentDraft(),
-                         discardCurrent: Bool = false, warning: String? = nil) {
+                         discardCurrent: Bool = false, warning: String? = nil, match: FindHit? = nil) {
         if next != .list { owner.detail.presence.interact() }
         if screen != next {
             drafts.show(next, initial: initial, discardCurrent: discardCurrent)
@@ -166,15 +167,26 @@ final class CommentController: NSObject {
         }
         panel.isHidden = false
         shortcut.isHidden = true
-        owner.detail.displayComments(panel)
+        // Move the same input between hosts to keep selection, undo and unsent mentions.
+        let host: NSView = panel.isPopup ? owner.detail : owner.panel
+        if panel.superview !== host { host.addSubview(panel) }
+        if !panel.isPopup && !isSidebarOpen { owner.selectPanel(.comments) }
+        owner.window?.contentView?.layoutSubtreeIfNeeded()
+        if !panel.isPopup { panel.frame = host.bounds }
+        panel.findHit = match
         render(scrollToEnd: true, warning: warning)
         if focus && !panel.composer.isHidden {
             owner.window?.makeFirstResponder(panel.composer.input)
         } else { owner.window?.makeFirstResponder(owner.editor) }
     }
 
-    func toggle() {
-        if isSidebarOpen { close(); return }
+    func setSidebarVisible(_ visible: Bool) {
+        guard visible else {
+            if !panel.isHidden && !panel.isPopup { dismiss() }
+            return
+        }
+        // An explicit thread or popup expansion already chose its own screen.
+        guard panel.isHidden || panel.isPopup else { return }
         popup.detach()
         filter = threads.contains(where: \.unread) ? .inbox : .open
         panel.startAtTop()
@@ -191,12 +203,17 @@ final class CommentController: NSObject {
     private func hide() {
         activity.stop()
         panel.quote = nil
+        panel.findHit = nil
         panel.isHidden = true
         popup.detach()
-        owner.detail.displayComments(panel)
     }
 
     @objc private func close() {
+        if isSidebarOpen { owner.toggleNavigation(nil) }
+        else { dismiss() }
+    }
+
+    private func dismiss() {
         hide()
         drafts.show(.list)
         owner.window?.makeFirstResponder(owner.editor)
@@ -245,8 +262,7 @@ final class CommentController: NSObject {
     func revealMatch(_ hit: FindHit, thread: String) {
         changes = .all
         reload()
-        panel.findHit = hit
-        open(thread)
+        open(thread, match: hit)
         panel.scrollToFindHit()
     }
 
@@ -256,7 +272,7 @@ final class CommentController: NSObject {
         render()
     }
 
-    func open(_ threadID: String, fromText: Bool = false, near position: CommentPosition? = nil) {
+    func open(_ threadID: String, fromText: Bool = false, near position: CommentPosition? = nil, match: FindHit? = nil) {
         guard let thread = threads.first(where: { $0.id == threadID }) else { return }
         do {
             let previous = filter
@@ -272,7 +288,7 @@ final class CommentController: NSObject {
                 popup.reposition()
                 return
             }
-            display(.thread(threadID), focus: !fromText)
+            display(.thread(threadID), focus: !fromText, match: match)
             if !fromText { owner.editor?.revealComment(thread.anchor) }
         } catch { owner.showError(error) }
     }
@@ -351,7 +367,6 @@ final class CommentController: NSObject {
     func reveal(_ anchor: CommentAnchor) {
         owner.detail.presence.interact()
         guard owner.editor?.revealComment(anchor) == true else { NSSound.beep(); render(); return }
-        if owner.detail.bounds.width < CommentPanel.width + 300 { close() }
         owner.window?.makeFirstResponder(owner.editor)
     }
 
@@ -360,7 +375,7 @@ final class CommentController: NSObject {
         let here = threads.filter { $0.documentID == document }
         var anchors = [String: CommentAnchor]()
         for thread in here where !thread.resolved && !thread.deleted { anchors[thread.id] = thread.anchor }
-        owner.detail.updateComments(open: anchors.count, unread: personal)
+        owner.rail.updateComments(open: anchors.count, unread: personal)
         if case .new(let anchor) = screen { anchors["draft"] = anchor }
         owner.editor?.setCommentHighlights(anchors, active: screen.threadID ?? "draft")
         guard !panel.isHidden else { return }

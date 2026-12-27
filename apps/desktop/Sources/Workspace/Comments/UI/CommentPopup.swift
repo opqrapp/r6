@@ -1,7 +1,6 @@
 import AppKit
 
-/// Tracks a single text anchor. The panel stays in the detail view when
-/// switching between an inline conversation and the full comments sidebar.
+/// Tracks a text anchor while the shared comment panel overlays the editor.
 @MainActor
 final class CommentPopup: NSObject {
     private unowned let owner: WorkspaceWindow

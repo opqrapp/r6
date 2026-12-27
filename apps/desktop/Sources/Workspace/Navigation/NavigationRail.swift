@@ -5,7 +5,9 @@ final class NavigationRail: NSView {
     let explorer = WorkspaceButton()
     let search = WorkspaceButton()
     let organizations = WorkspaceButton()
+    let comments = WorkspaceButton()
     let settings = WorkspaceButton()
+    private let unread = CommentBadge()
     private let selection = NSBox()
     private let divider = NSBox()
     private weak var controller: WorkspaceWindow?
@@ -38,6 +40,8 @@ final class NavigationRail: NSView {
         add(explorer, "folder", "탐색기")
         add(search, "magnifyingglass", "찾기 (⌘K)")
         add(organizations, "building.2", "조직 관리")
+        add(comments, "bubble.left", "댓글 보기")
+        comments.addSubview(unread)
         add(settings, "gearshape", "설정 (⌘,)")
         // Dragging the split divider can collapse the panel without a menu or button action.
         collapseObservation = controller.sidebarItem?.observe(\.isCollapsed, options: [.initial]) { [weak self] _, _ in
@@ -49,6 +53,15 @@ final class NavigationRail: NSView {
         }
     }
 
+    func updateComments(open: Int, unread count: Int) {
+        let symbol = open == 0 && count == 0 ? "bubble.left" : "bubble.left.fill"
+        comments.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        comments.toolTip = "댓글 \(open)개 · 읽지 않은 멘션과 답글 \(count)개"
+        comments.setAccessibilityLabel(comments.toolTip)
+        unread.update(count)
+        needsLayout = true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         NSColor.windowBackgroundColor.setFill()
         dirtyRect.fill()
@@ -58,9 +71,13 @@ final class NavigationRail: NSView {
         super.layout()
         divider.frame = NSRect(x: bounds.minX, y: 0, width: 1, height: bounds.height)
         var y: CGFloat = 6
-        for button in [explorer, search, organizations, settings] {
+        for button in [explorer, search, organizations, comments, settings] {
             if button === settings { y = bounds.maxY - 40 }
             button.frame = NSRect(x: bounds.midX - 17, y: y, width: 34, height: 34)
+            if button === comments {
+                let top = button.isFlipped ? 0 : button.bounds.height - unread.frame.height
+                unread.setFrameOrigin(NSPoint(x: button.bounds.width - unread.frame.width, y: top))
+            }
             if button.state == .on { selection.frame = button.frame }
             y += 40
         }
@@ -79,12 +96,15 @@ final class NavigationRail: NSView {
         update(search, mode == .search)
         organizations.isEnabled = controller.panel.explorerLibrary != nil
         update(organizations, mode == .organizations)
+        update(comments, mode == .comments)
         update(settings, mode == .settings)
     }
 
     @objc private func activate(_ sender: NSButton) {
         if sender === settings {
             controller?.selectPanel(.settings)
+        } else if sender === comments {
+            controller?.selectPanel(.comments)
         } else if sender === organizations {
             controller?.selectPanel(.organizations)
         } else {

@@ -188,7 +188,6 @@ extension WorkspaceWindow {
             layout.keepTab(preview)
         }
         paneLayout = layout
-        detail.paneMinimumWidth = max(300, layout.activeTab?.tree.minimumSize.width ?? 0)
         panes.visit(id)
         if !paneWindows.contains(where: { $0 !== self && $0.window?.isKeyWindow == true && $0.current === content.session }) {
             content.session.activate(content.editor)
