@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+source ./script/swift_sources.sh
 
 # Run checks in real bundles with disposable Application Support and defaults.
 home=$(mktemp -d "$PWD/.build/profile.XXXXXXXX")
@@ -10,6 +11,7 @@ for mode in local sync; do
   if [[ $mode == sync && " $* " != *" --sync "* ]]; then break; fi
   contents="$home/$mode.app/Contents"
   mkdir -p "$contents/MacOS"
+  copy_desktop_resources "$contents/Resources"
   cp .build/checks "$contents/MacOS/r6"
   mkdir -p "$contents/Helpers"
   cp .build/r6-sync-server "$contents/Helpers/"

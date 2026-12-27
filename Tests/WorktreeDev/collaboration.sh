@@ -17,6 +17,7 @@ build_swift_highlight
 collect_swift_sources replay Tests/WorktreeDev/Collaboration/main.swift
 sources+=(apps/desktop/Tests/Workspace/Sync/SyncServerFixture.swift)
 mkdir -p "$contents/MacOS" "$contents/Helpers"
+copy_desktop_resources "$contents/Resources"
 xcrun swiftc -Onone -j 8 -swift-version 6 -target arm64-apple-macos15.0 -module-name R6Demo \
   "${highlight_flags[@]}" -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a \
   -o "$contents/MacOS/r6"

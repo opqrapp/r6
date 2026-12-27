@@ -6,6 +6,8 @@ final class TestEditor: OutlineEditor {
 }
 
 let app = NSApplication.shared
+let isWorktreeCheck = CommandLine.arguments.contains("--check-worktree")
+if !isWorktreeCheck { try registerEditorTestFonts() }
 if CommandLine.arguments.contains("--history-memory") {
     try benchmarkRetainedHistory()
     exit(EXIT_SUCCESS)
@@ -27,7 +29,8 @@ if CommandLine.arguments.contains("--panes") {
     }
     RunLoop.main.run()
 }
-if CommandLine.arguments.contains("--check-worktree") {
+if isWorktreeCheck {
+    checkEditorFonts(in: OutlineEditor(frame: .zero))
     Task { @MainActor in
         do {
             try await checkWorktreeProfile(session: testSession, documents: testDocuments)

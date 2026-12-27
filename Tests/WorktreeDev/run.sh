@@ -10,7 +10,7 @@ cp apps/desktop/Info.plist "$fixture/apps/desktop/"
 mkdir -p "$fixture/apps/desktop/Sources/Auth"
 cp apps/desktop/Sources/Auth/GoogleSignIn.png "$fixture/apps/desktop/Sources/Auth/"
 mkdir -p "$fixture/apps/desktop/Vendor"
-cp -R apps/desktop/Vendor/SwiftHighlight "$fixture/apps/desktop/Vendor/"
+cp -R apps/desktop/Vendor/{SwiftHighlight,NanumSquareNeo} "$fixture/apps/desktop/Vendor/"
 cd "$fixture"
 
 # Use real Git directory resolution without registering any worktree in the checkout.
@@ -81,6 +81,11 @@ for type in 0 1; do
   [[ $(value "$dev" "CFBundleDocumentTypes.$type.LSHandlerRank") == Alternate ]]
 done
 cmp apps/desktop/Vendor/SwiftHighlight/LICENSE "$dev/Contents/Resources/SwiftHighlight-LICENSE.txt"
+[[ $(value "$dev" ATSApplicationFontsPath) == Fonts/ ]]
+for font in apps/desktop/Vendor/NanumSquareNeo/*.otf; do
+  cmp "$font" "$dev/Contents/Resources/Fonts/${font##*/}"
+done
+cmp apps/desktop/Vendor/NanumSquareNeo/LICENSE "$dev/Contents/Resources/NanumSquareNeo-LICENSE.txt"
 [[ ! -e "$dev/Contents/Resources/Prism.js" && ! -e "$dev/Contents/Resources/Prism-LICENSE.txt" ]]
 [[ ! -e repository/r6-dev-id ]]
 

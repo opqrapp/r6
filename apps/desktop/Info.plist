@@ -12,6 +12,7 @@
     <key>CFBundleLocalizations</key><array><string>ko</string></array>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>ATSApplicationFontsPath</key><string>Fonts/</string>
     <key>CFBundleURLTypes</key>
     <array><dict>
         <key>CFBundleURLName</key><string>com.opqrapp.r6.document</string>

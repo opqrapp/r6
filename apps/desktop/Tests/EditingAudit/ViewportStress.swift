@@ -211,8 +211,8 @@ private let sample = "가나다라마바사아자차카타파하"
         precondition(issues.isEmpty, label)
     }
 
-    // Wrapping the last line narrows all five rows when the scrollbar appears.
-    window.setContentSize(NSSize(width: 360, height: 220))
+    // At 380pt, sixteen NanumSquare Neo syllables fit until the Latin letter is inserted.
+    window.setContentSize(NSSize(width: 380, height: 220))
     try load()
     settle(0.01)
     try loadRows([16, 16, 16, 1, 16].map { (0, String(repeating: "가", count: $0)) })

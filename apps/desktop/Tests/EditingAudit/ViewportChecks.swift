@@ -1,7 +1,8 @@
 import AppKit
 
 @MainActor func viewport() throws {
-    window.setContentSize(NSSize(width: 360, height: 220))
+    // With the legacy scrollbar, the first three wrapped rows occupy seven visual lines.
+    window.setContentSize(NSSize(width: 380, height: 220))
     settle()
     func start(wrapped: Bool) throws {
         try load()

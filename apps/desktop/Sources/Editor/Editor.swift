@@ -84,7 +84,6 @@ class OutlineEditor: NSTextView {
     var allowsMotion = true
     var motionEnabled: Bool { allowsMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     var protectedKey: UInt16?
-    let rowFont = NSFont.systemFont(ofSize: 18)
 
     override convenience init(frame: NSRect) {
         self.init(usingTextLayoutManager: true)
