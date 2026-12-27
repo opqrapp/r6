@@ -28,8 +28,7 @@ extension WorkspaceWindow {
             case .closeTab(let tab): try closeTab(tab)
             case .reopen: try reopenPanes()
             case .split(let pane, let direction):
-                guard paneLayout.group(pane) != nil else { return }
-                chooseTabDocument(split: PaneSplit(pane: pane, direction: direction))
+                try splitDocument(in: pane, toward: direction)
             case .document(let document, let id, let direction):
                 try openInPane(document, at: id, direction: direction)
             case .back, .forward:
@@ -75,11 +74,28 @@ extension WorkspaceWindow {
         if changed { applyLayout(layout) }
     }
 
-    // Explicit drops and split choices move an existing tab. Ordinary opens only select it.
+    private func splitDocument(in pane: UUID, toward direction: PaneDirection) throws {
+        guard let group = paneLayout.group(pane), let source = panes.contents[group.active] else { return }
+        var layout = paneLayout
+        let tab = UUID()
+        guard layout.split(pane, adding: tab, toward: direction, in: paneView.paneBounds) else {
+            window?.subtitle = "패널을 나눌 공간이 부족하거나 탭이 가득 찼습니다."
+            return
+        }
+
+        // The button can belong to a different pane than the one composing text.
+        editor?.finishComposition()
+        let copy = try PaneContent(source.session, copying: source)
+        layout.keepTab(group.active)
+        attach(copy, at: tab)
+        applyLayout(layout)
+    }
+
+    // Explicit drops move an existing tab. Ordinary opens only select it.
     func openInPane(_ document: String, at pane: UUID, direction: PaneDirection? = nil) throws {
         guard let group = paneLayout.group(pane) else { return }
         var layout = paneLayout
-        if let existing = panes.owner(of: document) {
+        if let existing = panes.owner(of: document, preferring: self) {
             let tab = existing.tab
             if existing.window !== self {
                 existing.window.transferTab(tab, to: self, at: group.tabs.count, in: pane, direction: direction)
@@ -147,10 +163,10 @@ extension WorkspaceWindow {
             return
         }
         editor?.finishComposition()
-        try saveSession(content.session)
+        if !content.session.hasMultipleViews { try saveSession(content.session) }
         var next = paneLayout
         guard next.closeTab(id) else { return }
-        closedPanes.append(ClosedPanes(layout: paneLayout, tab: id, location: PaneLocation(content)))
+        closedPanes.append(ClosedPanes(layout: paneLayout, tab: id, content: content))
         if closedPanes.count > 12 { closedPanes.removeFirst() }
         let removedActive = paneLayout.activeTab?.id == id
         if removedActive {
@@ -162,57 +178,35 @@ extension WorkspaceWindow {
     }
 }
 
-struct PaneSplit {
-    let pane: UUID
-    let direction: PaneDirection
-}
-
 extension WorkspaceWindow {
-    private struct DocumentChoice {
-        let document: String?
-        let split: PaneSplit?
-    }
-
-    private func chooseTabDocument(split: PaneSplit? = nil) {
-        let bar = split.flatMap { paneView.tiles[$0.pane]?.tabBar } ?? paneView.tabBar
+    private func chooseTabDocument() {
+        let bar = paneView.tabBar
         let menu = NSMenu.r6Menu()
         func add(_ title: String, _ id: String?, symbol: String) {
             let item = menu.addItem(withTitle: title, action: #selector(pickTabDocument(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = DocumentChoice(document: id, split: split)
+            item.representedObject = id
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         }
         for entry in entries where entry.kind == .document {
-            if let split, let existing = panes.owner(of: entry.id) {
-                if let group = paneLayout.group(split.pane), group.tabs.count == 1, group.active == existing.tab {
-                    continue
-                }
-                add(path(entry) + "  ·  탭 이동", entry.id, symbol: "arrow.right")
-            } else {
-                add(path(entry), entry.id, symbol: "doc.text")
-            }
+            add(path(entry), entry.id, symbol: "doc.text")
         }
         if canAddToSelection {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
             add("새 문서…", nil, symbol: "plus")
         }
         guard !menu.items.isEmpty else { return }
-        let anchor = bar.menuAnchor(for: split?.direction)
+        let anchor = bar.newTabAnchor
         menu.popUp(positioning: nil, at: CGPoint(x: anchor.minX, y: anchor.maxY), in: bar)
     }
 
     @objc private func pickTabDocument(_ item: NSMenuItem) {
-        guard let choice = item.representedObject as? DocumentChoice,
-              !importing, window?.attachedSheet == nil, !panes.switching else { return }
+        guard !importing, window?.attachedSheet == nil, !panes.switching else { return }
         do {
-            if let document = choice.document {
-                if let split = choice.split {
-                    try openInPane(document, at: split.pane, direction: split.direction)
-                } else {
-                    try openPaneTab(document)
-                }
-            } else if canAddToSelection {
-                editEntryName(.document(sidebar.selection), split: choice.split)
+            if let document = item.representedObject as? String {
+                try openPaneTab(document)
+            } else if item.representedObject == nil, canAddToSelection {
+                editEntryName(.document(sidebar.selection))
             }
         } catch { showError(error) }
     }

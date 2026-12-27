@@ -36,11 +36,6 @@ final class WorkspaceTabBar: NSView {
         owner?.performPaneAction(.split(pane, direction))
     }
 
-    func menuAnchor(for direction: PaneDirection?) -> CGRect {
-        guard let direction, pane != nil else { return newTabAnchor }
-        return direction.verticalDivider ? splitRight.frame : splitDown.frame
-    }
-
     private func perform(_ action: PaneAction) {
         guard let owner, let pane else { return }
         if pane != owner.paneLayout.activePane { owner.performPaneAction(.activate(pane)) }

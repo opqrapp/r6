@@ -53,9 +53,12 @@ func checkPaneViews() throws {
     try owner.refresh()
     try owner.openPaneTab(doc.id)
     precondition(owner.paneLayout.tabIDs == [tab] && owner.editor === editor)
-    try owner.openInPane(next.id, at: a, direction: .down)
+    let buttons = original.tabBar.subviews.compactMap { $0 as? PaneButton }
+    buttons.first { $0.toolTip == "아래로 분할" }!.performClick(nil)
     let upper = original
     let lower = host.tiles[owner.paneLayout.activePane!]!
+    precondition(owner.currentID == doc.id && owner.editor !== editor)
+    precondition(owner.paneLayout.group(a)?.active == tab && owner.paneLayout.tabs.count == 2)
     precondition(upper.frame.maxY <= lower.frame.minY)
     precondition(window.firstResponder === owner.editor && !original.isHidden)
     precondition(host.moreMenu().item(withTitle: "탭을 다른 패널로 이동")?.submenu?.numberOfItems == 1)
@@ -285,23 +288,21 @@ private func checkTabBarButtons(_ bar: WorkspaceTabBar) {
     let root = bar.window!.contentView!
     let buttons = bar.subviews.compactMap { $0 as? PaneButton }
     precondition(buttons.count == 2)
-    func frame(_ label: String, _ direction: PaneDirection) -> CGRect {
+    func frame(_ label: String) -> CGRect {
         guard let button = buttons.first(where: { $0.toolTip == label }) else {
             preconditionFailure("탭 줄에 ‘\(label)’ 버튼이 없습니다.")
         }
         let box = button.frame
         precondition(!button.isHiddenOrHasHiddenAncestor && button.image != nil && button.accessibilityLabel() == label)
         precondition(bar.bounds.contains(box) && box.width == 26 && box.midY == bar.bounds.midY)
-        precondition(bar.menuAnchor(for: direction) == box)
         let center = bar.convert(CGPoint(x: box.midX, y: box.midY), to: root.superview)
         precondition(root.hitTest(center) === button)
         return box
     }
-    let right = frame("오른쪽으로 분할", .right)
-    let down = frame("아래로 분할", .down)
+    let right = frame("오른쪽으로 분할")
+    let down = frame("아래로 분할")
     let visible = bar.tabs.values.filter { !$0.isHidden }
     guard let end = visible.map({ $0.frame.maxX }).max() else { preconditionFailure("표시된 탭이 없습니다.") }
     precondition(right.maxX == down.minX && down.maxX == bar.bounds.maxX - 4)
     precondition(right.minX >= end + 4 && bar.newTabAnchor.minX == end + 4)
-    precondition(bar.menuAnchor(for: nil) == bar.newTabAnchor)
 }
