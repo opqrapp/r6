@@ -16,9 +16,6 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     private var local = false
     private var needsHint = false
     private var editing = false
-    var withoutSelection = false {
-        didSet { if oldValue != withoutSelection { updateButtons() } }
-    }
     private var directory: [CommentMember]?
     private var userID = ""
     var onSubmit: (() -> Void)?
@@ -35,7 +32,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     var compactPopupHeight: CGFloat? { isPopup && !needsHint ? 34 : nil }
     override var isFlipped: Bool { true }
 
-    // Keep the full mention and AI sharing notices visible above the buttons on a narrow sidebar.
+    // Keep long hints visible above the buttons on a narrow sidebar.
     func hintRowHeight(for width: CGFloat) -> CGFloat {
         guard !isPopup, needsHint, hint.fittingSize.width > width - 77 else { return 0 }
         return 32
@@ -178,7 +175,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     private func updateButtons(suggestionCountChanged: Bool = false) {
         let body = input.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let tooLarge = body.utf8.count > 16 << 10
-        let mentionsAI = !tooLarge && chosen.contains { $0.member.isAgent }
+        let editingAgentMention = editing && !tooLarge && chosen.contains { $0.member.isAgent }
             && draft.recipients.contains { $0.member.isAgent }
         // A partially typed name isn't a mention until a member has been chosen.
         send.isEnabled = !body.isEmpty && !tooLarge && query == nil
@@ -189,13 +186,10 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         else if hasSuggestions && index < 0 { hint.stringValue = "멤버가 바뀌었습니다. ↑↓로 다시 선택" }
         else if hasSuggestions { hint.stringValue = "↑↓ 선택 \(index + 1)/\(matches.count) · Return 확정" }
         else if query != nil { hint.stringValue = people.isEmpty ? "다른 멤버 없음 · Esc 닫기" : "일치하는 멤버 없음 · Esc 닫기" }
-        else if mentionsAI && editing { hint.stringValue = "AI 호출은 새 답글에서만 가능합니다" }
-        else if mentionsAI {
-            hint.stringValue = withoutSelection ? "AI가 대화·문서·텍스트 파일을 읽을 수 있습니다" : "선택한 문장과 이 대화를 AI에 보냅니다"
-        }
+        else if editingAgentMention { hint.stringValue = "AI 호출은 새 답글에서만 가능합니다" }
         else { hint.stringValue = local ? "이 Mac에만 저장" : "⇧Return 줄바꿈" }
         // Even a query with zero matches needs space for its explanation.
-        needsHint = tooLarge || query != nil || mentionsAI
+        needsHint = tooLarge || query != nil || editingAgentMention
         if suggestionCountChanged || hint.stringValue != previousHint {
             superview?.needsLayout = true
             needsLayout = true

@@ -51,8 +51,9 @@ func checkCommentSidebarWidth() {
 
     let member = CommentMember(userID: UUID().uuidString, email: "helper", agentRevision: "1")
     let mention = CommentMention(member: member, token: "@helper")
-    panel.composer.withoutSelection = true
-    panel.composer.restore(CommentDraft(body: "@helper ", recipients: [mention]), reply: true)
+    let draft = CommentDraft(body: "@helper ", recipients: [mention])
+    let composer = panel.composer
+    composer.restore(draft, reply: true)
     let rows = CommentRows(userID: member.userID, members: [member])
     let replies = (0..<6).map { rows.note("답글 \($0)", "이번 주 목요일 오전은 어떠세요? 금요일도 가능합니다.") }
     panel.show("댓글", filter: nil, unread: 0, resolved: false, canEdit: true, error: nil, content: replies,
@@ -60,10 +61,13 @@ func checkCommentSidebarWidth() {
     precondition(panel.atEnd)
     resize(180)
     precondition(panel.atEnd, "사이드바를 좁혀 줄 수가 늘면 마지막 답글이 계속 보여야 합니다.")
-    let composer = panel.composer
     guard let hint = composer.subviews.compactMap({ $0 as? NSTextField }).first(where: {
-        $0.stringValue.hasPrefix("AI가 ")
-    }) else { preconditionFailure("AI 전송 안내를 찾지 못했습니다.") }
+        $0.stringValue == "⇧Return 줄바꿈"
+    }) else { preconditionFailure("에이전트 멘션 후 기본 입력 안내가 바뀌었습니다.") }
+    precondition(composer.hintRowHeight(for: composer.bounds.width) == 0)
+    composer.restore(draft, reply: true, editing: true)
+    panel.layoutSubtreeIfNeeded()
+    precondition(hint.stringValue == "AI 호출은 새 답글에서만 가능합니다")
     precondition(hint.frame.height >= 28 && hint.frame.maxY <= composer.send.frame.minY)
     precondition(panel.bounds.contains(composer.frame) && composer.bounds.contains(composer.send.frame))
     resize(400)

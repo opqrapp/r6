@@ -8,7 +8,6 @@ final class OrganizationAgentForm: NSView, OrganizationEditor, NSTextFieldDelega
     private let model = NSTextField()
     private let token = NSSecureTextField()
     private let prompt = NSTextView()
-    private let detail = NSTextField(wrappingLabelWithString: "")
     private let error = NSTextField(wrappingLabelWithString: "")
     private let cancel = WorkspaceButton("취소")
     let confirm = WorkspaceButton()
@@ -35,11 +34,6 @@ final class OrganizationAgentForm: NSView, OrganizationEditor, NSTextFieldDelega
         title.font = .r6Font(ofSize: 12, weight: .semibold)
         title.toolTip = title.stringValue
         setAccessibilityLabel(title.stringValue)
-        detail.stringValue = """
-        댓글에서 멘션하면 대화와 선택한 부분을 이 API로 보냅니다. 선택한 부분이 없으면 모델이 문서 본문과 직접 첨부한 텍스트 파일을 읽을 수 있습니다. 문서를 공유받은 사람도 답글을 볼 수 있습니다.
-        """
-        detail.font = .r6Font(ofSize: 11)
-        detail.textColor = .secondaryLabelColor
         error.font = .r6Font(ofSize: 12)
         error.textColor = .systemRed
         name.stringValue = agent?.name ?? ""
@@ -70,7 +64,7 @@ final class OrganizationAgentForm: NSView, OrganizationEditor, NSTextFieldDelega
         confirm.action = #selector(submit)
         cancel.target = self
         cancel.action = #selector(cancelOperation(_:))
-        for view in [detail, error, cancel, confirm] { addSubview(view) }
+        for view in [error, cancel, confirm] { addSubview(view) }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -105,9 +99,9 @@ final class OrganizationAgentForm: NSView, OrganizationEditor, NSTextFieldDelega
             line(label, height: 16, gap: 1)
             line(field, height: field is NSScrollView ? 72 : 23, gap: 5)
         }
-        for label in [detail, error] where !label.stringValue.isEmpty {
+        if !error.stringValue.isEmpty {
             let box = NSRect(x: 0, y: 0, width: w, height: .greatestFiniteMagnitude)
-            line(label, height: ceil(label.cell?.cellSize(forBounds: box).height ?? 16), gap: 5)
+            line(error, height: ceil(error.cell?.cellSize(forBounds: box).height ?? 16), gap: 5)
         }
         if apply {
             let button = min(64, max(1, (w - 6) / 2))

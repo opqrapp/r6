@@ -12,7 +12,6 @@ final class OrganizationAgentTest: NSObject {
     init(agent: OrganizationAgent) {
         super.init()
         alert.messageText = "‘\(agent.name)’ 비공개 테스트"
-        alert.informativeText = "저장한 지침과 입력한 메시지를 모델에 보냅니다. 조직에 댓글이 남지 않으며 API 사용료가 발생할 수 있습니다."
         message.string = "어떤 도움을 줄 수 있나요?"
         response.isEditable = false
         run.target = self
