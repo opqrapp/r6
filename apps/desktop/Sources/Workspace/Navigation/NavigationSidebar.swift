@@ -15,6 +15,13 @@ final class NavigationSidebar: NSView {
     var organizationID: String?
     var activeOrganizationID: String?
     var onExplorerAction: ((WorkspaceExplorerAction) -> Void)?
+    var onInlineAction: ((WorkspaceExplorerAction, @escaping (Error?) -> Void) -> Void)?
+
+    func submitInline(_ action: WorkspaceExplorerAction, completion: @escaping (Error?) -> Void) {
+        guard let onInlineAction else { completion(SyncFailure.busy); return }
+        onInlineAction(action, completion)
+    }
+
     private(set) var mode = Mode.pins
     private var modeBeforeSearch = Mode.pins
     var isSearching: Bool { mode == .search }

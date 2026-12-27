@@ -11,11 +11,22 @@ extension WorkspaceApplication {
         owner.sidebar.onCollapse = { [weak owner] choice in owner?.previews.collapse(choice) }
         owner.sidebar.onSpaceAction = { [weak self, weak owner] choice, action, entry, keepFocus in
             guard let self, let owner else { return }
+            if let edit = EntryNameEdit(action, entry: entry) {
+                owner.editEntryName(edit, in: choice)
+                return
+            }
             performExplorerAction(.open(choice), from: owner, itemAction: action, entry: entry, keepFocus: keepFocus)
         }
         owner.panel.onExplorerAction = { [weak self, weak owner] action in
             guard let self, let owner else { return }
             performExplorerAction(action, from: owner)
+        }
+        owner.panel.onInlineAction = { [weak self, weak owner, weak library] action, completion in
+            guard let self, let owner, let library, current === library else {
+                completion(AccountError.notFound)
+                return
+            }
+            performExplorerAction(action, from: owner, completion: completion)
         }
         configure(owner, library: library)
     }
@@ -101,9 +112,12 @@ extension WorkspaceApplication {
 
     private func performExplorerAction(_ action: WorkspaceExplorerAction, from owner: WorkspaceWindow,
                                        itemAction: WorkspaceAction = .open, entry: WorkspaceEntry? = nil,
-                                       keepFocus: Bool = false) {
+                                       keepFocus: Bool = false, completion: ((Error?) -> Void)? = nil) {
         guard let library = current, windows.contains(where: { $0 === owner }),
-              owner.window?.isExcludedFromWindowsMenu == false else { return }
+              owner.window?.isExcludedFromWindowsMenu == false else {
+            completion?(AccountError.notFound)
+            return
+        }
         if case .organization(let id) = action {
             owner.panel.organizationID = id
             owner.panel.organizations.configure()
@@ -119,7 +133,8 @@ extension WorkspaceApplication {
             return
         }
         guard operation == nil, !owner.importing, owner.window?.attachedSheet == nil else {
-            NSSound.beep()
+            if let completion { completion(SyncFailure.busy) }
+            else { NSSound.beep() }
             return
         }
         if case .refresh = action {
@@ -136,7 +151,7 @@ extension WorkspaceApplication {
             }
             return
         }
-        runOperation { [weak self] library in
+        runOperation(completion: completion) { [weak self] library in
             guard let self else { return }
             // Failed registrations and rejected copies also change the local list.
             defer {

@@ -1,0 +1,149 @@
+import AppKit
+
+/// A draft always targets the item or parent that started it, even after a tab change.
+enum EntryNameEdit {
+    case document(WorkspaceEntry?)
+    case folder(WorkspaceEntry?)
+    case rename(WorkspaceEntry)
+    case copy(WorkspaceEntry)
+
+    init?(_ action: WorkspaceAction, entry: WorkspaceEntry?) {
+        switch action {
+        case .newDocument: self = .document(entry)
+        case .newFolder: self = .folder(entry)
+        case .rename:
+            guard let entry else { return nil }
+            self = .rename(entry)
+        default: return nil
+        }
+    }
+
+    var parent: String? {
+        switch self {
+        case .document(let entry), .folder(let entry): return entry?.kind == .folder ? entry?.id : entry?.parent
+        case .rename(let entry), .copy(let entry): return entry.parent
+        }
+    }
+
+    var replacing: WorkspaceEntry? {
+        if case .rename(let entry) = self { return entry }
+        return nil
+    }
+
+    @MainActor
+    func input(in owner: WorkspaceWindow, detail: String?) -> InlineNameEditor {
+        switch self {
+        case .folder:
+            return InlineNameEditor(placeholder: "폴더 이름", symbol: "folder", detail: detail)
+        case .document:
+            return InlineNameEditor(placeholder: "문서 이름", symbol: "doc.text", detail: detail)
+        case .rename(let entry):
+            return InlineNameEditor(placeholder: "이름 변경", value: entry.name, symbol: "pencil", detail: detail)
+        case .copy(let entry):
+            let name = owner.suggested(entry.name + " 사본", parent: entry.parent)
+            return InlineNameEditor(placeholder: "사본 이름", value: name, symbol: "doc.on.doc")
+        }
+    }
+
+    func validate(_ name: String, in store: WorkspaceStore) throws {
+        let entries = try store.entries()
+        let stale = WorkspaceIssue("대상이나 위치가 변경되었습니다. 탐색기에서 위치를 다시 확인해 주세요.")
+        if let parent, !entries.contains(where: { $0.id == parent && $0.kind == .folder }) { throw stale }
+        switch self {
+        case .rename(let entry), .copy(let entry):
+            guard let current = entries.first(where: { $0.id == entry.id }),
+                  current.kind == entry.kind, current.parent == entry.parent,
+                  current.name == entry.name else { throw stale }
+        case .folder(let entry), .document(let entry):
+            if let entry, entry.kind == .folder,
+               !entries.contains(where: { $0.id == entry.id && $0.parent == entry.parent }) { throw stale }
+        }
+        try WorkspaceStore.validateName(name, parent: parent, excluding: replacing?.id, in: entries)
+    }
+}
+
+extension WorkspaceWindow {
+    func showEntryEditor() {
+        editor?.finishComposition()
+        temporarilyRevealed = false
+        sidebarItem?.isCollapsed = false
+        panel.show(.pins)
+        panel.explorer.setOpen(panel.explorer.treeHeader, true)
+        window?.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    func editEntryName(_ edit: EntryNameEdit, in choice: WorkspaceChoice? = nil) {
+        let previous = visiblePanel
+        let previousDocument = currentID
+        let original = choice ?? sidebar.active.choice
+        let localID = store.id
+        showEntryEditor()
+        let detail = choice.map { space in
+            let profile = panel.explorerLibrary?.profile
+            let group = profile?.organizations.first { $0.id == space.organizationID }
+            let org = group.flatMap { profile?.organizationTitle($0) }
+            return [org, space.name].compactMap { $0 }.joined(separator: "  ›  ")
+        }
+        let draft = edit.input(in: self, detail: detail)
+        draft.onSubmit = { [weak self, weak draft] name in
+            guard let self, let draft, sidebar.editing === draft else { return }
+            if choice != nil || store.id != localID {
+                guard let app = finding.application, let original else {
+                    draft.showError("원래 워크스페이스에서 다시 시도해 주세요.")
+                    return
+                }
+                app.commitPreviewEdit(edit, name: name, in: original, from: self, draft: draft)
+                return
+            }
+            do {
+                try commitName(edit, name: name) { self.sidebar.finishEditing(draft) }
+            } catch { draft.showError(error.localizedDescription) }
+        }
+        sidebar.editEntry(in: choice, parent: edit.parent, replacing: edit.replacing, editor: draft)
+        guard previous != .pins, sidebar.editing === draft, let cancel = draft.onCancel else { return }
+        draft.onCancel = { [weak self, weak draft] in
+            cancel()
+            guard let self, let draft, !draft.cancellingOnBlur, visiblePanel == .pins,
+                  currentID == previousDocument, store.id == localID else { return }
+            if let previous { selectPanel(previous) }
+            else { toggleNavigation(nil) }
+        }
+    }
+
+    func commitName(_ edit: EntryNameEdit, name: String, didWrite: () -> Void) throws {
+        guard canOrganize, sidebar.activeSpaceVisible else { throw AccountError.rejected(403) }
+        guard !importing, window?.attachedSheet == nil else { throw SyncFailure.busy }
+        let selected: String
+        var openTab = false
+        if case .document = edit {
+            guard paneLayout.tabs.count < PaneLayout.tabLimit else {
+                throw WorkspaceIssue("탭을 닫은 뒤 새 문서를 만들어 주세요.")
+            }
+            openTab = true
+        }
+        try edit.validate(name, in: store)
+        if edit.replacing == nil { try saveCurrent() }
+        if case .copy(let entry) = edit, let source = panes.session(for: entry.id), source !== current {
+            try saveSession(source)
+        }
+        switch edit {
+        case .rename(let entry):
+            if entry.name != name { try store.update(entry.id, name: name, parent: entry.parent) }
+            selected = entry.id
+        case .copy(let entry):
+            let rows = try store.load(entry.id).rows.map { WorkspaceRow(depth: $0.depth, content: $0.content) }
+            selected = try store.create(.document, name: name, parent: edit.parent, rows: rows).id
+        case .folder, .document:
+            selected = try store.create(openTab ? .document : .folder, name: name, parent: edit.parent).id
+        }
+
+        // A subsequent failure to open a tab must never offer to submit the same write twice.
+        didWrite()
+        do {
+            try refresh(selectID: selected)
+            if openTab { try openPaneTab(selected) }
+            else if case .copy = edit { try openDocument(selected) }
+            else { window?.makeFirstResponder(sidebar.tree) }
+        } catch { showError(error) }
+    }
+}

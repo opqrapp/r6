@@ -7,22 +7,6 @@ extension WorkspaceWindow {
         return WorkspaceStore.availableName(base, excluding: existing)
     }
 
-    private func askName(_ title: String, initial: String, button: String) -> String? {
-        let alert = NSAlert()
-        alert.messageText = title
-        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        input.font = .r6Font()
-        input.stringValue = initial
-        input.setAccessibilityLabel("이름")
-        alert.accessoryView = input
-        alert.addButton(withTitle: button)
-        alert.addButton(withTitle: "취소")
-        alert.window.initialFirstResponder = input
-        input.selectText(nil)
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     private func choose(_ title: String, options: [String], button: String) -> Int? {
         let alert = NSAlert()
         alert.messageText = title
@@ -73,17 +57,8 @@ extension WorkspaceWindow {
         let parent = entry?.kind == .folder ? entry?.id : entry?.parent
         do {
             switch action {
-            case .newDocument, .newFolder:
-                let folder = action == .newFolder
-                guard folder || paneLayout.tabs.count < PaneLayout.tabLimit else {
-                    throw WorkspaceIssue("탭을 닫은 뒤 새 문서를 만들어 주세요.")
-                }
-                let initial = suggested(folder ? "새 폴더" : "제목 없음", parent: parent)
-                guard let name = askName(folder ? "새 폴더" : "새 문서", initial: initial, button: "만들기") else { return }
-                try saveCurrent()
-                let added = try store.create(folder ? .folder : .document, name: name, parent: parent)
-                try refresh(selectID: added.id)
-                if !folder { try openPaneTab(added.id) }
+            case .newDocument, .newFolder, .rename:
+                if let edit = EntryNameEdit(action, entry: entry) { editEntryName(edit) }
             case .open, .keepOpen:
                 if let entry, entry.kind == .document {
                     try openSidebarDocument(entry.id, keepOpen: action == .keepOpen)
@@ -92,10 +67,6 @@ extension WorkspaceWindow {
                 }
             case .togglePin:
                 if let entry, entry.kind == .document { togglePin(.document(entry.id)) }
-            case .rename:
-                guard let entry, let name = askName("이름 변경", initial: entry.name, button: "변경") else { return }
-                try store.update(entry.id, name: name, parent: entry.parent)
-                try refresh(selectID: entry.id)
             case .move:
                 if let entry { try move(entry) }
             case .addFile, .replaceFile:
@@ -161,13 +132,8 @@ extension WorkspaceWindow {
     }
 
     @objc(saveDocumentAs:) func duplicateDocument(_ sender: Any?) {
-        guard canOrganize, let entry = activeEntry,
-              let name = askName("현재 문서의 사본 저장", initial: suggested(entry.name + " 사본", parent: entry.parent),
-                                 button: "저장") else { return }
-        do {
-            try saveCurrent()
-            try saveCopy(named: name)
-        } catch { showError(error) }
+        guard canOrganize, let entry = activeEntry else { return }
+        editEntryName(.copy(entry))
     }
 
     @objc func moveBranch(_ sender: Any?) { chooseTarget(copy: false) }
