@@ -34,7 +34,7 @@ final class DocumentSession {
     private(set) var revision: Int64
     var onPageRename: ((String) -> Void)?
     let undo = UndoManager()
-    private struct View {
+    struct View {
         let editor: OutlineEditor
         let scroll: NSScrollView
     }
@@ -45,7 +45,7 @@ final class DocumentSession {
     var editors: [OutlineEditor] { views.map(\.editor) }
     var hasMultipleViews: Bool { views.count > 1 }
 
-    func duplicateView(from source: OutlineEditor) throws -> NSScrollView {
+    func duplicateView(from source: OutlineEditor) throws -> View {
         guard let original = views.first(where: { $0.editor === source }) else {
             throw WorkspaceStoreError.conflict
         }
@@ -58,7 +58,7 @@ final class DocumentSession {
         editor.openPane(from: source)
         views.append(view)
         assert(editor.outline === source.outline && editor.workspace === source.workspace)
-        return view.scroll
+        return view
     }
 
     func activate(_ target: OutlineEditor) {

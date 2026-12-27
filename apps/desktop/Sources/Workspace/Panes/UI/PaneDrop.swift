@@ -108,7 +108,7 @@ extension WorkspacePaneView {
                   let next = layout.geometry(in: paneBounds).frames[pane] else { return nil }
             return PaneDrop(action: .move(pane, id, edge), frames: [next], title: "여기로 이동")
         }
-        let open = document.flatMap { owner.panes.owner(of: $0) }
+        let open = document.flatMap { owner.panes.owner(of: $0, preferring: owner) }
         let existing = tab ?? (open?.window === owner ? open?.tab : nil)
         let action: PaneAction
         if let tab {

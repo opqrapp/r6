@@ -93,7 +93,7 @@ extension WorkspaceWindow {
               window?.isExcludedFromWindowsMenu == false, !importing,
               window?.attachedSheet == nil, editor?.canFollow != false else { return false }
         let id = hit.item.id.documentID
-        if let (owner, _) = panes.owner(of: id), owner !== self {
+        if let (owner, _) = panes.owner(of: id, preferring: self), owner !== self {
             return try owner.revealFindHit(hit)
         }
         let selection = findInputRange

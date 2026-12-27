@@ -86,7 +86,10 @@ extension WorkspaceWindow {
         }
 
         let closingSource = source.tabs.isEmpty && !creatingWindow
-        let documents: Set<String>? = closingSource ? nil : [content.session.id]
+        // A draft stays with this window while another tab still shows the document.
+        let stays = source.tabIDs.contains { panes.contents[$0]?.session === content.session }
+        let moving: Set<String> = stays ? [] : [content.session.id]
+        let documents = closingSource ? nil : moving
         guard commentUI.transferDrafts(to: target.commentUI, documents: documents) else {
             window?.subtitle = "두 창에 같은 댓글의 초안이 있습니다. 한쪽 초안을 정리한 뒤 다시 옮겨 주세요."
             return false

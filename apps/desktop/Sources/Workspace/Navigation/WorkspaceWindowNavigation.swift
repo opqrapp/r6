@@ -5,9 +5,10 @@ extension WorkspaceWindow {
 
     func saveForClose() throws {
         // Save conflicts must be resolved in a window that actually contains the document.
+        var saved = Set<String>()
         for id in paneLayout.tabIDs {
             guard let session = panes.contents[id]?.session else { throw WorkspaceIssue("열린 문서를 찾을 수 없습니다.") }
-            try saveSession(session)
+            if saved.insert(session.id).inserted { try saveSession(session) }
         }
         savePaneArchive()
         guard let editor, let currentID, let currentRevision, let row = editor.workspaceRowID else { return }
@@ -93,7 +94,7 @@ extension WorkspaceWindow {
 
     func openDestination(_ destination: SidebarDestination, keepOpen: Bool = false) throws {
         guard let id = destination.documentID else { throw WorkspaceIssue("즐겨찾기에 추가한 항목을 찾을 수 없습니다.") }
-        if let (target, _) = panes.owner(of: id), target !== self {
+        if let (target, _) = panes.owner(of: id, preferring: self), target !== self {
             try target.openDestination(destination, keepOpen: keepOpen)
             target.window?.makeKeyAndOrderFront(nil)
             return

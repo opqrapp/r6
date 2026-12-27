@@ -195,7 +195,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     private func show(_ next: DocumentSession, entries list: [WorkspaceEntry], reveal: Bool,
                       preview: Bool = false) throws {
         publishEntries(list)
-        if let (_, tab) = panes.owner(of: next.id) {
+        if let (_, tab) = panes.owner(of: next.id, preferring: self) {
             try replaceViews(with: next, resetting: tab)
             focusDocument(next.id, keep: !preview)
         } else {

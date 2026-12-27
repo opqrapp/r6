@@ -1,15 +1,23 @@
 import AppKit
 
-/// Each open document has one tab and one editor across all windows sharing this store.
+/// Each tab keeps its own editor and viewport as the shared session changes focus.
 @MainActor
 struct PaneContent {
     let session: DocumentSession
-    var editor: OutlineEditor { session.editor }
-    var scroll: NSScrollView { session.scroll }
+    let editor: OutlineEditor
+    let scroll: NSScrollView
 
-    init(_ session: DocumentSession) throws {
-        guard session.editors.count == 1 else { throw WorkspaceIssue("이미 열린 문서입니다.") }
+    init(_ session: DocumentSession, copying source: PaneContent? = nil) throws {
         self.session = session
+        if let source {
+            let view = try session.duplicateView(from: source.editor)
+            editor = view.editor
+            scroll = view.scroll
+        } else {
+            guard !session.hasMultipleViews else { throw WorkspaceIssue("이미 열린 문서입니다.") }
+            editor = session.editor
+            scroll = session.scroll
+        }
     }
 }
 
@@ -24,15 +32,28 @@ final class WorkspacePanes {
     var switching = false
 
     var sessions: [DocumentSession] {
-        contents.values.map(\.session)
+        var seen = Set<String>()
+        return contents.values.compactMap { seen.insert($0.session.id).inserted ? $0.session : nil }
     }
 
-    func owner(of document: String) -> (window: WorkspaceWindow, tab: UUID)? {
-        guard let tab = contents.first(where: { $0.value.session.id == document })?.key,
-              let window = primary?.paneWindows.first(where: { $0.paneLayout.group(for: tab) != nil }) else {
-            return nil
+    func owner(of document: String, preferring window: WorkspaceWindow? = nil)
+        -> (window: WorkspaceWindow, tab: UUID)? {
+        if let window, let tab = preferredTab(for: document, in: window.paneLayout) { return (window, tab) }
+        guard let primary else { return nil }
+        for other in primary.paneWindows where other !== window {
+            if let tab = preferredTab(for: document, in: other.paneLayout) { return (other, tab) }
         }
-        return (window, tab)
+        return nil
+    }
+
+    private func preferredTab(for document: String, in layout: PaneLayout) -> UUID? {
+        func matches(_ tab: PaneTab) -> Bool { contents[tab.id]?.session.id == document }
+        if let active = layout.activeGroup {
+            if contents[active.active]?.session.id == document { return active.active }
+            if let match = active.tabs.first(where: matches) { return match.id }
+        }
+        for group in layout.groups where contents[group.active]?.session.id == document { return group.active }
+        return layout.tabs.first(where: matches)?.id
     }
 
     func session(for document: String) -> DocumentSession? {
@@ -46,7 +67,10 @@ final class WorkspacePanes {
     func install(_ content: PaneContent, at id: UUID) {
         if let previous = contents[id], previous.editor !== content.editor { release(id) }
         idle.removeAll { $0.id == content.session.id && $0.editor.workspaceID == content.editor.workspaceID }
-        precondition(!contents.contains { $0.key != id && $0.value.session.id == content.session.id })
+        precondition(contents.allSatisfy { tab, other in
+            (tab == id || other.editor !== content.editor) &&
+                (other.session.id != content.session.id || other.session === content.session)
+        })
         contents[id] = content
     }
 
@@ -56,7 +80,7 @@ final class WorkspacePanes {
         contents[id] = nil
         let session = previous.session
         session.releaseView(previous.editor)
-        if !session.dirty {
+        if !session.dirty && !contents.values.contains(where: { $0.session === session }) {
             idle.append(session)
             if idle.count > 8 { idle.removeFirst() }
         }
@@ -120,10 +144,10 @@ extension WorkspaceWindow {
             guard let self, let session, let view, panes.contents[id]?.editor === view else { return }
             session.changed(change, from: view)
             keepTab(id)
-            if current === session {
-                clearFindHighlight()
-                commentUI.panel.quote?.refresh(in: view, change: change)
-                detail.presence.edited(change)
+            for owner in paneWindows where owner.current === session {
+                owner.clearFindHighlight()
+                if let editor = owner.editor { owner.commentUI.panel.quote?.refresh(in: editor, change: change) }
+                owner.detail.presence.edited(change)
             }
             findContentChanged()
             scheduleAutosave(session)
@@ -150,7 +174,7 @@ extension WorkspaceWindow {
 
     @discardableResult
     func focusDocument(_ id: String, keep: Bool = true) -> Bool {
-        guard let (owner, tab) = panes.owner(of: id) else { return false }
+        guard let (owner, tab) = panes.owner(of: id, preferring: self) else { return false }
         if keep { owner.keepTab(tab) }
         owner.activateTab(tab)
         if owner !== self { owner.window?.makeKeyAndOrderFront(nil) }
