@@ -67,7 +67,7 @@ final class PageCommandButton: WorkspaceButton {
         super.init(frame: NSRect(x: 0, y: 0, width: 186, height: 34))
         title = "새 페이지"
         setAccessibilityLabel(title)
-        setAccessibilityHelp("Return을 눌러 새 페이지를 만들고 여세요. Escape로 취소합니다.")
+        setAccessibilityHelp("Return을 눌러 새 페이지 제목을 입력하세요. Escape로 취소합니다.")
         isBordered = false
         image = NSImage(systemSymbolName: "doc.badge.plus", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(paletteColors: [.controlAccentColor]))

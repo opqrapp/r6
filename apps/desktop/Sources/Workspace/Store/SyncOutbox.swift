@@ -119,7 +119,8 @@ extension WorkspaceStore {
                 guard item.kind == .document, item.revision == 1, try !Self.hasDocumentScope(db) else {
                     throw WorkspaceStoreError.invalidEntry
                 }
-                return try insert(item, rows: nil)
+                let title = WorkspaceRow(depth: 0, content: [.init(type: .text, text: item.name)])
+                return try insert(item, rows: [title])
             }
             let result = try write(&edits)
             if let creation {
