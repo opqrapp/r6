@@ -3,6 +3,7 @@ import AppKit
 // The same item survives roster refreshes only while its popover is open.
 @MainActor
 final class InvitationStart: NSObject {
+    let attempt = UUID()
     let group: AccountOrganization
     let popover = InvitationPopover()
 
@@ -40,7 +41,7 @@ extension OrganizationSidebar {
         }
         popover.onSend = { [weak self, weak start] email, message in
             guard let self, let start, composing === start, !start.popover.isBusy else { return }
-            sendInvitation(email, message: message, to: group, from: start.popover)
+            sendInvitation(email, message: message, from: start)
         }
         let draft = invitationDrafts[group.id]
         popover.present(relativeTo: tree, rect: rect, organization: title(for: group), inviter: library.profile.email,
@@ -48,8 +49,9 @@ extension OrganizationSidebar {
         if !popover.isShown && composing === start { removeInvitationRow(start, returnFocus: false) }
     }
 
-    private func sendInvitation(_ email: String, message: String, to group: AccountOrganization,
-                                from popover: InvitationPopover) {
+    private func sendInvitation(_ email: String, message: String, from start: InvitationStart) {
+        let group = start.group
+        let popover = start.popover
         guard let panel, panel.controller?.isPanelVisible(.organizations) == true,
               let library = invitationLibrary, library === panel.explorerLibrary,
               canManage(group), canChange(group), let branch = branch(for: group) else {
@@ -66,8 +68,14 @@ extension OrganizationSidebar {
             return
         }
         popover.isBusy = true
+        let attempt = start.attempt
         panel.submitInline(.manage(.invite(email, message: message, to: group))) { [weak self, weak popover] error in
-            guard let self, let popover, composing?.popover === popover else { return }
+            guard let self else { return }
+            // Hiding the panel while sending stores this draft. Preserve any newer invitation.
+            if error == nil, invitationDrafts[group.id]?.attempt == attempt {
+                invitationDrafts[group.id] = nil
+            }
+            guard let popover, composing?.popover === popover else { return }
             if let error { popover.showError(error.localizedDescription) }
             else { dismissInvitation(keepingDraft: false, returnFocus: true) }
         }
@@ -78,7 +86,7 @@ extension OrganizationSidebar {
         let address = start.popover.emailField.stringValue
         let message = start.popover.messageField.string
         let hasDraft = keepingDraft && (!address.isEmpty || !message.isEmpty)
-        invitationDrafts[start.group.id] = hasDraft ? (address, message) : nil
+        invitationDrafts[start.group.id] = hasDraft ? (start.attempt, address, message) : nil
         removeInvitationRow(start, returnFocus: returnFocus)
     }
 

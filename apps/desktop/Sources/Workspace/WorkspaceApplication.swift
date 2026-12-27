@@ -322,8 +322,11 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         guard closing == nil, !session.restarting, NSApp.modalWindow == nil,
               SyncServer.canChoose, let source = SyncServer.current, target != source,
               readyToSwitchServer() else { return }
-        let drafts = windows.contains { $0.panel.organizations.hasInvitationDrafts }
-        guard target.confirmSwitch(from: source, forLink: forLink, discardingInvitations: drafts) else { return }
+        let sidebars = windows.map { $0.panel.organizations }
+        let alert = target.switchAlert(from: source, forLink: forLink,
+                                       discardingInvitations: sidebars.contains(where: \.hasInvitationDrafts),
+                                       discardingAgentEdits: sidebars.contains { !$0.agentEdits.isEmpty })
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
         closeForAccountChange(server: target)
     }
 

@@ -270,6 +270,9 @@ extension WorkspaceWindow {
         if sidebar.editing != nil || panel.organizations.draft != nil {
             return WorkspaceIssue("‘\(displayName)’에서 탐색기나 조직의 입력을 확정하거나 취소한 뒤 서버를 전환하세요.")
         }
+        if panes.contents.values.contains(where: { $0.editor.inlinePanel != nil }) {
+            return WorkspaceIssue("‘\(displayName)’에서 페이지 제목이나 첨부 설정 입력을 확정하거나 취소한 뒤 서버를 전환하세요.")
+        }
         if commentUI.hasDrafts {
             return WorkspaceIssue("‘\(displayName)’에서 작성 중인 댓글을 보내거나 초안을 지운 뒤 서버를 전환하세요.")
         }

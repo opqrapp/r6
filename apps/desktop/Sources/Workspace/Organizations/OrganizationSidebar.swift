@@ -12,7 +12,7 @@ final class OrganizationSidebar: NSView {
     }
     var agentEdits: [String: PendingAgentEdits] = [:]
     var composing: InvitationStart?
-    var invitationDrafts: [String: (email: String, message: String)] = [:]
+    var invitationDrafts: [String: (attempt: UUID, email: String, message: String)] = [:]
     weak var invitationLibrary: WorkspaceLibrary?
     private(set) var offline = false
 
