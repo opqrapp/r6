@@ -47,7 +47,7 @@ final class QuickMoveField: NSSearchField, NSSearchFieldDelegate {
     init() {
         super.init(frame: .zero)
         placeholderString = "모든 워크스페이스에서 찾기"
-        font = .systemFont(ofSize: 13)
+        font = .r6Font(ofSize: 13)
         toolTip = "찾기 (⌘K)"
         setAccessibilityLabel("모든 워크스페이스에서 찾기")
         delegate = self

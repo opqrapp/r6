@@ -11,6 +11,7 @@ extension WorkspaceWindow {
         let alert = NSAlert()
         alert.messageText = title
         let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        input.font = .r6Font()
         input.stringValue = initial
         input.setAccessibilityLabel("이름")
         alert.accessoryView = input
@@ -26,6 +27,7 @@ extension WorkspaceWindow {
         let alert = NSAlert()
         alert.messageText = title
         let menu = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 310, height: 28))
+        menu.font = .r6Font()
         for option in options { menu.menu?.addItem(withTitle: option, action: nil, keyEquivalent: "") }
         menu.selectItem(at: 0)
         alert.accessoryView = menu
@@ -243,7 +245,7 @@ extension WorkspaceWindow {
         importing = true
         let sheet = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 84),
                             styleMask: .titled, backing: .buffered, defer: false)
-        let label = NSTextField(labelWithString: "가져오는 중 · " + source.lastPathComponent)
+        let label = NSTextField.r6Label("가져오는 중 · " + source.lastPathComponent)
         label.frame = NSRect(x: 22, y: 43, width: 316, height: 22)
         label.lineBreakMode = .byTruncatingMiddle
         let progress = NSProgressIndicator(frame: NSRect(x: 22, y: 16, width: 316, height: 18))

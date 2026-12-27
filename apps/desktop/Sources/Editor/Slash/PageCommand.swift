@@ -111,7 +111,7 @@ final class PageCommandButton: WorkspaceButton {
         shape.stroke()
         image?.draw(in: NSRect(x: 11, y: 8, width: 18, height: 18))
         title.draw(at: NSPoint(x: 36, y: 9), withAttributes: [
-            .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor
+            .font: NSFont.r6Font(ofSize: 13, weight: .medium), .foregroundColor: NSColor.labelColor
         ])
         "/page  ↩".draw(at: NSPoint(x: 110, y: 9), withAttributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor

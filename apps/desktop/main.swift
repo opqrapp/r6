@@ -53,11 +53,11 @@ app.delegate = workspaceApp
 app.setActivationPolicy(.regular)
 precondition(NSDocumentController.shared === documents)
 documents.autosavingDelay = 2
-let menus = NSMenu()
+let menus = NSMenu.r6Menu()
 
 @MainActor
 func menu(_ title: String) -> NSMenu {
-    let menu = NSMenu(title: title)
+    let menu = NSMenu.r6Menu(title: title)
     menus.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
     return menu
 }

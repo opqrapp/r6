@@ -18,7 +18,7 @@ final class WorkspaceTabBar: NSView {
     init() {
         super.init(frame: .zero)
         name.textColor = .secondaryLabelColor
-        name.font = .systemFont(ofSize: 12, weight: .medium)
+        name.font = .r6Font(ofSize: 12, weight: .medium)
         name.lineBreakMode = .byTruncatingTail
         name.maximumNumberOfLines = 1
         preview.isHidden = true

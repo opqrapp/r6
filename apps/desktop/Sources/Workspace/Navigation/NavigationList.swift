@@ -119,7 +119,7 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
     override func menu(for event: NSEvent) -> NSMenu? {
         let row = event.type == .keyDown ? selectedRow : row(at: convert(event.locationInWindow, from: nil))
         guard let item = item(at: row), let controller = panel?.controller else { return nil }
-        let menu = NSMenu()
+        let menu = NSMenu.r6Menu()
         menu.autoenablesItems = false
         func add(_ title: String, _ action: Selector, enabled: Bool = true) {
             let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: "")

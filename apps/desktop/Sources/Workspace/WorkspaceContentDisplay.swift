@@ -19,7 +19,7 @@ extension WorkspacePart {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
         let label = NSAttributedString(string: title, attributes: [
-            .font: NSFont.systemFont(ofSize: 17, weight: .medium),
+            .font: NSFont.r6Font(ofSize: 17, weight: .medium),
             .foregroundColor: NSColor.linkColor,
             .underlineStyle: NSUnderlineStyle.single.rawValue,
             .paragraphStyle: style
@@ -51,7 +51,7 @@ extension WorkspacePart {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingMiddle
         let label = NSAttributedString(string: caption ?? name ?? "첨부",
-                                       attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
+                                       attributes: [.font: NSFont.r6Font(ofSize: 13, weight: .medium),
                                                     .foregroundColor: NSColor.labelColor, .paragraphStyle: style])
         let size = preview?.size ?? .zero
         let natural = preview == nil ? min(250, ceil(label.size().width) + 36) : 190
@@ -85,9 +85,10 @@ extension WorkspacePart {
         let nameField = NSTextField(string: name ?? "")
         let widthField = NSTextField(string: width.map(String.init) ?? "")
         let captionField = NSTextField(string: caption ?? "")
-        let grid = NSGridView(views: [[NSTextField(labelWithString: "표시 이름"), nameField],
-                                      [NSTextField(labelWithString: "너비"), widthField],
-                                      [NSTextField(labelWithString: "설명"), captionField]])
+        for field in [nameField, widthField, captionField] { field.font = .r6Font() }
+        let grid = NSGridView(views: [[NSTextField.r6Label("표시 이름"), nameField],
+                                      [NSTextField.r6Label("너비"), widthField],
+                                      [NSTextField.r6Label("설명"), captionField]])
         grid.column(at: 1).width = 235
         grid.frame.size = grid.fittingSize
         alert.accessoryView = grid

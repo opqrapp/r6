@@ -24,6 +24,7 @@ func checkPaneTabLabels() throws {
     precondition(header.toolTip == owner.path(a) + " · 임시 탭")
     precondition(header.accessibilityLabel()?.contains("임시 탭") == true)
     precondition(CTFontGetMatrix(header.title.font!).c > 0)
+    checkAppFont(header.title.font, size: 13, hangul: "NanumSquareNeo-cBd")
     let editor = owner.editor!
     func clickTitle(_ count: Int) {
         let point = header.convert(CGPoint(x: 20, y: 16), to: nil)
@@ -66,6 +67,7 @@ func checkPaneTabLabels() throws {
                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                                    clickCount: 1, pressure: 1)!
     let menu = header.menu(for: click)
+    checkAppFont(menu?.font, size: NSFont.systemFontSize, hangul: "NanumSquareNeo-bRg")
     precondition(menu?.items.contains { $0.title.contains("번 탭으로 이동") } == true)
     precondition(owner.paneLayout.activeTab?.id == first.id)
     window.contentView?.layoutSubtreeIfNeeded()

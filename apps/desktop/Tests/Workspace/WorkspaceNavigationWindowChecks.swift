@@ -177,6 +177,7 @@ private func checkPinHeader(_ controller: WorkspaceWindow) {
     let selected = panel.tree.selection
     let editor = controller.editor
     precondition(!header.isHidden && !arrow.isHidden && !hint.isHidden && panel.search.isHidden)
+    precondition(hint.frame.width >= hint.intrinsicContentSize.width)
     precondition(panel.bounds.maxX - point.x == SidebarTree.disclosureInset)
     precondition(panel.hitTest(panel.convert(point, to: panel.superview)) === header)
     header.performClick(nil)
@@ -241,6 +242,7 @@ private func checkQuickMove(_ controller: WorkspaceWindow) async throws {
     precondition(panel.list.isHiddenOrHasHiddenAncestor)
     let field = search.currentEditor() as! NSTextView
     precondition(field === search.input)
+    checkAppFont(field.font, size: 13, hangul: "NanumSquareNeo-bRg")
     let here = NSRange(location: NSNotFound, length: 0)
     field.setMarkedText("값", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
     for selector in [#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:))] {

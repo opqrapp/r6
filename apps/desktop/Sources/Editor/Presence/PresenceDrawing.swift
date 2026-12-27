@@ -241,7 +241,7 @@ extension OutlineEditor {
                                                                     .paragraphStyle: style])
     }
 
-    private static let tagFont = NSFont.systemFont(ofSize: 11, weight: .medium)
+    private static let tagFont = NSFont.r6Font(ofSize: 11, weight: .medium)
 
     private static func tagWidth(_ title: String) -> CGFloat {
         max(18, ceil(title.size(withAttributes: [.font: tagFont]).width) + 12)

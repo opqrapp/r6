@@ -84,6 +84,7 @@ extension OutlineEditor {
         activateClickedPane()
         guard let (hit, part) = attachment(at: convert(event.locationInWindow, from: nil)) else {
             let menu = super.menu(for: event) ?? NSMenu()
+            menu.font = .r6Font(ofSize: menu.font.pointSize)
             if let controller = window?.windowController as? WorkspaceWindow, controller.commentUI.anchor != nil {
                 menu.insertItem(.separator(), at: 0)
                 let item = menu.insertItem(withTitle: "댓글 추가", action: #selector(controller.addComment(_:)),
@@ -95,7 +96,7 @@ extension OutlineEditor {
         }
         guard let index = finishComposition(mapping: NSRange(location: hit, length: 1))?.location,
               let storage = textStorage, workspace?.part(in: storage, at: index) == part else { return nil }
-        let menu = NSMenu()
+        let menu = NSMenu.r6Menu()
         let page = workspace?.pageTitle(for: part) != nil
         var actions = [(page ? "페이지 열기" : "첨부 열기", #selector(openPart(_:)))]
         if isEditable && !page { actions.append(("표시 설정…", #selector(editPart(_:)))) }

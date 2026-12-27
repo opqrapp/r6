@@ -36,7 +36,7 @@ final class NavigationSidebar: NSVisualEffectView {
         material = .sidebar
         blendingMode = .behindWindow
         updateName(name)
-        title.font = .systemFont(ofSize: 14, weight: .semibold)
+        title.font = .r6Font(ofSize: 14, weight: .semibold)
         refresh.isBordered = false
         refresh.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
         refresh.imagePosition = .imageOnly
@@ -48,14 +48,14 @@ final class NavigationSidebar: NSVisualEffectView {
         shares.imagePosition = .imageLeading
         shares.isBordered = false
         shares.alignment = .left
-        shares.font = .systemFont(ofSize: 12, weight: .medium)
+        shares.font = .r6Font(ofSize: 12, weight: .medium)
         shares.contentTintColor = .controlAccentColor
         shares.title = ""
         shares.isHidden = true
         shares.target = self
         shares.action = #selector(showShares)
-        tree.onOrganizationMenu = { [weak self] in self?.organizationMenu(for: $0) ?? NSMenu() }
-        tree.onWorkspaceMenu = { [weak self] in self?.workspaceMenu(for: $0) ?? NSMenu() }
+        tree.onOrganizationMenu = { [weak self] in self?.organizationMenu(for: $0) ?? NSMenu.r6Menu() }
+        tree.onWorkspaceMenu = { [weak self] in self?.workspaceMenu(for: $0) ?? NSMenu.r6Menu() }
         find.panel = self
         list.panel = self
         organizations.panel = self
@@ -73,7 +73,7 @@ final class NavigationSidebar: NSVisualEffectView {
         disclosure.setAccessibilityElement(false)
         divider.boxType = .separator
         divider.setAccessibilityElement(false)
-        hint.font = .systemFont(ofSize: 12)
+        hint.font = .r6Font(ofSize: 12)
         hint.textColor = .secondaryLabelColor
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -118,7 +118,8 @@ final class NavigationSidebar: NSVisualEffectView {
         list.sizeLastColumnToFit()
         y += height
         if !hint.isHidden {
-            let inset = left + SidebarLayout.indent
+            let space = w - left - hint.intrinsicContentSize.width
+            let inset = max(left, min(left + SidebarLayout.indent, space))
             hint.frame = NSRect(x: inset, y: y + 3, width: max(0, w - inset - left), height: 19)
             y += SidebarLayout.rowHeight
         }

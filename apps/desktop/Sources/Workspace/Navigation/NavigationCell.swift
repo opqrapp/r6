@@ -16,7 +16,7 @@ final class NavigationCell: NSTableCellView {
             addSubview(label)
         }
         path.textColor = .secondaryLabelColor
-        path.font = .systemFont(ofSize: 11)
+        path.font = .r6Font(ofSize: 11)
         icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
         addSubview(icon)
     }
@@ -38,7 +38,7 @@ final class NavigationCell: NSTableCellView {
         icon.image = NSImage(systemSymbolName: missing ? "exclamationmark.triangle" : symbol,
                              accessibilityDescription: nil)
         icon.contentTintColor = missing ? .systemOrange : current ? .controlAccentColor : .secondaryLabelColor
-        name.font = .systemFont(ofSize: 13, weight: current ? .semibold : .regular)
+        name.font = .r6Font(ofSize: 13, weight: current ? .semibold : .regular)
         name.textColor = missing ? .secondaryLabelColor : .labelColor
         name.stringValue = item.title
         path.stringValue = item.pinSubtitle ?? item.path

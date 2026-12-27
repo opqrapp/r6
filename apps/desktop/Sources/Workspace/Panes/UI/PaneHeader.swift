@@ -103,14 +103,14 @@ final class PaneHeader: NSView {
         self.active = active
         if isTab {
             title.textColor = active ? .labelColor : .secondaryLabelColor
-            let font = NSFont.systemFont(ofSize: 13, weight: active ? .semibold : .regular)
+            let font = NSFont.r6Font(ofSize: 13, weight: active ? .semibold : .regular)
             // The system italic face leaves Hangul fallback glyphs upright.
             var slant = CGAffineTransform(a: 1, b: 0, c: 0.22, d: 1, tx: 0, ty: 0)
             title.font = preview ? CTFontCreateCopyWithAttributes(font, 0, &slant, nil) : font
         } else {
             title.isHidden = singlePane
             title.textColor = .labelColor
-            title.font = .systemFont(ofSize: 11.5, weight: .medium)
+            title.font = .r6Font(ofSize: 11.5, weight: .medium)
             let zoom = buttons[2]
             zoom.isEnabled = !singlePane || zoomed
             if zoomed { zoom.show("arrow.down.right.and.arrow.up.left", "확대 해제") }

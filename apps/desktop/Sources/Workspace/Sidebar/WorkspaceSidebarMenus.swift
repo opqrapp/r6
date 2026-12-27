@@ -4,7 +4,7 @@ extension WorkspaceSidebar {
     func contextMenu(row: Int) -> NSMenu {
         let node = node(at: row)
         if let organization = node as? SidebarOrganization {
-            return onOrganizationMenu?(organization.id) ?? NSMenu()
+            return onOrganizationMenu?(organization.id) ?? NSMenu.r6Menu()
         }
         if let space = node as? SidebarSpace { return spaceMenu(space) }
         if let item = node as? SidebarItem, let space = item.space {
@@ -12,7 +12,7 @@ extension WorkspaceSidebar {
         }
         // Only the standalone tree has an unambiguous destination for blank-area clicks.
         if node == nil, activeSpaceID == nil { return menu(in: active) }
-        return NSMenu()
+        return NSMenu.r6Menu()
     }
 
     func spaceMenu(_ space: SidebarSpace) -> NSMenu {
@@ -43,7 +43,7 @@ extension WorkspaceSidebar {
     }
 
     private func menu(in space: SidebarSpace, item: SidebarItem? = nil) -> NSMenu {
-        let menu = NSMenu()
+        let menu = NSMenu.r6Menu()
         menu.autoenablesItems = false
         func add(_ title: String, _ symbol: String, _ action: WorkspaceAction, enabled: Bool = true) {
             let option = menu.addItem(withTitle: title, action: #selector(invoke(_:)), keyEquivalent: "")

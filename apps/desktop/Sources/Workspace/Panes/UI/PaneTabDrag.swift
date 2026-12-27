@@ -86,7 +86,7 @@ final class PaneTabDrag {
     private func showBadge(_ text: String, at point: CGPoint) {
         if badge == nil {
             let label = NSTextField(labelWithString: text)
-            label.font = .systemFont(ofSize: 12, weight: .medium)
+            label.font = .r6Font(ofSize: 12, weight: .medium)
             label.textColor = .white
             label.sizeToFit()
             label.setFrameOrigin(CGPoint(x: 10, y: 6))

@@ -171,7 +171,7 @@ extension WorkspaceWindow {
 
     private func chooseTabDocument() {
         let bar = paneView.tabBar
-        let menu = NSMenu()
+        let menu = NSMenu.r6Menu()
         for entry in entries where entry.kind == .document {
             let item = menu.addItem(withTitle: path(entry), action: #selector(pickTabDocument(_:)), keyEquivalent: "")
             item.target = self

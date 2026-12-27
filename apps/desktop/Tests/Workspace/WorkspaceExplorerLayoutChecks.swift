@@ -34,7 +34,8 @@ func checkExplorerLayout(_ panel: NavigationSidebar) {
         precondition(!view.isHiddenOrHasHiddenAncestor && icon.image != nil)
         precondition(frame(view).height == 26 && frame(icon).minX == iconX && frame(label).minX == iconX + 24)
         if iconX == 16 {
-            precondition(label.font == .systemFont(ofSize: 13, weight: .semibold) && label.textColor == .labelColor)
+            precondition(label.font == .r6Font(ofSize: 13, weight: .semibold) && label.textColor == .labelColor)
+            checkAppFont(label.font, size: 13, hangul: "NanumSquareNeo-cBd")
         }
     }
 

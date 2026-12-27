@@ -90,7 +90,7 @@ final class PresenceAvatars: NSView {
 
     @objc private func showMenu(_ sender: NSButton) {
         guard let presence, let account = presence.account else { return }
-        let menu = NSMenu()
+        let menu = NSMenu.r6Menu()
         menu.autoenablesItems = false
         let me = "\(account.email) · 나 · \(account.roleTitle)"
         menu.addItem(withTitle: me, action: nil, keyEquivalent: "").isEnabled = false
@@ -152,7 +152,7 @@ private final class PresenceAvatar: NSButton {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingTail
-        let font = NSFont.systemFont(ofSize: clientID == nil && title.count > 2 ? 9 : (following ? 10 : 12),
+        let font = NSFont.r6Font(ofSize: clientID == nil && title.count > 2 ? 9 : (following ? 10 : 12),
                                      weight: .semibold)
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white,
                                                   .paragraphStyle: paragraph]

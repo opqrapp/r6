@@ -27,7 +27,7 @@ extension NSAlert {
         field.isEditable = true
         field.isBezeled = true
         field.bezelStyle = .roundedBezel
-        field.font = .systemFont(ofSize: 14)
+        field.font = .r6Font(ofSize: 14)
         field.stringValue = value
         field.placeholderString = placeholder
         field.setAccessibilityLabel(placeholder)
@@ -54,7 +54,7 @@ extension NavigationSidebar {
     }
 
     func organizationMenu(for id: String) -> NSMenu {
-        let menu = NSMenu()
+        let menu = NSMenu.r6Menu()
         guard let library = explorerLibrary, library.profile.managedOrganization(id) != nil else { return menu }
         menu.autoenablesItems = false
         addExplorerItem(menu, "새 워크스페이스…", "rectangle.stack.badge.plus",
@@ -65,7 +65,7 @@ extension NavigationSidebar {
     }
 
     func workspaceMenu(for choice: WorkspaceChoice) -> NSMenu {
-        let menu = NSMenu()
+        let menu = NSMenu.r6Menu()
         menu.autoenablesItems = false
         let online = explorerLibrary?.offline == false
         let canOpen = choice.copy?.remoteID != nil ||
@@ -185,6 +185,7 @@ extension NavigationSidebar {
         }
         alert.informativeText = "문서와 첨부 파일을 함께 복원할 워크스페이스를 선택하세요."
         let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 286, height: 26))
+        picker.font = .r6Font()
         picker.setAccessibilityLabel("복원할 워크스페이스")
         for remote in deleted {
             let item = NSMenuItem(title: remote.name, action: nil, keyEquivalent: "")

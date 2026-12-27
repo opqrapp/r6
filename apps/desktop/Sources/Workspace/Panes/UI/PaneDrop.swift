@@ -38,7 +38,7 @@ final class PanePreview: NSView {
         }
         guard let target = drop.frames.first, !drop.title.isEmpty else { return }
         let label = NSAttributedString(string: drop.title, attributes: [.foregroundColor: NSColor.white,
-                                                                        .font: NSFont.systemFont(ofSize: 12, weight: .medium)])
+                                                                        .font: NSFont.r6Font(ofSize: 12, weight: .medium)])
         let size = label.size()
         let x = min(max(target.midX - size.width / 2, 10), bounds.width - size.width - 10)
         let y = max(8, target.midY - size.height / 2)
