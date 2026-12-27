@@ -32,8 +32,8 @@ while [[ $# -gt 0 ]]; do
 done
 source ./script/dev_worktree.sh
 if [[ $with_sync == true || $mode == --stop ]]; then
-  if [[ $linked_dev == false ]]; then
-    echo "--with-sync와 --stop은 추가 워크트리의 dev 앱에서만 사용할 수 있습니다." >&2
+  if [[ $linked_dev == false && $mode != --verify ]]; then
+    echo "로컬 앱에서 --with-sync와 --stop은 추가 워크트리에서만 사용할 수 있습니다." >&2
     exit 2
   fi
   [[ $mode != --stop || $with_sync == false ]] || usage
@@ -58,8 +58,15 @@ if [[ $mode == --stop ]]; then
   fi
   exit 0
 fi
-if [[ $linked_dev == true ]]; then
-  identifier="$identifier.$(worktree_dev_id)"
+profile_id=
+if [[ $mode == --verify ]]; then
+  ./script/ui-vm start
+  profile_id=$(uuidgen)
+elif [[ $linked_dev == true ]]; then
+  profile_id=$(worktree_dev_id)
+fi
+if [[ -n $profile_id ]]; then
+  identifier="$identifier.$profile_id"
   if [[ $with_sync == true ]]; then
     identifier="$identifier.sync"
     bundle="$sync_bundle"
@@ -67,8 +74,16 @@ if [[ $linked_dev == true ]]; then
   fi
   name="$name · ${PWD##*/}"
 fi
+if [[ $mode == --verify ]]; then
+  # Leave the host's app and its running helper untouched.
+  mkdir -p .build
+  stage=$(mktemp -d "$PWD/.build/verify.XXXXXXXX")
+  trap 'find "$stage" -depth -delete' EXIT
+  bundle="$stage/Dev.app"
+else
+  stop_app "$bundle"
+fi
 binary="$bundle/Contents/MacOS/r6"
-stop_app "$bundle"
 ./script/build_core.sh
 
 source ./script/swift_sources.sh
@@ -93,7 +108,7 @@ info="$bundle/Contents/Info.plist"
 cp apps/desktop/Info.plist "$info"
 plutil -replace CFBundleIdentifier -string "$identifier" "$info"
 scheme=r6-dev
-if [[ $linked_dev == true ]]; then scheme="r6-$(echo "$identifier" | tr '[:upper:]' '[:lower:]')"; fi
+if [[ -n $profile_id ]]; then scheme="r6-$(echo "$identifier" | tr '[:upper:]' '[:lower:]')"; fi
 plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes -json "[\"$scheme\"]" "$info"
 plutil -replace CFBundleName -string "$name" "$info"
 plutil -replace CFBundleDisplayName -string "$name" "$info"
@@ -101,7 +116,7 @@ for type in 0 1; do
   plutil -replace "CFBundleDocumentTypes.$type.LSHandlerRank" -string Alternate "$info"
 done
 cp .build/r6 "$binary"
-if [[ $linked_dev == true ]]; then
+if [[ -n $profile_id ]]; then
   helper="$bundle/Contents/Helpers/r6-sync-server"
   mkdir -p "$bundle/Contents/Helpers"
   (cd apps/server && go build -o "$helper" .)
@@ -112,19 +127,11 @@ codesign --force --sign - "$bundle"
 touch "$bundle"
 case "$mode" in
   --build) exit ;;
+  --verify) ./script/ui-vm app "$bundle"; exit ;;
   --debug) exec lldb -- "$binary" ;;
 esac
 /usr/bin/open -n "$bundle"
 case "$mode" in
-  --verify)
-    sleep 1
-    pids=$(binary_pids "$binary")
-    [[ -n "$pids" ]] || { echo "$name 실행을 확인하지 못했습니다." >&2; exit 1; }
-    if [[ $linked_dev == true ]]; then
-      server_pids=$(binary_pids "$helper")
-      [[ -n "$server_pids" ]] || { echo "$name 전용 서버 실행을 확인하지 못했습니다." >&2; exit 1; }
-    fi
-    echo "$pids" ;;
   --logs) /usr/bin/log stream --info --style compact --predicate "processImagePath == \"$binary\"" ;;
   --telemetry) /usr/bin/log stream --info --style compact --predicate "subsystem == \"$identifier\"" ;;
 esac
