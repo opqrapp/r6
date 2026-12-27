@@ -19,7 +19,7 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         intercellSpacing = .zero
         rowHeight = SidebarLayout.rowHeight
         allowsEmptySelection = true
-        setAccessibilityLabel("바로가기")
+        setAccessibilityLabel("즐겨찾기")
         dataSource = self
         delegate = self
         target = self
@@ -132,7 +132,7 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         menu.items.last?.tag = 1
         menu.addItem(.separator())
         let pinned = controller.navigation.pins.contains(item.target)
-        add(pinned ? "바로가기에서 해제" : "바로가기에 추가", #selector(togglePin(_:)))
+        add(pinned ? "즐겨찾기에서 제거" : "즐겨찾기에 추가", #selector(togglePin(_:)))
         return menu
     }
 

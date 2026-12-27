@@ -160,16 +160,16 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
 
     guard let target = visibleExplorerSpace(tree, id: home)?.items[homeDoc] else { throw SyncFailure.invalid }
     let menu = sidebar.contextMenu(row: tree.row(forItem: target))
-    let pin = menu.indexOfItem(withTitle: "바로가기에 추가")
+    let pin = menu.indexOfItem(withTitle: "즐겨찾기에 추가")
     guard pin >= 0, menu.items[pin].isEnabled, first.remoteID == second else {
-        throw WorkspaceIssue("다른 조직의 문서를 오른쪽 클릭해도 바로가기에 추가할 수 없습니다.")
+        throw WorkspaceIssue("다른 조직의 문서를 오른쪽 클릭해도 즐겨찾기에 추가할 수 없습니다.")
     }
     menu.performActionForItem(at: pin)
     await application.operation?.value
     await application.catalogRefresh?.value
     try verifyWindow(home)
     guard first.navigation.pins == [.document(homeDoc)] else {
-        throw WorkspaceIssue("오른쪽 클릭한 문서가 해당 조직의 바로가기에 추가되지 않았습니다.")
+        throw WorkspaceIssue("오른쪽 클릭한 문서가 해당 조직의 즐겨찾기에 추가되지 않았습니다.")
     }
     first.togglePin(.document(homeDoc))
     try await checkPreviewNameEntry(application, owner: first, destination: second)

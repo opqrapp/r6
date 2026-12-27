@@ -67,8 +67,41 @@ func checkEditorNavigation() throws {
     editor.redo(nil)
     let redone = try editor.workspaceRows()
     precondition(redone == committed && changes == [other.id, nil, branch.id, nil])
+    try checkAncestorNavigation(in: editor)
     try checkCenteredRow()
     print("워크스페이스 가지 집중, 접힘 복원, 조합과 실행 취소 통과")
+}
+
+@MainActor
+private func checkAncestorNavigation(in editor: OutlineEditor) throws {
+    let path = ["회의록", "결정", "담당자", "일정"].enumerated().map {
+        WorkspaceRow(depth: $0.offset, content: [.init(type: .text, text: $0.element)])
+    }
+    let other = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "결정")])
+    try editor.loadWorkspace(path + [other])
+    precondition(editor.focusedPath.isEmpty)
+    editor.collapseCompletely(nil)
+    try editor.navigate(to: path[3].id)
+    var changes: [String?] = []
+    editor.onFocusChange = { [weak editor] in changes.append(editor?.focusedWorkspaceRow?.id) }
+    for invalid in [other.id, path[3].id, UUID().uuidString] {
+        editor.returnToAncestor(invalid)
+        precondition(editor.focusedPath == path && changes.isEmpty)
+    }
+
+    editor.setMarkedText("새", selectedRange: NSRange(location: 1, length: 0),
+                         replacementRange: NSRange(location: NSNotFound, length: 0))
+    editor.returnToAncestor(path[1].id)
+    precondition(changes == [path[1].id] && editor.focusedPath == Array(path.prefix(2)))
+    precondition(editor.string == "결정\n담당자" && editor.workspaceRowID == path[2].id)
+    let saved = try editor.workspaceRows()
+    precondition(!editor.hasMarkedText() && saved[3].content.first?.text == "새일정")
+
+    editor.returnToAncestor(path[0].id)
+    precondition(editor.string == "회의록\n결정" && editor.workspaceRowID == path[1].id)
+    editor.goHome(nil)
+    precondition(editor.focusedPath.isEmpty && editor.workspaceRowID == path[0].id)
+    precondition(changes == [path[1].id, path[0].id, nil])
 }
 
 @MainActor

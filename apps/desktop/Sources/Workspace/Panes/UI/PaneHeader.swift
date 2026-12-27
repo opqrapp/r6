@@ -31,6 +31,8 @@ final class PaneHeader: NSView {
     let id: UUID
     let isTab: Bool
     let title = NSTextField(labelWithString: "")
+    let breadcrumb: PaneBreadcrumb?
+    private(set) var singlePane = false
     private var active = false
     private var hover = false
     private var tabDescription = ""
@@ -46,8 +48,10 @@ final class PaneHeader: NSView {
         self.id = id
         self.host = host
         isTab = tab
+        breadcrumb = tab ? nil : PaneBreadcrumb(id, in: host, current: title)
         super.init(frame: .zero)
-        addSubview(title)
+        if let breadcrumb { addSubview(breadcrumb) }
+        else { addSubview(title) }
         title.lineBreakMode = .byTruncatingTail
         title.maximumNumberOfLines = 1
         title.setAccessibilityElement(false)
@@ -81,7 +85,16 @@ final class PaneHeader: NSView {
         tabDescription = label.path + (panelCount > 1 ? " · 패널 \(panelCount)개" : "")
         if preview { tabDescription += " · 임시 탭" }
         title.lineBreakMode = label.lineBreak
-        show(label.title, active: owner.paneLayout.activeTab?.id == id, preview: preview)
+        active = owner.paneLayout.activeTab?.id == id
+        title.textColor = active ? .labelColor : .secondaryLabelColor
+        let font = NSFont.r6Font(ofSize: 13, weight: active ? .semibold : .regular)
+        // The system italic face leaves Hangul fallback glyphs upright.
+        var slant = CGAffineTransform(a: 1, b: 0, c: 0.22, d: 1, tx: 0, ty: 0)
+        title.font = preview ? CTFontCreateCopyWithAttributes(font, 0, &slant, nil) : font
+        title.stringValue = label.title
+        setAccessibilitySelected(active)
+        needsDisplay = true
+        needsLayout = true
         updateTabStatus(tab, in: owner)
     }
 
@@ -99,26 +112,14 @@ final class PaneHeader: NSView {
         }
     }
 
-    func show(_ name: String, active: Bool, preview: Bool = false, singlePane: Bool = false, zoomed: Bool = false) {
+    func showPane(active: Bool, singlePane: Bool, zoomed: Bool) {
+        assert(!isTab)
         self.active = active
-        if isTab {
-            title.textColor = active ? .labelColor : .secondaryLabelColor
-            let font = NSFont.r6Font(ofSize: 13, weight: active ? .semibold : .regular)
-            // The system italic face leaves Hangul fallback glyphs upright.
-            var slant = CGAffineTransform(a: 1, b: 0, c: 0.22, d: 1, tx: 0, ty: 0)
-            title.font = preview ? CTFontCreateCopyWithAttributes(font, 0, &slant, nil) : font
-        } else {
-            title.isHidden = singlePane
-            title.textColor = .labelColor
-            title.font = .r6Font(ofSize: 11.5, weight: .medium)
-            let zoom = buttons[2]
-            zoom.isEnabled = !singlePane || zoomed
-            if zoomed { zoom.show("arrow.down.right.and.arrow.up.left", "확대 해제") }
-            else { zoom.show("arrow.up.left.and.arrow.down.right", "확대") }
-            toolTip = name
-            setAccessibilityLabel("패널 " + name)
-        }
-        title.stringValue = name
+        self.singlePane = singlePane
+        let zoom = buttons[2]
+        zoom.isEnabled = !singlePane || zoomed
+        if zoomed { zoom.show("arrow.down.right.and.arrow.up.left", "확대 해제") }
+        else { zoom.show("arrow.up.left.and.arrow.down.right", "확대") }
         setAccessibilitySelected(active)
         needsDisplay = true
         needsLayout = true
@@ -139,7 +140,7 @@ final class PaneHeader: NSView {
             right -= 23
             button.frame = CGRect(x: right, y: 1, width: 23, height: bounds.height - 2)
         }
-        title.frame = CGRect(x: 10, y: (bounds.height - 16) / 2, width: max(0, right - 14), height: 17)
+        breadcrumb?.frame = CGRect(x: 5, y: 0, width: max(0, right - 9), height: bounds.height)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -147,9 +148,10 @@ final class PaneHeader: NSView {
             PaneTabFrame(bounds: bounds).draw(active: active, hover: hover, status: tabStatus)
             return
         }
-        guard !title.isHidden, active else { return }
-        NSColor.systemBlue.setFill()
-        CGRect(x: 0, y: bounds.height - 2, width: bounds.width, height: 2).fill()
+        let highlight = active && !singlePane
+        let height: CGFloat = highlight ? 2 : 1
+        (highlight ? NSColor.systemBlue : NSColor.separatorColor).setFill()
+        CGRect(x: 0, y: bounds.height - height, width: bounds.width, height: height).fill()
     }
 
     override func mouseEntered(with event: NSEvent) { setHover(true) }
@@ -162,8 +164,8 @@ final class PaneHeader: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-        let view = super.hitTest(point)
-        return view === title ? self : view
+        guard let view = super.hitTest(point) else { return nil }
+        return view === title || view === breadcrumb ? self : view
     }
 
     // The strip overlaps the native title bar. Only its empty space should move the window.

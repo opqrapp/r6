@@ -124,12 +124,12 @@ func checkWorkspaceNavigationWindow() async throws {
     let selection = local.selectedRange()
     do {
         try controller.openDestination(panel.pins.last!)
-        preconditionFailure("저장 실패 후 바로가기를 열었습니다.")
+        preconditionFailure("저장 실패 후 즐겨찾기 항목을 열었습니다.")
     } catch WorkspaceStoreError.conflict {}
     precondition(controller.editor === local && local.string.contains("초안") && local.selectedRange() == selection)
     precondition(window.isDocumentEdited && controller.currentID == b.id && controller.currentTarget == first)
     checkExplorerLayout(restored.panel)
-    print("사이드바 아이콘 전환, 바로가기 순서와 원본 보존, 패널 복귀, 한글 검색, 가지 이동과 저장 충돌 통과")
+    print("사이드바 아이콘 전환, 즐겨찾기 순서와 원본 보존, 패널 복귀, 한글 검색, 가지 이동과 저장 충돌 통과")
 }
 
 @MainActor
@@ -139,6 +139,8 @@ private func checkPinHeader(_ controller: WorkspaceWindow) {
     let header = panes.pinHeader
     let selected = panel.tree.selection
     let editor = controller.editor
+    precondition(header.title == "즐겨찾기" && panel.list.accessibilityLabel() == header.title)
+    precondition(panes.star.toolTip == "즐겨찾기에 추가" && panes.star.accessibilityLabel() == panes.star.toolTip)
     precondition(!header.isHidden && !header.expanded && panes.hint.isHidden && panel.search.isHidden)
     let point = NSPoint(x: 13, y: header.frame.midY)
     precondition(panes.hitTest(panes.convert(point, to: panes.superview)) === header)
@@ -150,6 +152,7 @@ private func checkPinHeader(_ controller: WorkspaceWindow) {
     header.performClick(nil)
     panes.star.performClick(nil)
     panel.layoutSubtreeIfNeeded()
+    precondition(panes.star.toolTip == "즐겨찾기에서 제거" && panes.star.accessibilityLabel() == panes.star.toolTip)
     precondition(!panel.list.isHiddenOrHasHiddenAncestor && panes.hint.isHidden && header.frame == frame)
     header.performClick(nil)
     precondition(panel.list.isHiddenOrHasHiddenAncestor && !panel.tree.isHidden)

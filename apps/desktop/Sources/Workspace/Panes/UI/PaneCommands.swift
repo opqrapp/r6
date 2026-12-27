@@ -138,7 +138,7 @@ extension WorkspacePaneView {
         menu.addItem(withTitle: owner.panePath(id), action: nil, keyEquivalent: "")
         menu.addItem(.separator())
         let pinned = owner.currentTarget.map(owner.navigation.pins.contains) == true
-        command(pinned ? "바로가기에서 해제" : "바로가기에 추가",
+        command(pinned ? "즐겨찾기에서 제거" : "즐겨찾기에 추가",
                 symbol: pinned ? "star.fill" : "star", action: #selector(owner.toggleCurrentPin(_:)))
         command("파일 첨부…", symbol: "paperclip", action: #selector(owner.attachFile(_:)))
         menu.addItem(.separator())

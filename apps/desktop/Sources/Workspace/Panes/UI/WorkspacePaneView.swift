@@ -25,21 +25,15 @@ final class WorkspacePaneView: NSView {
         tabBar.updateStatus(in: owner)
     }
 
-    // An edit in a second view can rename the branch another tab is focused on.
-    func refreshFocusedTitles() {
+    // A saved edit can rename another view's ancestors. Pins also affect document roots.
+    func refreshNavigation() {
         guard let owner else { return }
         let focused = owner.paneLayout.tabs.filter { owner.panes.contents[$0.active]?.editor.focusID != nil }
         if !focused.isEmpty {
             let duplicates = owner.ambiguousTabNames()
             for tab in focused { tabs[tab.id]?.showTab(tab, in: owner, duplicates: duplicates) }
         }
-        for (id, tile) in tiles where owner.panes.contents[id]?.editor.focusID != nil {
-            let title = owner.paneTitle(id)
-            tile.header.title.stringValue = title
-            tile.header.toolTip = title
-            tile.header.setAccessibilityLabel("패널 " + title)
-            tile.setAccessibilityLabel(title)
-        }
+        for id in owner.paneLayout.activeTab?.panes ?? [] { tiles[id]?.refreshPath(in: owner) }
     }
 
     func render(in owner: WorkspaceWindow) {
@@ -62,7 +56,7 @@ final class WorkspacePaneView: NSView {
                     tiles[id] = tile
                     addSubview(tile, positioned: .below, relativeTo: preview)
                 }
-                tile.show(scroll, title: owner.paneTitle(id), active: id == tab.active,
+                tile.show(scroll, in: owner, active: id == tab.active,
                           singlePane: panes.count == 1, zoomed: tab.zoomed == id)
             }
         }
@@ -124,9 +118,16 @@ final class PaneTile: NSView {
         }
     }
 
-    func show(_ view: NSScrollView, title: String, active: Bool, singlePane: Bool, zoomed: Bool) {
-        header.show(title, active: active, singlePane: singlePane, zoomed: zoomed)
-        setAccessibilityLabel(title)
+    func refreshPath(in owner: WorkspaceWindow) {
+        guard let path = header.breadcrumb?.update(in: owner), header.toolTip != path else { return }
+        header.toolTip = path
+        header.setAccessibilityLabel("패널 " + path)
+        setAccessibilityLabel(path)
+    }
+
+    func show(_ view: NSScrollView, in owner: WorkspaceWindow, active: Bool, singlePane: Bool, zoomed: Bool) {
+        header.showPane(active: active, singlePane: singlePane, zoomed: zoomed)
+        refreshPath(in: owner)
         if scroll !== view {
             scroll = view
             addSubview(view, positioned: .below, relativeTo: header)
@@ -143,7 +144,7 @@ final class PaneTile: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        (header.title.isHidden ? NSColor.textBackgroundColor : NSColor.windowBackgroundColor).setFill()
+        (header.singlePane ? NSColor.textBackgroundColor : NSColor.windowBackgroundColor).setFill()
         bounds.fill()
     }
 }

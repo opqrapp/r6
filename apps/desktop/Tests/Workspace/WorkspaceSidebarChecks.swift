@@ -30,7 +30,7 @@ func checkWorkspaceSidebar() throws {
     precondition(view.contextMenu(row: 2).item(withTitle: "새 문서…") == nil)
     var pinned: WorkspaceEntry?
     view.isPinned = { $0 == pinned?.id }
-    for title in ["바로가기에 추가", "바로가기에서 해제"] {
+    for title in ["즐겨찾기에 추가", "즐겨찾기에서 제거"] {
         let menu = view.contextMenu(row: 2)
         let pin = menu.indexOfItem(withTitle: title)
         precondition(pin >= 0 && menu.items[pin].isEnabled)
@@ -42,8 +42,8 @@ func checkWorkspaceSidebar() throws {
     add.performActionForItem(at: add.indexOfItem(withTitle: "새 문서…"))
     precondition(action == .newDocument && target == inner && view.selection == doc)
     action = nil
-    precondition(view.contextMenu(row: 0).item(withTitle: "바로가기에 추가") == nil)
-    precondition(view.contextMenu(row: 3).item(withTitle: "바로가기에 추가") == nil)
+    precondition(view.contextMenu(row: 0).item(withTitle: "즐겨찾기에 추가") == nil)
+    precondition(view.contextMenu(row: 3).item(withTitle: "즐겨찾기에 추가") == nil)
     checkSidebarDrops(view, tree: tree, folder: folder, inner: inner, doc: doc, file: file)
     precondition(tree.rowHeight == 22 && tree.indentationPerLevel == 10)
     precondition(tree.frameOfCell(atColumn: 0, row: 0).minX == 25)
@@ -137,7 +137,7 @@ func checkWorkspaceSidebar() throws {
     view.reload(entries + documents, currentID: doc.id, selectID: doc.id)
     precondition(view.shortcutDocument == nil && view.selection == doc && selectionChanges == 0)
     precondition(tree.numberOfRows == 94 && scroll.documentVisibleRect.intersects(tree.rect(ofRow: 2)))
-    print("워크스페이스 탐색기 선택·접기·스크롤, 바로가기·우클릭 메뉴, 폴더 드롭 통과")
+    print("워크스페이스 탐색기 선택·접기·스크롤, 즐겨찾기·우클릭 메뉴, 폴더 드롭 통과")
 }
 
 @MainActor
@@ -180,7 +180,7 @@ func checkExplorerMenuTargets() {
     configure()
     create.performActionForItem(at: index)
     precondition(!routed && menu(space).items.isEmpty)
-    precondition(menu(space.items[doc.id]!).items.map(\.title) == ["열기", "바로가기에 추가"])
+    precondition(menu(space.items[doc.id]!).items.map(\.title) == ["열기", "즐겨찾기에 추가"])
     remote.role = .editor
     remote.documentID = doc.id
     configure()

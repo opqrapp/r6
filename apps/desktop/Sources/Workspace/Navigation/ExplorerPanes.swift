@@ -12,7 +12,7 @@ final class ExplorerPanes: NSView {
     let tree: WorkspaceSidebar
     let list = NavigationList()
     let treeHeader = ExplorerHeader(title: "워크스페이스")
-    let pinHeader = ExplorerHeader(title: "바로가기")
+    let pinHeader = ExplorerHeader(title: "즐겨찾기")
     let divider = ExplorerDivider(frame: .zero)
     let refresh = ExplorerHeader.makeButton()
     let shares = ExplorerHeader.makeButton()
@@ -108,7 +108,7 @@ final class ExplorerPanes: NSView {
         locate.isEnabled = current != nil
         star.isEnabled = current != nil
         let pinned = pins.contains { $0.target == current }
-        let title = pinned ? "바로가기에서 해제" : "바로가기에 추가"
+        let title = pinned ? "즐겨찾기에서 제거" : "즐겨찾기에 추가"
         if title != star.toolTip {
             star.image = NSImage(systemSymbolName: pinned ? "star.fill" : "star", accessibilityDescription: nil)
             star.contentTintColor = pinned ? .controlAccentColor : .secondaryLabelColor
