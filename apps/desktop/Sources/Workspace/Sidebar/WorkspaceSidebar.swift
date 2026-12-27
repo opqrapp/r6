@@ -114,11 +114,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
             return
         }
         tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        if selectID != nil {
-            // Keep the name readable to the left of the trailing disclosure button.
-            let cell = tree.frameOfCell(atColumn: 0, row: row)
-            tree.scrollToVisible(NSRect(x: max(0, cell.minX - 12), y: cell.minY, width: 150, height: cell.height))
-        }
+        if selectID != nil { tree.revealName(at: row) }
     }
 
     private func item(at row: Int) -> SidebarItem? { node(at: row) as? SidebarItem }
@@ -157,6 +153,21 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
         !(item is SidebarNotice)
+    }
+
+    private func needsDivider(_ item: Any) -> Bool {
+        guard let organization = item as? SidebarOrganization else { return false }
+        return organization !== roots.first
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        outlineView.rowHeight + (needsDivider(item) ? SidebarLayout.organizationGap : 0)
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+        let row = SidebarRowView()
+        if needsDivider(item) { row.addOrganizationDivider() }
+        return row
     }
 
     func outlineViewItemWillCollapse(_ notification: Notification) {

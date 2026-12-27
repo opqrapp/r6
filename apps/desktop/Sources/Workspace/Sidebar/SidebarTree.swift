@@ -2,6 +2,8 @@ import AppKit
 
 final class SidebarTree: NSOutlineView {
     static let disclosureInset: CGFloat = 23
+    // Reserve space for a readable name and its trailing disclosure button at any depth.
+    private static let revealWidth: CGFloat = 138
 
     weak var sidebar: WorkspaceSidebar?
     private(set) var reloadingItems = false
@@ -24,10 +26,11 @@ final class SidebarTree: NSOutlineView {
         addTableColumn(column)
         outlineTableColumn = column
         headerView = nil
-        style = .inset
+        style = .fullWidth
+        intercellSpacing = .zero
         backgroundColor = .clear
-        rowHeight = 26
-        indentationPerLevel = 13
+        rowHeight = SidebarLayout.rowHeight
+        indentationPerLevel = SidebarLayout.indent
         allowsEmptySelection = true
         setAccessibilityLabel("파일 탐색기")
     }
@@ -76,7 +79,7 @@ final class SidebarTree: NSOutlineView {
     func fitColumn() {
         guard let scroll = enclosingScrollView, let column = outlineTableColumn else { return }
         let depth = (0..<numberOfRows).reduce(0) { max($0, level(forRow: $1)) }
-        let width = 124 + CGFloat(depth) * indentationPerLevel
+        let width = SidebarLayout.leading + CGFloat(depth) * indentationPerLevel + Self.revealWidth
         let shrinking = width < column.minWidth
         column.minWidth = width
         // Shrink the document view too, or a collapsed folder can leave every name offscreen.
@@ -86,11 +89,18 @@ final class SidebarTree: NSOutlineView {
         window?.invalidateCursorRects(for: self)
     }
 
+    func revealName(at row: Int) {
+        let cell = frameOfCell(atColumn: 0, row: row)
+        let left = max(0, cell.minX - 12)
+        scrollToVisible(NSRect(x: left, y: cell.minY, width: cell.minX - left + Self.revealWidth, height: cell.height))
+    }
+
     override func frameOfOutlineCell(atRow row: Int) -> NSRect {
         guard row >= 0, row < numberOfRows else { return .zero }
         var frame = super.frameOfOutlineCell(atRow: row)
         guard !frame.isEmpty else { return frame }
         frame.origin.x = rightEdge - Self.disclosureInset - frame.width / 2
+        frame.origin.y += (rect(ofRow: row).height - rowHeight) / 2
         return frame
     }
 
@@ -98,9 +108,12 @@ final class SidebarTree: NSOutlineView {
         var frame = super.frameOfCell(atColumn: column, row: row)
         guard column == 0, row >= 0, row < numberOfRows else { return frame }
         let disclosure = frameOfOutlineCell(atRow: row)
-        let end = disclosure.isEmpty ? frame.maxX : disclosure.minX - 2
-        frame.origin.x = 16 + CGFloat(level(forRow: row)) * indentationPerLevel
+        let end = disclosure.isEmpty ? bounds.maxX - SidebarLayout.leading : disclosure.minX - 2
+        frame.origin.x = SidebarLayout.leading + CGFloat(level(forRow: row)) * indentationPerLevel
         frame.size.width = max(0, end - frame.minX)
+        // An organization owns the space above it, even if its predecessor is collapsed.
+        frame.origin.y = frame.maxY - rowHeight
+        frame.size.height = rowHeight
         return frame
     }
 

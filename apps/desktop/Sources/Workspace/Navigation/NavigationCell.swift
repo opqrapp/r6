@@ -50,8 +50,9 @@ final class NavigationCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        icon.frame = NSRect(x: 0, y: bounds.midY - 9, width: 17, height: 18)
-        let left: CGFloat = 23
+        let size = SidebarLayout.iconSize
+        icon.frame = NSRect(x: 0, y: bounds.midY - size / 2, width: size, height: size)
+        let left = SidebarLayout.labelOffset
         let width = max(0, bounds.width - left - 3)
         let twoLines = !path.stringValue.isEmpty && bounds.height >= 36
         if twoLines {

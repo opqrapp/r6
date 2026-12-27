@@ -15,7 +15,7 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         column.minWidth = 0
         addTableColumn(column)
         headerView = nil
-        style = .inset
+        style = .fullWidth
         backgroundColor = .clear
         intercellSpacing = NSSize(width: 0, height: 0)
         allowsEmptySelection = true
@@ -88,9 +88,21 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
 
     func numberOfRows(in tableView: NSTableView) -> Int { items.count }
 
+    override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
+        var frame = super.frameOfCell(atColumn: column, row: row)
+        guard column == 0, items.indices.contains(row) else { return frame }
+        frame.origin.x = SidebarLayout.leading + SidebarLayout.indent
+        frame.size.width = max(0, bounds.width - SidebarLayout.leading - frame.minX)
+        return frame
+    }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        SidebarRowView()
+    }
+
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         if narrow && !items[row].path.isEmpty { return 41 }
-        return 27
+        return SidebarLayout.rowHeight
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {

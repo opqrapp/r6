@@ -8,7 +8,7 @@ final class SidebarCell: NSTableCellView {
     var onMenu: ((NSButton) -> Void)?
 
     init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 180, height: 26))
+        super.init(frame: NSRect(x: 0, y: 0, width: 180, height: SidebarLayout.rowHeight))
         identifier = Self.key
         clipsToBounds = true
         let icon = NSImageView()
@@ -34,26 +34,31 @@ final class SidebarCell: NSTableCellView {
 
     override func layout() {
         super.layout()
-        imageView?.frame = NSRect(x: 0, y: bounds.midY - 9, width: 18, height: 18)
+        let size = SidebarLayout.iconSize
+        imageView?.frame = NSRect(x: 0, y: bounds.midY - size / 2, width: size, height: size)
         more.frame = NSRect(x: bounds.maxX - 23, y: bounds.midY - 11, width: 23, height: 22)
         let end = more.isHidden ? bounds.width : more.frame.minX
-        textField?.frame = NSRect(x: 24, y: bounds.midY - 9, width: max(0, end - 26), height: 18)
+        let left = SidebarLayout.labelOffset
+        textField?.frame = NSRect(x: left, y: bounds.midY - 9, width: max(0, end - left - 2), height: 18)
     }
 
     @objc private func showMenu() { onMenu?(more) }
 
     func showOrganization(_ organization: SidebarOrganization) {
+        showHeader(organization.title, symbol: organization.personal ? "person" : "building.2")
+        toolTip = organization.title
+        setAccessibilityLabel(organization.title + ", 조직")
+    }
+
+    func showHeader(_ title: String, symbol: String) {
         more.isHidden = true
         onMenu = nil
-        let symbol = organization.personal ? "person" : "building.2"
         imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         imageView?.contentTintColor = .secondaryLabelColor
-        textField?.stringValue = organization.title
+        textField?.stringValue = title
         textField?.font = .systemFont(ofSize: 13, weight: .semibold)
         textField?.textColor = .labelColor
         textField?.lineBreakMode = .byTruncatingMiddle
-        toolTip = organization.title
-        setAccessibilityLabel(organization.title + ", 조직")
         needsLayout = true
     }
 

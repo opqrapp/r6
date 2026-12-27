@@ -17,7 +17,9 @@ final class NavigationSidebar: NSVisualEffectView {
     var onExplorerAction: ((WorkspaceExplorerAction) -> Void)?
     private let title = NSTextField(labelWithString: "탐색기")
     private let section = WorkspaceButton()
+    private let header = SidebarCell()
     private let disclosure = NSImageView()
+    private let divider = NSBox()
     private let hint = NSTextField(labelWithString: "탭 오른쪽 ⋯에서 추가하세요")
     private var collapsed = false
     private(set) var mode = Mode.pins
@@ -59,24 +61,27 @@ final class NavigationSidebar: NSVisualEffectView {
         organizations.panel = self
         organizations.isHidden = true
         section.isBordered = false
-        section.font = .systemFont(ofSize: 12, weight: .semibold)
-        section.alignment = .left
+        section.isTransparent = true
         section.title = "바로가기"
-        section.contentTintColor = .secondaryLabelColor
         section.target = self
         section.action = #selector(toggleSection)
+        header.showHeader(section.title, symbol: "star")
+        header.setAccessibilityElement(false)
+        header.setAccessibilityChildren([])
         disclosure.contentTintColor = .secondaryLabelColor
         disclosure.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
         disclosure.setAccessibilityElement(false)
+        divider.boxType = .separator
+        divider.setAccessibilityElement(false)
         hint.font = .systemFont(ofSize: 12)
         hint.textColor = .secondaryLabelColor
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = list
-        // The full-width button above the decorative chevron handles both clicks.
-        for view in [title, refresh, shares, find, disclosure, section,
-                     scroll, hint, tree, organizations] {
+        // One accessible button covers the star, title and disclosure arrow.
+        for view in [title, refresh, shares, find, header, disclosure, section,
+                     scroll, hint, divider, tree, organizations] {
             addSubview(view)
         }
         tree.onSelect = { [weak self] in self?.list.deselectAll(nil) }
@@ -100,21 +105,25 @@ final class NavigationSidebar: NSVisualEffectView {
         title.frame = NSRect(x: 14, y: 12, width: max(0, w - 52), height: 20)
         shares.frame = NSRect(x: 14, y: 40, width: max(0, w - 28), height: 25)
         let sectionY = shares.isHidden ? 42 : shares.frame.maxY + 5
-        section.frame = NSRect(x: 16, y: sectionY, width: max(0, w - 28), height: 24)
+        let left = SidebarLayout.leading
+        section.frame = NSRect(x: left, y: sectionY, width: max(0, w - left - 12), height: SidebarLayout.rowHeight)
         disclosure.frame = NSRect(x: w - SidebarTree.disclosureInset - 8, y: section.frame.midY - 8,
                                   width: 16, height: 16)
+        header.frame = NSRect(x: left, y: sectionY, width: max(0, disclosure.frame.minX - left),
+                              height: section.frame.height)
         var y = section.frame.maxY
-        let needed = list.numberOfRows > 0
-            ? list.rect(ofRow: list.numberOfRows - 1).maxY + list.rect(ofRow: 0).minY + 2 : 0
+        let needed = list.numberOfRows > 0 ? list.rect(ofRow: list.numberOfRows - 1).maxY : 0
         let height = collapsed ? 0 : min(needed, max(0, h - y) * 0.45)
         scroll.frame = NSRect(x: 0, y: y, width: w, height: height)
         list.sizeLastColumnToFit()
         y += height
         if !hint.isHidden {
-            hint.frame = NSRect(x: 14, y: y + 3, width: max(0, w - 28), height: 19)
-            y += 26
+            let inset = left + SidebarLayout.indent
+            hint.frame = NSRect(x: inset, y: y + 3, width: max(0, w - inset - left), height: 19)
+            y += SidebarLayout.rowHeight
         }
-        y += 7
+        divider.frame = SidebarLayout.dividerFrame(width: w, top: y, gap: SidebarLayout.shortcutsGap)
+        y += SidebarLayout.shortcutsGap
         tree.frame = NSRect(x: 0, y: y, width: w, height: max(0, h - y))
     }
 
@@ -135,7 +144,7 @@ final class NavigationSidebar: NSVisualEffectView {
         search.isHidden = !isSearching
         controller.rail.refresh()
         needsLayout = true
-        for view in [title, disclosure, section, tree] {
+        for view in [title, header, disclosure, section, divider, tree] {
             view.isHidden = mode != .pins
         }
         shares.isHidden = mode != .pins || shares.title.isEmpty
