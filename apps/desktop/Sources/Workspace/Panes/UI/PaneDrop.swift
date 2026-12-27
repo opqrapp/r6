@@ -16,7 +16,6 @@ struct PaneDrop {
 }
 
 final class PanePreview: NSView {
-    override var tag: Int { Int.max }
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     var drop: PaneDrop? {

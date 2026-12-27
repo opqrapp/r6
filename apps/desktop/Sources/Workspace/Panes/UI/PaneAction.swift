@@ -14,8 +14,6 @@ enum PaneAction {
     case send(UUID, UUID?)
     case reorder(UUID, Int)
     case zoom(UUID)
-    case toggleFloat(UUID)
-    case minimize(UUID)
     case balance
     case back
     case forward

@@ -18,7 +18,7 @@ struct PaneDivider: Equatable {
     }
 }
 
-// The content rect excludes the tab bar. Coordinates are flipped, including for floating frames.
+// The content rect excludes the tab bar and uses flipped coordinates.
 struct PaneGeometry: Equatable {
     var frames: [UUID: CGRect] = [:]
     var dividers: [PaneDivider] = []
@@ -91,21 +91,15 @@ extension PaneTree {
 }
 
 extension PaneTab {
-    var tiled: PaneTree { tree.excluding(Set(floating.keys)) ?? tree }
-
     func geometry(in bounds: CGRect, ignoringZoom: Bool = false) -> PaneGeometry {
         var result = PaneGeometry()
         guard !bounds.isEmpty else { return result }
-        let visible = tiled
-        result.compact = !visible.fits(in: bounds)
+        result.compact = !tree.fits(in: bounds)
         if result.compact || (!ignoringZoom && zoomed != nil) {
             result.frames[active] = bounds
             return result
         }
-        result.place(visible, in: bounds)
-        for (id, rect) in floating where !minimized.contains(id) {
-            result.frames[id] = PaneLayout.clamped(rect, in: bounds)
-        }
+        result.place(tree, in: bounds)
         return result
     }
 }
@@ -113,14 +107,6 @@ extension PaneTab {
 extension PaneLayout {
     static let minimumSize = CGSize(width: 260, height: 150)
     static let dividerWidth: CGFloat = 5
-
-    static func clamped(_ frame: CGRect, in bounds: CGRect) -> CGRect {
-        let width = min(bounds.width, max(minimumSize.width, frame.width))
-        let height = min(bounds.height, max(minimumSize.height, frame.height))
-        return CGRect(x: min(max(frame.minX, bounds.minX), bounds.maxX - width),
-                      y: min(max(frame.minY, bounds.minY), bounds.maxY - height),
-                      width: width, height: height)
-    }
 
     func geometry(in bounds: CGRect) -> PaneGeometry {
         activeTab?.geometry(in: bounds) ?? PaneGeometry()

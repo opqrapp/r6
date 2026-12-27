@@ -34,7 +34,7 @@ final class WorkspacePaneView: NSView {
             let duplicates = owner.ambiguousTabNames()
             for tab in focused { tabs[tab.id]?.showTab(tab, in: owner, duplicates: duplicates) }
         }
-        for (id, tile) in tiles where !tile.header.isHidden && owner.panes.contents[id]?.editor.focusID != nil {
+        for (id, tile) in tiles where owner.panes.contents[id]?.editor.focusID != nil {
             let title = owner.paneTitle(id)
             tile.header.title.stringValue = title
             tile.header.toolTip = title
@@ -56,19 +56,15 @@ final class WorkspacePaneView: NSView {
         tabBar.render(in: owner)
         if let tab = model.activeTab {
             let panes = tab.panes
-            let canFloat = tab.tiled.leaves.count > 1
-            for (index, id) in panes.enumerated() {
+            for id in panes {
                 guard let scroll = owner.paneScroll(id) else { continue }
                 let tile = tiles[id] ?? PaneTile(id, in: self)
                 if tile.superview == nil {
                     tiles[id] = tile
                     addSubview(tile, positioned: .below, relativeTo: preview)
                 }
-                let floating = tab.floating[id] != nil
-                tile.header.isHidden = panes.count == 1
-                tile.header.canFloat = floating || canFloat
-                tile.show(scroll, title: owner.paneTitle(id), active: id == tab.active, floating: floating,
-                          zoomed: tab.zoomed == id, index: index)
+                tile.show(scroll, title: owner.paneTitle(id), active: id == tab.active,
+                          singlePane: panes.count == 1, zoomed: tab.zoomed == id)
             }
         }
         positionPanes()
@@ -104,33 +100,18 @@ final class WorkspacePaneView: NSView {
             }
             line.show(divider)
         }
-        // Floating tiles sit above dividers. Changing this order must not resign first responder.
-        let views = subviews
-        if zip(views, views.dropFirst()).contains(where: { $0.tag > $1.tag }) {
-            sortSubviews({ first, last, _ in
-                MainActor.assumeIsolated {
-                    if first.tag == last.tag { return .orderedSame }
-                    return first.tag < last.tag ? .orderedAscending : .orderedDescending
-                }
-            }, context: nil)
-        }
     }
 }
 
 final class PaneTile: NSView {
     let header: PaneHeader
     private weak var scroll: NSScrollView?
-    private let handle: PaneGrip
-    private var order = 0
-    override var tag: Int { order }
     override var isFlipped: Bool { true }
 
     init(_ id: UUID, in host: WorkspacePaneView) {
         header = PaneHeader(id, in: host, tab: false)
-        handle = PaneGrip(id, in: host)
         super.init(frame: .zero)
         addSubview(header)
-        addSubview(handle)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }
@@ -144,10 +125,8 @@ final class PaneTile: NSView {
         }
     }
 
-    func show(_ view: NSScrollView, title: String, active: Bool, floating: Bool, zoomed: Bool, index: Int) {
-        order = floating ? index + 2 : 0
-        handle.isHidden = !floating || zoomed
-        header.show(title, active: active, floating: floating, zoomed: zoomed)
+    func show(_ view: NSScrollView, title: String, active: Bool, singlePane: Bool, zoomed: Bool) {
+        header.show(title, active: active, singlePane: singlePane, zoomed: zoomed)
         setAccessibilityLabel(title)
         if scroll !== view {
             scroll = view
@@ -159,19 +138,13 @@ final class PaneTile: NSView {
     }
 
     func placeContent() {
-        let content = handle.isHidden ? bounds : bounds.insetBy(dx: 1, dy: 1)
-        let (top, body) = content.divided(atDistance: header.isHidden ? 0 : 28, from: .minYEdge)
+        let (top, body) = bounds.divided(atDistance: 28, from: .minYEdge)
         header.frame = top
         if scroll?.frame != body { scroll?.frame = body }
-        handle.frame = CGRect(x: bounds.maxX - 17, y: bounds.maxY - 17, width: 16, height: 16)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
+        (header.title.isHidden ? NSColor.textBackgroundColor : NSColor.windowBackgroundColor).setFill()
         bounds.fill()
-        if !handle.isHidden {
-            NSColor.secondaryLabelColor.setStroke()
-            NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
-        }
     }
 }

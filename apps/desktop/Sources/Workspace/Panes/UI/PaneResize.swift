@@ -5,7 +5,6 @@ final class PaneDividerView: NSView {
     private var divider: PaneDivider
     private var delta: CGFloat = 0
     private var hover = false
-    override var tag: Int { 1 }
 
     init(_ divider: PaneDivider, in host: WorkspacePaneView) {
         self.divider = divider
@@ -69,50 +68,6 @@ final class PaneDividerView: NSView {
     override func accessibilityPerformDecrement() -> Bool { host?.adjust(divider, by: -16) ?? false }
 }
 
-final class PaneGrip: NSView {
-    private let id: UUID
-    private weak var host: WorkspacePaneView?
-    private var anchor = CGPoint.zero
-    private var start = CGRect.zero
-
-    init(_ id: UUID, in host: WorkspacePaneView) {
-        self.id = id
-        self.host = host
-        super.init(frame: .zero)
-        toolTip = "패널 크기 조절"
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.secondaryLabelColor.setStroke()
-        for n in [5.0, 9.0] {
-            NSBezierPath.strokeLine(from: CGPoint(x: bounds.maxX - n, y: 2), to: CGPoint(x: bounds.maxX - 2, y: n))
-        }
-    }
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        addCursorRect(bounds, cursor: .crosshair)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        guard let host, let frame = host.tiles[id]?.frame else { return }
-        host.owner?.performPaneAction(.activate(id))
-        anchor = host.convert(event.locationInWindow, from: nil)
-        start = frame
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let host else { return }
-        let point = host.convert(event.locationInWindow, from: nil)
-        var frame = start
-        frame.size.width += point.x - anchor.x
-        frame.size.height += point.y - anchor.y
-        host.resizeFloating(id, frame)
-    }
-}
-
 extension WorkspacePaneView {
     @discardableResult
     func resize(_ divider: PaneDivider, at point: CGPoint) -> Bool {
@@ -129,37 +84,10 @@ extension WorkspacePaneView {
         return resize(divider, at: point)
     }
 
-    func setFloating(_ id: UUID, _ frame: CGRect) {
-        guard let owner, owner.paneLayout.setFloatingFrame(id, frame: frame, in: paneBounds) else { return }
-        positionPanes()
-    }
-
-    func resizeFloating(_ id: UUID, _ frame: CGRect) {
-        var next = frame
-        next.size.width = min(paneBounds.maxX - frame.minX, max(PaneLayout.minimumSize.width, frame.width))
-        next.size.height = min(paneBounds.maxY - frame.minY, max(PaneLayout.minimumSize.height, frame.height))
-        setFloating(id, next)
-    }
-
-    func moveFloating(_ direction: PaneDirection) -> Bool {
-        guard let tab = owner?.paneLayout.activeTab, let rect = tab.floating[tab.active] else { return false }
-        let step: CGFloat = direction.before ? -24 : 24
-        setFloating(tab.active, rect.offsetBy(dx: direction.verticalDivider ? step : 0,
-                                             dy: direction.verticalDivider ? 0 : step))
-        return true
-    }
-
     func adjustSize(_ direction: PaneDirection) {
         guard let tab = owner?.paneLayout.activeTab, let tile = tiles[tab.active] else { return }
         let step: CGFloat = direction.before ? -24 : 24
-        var rect = tile.frame
-        if tab.floating[tab.active] != nil {
-            if direction.verticalDivider { rect.size.width += step }
-            else { rect.size.height += step }
-            resizeFloating(tab.active, rect)
-            return
-        }
-        let contacts = rect.insetBy(dx: -1, dy: -1)
+        let contacts = tile.frame.insetBy(dx: -1, dy: -1)
         let lines = tab.geometry(in: paneBounds).dividers
         if let divider = lines.last(where: { $0.vertical == direction.verticalDivider && $0.frame.intersects(contacts) }) {
             adjust(divider, by: step)

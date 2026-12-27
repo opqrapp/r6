@@ -53,19 +53,6 @@ indirect enum PaneTree: Equatable, Codable {
             && last.validate(ids: &ids, depth: depth + 1)
     }
 
-    // Hidden floating panes retain their exact dock position in the underlying tree.
-    func excluding(_ hidden: Set<UUID>) -> PaneTree? {
-        guard !hidden.isEmpty else { return self }
-        switch self {
-        case .leaf(let id): return hidden.contains(id) ? nil : self
-        case .split(let cut, let first, let last):
-            let a = first.excluding(hidden)
-            let b = last.excluding(hidden)
-            guard let a, let b else { return a ?? b }
-            return .split(cut, a, b)
-        }
-    }
-
     func replacing(_ target: UUID, with replacement: PaneTree) -> PaneTree {
         if id == target { return replacement }
         guard case let .split(cut, first, last) = self else { return self }
