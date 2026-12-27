@@ -13,9 +13,9 @@ func checkExplorerLayout(_ panel: NavigationSidebar) {
     panel.tree.reload([doc], currentID: doc.id, selectID: doc.id)
     panel.update([SidebarDestination(target: .document(doc.id), documentID: doc.id, title: doc.name, path: "")])
     panel.render()
-    let panes = panel.explorer
-    panes.setOpen(panes.treeHeader, true)
-    panes.setOpen(panes.pinHeader, true)
+    let owner = panel.controller!
+    owner.showPanel(.pins)
+    owner.movePanel(.favorites, to: .split(.pins, above: false))
     panel.window!.contentView!.layoutSubtreeIfNeeded()
 
     let tree = panel.tree.tree
@@ -41,12 +41,12 @@ func checkExplorerLayout(_ panel: NavigationSidebar) {
     checkRow(cell(1), title: space.name, iconX: 35)
     checkRow(cell(2), title: doc.name, iconX: 45)
     checkRow(cell(3), title: team.name, iconX: 25)
-    precondition(frame(pin).minY == frame(panes.pinHeader).maxY)
-    precondition(frame(cell(0)).minY == frame(panes.treeHeader).maxY)
+    precondition(frame(pin).minY == frame(panel.favorites).minY)
+    precondition(frame(cell(0)).minY == frame(panel.tree).minY)
     for row in 1...3 { precondition(frame(cell(row)).minY == frame(cell(row - 1)).maxY) }
     let arrow = tree.convert(tree.frameOfOutlineCell(atRow: 1), to: panel)
     precondition(abs(arrow.midY - frame(cell(1)).midY) <= 0.5 && arrow.maxX <= frame(cell(1)).minX)
-    checkExplorerGestures(panes)
+    checkExplorerGestures(owner)
 
     panel.tree.activate(row: 0)
     panel.layoutSubtreeIfNeeded()
@@ -55,9 +55,10 @@ func checkExplorerLayout(_ panel: NavigationSidebar) {
 }
 
 @MainActor
-private func checkExplorerGestures(_ panes: ExplorerPanes) {
-    let header = panes.pinHeader
-    let divider = panes.divider
+private func checkExplorerGestures(_ owner: WorkspaceWindow) {
+    let panes = owner.panel
+    let layout = owner.paneLayout
+    let divider = panes.subviews.compactMap { $0 as? ExplorerDivider }.first!
     let scroll = panes.list.enclosingScrollView!
     let window = panes.window!
     let focus = window.firstResponder
@@ -80,7 +81,7 @@ private func checkExplorerGestures(_ panes: ExplorerPanes) {
                                  clickCount: 1, pressure: 1)!
     }
 
-    precondition(!header.isFirst && !divider.isHidden && original == 88)
+    precondition(owner.sidebarModes(.right) == [.pins, .favorites] && original > 0)
     let start = divider.frame.midY
     divider.mouseDown(with: mouse(.leftMouseDown, start))
     divider.mouseDragged(with: mouse(.leftMouseDragged, start - 35))
@@ -95,36 +96,18 @@ private func checkExplorerGestures(_ panes: ExplorerPanes) {
     panes.layoutSubtreeIfNeeded()
     precondition(scroll.frame.height == original + 22)
 
-    let target = panes.treeHeader.frame.midY
-    header.mouseDown(with: mouse(.leftMouseDown, header.frame.midY))
-    header.mouseDragged(with: mouse(.leftMouseDragged, target))
+    owner.movePanel(.favorites, to: .split(.pins, above: true))
     panes.layoutSubtreeIfNeeded()
-    precondition(!header.isFirst && header.frame.minY > target)
-    header.mouseUp(with: mouse(.leftMouseUp, target))
-    panes.layoutSubtreeIfNeeded()
-    precondition(header.isFirst && header.frame.minY == 0 && scroll.frame.height == original + 22)
-    precondition(window.firstResponder === focus)
-    header.performClick(nil)
-    panes.layoutSubtreeIfNeeded()
-    precondition(divider.isHidden && scroll.isHidden && panes.treeHeader.frame.minY == 23)
-    panes.treeHeader.performClick(nil)
-    panes.layoutSubtreeIfNeeded()
-    precondition(panes.tree.isHidden && !header.isHidden && !panes.treeHeader.isHidden)
-    let copy = ExplorerPanes(name: "복원")
-    precondition(copy.pinHeader.isFirst && !copy.pinHeader.expanded && !copy.treeHeader.expanded)
-    copy.setOpen(copy.treeHeader, true)
-    copy.setOpen(copy.pinHeader, true)
-    copy.update(panes.list.items, current: nil)
-    copy.layoutSubtreeIfNeeded()
-    precondition(copy.list.enclosingScrollView!.frame.height == original + 22)
-
-    panes.treeHeader.performClick(nil)
-    header.performClick(nil)
-    panes.layoutSubtreeIfNeeded()
+    precondition(owner.sidebarModes(.right) == [.favorites, .pins])
+    precondition(scroll.frame.height == original + 22 && window.firstResponder === focus)
+    owner.movePanel(.favorites, to: .full(.left))
+    window.contentView?.layoutSubtreeIfNeeded()
+    precondition(owner.sidebarModes(.right) == [.pins] && owner.sidebarModes(.left) == [.favorites])
+    precondition(panes.favorites.superview === owner.panelHost(.favorites) && panes.tree.superview === panes)
+    precondition(panes.favorites.toggle.superview?.superview === owner.panelHost(.favorites))
+    owner.hidePanel(.pins)
+    precondition(owner.isPanelVisible(.favorites) && !scroll.isHiddenOrHasHiddenAncestor)
+    owner.showPanel(.pins)
     precondition(tree.isItemExpanded(root) && panes.tree.selection == selection && tree.numberOfRows == 4)
-    precondition(scroll.frame.height == original + 22)
-    precondition(divider.accessibilityPerformDecrement())
-    header.onMove?()
-    panes.layoutSubtreeIfNeeded()
-    precondition(!header.isFirst && scroll.frame.height == original)
+    precondition(owner.paneLayout == layout)
 }
