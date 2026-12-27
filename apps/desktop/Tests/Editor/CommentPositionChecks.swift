@@ -10,23 +10,6 @@ func checkCommentPositions(in view: OutlineEditor, window: CaretWindow) throws {
     func character(at offset: Int) -> NSRect {
         view.commentRect(for: NSRange(location: offset, length: 1))!
     }
-    func click(_ point: NSPoint) -> CommentPosition {
-        func event(_ type: NSEvent.EventType) -> NSEvent {
-            NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
-                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
-        }
-        var result: CommentPosition?
-        view.onOpenComment = { id, position in
-            precondition(id == "thread")
-            result = position
-        }
-        window.pendingMouseUp = event(.leftMouseUp)
-        view.mouseDown(with: event(.leftMouseDown))
-        view.onOpenComment = nil
-        precondition(window.pendingMouseUp == nil)
-        return result!
-    }
 
     // The first synthetic mouse clicks can switch overlay scrollers to legacy
     // and rewrap the paragraph between measuring the two sides and clicking them.
@@ -67,6 +50,31 @@ func checkCommentPositions(in view: OutlineEditor, window: CaretWindow) throws {
         let position = view.commentPosition(for: row)!
         precondition(view.commentRects(for: row, near: position)?.target.midY == rect.midY)
     }
+
+    func click(_ point: NSPoint) -> CommentPosition {
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        var result: CommentPosition?
+        view.onOpenComment = { id, position in
+            precondition(id == "thread")
+            result = position
+        }
+        // Start each click away from the wrap. Reusing the caret at the same offset
+        // on the other visual line can make AppKit extend a selection instead.
+        view.setSelectedRange(NSRange(location: middle, length: 0))
+        let down = event(.leftMouseDown)
+        window.pendingMouseUp = event(.leftMouseUp)
+        view.mouseDown(with: down)
+        view.onOpenComment = nil
+        precondition(window.pendingMouseUp == nil)
+        precondition(view.selectedRange() == wrap)
+        guard let result else { preconditionFailure("줄바꿈 경계에서 댓글을 열지 못함") }
+        return result
+    }
+
     let end = click(NSPoint(x: left.maxX - 0.5, y: left.midY))
     let start = click(NSPoint(x: right.minX + 0.5, y: right.midY))
     precondition(end != start && view.commentRects(for: anchor, near: end)?.target.midY == left.midY)

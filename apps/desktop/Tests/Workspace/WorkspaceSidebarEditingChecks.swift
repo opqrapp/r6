@@ -46,8 +46,10 @@ func checkSidebarEditing() {
     popover.actionButton.performClick(nil)
     guard let input = rename.field.currentEditor() as? NSTextView else { preconditionFailure("이름 수정 포커스 누락") }
     precondition(!popover.isShown && input.selectedRange().length == file.name.utf16.count)
+    let nameSelection = input.selectedRange()
     rename.showError(message)
     precondition(popover.isShown && window.firstResponder === input)
+    precondition(input.selectedRange() == nameSelection)
     let here = NSRange(location: NSNotFound, length: 0)
     input.insertText("작업내", replacementRange: here)
     precondition(!popover.isShown && rename.field.accessibilityHelp() == nil)
@@ -57,8 +59,10 @@ func checkSidebarEditing() {
     }
     precondition(input.hasMarkedText() && sidebar.editing === rename)
     input.unmarkText()
+    let caret = input.selectedRange()
     rename.showError("같은 위치에 이 이름을 쓰는 항목이 있습니다. 다른 이름을 입력하거나 현재 이름을 수정해 주세요.")
     precondition(popover.isShown && popover.contentSize.height > shortHeight && input.string == "작업내역")
+    precondition(window.firstResponder === input && input.selectedRange() == caret)
     input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     precondition(!popover.isShown && sidebar.editing == nil)
     precondition(sidebar.selection == existing && tree.rect(ofRow: 1).height == SidebarLayout.rowHeight)

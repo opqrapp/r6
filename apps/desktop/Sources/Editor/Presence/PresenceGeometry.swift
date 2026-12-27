@@ -135,12 +135,16 @@ extension OutlineEditor {
         guard center else { return }
         layoutSubtreeIfNeeded()
         centerPresence(at: target)
-        // Scrolling into new paragraphs replaces TextKit's height estimates.
-        textLayoutManager?.textViewportLayoutController.layoutViewport()
-        centerPresence(at: target)
     }
 
     func centerPresence(at position: Int) {
+        // Both a jump and a narrower viewport can expose paragraphs with estimated heights.
+        scrollToCenter(at: position)
+        textLayoutManager?.textViewportLayoutController.layoutViewport()
+        scrollToCenter(at: position)
+    }
+
+    private func scrollToCenter(at position: Int) {
         guard let caret = presenceCaret(at: position), abs(caret.midY - visibleRect.midY) > 1 else { return }
         scroll(NSPoint(x: visibleRect.minX, y: max(0, caret.midY - visibleRect.height / 2)))
     }

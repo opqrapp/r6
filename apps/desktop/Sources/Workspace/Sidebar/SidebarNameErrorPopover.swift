@@ -41,7 +41,13 @@ final class SidebarNameErrorPopover: NSPopover, NSPopoverDelegate {
                   (editor.field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
             perform()
         }
+        // AppKit can move focus to the popover button while the name is still being edited.
+        let selection = editor.field.currentEditor()?.selectedRange
         show(relativeTo: anchor, of: editor, preferredEdge: .minX)
+        if let selection, editor.field.currentEditor() == nil,
+           editor.window?.makeFirstResponder(editor.field) == true {
+            editor.field.currentEditor()?.selectedRange = selection
+        }
     }
 
     @objc private func performAction() {

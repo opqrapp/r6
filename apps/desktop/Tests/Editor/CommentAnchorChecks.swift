@@ -303,6 +303,8 @@ private func checkInlineCommentFocus(in directory: URL) throws {
     window.orderBack(nil)
     window.setContentSize(NSSize(width: 1100, height: 600))
     window.contentView?.layoutSubtreeIfNeeded()
+    // Commit the window frame before AppKit converts the queued mouse-up to screen coordinates.
+    CATransaction.flush()
     let view = owner.editor!
     view.allowsMotion = false
     let width = owner.detail.body.frame.width
@@ -321,13 +323,13 @@ private func checkInlineCommentFocus(in directory: URL) throws {
         let down = event(.leftMouseDown)
         window.postEvent(event(.leftMouseUp), atStart: true)
         view.mouseDown(with: down)
+        precondition(view.selectedRange() == NSRange(location: offset, length: 0))
         precondition(owner.commentUI.screen == .thread(id) && owner.commentUI.isPopupOpen)
         precondition(!owner.commentUI.isSidebarOpen && owner.detail.body.frame.width == width)
         let sentence = view.commentRect(for: view.textRange(0...0))!
         let line = owner.detail.convert(sentence, from: view)
         precondition(owner.commentUI.panel.frame.minX > line.maxX)
         precondition(window.firstResponder === view)
-        precondition(view.selectedRange() == NSRange(location: offset, length: 0))
     }
     click(4)
     let input = owner.commentUI.panel.composer.input
