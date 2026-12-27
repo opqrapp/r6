@@ -7,7 +7,6 @@ final class WorkspaceTabBar: NSView {
     let preview = PanePreview()
     private(set) var dropBounds = CGRect.zero
     private(set) var newTabAnchor = CGRect.zero
-    private let name = NSTextField(labelWithString: "")
     private let tools = NSStackView()
     private(set) lazy var list = PaneButton("chevron.down", "탭 및 패널 목록") { [weak self] in
         self?.owner?.paneView.showList()
@@ -17,12 +16,9 @@ final class WorkspaceTabBar: NSView {
 
     init() {
         super.init(frame: .zero)
-        name.textColor = .secondaryLabelColor
-        name.font = .r6Font(ofSize: 12, weight: .medium)
-        name.lineBreakMode = .byTruncatingTail
-        name.maximumNumberOfLines = 1
         preview.isHidden = true
-        for view in [name, tools, preview] { addSubview(view) }
+        addSubview(tools)
+        addSubview(preview)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -103,18 +99,8 @@ final class WorkspaceTabBar: NSView {
     private func positionTabs() {
         guard let owner, bounds.width > 0 else { return }
         let model = owner.paneLayout
+        let left: CGFloat = 88 // Reserve space for the window controls.
         let right = tools.frame.minX - 6
-        let channel = AppChannel.current
-        let prefix = channel == .prod ? "" : channel.rawValue.capitalized + " · "
-        name.stringValue = prefix + owner.displayName
-        name.toolTip = owner.window?.title
-        // Keep space for the window controls and one tab regardless of the explorer width.
-        let controls: CGFloat = 88
-        let gap: CGFloat = 12
-        let room = max(0, min(floor(bounds.width * 0.25), right - 174 - controls - gap))
-        name.frame = CGRect(x: controls, y: 11, width: min(room, ceil(name.intrinsicContentSize.width)), height: 18)
-        name.isHidden = room < 40
-        let left = name.isHidden ? controls : name.frame.maxX + gap
         dropBounds = CGRect(x: left, y: 0, width: max(0, right - left), height: bounds.height)
 
         // The empty drag grip doubles as a drop target and the ⌘T menu anchor.
@@ -142,11 +128,6 @@ final class WorkspaceTabBar: NSView {
         bounds.fill()
         NSColor.separatorColor.setFill()
         CGRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let view = super.hitTest(point)
-        return view === name ? self : view
     }
 
     override func mouseDown(with event: NSEvent) {

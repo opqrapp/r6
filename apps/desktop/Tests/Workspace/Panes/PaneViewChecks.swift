@@ -158,6 +158,8 @@ private func checkExplorerPosition(_ owner: WorkspaceWindow, tab: UUID) {
     let strip = owner.paneView.tabBar
     let tabFrame = strip.tabs[tab]!.frame
     let dropBounds = strip.dropBounds
+    precondition(tabFrame.minX == 88 && dropBounds.minX == tabFrame.minX,
+                 "첫 탭과 드롭 영역은 창 제어 버튼 여백 바로 뒤에서 시작해야 합니다.")
     let rail = root.convert(owner.rail.bounds, from: owner.rail)
     let panel = root.convert(owner.panel.bounds, from: owner.panel)
     let detail = root.convert(owner.detail.bounds, from: owner.detail)

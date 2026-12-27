@@ -100,7 +100,6 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window?.title = AppChannel.current == .prod ? name : "\(AppChannel.current.name) · \(name)"
         panel.updateName(name)
         syncUI.refreshName()
-        paneView.tabBar.needsLayout = true
     }
 
     func start() throws {
