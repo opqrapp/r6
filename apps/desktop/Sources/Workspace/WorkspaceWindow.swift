@@ -18,7 +18,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     var sidebar: WorkspaceSidebar { panel.tree }
     private var body: NSView { detail.body }
     private(set) var sidebarItem: NSSplitViewItem?
-    var temporarilyRevealed = false
+    lazy var dock = SidebarDock(owner: self)
     private(set) var panes: WorkspacePanes
     var saves: PaneSaves { panes.saves }
     var detachedWindows: [WorkspaceWindow] = []
@@ -85,6 +85,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window.isMovable = false
         updateName(source?.displayName ?? store.name)
         window.contentMinSize = NSSize(width: 630, height: 340)
+        if let source { dock.inherit(from: source.dock) }
         sidebarItem = detail.install(in: window, for: self)
         connectNavigation()
         window.setContentSize(NSSize(width: 1000, height: 690))
@@ -108,7 +109,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         if restorePaneArchive() { return }
         let preferred = UserDefaults.standard.string(forKey: lastDocumentKey)
         let documents = entries.filter { $0.kind == .document }
-        var message = "오른쪽 탐색기에서 문서를 만들거나 기존 개요를 가져오세요."
+        var message = "탐색기에서 문서를 만들거나 기존 개요를 가져오세요."
         if let first = documents.first(where: { $0.id == preferred }) ?? documents.first {
             do {
                 try openDocument(first.id, preview: true)
@@ -116,7 +117,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
                 return
             } catch {
                 // A single unreadable document must not lock the user out of the workspace.
-                message = "‘\(first.name)’ 문서를 열 수 없습니다.\n\(error.localizedDescription)\n오른쪽 탐색기에서 다른 문서를 선택하세요."
+                message = "‘\(first.name)’ 문서를 열 수 없습니다.\n\(error.localizedDescription)\n탐색기에서 다른 문서를 선택하세요."
             }
         }
         showEmpty(message)
@@ -252,7 +253,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         configure()
         if !restorePaneArchive(requested: entry?.kind == .document ? next : nil) {
             if let next { try show(next, entries: list, reveal: true, preview: true) }
-            else { showEmpty("오른쪽 탐색기에서 문서를 만들거나 기존 개요를 가져오세요.") }
+            else { showEmpty("탐색기에서 문서를 만들거나 기존 개요를 가져오세요.") }
         }
         if let entry, entry.kind == .file { performAction(.open, entry) }
     }

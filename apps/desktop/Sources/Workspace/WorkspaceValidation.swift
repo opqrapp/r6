@@ -2,7 +2,11 @@ import AppKit
 
 extension WorkspaceWindow: NSMenuItemValidation {
     var canAddToSelection: Bool {
-        canOrganize && visiblePanel != .organizations && sidebar.activeSpaceVisible
+        if isPanelVisible(.organizations) {
+            guard isPanelVisible(.pins),
+                  (window?.firstResponder as? NSView)?.isDescendant(of: panel.organizations) != true else { return false }
+        }
+        return canOrganize && sidebar.activeSpaceVisible
             && sidebar.selectedOrganizationID == nil && sidebar.selectedSpace == nil
     }
 
@@ -29,7 +33,7 @@ extension WorkspaceWindow: NSMenuItemValidation {
         case #selector(shareWorkspace(_:)):
             return collaboration.access != nil
         case #selector(toggleNavigation(_:)):
-            item.title = sidebarItem?.isCollapsed == true ? "사이드바 보기" : "사이드바 가리기"
+            item.title = anySidebarVisible ? "사이드바 가리기" : "사이드바 보기"
         case #selector(toggleBranchPin(_:)):
             guard let row = editor?.workspaceRowID else { return false }
             item.title = navigation.pins.contains(.branch(row)) ? "이 가지를 즐겨찾기에서 제거" : "이 가지를 즐겨찾기에 추가"

@@ -57,7 +57,6 @@ extension WorkspaceWindow {
             return nil
         }
 
-        target.sidebarItem?.isCollapsed = sidebarItem?.isCollapsed == true
         target.window?.setFrame(window.frame, display: false)
         target.window?.contentView?.layoutSubtreeIfNeeded()
         target.refreshPaneChrome()

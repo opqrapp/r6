@@ -35,6 +35,7 @@ extension WorkspaceWindow {
     func connectNavigation() {
         panel.controller = self
         rail.connect(to: self)
+        dock.connect()
         sidebar.isPinned = { [weak self] id in self?.navigation.pins.contains(.document(id)) == true }
         sidebar.onMove = { [weak self] entry, parent in
             guard let self, self.canOrganize else { return }
@@ -111,7 +112,6 @@ extension WorkspaceWindow {
             editor?.goHome(nil)
         }
         sidebar.shortcutDocument = activeEntry
-        panel.endSearch()
         if let index = panel.pins.firstIndex(where: { $0.target == destination.target }) {
             panel.list.select(index)
         } else {
@@ -121,12 +121,9 @@ extension WorkspaceWindow {
     }
 
     func revealDocument(_ id: String) {
-        temporarilyRevealed = false
-        panel.show(.pins)
-        panel.explorer.setOpen(panel.explorer.treeHeader, true)
-        sidebarItem?.isCollapsed = false
+        showPanel(.pins)
         panel.list.deselectAll(nil)
-        panel.layoutSubtreeIfNeeded()
+        panelHost(.pins).layoutSubtreeIfNeeded()
         sidebar.reload(entries, currentID: currentID, selectID: id)
         window?.makeFirstResponder(editor)
     }
@@ -135,57 +132,22 @@ extension WorkspaceWindow {
         if let id = currentID { revealDocument(id) }
     }
 
-    var visiblePanel: NavigationSidebar.Mode? {
-        sidebarItem?.isCollapsed == false ? panel.mode : nil
-    }
-
-    func selectPanel(_ mode: NavigationSidebar.Mode) {
-        if visiblePanel == mode {
-            toggleNavigation(nil)
-            return
-        }
-        temporarilyRevealed = false
-        sidebarItem?.isCollapsed = false
-        switch mode {
-        case .pins, .organizations, .comments, .settings:
-            editor?.finishComposition()
-            window?.makeFirstResponder(editor)
-            panel.show(mode)
-        case .search:
-            quickMove(nil)
-        }
-    }
-
     @objc func showSettings(_ sender: Any?) {
-        if visiblePanel != .settings { selectPanel(.settings) }
+        if !isPanelVisible(.settings) { selectPanel(.settings) }
         window?.contentView?.layoutSubtreeIfNeeded()
         panel.settings.focusFirstItem()
     }
 
     @objc func toggleNavigation(_ sender: Any?) {
-        guard let sidebarItem else { return }
-        temporarilyRevealed = false
-        panel.endSearch()
-        if !sidebarItem.isCollapsed { window?.makeFirstResponder(editor) }
-        sidebarItem.isCollapsed.toggle()
+        if anySidebarVisible { window?.makeFirstResponder(editor) }
+        dock.toggle()
     }
 
     @objc func quickMove(_ sender: Any?) {
         editor?.finishComposition()
-        if sidebarItem?.isCollapsed == true {
-            temporarilyRevealed = true
-            sidebarItem?.isCollapsed = false
-        }
         panel.beginSearch()
         window?.contentView?.layoutSubtreeIfNeeded()
         window?.makeFirstResponder(panel.search)
         panel.search.selectText(nil)
-    }
-
-    func restoreAfterSearch() {
-        if temporarilyRevealed {
-            temporarilyRevealed = false
-            sidebarItem?.isCollapsed = true
-        }
     }
 }
