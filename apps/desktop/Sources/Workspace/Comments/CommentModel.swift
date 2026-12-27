@@ -44,7 +44,25 @@ struct CommentMessage: Equatable, Sendable {
     fileprivate(set) var delivery: CommentDelivery
     fileprivate(set) var edited = false
     fileprivate(set) var deleted = false
-    fileprivate var seen: Bool
+    fileprivate let seen: Bool
+    fileprivate var addedMention: CommentActivity?
+}
+
+struct CommentActivity: Equatable, Sendable {
+    let date: Date
+    let sequence: Int64
+    let seen: Bool
+    var order: (Date, Int64) { (date, sequence) }
+}
+
+struct CommentInboxItem: Equatable, Sendable {
+    let threadID: String
+    let documentID: String
+    let resolved: Bool
+    let message: CommentMessage
+    let mention: Bool
+    let unread: Bool
+    let latest: CommentActivity
 }
 
 struct CommentThread: Equatable, Sendable {
@@ -66,23 +84,38 @@ struct CommentThread: Equatable, Sendable {
     }
 
     var lastVisibleMessage: CommentMessage? { messages.last { !$0.deleted } }
-    var received: Bool { hasReceived(unreadOnly: false) }
-    var unread: Bool { hasReceived(unreadOnly: true) }
+    var received: Bool { inboxItem != nil }
+    var unread: Bool { inboxItem?.unread == true }
     var deleted: Bool {
         messages.first?.deleted == true && !messages.contains { !$0.deleted && !$0.unsentReply }
     }
 
-    private func hasReceived(unreadOnly: Bool) -> Bool {
+    var inboxItem: CommentInboxItem? {
         var participating = false
+        var latest: CommentActivity?
+        var preview: (message: CommentMessage, mention: Bool, rank: (Int, Date, Int64))?
         for message in messages where !message.deleted {
             if message.authorID == userID {
                 // A failed correction does not undo participation by the original message.
                 if !message.unsentReply { participating = true }
-            } else if (!unreadOnly || !message.seen) && (participating || message.mentions.contains(userID)) {
-                return true
+                continue
             }
+            let mention = message.mentions.contains(userID)
+            guard participating || mention else { continue }
+            let activity = message.addedMention ?? CommentActivity(
+                date: message.createdAt, sequence: message.sequence, seen: message.seen
+            )
+            if latest.map({ $0.order < activity.order }) ?? true { latest = activity }
+            // A later reply must not bury an unread mention. Reading never changes row order.
+            let priority = activity.seen ? 0 : (mention ? 2 : 1)
+            let rank = (priority, activity.date, activity.sequence)
+            if let preview, preview.rank >= rank { continue }
+            preview = (message, mention, rank)
         }
-        return false
+        guard let preview, let latest else { return nil }
+        return CommentInboxItem(threadID: id, documentID: documentID, resolved: resolved,
+                                message: preview.message, mention: preview.mention,
+                                unread: preview.rank.0 > 0, latest: latest)
     }
 
     mutating func apply(_ event: CommentEvent, delivery: CommentDelivery, seen: Bool) throws {
@@ -114,8 +147,10 @@ struct CommentThread: Equatable, Sendable {
                 messages[index].mentionRanges = nil
                 messages[index].agentRevisions = nil
             } else if let body = operation.body {
-                if operation.mentions.contains(userID) && !messages[index].mentions.contains(userID) {
-                    messages[index].seen = seen
+                if !operation.mentions.contains(userID) {
+                    messages[index].addedMention = nil
+                } else if !messages[index].mentions.contains(userID) {
+                    messages[index].addedMention = CommentActivity(date: event.createdAt, sequence: event.seq, seen: seen)
                 }
                 messages[index].edited = true
                 messages[index].body = body
