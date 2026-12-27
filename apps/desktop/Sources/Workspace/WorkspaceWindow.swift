@@ -64,7 +64,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         navigation = source?.navigation ?? WorkspaceNavigation(store: store)
         panel = NavigationSidebar(name: store.name)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 690),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         super.init(window: window)
         if let source {
@@ -78,6 +78,9 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         updateName(source?.displayName ?? store.name)
         window.contentMinSize = NSSize(width: 630, height: 340)
         sidebarItem = detail.install(in: window, for: self)
@@ -95,6 +98,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window?.title = AppChannel.current == .prod ? name : "\(AppChannel.current.name) · \(name)"
         panel.updateName(name)
         syncUI.refreshName()
+        paneView.tabBar.needsLayout = true
     }
 
     func start() throws {

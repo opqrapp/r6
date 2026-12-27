@@ -5,7 +5,7 @@ import AppKit
 final class WorkspacePresence {
     let clientID = UUID().uuidString
     let avatars = PresenceAvatars()
-    let share = WorkspacePrimaryButton()
+    let share = WorkspaceButton()
     private(set) var account: PresencePerson?
     private(set) var peers: [PresencePeer] = []
     private var received: [PresencePeer] = []
@@ -28,12 +28,13 @@ final class WorkspacePresence {
         avatars.presence = self
         avatars.isHidden = true
         share.isHidden = true
-        share.title = "공유하기"
-        share.font = .systemFont(ofSize: 13, weight: .medium)
+        share.image = NSImage(systemSymbolName: "person.2", accessibilityDescription: nil)
+        share.imagePosition = .imageOnly
+        share.contentTintColor = .secondaryLabelColor
         share.isBordered = false
         share.target = owner
         share.action = #selector(owner.shareWorkspace(_:))
-        share.toolTip = "문서 및 워크스페이스 공유"
+        share.toolTip = "공유하기 · 문서 및 워크스페이스 공유"
         share.setAccessibilityLabel(share.toolTip)
     }
 

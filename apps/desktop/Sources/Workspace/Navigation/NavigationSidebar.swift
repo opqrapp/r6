@@ -18,7 +18,7 @@ final class NavigationSidebar: NSVisualEffectView {
     private let title = NSTextField(labelWithString: "탐색기")
     private let section = WorkspaceButton()
     private let disclosure = NSImageView()
-    private let hint = NSTextField(labelWithString: "경로 옆 별표로 추가하세요")
+    private let hint = NSTextField(labelWithString: "탭 오른쪽 ⋯에서 추가하세요")
     private var collapsed = false
     private(set) var mode = Mode.pins
     private var modeBeforeSearch = Mode.pins

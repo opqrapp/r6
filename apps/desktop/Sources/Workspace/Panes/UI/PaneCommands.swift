@@ -94,18 +94,58 @@ extension WorkspacePaneView {
         item.state = selected ? .on : .off
     }
 
-    @objc func showList() {
-        guard let owner else { return }
+    func tabMenu() -> NSMenu {
         let menu = NSMenu()
+        guard let owner else { return menu }
         for (index, tab) in owner.paneLayout.tabs.enumerated() {
             if index > 0 { menu.addItem(.separator()) }
             for id in tab.panes {
-                let state = tab.minimized.contains(id) ? " · 최소화" : ""
-                let title = "\(index + 1)   \(owner.paneTitle(id))\(state)"
+                guard let session = owner.panes.contents[id]?.session else { continue }
+                var title = "\(index + 1)   "
+                if owner.saves.failures[session.id] != nil { title += "저장 실패 · " }
+                else if session.dirty { title += "저장 대기 · " }
+                title += owner.panePath(id)
+                if tab.minimized.contains(id) { title += " · 최소화" }
                 add(menu, title, .activate(id), selected: id == owner.paneLayout.activePane)
             }
         }
-        menu.popUp(positioning: nil, at: CGPoint(x: bounds.maxX - 30, y: paneBounds.minY), in: self)
+        return menu
+    }
+
+    @objc func showList() {
+        tabMenu().popUp(positioning: nil, at: CGPoint(x: 0, y: -4), in: tabBar.list)
+    }
+
+    func moreMenu() -> NSMenu {
+        let menu = NSMenu()
+        guard let owner, let id = owner.paneLayout.activePane else { return menu }
+        func command(_ title: String, symbol: String, action: Selector) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            item.target = owner
+        }
+        menu.addItem(withTitle: owner.panePath(id), action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
+        let pinned = owner.currentTarget.map(owner.navigation.pins.contains) == true
+        command(pinned ? "바로가기에서 해제" : "바로가기에 추가",
+                symbol: pinned ? "star.fill" : "star", action: #selector(owner.toggleCurrentPin(_:)))
+        command("파일 첨부…", symbol: "paperclip", action: #selector(owner.attachFile(_:)))
+        menu.addItem(.separator())
+        add(menu, "오른쪽으로 분할", .split(id, .right))
+        menu.items.last?.keyEquivalent = "d"
+        add(menu, "아래로 분할", .split(id, .down))
+        if owner.paneLayout.tabs.count > 1 {
+            let targets = NSMenu()
+            addDestinations(targets, for: id, in: owner)
+            menu.addItem(withTitle: "다른 탭으로 이동", action: nil, keyEquivalent: "").submenu = targets
+        }
+        return menu
+    }
+
+    private func addDestinations(_ menu: NSMenu, for id: UUID, in owner: WorkspaceWindow) {
+        for (index, target) in owner.paneLayout.tabs.enumerated() where target.id != owner.paneLayout.activeTab?.id {
+            add(menu, "\(index + 1)번 탭으로 이동 · \(owner.paneTitle(target.active))", .send(id, target.id))
+        }
     }
 
     func showMoveMenu() {
@@ -117,10 +157,8 @@ extension WorkspacePaneView {
     func moveMenu(_ id: UUID) -> NSMenu {
         let menu = NSMenu()
         guard let owner, let tab = owner.paneLayout.activeTab else { return menu }
-        add(menu, "새 탭으로 이동", .send(id, nil))
-        for (index, target) in owner.paneLayout.tabs.enumerated() where target.id != tab.id {
-            add(menu, "\(index + 1)번 탭으로 이동 · \(owner.paneTitle(target.active))", .send(id, target.id))
-        }
+        if tab.panes.count > 1 { add(menu, "새 탭으로 이동", .send(id, nil)) }
+        addDestinations(menu, for: id, in: owner)
         for (index, target) in tab.panes.enumerated() where target != id && !tab.minimized.contains(target) {
             let title = "\(index + 1)번 패널 · \(owner.paneTitle(target))"
             let sub = NSMenu()
@@ -131,12 +169,14 @@ extension WorkspacePaneView {
             add(sub, "위에 놓기", .move(id, target, .up))
             add(sub, "아래에 놓기", .move(id, target, .down))
         }
-        menu.addItem(.separator())
+        if menu.numberOfItems > 0 { menu.addItem(.separator()) }
         add(menu, "오른쪽으로 분할", .split(id, .right))
         add(menu, "아래로 분할", .split(id, .down))
-        add(menu, tab.zoomed == id ? "확대 해제" : "확대", .zoom(id))
-        add(menu, tab.floating[id] != nil ? "다시 붙이기" : "띄우기", .toggleFloat(id))
-        add(menu, "최소화", .minimize(id))
+        if tab.panes.count > 1 {
+            add(menu, tab.zoomed == id ? "확대 해제" : "확대", .zoom(id))
+            add(menu, tab.floating[id] != nil ? "다시 붙이기" : "띄우기", .toggleFloat(id))
+            if tab.floating[id] != nil { add(menu, "최소화", .minimize(id)) }
+        }
         add(menu, "닫기", .close(id))
         return menu
     }

@@ -141,7 +141,7 @@ extension WorkspaceWindow {
         }
         view.onFocusChange = { [weak self, weak view] in
             guard let self, let view, editor === view, !panes.switching else { return }
-            updateLocation()
+            panel.render()
             paneView.render(in: self)
         }
         configurePageCommand(in: view)
@@ -196,7 +196,7 @@ extension WorkspaceWindow {
         if focusEditor && window?.firstResponder !== content.editor { window?.makeFirstResponder(content.editor) }
         guard changed else { return }
         sidebar.activateDocument(content.session.id)
-        updateLocation()
+        panel.render()
         updateStatus()
         detail.presence.didShowDocument()
         commentUI.showDocument()

@@ -187,11 +187,7 @@ extension WorkspaceWindow {
             item.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         }
         guard !menu.items.isEmpty else { return }
-        paneView.isPicking = true
-        paneView.render(in: self)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.isFlipped ? anchor.bounds.height : 0), in: anchor)
-        paneView.isPicking = false
-        paneView.render(in: self)
     }
 
     @objc private func pickTabDocument(_ item: NSMenuItem) {

@@ -1,19 +1,15 @@
 import AppKit
 
-/// The detail header stays reachable even when the navigation column is hidden.
+/// The editor and comments share the area between the window-wide tab and status bars.
 final class WorkspaceDetail: NSView {
     let body = NSView()
-    let status = WorkspaceButton()
+    let status = WorkspaceStatusButton()
     let presence = WorkspacePresence()
-    private let title = NSTextField(labelWithString: "")
-    private let star = WorkspaceButton()
-    private let attach = WorkspaceButton()
+    let notice = NSTextField(labelWithString: "")
+    private var subtitleObservation: NSKeyValueObservation?
     private weak var createDocument: WorkspaceButton?
     var canEdit = true {
-        didSet {
-            attach.isEnabled = canEdit && star.isEnabled
-            createDocument?.isHidden = !canEdit
-        }
+        didSet { createDocument?.isHidden = !canEdit }
     }
 
     let comments = WorkspaceButton()
@@ -38,60 +34,21 @@ final class WorkspaceDetail: NSView {
         item.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
         split.addSplitViewItem(item)
 
-        func button(_ button: NSButton, _ symbol: String, _ label: String, _ action: Selector) {
-            button.isBordered = false
-            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            button.imagePosition = .imageOnly
-            button.toolTip = label
-            button.setAccessibilityLabel(label)
-            button.target = owner
-            button.action = action
-            button.widthAnchor.constraint(equalToConstant: 25).isActive = true
-            button.heightAnchor.constraint(equalToConstant: 26).isActive = true
-        }
-        button(star, "star", "바로가기에 추가", #selector(owner.toggleCurrentPin(_:)))
-        button(attach, "paperclip", "파일 첨부", #selector(owner.attachFile(_:)))
-        button(comments, "bubble.left", "댓글 보기", #selector(owner.toggleComments(_:)))
+        comments.isBordered = false
+        comments.image = NSImage(systemSymbolName: "bubble.left", accessibilityDescription: nil)
+        comments.imagePosition = .imageOnly
+        comments.toolTip = "댓글 보기"
+        comments.setAccessibilityLabel(comments.toolTip)
+        comments.target = owner
+        comments.action = #selector(owner.toggleComments(_:))
         comments.addSubview(unread)
-        title.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-        title.lineBreakMode = .byTruncatingHead
-        title.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let minimumTitle = title.widthAnchor.constraint(greaterThanOrEqualToConstant: 64)
-        minimumTitle.priority = .init(rawValue: 410)
-        minimumTitle.isActive = true
-        status.isBordered = false
-        status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        status.lineBreakMode = .byTruncatingTail
-        status.setContentCompressionResistancePriority(.init(rawValue: 400), for: .horizontal)
-        status.widthAnchor.constraint(greaterThanOrEqualToConstant: 33).isActive = true
-        status.target = owner
-        status.action = #selector(owner.saveWorkspace(_:))
         presence.install(for: owner)
-        let bar = NSStackView(views: [title, star, status, owner.syncUI.button, comments, attach,
-                                     presence.avatars, presence.share])
-        bar.distribution = .fill
-        bar.spacing = 7
-        bar.setClippingResistancePriority(.init(rawValue: 450), for: .horizontal)
-        bar.setVisibilityPriority(.detachOnlyIfNecessary, for: star)
-        bar.setVisibilityPriority(.detachOnlyIfNecessary, for: attach)
-        let line = NSBox()
-        line.boxType = .separator
-        for view in [bar, line, body] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
-        }
+        body.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(body)
         let edge = body.trailingAnchor.constraint(equalTo: trailingAnchor)
         editorEdge = edge
         NSLayoutConstraint.activate([
-            bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            bar.topAnchor.constraint(equalTo: topAnchor),
-            bar.heightAnchor.constraint(equalToConstant: 42),
-            line.topAnchor.constraint(equalTo: bar.bottomAnchor),
-            line.leadingAnchor.constraint(equalTo: leadingAnchor),
-            line.trailingAnchor.constraint(equalTo: trailingAnchor),
-            body.topAnchor.constraint(equalTo: line.bottomAnchor),
+            body.topAnchor.constraint(equalTo: topAnchor),
             body.bottomAnchor.constraint(equalTo: bottomAnchor),
             body.leadingAnchor.constraint(equalTo: leadingAnchor),
             edge
@@ -106,22 +63,60 @@ final class WorkspaceDetail: NSView {
         root.addChild(split)
         root.view = NSView(frame: window.contentLayoutRect)
         let rail = owner.rail
-        for view in [rail, split.view] {
+        let strip = owner.paneView.tabBar
+        strip.install(for: owner)
+        let line = NSBox()
+        line.boxType = .separator
+        let footer = statusBar(for: owner, in: window)
+        for view in [rail, split.view, strip, line, footer] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.view.addSubview(view)
         }
         NSLayoutConstraint.activate([
+            strip.topAnchor.constraint(equalTo: root.view.topAnchor),
+            strip.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
             rail.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
-            rail.topAnchor.constraint(equalTo: root.view.topAnchor),
-            rail.bottomAnchor.constraint(equalTo: root.view.bottomAnchor),
+            rail.topAnchor.constraint(equalTo: strip.bottomAnchor),
+            rail.bottomAnchor.constraint(equalTo: line.topAnchor),
             rail.widthAnchor.constraint(equalToConstant: 48),
             split.view.leadingAnchor.constraint(equalTo: rail.trailingAnchor),
-            split.view.topAnchor.constraint(equalTo: root.view.topAnchor),
-            split.view.bottomAnchor.constraint(equalTo: root.view.bottomAnchor),
-            split.view.trailingAnchor.constraint(equalTo: root.view.trailingAnchor)
+            split.view.topAnchor.constraint(equalTo: rail.topAnchor),
+            split.view.bottomAnchor.constraint(equalTo: rail.bottomAnchor),
+            split.view.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
+            line.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
+            line.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
+            footer.topAnchor.constraint(equalTo: line.bottomAnchor),
+            footer.leadingAnchor.constraint(equalTo: root.view.leadingAnchor, constant: 12),
+            footer.trailingAnchor.constraint(equalTo: root.view.trailingAnchor, constant: -10),
+            footer.bottomAnchor.constraint(equalTo: root.view.bottomAnchor),
+            footer.heightAnchor.constraint(equalToConstant: 22)
         ])
         window.contentViewController = root
         return item
+    }
+
+    private func statusBar(for owner: WorkspaceWindow, in window: NSWindow) -> NSStackView {
+        status.target = owner
+        status.action = #selector(owner.saveWorkspace(_:))
+        status.isHidden = true
+        notice.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        notice.textColor = .secondaryLabelColor
+        notice.lineBreakMode = .byTruncatingTail
+        notice.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        notice.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // Editor warnings still use the standard subtitle in standalone document windows.
+        subtitleObservation = window.observe(\.subtitle, options: [.initial, .new]) { [weak self] window, _ in
+            MainActor.assumeIsolated {
+                self?.notice.stringValue = window.subtitle
+                self?.notice.toolTip = window.subtitle.isEmpty ? nil : window.subtitle
+            }
+        }
+        let footer = NSStackView()
+        footer.setViews([notice], in: .leading)
+        footer.setViews([status, owner.syncUI.button], in: .trailing)
+        footer.spacing = 3
+        return footer
     }
 
     func updateComments(open: Int, unread count: Int) {
@@ -153,6 +148,7 @@ final class WorkspaceDetail: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        (window?.windowController as? WorkspaceWindow)?.paneView.tabBar.needsLayout = true
         updateEditorWidth()
     }
 
@@ -182,16 +178,5 @@ final class WorkspaceDetail: NSView {
         NSLayoutConstraint.activate([hint.centerXAnchor.constraint(equalTo: body.centerXAnchor),
                                      hint.centerYAnchor.constraint(equalTo: body.centerYAnchor),
                                      hint.widthAnchor.constraint(lessThanOrEqualTo: body.widthAnchor, constant: -32)])
-    }
-
-    func show(path: String?, pinned: Bool) {
-        title.stringValue = path ?? "문서를 선택하세요"
-        title.toolTip = title.stringValue
-        star.isEnabled = path != nil
-        star.image = NSImage(systemSymbolName: pinned ? "star.fill" : "star", accessibilityDescription: nil)
-        star.contentTintColor = pinned ? .controlAccentColor : .secondaryLabelColor
-        star.toolTip = pinned ? "바로가기에서 해제" : "바로가기에 추가"
-        star.setAccessibilityLabel(star.toolTip)
-        attach.isEnabled = path != nil && canEdit
     }
 }

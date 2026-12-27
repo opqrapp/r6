@@ -60,12 +60,23 @@ extension WorkspaceWindow {
 
     func updateStatus() {
         let status = detail.status
-        let error = currentID.flatMap { saves.failures[$0] }
         window?.isDocumentEdited = paneLayout.panes.contains { panes.contents[$0]?.session.dirty == true }
+        paneView.updateTabStatus()
         status.isHidden = current == nil
-        status.title = error != nil ? "저장 실패 · 다시 시도" : (current?.dirty == true ? "저장 대기 중" : (canEdit ? "저장됨" : "보기 전용"))
-        status.contentTintColor = error == nil ? .secondaryLabelColor : .systemRed
-        status.toolTip = error?.localizedDescription ?? "지금 저장"
+        guard let current else { return }
+        let name = paneNames[current.id] ?? "제목 없음"
+        if let error = saves.failures[current.id] {
+            status.show("저장 실패 · 다시 시도", symbol: "exclamationmark.circle", for: current, name: name,
+                        help: error.localizedDescription, warning: .systemRed)
+        } else if current.dirty {
+            let symbol = saves.delayed.contains(current.id) ? "clock" : "internaldrive"
+            status.show("저장 대기 중", symbol: symbol, for: current, name: name, help: "지금 저장 (⌘S)")
+        } else if canEdit {
+            status.show("이 Mac에 저장됨", symbol: "internaldrive", for: current, name: name, help: "지금 저장 (⌘S)")
+        } else {
+            status.show("보기 전용", symbol: "lock", for: current, name: name,
+                        help: "이 문서에 편집 권한이 없습니다.", enabled: false)
+        }
     }
 
     private func recordFailure(_ error: Error, id: String) {
@@ -113,7 +124,10 @@ extension WorkspaceWindow {
             owner.recordRevision(session)
             if recovered { owner.paneView.render(in: owner) }
             owner.updateStatus()
-            if owner.current === session { owner.detail.presence.committed() }
+            if owner.current === session {
+                if !session.dirty { owner.detail.status.pulse() }
+                owner.detail.presence.committed()
+            }
             if !store.hasPendingWrite { owner.updateNavigation() }
         }
     }

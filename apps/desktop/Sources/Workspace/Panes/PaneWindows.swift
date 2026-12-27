@@ -114,6 +114,7 @@ extension WorkspaceWindow {
     private func positionTabWindow(at point: CGPoint, revealing source: WorkspacePaneView? = nil) {
         guard let window, let id = paneLayout.activeTab?.id, let header = paneView.tabs[id],
               let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? window.screen else { return }
+        window.contentView?.layoutSubtreeIfNeeded()
         let bar = header.convert(header.bounds, to: nil)
         let area = screen.visibleFrame
         var frame = window.frame
@@ -123,8 +124,8 @@ extension WorkspaceWindow {
         frame.origin.x = max(area.minX, min(point.x - bar.midX, area.maxX - frame.width))
         frame.origin.y = max(area.minY, min(point.y + top, area.maxY) - frame.height)
         if let source, let original = source.window {
-            let strip = source.bounds.divided(atDistance: source.paneBounds.minY, from: .minYEdge).slice
-            let tabBar = original.convertToScreen(source.convert(strip, to: nil))
+            let strip = source.tabBar
+            let tabBar = original.convertToScreen(strip.convert(strip.dropBounds, to: nil))
             let available = tabBar.minY - area.minY
             // Leave a drop target visible even when the original fills the screen.
             if frame.contains(tabBar.insetBy(dx: 48, dy: 0)), available >= window.minSize.height {

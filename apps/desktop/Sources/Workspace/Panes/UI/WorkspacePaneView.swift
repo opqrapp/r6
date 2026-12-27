@@ -4,56 +4,43 @@ import AppKit
 final class WorkspacePaneView: NSView {
     weak var owner: WorkspaceWindow?
     private(set) var tiles: [UUID: PaneTile] = [:]
-    private(set) var tabs: [UUID: PaneHeader] = [:]
     private var dividers: [UUID: PaneDividerView] = [:]
     let preview = PanePreview()
-    private lazy var plus = PaneButton("plus", "새 탭 (⌘T)") { [weak self] in self?.owner?.performPaneAction(.newTab) }
-    private lazy var list = PaneButton("chevron.down", "탭 및 패널 목록") { [weak self] in self?.showList() }
-    private lazy var right = PaneButton("rectangle.split.2x1", "오른쪽으로 분할 (⌘D)") { [weak self] in
-        self?.split(.right)
-    }
-    private lazy var down = PaneButton("rectangle.split.1x2", "아래로 분할") { [weak self] in
-        self?.split(.down)
-    }
-    private let pending = NSTextField(labelWithString: "문서 선택…")
-    var isPicking = false {
-        didSet {
-            pending.isHidden = !isPicking
-            needsLayout = true
-        }
-    }
-    var newTabAnchor: NSView? { window == nil ? nil : plus }
+    let tabBar = WorkspaceTabBar()
+    var tabs: [UUID: PaneHeader] { tabBar.tabs }
+    var newTabAnchor: NSView? { tabBar.window == nil ? nil : tabBar.plus }
     override var isFlipped: Bool { true }
-    var paneBounds: CGRect { bounds.divided(atDistance: 32, from: .minYEdge).remainder }
+    var paneBounds: CGRect { bounds }
 
     init() {
         super.init(frame: .zero)
         registerForDraggedTypes([WorkspaceSidebar.dragType])
-        pending.font = .systemFont(ofSize: 12, weight: .medium)
-        pending.isHidden = true
-        addSubview(right)
-        addSubview(down)
-        addSubview(plus)
-        addSubview(list)
-        addSubview(pending)
         preview.isHidden = true
         addSubview(preview)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    override func swipe(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        guard point.y < paneBounds.minY, abs(event.deltaX) > abs(event.deltaY) else {
-            super.swipe(with: event)
-            return
-        }
-        owner?.performPaneAction(.nextTab(event.deltaX < 0))
+    func updateTabStatus() {
+        guard let owner else { return }
+        tabBar.updateStatus(in: owner)
     }
 
-    private func split(_ direction: PaneDirection) {
-        guard let id = owner?.paneLayout.activePane else { return }
-        owner?.performPaneAction(.split(id, direction))
+    // An edit in a second view can rename the branch another tab is focused on.
+    func refreshFocusedTitles() {
+        guard let owner else { return }
+        let focused = owner.paneLayout.tabs.filter { owner.panes.contents[$0.active]?.editor.focusID != nil }
+        if !focused.isEmpty {
+            let duplicates = owner.ambiguousTabNames()
+            for tab in focused { tabs[tab.id]?.showTab(tab, in: owner, duplicates: duplicates) }
+        }
+        for (id, tile) in tiles where !tile.header.isHidden && owner.panes.contents[id]?.editor.focusID != nil {
+            let title = owner.paneTitle(id)
+            tile.header.title.stringValue = title
+            tile.header.toolTip = title
+            tile.header.setAccessibilityLabel("패널 " + title)
+            tile.setAccessibilityLabel(title)
+        }
     }
 
     func render(in owner: WorkspaceWindow) {
@@ -66,24 +53,9 @@ final class WorkspacePaneView: NSView {
             tile.removeFromSuperview()
             tiles[id] = nil
         }
-        let ids = Set(model.tabs.map(\.id))
-        for (id, item) in tabs where !ids.contains(id) {
-            item.removeFromSuperview()
-            tabs[id] = nil
-        }
-        let single = open.count == 1
-        right.isHidden = !single
-        down.isHidden = !single
-        for tab in model.tabs {
-            let header = tabs[tab.id] ?? PaneHeader(tab.id, in: self, tab: true)
-            if header.superview == nil {
-                tabs[tab.id] = header
-                addSubview(header, positioned: .below, relativeTo: preview)
-            }
+        tabBar.render(in: owner)
+        if let tab = model.activeTab {
             let panes = tab.panes
-            let count = panes.count > 1 ? "  ·  \(panes.count)" : ""
-            header.show(owner.paneTitle(tab.active) + count, active: model.activeTab?.id == tab.id)
-            guard tab.id == model.activeTab?.id else { continue }
             let canFloat = tab.tiled.leaves.count > 1
             for (index, id) in panes.enumerated() {
                 guard let scroll = owner.paneScroll(id) else { continue }
@@ -93,47 +65,18 @@ final class WorkspacePaneView: NSView {
                     addSubview(tile, positioned: .below, relativeTo: preview)
                 }
                 let floating = tab.floating[id] != nil
-                tile.header.isHidden = single
+                tile.header.isHidden = panes.count == 1
                 tile.header.canFloat = floating || canFloat
                 tile.show(scroll, title: owner.paneTitle(id), active: id == tab.active, floating: floating,
                           zoomed: tab.zoomed == id, index: index)
             }
         }
         positionPanes()
-        layoutTabs()
-        needsDisplay = true
     }
 
     override func layout() {
         super.layout()
         positionPanes()
-        layoutTabs()
-    }
-
-    private func layoutTabs() {
-        guard let model = owner?.paneLayout, let active = model.activeTab,
-              let index = model.tabs.firstIndex(where: { $0.id == active.id }) else { return }
-        let reserved: CGFloat = (isPicking ? 145 : 65) + (right.isHidden ? 0 : 54)
-        right.frame = CGRect(x: bounds.width - 85, y: 3, width: 26, height: 26)
-        down.frame = CGRect(x: bounds.width - 58, y: 3, width: 26, height: 26)
-        let space = max(0, bounds.width - reserved)
-        let count = min(model.tabs.count, max(1, Int(space / 104)))
-        let start = max(0, min(index - count / 2, model.tabs.count - count))
-        let width = min(204, floor(space / CGFloat(count)))
-        var x: CGFloat = 0
-        for (i, tab) in model.tabs.enumerated() {
-            guard let header = tabs[tab.id] else { continue }
-            header.isHidden = !(start..<(start + count)).contains(i)
-            guard !header.isHidden else { continue }
-            header.frame = CGRect(x: x, y: 0, width: width, height: 32)
-            x += width
-        }
-        plus.frame = CGRect(x: x + 3, y: 3, width: 26, height: 26)
-        pending.frame = CGRect(x: x + 33, y: 8, width: 77, height: 18)
-        list.frame = CGRect(x: bounds.width - 31, y: 3, width: 26, height: 26)
-        let minimized = !active.minimized.isEmpty
-        list.contentTintColor = minimized ? .controlAccentColor : .secondaryLabelColor
-        list.toolTip = minimized ? "탭 및 패널 목록 · 최소화된 패널 \(active.minimized.count)개" : "탭 및 패널 목록"
     }
 
     func positionPanes() {
@@ -171,13 +114,6 @@ final class WorkspacePaneView: NSView {
                 }
             }, context: nil)
         }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
-        bounds.fill()
-        NSColor.separatorColor.setFill()
-        CGRect(x: 0, y: 31, width: bounds.width, height: 1).fill()
     }
 }
 
