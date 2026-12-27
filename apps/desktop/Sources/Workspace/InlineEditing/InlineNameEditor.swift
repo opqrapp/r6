@@ -47,6 +47,7 @@ final class InlineNameEditor: NSView, NSTextFieldDelegate {
     private let icon = NSImageView()
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
+    var errorPopover: SidebarNameErrorPopover?
     private let requiresButton: Bool
     var onSubmit: ((String) -> Void)?
     var onCancel: (() -> Void)?
@@ -137,12 +138,38 @@ final class InlineNameEditor: NSView, NSTextFieldDelegate {
     }
 
     func showError(_ message: String) {
+        showError(message, title: "이름을 저장하지 못했습니다", action: "이름 수정") { [weak self] in
+            self?.field.selectText(nil)
+        }
+    }
+
+    func showError(_ message: String, title: String, action: String, perform: @escaping () -> Void) {
         isBusy = false
+        field.setAccessibilityHelp(message.isEmpty ? nil : message)
+        if let errorPopover {
+            errorPopover.present(for: self, title: title, message: message, action: action, perform: perform)
+            return
+        }
         errorLabel.stringValue = message
         errorLabel.isHidden = message.isEmpty
-        field.setAccessibilityHelp(message.isEmpty ? nil : message)
         needsLayout = true
         onHeightChange?()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { errorPopover?.close() }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidHide() {
+        errorPopover?.close()
+        super.viewDidHide()
+    }
+
+    private func clearSidebarError() {
+        guard let errorPopover else { return }
+        if errorPopover.isShown { errorPopover.close() }
+        field.setAccessibilityHelp(nil)
     }
 
     private var trimmed: String { field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -153,16 +180,19 @@ final class InlineNameEditor: NSView, NSTextFieldDelegate {
 
     @objc func submit() {
         guard !isBusy, !trimmed.isEmpty, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
+        clearSidebarError()
         onSubmit?(trimmed)
     }
 
     @objc func cancel() {
         guard !isBusy else { return }
+        clearSidebarError()
         onCancel?()
     }
 
     func controlTextDidChange(_ obj: Notification) {
         updateButton()
+        clearSidebarError()
         if !errorLabel.isHidden { showError("") }
     }
 

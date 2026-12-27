@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkEntryNameEditing(_ directory: URL) async throws {
+    try checkSaveBeforeCreating(directory)
     let store = try WorkspaceStore(url: directory.appendingPathComponent("인라인.r6workspace"), create: true)
     defer { clearNavigationHistory(store) }
     let folder = try store.create(.folder, name: "회의", parent: nil)
@@ -41,7 +42,8 @@ func checkEntryNameEditing(_ directory: URL) async throws {
     await Task.yield()
     precondition(sidebar.editing === draft && owner.editor === editor)
     draft.submit()
-    guard try store.entries() == initial, draft.height(for: 180) > 28 else { throw SyncFailure.invalid }
+    guard try store.entries() == initial, draft.height(for: 180) == 28,
+          draft.field.accessibilityHelp()?.contains("같은 위치") == true else { throw SyncFailure.invalid }
     draft.field.stringValue = "안/건"
     draft.submit()
     guard try store.entries() == initial, sidebar.editing === draft else { throw SyncFailure.invalid }
@@ -94,6 +96,46 @@ func checkEntryNameEditing(_ directory: URL) async throws {
     moved.cancel()
     try checkLinkInput(owner)
     print("인라인 문서·폴더·사본 생성, 이름 변경, 대상 고정과 링크 입력 통과")
+}
+
+@MainActor
+private func checkSaveBeforeCreating(_ directory: URL) throws {
+    let store = try WorkspaceStore(url: directory.appendingPathComponent("저장 확인.r6workspace"), create: true)
+    defer { clearNavigationHistory(store) }
+    let row = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "가나다라")])
+    let doc = try store.create(.document, name: "회의록", parent: nil, rows: [row])
+    try store.enableSync(server: AppChannel.dev.server, workspace: store.id, publish: true)
+    let span = CRDTSpan(prefix: String(repeating: "8", count: 489), start: 12, count: 4)
+    let spans = String(decoding: try JSONEncoder().encode([span]), as: UTF8.self)
+    try store.db.run("INSERT INTO sync_crdt(row,spans) VALUES(?,?)", [row.id, spans])
+    let owner = WorkspaceWindow(store: store)
+    try owner.start()
+    guard let editor = owner.editor, let window = owner.window else { throw SyncFailure.invalid }
+    window.orderFront(nil)
+    defer { window.close() }
+    editor.insertText("!", replacementRange: NSRange(location: 3, length: 0))
+    owner.newWorkspaceDocument(nil)
+    guard let draft = owner.sidebar.editing else { throw SyncFailure.invalid }
+    draft.field.currentEditor()?.insertText("작업내역")
+    draft.submit()
+
+    guard let popover = draft.errorPopover, popover.isShown, popover.actionButton.title == "문서로 돌아가기",
+          let help = draft.field.accessibilityHelp(), help.contains(doc.name), help.contains("글자 순서"),
+          !help.contains("MiB"), try store.entries() == [doc], try store.load(doc.id).rows == [row] else {
+        throw WorkspaceIssue("기존 문서의 저장 실패와 새 문서 이름 오류를 구분하지 못했습니다.")
+    }
+    popover.actionButton.performClick(nil)
+    precondition(!popover.isShown && window.firstResponder === editor && editor.string == "가나다!라")
+    precondition(owner.sidebar.editing === draft && draft.field.stringValue == "작업내역")
+
+    // Replacing the final scalar can use the gap past the removed ID.
+    editor.insertText("한글", replacementRange: NSRange(location: 3, length: 2))
+    draft.focus()
+    draft.submit()
+    guard owner.sidebar.editing == nil, owner.activeEntry?.name == "작업내역",
+          try store.load(doc.id).rows.first?.content.first?.text == "가나다한글",
+          try store.entries().count == 2 else { throw SyncFailure.invalid }
+    print("새 문서 만들기 전 저장 실패 안내, 기존 문서 복귀 및 이름 초안으로 다시 만들기 통과")
 }
 
 @MainActor

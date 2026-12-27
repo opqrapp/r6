@@ -52,6 +52,8 @@ func checkCRDTSequence() throws {
     precondition(two.spans.count == 3 && two.spans[1].count == 2)
     precondition(two.spans[1].last != retyped.spans[2].first)
 
+    try checkRepeatedReplacements()
+
     // Repeated inserts at one position alternate writers. Their runs cannot
     // coalesce, yet a gap must not exhaust the fractional precision budget.
     var authors = [CRDTSpan?](repeating: nil, count: 2)
@@ -84,4 +86,60 @@ func checkCRDTSequence() throws {
         precondition((try? JSONDecoder().decode(SyncRow.self, from: data)) == nil)
     }
     print("문자 CRDT 순서 독립성, 관측 삭제, 한글·이모지, 커서와 실행 취소, 잘못된 ID 차단 통과")
+}
+
+private func checkRepeatedReplacements() throws {
+    let id = UUID().uuidString
+    func row(_ text: String, spans: [CRDTSpan]? = nil) -> SyncRow {
+        SyncRow(id: id, parent: nil, rank: "8", content: [.init(type: .text, text: text)], crdt: spans)
+    }
+    func keys(_ row: SyncRow) -> [String] {
+        row.spans.flatMap { span in (0..<span.count).map(span.key) }
+    }
+
+    // Each save replaces the last scalar of the previous run with four new
+    // scalars. Nesting another UUID there used to fail on the eleventh save.
+    for suffix in ["", "!"] {
+        var live = row(suffix)
+        var last: CRDTSpan?
+        var deleted = Set<String>()
+        for index in 1...32 {
+            let text = String(repeating: "한글 ", count: index) + (index.isMultiple(of: 2) ? "가" : "나")
+            let before = keys(live)
+            let head = before.dropLast(suffix.count)
+            if let removed = head.last { deleted.insert(removed) }
+            live = try row(text + suffix).edited(from: live, continuing: &last)
+            let after = keys(live)
+            let inserted = try row(text.dropLast() + "!" + text.suffix(1) + suffix).edited(from: live)
+            precondition(keys(inserted).filter { after.contains($0) } == after)
+            precondition(after.starts(with: head.dropLast()))
+            precondition(after.suffix(suffix.count) == before.suffix(suffix.count))
+            precondition(deleted.isDisjoint(with: after))
+        }
+    }
+
+    // A reopened document may already have a deeply nested final run.
+    let saved = CRDTSpan(prefix: String(repeating: "8", count: 489), start: 12, count: 4)
+    let reopened = row("가나다라", spans: [saved])
+    let updated = try row("가나다한글 나").edited(from: reopened)
+    let restored = keys(updated)
+    precondition(restored.starts(with: keys(reopened).dropLast()) && !restored.contains(saved.last))
+    for text in ["가나다!한글 나", "가나다한!글 나"] {
+        let inserted = try row(text).edited(from: updated)
+        precondition(keys(inserted).filter { restored.contains($0) } == restored)
+    }
+
+    // Concurrent insertions must survive the wider replacement gap on either peer.
+    var peerRun: CRDTSpan? = saved
+    let peer = try row("가나다라?").edited(from: reopened, continuing: &peerRun)
+    let forward = try CRDTMerge.body(base: reopened, local: updated, peer: peer)
+    let reverse = try CRDTMerge.body(base: reopened, local: peer, peer: updated)
+    precondition(forward == reverse)
+    precondition(forward.content.first?.text == "가나다한글 나?")
+
+    // A pure insertion cannot cross either surviving neighbor.
+    do {
+        _ = try row("가나다!라").edited(from: reopened)
+        preconditionFailure("남아 있는 두 글자 사이의 순서 한계를 무시했습니다.")
+    } catch SyncFailure.textPosition {}
 }

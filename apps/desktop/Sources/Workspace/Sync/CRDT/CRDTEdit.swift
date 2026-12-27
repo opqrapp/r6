@@ -16,14 +16,13 @@ extension SyncRow {
         var target = 0
         var output: [CRDTSpan] = []
         for run in retained {
+            let removed = run.source > source ? cursor.first?.first : nil
+            try cursor.skip(run.source - source)
             if run.target > target {
-                // A replacement stays at the start of the removed range. A
-                // concurrent insertion past that range should still follow it.
                 let added = try CRDTSpan.inserting(run.target - target, after: output.last,
-                                                   before: cursor.first?.first, continuing: &last)
+                                                   before: cursor.first?.first, replacingFrom: removed, continuing: &last)
                 output.appendRun(added)
             }
-            try cursor.skip(run.source - source)
             try cursor.take(run.count, into: &output)
             source = run.source + run.count
             target = run.target + run.count
