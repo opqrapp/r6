@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-final class SidebarCell: NSTableCellView {
+class SidebarCell: NSTableCellView {
     static let key = NSUserInterfaceItemIdentifier("WorkspaceSidebarCell")
 
     // All rows use the same small set of symbols, configured once for their shared size.
@@ -69,16 +69,20 @@ final class SidebarCell: NSTableCellView {
 
     @objc private func showMenu() { onMenu?(more) }
 
-    func showOrganization(_ organization: SidebarOrganization) {
-        let symbol = organization.personal ? "person" : "building.2"
-        toolTip = organization.title
-        setAccessibilityLabel(organization.title + ", 조직")
+    func showOrganization(_ title: String, personal: Bool) {
+        showLabel(title, symbol: personal ? "person" : "building.2")
+        setAccessibilityLabel(title + ", 조직")
+    }
+
+    func showLabel(_ title: String, symbol: String) {
         imageView?.image = Self.icon(symbol)
         imageView?.contentTintColor = .secondaryLabelColor
-        textField?.stringValue = organization.title
+        textField?.stringValue = title
         textField?.font = .r6Font(ofSize: 13)
         textField?.textColor = .labelColor
         textField?.lineBreakMode = .byTruncatingMiddle
+        toolTip = title
+        setAccessibilityLabel(title)
         needsLayout = true
     }
 

@@ -14,10 +14,10 @@ final class ExplorerPanes: NSView {
     let treeHeader = ExplorerHeader(title: "워크스페이스")
     let pinHeader = ExplorerHeader(title: "바로가기")
     let divider = ExplorerDivider(frame: .zero)
-    let refresh = WorkspaceButton()
-    let shares = WorkspaceButton()
-    let locate = WorkspaceButton()
-    let star = WorkspaceButton()
+    let refresh = ExplorerHeader.makeButton()
+    let shares = ExplorerHeader.makeButton()
+    let locate = ExplorerHeader.makeButton()
+    let star = ExplorerHeader.makeButton()
     let hint = NSTextField(labelWithString: "별표를 눌러 추가하세요")
     private let scroll = NSScrollView()
     private let separator = NSBox()
@@ -52,13 +52,6 @@ final class ExplorerPanes: NSView {
         hint.font = .r6Font(ofSize: 12)
         hint.textColor = .secondaryLabelColor
         hint.lineBreakMode = .byTruncatingTail
-        for button in [locate, refresh, shares, star] {
-            button.isBordered = false
-            button.imagePosition = .imageOnly
-            button.symbolConfiguration = .init(pointSize: 11, weight: .medium)
-            button.contentTintColor = .secondaryLabelColor
-            button.refusesFirstResponder = true
-        }
         locate.image = NSImage(systemSymbolName: "scope", accessibilityDescription: nil)
         locate.toolTip = "탐색기에서 보기"
         locate.setAccessibilityLabel(locate.toolTip)

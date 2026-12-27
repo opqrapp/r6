@@ -11,7 +11,7 @@ enum SidebarLayout {
 
 final class SidebarRowView: NSTableRowView {
     static let key = NSUserInterfaceItemIdentifier("SidebarRowView")
-    weak var tree: SidebarTree?
+    weak var tree: SidebarOutline?
     private var hovered = false
     var current = false {
         didSet { if current != oldValue { needsDisplay = true } }

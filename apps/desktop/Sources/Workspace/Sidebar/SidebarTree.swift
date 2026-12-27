@@ -1,6 +1,6 @@
 import AppKit
 
-final class SidebarTree: NSOutlineView {
+final class SidebarTree: SidebarOutline {
     // Even with legacy scrollers, leave room for a disclosure, icon and a readable name.
     private static let revealWidth: CGFloat = 130
     weak var sidebar: WorkspaceSidebar?
@@ -8,36 +8,13 @@ final class SidebarTree: NSOutlineView {
     private var changingBranches = false
     // Only expanded branches participate in sizing, even when thousands of siblings are visible.
     private var expanded: [Int: Set<NSObject>] = [:]
-    private(set) var hasFocus = false
-    private var hovered = false
-    var showsGuides: Bool { hovered || hasFocus }
 
     func install(in owner: WorkspaceSidebar, scroll: NSScrollView) {
         scroll.frame = owner.bounds
         scroll.autoresizingMask = [.width, .height]
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.documentView = self
+        install(in: scroll, columnID: "entry", label: "파일 탐색기")
         owner.addSubview(scroll)
-
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("entry"))
-        column.resizingMask = .autoresizingMask
-        column.minWidth = 0
-        addTableColumn(column)
-        outlineTableColumn = column
-        autoresizesOutlineColumn = false
-        headerView = nil
-        style = .fullWidth
-        intercellSpacing = .zero
-        backgroundColor = .clear
-        rowHeight = SidebarLayout.rowHeight
-        indentationPerLevel = SidebarLayout.indent
-        allowsEmptySelection = true
-        setAccessibilityLabel("파일 탐색기")
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.inVisibleRect, .mouseEnteredAndExited,
-                                                             .activeInKeyWindow], owner: self, userInfo: nil))
     }
 
     // Multiple nested expand/collapse notifications must only resize the scroll view once.
@@ -139,103 +116,18 @@ final class SidebarTree: NSOutlineView {
         sizeLastColumnToFit()
     }
 
-    func revealName(at row: Int) {
+    override func revealName(at row: Int) {
         let cell = frameOfCell(atColumn: 0, row: row)
         let left = max(0, cell.minX - SidebarLayout.leading)
         scrollToVisible(NSRect(x: left, y: cell.minY, width: cell.minX - left + Self.revealWidth, height: cell.height))
     }
 
-    override func frameOfOutlineCell(atRow row: Int) -> NSRect {
-        guard row >= 0, row < numberOfRows else { return .zero }
-        var frame = super.frameOfOutlineCell(atRow: row)
-        guard !frame.isEmpty else { return frame }
-        frame.origin.x = SidebarLayout.disclosureX + CGFloat(level(forRow: row)) * indentationPerLevel - frame.width / 2
-        return frame
-    }
-
-    override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
-        var frame = super.frameOfCell(atColumn: column, row: row)
-        guard column == 0, row >= 0, row < numberOfRows else { return frame }
-        frame.origin.x = SidebarLayout.leading + CGFloat(level(forRow: row)) * indentationPerLevel
-        frame.size.width = max(0, bounds.maxX - 6 - frame.minX)
-        return frame
-    }
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        guard numberOfRows > 0 else { return }
-        let rows = rect(ofRow: 0).union(rect(ofRow: numberOfRows - 1)).intersection(visibleRect)
-        if !rows.isEmpty { addCursorRect(rows, cursor: .pointingHand) }
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        hovered = true
-        if !hasFocus { refreshRows() }
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        hovered = false
-        if !hasFocus { refreshRows() }
-    }
-
-    override func becomeFirstResponder() -> Bool {
-        guard super.becomeFirstResponder() else { return false }
-        hasFocus = true
-        refreshRows()
-        return true
-    }
-
-    override func resignFirstResponder() -> Bool {
-        guard super.resignFirstResponder() else { return false }
-        hasFocus = false
-        refreshRows()
-        return true
-    }
-
-    private func refreshRows() {
-        enumerateAvailableRowViews { row, _ in (row as? SidebarRowView)?.updateHighlight() }
-    }
-
-    override func keyDown(with event: NSEvent) {
-        guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else {
-            super.keyDown(with: event)
+    override func activate(row: Int, by input: Activation) {
+        if input == .click, row < 0 {
+            sidebar?.selectRoot()
             return
         }
-        switch event.keyCode {
-        case 36, 76: sidebar?.activate(row: selectedRow, by: .enter)
-        case 49: sidebar?.activate(row: selectedRow, by: .space)
-        case 123: moveToParent()
-        case 124: moveToChild()
-        case 125: moveVertically(forward: true)
-        case 126: moveVertically(forward: false)
-        default: super.keyDown(with: event)
-        }
-    }
-
-    private func moveToParent() {
-        guard let node = sidebar?.node(at: selectedRow) else { return }
-        if isItemExpanded(node) { collapseItem(node) }
-        else if let parent = parent(forItem: node) { focus(row(forItem: parent)) }
-    }
-
-    private func moveToChild() {
-        guard let node = sidebar?.node(at: selectedRow), isExpandable(node) else { return }
-        if !isItemExpanded(node) { expandItem(node) }
-        else if numberOfChildren(ofItem: node) > 0 { focus(selectedRow + 1) }
-    }
-
-    private func moveVertically(forward: Bool) {
-        var index = selectedRow == -1 && !forward ? numberOfRows : selectedRow
-        while forward ? index < numberOfRows - 1 : index > 0 {
-            index += forward ? 1 : -1
-            if !(item(atRow: index) is SidebarNotice) { focus(index); return }
-        }
-    }
-
-    private func focus(_ row: Int) {
-        guard row >= 0, row < numberOfRows, !(item(atRow: row) is SidebarNotice) else { return }
-        selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        revealName(at: row)
+        sidebar?.activate(row: row, by: input)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

@@ -46,9 +46,6 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         tree.sidebar = self
         tree.dataSource = self
         tree.delegate = self
-        tree.target = self
-        tree.action = #selector(click)
-        tree.doubleAction = #selector(doubleClick)
         tree.registerForDraggedTypes([Self.dragType])
         tree.setDraggingSourceOperationMask(.move, forLocal: true)
         tree.setDraggingSourceOperationMask([], forLocal: false)
@@ -130,10 +127,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     private func item(at row: Int) -> SidebarItem? { node(at: row) as? SidebarItem }
 
-    func node(at row: Int) -> Any? {
-        guard row >= 0, row < tree.numberOfRows else { return nil }
-        return tree.item(atRow: row)
-    }
+    func node(at row: Int) -> Any? { tree.node(at: row) }
 
     func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
         if let organization = item as? SidebarOrganization { return max(1, organization.spaces.count) }
@@ -171,9 +165,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
-        let row = tree.makeView(withIdentifier: SidebarRowView.key, owner: self) as? SidebarRowView ?? SidebarRowView()
-        row.identifier = SidebarRowView.key
-        row.tree = tree
+        let row = tree.makeSidebarRow(owner: self)
         let node = item as? SidebarItem
         row.current = node?.space === active && node?.entry.id == currentID
         return row
@@ -215,7 +207,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         let cell = tree.makeView(withIdentifier: SidebarCell.key, owner: self) as? SidebarCell ?? SidebarCell()
         if let organization = item as? SidebarOrganization {
-            cell.showOrganization(organization)
+            cell.showOrganization(organization.title, personal: organization.personal)
         } else if let space = item as? SidebarSpace {
             cell.showSpace(space, name: space.choice?.name ?? name, current: space === active, offline: offline)
         } else if let notice = item as? SidebarNotice {
@@ -249,24 +241,12 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         window?.makeFirstResponder(tree)
     }
 
-    @objc private func click() {
-        guard tree.clickedRow >= 0 else { selectRoot(); return }
-        activate(row: tree.clickedRow)
-    }
-
-    @objc private func doubleClick() {
-        activate(row: tree.clickedRow, by: .doubleClick)
-    }
-
-    enum Activation { case click, doubleClick, enter, space }
-
-    func activate(row: Int, by input: Activation = .click) {
+    func activate(row: Int, by input: SidebarOutline.Activation = .click) {
         guard let node = node(at: row) else { return }
         if input == .space, (node as? SidebarItem)?.entry.kind != .document { return }
         if tree.isExpandable(node) {
             guard input != .doubleClick else { return }
-            if tree.isItemExpanded(node) { tree.collapseItem(node) }
-            else { tree.expandItem(node) }
+            tree.toggleBranch(node)
             return
         }
         guard let item = node as? SidebarItem, item.entry.kind == .document || input != .click else { return }
