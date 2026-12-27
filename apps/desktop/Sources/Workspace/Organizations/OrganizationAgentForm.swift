@@ -1,6 +1,20 @@
 import AppKit
 
 final class OrganizationAgentForm: NSView, OrganizationEditor, NSTextFieldDelegate, NSTextViewDelegate {
+    // A dismissed popover can restore unfinished edits, never a replacement token.
+    struct Edits {
+        let name: String
+        let address: String
+        let model: String
+        let prompt: String
+    }
+
+    var edits: Edits? {
+        guard let agent, name.stringValue != agent.name || address.stringValue != agent.baseURL ||
+            model.stringValue != agent.model || prompt.string != (agent.prompt ?? "") else { return nil }
+        return Edits(name: name.stringValue, address: address.stringValue, model: model.stringValue, prompt: prompt.string)
+    }
+
     private let agent: OrganizationAgent?
     private let title = NSTextField(labelWithString: "")
     private let name = NSTextField()
@@ -26,20 +40,20 @@ final class OrganizationAgentForm: NSView, OrganizationEditor, NSTextFieldDelega
         }
     }
 
-    init(group: String, agent: OrganizationAgent?) {
+    init(group: String, agent: OrganizationAgent?, edits: Edits? = nil) {
         self.agent = agent
         super.init(frame: .zero)
         title.stringValue = agent == nil ? "‘\(group)’에 에이전트 추가" : "‘\(group)’ 에이전트 설정"
         title.lineBreakMode = .byTruncatingMiddle
-        title.font = .r6Font(ofSize: 12, weight: .semibold)
+        title.font = .r6Font(ofSize: agent == nil ? 12 : 14, weight: .semibold)
         title.toolTip = title.stringValue
         setAccessibilityLabel(title.stringValue)
         error.font = .r6Font(ofSize: 12)
         error.textColor = .systemRed
-        name.stringValue = agent?.name ?? ""
-        address.stringValue = agent?.baseURL ?? ""
-        model.stringValue = agent?.model ?? ""
-        prompt.string = agent?.prompt ?? ""
+        name.stringValue = edits?.name ?? agent?.name ?? ""
+        address.stringValue = edits?.address ?? agent?.baseURL ?? ""
+        model.stringValue = edits?.model ?? agent?.model ?? ""
+        prompt.string = edits?.prompt ?? agent?.prompt ?? ""
         name.placeholderString = "문장 검토자"
         address.placeholderString = "https://api.openai.com/v1"
         model.placeholderString = "API에서 사용하는 모델 ID"
@@ -88,16 +102,17 @@ final class OrganizationAgentForm: NSView, OrganizationEditor, NSTextFieldDelega
     }
 
     private func arrange(_ width: CGFloat, apply: Bool) -> CGFloat {
-        let w = max(1, width - 4)
-        var y: CGFloat = 5
+        let inset: CGFloat = agent == nil ? 2 : 18
+        let w = max(1, width - 2 * inset)
+        var y: CGFloat = agent == nil ? 5 : 16
         func line(_ view: NSView, height: CGFloat, gap: CGFloat) {
-            if apply { view.frame = NSRect(x: 2, y: y, width: w, height: height) }
+            if apply { view.frame = NSRect(x: inset, y: y, width: w, height: height) }
             y += height + gap
         }
-        line(title, height: 18, gap: 4)
+        line(title, height: 18, gap: agent == nil ? 4 : 12)
         for (label, field) in rows {
             line(label, height: 16, gap: 1)
-            line(field, height: field is NSScrollView ? 72 : 23, gap: 5)
+            line(field, height: field is NSScrollView ? 72 : 23, gap: agent == nil ? 5 : 9)
         }
         if !error.stringValue.isEmpty {
             let box = NSRect(x: 0, y: 0, width: w, height: .greatestFiniteMagnitude)
@@ -105,10 +120,11 @@ final class OrganizationAgentForm: NSView, OrganizationEditor, NSTextFieldDelega
         }
         if apply {
             let button = min(64, max(1, (w - 6) / 2))
-            confirm.frame = NSRect(x: w - button, y: y, width: button, height: 28)
+            let trailing = agent == nil ? w : width - inset
+            confirm.frame = NSRect(x: trailing - button, y: y, width: button, height: 28)
             cancel.frame = NSRect(x: confirm.frame.minX - 6 - button, y: y, width: button, height: 28)
         }
-        return y + 34
+        return y + (agent == nil ? 34 : 42)
     }
 
     func clearToken() {

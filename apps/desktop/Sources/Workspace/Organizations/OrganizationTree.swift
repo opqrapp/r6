@@ -13,6 +13,12 @@ final class OrganizationTree: SidebarOutline {
     }
 
     override func activate(row: Int, by input: Activation) {
+        if input == .doubleClick, let agent = node(at: row) as? OrganizationAgent,
+           let branch = parent(forItem: agent) as? OrganizationBranch, let sidebar {
+            sidebar.beginAgentEdit(.init(library: sidebar.panel?.explorerLibrary, group: branch.group,
+                                         member: nil, agent: agent))
+            return
+        }
         if let draft = node(at: row) as? OrganizationDraft {
             if input == .enter { draft.editor.focus() }
             return
@@ -70,10 +76,13 @@ final class OrganizationTree: SidebarOutline {
     }
 
     func update(_ change: () -> Void) {
-        defer { sidebar?.reanchorInvitation() }
+        defer {
+            sidebar?.reanchorInvitation()
+            sidebar?.reanchorAgentSettings()
+        }
         if lastOrigin != visibleRect.minY { pending = nil }
         let anchor = pending ?? position()
-        let editor = sidebar?.draft?.editor
+        let editor = sidebar?.draft?.popover == nil ? sidebar?.draft?.editor : nil
         let field = editor as? InlineNameEditor
         let focused = editor?.subviews.compactMap { $0 as? NSTextField }.first { $0.currentEditor() != nil }
         let range = focused?.currentEditor()?.selectedRange
