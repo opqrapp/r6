@@ -7,6 +7,7 @@ final class NavigationRail: NSView {
     let organizations = WorkspaceButton()
     let settings = WorkspaceButton()
     private let selection = NSBox()
+    private let invitationDot = NSBox()
     private let divider = NSBox()
     private weak var controller: WorkspaceWindow?
     private var collapseObservation: NSKeyValueObservation?
@@ -39,6 +40,12 @@ final class NavigationRail: NSView {
         add(search, "magnifyingglass", "찾기 (⌘K)")
         add(organizations, "building.2", "조직 관리")
         add(settings, "gearshape", "설정 (⌘,)")
+        invitationDot.boxType = .custom
+        invitationDot.borderWidth = 0
+        invitationDot.cornerRadius = 4
+        invitationDot.fillColor = .controlAccentColor
+        invitationDot.setAccessibilityElement(false)
+        addSubview(invitationDot, positioned: .below, relativeTo: organizations)
         // Dragging the split divider can collapse the panel without a menu or button action.
         collapseObservation = controller.sidebarItem?.observe(\.isCollapsed, options: [.initial]) { [weak self] _, _ in
             MainActor.assumeIsolated {
@@ -64,6 +71,8 @@ final class NavigationRail: NSView {
             if button.state == .on { selection.frame = button.frame }
             y += 40
         }
+        invitationDot.frame = NSRect(x: organizations.frame.maxX - 8, y: organizations.frame.minY,
+                                     width: 8, height: 8)
     }
 
     func refresh() {
@@ -78,6 +87,12 @@ final class NavigationRail: NSView {
         update(explorer, mode == .pins)
         update(search, mode == .search)
         organizations.isEnabled = controller.panel.explorerLibrary != nil
+        let library = controller.panel.explorerLibrary
+        let count = library?.offline == false ? library?.invitations.count ?? 0 : 0
+        invitationDot.isHidden = count == 0
+        let title = count == 0 ? "조직 관리" : "조직 관리 · 받은 초대 \(count)건"
+        organizations.toolTip = title
+        organizations.setAccessibilityLabel(title)
         update(organizations, mode == .organizations)
         update(settings, mode == .settings)
     }

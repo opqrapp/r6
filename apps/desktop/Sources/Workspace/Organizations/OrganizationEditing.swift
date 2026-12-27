@@ -32,7 +32,7 @@ final class OrganizationDraft: NSObject {
         guard branch.group == target?.group else { return nil }
         guard let agent = target?.agent,
               let index = branch.agents.firstIndex(where: { $0.id == agent.id }) else { return 0 }
-        return branch.people.count + index + 1
+        return branch.pending.count + branch.people.count + index + 1
     }
 
     func height(in tree: NSOutlineView) -> CGFloat {
@@ -62,10 +62,7 @@ extension OrganizationSidebar {
         if let field = editor as? InlineNameEditor {
             field.onSubmit = { [weak self, weak draft] value in
                 guard let self, let draft else { return }
-                submit(draft) {
-                    if let target { return .add(try AccountAPI.invitationEmail(value), to: target.group) }
-                    return .create(try AccountAPI.organizationName(value))
-                }
+                submit(draft) { .create(try AccountAPI.organizationName(value)) }
             }
         } else if let form = editor as? OrganizationAgentForm, let target {
             form.onSubmit = { [weak self, weak draft, weak form] in

@@ -17,6 +17,10 @@ final class OrganizationTree: SidebarOutline {
             if input == .enter { draft.editor.focus() }
             return
         }
+        if let invitation = node(at: row) as? ReceivedInvitation {
+            if input == .enter { window?.makeFirstResponder(invitation.join) }
+            return
+        }
         super.activate(row: row, by: input)
     }
 
@@ -25,6 +29,9 @@ final class OrganizationTree: SidebarOutline {
         guard row >= 0, let item = item(atRow: row) else { return nil }
         if let branch = item as? OrganizationBranch { return sidebar?.menu(for: branch.group) }
         guard let branch = parent(forItem: item) as? OrganizationBranch else { return nil }
+        if let pending = item as? PendingInvitation {
+            return sidebar?.menu(for: branch.group, invitation: pending.invitation)
+        }
         if let agent = item as? OrganizationAgent { return sidebar?.menu(for: branch.group, agent: agent) }
         guard let person = item as? OrganizationPerson else { return nil }
         return sidebar?.menu(for: branch.group, member: person.member)
@@ -34,6 +41,12 @@ final class OrganizationTree: SidebarOutline {
         pending = nil
         reloadData()
         scroll(.zero)
+    }
+
+    override func scrollRowToVisible(_ row: Int) {
+        super.scrollRowToVisible(row)
+        // AppKit estimates offscreen heights and may leave part of the first row clipped.
+        if row == 0 && visibleRect.minY > 0 { scroll(.zero) }
     }
 
     // A refresh temporarily removes all members. Keep only IDs while permissions are rechecked.
@@ -51,11 +64,13 @@ final class OrganizationTree: SidebarOutline {
               let branch = (item as? OrganizationBranch) ?? (parent(forItem: item) as? OrganizationBranch)
         else { return nil }
         let user = (item as? OrganizationPerson)?.member.userID ?? (item as? OrganizationAgent)?.id
-        return .row(group: branch.group.id, member: user, index: childIndex(forItem: item),
+        let key = user ?? (item as? PendingInvitation)?.invitation.id
+        return .row(group: branch.group.id, member: key, index: childIndex(forItem: item),
                     offset: visible.minY - rect(ofRow: row).minY)
     }
 
     func update(_ change: () -> Void) {
+        defer { sidebar?.reanchorInvitation() }
         if lastOrigin != visibleRect.minY { pending = nil }
         let anchor = pending ?? position()
         let editor = sidebar?.draft?.editor
@@ -88,9 +103,12 @@ final class OrganizationTree: SidebarOutline {
             }
             var row = row(forItem: branch)
             if let user, isItemExpanded(branch), !branch.people.isEmpty {
-                let person = branch.people.firstIndex { $0.member.userID == user }
-                let agent = branch.agents.firstIndex { $0.id == user }.map { $0 + branch.people.count }
-                let found = person ?? agent ?? min(index, branch.childCount - 1)
+                let invite = branch.pending.firstIndex { $0.invitation.id == user }
+                let person = branch.people.firstIndex { $0.member.userID == user }.map { $0 + branch.pending.count }
+                let agent = branch.agents.firstIndex { $0.id == user }.map {
+                    $0 + branch.pending.count + branch.people.count
+                }
+                let found = invite ?? person ?? agent ?? min(index, branch.childCount - 1)
                 row = self.row(forItem: branch.child(found))
             }
             if row >= 0 { scroll(NSPoint(x: 0, y: rect(ofRow: row).minY + offset)) }
