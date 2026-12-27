@@ -1,68 +1,67 @@
-import CoreGraphics
 import Foundation
 
+/// Identifies one document view. Moving it between panes preserves the editor.
 struct PaneTab: Equatable, Codable {
-    static let limit = 64
     let id: UUID
-    var tree: PaneTree
-    var active: UUID
-    var zoomed: UUID?
+}
 
-    init(pane: UUID) {
-        id = UUID()
-        tree = .leaf(pane)
-        active = pane
+/// A leaf always has a selection. Only its own preview can be replaced by navigation.
+struct PaneGroup: Equatable, Codable {
+    let id: UUID
+    private(set) var tabs: [PaneTab]
+    private(set) var active: UUID
+    private(set) var previewTabID: UUID?
+
+    init(id: UUID = UUID(), tab: UUID, preview: Bool = false) {
+        self.id = id
+        tabs = [PaneTab(id: tab)]
+        active = tab
+        if preview { previewTabID = tab }
     }
 
-    var panes: [UUID] { tree.leaves }
+    func contains(_ tab: UUID) -> Bool { tabs.contains { $0.id == tab } }
 
     func validate(ids: inout Set<UUID>) -> Bool {
-        guard ids.insert(id).inserted, tree.validate(ids: &ids) else { return false }
-        let leaves = tree.leaves
-        return leaves.count <= Self.limit && leaves.contains(active) && (zoomed == nil || zoomed == active)
+        guard contains(active), previewTabID.map(contains) ?? true else { return false }
+        return tabs.allSatisfy { ids.insert($0.id).inserted }
     }
 
-    mutating func activate(_ pane: UUID) {
-        assert(tree.contains(pane))
-        if active != pane { zoomed = nil }
-        active = pane
+    mutating func select(_ tab: UUID) {
+        assert(contains(tab))
+        active = tab
     }
 
-    mutating func remove(_ pane: UUID) {
-        guard let slot = tree.slot(of: pane) else { preconditionFailure("Cannot leave an empty tab") }
-        tree = tree.replacing(slot.cut.id, with: slot.sibling)
-        if active == pane { activate(slot.sibling.leaves[0]) }
+    mutating func keepPreview() { previewTabID = nil }
+
+    mutating func insert(_ tab: UUID, preview: Bool, at index: Int) {
+        assert(!contains(tab) && (!preview || previewTabID == nil))
+        tabs.insert(PaneTab(id: tab), at: index)
+        active = tab
+        if preview { previewTabID = tab }
     }
 
-    mutating func insert(_ pane: UUID, beside target: UUID, toward direction: PaneDirection,
-                         in bounds: CGRect) -> Bool {
-        guard tree.contains(target), tree.leaves.count < Self.limit, tree.fits(in: bounds) else { return false }
-        let cut = PaneCut(vertical: direction.verticalDivider)
-        let branch = PaneTree.Slot(cut: cut, before: direction.before, sibling: .leaf(target))
-        let replacement = branch.inserting(pane, beside: .leaf(target))
-        guard let available = geometry(in: bounds, ignoringZoom: true).frames[target],
-              replacement.fits(in: available) else { return false }
-        tree = tree.replacing(target, with: replacement)
-        activate(pane)
+    mutating func replacePreview(with tab: UUID) {
+        guard let index = tabs.firstIndex(where: { $0.id == previewTabID }) else {
+            preconditionFailure("Missing preview tab")
+        }
+        tabs[index] = PaneTab(id: tab)
+        active = tab
+        previewTabID = tab
+    }
+
+    mutating func reorder(_ tab: UUID, to index: Int) -> Bool {
+        guard let old = tabs.firstIndex(where: { $0.id == tab }), tabs.indices.contains(index) else { return false }
+        let moving = tabs.remove(at: old)
+        tabs.insert(moving, at: index)
         return true
     }
 
-    mutating func restore(_ pane: UUID, from prior: PaneTab, in bounds: CGRect) -> Bool {
-        guard tree.leaves.count < Self.limit, let slot = prior.tree.slot(of: pane),
-              tree.subtree(slot.cut.id) == nil else { return false }
-        let sibling = tree.subtree(slot.sibling.id) ?? slot.sibling.leaves.first(where: tree.contains).map(PaneTree.leaf)
-        guard let sibling else { return false }
-        let restored = tree.replacing(sibling.id, with: slot.inserting(pane, beside: sibling))
-        guard restored.fits(in: bounds) else { return false }
-        tree = restored
-        activate(pane)
-        if prior.zoomed == pane { zoomed = pane }
-        return true
-    }
-
-    mutating func swap(_ pane: UUID, with other: UUID) {
-        tree = tree.swapping(pane, other)
-        zoomed = nil
-        activate(pane)
+    mutating func remove(_ tab: UUID) {
+        guard tabs.count > 1, let index = tabs.firstIndex(where: { $0.id == tab }) else {
+            preconditionFailure("Cannot leave an empty pane")
+        }
+        tabs.remove(at: index)
+        if previewTabID == tab { previewTabID = nil }
+        if active == tab { active = tabs[min(index, tabs.count - 1)].id }
     }
 }
