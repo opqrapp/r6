@@ -26,6 +26,11 @@ extension WorkspaceApplication {
     }
 
     func openDocumentLink(_ link: DocumentLink, completion: ((Error?) -> Void)? = nil) {
+        if let target = link.server, target != SyncServer.current {
+            completion?(WorkspaceIssue("\(target.title) 서버로 전환한 뒤 링크를 다시 열어 주세요."))
+            switchServer(to: target, forLink: true)
+            return
+        }
         runOperation(openingLink: true, completion: completion) { [weak self] library in
             guard let self else { return }
             let choice = try await library.resolve(link)

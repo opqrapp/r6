@@ -8,6 +8,7 @@ final class AuthLoginWindow: NSObject, NSWindowDelegate {
         contentRect: NSRect(x: 0, y: 0, width: 424, height: 314),
         styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
     private let button = NSButton(title: "Google로 계속하기", target: nil, action: nil)
+    private let server = NSPopUpButton(frame: .zero, pullsDown: false)
     private let status = NSTextField(wrappingLabelWithString: "")
     private let progress = NSProgressIndicator()
     private var busy = false
@@ -34,10 +35,7 @@ final class AuthLoginWindow: NSObject, NSWindowDelegate {
         logo.textColor = .controlAccentColor
         let title = NSTextField(labelWithString: "워크스페이스에 로그인")
         title.font = .r6Font(ofSize: 21, weight: .semibold)
-        let subtitle = NSTextField.r6Label(name)
-        subtitle.textColor = .secondaryLabelColor
-        subtitle.lineBreakMode = .byTruncatingMiddle
-        subtitle.maximumNumberOfLines = 1
+        let subtitle = serverPicker(fallback: name)
         button.controlSize = .large
         button.bezelStyle = .push
         button.font = .r6Font()
@@ -75,6 +73,30 @@ final class AuthLoginWindow: NSObject, NSWindowDelegate {
         window.center()
     }
 
+    private func serverPicker(fallback name: String) -> NSView {
+        guard SyncServer.canChoose, let current = SyncServer.current else {
+            let subtitle = NSTextField.r6Label(name)
+            subtitle.textColor = .secondaryLabelColor
+            subtitle.lineBreakMode = .byTruncatingMiddle
+            subtitle.maximumNumberOfLines = 1
+            return subtitle
+        }
+        server.addItems(withTitles: SyncServer.allCases.map { $0.title + " 서버" })
+        server.selectItem(withTitle: current.title + " 서버")
+        server.setAccessibilityLabel("계정 및 동기화 서버")
+        server.target = self
+        server.action = #selector(changeServer)
+        return server
+    }
+
+    @objc private func changeServer() {
+        guard !busy, let current = SyncServer.current,
+              SyncServer.allCases.indices.contains(server.indexOfSelectedItem) else { return }
+        let target = SyncServer.allCases[server.indexOfSelectedItem]
+        server.selectItem(withTitle: current.title + " 서버")
+        (NSApp.delegate as? WorkspaceApplication)?.switchServer(to: target)
+    }
+
     func show() {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -87,6 +109,7 @@ final class AuthLoginWindow: NSObject, NSWindowDelegate {
 
     func update(_ message: String, busy: Bool = false, cancellable: Bool = true, local: Bool = false) {
         self.busy = busy
+        server.isEnabled = !busy
         status.stringValue = message.isEmpty ? "처음 로그인하면 개인 조직이 만들어집니다." : message
         button.isEnabled = !busy || cancellable
         button.image = local || (busy && cancellable) ? nil : signInImage

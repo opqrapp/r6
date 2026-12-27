@@ -33,7 +33,7 @@ extension WorkspaceWindow {
         draft.onSubmit = { [weak self, weak draft] value in
             guard let self, let draft, panel.find.linkEditor === draft else { return }
             guard let url = URL(string: value), let link = DocumentLink(url) else {
-                draft.showError("이 앱에서 열 수 없는 링크입니다. 앱과 링크의 채널을 확인하세요.")
+                draft.showError("이 앱에서 열 수 없는 문서 링크입니다. 복사한 주소를 확인하세요.")
                 return
             }
             draft.isBusy = true

@@ -263,6 +263,19 @@ extension WorkspaceWindow {
         }
     }
 
+    var serverSwitchIssue: WorkspaceIssue? {
+        if importing || window?.attachedSheet != nil {
+            return WorkspaceIssue("가져오기나 편집 작업을 마친 뒤 다시 시도하세요.")
+        }
+        if sidebar.editing != nil || panel.organizations.draft != nil {
+            return WorkspaceIssue("‘\(displayName)’에서 탐색기나 조직의 입력을 확정하거나 취소한 뒤 서버를 전환하세요.")
+        }
+        if commentUI.hasDrafts {
+            return WorkspaceIssue("‘\(displayName)’에서 작성 중인 댓글을 보내거나 초안을 지운 뒤 서버를 전환하세요.")
+        }
+        return nil
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool { prepareToClose() }
 
     func windowWillClose(_ notification: Notification) {

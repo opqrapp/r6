@@ -26,6 +26,7 @@ final class CommentController: NSObject {
     var isSidebarOpen: Bool { owner.detail.showsCommentSidebar }
     var isPopupOpen: Bool { !panel.isHidden && panel.isPopup }
     var isComposing: Bool { panel.composer.input.hasMarkedText() }
+    var hasDrafts: Bool { isComposing || drafts.hasUnsubmittedChanges }
     var anchor: CommentAnchor? {
         guard owner.canComment else { return nil }
         return owner.editor?.selectedCommentAnchor ?? owner.editor?.currentRowCommentAnchor

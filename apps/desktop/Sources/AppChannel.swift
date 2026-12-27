@@ -24,12 +24,13 @@ enum AppChannel: String, CaseIterable, Sendable {
     }
 
     var server: String {
+        if self == .current, let selected = SyncServer.current { return selected.address }
         switch self {
         case .dev:
             if let profile = WorktreeProfile.current { return profile.server?.address ?? "" }
             return "http://127.0.0.1:8787"
-        case .beta: return "https://r6-beta.exe.xyz"
-        case .prod: return "https://r6-prod.exe.xyz"
+        case .beta: return SyncServer.beta.address
+        case .prod: return SyncServer.prod.address
         }
     }
 

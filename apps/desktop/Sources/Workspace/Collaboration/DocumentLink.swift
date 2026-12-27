@@ -6,6 +6,7 @@ struct DocumentLink: Equatable {
     let document: String
     let key: String
     let row: String?
+    let server: SyncServer?
 
     private static var scheme: String {
         let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
@@ -13,15 +14,23 @@ struct DocumentLink: Equatable {
         return schemes?.first ?? "r6-dev"
     }
 
+    private var path: String {
+        document + "/" + key + (row.map { "/" + $0 } ?? "")
+    }
+
     var string: String {
-        Self.scheme + "://open/" + document + "/" + key + (row.map { "/" + $0 } ?? "")
+        switch server {
+        case .prod: "r6://open/" + path
+        case .beta: "r6://beta/" + path
+        case nil: Self.scheme + "://open/" + path
+        }
     }
 
     static func key(workspace: String, document: String) -> String {
         SyncEvent.hash("r6-doc-v1/" + workspace + "/" + document)
     }
 
-    init?(document: String, key: String, row: String? = nil) {
+    init?(document: String, key: String, row: String? = nil, server: SyncServer? = SyncServer.current) {
         guard UUID(uuidString: document)?.uuidString == document,
               row.map({ UUID(uuidString: $0)?.uuidString == $0 }) ?? true,
               key.utf8.count == 64, key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
@@ -29,15 +38,24 @@ struct DocumentLink: Equatable {
         self.document = document
         self.key = key
         self.row = row
+        self.server = server
     }
 
-    init?(_ url: URL) {
-        guard url.absoluteString.utf8.count <= 256, url.scheme == Self.scheme, url.host == "open" else { return nil }
+    init?(_ url: URL, channel: AppChannel = .current) {
+        guard url.absoluteString.utf8.count <= 256 else { return nil }
+        let server: SyncServer?
+        switch (channel, url.scheme, url.host) {
+        case (.prod, "r6", "open"): server = .prod
+        case (.prod, "r6", "beta"), (.prod, "r6-beta", "open"): server = .beta
+        case (.dev, Self.scheme, "open"): server = nil
+        default: return nil
+        }
         let path = url.pathComponents
         guard path.count == 3 || path.count == 4 else { return nil }
-        self.init(document: path[1], key: path[2], row: path.count == 4 ? path[3] : nil)
-        // Reject alternate encodings, authorities, query parameters and fragments.
-        guard string == url.absoluteString else { return nil }
+        self.init(document: path[1], key: path[2], row: path.count == 4 ? path[3] : nil, server: server)
+        // Accept pasted legacy Beta links without taking over that app's URL scheme.
+        let canonical = url.scheme == "r6-beta" ? "r6-beta://open/" + self.path : string
+        guard canonical == url.absoluteString else { return nil }
     }
 
     @MainActor
@@ -62,6 +80,9 @@ extension AccountWorkspace {
 
 extension WorkspaceLibrary {
     func resolve(_ link: DocumentLink) async throws -> WorkspaceChoice {
+        guard link.server == SyncServer.current, AppChannel.current.allows(server: api.server) else {
+            throw WorkspaceIssue("문서 링크와 현재 동기화 서버가 다릅니다.")
+        }
         // A cached offline copy is not sufficient evidence of a current grant.
         try await refreshForAccessCheck()
         guard !offline else { throw WorkspaceIssue("연결 후 다시 링크를 열어 주세요.") }
