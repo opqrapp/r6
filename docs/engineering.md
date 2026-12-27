@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | 한글 조합과 선택 위치 복원 | [입력 조합](../apps/desktop/Sources/Editor/Composition.swift), [선택 범위](../apps/desktop/Sources/Editor/Selection.swift) | [입력 검사](../apps/desktop/Tests/EditingAudit/InputChecks.swift) |
 | 행 이동과 접기 | [행 편집](../apps/desktop/Sources/Editor/RowEditing.swift), [표시할 가지](../apps/desktop/Sources/Editor/BranchVisibility.swift) | [편집기 검사](../apps/desktop/Tests/Editor) |
-| 바로가기 | [사이드바 탐색](../apps/desktop/Sources/Workspace/Navigation) | [목록 검사](../apps/desktop/Tests/Workspace/WorkspaceNavigationChecks.swift), [창 검사](../apps/desktop/Tests/Workspace/WorkspaceNavigationWindowChecks.swift) |
+| 즐겨찾기 | [사이드바 탐색](../apps/desktop/Sources/Workspace/Navigation) | [목록 검사](../apps/desktop/Tests/Workspace/WorkspaceNavigationChecks.swift), [창 검사](../apps/desktop/Tests/Workspace/WorkspaceNavigationWindowChecks.swift) |
 | 전체 워크스페이스 찾기 | [검색·미리 보기와 이동](../apps/desktop/Sources/Workspace/Find), [찾기 패널](../apps/desktop/Sources/Workspace/Navigation/FindPanel.swift), [서버 텍스트 조회](../apps/server/search_text.go) | [찾기 검사](../apps/desktop/Tests/Workspace/Find), [패널 검사](../apps/desktop/Tests/Workspace/WorkspaceFindPanelChecks.swift), [서버 검사](../apps/server/search_text_test.go) |
 | 탐색기와 워크스페이스 저장 | [사이드바](../apps/desktop/Sources/Workspace/Sidebar), [저장소](../apps/desktop/Sources/Workspace/Store) | [워크스페이스 검사](../apps/desktop/Tests/Workspace) |
 | 조직 관리와 멤버 권한 | [조직 패널과 계정 API](../apps/desktop/Sources/Workspace/Organizations), [서버 멤버십](../apps/server/internal/catalog/membership.go) | [패널 검사](../apps/desktop/Tests/Workspace/Organizations), [조직 권한 검사](../apps/server/organization_access_test.go) |
