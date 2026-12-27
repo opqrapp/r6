@@ -4,6 +4,7 @@ import Foundation
 private let paneArea = CGRect(x: 12, y: 32, width: 1_205, height: 805)
 
 func checkPaneLayout() {
+    checkPreviewLayout()
     let a = UUID(), b = UUID(), c = UUID(), d = UUID()
     var layout = PaneLayout()
     precondition(layout.tabs.isEmpty && layout.isValid)
@@ -68,6 +69,48 @@ func checkPaneLayout() {
     print("패널 분할·배치·교환·창 크기·탭 이동과 이전 배치 복원 통과")
 }
 
+private func checkPreviewLayout() {
+    let a = UUID(), b = UUID(), c = UUID()
+    var layout = PaneLayout()
+    precondition(layout.newTab(a, preview: true))
+    let preview = layout.activeTab!.id
+    precondition(layout.newTab(b) && layout.previewPane == a)
+    let saved = layout
+    precondition(!layout.newTab(c, preview: true) && !layout.keepTab(layout.activeTab!.id))
+    precondition(!layout.split(a, adding: c, toward: .right, in: .zero) && layout == saved)
+    precondition(layout.reorder(preview, to: 1) && layout.previewTabID == preview)
+    precondition(layout.keepTab(preview) && !layout.keepTab(preview))
+    precondition(layout.previewPane == nil && layout.activePane == b)
+
+    layout = saved
+    precondition(layout.split(a, adding: c, toward: .right, in: paneArea))
+    precondition(layout.previewTabID == nil && layout.close(c) && layout.previewTabID == nil)
+    layout = saved
+    precondition(layout.send(b, to: preview, in: paneArea) && layout.previewTabID == nil)
+    precondition(layout.tabs.count == 1 && layout.activeTab?.panes == [a, b])
+
+    var destination = PaneLayout()
+    precondition(destination.restoreTab(preview, from: saved) && destination.previewPane == a)
+    precondition(destination.close(a) && destination == PaneLayout())
+    precondition(destination.newTab(c, preview: true))
+    precondition(destination.restoreTab(preview, from: saved) && destination.previewPane == c)
+    precondition(destination.activePane == a && destination.closeTab(preview) && destination.previewPane == c)
+
+    guard let data = try? PropertyListEncoder().encode(saved),
+          let decoded = try? PropertyListDecoder().decode(PaneLayout.self, from: data) else {
+        preconditionFailure("임시 탭 복원 실패")
+    }
+    precondition(decoded == saved && decoded.previewPane == a)
+
+    var full = PaneLayout()
+    precondition(full.selectPreview())
+    let original = full.activeTab!
+    for _ in 1..<PaneLayout.tabLimit { precondition(full.newTab(UUID())) }
+    precondition(full.selectPreview() && full.activeTab == original)
+    precondition(full.keepTab(original.id) && !full.selectPreview())
+    precondition(full.tabs.count == PaneLayout.tabLimit && full.activeTab == original)
+}
+
 private func checkPaneClosures(_ saved: PaneLayout, _ a: UUID, _ b: UUID, _ c: UUID) {
     var layout = saved
     let home = layout.activeTab!.id
@@ -120,12 +163,19 @@ private func checkPaneArchive(_ saved: PaneLayout, _ a: UUID, _ b: UUID, _ c: UU
           let layout = try? PropertyListDecoder().decode(PaneLayout.self, from: oldData) else {
         preconditionFailure("기존 창 배치 복원 실패")
     }
-    precondition(layout.activeTab == tab && layout.panes == [a, b, c])
+    precondition(layout.activeTab == tab && layout.panes == [a, b, c] && layout.previewTabID == nil)
     precondition(layout.geometry(in: paneArea) == saved.geometry(in: paneArea))
     guard let encoded = try? PropertyListEncoder().encode(layout),
           let plist = try? PropertyListSerialization.propertyList(from: encoded, format: nil) as? [String: Any],
           let tabs = plist["tabs"] as? [[String: Any]] else { preconditionFailure("창 배치 저장 실패") }
     precondition(tabs.count == 1 && Set(tabs[0].keys) == ["id", "tree", "active"])
+    for invalid in [tab.id, UUID()] {
+        var damaged = plist
+        damaged["previewTabID"] = invalid.uuidString
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: damaged, format: .binary, options: 0)
+        else { preconditionFailure("임시 탭 검사 데이터 생성 실패") }
+        precondition((try? PropertyListDecoder().decode(PaneLayout.self, from: data)) == nil)
+    }
 }
 
 private func checkPaneSizes() {
