@@ -51,10 +51,10 @@ final class CommentHighlights {
     }
 
     func target(for anchor: CommentAnchor, in editor: OutlineEditor,
-                requireAll: Bool = false) -> OutlineEditor.Selection? {
+                requireAll: Bool = false) -> (row: Int, range: NSRange)? {
         guard anchor.isValid, let workspace = editor.workspace else { return nil }
         let rows = editor.outline.rows
-        var first: OutlineEditor.Selection?
+        var first: (row: Int, range: NSRange)?
         for part in anchor.segments {
             let index: Int?
             if let id = localIDs[part.rowID], workspace.ids[id] == part.rowID {
@@ -67,7 +67,7 @@ final class CommentHighlights {
                 if requireAll { return nil }
                 continue
             }
-            if first == nil { first = OutlineEditor.Selection(rows[index].id, range.location) }
+            if first == nil { first = (index, range) }
             if !requireAll { break }
         }
         return first

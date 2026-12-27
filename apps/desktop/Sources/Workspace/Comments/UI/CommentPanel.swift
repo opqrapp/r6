@@ -21,13 +21,12 @@ final class CommentPanel: NSView {
     let close = WorkspaceButton()
     let resolve = WorkspaceButton()
     let retry = WorkspaceButton()
-    let filters = NSSegmentedControl(labels: ["진행 중", "해결됨", "받은 댓글"], trackingMode: .selectOne,
-                                     target: nil, action: nil)
+    let filterPicker = CommentFilterPicker()
+    var filters: NSSegmentedControl { filterPicker.segments }
     private let heading = NSTextField(labelWithString: "")
     private let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: CommentPanel.width, height: 1))
     private let list = CommentStack()
     private let warning = NSTextField(labelWithString: "")
-    private let line = NSBox()
     private let divider = NSBox()
     var onRead: (() -> Void)?
     var onShowMore: (() -> Void)?
@@ -39,7 +38,6 @@ final class CommentPanel: NSView {
             lastCompactHeight = nil
             composer.isPopup = isPopup
             expand.isHidden = !isPopup
-            line.isHidden = isPopup
             clipsToBounds = !isPopup
             shadow = isPopup ? NSShadow() : nil
             layer?.shadowOpacity = isPopup ? 0.19 : 0
@@ -47,7 +45,7 @@ final class CommentPanel: NSView {
             layer?.shadowOffset = CGSize(width: 0, height: -3)
             heading.font = .r6Font(ofSize: isPopup ? 13 : 15, weight: .semibold)
             heading.textColor = isPopup ? .secondaryLabelColor : .labelColor
-            list.edgeInsets = NSEdgeInsets(top: isPopup ? 6 : 14, left: 16, bottom: 14, right: 16)
+            list.edgeInsets = listInsets
             setAccessibilityLabel(isPopup ? "댓글 팝업" : "댓글 패널")
             needsLayout = true
             needsDisplay = true
@@ -59,7 +57,11 @@ final class CommentPanel: NSView {
     private var updating = false
     private var lastPopupHeight: CGFloat?
     private var lastCompactHeight: CGFloat?
-    private var headerHeight: CGFloat { isPopup ? 36 : (filters.isHidden ? 46 : 83) }
+    private var listInsets: NSEdgeInsets {
+        let margin: CGFloat = isPopup ? 16 : 12
+        return NSEdgeInsets(top: isPopup ? 6 : 14, left: margin, bottom: 14, right: margin)
+    }
+    private var headerHeight: CGFloat { isPopup ? 36 : (filterPicker.isHidden ? 46 : 83) }
     private var warningHeight: CGFloat { warning.isHidden ? 0 : 32 }
     private var bottomInset: CGFloat { isPopup ? 8 : 14 }
     var preferredPopupHeight: CGFloat {
@@ -92,12 +94,7 @@ final class CommentPanel: NSView {
         setAccessibilityLabel("댓글 패널")
         heading.font = .r6Font(ofSize: 15, weight: .semibold)
         heading.lineBreakMode = .byTruncatingTail
-        line.boxType = .separator
         divider.boxType = .separator
-        filters.font = .r6Font()
-        filters.segmentDistribution = .fillEqually
-        filters.setAccessibilityLabel("표시할 댓글")
-        filters.selectedSegment = 0
         warning.font = .r6Font(ofSize: 12)
         warning.textColor = .systemOrange
         warning.lineBreakMode = .byTruncatingTail
@@ -118,7 +115,7 @@ final class CommentPanel: NSView {
             button.setAccessibilityLabel(title)
             button.contentTintColor = .secondaryLabelColor
         }
-        for item in [line, divider, heading, back, expand, close, resolve, filters, scroll, warning, retry, composer] {
+        for item in [divider, heading, back, expand, close, resolve, filterPicker, scroll, warning, retry, composer] {
             addSubview(item)
         }
         composer.onHeightChange = { [weak self] in self?.updatePopupHeight() }
@@ -129,7 +126,7 @@ final class CommentPanel: NSView {
         list.orientation = .vertical
         list.alignment = .leading
         list.spacing = 14
-        list.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+        list.edgeInsets = listInsets
         list.translatesAutoresizingMaskIntoConstraints = false
         let clip = scroll.contentView
         clip.postsBoundsChangedNotifications = true
@@ -180,8 +177,11 @@ final class CommentPanel: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.controlBackgroundColor.setFill()
-        guard isPopup else { bounds.fill(); return }
+        guard isPopup else {
+            NSColor.windowBackgroundColor.setFill()
+            bounds.fill()
+            return
+        }
         NSColor.controlBackgroundColor.blended(withFraction: 0.05, of: .white)?.setFill()
         let card = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 12, yRadius: 12)
         card.fill()
@@ -193,23 +193,27 @@ final class CommentPanel: NSView {
         super.layout()
         let w = bounds.width
         let y: CGFloat = isPopup ? 5 : 10
-        line.frame = NSRect(x: 0, y: 0, width: 1, height: bounds.height)
-        back.frame = NSRect(x: 7, y: y, width: 26, height: 25)
-        close.frame = NSRect(x: w - (isPopup ? 34 : 38), y: y, width: 26, height: 25)
+        let narrow = !isPopup && w < 250
+        back.frame = NSRect(x: narrow ? 4 : 7, y: y, width: 26, height: 25)
+        let margin: CGFloat = narrow ? 4 : (isPopup ? 8 : 12)
+        close.frame = NSRect(x: w - margin - 26, y: y, width: 26, height: 25)
         expand.frame = NSRect(x: close.frame.minX - 28, y: y, width: 26, height: 25)
-        let actionWidth = resolve.fittingSize.width + 4
+        resolve.imagePosition = narrow ? .imageOnly : .imageLeading
+        let actionWidth = narrow ? 26 : resolve.fittingSize.width + 4
         let trailing = isPopup ? expand.frame.minX : close.frame.minX
-        resolve.frame = NSRect(x: trailing - 8 - actionWidth, y: y, width: actionWidth, height: 25)
-        let x: CGFloat = back.isHidden ? 16 : 38
+        resolve.frame = NSRect(x: trailing - (narrow ? 2 : 8) - actionWidth, y: y, width: actionWidth, height: 25)
+        let x: CGFloat = back.isHidden ? 16 : (narrow ? 32 : 38)
         let end = resolve.isHidden ? trailing : resolve.frame.minX
         heading.frame = NSRect(x: x, y: y + (isPopup ? 4 : 2), width: max(0, end - x - 4), height: 23)
-        filters.frame = NSRect(x: 14, y: 45, width: max(0, w - 28), height: 26)
+        filterPicker.frame = NSRect(x: 12, y: 45, width: max(0, w - 24), height: 26)
         var bottom = bounds.height
         if !composer.isHidden {
-            let height = inputHeight
-            let inset: CGFloat = isPopup ? 6 : 14
+            let inset: CGFloat = isPopup ? 6 : (narrow ? 8 : 14)
+            let width = max(0, w - 2 * inset)
+            let available = max(0, bottom - headerHeight - warningHeight - bottomInset - 6)
+            let height = isPopup ? inputHeight : min(available, inputHeight + composer.hintRowHeight(for: width))
             bottom -= height + bottomInset
-            composer.frame = NSRect(x: inset, y: bottom, width: w - 2 * inset, height: height)
+            composer.frame = NSRect(x: inset, y: bottom, width: width, height: height)
             if !isPopup { bottom -= 6 }
         }
         if !warning.isHidden {
@@ -219,12 +223,16 @@ final class CommentPanel: NSView {
         }
         divider.isHidden = isPopup && (scroll.isHidden || composer.isHidden)
         divider.frame = isPopup ? NSRect(x: 14, y: bottom, width: w - 28, height: 1)
-                               : NSRect(x: 1, y: headerHeight - 1, width: w - 1, height: 1)
+                               : NSRect(x: 0, y: headerHeight - 1, width: w, height: 1)
         let height = max(0, bottom - headerHeight)
-        // A shorter sidebar must not turn a reader following new replies into one browsing older messages.
-        let follow = !isPopup && !updating && filters.isHidden && height < scroll.frame.height && atEnd
-        scroll.frame = NSRect(x: 1, y: headerHeight, width: w - 1, height: height)
-        if follow { scrollMessages(to: nil) }
+        // A narrower sidebar can add lines to every reply. Wait for the stack to reflow before following it.
+        let follow = !isPopup && !updating && filterPicker.isHidden && atEnd &&
+            (height < scroll.frame.height || w < scroll.frame.width)
+        scroll.frame = NSRect(x: 0, y: headerHeight, width: w, height: height)
+        if follow {
+            scroll.layoutSubtreeIfNeeded()
+            scrollMessages(to: nil)
+        }
     }
 
     func show(_ title: String, filter: CommentFilter?, unread: Int, resolved: Bool?, canEdit: Bool,
@@ -235,9 +243,7 @@ final class CommentPanel: NSView {
         back.isHidden = filter != nil || (isPopup && !editing)
         back.toolTip = editing ? "수정 취소" : "댓글 목록으로"
         back.setAccessibilityLabel(back.toolTip)
-        filters.isHidden = filter == nil
-        if let filter { filters.selectedSegment = filter.rawValue }
-        filters.setLabel(unread == 0 ? "받은 댓글" : "받은 댓글 \(unread)", forSegment: 2)
+        filterPicker.show(filter, unread: unread)
         resolve.isHidden = !canEdit || resolved == nil
         if let resolved {
             resolve.title = resolved ? " 다시 열기" : " 해결"
@@ -257,7 +263,7 @@ final class CommentPanel: NSView {
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for row in content {
             list.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: list.widthAnchor, constant: -32).isActive = true
+            row.widthAnchor.constraint(equalTo: list.widthAnchor, constant: -listInsets.left * 2).isActive = true
         }
         needsLayout = true
         layoutSubtreeIfNeeded()

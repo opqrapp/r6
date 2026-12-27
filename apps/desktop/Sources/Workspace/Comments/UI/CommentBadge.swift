@@ -10,7 +10,7 @@ final class CommentBadge: NSView {
         count = unread
         isHidden = unread == 0
         let width: CGFloat = unread > 9 ? 18 : 14
-        frame = NSRect(x: 25 - width, y: superview?.isFlipped == true ? 0 : 12, width: width, height: 14)
+        frame.size = NSSize(width: width, height: 14)
         needsDisplay = true
     }
 

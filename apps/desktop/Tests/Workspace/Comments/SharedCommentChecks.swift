@@ -85,14 +85,22 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     precondition(first.commentUI.panel.isHidden)
     try await awaitComment {
         try to.threads().first?.unread == true && from.threads().first?.delivery == .sent &&
-            second.detail.comments.toolTip?.hasSuffix("답글 1개") == true
+            second.rail.comments.toolTip?.hasSuffix("답글 1개") == true
     }
-    precondition(second.detail.comments.image != nil && second.currentID == elsewhere.id)
-    let badge = second.detail.comments.subviews.first { $0 is CommentBadge }
+    precondition(second.rail.comments.image != nil && second.currentID == elsewhere.id)
+    let badge = second.rail.comments.subviews.first { $0 is CommentBadge }
     precondition(badge?.isHidden == false)
+    second.quickMove(nil)
+    second.panel.search.input.insertText("검토 부탁드립니다", replacementRange: here)
+    try await waitForFind { second.panel.find.list.selected?.item.id.target == .comment(thread: id, message: id) }
+    guard second.visiblePanel == .search, second.currentID == elsewhere.id, second.commentUI.panel.isHidden,
+          badge?.isHidden == false, try to.threads().first?.unread == true else {
+        throw WorkspaceIssue("댓글을 검색하는 동안 원문으로 이동했거나 읽음으로 표시했습니다.")
+    }
     second.toggleComments(nil)
     precondition(second.commentUI.isSidebarOpen && !second.commentUI.isPopupOpen)
     precondition(second.commentUI.panel.filters.selectedSegment == CommentFilter.inbox.rawValue)
+    precondition(badge?.isHidden == false)
     second.commentUI.open(id)
     precondition(second.commentUI.isSidebarOpen && !second.commentUI.isPopupOpen)
     guard second.currentID == doc.id, second.commentUI.screen == .thread(id),

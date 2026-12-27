@@ -39,8 +39,19 @@ extension WorkspaceWindow {
         clearFindHighlight()
         guard let hit, hit.item.id.workspaceID == (remoteID ?? store.id),
               hit.item.id.documentID == currentID, let editor, editor.canFollow else { return }
-        finding.preview = FindPreview(editor)
-        _ = showRowMatch(hit, commit: false)
+        switch hit.item.id.target {
+        case .comment:
+            guard let thread = try? matchingComment(hit),
+                  let target = editor.commentHighlights.target(for: thread.anchor, in: editor) else { return }
+            finding.preview = FindPreview(editor)
+            editor.revealPeer(at: target.row, offset: target.range.location, center: true)
+            guard let line = editor.lines.index(ofRow: target.row),
+                  let start = editor.presencePosition(line: line, offset: target.range.location) else { return }
+            editor.findRanges = [NSRange(location: start, length: target.range.length)]
+        case .row, .attachment:
+            finding.preview = FindPreview(editor)
+            _ = showRowMatch(hit, commit: false)
+        }
     }
 
     /// Reconstruct the text at its original row and UTF-16 offset. Never reuse a

@@ -34,7 +34,7 @@ final class WorkspaceTabBar: NSView {
         separator.boxType = .separator
         separator.heightAnchor.constraint(equalToConstant: 15).isActive = true
         tools.spacing = 4
-        for view in [list, separator, owner.detail.comments, presence.avatars, presence.share, more] {
+        for view in [list, separator, presence.avatars, presence.share, more] {
             if let button = view as? NSButton {
                 button.widthAnchor.constraint(equalToConstant: 26).isActive = true
                 button.heightAnchor.constraint(equalToConstant: 26).isActive = true

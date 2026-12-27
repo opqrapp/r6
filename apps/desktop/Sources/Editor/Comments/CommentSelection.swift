@@ -51,7 +51,8 @@ extension OutlineEditor {
     @discardableResult
     func revealComment(_ anchor: CommentAnchor) -> Bool {
         finishComposition()
-        guard let caret = commentHighlights.target(for: anchor, in: self) else { return false }
+        guard let target = commentHighlights.target(for: anchor, in: self) else { return false }
+        let caret = Selection(outline.rows[target.row].id, target.range.location)
         stopMotion()
         if visibleIndex(ofID: caret.first) == nil {
             // Use normal navigation so folds and focused branches stay consistent.

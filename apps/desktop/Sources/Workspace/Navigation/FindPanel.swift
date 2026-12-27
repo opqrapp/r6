@@ -195,7 +195,9 @@ final class FindPanel: NSView {
             pendingStep = false
             step(1)
         }
-        if list.selected != nil {
+        if let selected = list.selected {
+            // A saved search restores the selected comment without opening its sidebar.
+            if case .comment = selected.item.id.target { restoring = false }
             if pendingEnter || restoring {
                 activate()
             } else if followFirstResult, search.currentEditor() != nil {

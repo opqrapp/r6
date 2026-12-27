@@ -6,7 +6,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     private let placeholder = NSTextField(labelWithString: "")
     private let mention = WorkspaceButton()
     let send = WorkspaceButton()
-    private let hint = NSTextField(labelWithString: "")
+    private let hint = NSTextField(wrappingLabelWithString: "")
     private let suggestions = NSStackView()
     private var people = [CommentMention]()
     private var matches = [CommentMention]()
@@ -35,6 +35,12 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     var compactPopupHeight: CGFloat? { isPopup && !needsHint ? 34 : nil }
     override var isFlipped: Bool { true }
 
+    // Keep the full mention and AI sharing notices visible above the buttons on a narrow sidebar.
+    func hintRowHeight(for width: CGFloat) -> CGFloat {
+        guard !isPopup, needsHint, hint.fittingSize.width > width - 77 else { return 0 }
+        return 32
+    }
+
     init() {
         super.init(frame: .zero)
         input.composer = self
@@ -58,7 +64,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         placeholder.font = input.font
         hint.font = .r6Font(ofSize: 11)
         hint.textColor = .secondaryLabelColor
-        hint.lineBreakMode = .byTruncatingTail
+        hint.maximumNumberOfLines = 2
         suggestions.orientation = .vertical
         suggestions.alignment = .leading
         suggestions.spacing = 1
@@ -100,9 +106,12 @@ final class CommentComposer: NSView, NSTextViewDelegate {
             scroll.frame = NSRect(x: x, y: y, width: max(0, send.frame.minX - x), height: 28)
         } else {
             let top = suggestionHeight
+            let extra = hintRowHeight(for: width)
             suggestions.frame = NSRect(x: 6, y: 0, width: max(0, width - 12), height: max(0, top - 8))
-            scroll.frame = NSRect(x: 1, y: top + 5, width: max(0, width - 2), height: max(0, bounds.height - top - 40))
-            hint.frame = NSRect(x: 37, y: y + 6, width: max(0, width - 77), height: 17)
+            scroll.frame = NSRect(x: 1, y: top + 5, width: max(0, width - 2),
+                                  height: max(0, bounds.height - top - 40 - extra))
+            hint.frame = extra > 0 ? NSRect(x: 9, y: y - extra, width: max(0, width - 18), height: extra)
+                                 : NSRect(x: 37, y: y + 6, width: max(0, width - 77), height: 17)
         }
         placeholder.frame = NSRect(x: scroll.frame.minX + 9, y: scroll.frame.minY + 4,
                                    width: max(0, scroll.frame.width - 20), height: 20)
@@ -174,6 +183,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         // A partially typed name isn't a mention until a member has been chosen.
         send.isEnabled = !body.isEmpty && !tooLarge && query == nil
         placeholder.isHidden = !input.string.isEmpty
+        let previousHint = hint.stringValue
         hint.textColor = tooLarge ? .systemRed : .secondaryLabelColor
         if tooLarge { hint.stringValue = "16 KiB를 초과했습니다" }
         else if hasSuggestions && index < 0 { hint.stringValue = "멤버가 바뀌었습니다. ↑↓로 다시 선택" }
@@ -185,9 +195,8 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         }
         else { hint.stringValue = local ? "이 Mac에만 저장" : "⇧Return 줄바꿈" }
         // Even a query with zero matches needs space for its explanation.
-        let previous = needsHint
         needsHint = tooLarge || query != nil || mentionsAI
-        if suggestionCountChanged || needsHint != previous {
+        if suggestionCountChanged || hint.stringValue != previousHint {
             superview?.needsLayout = true
             needsLayout = true
             onHeightChange?()

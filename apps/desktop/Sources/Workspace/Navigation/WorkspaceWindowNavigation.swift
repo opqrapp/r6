@@ -147,7 +147,7 @@ extension WorkspaceWindow {
         temporarilyRevealed = false
         sidebarItem?.isCollapsed = false
         switch mode {
-        case .pins, .organizations, .settings:
+        case .pins, .organizations, .comments, .settings:
             editor?.finishComposition()
             window?.makeFirstResponder(editor)
             panel.show(mode)
