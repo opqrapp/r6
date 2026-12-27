@@ -49,22 +49,14 @@ extension OutlineEditor {
         return style
     }
 
-    // Keep the system font for Latin and digits, including during marked text updates.
-    private static func textFont(_ size: CGFloat, weight: NSFont.Weight, hangul: String) -> NSFont {
-        let system = NSFont.systemFont(ofSize: size, weight: weight)
-        guard let fallback = NSFont(name: hangul, size: size) else { return system }
-        let descriptor = system.fontDescriptor.addingAttributes([.cascadeList: [fallback.fontDescriptor]])
-        return NSFont(descriptor: descriptor, size: size) ?? system
-    }
-
-    private static let bodyFont = textFont(18, weight: .regular, hangul: "NanumSquareNeo-bRg")
+    private static let bodyFont = NSFont.r6Font(ofSize: 18)
     private static let styledFonts: [RowStyle: NSFont] = [
-        .heading1: textFont(32, weight: .bold, hangul: "NanumSquareNeo-dEb"),
-        .heading2: textFont(28, weight: .bold, hangul: "NanumSquareNeo-dEb"),
-        .heading3: textFont(25, weight: .semibold, hangul: "NanumSquareNeo-cBd"),
-        .heading4: textFont(22, weight: .semibold, hangul: "NanumSquareNeo-cBd"),
-        .heading5: textFont(20, weight: .semibold, hangul: "NanumSquareNeo-cBd"),
-        .heading6: textFont(18, weight: .semibold, hangul: "NanumSquareNeo-cBd"),
+        .heading1: .r6Font(ofSize: 32, weight: .bold),
+        .heading2: .r6Font(ofSize: 28, weight: .bold),
+        .heading3: .r6Font(ofSize: 25, weight: .semibold),
+        .heading4: .r6Font(ofSize: 22, weight: .semibold),
+        .heading5: .r6Font(ofSize: 20, weight: .semibold),
+        .heading6: .r6Font(ofSize: 18, weight: .semibold),
         .code: .monospacedSystemFont(ofSize: 16, weight: .regular)
     ]
 
