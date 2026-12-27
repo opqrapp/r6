@@ -11,12 +11,11 @@ fail() {
 [[ $# == 2 && $2 =~ ^[1-9][0-9]*$ ]] || fail "desktop 태그와 양수 빌드 번호가 필요합니다."
 tag=$1
 build=$2
-channel=$(python3 -c 'import sys; from script.desktop.verify import parse_tag; print(parse_tag(sys.argv[1])[0])' "$tag")
-name="r6"
-if [[ $channel == beta ]]; then name="r6 Beta"; fi
+python3 -c 'import sys; from script.desktop.verify import parse_tag; parse_tag(sys.argv[1])' "$tag"
+name=r6
 release=${tag#desktop-v}
 version=${release%-beta.*}
-identifier="com.opqrapp.r6.$channel"
+identifier="com.opqrapp.r6.prod"
 staged="dist/release/$name.staged"
 info="$staged/Contents/Info.plist"
 installer="r6-$release-macos-arm64.pkg"
@@ -25,6 +24,7 @@ assets="dist/release/assets"
 [[ -d $assets && ! -e $assets/$installer ]] || fail "설치 패키지의 출력 경로를 확인하세요."
 [[ $(plutil -extract R6StagedBuild raw "$info") == true &&
    $(plutil -extract CFBundleIdentifier raw "$info") == "$identifier" &&
+   $(plutil -extract R6ReleaseVersion raw "$info") == "$release" &&
    $(plutil -extract CFBundleShortVersionString raw "$info") == "$version" &&
    $(plutil -extract CFBundleVersion raw "$info") == "$build" ]] || fail "앱과 릴리스 정보가 다릅니다."
 [[ $APPLE_TEAM_ID =~ ^[A-Z0-9]{10}$ &&
@@ -76,7 +76,7 @@ ditto -c -k --sequesterRsrc --keepParent "$app" "$stage/app.zip"
 notarize "$stage/app.zip" "$app"
 spctl --assess --type execute --verbose=4 "$app"
 
-# Install only this channel's app. Never follow another copy outside /Applications.
+# Install only r6.app. Preserve any existing r6 Beta.app. Never follow another copy outside /Applications.
 mkdir "$stage/payload"
 ditto "$app" "$stage/payload/$name.app"
 cat > "$stage/components.plist" <<PLIST

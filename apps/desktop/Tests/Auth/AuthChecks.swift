@@ -3,6 +3,7 @@ import CryptoKit
 
 @MainActor
 func checkAuth(_ documents: AuthDocumentController) async throws {
+    try checkSyncServerSelection()
     try checkLockedDocuments(documents)
     try checkAccountDecoding()
     try await checkBrowserReturn()

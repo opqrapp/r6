@@ -17,6 +17,9 @@ ASSETS = RELEASE / "assets"
 SPARKLE = Path(".build/sparkle/bin")
 NAMESPACE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 DOWNLOAD = "https://github.com/opqrapp/r6/releases/download"
+FEED = "appcast.xml"
+PREVIEW = "preview.xml"
+PREVIOUS_PROD = RELEASE / "previous-prod.xml"
 
 
 def archive_name(tag):
@@ -48,8 +51,7 @@ def release_notes(tag):
 
 
 def build(tag, number):
-    channel, version, _ = parse_tag(tag)
-    subprocess.run(["script/desktop/build.sh", channel, version, number,
+    subprocess.run(["script/desktop/build.sh", tag, number,
                     os.environ["SPARKLE_PUBLIC_KEY"]], check=True)
     if ASSETS.exists():
         shutil.rmtree(ASSETS)
@@ -65,12 +67,19 @@ def verify_archive(archive, app_name):
         subprocess.run(["spctl", "--assess", "--type", "execute", "--verbose=4", app], check=True)
 
 
-def check_feed(data, tag, size):
+def check_feed(data, tag, size, *, legacy=False):
     channel, version, _ = parse_tag(tag)
-    feed = ElementTree.fromstring(data).find("channel")
-    if feed is None or feed.findtext(NAMESPACE + "bundleIdentifier") != f"com.opqrapp.r6.{channel}":
+    if legacy and channel != "beta":
+        raise ValueError("이전 베타 앱에는 베타 릴리스만 사용할 수 있습니다.")
+    feed, = ElementTree.fromstring(data).findall("channel")
+    identifier, = feed.findall(NAMESPACE + "bundleIdentifier")
+    expected_id = "com.opqrapp.r6.beta" if legacy else "com.opqrapp.r6.prod"
+    if identifier.text != expected_id:
         raise ValueError("업데이트 피드의 앱 식별자가 채널과 다릅니다.")
     item, = feed.findall("item")
+    expected_channels = ["beta"] if channel == "beta" and not legacy else []
+    if [element.text for element in item.findall(NAMESPACE + "channel")] != expected_channels:
+        raise ValueError("Sparkle 업데이트 채널이 릴리스 태그와 다릅니다.")
     enclosure, = item.findall("enclosure")
     signature = enclosure.get(NAMESPACE + "edSignature")
     number = item.findtext(NAMESPACE + "version", "")
@@ -92,17 +101,20 @@ def sign(tag, number):
                        input=key + "\n", text=True, check=True)
 
     channel, _, _ = parse_tag(tag)
-    app = RELEASE / ("r6 Beta.app" if channel == "beta" else "r6.app")
+    app = RELEASE / "r6.app"
+    if PREVIOUS_PROD.exists():
+        sparkle("sign_update", "--verify", PREVIOUS_PROD)
     # generate_appcast scans every package in its input. Keep the installer out of the feed.
     with tempfile.TemporaryDirectory(dir=RELEASE) as directory:
         archive = Path(directory) / archive_name(tag)
-        feed = Path(directory) / "appcast.xml"
+        feed = Path(directory) / FEED
         subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, archive],
                        check=True)
         verify_archive(archive, app.name)
         archive.with_suffix(".html").write_text(release_notes(tag), encoding="utf-8")
         # generate_appcast may exit successfully with an unsigned enclosure for a mismatched key.
-        sparkle("generate_appcast", "--download-url-prefix", f"{DOWNLOAD}/{tag}/",
+        options = ["--channel", "beta"] if channel == "beta" else []
+        sparkle("generate_appcast", *options, "--download-url-prefix", f"{DOWNLOAD}/{tag}/",
                 "--embed-release-notes", "--maximum-deltas", "0", directory)
         actual, signature = check_feed(feed.read_bytes(), tag, archive.stat().st_size)
         if actual != int(number):
@@ -111,7 +123,7 @@ def sign(tag, number):
         sparkle("sign_update", "--verify", archive, signature)
         manifest = checksums(archive, ASSETS / installer_name(tag))
         archive.replace(ASSETS / archive.name)
-        feed.replace(ASSETS / feed.name)
+        feed.replace(ASSETS / (PREVIEW if channel == "beta" else FEED))
     (ASSETS / "SHA256SUMS").write_text(manifest, encoding="ascii")
 
 

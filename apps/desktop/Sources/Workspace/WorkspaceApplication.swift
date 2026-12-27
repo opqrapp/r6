@@ -12,7 +12,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     let outgoing = WorkspaceOutgoing()
     var catalogRefresh: Task<Void, Never>?
     private(set) var operation: Task<Void, Never>?
-    private var logoutTarget: WorkspaceLibrary?
+    private var closing: (library: WorkspaceLibrary?, server: SyncServer?)?
 
     var current: WorkspaceLibrary? {
         guard session.api == library?.api else { return nil }
@@ -56,6 +56,12 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     }
 
     func application(_ sender: NSApplication, open urls: [URL]) {
+        // A link may launch the app before a session for the selected server has been restored.
+        if urls.count == 1, let url = urls.first, let target = DocumentLink(url)?.server,
+           target != SyncServer.current {
+            switchServer(to: target, forLink: true)
+            return
+        }
         let supported = urls.lazy.filter { $0.isFileURL || DocumentLink($0) != nil }
         queued.append(contentsOf: supported.prefix(max(0, 32 - queued.count)))
         if current == nil { session.showLogin() } else { processOpenRequests() }
@@ -304,21 +310,62 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     }
 
     @objc func logout(_ sender: Any?) {
-        guard logoutTarget == nil, let current, windows.allSatisfy({ $0.prepareToClose() }) else { return }
-        // A standalone document can still cancel logout. Keep processing sync and access changes.
-        logoutTarget = current
+        guard current != nil else { return }
+        closeForAccountChange(server: nil)
+    }
+
+    func switchServer(to target: SyncServer, forLink: Bool = false) {
+        guard closing == nil, !session.restarting, NSApp.modalWindow == nil,
+              SyncServer.canChoose, let source = SyncServer.current, target != source,
+              readyToSwitchServer(), target.confirmSwitch(from: source, forLink: forLink) else { return }
+        closeForAccountChange(server: target)
+    }
+
+    private func readyToSwitchServer() -> Bool {
+        let updates = AppUpdates.shared
+        guard updates.canSwitchServer else {
+            report(WorkspaceIssue(updates.updatePending
+                ? "업데이트 확인에서 설치하거나 건너뛴 뒤 서버를 전환하세요."
+                : "업데이트 작업이 끝난 뒤 서버를 전환하세요."))
+            return false
+        }
+        guard !session.changingAccount, operation == nil else {
+            report(WorkspaceIssue("계정이나 워크스페이스 작업이 끝난 뒤 서버를 전환하세요."))
+            return false
+        }
+        if current == nil, session.hasOpenEditors?() == true {
+            report(WorkspaceIssue("열린 문서를 저장하려면 먼저 현재 서버의 같은 계정으로 다시 로그인하세요."))
+            return false
+        }
+        if let issue = windows.lazy.compactMap(\.serverSwitchIssue).first {
+            report(issue)
+            return false
+        }
+        return true
+    }
+
+    private func closeForAccountChange(server: SyncServer?) {
+        guard closing == nil, server == nil || readyToSwitchServer(), prepareToQuit() else { return }
+        // A standalone document can still cancel. Keep processing sync and access changes.
+        closing = (current, server)
         documents.closeAllDocuments(withDelegate: self, didCloseAllSelector: #selector(didClose(_:all:context:)),
                                     contextInfo: nil)
     }
 
     @objc private func didClose(_ sender: NSDocumentController, all closed: Bool,
                                 context: UnsafeMutableRawPointer?) {
-        defer { logoutTarget = nil }
-        guard closed, let logoutTarget, logoutTarget === current,
-              windows.allSatisfy({ $0.prepareToClose() }) else { return }
+        defer { closing = nil }
+        guard closed, let transition = closing, transition.library === current,
+              documents.documents.isEmpty, transition.server == nil || readyToSwitchServer(),
+              prepareToQuit() else { return }
         for window in windows { window.close() }
         lock()
-        session.logout()
+        if let server = transition.server {
+            session.prepareForRestart()
+            server.restart()
+        } else {
+            session.logout()
+        }
     }
 
     func prepareToQuit() -> Bool {

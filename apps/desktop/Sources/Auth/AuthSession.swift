@@ -8,6 +8,8 @@ final class AuthSession {
     private let recentUserKey: String
     private var restored = false
     private var usesLocalAccount = false
+    private(set) var restarting = false
+    private var loggingOut = false
     private var operation: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
     private var lockedUserID: String?
@@ -16,6 +18,7 @@ final class AuthSession {
 
     var api: AccountAPI? { expiresAt > Date() ? active : nil }
     var isAuthenticated: Bool { api != nil }
+    var changingAccount: Bool { operation != nil || loggingOut }
     private(set) var profile: AccountProfile?
     private(set) var isOffline = false
     var hasOpenEditors: (() -> Bool)?
@@ -43,7 +46,7 @@ final class AuthSession {
     }
 
     func showLogin() {
-        guard !isAuthenticated, operation == nil else { return }
+        guard !restarting, !isAuthenticated, !changingAccount else { return }
         if let active { expire(active); return }
         guard !restored else { panel.show(); return }
         restored = true
@@ -70,7 +73,7 @@ final class AuthSession {
     }
 
     private func signIn() {
-        guard operation == nil, active == nil else { return }
+        guard !restarting, !changingAccount, active == nil else { return }
         panel.update(usesLocalAccount ? "로컬 개발 계정을 열고 있습니다." : "브라우저에서 Google 계정을 선택하세요.", busy: true)
         operation = Task {
             do {
@@ -204,9 +207,20 @@ final class AuthSession {
         panel.show()
     }
 
+    // Keep the original server's saved session intact for the next visit.
+    func prepareForRestart() {
+        restarting = true
+        operation?.cancel()
+        expiry?.cancel()
+        active = nil
+        profile = nil
+        panel.hide()
+    }
+
     func logout() {
         guard let previous = active else { return }
         let removeSavedAccount = !usesLocalAccount
+        loggingOut = true
         usesLocalAccount = false
         forget()
         lockedUserID = nil
@@ -218,6 +232,7 @@ final class AuthSession {
                 do { try await keychain.remove(previous.userID) }
                 catch { warning = error.localizedDescription }
             }
+            loggingOut = false
             panel.update(warning)
             do { try await previous.logout() }
             catch AccountError.authentication {}

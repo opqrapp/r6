@@ -62,6 +62,14 @@ final class CommentDrafts {
         entries.contains { $0.workspace == workspace && $0.screen == .thread(id) }
     }
 
+    var hasUnsubmittedChanges: Bool {
+        // The editor supersedes any older saved draft for this same reply.
+        if entries.contains(where: { !current($0) || $0.screen != screen }) { return true }
+        guard screen != .list else { return false }
+        let input = composer.draft
+        return !input.body.isEmpty && hasChanges(input)
+    }
+
     func missingDrafts(in threads: [CommentThread]) -> [(body: String, editing: Bool)] {
         let byID = Dictionary(uniqueKeysWithValues: threads.map { ($0.id, $0) })
         return entries.compactMap { entry in

@@ -3,22 +3,17 @@ set -euo pipefail
 cd -P "$(dirname "$0")/../.."
 
 usage() {
-  echo "usage: $0 <beta|prod> <X.Y.Z> <positive-build-number> <Sparkle-public-key>" >&2
+  echo "usage: $0 <desktop-tag> <positive-build-number> <Sparkle-public-key>" >&2
   exit 2
 }
 
-[[ $# == 4 ]] || usage
-channel=$1
-version=$2
-build=$3
-public_key=$4
-case "$channel" in
-  beta) name="r6 Beta" ;;
-  prod) name="r6" ;;
-  *) usage ;;
-esac
-number='(0|[1-9][0-9]*)'
-[[ $version =~ ^$number\.$number\.$number$ && $build =~ ^[1-9][0-9]*$ ]] || usage
+[[ $# == 3 && $2 =~ ^[1-9][0-9]*$ ]] || usage
+python3 -c 'import sys; from script.desktop.verify import parse_tag; parse_tag(sys.argv[1])' "$1" || usage
+name=r6
+release=${1#desktop-v}
+version=${release%-beta.*}
+build=$2
+public_key=$3
 [[ $public_key =~ ^[A-Za-z0-9+/]{43}=$ ]] || usage
 [[ $(printf '%s' "$public_key" | base64 -D | base64) == "$public_key" ]] || usage
 
@@ -45,21 +40,15 @@ cp .build/sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE.txt"
 info="$contents/Info.plist"
 cp apps/desktop/Info.plist "$info"
 plutil -insert R6StagedBuild -bool true "$info"
-plutil -replace CFBundleIdentifier -string "com.opqrapp.r6.$channel" "$info"
-scheme=r6
-if [[ $channel == beta ]]; then scheme=r6-beta; fi
+plutil -replace CFBundleIdentifier -string "com.opqrapp.r6.prod" "$info"
 # Replacing array element 0 with plutil can leave r6-dev as a second scheme.
-plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes -json "[\"$scheme\"]" "$info"
+plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes -json '["r6"]' "$info"
 plutil -replace CFBundleName -string "$name" "$info"
 plutil -replace CFBundleShortVersionString -string "$version" "$info"
 plutil -replace CFBundleVersion -string "$build" "$info"
-if [[ $channel == beta ]]; then
-  for type in 0 1; do
-    plutil -replace "CFBundleDocumentTypes.$type.LSHandlerRank" -string Alternate "$info"
-  done
-fi
+plutil -insert R6ReleaseVersion -string "$release" "$info"
 
-plutil -insert SUFeedURL -string "https://opqrapp.github.io/r6/$channel/appcast.xml" "$info"
+plutil -insert SUFeedURL -string "https://opqrapp.github.io/r6/prod/appcast.xml" "$info"
 plutil -insert SUPublicEDKey -string "$public_key" "$info"
 plutil -insert SUEnableAutomaticChecks -bool true "$info"
 plutil -insert SUAutomaticallyUpdate -bool false "$info"
@@ -76,8 +65,8 @@ codesign --verify --deep --strict "$app"
 nm -u "$binary" | grep -F 'SPUStandardUpdaterController' >/dev/null
 otool -l "$binary" | grep -F '@executable_path/../Frameworks' >/dev/null
 [[ -x "$contents/Frameworks/Sparkle.framework/Autoupdate" && ! -e "$contents/Helpers" ]]
-[[ $(plutil -extract CFBundleIdentifier raw "$info") == "com.opqrapp.r6.$channel" ]]
-[[ $(plutil -extract SUFeedURL raw "$info") == "https://opqrapp.github.io/r6/$channel/appcast.xml" ]]
+[[ $(plutil -extract CFBundleIdentifier raw "$info") == "com.opqrapp.r6.prod" ]]
+[[ $(plutil -extract SUFeedURL raw "$info") == "https://opqrapp.github.io/r6/prod/appcast.xml" ]]
 
 mkdir -p dist/release
 # Keep intermediate builds out of Finder's list of apps and document handlers.

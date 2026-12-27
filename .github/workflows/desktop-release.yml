@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 
-# Each Pages deployment replaces both channels.
+# Each Pages deployment replaces all three feeds.
 concurrency:
   group: desktop-release
   queue: max
@@ -41,11 +41,26 @@ jobs:
           git show refs/remotes/origin/main:script/desktop/verify.py > "$RUNNER_TEMP/verify.py"
           python3 -I "$RUNNER_TEMP/verify.py"
 
-  build:
+  beta_approval:
     needs: verify
+    if: needs.verify.outputs.channel == 'beta'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    environment: desktop-beta
+    steps:
+      - name: 기존 베타 배포 보호 규칙 확인
+        run: echo "베타 보호 규칙 통과 · $GITHUB_REF_NAME"
+
+  build:
+    needs: [verify, beta_approval]
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      (needs.verify.outputs.channel == 'prod' || needs.beta_approval.result == 'success')
     runs-on: macos-26
     timeout-minutes: 75
-    environment: desktop-${{ needs.verify.outputs.channel }}
+    # Both release types replace the same app and must use the existing protected signing identity.
+    environment: desktop-prod
     env:
       BUILD_NUMBER: ${{ needs.verify.outputs.build }}
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
@@ -85,6 +100,10 @@ jobs:
         env:
           SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
         run: python3 script/desktop/package.py build "$GITHUB_REF_NAME" "$BUILD_NUMBER"
+      - name: 기존 정식 업데이트 서명 확인용 원본 준비
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 script/desktop/publish.py --previous-prod
       - name: Apple Developer ID G2 중간 인증서 확인
         working-directory: ${{ runner.temp }}
         run: |
@@ -120,8 +139,10 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  # A skipped beta approval on stable tags must not skip the downstream jobs.
   publish:
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -138,7 +159,7 @@ jobs:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           merge-multiple: true
           path: dist/release/assets/
-      - name: 릴리스 배포 파일 대조 및 두 채널의 피드 생성
+      - name: 릴리스 배포 파일 대조 및 세 피드 준비
         id: feeds
         env:
           GH_TOKEN: ${{ github.token }}
@@ -147,6 +168,7 @@ jobs:
 
   pages:
     needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions:
@@ -157,7 +179,7 @@ jobs:
       - name: 과거 피드로 되돌리는 재배포 차단
         if: needs.publish.outputs.published_attempt != github.run_attempt
         run: |
-          echo "::error::두 채널의 최신 피드를 준비하도록 publish 작업부터 다시 실행하세요."
+          echo "::error::세 피드를 준비하도록 publish 작업부터 다시 실행하세요."
           exit 1
       # A release-event deployment can leave the previous site live for the same SHA.
       - name: 피드 게시 작업을 한 번 실행하고 공개 주소 검증까지 확인
@@ -165,14 +187,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROD_SHA256: ${{ fromJSON(needs.publish.outputs.digests).prod }}
           BETA_SHA256: ${{ fromJSON(needs.publish.outputs.digests).beta }}
+          PREVIEW_SHA256: ${{ fromJSON(needs.publish.outputs.digests).preview }}
         run: |
-          if [[ ! "$PROD_SHA256" =~ ^[0-9a-f]{64}$ || ! "$BETA_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::게시할 두 피드의 SHA-256을 확인하세요."
+          if [[ ! "$PROD_SHA256" =~ ^[0-9a-f]{64}$ || ! "$BETA_SHA256" =~ ^[0-9a-f]{64}$ ||
+                ! "$PREVIEW_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::게시할 세 피드의 SHA-256을 확인하세요."
             exit 1
           fi
           id=$(gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
             "repos/$GITHUB_REPOSITORY/actions/workflows/desktop-feeds.yml/dispatches" \
             -f ref=main -f "inputs[prod_sha256]=$PROD_SHA256" -f "inputs[beta_sha256]=$BETA_SHA256" \
+            -f "inputs[preview_sha256]=$PREVIEW_SHA256" \
             --jq '.workflow_run_id')
           if [[ ! "$id" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::게시 작업 번호가 없습니다. 다시 요청하기 전에 Actions 실행 목록을 확인하세요."

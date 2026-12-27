@@ -115,7 +115,15 @@ final class WorkspaceDetail: NSView {
             }
         }
         let footer = NSStackView()
-        footer.setViews([notice], in: .leading)
+        if SyncServer.current == .beta {
+            let server = NSTextField.r6Label("베타 서버")
+            server.font = .r6Font(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+            server.textColor = .systemOrange
+            server.setContentCompressionResistancePriority(.required, for: .horizontal)
+            footer.setViews([server, notice], in: .leading)
+        } else {
+            footer.setViews([notice], in: .leading)
+        }
         footer.setViews([status, owner.syncUI.button], in: .trailing)
         footer.spacing = 3
         return footer

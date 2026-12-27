@@ -1,5 +1,27 @@
 import AppKit
 
+func checkServerDocumentLinks() {
+    let document = UUID().uuidString
+    let key = String(repeating: "a", count: 64)
+    let row = UUID().uuidString
+    let path = document + "/" + key + "/" + row
+    let prod = DocumentLink(document: document, key: key, row: row, server: .prod)!
+    let beta = DocumentLink(document: document, key: key, row: row, server: .beta)!
+    precondition(prod.string == "r6://open/" + path && beta.string == "r6://beta/" + path)
+    precondition(prod != beta)
+    for link in [prod, beta] {
+        let url = URL(string: link.string)!
+        precondition(DocumentLink(url, channel: .prod) == link)
+        precondition(DocumentLink(url, channel: .dev) == nil)
+    }
+    let previous = URL(string: "r6-beta://open/" + path)!
+    precondition(DocumentLink(previous, channel: .prod) == beta)
+    for prefix in ["r6://foo/", "r6://open@beta/", "r6://beta:443/", "r6-beta://beta/", "r6-dev://open/"] {
+        precondition(DocumentLink(URL(string: prefix + path)!, channel: .prod) == nil)
+    }
+    print("운영·베타 서버별 문서 링크와 이전 베타 링크 구분 통과")
+}
+
 @MainActor
 func checkDocumentLinks(_ owner: WorkspaceLibrary, _ guest: WorkspaceLibrary, in window: WorkspaceWindow,
                         workspace: String, document: String, row: String) async throws -> DocumentLink {
