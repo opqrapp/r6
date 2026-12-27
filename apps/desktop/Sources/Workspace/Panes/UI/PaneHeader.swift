@@ -35,7 +35,6 @@ final class PaneHeader: NSView {
     private var hover = false
     private var tabDescription = ""
     private var tabStatus = PaneTabStatus.normal
-    private var panelCount = 1
     var canFloat = true
     private var floating = false
     private var buttons: [PaneButton] = []
@@ -82,7 +81,7 @@ final class PaneHeader: NSView {
     func showTab(_ tab: PaneTab, in owner: WorkspaceWindow, duplicates: Set<String> = []) {
         assert(isTab && tab.id == id)
         let label = PaneTabLabel(tab.active, in: owner, duplicates: duplicates)
-        panelCount = tab.panes.count
+        let panelCount = tab.panes.count
         tabDescription = label.path + (panelCount > 1 ? " · 패널 \(panelCount)개" : "")
         title.lineBreakMode = label.lineBreak
         show(label.title, active: owner.paneLayout.activeTab?.id == id)
@@ -126,7 +125,7 @@ final class PaneHeader: NSView {
         super.layout()
         guard !isHidden, bounds.height > 2 else { return }
         if isTab {
-            let frame = PaneTabFrame(bounds: bounds, count: panelCount)
+            let frame = PaneTabFrame(bounds: bounds)
             buttons[0].isHidden = !(active || hover) || bounds.width < 85
             buttons[0].frame = frame.close
             title.frame = frame.title
@@ -145,7 +144,7 @@ final class PaneHeader: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         if isTab {
-            PaneTabFrame(bounds: bounds, count: panelCount).draw(active: active, hover: hover, status: tabStatus)
+            PaneTabFrame(bounds: bounds).draw(active: active, hover: hover, status: tabStatus)
             return
         }
         if active || hover {

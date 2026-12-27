@@ -48,23 +48,31 @@ func checkPaneTabLabels() throws {
     let menu = header.menu(for: click)
     precondition(menu?.items.contains { $0.title.contains("번 탭으로 이동") } == true)
     precondition(owner.paneLayout.activeTab?.id == first.id)
+    window.contentView?.layoutSubtreeIfNeeded()
+    let singleTitle = header.title.stringValue
+    let singleFrame = header.title.frame
 
-    // A minimized pane still contributes to its tab's warning, even after focus returns to A.
+    // Panel counts belong in the tooltip and accessibility label without taking title space.
     try owner.openInPane(b.id, at: first.active, direction: .right)
     let second = owner.paneLayout.activePane!
-    owner.performPaneAction(.toggleFloat(second))
-    owner.performPaneAction(.minimize(second))
-    precondition(owner.paneLayout.activeTab?.minimized.contains(second) == true)
+    precondition(header.toolTip?.contains("패널 2개") == true)
+    owner.performPaneAction(.split(second, .down))
+    owner.performPaneAction(.zoom(first.active))
+    precondition(owner.currentID == a.id && owner.paneView.tiles[second]?.isHidden == true)
     window.contentView?.layoutSubtreeIfNeeded()
-    let frame = header.title.frame
+    precondition(header.title.stringValue == singleTitle && header.title.frame == singleFrame)
+    precondition(header.accessibilityLabel()?.contains("패널 3개") == true)
+
+    // Zooming A hides B's editors, but a failed save in B must still mark their tab.
     owner.saves.failures[b.id] = WorkspaceIssue("저장 실패 검사")
     owner.updateStatus()
     window.contentView?.layoutSubtreeIfNeeded()
-    precondition(header.toolTip?.contains("패널 2개") == true)
+    precondition(header.toolTip?.contains("패널 3개") == true)
     precondition(header.accessibilityLabel()?.contains("저장 실패") == true)
     precondition(other.toolTip?.contains("저장 실패") == true && copy.toolTip?.contains("저장 실패") == false)
-    precondition(!header.title.stringValue.contains("저장 실패") && header.title.frame == frame)
+    precondition(header.title.stringValue == singleTitle && header.title.frame == singleFrame)
     owner.saves.failures[b.id] = nil
     owner.updateStatus()
     precondition(header.toolTip?.contains("저장 실패") == false)
+    precondition(owner.paneLayout.activeTab?.zoomed == first.active)
 }

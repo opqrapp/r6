@@ -60,14 +60,12 @@ enum PaneTabStatus: String {
 @MainActor
 struct PaneTabFrame {
     let bounds: CGRect
-    let count: Int
 
     var close: CGRect { CGRect(x: bounds.maxX - 27, y: bounds.midY - 11.5, width: 23, height: 23) }
     private var mark: CGRect { CGRect(x: close.minX - 16, y: bounds.midY - 6.5, width: 13, height: 13) }
-    private var showCount: Bool { count > 1 && bounds.width >= 134 }
     var title: CGRect {
         let left: CGFloat = bounds.width < 130 ? 6 : 10
-        let end = mark.minX - (showCount ? 36 : 2)
+        let end = mark.minX - 2
         return CGRect(x: left, y: bounds.midY - 9, width: max(0, end - left), height: 18)
     }
 
@@ -81,16 +79,6 @@ struct PaneTabFrame {
         if !active {
             NSColor.separatorColor.setFill()
             CGRect(x: bounds.maxX - 1, y: bounds.midY - 9, width: 1, height: 17).fill()
-        }
-        if showCount {
-            let icon = CGRect(x: title.maxX + 2, y: bounds.midY - 6, width: 13, height: 12)
-            NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: nil)?
-                .withSymbolConfiguration(.init(paletteColors: [.secondaryLabelColor]))?.draw(in: icon)
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
-                .foregroundColor: NSColor.secondaryLabelColor
-            ]
-            String(count).draw(at: CGPoint(x: icon.maxX + 2, y: icon.minY - 1), withAttributes: attributes)
         }
         switch status {
         case .normal: break
