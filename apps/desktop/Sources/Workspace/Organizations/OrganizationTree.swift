@@ -12,6 +12,14 @@ final class OrganizationTree: SidebarOutline {
         delegate = sidebar
     }
 
+    override func activate(row: Int, by input: Activation) {
+        if let draft = node(at: row) as? OrganizationDraft {
+            if input == .enter { draft.editor.focus() }
+            return
+        }
+        super.activate(row: row, by: input)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         let row = event.type == .keyDown ? selectedRow : row(at: convert(event.locationInWindow, from: nil))
         guard row >= 0, let item = item(atRow: row) else { return nil }
@@ -50,7 +58,24 @@ final class OrganizationTree: SidebarOutline {
     func update(_ change: () -> Void) {
         if lastOrigin != visibleRect.minY { pending = nil }
         let anchor = pending ?? position()
+        let editor = sidebar?.draft?.editor
+        let field = editor as? InlineNameEditor
+        let focused = editor?.subviews.compactMap { $0 as? NSTextField }.first { $0.currentEditor() != nil }
+        let range = focused?.currentEditor()?.selectedRange
+        field?.suppressBlur = true
         change()
+        field?.suppressBlur = false
+        if let focused, let range, focused.isEnabled, focused.currentEditor() == nil,
+           let draft = sidebar?.draft, editor === draft.editor {
+            let row = self.row(forItem: draft)
+            if row >= 0 {
+                _ = view(atColumn: 0, row: row, makeIfNecessary: true)
+                if window?.makeFirstResponder(focused) == true,
+                   let input = focused.currentEditor(), NSMaxRange(range) <= input.string.utf16.count {
+                    input.selectedRange = range
+                }
+            }
+        }
         guard let anchor, let sidebar, numberOfRows > 0 else { return }
         pending = sidebar.branches.contains { $0.reading != nil } ? anchor : nil
         switch anchor {

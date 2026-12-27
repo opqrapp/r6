@@ -11,14 +11,14 @@ enum OrganizationChange {
 
 extension OrganizationSidebar {
     // A menu or sheet may outlive the row or account that opened it.
-    private struct Target {
+    struct Target {
         weak var library: WorkspaceLibrary?
         let group: AccountOrganization
         let member: OrganizationMember?
         let agent: OrganizationAgent?
     }
 
-    private func isCurrent(_ target: Target?) -> Bool {
+    func isCurrent(_ target: Target?) -> Bool {
         guard panel?.controller?.visiblePanel == .organizations else { return false }
         guard let target else { return create.isEnabled }
         guard let library = target.library, panel?.explorerLibrary === library,
@@ -63,45 +63,26 @@ extension OrganizationSidebar {
     }
 
     @objc func createGroup() {
-        guard create.isEnabled else { return }
-        let alert = NSAlert()
-        alert.messageText = "새 조직 만들기"
-        alert.informativeText = "조직을 만들면 관리자가 되어 멤버를 추가할 수 있습니다."
-        let field = alert.workspaceInput("조직 이름")
-        alert.addButton(withTitle: "만들기")
-        alert.addButton(withTitle: "취소")
-        present(alert, for: nil, accepting: .alertFirstButtonReturn) {
-            .create(try AccountAPI.organizationName(field.stringValue))
-        }
+        guard isCurrent(nil) else { return }
+        let field = InlineNameEditor(placeholder: "조직 이름", symbol: "building.2",
+                                     detail: "새 조직의 관리자가 됩니다.")
+        beginEdit(field, target: nil)
     }
 
     @objc private func addPerson(_ item: NSMenuItem) {
         guard let target = item.representedObject as? Target, isCurrent(target), canManage(target.group) else { return }
-        let group = target.group
-        let alert = NSAlert()
-        alert.messageText = "‘\(title(for: group))’에 멤버 추가"
-        alert.informativeText = "같은 서버에 로그인한 계정의 이메일을 입력하세요. 추가 즉시 이 조직의 모든 문서를 편집하고 과거 기록을 볼 수 있습니다. 기존 개별 공유 권한은 조직 권한으로 대체됩니다."
-        let field = alert.workspaceInput("멤버 이메일")
-        alert.addButton(withTitle: "추가")
-        alert.addButton(withTitle: "취소")
-        present(alert, for: target, accepting: .alertFirstButtonReturn) {
-            .add(try AccountAPI.invitationEmail(field.stringValue), to: group)
-        }
+        let detail = """
+        ‘\(title(for: target.group))’의 모든 문서를 바로 편집하고 과거 기록을 볼 수 있습니다. 기존 개별 공유 권한은 조직 권한으로 대체됩니다.
+        """
+        let field = InlineNameEditor(placeholder: "멤버 이메일", symbol: "person.badge.plus",
+                                     detail: detail, actionTitle: "추가")
+        beginEdit(field, target: target)
     }
 
     @objc private func editAgent(_ item: NSMenuItem) {
         guard let target = item.representedObject as? Target, isCurrent(target), canManage(target.group) else { return }
-        let group = target.group
-        let form = OrganizationAgentForm(group: title(for: group), agent: target.agent)
-        present(form.alert, for: target, accepting: .alertFirstButtonReturn) { [weak self] in
-            let input = try form.input()
-            if self?.branch(for: group)?.agents.contains(where: {
-                $0.id != target.agent?.id && $0.name == input.name
-            }) == true {
-                throw WorkspaceIssue("이 조직에 같은 이름의 에이전트가 있습니다.")
-            }
-            return .agent(.save(input, replacing: target.agent), in: group)
-        }
+        let form = OrganizationAgentForm(group: title(for: target.group), agent: target.agent)
+        beginEdit(form, target: target)
     }
 
     @objc private func testAgent(_ item: NSMenuItem) {
@@ -167,30 +148,12 @@ extension OrganizationSidebar {
         alert.informativeText = detail
         alert.addButton(withTitle: "취소")
         alert.addButton(withTitle: button).hasDestructiveAction = true
-        present(alert, for: target, accepting: .alertSecondButtonReturn) { change }
-    }
-
-    private func present(_ alert: NSAlert, for target: Target?, accepting answer: NSApplication.ModalResponse,
-                         change: @escaping () throws -> OrganizationChange) {
-        guard let library = panel?.explorerLibrary, !library.offline,
-              let window, window.attachedSheet == nil else { return }
-        let detail = alert.informativeText
-        // AppKit keeps attachedSheet set until the completion handler returns.
-        Task { @MainActor [weak self, weak library] in
-            while let self, let library, window.isVisible, window.attachedSheet == nil,
-                  panel?.explorerLibrary === library, !library.offline, isCurrent(target) {
-                let response = await alert.beginSheetModal(for: window)
-                guard response == answer, panel?.explorerLibrary === library, !library.offline,
-                      isCurrent(target) else { return }
-                do {
-                    let action = try change()
-                    panel?.onExplorerAction?(.manage(action))
-                    return
-                } catch {
-                    alert.informativeText = error.localizedDescription + "\n\n" + detail
-                    (alert.accessoryView as? NSTextField)?.selectText(nil)
-                }
-            }
+        guard let window, window.attachedSheet == nil else { return }
+        Task { @MainActor [weak self] in
+            guard window.isVisible, window.attachedSheet == nil, self?.isCurrent(target) == true,
+                  await alert.beginSheetModal(for: window) == .alertSecondButtonReturn,
+                  let self, isCurrent(target) else { return }
+            panel?.onExplorerAction?(.manage(change))
         }
     }
 }

@@ -1,21 +1,47 @@
 import AppKit
 
-@MainActor
-final class OrganizationAgentForm {
-    let alert = NSAlert()
+final class OrganizationAgentForm: NSView, OrganizationEditor, NSTextFieldDelegate, NSTextViewDelegate {
     private let agent: OrganizationAgent?
+    private let title = NSTextField(labelWithString: "")
     private let name = NSTextField()
     private let address = NSTextField()
     private let model = NSTextField()
     private let token = NSSecureTextField()
     private let prompt = NSTextView()
+    private let detail = NSTextField(wrappingLabelWithString: "")
+    private let error = NSTextField(wrappingLabelWithString: "")
+    private let cancel = WorkspaceButton("취소")
+    let confirm = WorkspaceButton()
+    private var rows: [(NSTextField, NSView)] = []
+    var onSubmit: (() -> Void)?
+    var onCancel: (() -> Void)?
+    var onHeightChange: (() -> Void)?
+
+    override var isFlipped: Bool { true }
+    var isBusy = false {
+        didSet {
+            for field in [name, address, model, token] { field.isEnabled = !isBusy }
+            prompt.isEditable = !isBusy
+            confirm.isEnabled = !isBusy
+            cancel.isEnabled = !isBusy
+        }
+    }
 
     init(group: String, agent: OrganizationAgent?) {
         self.agent = agent
-        alert.messageText = agent == nil ? "‘\(group)’에 에이전트 추가" : "‘\(group)’ 에이전트 설정"
-        alert.informativeText = """
-        조직원이 댓글에서 멘션하면 대화와 선택한 부분이 설정한 API로 전송됩니다. 선택한 부분이 없으면 모델이 이 문서의 본문과 직접 첨부한 텍스트 파일을 읽을 수 있습니다. 답글은 이 문서를 공유받은 사람도 볼 수 있습니다.
+        super.init(frame: .zero)
+        title.stringValue = agent == nil ? "‘\(group)’에 에이전트 추가" : "‘\(group)’ 에이전트 설정"
+        title.lineBreakMode = .byTruncatingMiddle
+        title.font = .r6Font(ofSize: 12, weight: .semibold)
+        title.toolTip = title.stringValue
+        setAccessibilityLabel(title.stringValue)
+        detail.stringValue = """
+        댓글에서 멘션하면 대화와 선택한 부분을 이 API로 보냅니다. 선택한 부분이 없으면 모델이 문서 본문과 직접 첨부한 텍스트 파일을 읽을 수 있습니다. 문서를 공유받은 사람도 답글을 볼 수 있습니다.
         """
+        detail.font = .r6Font(ofSize: 11)
+        detail.textColor = .secondaryLabelColor
+        error.font = .r6Font(ofSize: 12)
+        error.textColor = .systemRed
         name.stringValue = agent?.name ?? ""
         address.stringValue = agent?.baseURL ?? ""
         model.stringValue = agent?.model ?? ""
@@ -23,29 +49,119 @@ final class OrganizationAgentForm {
         name.placeholderString = "문장 검토자"
         address.placeholderString = "https://api.openai.com/v1"
         model.placeholderString = "API에서 사용하는 모델 ID"
-        token.placeholderString = agent == nil ? "API 토큰" : "기존 토큰을 유지하려면 비워 두세요"
+        token.placeholderString = agent == nil ? "API 토큰" : "비워 두면 기존 토큰 유지"
         token.toolTip = "API 기본 주소를 변경하면 토큰을 다시 입력해야 합니다."
-        let fields = [("표시 이름", name), ("API 기본 주소", address), ("모델 ID", model), ("API 토큰", token)]
-        var rows: [[NSView]] = []
-        for (label, field) in fields {
+        addSubview(title)
+        for (label, field) in [("표시 이름", name), ("API 기본 주소", address), ("모델 ID", model), ("API 토큰", token)] {
             field.font = .r6Font()
             field.setAccessibilityLabel(label)
             field.usesSingleLineMode = true
             field.lineBreakMode = .byClipping
-            rows.append([NSTextField.r6Label(label), field])
+            field.delegate = self
+            addRow(label, field)
         }
-        let instructions = agentTextBox(prompt, label: "시스템 프롬프트", width: 322, height: 104)
-        rows.append([NSTextField.r6Label("지침 (선택)"), instructions])
-        let grid = NSGridView(views: rows)
-        grid.column(at: 1).width = 322
-        grid.column(at: 1).xPlacement = .fill
-        grid.rowSpacing = 10
-        grid.row(at: rows.count - 1).yPlacement = .top
-        grid.frame.size = grid.fittingSize
-        alert.accessoryView = grid
-        alert.addButton(withTitle: agent == nil ? "추가" : "저장")
-        alert.addButton(withTitle: "취소")
-        alert.window.initialFirstResponder = name
+        let instructions = agentTextBox(prompt, label: "시스템 프롬프트", height: 72)
+        prompt.delegate = self
+        addRow("지침 (선택)", instructions)
+        confirm.title = agent == nil ? "추가" : "저장"
+        confirm.font = .r6Font()
+        confirm.bezelStyle = .rounded
+        confirm.target = self
+        confirm.action = #selector(submit)
+        cancel.target = self
+        cancel.action = #selector(cancelOperation(_:))
+        for view in [detail, error, cancel, confirm] { addSubview(view) }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func addRow(_ label: String, _ control: NSView) {
+        let heading = NSTextField(labelWithString: label)
+        heading.font = .r6Font(ofSize: 11)
+        heading.textColor = .secondaryLabelColor
+        rows.append((heading, control))
+        addSubview(heading)
+        addSubview(control)
+    }
+
+    func height(for width: CGFloat) -> CGFloat {
+        arrange(width, apply: false)
+    }
+
+    override func layout() {
+        super.layout()
+        _ = arrange(bounds.width, apply: true)
+    }
+
+    private func arrange(_ width: CGFloat, apply: Bool) -> CGFloat {
+        let w = max(1, width - 4)
+        var y: CGFloat = 5
+        func line(_ view: NSView, height: CGFloat, gap: CGFloat) {
+            if apply { view.frame = NSRect(x: 2, y: y, width: w, height: height) }
+            y += height + gap
+        }
+        line(title, height: 18, gap: 4)
+        for (label, field) in rows {
+            line(label, height: 16, gap: 1)
+            line(field, height: field is NSScrollView ? 72 : 23, gap: 5)
+        }
+        for label in [detail, error] where !label.stringValue.isEmpty {
+            let box = NSRect(x: 0, y: 0, width: w, height: .greatestFiniteMagnitude)
+            line(label, height: ceil(label.cell?.cellSize(forBounds: box).height ?? 16), gap: 5)
+        }
+        if apply {
+            let button = min(64, max(1, (w - 6) / 2))
+            confirm.frame = NSRect(x: w - button, y: y, width: button, height: 28)
+            cancel.frame = NSRect(x: confirm.frame.minX - 6 - button, y: y, width: button, height: 28)
+        }
+        return y + 34
+    }
+
+    func clearToken() {
+        token.stringValue = ""
+    }
+
+    func focus() {
+        guard !isBusy else { return }
+        name.scrollToVisible(name.bounds)
+        window?.makeFirstResponder(name)
+    }
+
+    func showError(_ message: String) {
+        error.stringValue = message
+        needsLayout = true
+        onHeightChange?()
+        layoutSubtreeIfNeeded()
+        error.scrollToVisible(error.bounds)
+    }
+
+    @objc private func submit() {
+        guard !isBusy else { return }
+        onSubmit?()
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        guard !isBusy else { return }
+        onCancel?()
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard !textView.hasMarkedText() else { return false }
+        if command == #selector(cancelOperation(_:)) {
+            cancelOperation(nil)
+            return true
+        }
+        guard command == #selector(insertNewline(_:)) || command == #selector(insertTab(_:)) else { return false }
+        let fields: [NSView] = [name, address, model, token, prompt]
+        guard let next = fields.drop(while: { $0 !== control }).dropFirst().first else { return false }
+        next.scrollToVisible(next.bounds)
+        return window?.makeFirstResponder(next) == true
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard !textView.hasMarkedText(), command == #selector(cancelOperation(_:)) else { return false }
+        cancelOperation(nil)
+        return true
     }
 
     func input() throws -> OrganizationAgentInput {
@@ -53,102 +169,4 @@ final class OrganizationAgentForm {
                                    model: model.stringValue, prompt: prompt.string,
                                    token: token.stringValue, replacing: agent)
     }
-}
-
-@MainActor
-final class OrganizationAgentTest: NSObject {
-    private let alert = NSAlert()
-    private let message = NSTextView()
-    private let response = NSTextView()
-    private let run = WorkspaceButton("테스트 보내기")
-    private var task: Task<Void, Never>?
-    private var request: ((String) async throws -> String)?
-
-    init(agent: OrganizationAgent) {
-        super.init()
-        alert.messageText = "‘\(agent.name)’ 비공개 테스트"
-        alert.informativeText = "저장한 지침과 입력한 메시지를 모델에 보냅니다. 조직에 댓글이 남지 않으며 API 사용료가 발생할 수 있습니다."
-        message.string = "어떤 도움을 줄 수 있나요?"
-        response.isEditable = false
-        run.target = self
-        run.action = #selector(send)
-        let input = agentTextBox(message, label: "테스트 메시지", width: 340, height: 70)
-        let output = agentTextBox(response, label: "모델 답변", width: 340, height: 142)
-        let grid = NSGridView(views: [[NSTextField.r6Label("메시지"), input],
-                                      [NSGridCell.emptyContentView, run],
-                                      [NSTextField.r6Label("답변"), output]])
-        grid.column(at: 1).width = 340
-        grid.column(at: 1).xPlacement = .fill
-        grid.rowSpacing = 8
-        grid.row(at: 0).yPlacement = .top
-        grid.row(at: 2).yPlacement = .top
-        grid.cell(atColumnIndex: 1, rowIndex: 1).xPlacement = .trailing
-        grid.frame.size = grid.fittingSize
-        alert.accessoryView = grid
-        alert.addButton(withTitle: "닫기").keyEquivalent = "\u{1b}"
-        alert.window.initialFirstResponder = message
-        message.selectAll(nil)
-    }
-
-    func present(in window: NSWindow, request: @escaping (String) async throws -> String) {
-        self.request = request
-        alert.beginSheetModal(for: window) { [self] _ in
-            task?.cancel()
-            self.request = nil
-        }
-    }
-
-    @objc private func send() {
-        guard task == nil, let request else { return }
-        let text = message.string
-        run.isEnabled = false
-        message.isEditable = false
-        response.textColor = .secondaryLabelColor
-        response.string = "응답을 기다리는 중…"
-        task = Task { [weak self] in
-            let result: String
-            let color: NSColor
-            do {
-                result = try await request(text)
-                color = .labelColor
-            } catch {
-                result = error.localizedDescription
-                color = .systemRed
-            }
-            guard let self, !Task.isCancelled else { return }
-            response.string = result
-            response.textColor = color
-            response.scrollRangeToVisible(NSRange(location: 0, length: 0))
-            run.isEnabled = true
-            message.isEditable = true
-            task = nil
-        }
-    }
-}
-
-@MainActor
-private func agentTextBox(_ view: NSTextView, label: String, width: CGFloat, height: CGFloat) -> NSScrollView {
-    let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: height))
-    scroll.borderType = .bezelBorder
-    scroll.hasVerticalScroller = true
-    scroll.autohidesScrollers = true
-    scroll.widthAnchor.constraint(equalToConstant: width).isActive = true
-    scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
-    view.minSize = NSSize(width: 0, height: scroll.contentSize.height)
-    view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-    view.frame.size = scroll.contentSize
-    view.isRichText = false
-    view.isAutomaticQuoteSubstitutionEnabled = false
-    view.isAutomaticDashSubstitutionEnabled = false
-    view.isAutomaticTextReplacementEnabled = false
-    view.allowsUndo = view.isEditable
-    view.font = .r6Font(ofSize: 13)
-    view.textContainerInset = NSSize(width: 1, height: 4)
-    view.textContainer?.widthTracksTextView = true
-    view.isHorizontallyResizable = false
-    view.isVerticallyResizable = true
-    view.autoresizingMask = [.width]
-    view.setAccessibilityLabel(label)
-    scroll.documentView = view
-    return scroll
 }

@@ -2,14 +2,28 @@ import AppKit
 
 extension OrganizationSidebar: NSOutlineViewDataSource, NSOutlineViewDelegate {
     func outlineView(_ tree: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
-        guard let item else { return branches.count }
+        guard let item else { return branches.count + (creatingGroup ? 1 : 0) }
         guard let branch = item as? OrganizationBranch, !offline else { return 0 }
-        return branch.childCount
+        return branch.childCount + (draft?.index(in: branch) == nil ? 0 : 1)
     }
 
     func outlineView(_ tree: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
-        guard let branch = item as? OrganizationBranch else { return branches[index] }
+        guard let branch = item as? OrganizationBranch else {
+            if let draft, creatingGroup {
+                if index == 0 { return draft }
+                return branches[index - 1]
+            }
+            return branches[index]
+        }
+        if let draft, let position = draft.index(in: branch), index >= position {
+            if index == position { return draft }
+            return branch.child(index - 1)
+        }
         return branch.child(index)
+    }
+
+    func outlineView(_ tree: NSOutlineView, heightOfRowByItem item: Any) -> CGFloat {
+        (item as? OrganizationDraft)?.height(in: tree) ?? SidebarLayout.rowHeight
     }
 
     func outlineView(_ tree: NSOutlineView, isItemExpandable item: Any) -> Bool {
@@ -29,6 +43,7 @@ extension OrganizationSidebar: NSOutlineViewDataSource, NSOutlineViewDelegate {
     }
 
     func outlineView(_ tree: NSOutlineView, viewFor column: NSTableColumn?, item: Any) -> NSView? {
+        if let draft = item as? OrganizationDraft { return draft.editor }
         let cell = tree.makeView(withIdentifier: OrganizationCell.key, owner: self) as? OrganizationCell
             ?? OrganizationCell()
         cell.setMenu(nil)

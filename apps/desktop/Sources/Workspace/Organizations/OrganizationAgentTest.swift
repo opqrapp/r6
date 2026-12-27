@@ -1,0 +1,101 @@
+import AppKit
+
+@MainActor
+final class OrganizationAgentTest: NSObject {
+    private let alert = NSAlert()
+    private let message = NSTextView()
+    private let response = NSTextView()
+    private let run = WorkspaceButton("테스트 보내기")
+    private var task: Task<Void, Never>?
+    private var request: ((String) async throws -> String)?
+
+    init(agent: OrganizationAgent) {
+        super.init()
+        alert.messageText = "‘\(agent.name)’ 비공개 테스트"
+        alert.informativeText = "저장한 지침과 입력한 메시지를 모델에 보냅니다. 조직에 댓글이 남지 않으며 API 사용료가 발생할 수 있습니다."
+        message.string = "어떤 도움을 줄 수 있나요?"
+        response.isEditable = false
+        run.target = self
+        run.action = #selector(send)
+        let input = agentTextBox(message, label: "테스트 메시지", width: 340, height: 70)
+        let output = agentTextBox(response, label: "모델 답변", width: 340, height: 142)
+        let grid = NSGridView(views: [[NSTextField.r6Label("메시지"), input],
+                                      [NSGridCell.emptyContentView, run],
+                                      [NSTextField.r6Label("답변"), output]])
+        grid.column(at: 1).width = 340
+        grid.column(at: 1).xPlacement = .fill
+        grid.rowSpacing = 8
+        grid.row(at: 0).yPlacement = .top
+        grid.row(at: 2).yPlacement = .top
+        grid.cell(atColumnIndex: 1, rowIndex: 1).xPlacement = .trailing
+        grid.frame.size = grid.fittingSize
+        alert.accessoryView = grid
+        alert.addButton(withTitle: "닫기").keyEquivalent = "\u{1b}"
+        alert.window.initialFirstResponder = message
+        message.selectAll(nil)
+    }
+
+    func present(in window: NSWindow, request: @escaping (String) async throws -> String) {
+        self.request = request
+        alert.beginSheetModal(for: window) { [self] _ in
+            task?.cancel()
+            self.request = nil
+        }
+    }
+
+    @objc private func send() {
+        guard task == nil, let request else { return }
+        let text = message.string
+        run.isEnabled = false
+        message.isEditable = false
+        response.textColor = .secondaryLabelColor
+        response.string = "응답을 기다리는 중…"
+        task = Task { [weak self] in
+            let result: String
+            let color: NSColor
+            do {
+                result = try await request(text)
+                color = .labelColor
+            } catch {
+                result = error.localizedDescription
+                color = .systemRed
+            }
+            guard let self, !Task.isCancelled else { return }
+            response.string = result
+            response.textColor = color
+            response.scrollRangeToVisible(NSRange(location: 0, length: 0))
+            run.isEnabled = true
+            message.isEditable = true
+            task = nil
+        }
+    }
+}
+
+@MainActor
+func agentTextBox(_ view: NSTextView, label: String, width: CGFloat? = nil, height: CGFloat) -> NSScrollView {
+    let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width ?? 180, height: height))
+    scroll.borderType = .bezelBorder
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    if let width {
+        scroll.widthAnchor.constraint(equalToConstant: width).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
+    }
+    view.minSize = NSSize(width: 0, height: scroll.contentSize.height)
+    view.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+    view.frame.size = scroll.contentSize
+    view.isRichText = false
+    view.isAutomaticQuoteSubstitutionEnabled = false
+    view.isAutomaticDashSubstitutionEnabled = false
+    view.isAutomaticTextReplacementEnabled = false
+    view.allowsUndo = view.isEditable
+    view.font = .r6Font(ofSize: 13)
+    view.textContainerInset = NSSize(width: 1, height: 4)
+    view.textContainer?.widthTracksTextView = true
+    view.isHorizontallyResizable = false
+    view.isVerticallyResizable = true
+    view.autoresizingMask = [.width]
+    view.setAccessibilityLabel(label)
+    scroll.documentView = view
+    return scroll
+}

@@ -41,7 +41,10 @@ func checkOrganizationAgents(_ view: OrganizationSidebar, window: NSWindow, grou
     let guidance = "한국어로 답하세요.\n짧은 문장을 사용하세요."
 
     func field<T: NSView>(_ title: String, as type: T.Type) async throws -> T {
-        try await eventuallyShared("에이전트 입력 창") { window.attachedSheet?.isVisible == true }
+        if view.draft == nil {
+            try await eventuallyShared("비공개 테스트 창") { window.attachedSheet?.isVisible == true }
+        }
+        window.contentView?.layoutSubtreeIfNeeded()
         func find(_ view: NSView) -> T? {
             if let item = view as? T, item.accessibilityLabel() == title { return item }
             for child in view.subviews {
@@ -49,8 +52,8 @@ func checkOrganizationAgents(_ view: OrganizationSidebar, window: NSWindow, grou
             }
             return nil
         }
-        guard let content = window.attachedSheet?.contentView, let item = find(content),
-              item.bounds.width >= 180, item.bounds.height > 8 else {
+        let content = view.draft?.editor as? OrganizationAgentForm ?? window.attachedSheet?.contentView
+        guard let content, let item = find(content), item.bounds.width >= 100, item.bounds.height > 8 else {
             throw WorkspaceIssue("에이전트 입력 항목을 확인하세요. " + title)
         }
         return item
@@ -68,7 +71,9 @@ func checkOrganizationAgents(_ view: OrganizationSidebar, window: NSWindow, grou
     model.stringValue = "test"
     token.stringValue = "test-only"
     prompt.string = guidance
-    try await answerOrganizationSheet(window, "추가")
+    guard let form = view.draft?.editor as? OrganizationAgentForm, form.isDescendant(of: view.tree),
+          form.confirm.title == "추가", window.attachedSheet == nil else { throw SyncFailure.invalid }
+    form.confirm.performClick(nil)
     try await eventuallyShared("에이전트 추가") { branch.agents.count == 1 && view.canChange(group) }
     guard let agent = branch.agents.first, agent.name == "팀 도우미", agent.baseURL == endpoint,
           agent.model == "test", agent.prompt == guidance, view.members(in: group) == original,
@@ -81,7 +86,10 @@ func checkOrganizationAgents(_ view: OrganizationSidebar, window: NSWindow, grou
     let secret = try await field("API 토큰", as: NSSecureTextField.self)
     guard edit.stringValue == agent.name, secret.stringValue.isEmpty else { throw SyncFailure.invalid }
     edit.stringValue = "검토자"
-    try await answerOrganizationSheet(window, "저장")
+    guard let draft = view.draft, let settings = draft.editor as? OrganizationAgentForm,
+          view.tree.row(forItem: draft) == view.tree.row(forItem: agent) + 1,
+          settings.confirm.title == "저장", window.attachedSheet == nil else { throw SyncFailure.invalid }
+    settings.confirm.performClick(nil)
     try await eventuallyShared("에이전트 수정") { branch.agents.first?.name == "검토자" && view.canChange(group) }
     guard let next = branch.agents.first, next.id == agent.id, next.revision != agent.revision,
           next.prompt == guidance, view.menu(for: group, agent: agent) == nil else { throw SyncFailure.invalid }

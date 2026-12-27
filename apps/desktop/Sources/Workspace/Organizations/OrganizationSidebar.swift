@@ -6,6 +6,7 @@ final class OrganizationSidebar: NSView {
     private(set) var branches: [OrganizationBranch] = []
     private var collapsed: Set<String> = []
     private var saving = false
+    var draft: OrganizationDraft?
     private(set) var offline = false
 
     private let heading = ExplorerHeader(title: "조직 관리")
@@ -16,6 +17,7 @@ final class OrganizationSidebar: NSView {
     let tree = OrganizationTree()
     private let scroll = NSScrollView()
 
+    var creatingGroup: Bool { source != nil && draft != nil && draft?.target == nil }
     var groups: [AccountOrganization] { branches.map(\.group) }
     override var isFlipped: Bool { true }
 
@@ -47,6 +49,11 @@ final class OrganizationSidebar: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    func expandList() {
+        if !heading.expanded { toggleList() }
+        layoutSubtreeIfNeeded()
+    }
+
     private func toggleList() {
         if heading.expanded, window?.firstResponder === tree {
             window?.makeFirstResponder(heading)
@@ -76,8 +83,10 @@ final class OrganizationSidebar: NSView {
         let row = tree.selectedRow
         let keepVisible = height < scroll.frame.height && row >= 0
             && tree.visibleRect.intersects(tree.rect(ofRow: row))
+        let resized = w != scroll.frame.width
         scroll.frame = NSRect(x: 0, y: top, width: w, height: height)
         tree.sizeLastColumnToFit()
+        if resized { resizeDraft() }
         if keepVisible { tree.scrollRowToVisible(row) }
     }
 
@@ -108,7 +117,21 @@ final class OrganizationSidebar: NSView {
         collapsed = Set(branches.filter { !tree.isItemExpanded($0) }.map { $0.group.id })
     }
 
+    // Hiding the panel releases rosters, but a typed draft belongs to this window.
+    func suspend() {
+        let pending = draft
+        clear()
+        guard let pending else { return }
+        if let input = pending.editor as? InlineNameEditor,
+           !pending.editor.isBusy, input.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return
+        }
+        (pending.editor as? OrganizationAgentForm)?.clearToken()
+        draft = pending
+    }
+
     func clear() {
+        draft = nil
         rememberCollapsed()
         for branch in branches { branch.reset() }
         branches = []
@@ -117,8 +140,14 @@ final class OrganizationSidebar: NSView {
     }
 
     func configure(reload: Bool = false) {
-        guard let panel, panel.controller?.visiblePanel == .organizations,
-              let library = panel.explorerLibrary else { return }
+        guard let panel, let library = panel.explorerLibrary else { return }
+        var dropped = false
+        if let draft, draft.library !== library || draft.selectedOrganizationID != panel.organizationID ||
+            draft.target.map({ !library.profile.organizations.contains($0.group) }) == true {
+            self.draft = nil
+            dropped = true
+        }
+        guard panel.controller?.visiblePanel == .organizations else { return }
         let profile = library.profile
         let list = profile.organizations.filter { $0.role == "admin" || $0.role == "member" }
         if source !== library && source != nil {
@@ -126,7 +155,7 @@ final class OrganizationSidebar: NSView {
             collapsed.removeAll()
         }
         let refreshAll = reload || source !== library || offline != library.offline
-        guard refreshAll || groups != list else { return }
+        guard refreshAll || dropped || groups != list else { return }
         rememberCollapsed()
         source = library
         offline = library.offline
@@ -175,6 +204,7 @@ final class OrganizationSidebar: NSView {
               let branch = branches.first(where: { $0.group.id == id }), !branch.personal else { return }
         guard library.profile.organizations.contains(branch.group),
               people.contains(where: { $0.userID == library.api.userID && $0.role == branch.group.role }) else {
+            if draft?.target?.group.id == id { draft = nil }
             showError("조직 권한이 바뀌었습니다. 새로 고침을 눌러 주세요.", in: branch)
             return
         }

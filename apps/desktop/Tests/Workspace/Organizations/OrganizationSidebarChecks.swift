@@ -26,9 +26,8 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
     try await checkOrganizationTree(owner, library: library, teams: [previous, other])
     try checkOrganizationResize(owner, api: library.api)
 
-    // A refresh can remove another organization while the creation sheet is open.
-    view.create.performClick(nil)
-    try await eventuallyShared("새 조직 입력 중") { window.attachedSheet?.isVisible == true }
+    // A refresh can remove another organization while the draft is active.
+    let input = try checkNewOrganizationInput(view, window: window, name: name)
     let stale = view.members(in: previous)
     try await library.api.deleteOrganization(previous.id)
     app.refreshExplorer(library)
@@ -36,7 +35,11 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
     view.show(stale, in: previous.id, library: library)
     guard view.branch(for: previous) == nil, view.members(in: previous).isEmpty,
           view.canChange(other) else { throw SyncFailure.invalid }
-    try await answerOrganizationSheet(window, "만들기", input: " \(name) ")
+    guard view.draft?.editor === input, input.field.stringValue == " \(name) ",
+          let nameEditor = input.field.currentEditor() as? NSTextView else {
+        throw WorkspaceIssue("조직 새로 고침 중 입력하던 조직 이름이나 포커스가 사라졌습니다.")
+    }
+    nameEditor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     try await eventuallyShared("새 조직 펼치기") {
         view.groups.contains { $0.name == name && view.canChange($0) }
     }
@@ -56,8 +59,7 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
     if WorktreeProfile.current != nil {
         try await checkOrganizationAgents(view, window: window, group: group, library: library)
     }
-    try performOrganizationAction(view.menu(for: group), "멤버 추가…")
-    try await answerOrganizationSheet(window, "추가", input: "A@example.invalid")
+    try await checkAddMemberInput(view, window: window, group: group, app: app)
     try await eventuallyShared("멤버 추가") { view.members(in: group).count == 2 && view.canChange(group) }
     guard let person = view.members(in: group).first(where: { $0.role == "member" }) else {
         throw WorkspaceIssue("추가한 멤버가 해당 조직에 표시되지 않습니다.")
@@ -227,8 +229,7 @@ func performOrganizationAction(_ menu: NSMenu?, _ title: String) throws {
 }
 
 @MainActor
-func answerOrganizationSheet(_ window: NSWindow, _ title: String, input: String? = nil,
-                             account: String? = nil) async throws {
+func answerOrganizationSheet(_ window: NSWindow, _ title: String, account: String? = nil) async throws {
     try await eventuallyShared("조직 확인 창 열기 · " + title) { window.attachedSheet?.isVisible == true }
     guard let sheet = window.attachedSheet, let content = sheet.contentView else { throw SyncFailure.invalid }
     func controls(_ view: NSView) -> [NSControl] {
@@ -238,12 +239,6 @@ func answerOrganizationSheet(_ window: NSWindow, _ title: String, input: String?
     let items = controls(content)
     if let account, !items.compactMap({ $0 as? NSTextField }).contains(where: { $0.stringValue.contains(account) }) {
         throw WorkspaceIssue("내보내기 확인창에서 같은 이메일을 쓰는 멤버를 구분할 수 없습니다.")
-    }
-    if let input {
-        guard let field = items.compactMap({ $0 as? NSTextField }).first(where: { $0.isEditable }) else {
-            throw WorkspaceIssue("조직 입력란을 찾지 못했습니다.")
-        }
-        field.stringValue = input
     }
     guard let button = items.compactMap({ $0 as? NSButton }).first(where: { $0.title == title }) else {
         throw WorkspaceIssue("조직 확인 버튼을 찾지 못했습니다. " + title)

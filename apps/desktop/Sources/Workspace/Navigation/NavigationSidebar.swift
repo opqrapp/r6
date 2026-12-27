@@ -117,7 +117,7 @@ final class NavigationSidebar: NSView {
     func show(_ mode: Mode) {
         let leavingSearch = isSearching && mode != .search
         let enteringSearch = !isSearching && mode == .search
-        if self.mode == .organizations && mode != .organizations { organizations.clear() }
+        if self.mode == .organizations && mode != .organizations { organizations.suspend() }
         self.mode = mode
         if leavingSearch { find.stop() }
         render()

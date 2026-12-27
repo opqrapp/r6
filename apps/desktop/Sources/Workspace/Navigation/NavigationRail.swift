@@ -43,7 +43,7 @@ final class NavigationRail: NSView {
                 self?.refresh()
                 guard let controller = self?.controller, controller.panel.mode == .organizations else { return }
                 let view = controller.panel.organizations
-                if controller.visiblePanel == nil { view.clear() } else { view.configure() }
+                if controller.visiblePanel == nil { view.suspend() } else { view.configure() }
             }
         }
     }
