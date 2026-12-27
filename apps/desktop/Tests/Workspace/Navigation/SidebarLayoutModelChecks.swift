@@ -52,8 +52,17 @@ private func checkSearchGroup(_ original: SidebarLayoutModel) {
     layout.hide(.settings)
     layout.restore(.right, from: beforeSearch)
     precondition(layout.visible(.left).isEmpty && layout.visible(.right) == [.comments, .pins])
+    layout.move(.comments, to: .full(.right))
+    let maximized = layout
     layout.show(.search)
     precondition(layout.visible(.right) == [.search, .favorites] && layout.weights(.right) == [0.75, 0.25])
+    layout.resize(.right, weights: [1, 3])
+    layout.restore(.right, from: maximized)
+    precondition(layout.canRestore(.right))
+    layout.restore(.right)
+    precondition(layout.visible(.right) == [.comments, .pins])
+    layout.show(.search)
+    precondition(layout.weights(.right) == [0.25, 0.75])
 }
 
 private func checkPanelMoves(_ original: SidebarLayoutModel) {

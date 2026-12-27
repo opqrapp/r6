@@ -21,16 +21,7 @@ func checkCommentInbox() throws {
                                          anchor: first ? item.anchor : nil, body: body,
                                          mentions: mention ? [me] : [], resolved: body == nil ? true : nil,
                                          targetID: edit)
-        let data = try JSONEncoder().encode(operation)
-        guard var fields = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw SyncFailure.invalid
-        }
-        fields["seq"] = seq
-        fields["createdAt"] = seq
-        fields["authorID"] = author
-        fields["authorEmail"] = "peer@example.invalid"
-        let encoded = try JSONSerialization.data(withJSONObject: fields)
-        let event = try JSONDecoder().decode(CommentEvent.self, from: encoded)
+        let event = try inboxEvent(operation, seq: seq, author: author)
         try item.apply(event, delivery: .sent, seen: seen || author == me)
         return id
     }
@@ -89,4 +80,17 @@ func checkCommentInbox() throws {
     inbox.update(threads: [other, read], names: names, error: nil)
     precondition(list.items.map(\.threadID) == [other.id])
     print("인박스의 멘션과 답글, 편집 시점, 해결과 읽음, 선택과 스크롤 유지 통과")
+}
+
+func inboxEvent(_ operation: CommentOperation, seq: Int, author: String) throws -> CommentEvent {
+    let data = try JSONEncoder().encode(operation)
+    guard var fields = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        throw SyncFailure.invalid
+    }
+    fields["seq"] = seq
+    fields["createdAt"] = seq
+    fields["authorID"] = author
+    fields["authorEmail"] = "peer@example.invalid"
+    let encoded = try JSONSerialization.data(withJSONObject: fields)
+    return try JSONDecoder().decode(CommentEvent.self, from: encoded)
 }

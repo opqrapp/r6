@@ -81,7 +81,7 @@ final class SidebarDock {
 
     func toggle() {
         if owner.anySidebarVisible {
-            for side in SidebarSide.allCases where !modes(side).isEmpty { collapsed.insert(side) }
+            collapsed = Set(SidebarSide.allCases)
         } else {
             collapsed.removeAll()
             if SidebarSide.allCases.allSatisfy({ model.visible($0).isEmpty }) {
@@ -210,7 +210,11 @@ final class SidebarDock {
         let before = Set(showing.values.joined())
         showing = availableModes()
         let after = Set(showing.values.joined())
-        if !after.contains(.search) { clearSearchReturn() }
+        // A small window can temporarily hide a search without closing it.
+        let searchSide = model.side(of: .search)
+        if collapsed.contains(searchSide) || !model.visible(searchSide).contains(.search) {
+            clearSearchReturn()
+        }
 
         // First free the space needed by the opposite column in a small window.
         for side in SidebarSide.allCases where modes(side).isEmpty {

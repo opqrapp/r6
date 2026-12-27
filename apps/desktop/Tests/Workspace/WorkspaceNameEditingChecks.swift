@@ -185,4 +185,16 @@ private func checkInlinePanelRestore(_ owner: WorkspaceWindow) {
     owner.panel.find.linkEditor?.cancel()
     precondition(owner.isPanelVisible(.settings) && !owner.panel.isSearching)
     precondition(owner.sidebarLayout.visible(.right).isEmpty)
+
+    owner.showPanel(.pins)
+    owner.movePanel(.favorites, to: .split(.pins, above: false))
+    owner.showPanel(.comments)
+    owner.editEntryName(.document(nil))
+    precondition(owner.sidebarModes(.right) == [.pins, .favorites])
+    owner.dock.resize(.right, heights: [400, 200])
+    owner.sidebar.editing?.cancel()
+    precondition(owner.sidebarModes(.right) == [.comments])
+    owner.showPanel(.pins)
+    precondition(owner.sidebarLayout.weights(.right) == SidebarLayoutModel.load().weights(.right))
+    precondition(owner.sidebarLayout.weights(.right) == [2.0 / 3, 1.0 / 3])
 }

@@ -36,8 +36,10 @@ func checkWorkspacePages() throws {
     }
     precondition(draft.field.currentEditor() === window.firstResponder && draft.field.stringValue.isEmpty)
     draft.field.stringValue = "임시 이름"
+    precondition(controller.serverSwitchIssue != nil)
     (draft.field.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     precondition(source.inlinePanel == nil && window.firstResponder === source)
+    precondition(controller.serverSwitchIssue == nil)
     precondition(source.string == before && source.selectedRange() == selection)
     source.updatePageCommand(at: index)
     source.pageCommand?.performClick(nil)

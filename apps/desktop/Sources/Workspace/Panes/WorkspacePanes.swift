@@ -19,8 +19,6 @@ final class WorkspacePanes {
     let saves = PaneSaves()
     private(set) var contents: [UUID: PaneContent] = [:]
     private var idle: [DocumentSession] = []
-    private var visits: [UUID] = []
-    private var position = 0
     var switching = false
 
     var sessions: [DocumentSession] {
@@ -64,21 +62,25 @@ final class WorkspacePanes {
 
     func leaveWorkspace() {
         for id in Array(contents.keys) { release(id) }
-        visits.removeAll()
-        position = 0
     }
+}
 
-    func visit(_ id: UUID) {
+/// Tabs can move between windows. Back and forward belong to the window that made the visit.
+struct PaneHistory {
+    private var visits: [UUID] = []
+    private var position = 0
+
+    mutating func visit(_ id: UUID) {
         if !visits.isEmpty {
             if visits[position] == id { return }
-            visits.removeSubrange((position + 1)...)
+            visits.removeSubrange(visits.index(after: position)...)
         }
         visits.append(id)
         if visits.count > 128 { visits.removeFirst() }
-        position = visits.count - 1
+        position = visits.index(before: visits.endIndex)
     }
 
-    func step(back: Bool, in layout: PaneLayout) -> UUID? {
+    mutating func step(back: Bool, in layout: PaneLayout) -> UUID? {
         guard visits.indices.contains(position) else { return nil }
         let local = Set(layout.tabIDs)
         let earlier = visits.indices.prefix(upTo: position)
@@ -129,8 +131,9 @@ extension WorkspaceWindow {
             scheduleAutosave(session)
         }
         view.onFocusChange = { [weak self, weak view] in
-            guard let self, let view, editor === view, !panes.switching else { return }
-            panel.render()
+            // A remote deletion can also clear the branch path of a background tab.
+            guard let self, let view, panes.contents[id]?.editor === view, !panes.switching else { return }
+            if editor === view { panel.render() }
             paneView.render(in: self)
         }
         configurePageCommand(in: view)
@@ -192,7 +195,7 @@ extension WorkspaceWindow {
             }
         }
         paneLayout = layout
-        panes.visit(id)
+        paneHistory.visit(id)
         content.session.activate(content.editor)
         if paneView.superview == nil {
             detail.body.subviews.forEach { $0.removeFromSuperview() }
@@ -202,8 +205,9 @@ extension WorkspaceWindow {
         }
         assert(layout.tabIDs.allSatisfy { panes.contents[$0] != nil })
         paneView.render(in: self)
-        window?.initialFirstResponder = content.editor
-        if focusEditor && window?.firstResponder !== content.editor { window?.makeFirstResponder(content.editor) }
+        let responder = content.editor.isHiddenOrHasHiddenAncestor ? nil : content.editor
+        window?.initialFirstResponder = responder
+        if focusEditor && window?.firstResponder !== responder { window?.makeFirstResponder(responder) }
         guard changed else { return }
         sidebar.activateDocument(content.session.id)
         panel.render()

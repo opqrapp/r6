@@ -119,14 +119,16 @@ def request_shutdown(binary=None):
 def stop():
     deadline = time.monotonic() + 90
     retry = 0
-    while owned() or machines().get(VM) == "running":
+    while owned() or (states := machines()).get(VM) == "running":
         if time.monotonic() >= deadline:
             raise RuntimeError(f"UI VM 정상 종료를 확인할 수 없습니다. {HOME / 'session.log'}")
         if time.monotonic() >= retry:
             request_shutdown()
             retry = time.monotonic() + 10
         time.sleep(1)
-    if machines().get(VM) == "stopped":
+    if VM in states:
+        if states[VM] != "stopped":
+            raise RuntimeError(f"UI VM 정상 종료를 확인할 수 없습니다. 현재 상태 {states[VM]} · {HOME / 'session.log'}")
         tart("delete", VM)
     (HOME / "busy").unlink(missing_ok=True)
 

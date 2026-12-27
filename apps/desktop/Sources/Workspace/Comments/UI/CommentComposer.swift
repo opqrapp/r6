@@ -35,6 +35,17 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     }
     var preferredHeight: CGFloat { (isPopup ? 84 : 94) + suggestionHeight }
     var compactPopupHeight: CGFloat? { !needsHint && !hasSuggestions ? 34 : nil }
+    // The shortest split leaves 54pt below the header for one choice and the input.
+    var compactPaneHeight: CGFloat { needsHint ? suggestionRowHeight + 29 : 34 }
+
+    func paneHeight(in room: CGFloat, hint: CGFloat) -> CGFloat {
+        let fieldHeight = room - suggestionHeight - hint - 40
+        if fieldHeight < 24 || (room < 134 && !needsHint) {
+            return compactPaneHeight
+        }
+        return min(room, preferredHeight + hint)
+    }
+
     override var isFlipped: Bool { true }
 
     // Keep long hints visible above the buttons on a narrow sidebar.
@@ -54,6 +65,13 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         input.font = .r6Font(ofSize: 14)
         input.textColor = .labelColor
         input.allowsUndo = true
+        // The private undo manager restores text without notifying the text view delegate.
+        if let history = input.undoManager {
+            for change in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                NotificationCenter.default.addObserver(self, selector: #selector(textDidChange(_:)),
+                                                       name: change, object: history)
+            }
+        }
         input.isVerticallyResizable = true
         input.autoresizingMask = [.width]
         input.textContainer?.widthTracksTextView = true
@@ -89,26 +107,27 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     override func layout() {
         super.layout()
         let width = bounds.width
-        let compact = compactPopupHeight == bounds.height
-        let changed = hint.isHidden != compact
-        let y = compact ? 3 : bounds.height - 33
+        let compact = (isPopup ? compactPopupHeight : compactPaneHeight) == bounds.height
+        let changed = scroll.hasVerticalScroller == compact
+        let y = compact ? (needsHint ? suggestionRowHeight : 3) : bounds.height - 33
         mention.frame = NSRect(x: 5, y: y, width: 28, height: 28)
         send.frame = NSRect(x: width - 36, y: y, width: 30, height: 28)
-        hint.isHidden = compact
+        hint.isHidden = compact && (hasSuggestions || !needsHint)
         // A legacy scrollbar appearing after layout can rewrap the caret below the only visible line.
         if changed { scroll.hasVerticalScroller = !compact }
         input.toolTip = compact ? hint.stringValue : nil
         input.setAccessibilityHelp(input.toolTip)
+        for (row, button) in suggestions.enumerated() {
+            let offset = CGFloat(row) * (suggestionRowHeight + 1)
+            button.frame = NSRect(x: 6, y: offset, width: max(0, width - 12), height: suggestionRowHeight)
+        }
         if compact {
+            hint.frame = NSRect(x: 6, y: 0, width: max(0, width - 12), height: suggestionRowHeight)
             let x = mention.frame.maxX
             scroll.frame = NSRect(x: x, y: y, width: max(0, send.frame.minX - x), height: 28)
         } else {
             let top = suggestionHeight
             let extra = hintRowHeight(for: width)
-            for (row, button) in suggestions.enumerated() {
-                let offset = CGFloat(row) * (suggestionRowHeight + 1)
-                button.frame = NSRect(x: 6, y: offset, width: max(0, width - 12), height: suggestionRowHeight)
-            }
             scroll.frame = NSRect(x: 1, y: top + 5, width: max(0, width - 2),
                                   height: max(0, bounds.height - top - 40 - extra))
             hint.frame = extra > 0 ? NSRect(x: 9, y: y - extra, width: max(0, width - 18), height: extra)
@@ -317,6 +336,8 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         guard let span = Range(range, in: input.string), input.string[span] == person.token else { return }
         if let storage = input.textStorage {
             CommentDraft.mark(range, for: person.member.userID, revision: person.member.agentRevision, in: storage)
+            // insertText notifies the delegate before the picked mention has its attributes.
+            if editing && person.member.isAgent { updateButtons() }
         }
         dismissSuggestions()
     }

@@ -35,7 +35,7 @@ extension WorkspaceWindow {
             case .back, .forward:
                 let back: Bool
                 if case .back = action { back = true } else { back = false }
-                if let id = panes.step(back: back, in: paneLayout) { activateTab(id) }
+                if let id = paneHistory.step(back: back, in: paneLayout) { activateTab(id) }
             default: rearrange(action)
             }
         } catch { showError(error) }

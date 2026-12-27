@@ -75,11 +75,16 @@ final class PaneTabDrag {
             let tabs = bar.pane.flatMap { owner.paneLayout.group($0)?.tabs } ?? []
             var index = tabs.endIndex
             var x = bar.newTabAnchor.minX
-            if let tab = bar.tabs.values.first(where: { !$0.isHidden && $0.frame.contains(point) }),
-               let i = tabs.firstIndex(where: { $0.id == tab.id }) {
-                let after = point.x > tab.frame.midX
-                index = after ? tabs.index(after: i) : i
-                x = after ? tab.frame.maxX : tab.frame.minX
+            // The margins border the visible tabs, even when other tabs are hidden on either side.
+            for (i, tab) in tabs.enumerated() {
+                guard let item = bar.tabs[tab.id], !item.isHidden else { continue }
+                if point.x <= item.frame.midX {
+                    index = i
+                    x = item.frame.minX
+                    break
+                }
+                index = tabs.index(after: i)
+                x = item.frame.maxX
             }
             if same {
                 if index > from { index = tabs.index(before: index) }
@@ -112,7 +117,7 @@ extension WorkspacePaneView {
         for bar in bars where !bar.isHiddenOrHasHiddenAncestor {
             let point = bar.convert(location, from: nil)
             guard bar.visibleRect.contains(point), bar.dropBounds.contains(point) else { continue }
-            return (bar, CGPoint(x: point.x, y: bar.dropBounds.midY))
+            return (bar, point)
         }
         return nil
     }

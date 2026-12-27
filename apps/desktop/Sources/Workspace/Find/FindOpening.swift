@@ -154,6 +154,11 @@ extension WorkspaceApplication {
         let selection = owner.findInputRange
         defer { owner.restoreFindInput(selection) }
         try replace(owner, with: opened, entry: entry, library: library)
+        // Restoring the destination tabs cancels pending navigation. This switch
+        // belongs to the selected result, which still needs its match revealed.
+        if owner.finding.opening == nil, owner.panel.isSearching, owner.panel.find.list.selected?.id == hit.id {
+            owner.finding.opening = request
+        }
         return owner
     }
 }

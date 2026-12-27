@@ -1,14 +1,5 @@
 import AppKit
 
-struct EditRandom {
-    var state: UInt64
-
-    mutating func pick<T>(_ choices: [T]) -> T {
-        state = 2862933555777941757 &* state &+ 3037000493
-        return choices[Int(state >> 32) % choices.count]
-    }
-}
-
 // Repeatable exploration, not a failure rate for normal usage. Each counter counts
 // sequences with at least one occurrence, so a sequence can affect several counters.
 @MainActor func stress(seed: UInt64, trial selected: Int? = nil) throws -> Int {

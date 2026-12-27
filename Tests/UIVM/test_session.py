@@ -57,6 +57,25 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(session.owned())
         self.tart.assert_not_called()
 
+    def test_stop_keeps_busy_when_shutdown_is_unconfirmed(self):
+        busy = self.home / "busy"
+        for state in ("suspended", None):
+            with self.subTest(state=state), patch.object(session, "machines", return_value={session.VM: state}):
+                busy.touch()
+                with self.assertRaisesRegex(RuntimeError, str(state)):
+                    runner.run("stop", [])
+                self.assertTrue(busy.exists())
+        self.tart.assert_not_called()
+
+    def test_stop_clears_busy_only_for_stopped_or_absent_vm(self):
+        busy = self.home / "busy"
+        for states in ({session.VM: "stopped"}, {}):
+            with self.subTest(states=states), patch.object(session, "machines", return_value=states):
+                busy.touch()
+                runner.run("stop", [])
+                self.assertFalse(busy.exists())
+        self.tart.assert_called_once_with("delete", session.VM)
+
     def test_idle_shutdown_rechecks_queue_and_uses_original_executable(self):
         binary = "/opt/homebrew/bin/tart"
         (self.home / "last-use").touch()

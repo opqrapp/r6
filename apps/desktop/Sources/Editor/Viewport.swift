@@ -65,6 +65,18 @@ extension OutlineEditor {
         layoutSubtreeIfNeeded()
         scrollRangeToVisible(selectedRange())
         textLayoutManager?.textViewportLayoutController.layoutViewport()
+
+        // On a blank row TextKit can accept a partially clipped insertion point.
+        // Only follow a caret that was visible before this resize.
+        let clip = visibleRect
+        guard selectedRange().length == 0, let caret = subviews.first(where: {
+            $0 is NSTextInsertionIndicator && !$0.isHidden
+        })?.frame, caret.height <= clip.height, caret.minY < clip.maxY, caret.maxY > clip.minY else { return }
+        if caret.maxY > clip.maxY {
+            scroll(NSPoint(x: clip.minX, y: caret.maxY - clip.height))
+        } else if caret.minY < clip.minY {
+            scroll(NSPoint(x: clip.minX, y: caret.minY))
+        }
     }
 
     // The first scrollbar can narrow the viewport after a row link has already centered the caret.

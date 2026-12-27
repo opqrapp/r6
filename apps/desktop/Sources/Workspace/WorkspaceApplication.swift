@@ -322,8 +322,11 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         guard closing == nil, !session.restarting, NSApp.modalWindow == nil,
               SyncServer.canChoose, let source = SyncServer.current, target != source,
               readyToSwitchServer() else { return }
-        let drafts = windows.contains { $0.panel.organizations.hasInvitationDrafts }
-        guard target.confirmSwitch(from: source, forLink: forLink, discardingInvitations: drafts) else { return }
+        let sidebars = windows.map { $0.panel.organizations }
+        let alert = target.switchAlert(from: source, forLink: forLink,
+                                       discardingInvitations: sidebars.contains(where: \.hasInvitationDrafts),
+                                       discardingAgentEdits: sidebars.contains { !$0.agentEdits.isEmpty })
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
         closeForAccountChange(server: target)
     }
 
@@ -364,7 +367,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         guard closed, let transition = closing, transition.library === current,
               documents.documents.isEmpty, transition.server == nil || readyToSwitchServer(),
               prepareToQuit() else { return }
-        for window in windows { window.close() }
+        for window in windows { window.closePreservingPaneArchive() }
         lock()
         if let server = transition.server {
             session.prepareForRestart()
@@ -375,7 +378,12 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     }
 
     func prepareToQuit() -> Bool {
-        windows.allSatisfy { $0.prepareToClose() }
+        // Each window saves a merged archive. Write the frontmost window's selection last.
+        let order = NSApp.orderedWindows
+        func rank(_ owner: WorkspaceWindow) -> Int {
+            order.firstIndex { $0 === owner.window } ?? Int.max
+        }
+        return windows.sorted { rank($0) > rank($1) }.allSatisfy { $0.prepareToClose() }
     }
 
     func report(_ error: Error) { NSAlert(error: error).runModal() }
