@@ -1,0 +1,199 @@
+import AppKit
+
+final class SettingsSidebar: NSView, NSPopoverDelegate {
+    weak var panel: NavigationSidebar?
+    private let title = NSTextField.r6Label("설정")
+    private let close = ExplorerHeader.makeButton()
+    private let separator = NSBox()
+    private let display = ExplorerHeader(title: "화면")
+    private let workspace = ExplorerHeader(title: "워크스페이스")
+    let night = WorkspaceButton(checkboxWithTitle: "야간 집필 테마", target: nil, action: nil)
+    let motion = WorkspaceButton(checkboxWithTitle: "편집기 이동 효과", target: nil, action: nil)
+    let explorer = SettingsDetailButton("탐색기 배치", symbol: "sidebar.right")
+    let sync = SettingsDetailButton("동기화", symbol: "arrow.triangle.2.circlepath")
+    #if R6_RELEASE
+    private let updates = ExplorerHeader(title: "업데이트")
+    private let automatic = WorkspaceButton(checkboxWithTitle: "업데이트 자동 설치", target: nil, action: nil)
+    #endif
+    private var sections: [(ExplorerHeader, [NSButton])] = []
+    private weak var anchor: SettingsDetailButton?
+    private weak var syncDetails: SyncSettings?
+    let popover = NSPopover()
+
+    override var isFlipped: Bool { true }
+
+    init() {
+        super.init(frame: .zero)
+        setAccessibilityLabel("설정")
+        title.font = .r6Font(ofSize: 14, weight: .semibold)
+        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
+        close.toolTip = "설정 닫기"
+        close.setAccessibilityLabel(close.toolTip)
+        close.target = self
+        close.action = #selector(cancelOperation(_:))
+        separator.boxType = .separator
+        for item in [title, close, separator] { addSubview(item) }
+        night.toolTip = "끄면 macOS의 화면 모드를 따릅니다."
+        motion.toolTip = "커서와 행을 부드럽게 이동합니다. macOS의 동작 줄이기가 우선합니다."
+        night.action = #selector(changeCheckbox(_:))
+        motion.action = #selector(changeCheckbox(_:))
+        explorer.action = #selector(showExplorer)
+        sync.action = #selector(showSync)
+        sections = [(display, [night, motion]), (workspace, [explorer, sync])]
+        #if R6_RELEASE
+        automatic.action = #selector(changeCheckbox(_:))
+        sections.append((updates, [automatic]))
+        #endif
+        for (header, buttons) in sections {
+            header.onToggle = { [weak self, weak header] in
+                guard let self, let header else { return }
+                dismissPopover()
+                if header.expanded, let focus = window?.firstResponder as? NSButton, buttons.contains(focus) {
+                    window?.makeFirstResponder(header)
+                }
+                header.expanded.toggle()
+                refresh()
+            }
+            addSubview(header)
+            for button in buttons {
+                button.target = self
+                button.font = .r6Font(ofSize: 13)
+                addSubview(button)
+            }
+        }
+        popover.delegate = self
+        popover.behavior = .transient
+        popover.animates = false
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh),
+                                               name: AppSettings.changed, object: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc func refresh() {
+        night.state = AppSettings.nightTheme ? .on : .off
+        motion.state = AppSettings.editorMotion ? .on : .off
+        #if R6_RELEASE
+        automatic.state = AppUpdates.shared.installsAutomatically ? .on : .off
+        automatic.isEnabled = AppUpdates.shared.canInstallAutomatically
+        #endif
+        for (header, buttons) in sections {
+            for button in buttons { button.isHidden = !header.expanded }
+        }
+        refreshSync()
+        if anchor?.isHidden == true { dismissPopover() }
+        needsLayout = true
+    }
+
+    func refreshSync() {
+        guard panel?.controller?.visiblePanel == .settings else { return }
+        let hidden = !workspace.expanded || panel?.controller?.syncUI.binding == nil
+        if sync.isHidden != hidden {
+            sync.isHidden = hidden
+            needsLayout = true
+        }
+        if hidden && anchor === sync { dismissPopover() }
+        syncDetails?.refresh()
+    }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        title.frame = NSRect(x: 12, y: 8, width: max(0, width - 48), height: 20)
+        close.frame = NSRect(x: width - 32, y: 3, width: 28, height: 28)
+        separator.frame = NSRect(x: 0, y: 34, width: width, height: 1)
+        var y: CGFloat = 41
+        for (header, buttons) in sections {
+            header.frame = NSRect(x: 0, y: y, width: width, height: SidebarLayout.rowHeight)
+            y = header.frame.maxY + 1
+            for button in buttons where !button.isHidden {
+                let leading = button is SettingsDetailButton ? 0 : SidebarLayout.leading - 2
+                button.frame = NSRect(x: leading, y: y, width: max(0, width - leading), height: 27)
+                y = button.frame.maxY
+            }
+            y += 7
+        }
+    }
+
+    private var items: [NSView] {
+        sections.flatMap { header, buttons in
+            [header as NSView] + buttons.filter { !$0.isHidden && $0.isEnabled }
+        }
+    }
+
+    func focusFirstItem() {
+        window?.makeFirstResponder(display.expanded ? night : display)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        guard event.modifierFlags.intersection([.option, .control, .shift, .command]).isEmpty,
+              let focus = window?.firstResponder as? NSView else { super.keyDown(with: event); return }
+        let entries = items
+        guard let index = entries.firstIndex(of: focus) else { super.keyDown(with: event); return }
+        switch event.keyCode {
+        case 125, 126:
+            let next = event.keyCode == 125 ? index + 1 : index - 1
+            if entries.indices.contains(next) { window?.makeFirstResponder(entries[next]) }
+        case 36, 76: (focus as? NSButton)?.performClick(nil)
+        case 53: cancelOperation(nil)
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if popover.isShown { dismissPopover() }
+        else { panel?.controller?.toggleNavigation(nil) }
+    }
+
+    @objc private func changeCheckbox(_ button: NSButton) {
+        dismissPopover()
+        let enabled = button.state == .on
+        if button === night { AppSettings.nightTheme = enabled }
+        if button === motion { AppSettings.editorMotion = enabled }
+        #if R6_RELEASE
+        if button === automatic { AppUpdates.shared.installsAutomatically = enabled }
+        #endif
+    }
+
+    @objc private func showExplorer() {
+        guard let panel else { return }
+        let body = ExplorerSettings(explorer: panel.explorer)
+        show(body, for: explorer, focus: body.top)
+    }
+
+    @objc func showSync() {
+        guard let owner = panel?.controller, owner.syncUI.binding != nil else { return }
+        if !workspace.expanded {
+            workspace.expanded = true
+            refresh()
+        }
+        let body = SyncSettings(owner: owner)
+        syncDetails = body
+        show(body, for: sync, focus: body.toggle)
+    }
+
+    private func show(_ body: NSView, for button: SettingsDetailButton, focus: NSControl) {
+        guard panel?.controller?.visiblePanel == .settings, !button.isHidden, window?.isVisible == true else { return }
+        let same = anchor === button
+        dismissPopover()
+        guard !same else { return }
+        layoutSubtreeIfNeeded()
+        let detail = SettingsDetail(button.title, body: body, popover: popover)
+        popover.contentViewController = detail
+        anchor = button
+        button.expanded = true
+        window?.makeFirstResponder(button)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minX)
+        detail.view.window?.makeFirstResponder(focus)
+    }
+
+    func dismissPopover() {
+        if popover.isShown { popover.close() }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        anchor?.expanded = false
+        anchor = nil
+        popover.contentViewController = nil
+    }
+}

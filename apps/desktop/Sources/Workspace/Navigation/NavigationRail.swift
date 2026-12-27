@@ -5,6 +5,7 @@ final class NavigationRail: NSView {
     let explorer = WorkspaceButton()
     let search = WorkspaceButton()
     let organizations = WorkspaceButton()
+    let settings = WorkspaceButton()
     private let selection = NSBox()
     private let divider = NSBox()
     private weak var controller: WorkspaceWindow?
@@ -37,13 +38,13 @@ final class NavigationRail: NSView {
         add(explorer, "folder", "탐색기")
         add(search, "magnifyingglass", "찾기 (⌘K)")
         add(organizations, "building.2", "조직 관리")
+        add(settings, "gearshape", "설정 (⌘,)")
         // Dragging the split divider can collapse the panel without a menu or button action.
         collapseObservation = controller.sidebarItem?.observe(\.isCollapsed, options: [.initial]) { [weak self] _, _ in
             MainActor.assumeIsolated {
                 self?.refresh()
-                guard let controller = self?.controller, controller.panel.mode == .organizations else { return }
-                let view = controller.panel.organizations
-                if controller.visiblePanel == nil { view.clear() } else { view.configure() }
+                guard let controller = self?.controller else { return }
+                controller.panel.updateVisibility(controller.visiblePanel != nil)
             }
         }
     }
@@ -57,7 +58,8 @@ final class NavigationRail: NSView {
         super.layout()
         divider.frame = NSRect(x: bounds.minX, y: 0, width: 1, height: bounds.height)
         var y: CGFloat = 6
-        for button in [explorer, search, organizations] {
+        for button in [explorer, search, organizations, settings] {
+            if button === settings { y = bounds.maxY - 40 }
             button.frame = NSRect(x: bounds.midX - 17, y: y, width: 34, height: 34)
             if button.state == .on { selection.frame = button.frame }
             y += 40
@@ -77,10 +79,13 @@ final class NavigationRail: NSView {
         update(search, mode == .search)
         organizations.isEnabled = controller.panel.explorerLibrary != nil
         update(organizations, mode == .organizations)
+        update(settings, mode == .settings)
     }
 
     @objc private func activate(_ sender: NSButton) {
-        if sender === organizations {
+        if sender === settings {
+            controller?.selectPanel(.settings)
+        } else if sender === organizations {
             controller?.selectPanel(.organizations)
         } else {
             controller?.selectPanel(sender === search ? .search : .pins)

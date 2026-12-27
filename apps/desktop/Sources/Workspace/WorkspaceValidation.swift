@@ -28,6 +28,8 @@ extension WorkspaceWindow: NSMenuItemValidation {
             item.title = navigation.pins.contains(.branch(row)) ? "이 가지를 바로가기에서 해제" : "이 가지를 바로가기에 추가"
         case #selector(revealCurrentDocument(_:)):
             return currentID != nil
+        case #selector(configureSync(_:)):
+            return syncUI.binding != nil
         case #selector(toggleSync(_:)):
             item.title = syncUI.paused ? "동기화 재개" : "동기화 일시 정지"
             return syncUI.binding != nil

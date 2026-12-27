@@ -147,13 +147,19 @@ extension WorkspaceWindow {
         temporarilyRevealed = false
         sidebarItem?.isCollapsed = false
         switch mode {
-        case .pins, .organizations:
+        case .pins, .organizations, .settings:
             editor?.finishComposition()
             window?.makeFirstResponder(editor)
             panel.show(mode)
         case .search:
             quickMove(nil)
         }
+    }
+
+    @objc func showSettings(_ sender: Any?) {
+        if visiblePanel != .settings { selectPanel(.settings) }
+        window?.contentView?.layoutSubtreeIfNeeded()
+        panel.settings.focusFirstItem()
     }
 
     @objc func toggleNavigation(_ sender: Any?) {
