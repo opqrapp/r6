@@ -64,14 +64,15 @@ struct PaneTabFrame {
         return CGRect(x: left, y: bounds.midY - 9, width: max(0, end - left), height: 18)
     }
 
-    func draw(active: Bool, hover: Bool, status: PaneTabStatus) {
-        if active || hover {
-            (active ? NSColor.padoPaper : NSColor.quaternaryLabelColor).setFill()
+    func draw(selected: Bool, activePane: Bool, hover: Bool, status: PaneTabStatus) {
+        if selected || hover {
+            let selection: NSColor = activePane ? .padoPaper : .padoSelection
+            (selected ? selection : .quaternaryLabelColor).setFill()
             var tab = bounds
             tab.size.height += 10
             NSBezierPath(roundedRect: tab, xRadius: 10, yRadius: 10).fill()
         }
-        if !active {
+        if !selected {
             NSColor.padoSeparator.setFill()
             CGRect(x: bounds.maxX - 1, y: bounds.midY - 9, width: 1, height: 17).fill()
         }

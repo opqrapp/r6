@@ -68,8 +68,9 @@ final class PaneBreadcrumb: NSView {
     override func layout() {
         super.layout()
         guard bounds.height >= 4 else { return }
-        star.frame = CGRect(x: 0, y: 2, width: 25, height: bounds.height - 4)
-        var x = star.frame.maxX + 1
+        // Center the star over a top-level bullet and align the first label with the row text.
+        star.frame = CGRect(x: 0, y: 2, width: 26, height: bounds.height - 4)
+        var x = star.frame.maxX
         let available = max(0, bounds.width - x)
         let titleWidth = ceil(current.intrinsicContentSize.width) + 12
         let full = widths.reduce(titleWidth) { $0 + $1 + gap }

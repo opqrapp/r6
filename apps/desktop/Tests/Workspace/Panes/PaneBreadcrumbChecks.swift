@@ -20,7 +20,8 @@ func checkPaneBreadcrumbs() throws {
     let a = owner.paneLayout.activePane!
     let left = owner.editor!
     left.allowsMotion = false
-    let header = owner.paneView.tiles[a]!.header
+    let leftTile = owner.paneView.tiles[a]!
+    let header = leftTile.header
     let path = header.breadcrumb!
     func buttons() -> [NSButton] {
         root.layoutSubtreeIfNeeded()
@@ -33,16 +34,30 @@ func checkPaneBreadcrumbs() throws {
     }
     precondition(buttons().isEmpty && header.title.stringValue == doc.name)
     precondition(hit(path.star) === path.star && hit(header.title) === header)
+    let activeColor = selectedTabColor(in: leftTile)
+    precondition(activeColor.alphaComponent == 1)
+    left.textLayoutManager?.textViewportLayoutController.layoutViewport()
+    let top = left.visibleRows().first!
+    let starX = left.convert(path.star.bounds, from: path.star).midX
+    precondition(top.depth == 0 && abs(starX - top.handle.midX) <= 0.5)
+    // A borderless label draws its text two points inside its frame.
+    let titleX = left.convert(header.title.bounds, from: header.title).minX + 2
+    precondition(abs(titleX - top.contentLeft) <= 0.5)
     owner.toggleCurrentPin(nil)
     precondition(path.star.toolTip == "여행 노트 문서를 즐겨찾기에서 제거")
     try left.navigate(to: rows[3].id)
     left.setSelectedRange(NSRange(location: left.lines[1].start, length: 0))
     precondition(header.title.stringValue == "둘째 날" && left.workspaceRowID == rows[4].id)
     precondition(header.toolTip == "여행 노트 › 일본 › 교토 여행 › 일정 › 둘째 날")
-    precondition(buttons().map(\.title) == [doc.name, "일본", "교토 여행", "일정"])
+    let ancestors = buttons()
+    precondition(ancestors.map(\.title) == [doc.name, "일본", "교토 여행", "일정"])
+    let link = ancestors[0]
+    let width = (link.title as NSString).size(withAttributes: [.font: link.font!]).width
+    let linkX = left.convert(link.bounds, from: link).midX - width / 2
+    precondition(link.alignment == .center && abs(linkX - top.contentLeft) <= 0.5)
     precondition(header.title.frame.maxX == path.bounds.maxX)
     precondition(header.title.frame.width > header.title.intrinsicContentSize.width)
-    for button in buttons() {
+    for button in ancestors {
         precondition(hit(button) === button && button.frame.maxX <= header.title.frame.minX)
     }
     precondition(path.star.toolTip == "둘째 날 가지를 즐겨찾기에 추가")
@@ -57,13 +72,19 @@ func checkPaneBreadcrumbs() throws {
     let b = owner.paneLayout.activePane!
     let right = owner.editor!
     right.allowsMotion = false
-    let other = owner.paneView.tiles[b]!.header.breadcrumb!
+    let rightTile = owner.paneView.tiles[b]!
+    let other = rightTile.header.breadcrumb!
+    let inactiveColor = selectedTabColor(in: leftTile)
+    precondition(inactiveColor.alphaComponent == 1 && inactiveColor != activeColor)
+    precondition(selectedTabColor(in: rightTile) == activeColor)
     let secondRows = try store.load(second.id).rows
     try right.navigate(to: secondRows[3].id)
     precondition(other.star.toolTip == "둘째 날 가지를 즐겨찾기에 추가")
     precondition(path.star.toolTip == "둘째 날 가지를 즐겨찾기에서 제거")
     buttons().last!.performClick(nil)
     precondition(owner.editor === left && window.firstResponder === left)
+    precondition(selectedTabColor(in: leftTile) == activeColor)
+    precondition(selectedTabColor(in: rightTile) == inactiveColor)
     precondition(left.focusID != nil && left.workspaceRowID == rows[3].id)
     precondition(header.title.stringValue == "일정" && right.focusedWorkspaceRow == secondRows[3])
     other.star.performClick(nil)
@@ -92,5 +113,21 @@ func checkPaneBreadcrumbs() throws {
     precondition(owner.editor === right && right.focusedWorkspaceRow?.id == secondRows[0].id)
     precondition(left.focusID == nil && right.workspaceRowID == secondRows[1].id)
     other.frame = original
-    print("패널별 경로 이동·축약 메뉴·즐겨찾기 대상과 상태 갱신 통과")
+    print("패널별 경로 정렬·활성 탭 배경·경로 이동·축약 메뉴·즐겨찾기 대상과 상태 갱신 통과")
+}
+
+@MainActor
+private func selectedTabColor(in tile: PaneTile) -> NSColor {
+    // The empty margin should stay the same color from the path into the editor.
+    let path = tile.header.frame
+    let strip = CGRect(x: 8, y: path.midY, width: 1, height: path.height / 2 + 4)
+    let image = tile.bitmapImageRepForCachingDisplay(in: strip)!
+    tile.cacheDisplay(in: strip, to: image)
+    let paper = image.colorAt(x: 0, y: 0)!
+    precondition((1..<image.pixelsHigh).allSatisfy { image.colorAt(x: 0, y: $0) == paper })
+    let tab = tile.tabBar.tabs.values.first { $0.isAccessibilitySelected() }!
+    let point = CGRect(x: 3, y: floor(tab.bounds.midY), width: 1, height: 1)
+    let background = tab.bitmapImageRepForCachingDisplay(in: point)!
+    tab.cacheDisplay(in: point, to: background)
+    return background.colorAt(x: 0, y: 0)!
 }

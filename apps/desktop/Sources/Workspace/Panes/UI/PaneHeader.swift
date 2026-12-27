@@ -33,7 +33,8 @@ final class PaneHeader: NSView {
     let title = NSTextField(labelWithString: "")
     let breadcrumb: PaneBreadcrumb?
     private(set) var singlePane = false
-    private var active = false
+    private var selectedTab = false
+    private var activePane = false
     private var hover = false
     private var tabDescription = ""
     private var tabStatus = PaneTabStatus.normal
@@ -78,14 +79,15 @@ final class PaneHeader: NSView {
         tabDescription = label.path
         if preview { tabDescription += " · 임시 탭" }
         title.lineBreakMode = label.lineBreak
-        active = group?.active == id
-        title.textColor = active ? .padoInk : .padoSecondary
-        let font = NSFont.r6Font(ofSize: 13, weight: active ? .semibold : .regular)
+        selectedTab = group?.active == id
+        activePane = group?.id == owner.paneLayout.activePane
+        title.textColor = selectedTab ? .padoInk : .padoSecondary
+        let font = NSFont.r6Font(ofSize: 13, weight: selectedTab ? .semibold : .regular)
         // The system italic face leaves Hangul fallback glyphs upright.
         var slant = CGAffineTransform(a: 1, b: 0, c: 0.22, d: 1, tx: 0, ty: 0)
         title.font = preview ? CTFontCreateCopyWithAttributes(font, 0, &slant, nil) : font
         title.stringValue = label.title
-        setAccessibilitySelected(active)
+        setAccessibilitySelected(selectedTab)
         needsDisplay = true
         needsLayout = true
         updateTabStatus(tab, in: owner)
@@ -107,7 +109,6 @@ final class PaneHeader: NSView {
 
     func showPane(active: Bool, singlePane: Bool) {
         assert(!isTab)
-        self.active = active
         self.singlePane = singlePane
         setAccessibilitySelected(active)
         needsDisplay = true
@@ -119,23 +120,20 @@ final class PaneHeader: NSView {
         guard !isHidden, bounds.height > 2 else { return }
         if let tabClose {
             let frame = PaneTabFrame(bounds: bounds)
-            tabClose.isHidden = !(active || hover) || bounds.width < 85
+            tabClose.isHidden = !(selectedTab || hover) || bounds.width < 85
             tabClose.frame = frame.close
             title.frame = frame.title
-        } else {
-            breadcrumb?.frame = bounds.insetBy(dx: 5, dy: 0)
+        } else if let breadcrumb {
+            let leading = OutlineEditor.horizontalInset
+            breadcrumb.frame = CGRect(x: leading, y: 0, width: max(0, bounds.width - leading - 5),
+                                      height: bounds.height)
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        if isTab {
-            PaneTabFrame(bounds: bounds).draw(active: active, hover: hover, status: tabStatus)
-            return
-        }
-        let highlight = active && !singlePane
-        let height: CGFloat = highlight ? 2 : 1
-        (highlight ? NSColor.systemBlue : NSColor.padoSeparator).setFill()
-        CGRect(x: 0, y: bounds.height - height, width: bounds.width, height: height).fill()
+        guard isTab else { return }
+        PaneTabFrame(bounds: bounds).draw(selected: selectedTab, activePane: activePane,
+                                         hover: hover, status: tabStatus)
     }
 
     override func mouseEntered(with event: NSEvent) { setHover(true) }
