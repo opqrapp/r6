@@ -97,4 +97,18 @@ func checkPaneTabLabels() throws {
     owner.updateStatus()
     precondition(header.toolTip?.contains("저장 실패") == false)
     precondition(owner.paneLayout.activeTab?.zoomed == first.active)
+
+    let layout = owner.paneLayout
+    let splitMenu = header.menu(for: click)!
+    let detach = splitMenu.indexOfItem(withTitle: "탭을 새 창으로 이동")
+    precondition(detach >= 0 && owner.validateMenuItem(splitMenu.items[detach]))
+    splitMenu.performActionForItem(at: detach)
+    let child = owner.detachedWindows.first!
+    precondition(child.paneLayout.activeTab == layout.activeTab && child.editor === editor)
+    let rejoin = child.paneView.tabs[first.id]!.menu(for: click)!
+    rejoin.update()
+    let attach = rejoin.indexOfItem(withTitle: "탭을 주 창으로 이동")
+    precondition(attach >= 0)
+    rejoin.performActionForItem(at: attach)
+    precondition(owner.detachedWindows.isEmpty && owner.paneLayout.activeTab == layout.activeTab)
 }
