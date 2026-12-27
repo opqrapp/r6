@@ -18,6 +18,13 @@ final class FindPanel: NSView {
     let header = FindHeader()
     var search: QuickMoveField { header.search }
     let list = FindList()
+    var linkEditor: InlineNameEditor? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let linkEditor { addSubview(linkEditor) }
+            needsLayout = true
+        }
+    }
     private let scroll = NSScrollView()
     private let message = NSTextField(wrappingLabelWithString: "")
     private var state = SavedSearch()
@@ -64,7 +71,11 @@ final class FindPanel: NSView {
         let inset = max(0, width - 24)
         let size = message.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: inset, height: 50))
         let height = message.isHidden ? 0 : min(50, ceil(size?.height ?? 16)) + 4
-        message.frame = NSRect(x: 12, y: header.frame.maxY, width: inset, height: height)
+        if let linkEditor {
+            linkEditor.frame = NSRect(x: 12, y: header.frame.maxY, width: inset, height: linkEditor.height(for: inset))
+        }
+        let top = linkEditor.map { $0.frame.maxY + 6 } ?? header.frame.maxY
+        message.frame = NSRect(x: 12, y: top, width: inset, height: height)
         let available = max(0, bounds.height - message.frame.maxY)
         let row = list.selectedRow
         let keepVisible = row >= 0 && available < scroll.frame.height &&

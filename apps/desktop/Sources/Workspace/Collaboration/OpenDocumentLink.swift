@@ -1,39 +1,32 @@
 import AppKit
 
-extension DocumentLink {
-    @MainActor
-    static func prompt() throws -> DocumentLink? {
-        let alert = NSAlert()
-        alert.messageText = "문서 링크 열기"
-        alert.informativeText = "현재 계정에 권한이 있는 문서만 열 수 있습니다."
-        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
-        input.font = .r6Font()
-        input.placeholderString = "r6에서 복사한 링크 붙여넣기"
-        input.setAccessibilityLabel("문서 링크")
-        alert.accessoryView = input
-        alert.addButton(withTitle: "열기")
-        alert.addButton(withTitle: "취소")
-        alert.window.initialFirstResponder = input
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let value = input.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: value), let link = DocumentLink(url) else {
-            throw WorkspaceIssue("이 앱에서 열 수 없는 링크입니다. 앱과 링크의 채널을 확인하세요.")
-        }
-        return link
-    }
-}
-
 extension WorkspaceApplication {
     @objc func chooseDocumentLink(_ sender: Any?) {
-        do {
-            if let link = try DocumentLink.prompt(), let url = URL(string: link.string) {
-                application(NSApp, open: [url])
+        guard current != nil else { return }
+        // Standalone outline windows have no search sidebar.
+        if let owner = windows.first(where: { $0.window === NSApp.mainWindow })
+            ?? windows.first(where: { $0.window?.isExcludedFromWindowsMenu == false }) {
+            showLinkInput(in: owner)
+        } else if windows.isEmpty {
+            runOperation { [weak self] library in
+                guard let self else { return }
+                let opened = try await defaultWorkspace(library)
+                try present(opened, library: library)
+                if let owner = windows.last { showLinkInput(in: owner) }
             }
-        } catch { report(error) }
+        }
     }
 
-    func openDocumentLink(_ link: DocumentLink) {
-        runOperation(openingLink: true) { [weak self] library in
+    private func showLinkInput(in owner: WorkspaceWindow) {
+        owner.window?.makeKeyAndOrderFront(nil)
+        owner.editDocumentLink { [weak self] link, completion in
+            guard let self else { return }
+            openDocumentLink(link, completion: completion)
+        }
+    }
+
+    func openDocumentLink(_ link: DocumentLink, completion: ((Error?) -> Void)? = nil) {
+        runOperation(openingLink: true, completion: completion) { [weak self] library in
             guard let self else { return }
             let choice = try await library.resolve(link)
             try requireCurrent(library)

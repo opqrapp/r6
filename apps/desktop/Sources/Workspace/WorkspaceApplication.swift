@@ -75,6 +75,8 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         outgoing.cancelAll()
         for owner in windows {
             owner.previews.cancelAll()
+            owner.panel.find.linkEditor = nil
+            if let draft = owner.sidebar.editing { owner.sidebar.finishEditing(draft) }
             owner.panel.organizations.clear()
         }
         operation?.cancel()
@@ -132,18 +134,26 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         guard current === library else { throw CancellationError() }
     }
 
-    func runOperation(openingLink: Bool = false,
+    func runOperation(openingLink: Bool = false, completion: ((Error?) -> Void)? = nil,
                       _ action: @escaping @MainActor (WorkspaceLibrary) async throws -> Void) {
-        guard operation == nil, let library = current else { return }
+        guard operation == nil, let library = current else {
+            completion?(SyncFailure.busy)
+            return
+        }
         catalogRefresh?.cancel()
         self.openingLink = openingLink
         operation = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
-            do { try await action(library) }
-            catch {
+            do {
+                try await action(library)
+                try requireCurrent(library)
+                completion?(nil)
+            } catch {
                 guard !Task.isCancelled, current === library else { return }
                 if case SyncFailure.authentication = error {
                     session.expire(library.api)
+                } else if let completion {
+                    completion(error)
                 } else if !(error is CancellationError) {
                     if windows.isEmpty && documents.documents.isEmpty {
                         operation = nil
