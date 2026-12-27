@@ -1,7 +1,10 @@
 # Source this file at the repository root. Each target has its own main.swift.
 copy_desktop_resources() {
+    mkdir -p "$1/Fonts"
     cp apps/desktop/Sources/Auth/GoogleSignIn.png "$1/"
     cp apps/desktop/Vendor/SwiftHighlight/LICENSE "$1/SwiftHighlight-LICENSE.txt"
+    cp apps/desktop/Vendor/NanumSquareNeo/NanumSquareNeoOTF-{Rg,Bd,Eb}.otf "$1/Fonts/"
+    cp apps/desktop/Vendor/NanumSquareNeo/LICENSE "$1/NanumSquareNeo-LICENSE.txt"
     # Local builds reuse the previous app bundle.
     rm -f "$1/Prism.js" "$1/Prism-LICENSE.txt"
 }
