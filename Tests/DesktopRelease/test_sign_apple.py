@@ -72,21 +72,23 @@ class AppleSigning(unittest.TestCase):
                         APPLE_KEYCHAIN=str(self.root / "test.keychain-db"),
                         APPLE_API_KEY_FILE=str(key), APPLE_API_KEY_ID="TEST", APPLE_API_ISSUER_ID="TEST")
 
-    def sign(self, beta=True, build="42", staged=True, **env):
-        bundle = "r6 Beta.staged" if beta else "r6.staged"
-        contents = self.assets.parent / bundle / "Contents"
+    def sign(self, beta=True, build="42", staged=True, version=None, **env):
+        release = "1.2.3" + ("-beta.2" if beta else "")
+        contents = self.assets.parent / "r6.staged/Contents"
         contents.mkdir(parents=True, exist_ok=True)
-        info = dict(R6StagedBuild=staged, CFBundleIdentifier="com.opqrapp.r6." + ("beta" if beta else "prod"),
+        info = dict(R6StagedBuild=staged, CFBundleIdentifier="com.opqrapp.r6.prod",
+                    R6ReleaseVersion=version or release,
                     CFBundleShortVersionString="1.2.3", CFBundleVersion="42", CFBundlePackageType="APPL")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-        tag = "desktop-v1.2.3" + ("-beta.2" if beta else "")
+        tag = "desktop-v" + release
         result = subprocess.run(["script/desktop/sign_apple.sh", tag, build], cwd=self.root,
                                 env=self.env | env, capture_output=True, text=True, timeout=30)
         self.assertFalse(list(self.assets.parent.glob("notary.*")))
         return result
 
     def test_both_channels_sign_inside_out_and_package_only_the_stapled_app(self):
-        for channel, name, suffix in [("beta", "r6 Beta.app", "-beta.2"), ("prod", "r6.app", "")]:
+        name = "r6.app"
+        for channel, suffix in [("beta", "-beta.2"), ("prod", "")]:
             with self.subTest(channel=channel):
                 self.calls.write_text("")
                 result = self.sign(beta=channel == "beta")
@@ -105,23 +107,25 @@ class AppleSigning(unittest.TestCase):
                 expanded = self.root / channel
                 subprocess.run(["/usr/sbin/pkgutil", "--expand-full", archive, expanded], check=True)
                 info = ElementTree.parse(expanded / "PackageInfo").getroot()
-                self.assertEqual(info.get("identifier"), f"com.opqrapp.r6.{channel}.installer")
+                self.assertEqual(info.get("identifier"), "com.opqrapp.r6.prod.installer")
                 self.assertEqual(info.get("version"), "1.2.3.42")
                 self.assertEqual(info.get("install-location"), "/Applications")
                 self.assertIsNone(info.find("relocate/bundle"))
                 for rule in ["bundle-version", "strict-identifier", "upgrade-bundle"]:
-                    self.assertEqual(info.find(f"{rule}/bundle").get("id"), f"com.opqrapp.r6.{channel}")
+                    self.assertEqual(info.find(f"{rule}/bundle").get("id"), "com.opqrapp.r6.prod")
                 payload = expanded / "Payload"
                 self.assertEqual(list(payload.iterdir()), [payload / name])
                 self.assertTrue((payload / name / "Contents/ticket").is_file())
                 for parent in (payload, self.assets.parent):
                     plist = plistlib.loads((parent / name / "Contents/Info.plist").read_bytes())
                     self.assertNotIn("R6StagedBuild", plist)
-                    self.assertEqual(plist["CFBundleIdentifier"], f"com.opqrapp.r6.{channel}")
+                    self.assertEqual(plist["CFBundleIdentifier"], "com.opqrapp.r6.prod")
+                    self.assertEqual(plist["R6ReleaseVersion"], "1.2.3" + suffix)
 
     def test_rejects_unstaged_or_mismatched_build_and_team_before_signing(self):
         self.assertNotEqual(self.sign(staged=False).returncode, 0)
         self.assertNotEqual(self.sign(build="43").returncode, 0)
+        self.assertNotEqual(self.sign(version="1.2.3").returncode, 0)
         self.assertNotEqual(self.sign(APPLE_TEAM_ID="OTHER12345").returncode, 0)
         self.assertFalse(self.calls.exists())
 

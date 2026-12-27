@@ -10,10 +10,10 @@ SITE = "https://opqrapp.github.io/r6"
 
 
 def verify_live(digests):
-    if set(digests) != {"prod", "beta"} or not all(
+    if set(digests) != {"prod", "preview", "beta"} or not all(
         re.fullmatch("[0-9a-f]{64}", value) for value in digests.values()
     ):
-        raise SystemExit("두 채널의 SHA-256을 확인하세요.")
+        raise SystemExit("세 피드의 SHA-256을 확인하세요.")
     # Allow stale 200s and cached 404s during Pages propagation. Never submit another deployment.
     deadline = time.monotonic() + 720
     while True:

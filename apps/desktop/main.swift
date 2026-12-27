@@ -24,7 +24,8 @@ extension NSMenu {
 let identifier = Bundle.main.bundleIdentifier
 let releaseChannel = identifier == AppChannel.beta.bundleIdentifier || identifier == AppChannel.prod.bundleIdentifier
 #if R6_RELEASE
-guard releaseChannel, Bundle.main.object(forInfoDictionaryKey: "R6StagedBuild") == nil else {
+guard identifier == AppChannel.prod.bundleIdentifier,
+      Bundle.main.object(forInfoDictionaryKey: "R6StagedBuild") == nil else {
     FileHandle.standardError.write(Data("배포 준비 중인 앱입니다. GitHub Releases에서 설치하세요.\n".utf8))
     exit(EXIT_FAILURE)
 }

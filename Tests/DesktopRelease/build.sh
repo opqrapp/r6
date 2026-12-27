@@ -26,16 +26,17 @@ reject() {
   "$build" "$@" 2>error || status=$?
   [[ $status == 2 && -s error ]]
 }
-reject dev 1.2.3 1 "$key"
-reject beta 1.2.3-beta.1 1 "$key"
-reject prod 1.2.3 0 "$key"
-reject prod 1.2.3 1 invalid
+reject dev 1 "$key"
+reject desktop-v1.2.3-beta.0 1 "$key"
+reject desktop-v1.2.3 0 "$key"
+reject desktop-v1.2.3 1 invalid
 [[ ! -e dist ]]
 
 check_bundle() {
-  local channel=$1 name=$2 rank=$3
+  local channel=$1 name=r6
   local tag=desktop-v1.2.3
   if [[ $channel == beta ]]; then tag+=-beta.1; fi
+  rm -rf dist/release/r6.app
   SPARKLE_PUBLIC_KEY="$key" python3 script/desktop/package.py build "$tag" 42
   local staged="dist/release/$name.staged"
   [[ -d "$staged" && ! -e "dist/release/$name.app" ]]
@@ -75,14 +76,13 @@ PY
   codesign --verify --strict --deep "$channel/$name.app"
   local info="$contents/Info.plist"
   [[ $(plutil -extract CFBundleName raw "$info") == "$name" ]]
-  [[ $(plutil -extract CFBundleIdentifier raw "$info") == "com.opqrapp.r6.$channel" ]]
-  local scheme=r6
-  if [[ $channel == beta ]]; then scheme=r6-beta; fi
+  [[ $(plutil -extract CFBundleIdentifier raw "$info") == "com.opqrapp.r6.prod" ]]
+  [[ $(plutil -extract R6ReleaseVersion raw "$info") == "${tag#desktop-v}" ]]
   [[ $(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes raw "$info") == 1 ]]
-  [[ $(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$info") == "$scheme" ]]
+  [[ $(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$info") == r6 ]]
   [[ $(plutil -extract CFBundleShortVersionString raw "$info") == 1.2.3 ]]
   [[ $(plutil -extract CFBundleVersion raw "$info") == 42 ]]
-  [[ $(plutil -extract SUFeedURL raw "$info") == "https://opqrapp.github.io/r6/$channel/appcast.xml" ]]
+  [[ $(plutil -extract SUFeedURL raw "$info") == "https://opqrapp.github.io/r6/prod/appcast.xml" ]]
   [[ $(plutil -extract SUPublicEDKey raw "$info") == "$key" ]]
   [[ $(plutil -extract SUSignedFeedFailureExpirationInterval raw "$info") == 0 ]]
   for setting in SUEnableAutomaticChecks SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do
@@ -92,13 +92,15 @@ PY
     [[ $(plutil -extract "$setting" raw "$info") == false ]]
   done
   for type in 0 1; do
-    [[ $(plutil -extract "CFBundleDocumentTypes.$type.LSHandlerRank" raw "$info") == "$rank" ]]
+    [[ $(plutil -extract "CFBundleDocumentTypes.$type.LSHandlerRank" raw "$info") == Owner ]]
   done
   cmp .build/sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE.txt"
   otool -L "$contents/MacOS/r6" | grep -F '@rpath/Sparkle.framework/' >/dev/null
 }
-check_bundle beta 'r6 Beta' Alternate
-check_bundle prod r6 Owner
+check_bundle prod
+cp dist/release/assets/appcast.xml dist/release/previous-prod.xml
+check_bundle beta
+[[ -s dist/release/assets/preview.xml && ! -e dist/release/assets/appcast.xml ]]
 for file in .build/Sparkle-*.tar.xz; do echo broken > "$file"; done
 if ./script/desktop/sparkle.sh >result 2>&1; then exit 1; fi
 grep -q FAILED result
