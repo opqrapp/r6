@@ -325,7 +325,7 @@ private func checkInlineCommentFocus(in directory: URL) throws {
         view.mouseDown(with: down)
         precondition(view.selectedRange() == NSRange(location: offset, length: 0))
         precondition(owner.commentUI.screen == .thread(id) && owner.commentUI.isPopupOpen)
-        precondition(!owner.commentUI.isSidebarOpen && owner.detail.body.frame.width == width)
+        precondition(!owner.commentUI.isDocumentOpen && owner.detail.body.frame.width == width)
         let sentence = view.commentRect(for: view.textRange(0...0))!
         let line = owner.detail.convert(sentence, from: view)
         precondition(owner.commentUI.panel.frame.minX > line.maxX)
@@ -339,7 +339,7 @@ private func checkInlineCommentFocus(in directory: URL) throws {
     precondition(view.string == "검토 요청할 새 내용입니다." && input.string == "답글 초안")
     owner.toggleComments(nil)
     owner.commentUI.open(id)
-    precondition(owner.commentUI.isSidebarOpen && !owner.commentUI.isPopupOpen)
+    precondition(owner.commentUI.isDocumentOpen && !owner.commentUI.isPopupOpen)
     precondition(window.firstResponder === input && view.selectedRange().location == span.location)
     try owner.saveCurrent()
 }

@@ -180,7 +180,7 @@ func checkSidebarPanelDragging() throws {
     release(leftEdge)
     precondition(owner.sidebarModes(.left) == [.comments] && owner.sidebarModes(.right) == [.pins])
     precondition(rail.comments.superview === rail.left && rail.comments.state == .on)
-    precondition(owner.commentUI.panel.superview === owner.dock.left)
+    precondition(owner.commentUI.inbox.superview === owner.dock.left)
 
     // Only explicit splits create a group. Both status buttons recall or hide the same two panels.
     func checkRight(_ modes: [SidebarMode]) {

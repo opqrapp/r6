@@ -152,6 +152,46 @@ func checkPaneViews() throws {
     precondition(!original.isHidden && first.superview === original)
     window.closePaneOrWindow(nil)
     precondition(host.tiles[c] == nil && !owner.paneLayout.panes.contains(c))
+    checkPaneComments(owner, a, b)
+    try checkDocumentCommentPanes()
+}
+
+@MainActor
+private func checkPaneComments(_ owner: WorkspaceWindow, _ a: UUID, _ b: UUID) {
+    let root = owner.window!.contentView!
+    let host = owner.paneView
+    owner.performPaneAction(.activate(a))
+    let first = host.tiles[a]!
+    let second = host.tiles[b]!
+    let editor = owner.paneScroll(a)!
+    let neighbor = owner.paneScroll(b)!
+    let original = editor.frame
+    precondition(first.commentButton.title == "댓글 0" && !second.commentButton.isHidden)
+    second.commentButton.performClick(nil)
+    root.layoutSubtreeIfNeeded()
+    precondition(owner.paneLayout.activePane == b && first.commentHost.isHidden)
+    precondition(editor.frame == original && !second.commentHost.isHidden)
+    precondition(second.commentHost.bounds.width == second.bounds.width)
+    precondition(neighbor.frame.maxY < second.commentHost.frame.minY)
+
+    // Two views of the same document can independently show its comments.
+    first.commentButton.performClick(nil)
+    root.layoutSubtreeIfNeeded()
+    precondition(owner.paneLayout.activePane == a && !second.commentHost.isHidden)
+    precondition(!first.commentHost.isHidden && first.commentButton.isHidden)
+    precondition(owner.commentUI.panel.superview === first.commentHost)
+    precondition(editor.frame.maxY < first.commentHost.frame.minY)
+    owner.performPaneAction(.zoom(a))
+    root.layoutSubtreeIfNeeded()
+    precondition(editor.frame.maxX < first.commentHost.frame.minX)
+    precondition(first.commentHost.frame.maxX == first.bounds.maxX)
+    precondition(first.commentHost.bounds.width >= 240)
+    precondition(owner.commentUI.panel.frame == first.commentHost.bounds)
+    owner.performPaneAction(.zoom(a))
+    owner.toggleComments(nil)
+    root.layoutSubtreeIfNeeded()
+    precondition(editor.frame == original && first.commentHost.isHidden)
+    precondition(!second.commentHost.isHiddenOrHasHiddenAncestor)
 }
 
 @MainActor
@@ -185,7 +225,13 @@ private func checkPaneButtons(in tile: PaneTile, single: Bool = false, zoomed: B
     root.layoutSubtreeIfNeeded()
     let (top, body) = tile.bounds.divided(atDistance: 28, from: .minYEdge)
     let scroll = tile.subviews.compactMap { $0 as? NSScrollView }.first!
-    precondition(tile.header.frame == top && scroll.frame == body && scroll.scrollerInsets.top == 0)
+    let (footer, editor) = body.divided(atDistance: 26, from: .maxYEdge)
+    precondition(tile.header.frame == top && scroll.frame == editor && scroll.scrollerInsets.top == 0)
+    let comments = tile.commentButton
+    precondition(!comments.isHidden && tile.commentHost.isHidden && comments.image != nil)
+    precondition(footer.contains(comments.frame) && comments.frame.maxX > footer.maxX - 10)
+    let point = tile.convert(CGPoint(x: comments.frame.midX, y: comments.frame.midY), to: root.superview)
+    precondition(root.hitTest(point) === comments)
     let buttons = tile.header.subviews.compactMap { $0 as? PaneButton }
     precondition(buttons.count == 4 && !tile.header.title.isHiddenOrHasHiddenAncestor)
     precondition(tile.header.singlePane == single && tile.header.breadcrumb?.isHidden == false)

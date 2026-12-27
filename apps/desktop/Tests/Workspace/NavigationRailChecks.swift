@@ -45,7 +45,7 @@ func checkNavigationRail(_ controller: WorkspaceWindow) {
     precondition(panel.favorites.isHidden && !panel.tree.isHidden)
     rail.comments.performClick(nil)
     checkActive(rail.comments)
-    let comments = controller.commentUI.panel
+    let comments = controller.commentUI.inbox
     checkContent(comments)
     precondition(panel.tree.isHidden && panel.find.isHidden && panel.organizations.isHidden && panel.settings.isHidden)
     precondition(controller.detail.bounds.width == width && !comments.isHidden)

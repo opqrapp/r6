@@ -62,7 +62,7 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     let selection = NSRange(location: 0, length: 2)
     first.editor?.setSelectedRange(selection)
     first.addComment(nil)
-    precondition(first.commentUI.isPopupOpen && !first.commentUI.isSidebarOpen)
+    precondition(first.commentUI.isPopupOpen && !first.commentUI.isDocumentOpen)
     question.input.insertText("@", replacementRange: here)
     guard question.hasSuggestions else { throw WorkspaceIssue("다른 멤버가 멘션 목록에 없습니다.") }
     question.input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
@@ -85,7 +85,7 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     precondition(first.commentUI.panel.isHidden)
     try await awaitComment {
         try to.threads().first?.unread == true && from.threads().first?.delivery == .sent &&
-            second.rail.comments.toolTip?.hasSuffix("답글 1개") == true
+            second.rail.comments.toolTip == "인박스 · 읽지 않은 대화 1개"
     }
     precondition(second.rail.comments.image != nil && second.currentID == elsewhere.id)
     let badge = second.rail.comments.subviews.first { $0 is CommentBadge }
@@ -97,15 +97,20 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
           badge?.isHidden == false, try to.threads().first?.unread == true else {
         throw WorkspaceIssue("댓글을 검색하는 동안 원문으로 이동했거나 읽음으로 표시했습니다.")
     }
-    second.toggleComments(nil)
-    precondition(second.commentUI.isSidebarOpen && !second.commentUI.isPopupOpen)
-    precondition(second.commentUI.panel.filters.selectedSegment == CommentFilter.inbox.rawValue)
-    precondition(badge?.isHidden == false)
-    second.commentUI.open(id)
-    precondition(second.commentUI.isSidebarOpen && !second.commentUI.isPopupOpen)
-    guard second.currentID == doc.id, second.commentUI.screen == .thread(id),
+    second.toggleInbox(nil)
+    let inbox = second.commentUI.inbox
+    precondition(!inbox.isHidden && !second.commentUI.isDocumentOpen && !second.commentUI.isPopupOpen)
+    precondition(inbox.list.items.first?.threadID == id && inbox.list.items.first?.mention == true)
+    inbox.list.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    guard second.currentID == elsewhere.id, badge?.isHidden == false, try to.threads().first?.unread == true else {
+        throw WorkspaceIssue("인박스에서 대화를 열기 전에 문서나 읽음 상태가 바뀌었습니다.")
+    }
+    inbox.list.activate()
+    precondition(!inbox.isHidden && second.commentUI.isPopupOpen && !second.commentUI.isDocumentOpen)
+    guard second.currentID == doc.id, second.commentUI.screen == .thread(id), second.commentUI.panel.inboxMessage == id,
           try to.threads().first?.unread == false else { throw SyncFailure.invalid }
-    try await awaitComment { badge?.isHidden == true }
+    try await awaitComment { badge?.isHidden == true && inbox.list.items.first?.unread == false }
+    precondition(inbox.list.selectedRow == 0)
     second.commentUI.manage(.edit, messageID: id, in: id)
     precondition(second.commentUI.screen == .thread(id))
     try await checkOfflineMentionEdit(first, second, thread: id, document: doc.id, away: elsewhere.id)

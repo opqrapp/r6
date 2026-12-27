@@ -99,7 +99,7 @@ func checkWorkspaceFind() async throws {
     try await waitForFind { list.selectedRow == 1 }
     checkPreview()
     input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-    precondition(owner.visiblePanel == .comments && !owner.temporarilyRevealed && !owner.finding.active)
+    precondition(owner.visiblePanel == nil && owner.commentUI.isDocumentOpen && !owner.temporarilyRevealed && !owner.finding.active)
     precondition(owner.commentUI.screen == .thread(thread) && editor.selectedRange() == NSRange(0..<0))
     precondition(panel.matchedRow != nil && panel.findHit?.ranges == [NSRange(location: 6, length: 2)])
     owner.rail.search.performClick(nil)
@@ -107,7 +107,7 @@ func checkWorkspaceFind() async throws {
     precondition(owner.visiblePanel == .search && input.string == "답변" && panel.findHit == nil)
     list.select(0)
     list.activate()
-    precondition(owner.visiblePanel == .comments && owner.commentUI.screen == .thread(thread))
+    precondition(owner.visiblePanel == nil && owner.commentUI.isDocumentOpen && owner.commentUI.screen == .thread(thread))
     precondition(panel.findHit?.ranges == [NSRange(location: 3, length: 2)])
     panel.close.performClick(nil)
     precondition(owner.visiblePanel == nil && panel.findHit == nil)

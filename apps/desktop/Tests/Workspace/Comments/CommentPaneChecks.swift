@@ -1,0 +1,111 @@
+import AppKit
+
+@MainActor
+func checkDocumentCommentPanes() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try WorkspaceStore(url: directory, create: true)
+    defer { clearNavigationHistory(store) }
+    let comments = WorkspaceComments()
+    comments.open(store)
+    func document(_ name: String) throws -> (String, CommentAnchor) {
+        let row = WorkspaceRow(depth: 0, content: [.init(type: .text, text: name)])
+        let entry = try store.create(.document, name: name, parent: nil, rows: [row])
+        let segment = CommentSegment(rowID: row.id, start: 0, quote: name, prefix: "", suffix: "")
+        return (entry.id, CommentAnchor(segments: [segment]))
+    }
+    let (plan, planAnchor) = try document("계획")
+    let (notes, notesAnchor) = try document("회의록")
+    let schedule = try comments.add(documentID: plan, anchor: planAnchor, body: "일정 검토")
+    try comments.reply(to: schedule, body: "일정 확인했습니다")
+    let done = try comments.add(documentID: plan, anchor: planAnchor, body: "이미 해결한 일")
+    try comments.resolve(done, resolved: true)
+    let attendees = try comments.add(documentID: notes, anchor: notesAnchor, body: "참석자 확인")
+    _ = try comments.add(documentID: notes, anchor: notesAnchor, body: "논의 사항")
+
+    let owner = WorkspaceWindow(store: store)
+    let window = owner.window!
+    defer { window.close() }
+    window.setContentSize(NSSize(width: 1_140, height: 680))
+    try owner.start()
+    try owner.openDocument(plan)
+    let root = window.contentView!
+    root.layoutSubtreeIfNeeded()
+    let ui = owner.commentUI
+    let firstTab = owner.paneLayout.activeTab!.id
+    let leftID = owner.paneLayout.activePane!
+    let left = owner.paneView.tiles[leftID]!
+    precondition(left.commentButton.title == "댓글 1", "답글과 해결된 대화는 진행 중인 대화 수에서 제외합니다.")
+    left.commentButton.performClick(nil)
+    ui.open(schedule)
+    let input = ui.panel.composer.input
+    input.insertText("첫 문서 답글 초안", replacementRange: NSRange(location: NSNotFound, length: 0))
+    try owner.openPaneTab(notes)
+    let secondTab = owner.paneLayout.activeTab!.id
+    let other = owner.paneView.tiles[owner.paneLayout.activePane!]!
+    precondition(!ui.isDocumentOpen && left.isHidden && other.commentButton.title == "댓글 2")
+    other.commentButton.performClick(nil)
+    ui.open(attendees)
+    precondition(ui.screen == .thread(attendees) && input.string.isEmpty)
+    owner.performPaneAction(.selectTab(firstTab))
+    precondition(ui.panel.superview === left.commentHost && ui.screen == .thread(schedule))
+    precondition(input.string == "첫 문서 답글 초안")
+
+    // Another view of the second document starts collapsed even though its own tab is expanded.
+    try owner.openInPane(notes, at: leftID, direction: .right)
+    let right = owner.paneView.tiles[owner.paneLayout.activePane!]!
+    precondition(!ui.isDocumentOpen && !left.commentHost.isHidden && right.commentButton.title == "댓글 2")
+    right.commentButton.performClick(nil)
+    root.layoutSubtreeIfNeeded()
+    let preview = inactiveCommentList(in: left)
+    let rows = preview.subviews.compactMap { $0 as? NSScrollView }.first!.documentView as! NSStackView
+    let buttons = rows.arrangedSubviews.compactMap { $0 as? NSButton }
+    let labels = buttons.compactMap { $0.accessibilityLabel() }
+    precondition(!labels.contains { $0.contains("참석자 확인") || $0.contains("이미 해결한 일") })
+    guard let reply = buttons.first(where: { $0.accessibilityLabel()?.contains("일정 확인했습니다") == true }) else {
+        preconditionFailure("비활성 패널에서 이 문서의 대화를 찾을 수 없습니다.")
+    }
+    preview.resolvedSection(count: 1).performClick(nil)
+    precondition(preview.showsResolved)
+    guard let refreshed = rows.arrangedSubviews.compactMap({ $0 as? NSButton }).first(where: {
+        $0.accessibilityLabel() == reply.accessibilityLabel()
+    }) else { preconditionFailure("해결된 댓글을 펼치면 진행 중인 대화도 남아야 합니다.") }
+    refreshed.performClick(nil)
+    precondition(ui.panel.showsResolved)
+    precondition(owner.paneLayout.activePane == leftID && ui.screen == .thread(schedule))
+    precondition(input.string == "첫 문서 답글 초안" && window.firstResponder === input)
+    inactiveCommentList(in: right).close.performClick(nil)
+    precondition(right.commentHost.isHidden && !left.commentHost.isHidden)
+    precondition(window.firstResponder === input && ui.panel.superview === left.commentHost)
+    owner.performPaneAction(.selectTab(secondTab))
+    precondition(ui.screen == .thread(attendees) && ui.panel.superview === other.commentHost)
+    owner.performPaneAction(.selectTab(firstTab))
+    precondition(ui.screen == .thread(schedule) && right.commentHost.isHidden && ui.panel.showsResolved)
+    checkShortCommentPane(owner, leftID)
+}
+
+@MainActor
+private func inactiveCommentList(in tile: PaneTile) -> CommentPanel {
+    let visible = tile.commentHost.subviews.compactMap { $0 as? CommentPanel }.filter { !$0.isHiddenOrHasHiddenAncestor }
+    precondition(visible.count == 1 && visible[0].composer.isHidden)
+    precondition(!visible[0].close.isHidden && visible[0].frame == tile.commentHost.bounds)
+    return visible[0]
+}
+
+@MainActor
+private func checkShortCommentPane(_ owner: WorkspaceWindow, _ id: UUID) {
+    let window = owner.window!
+    let tile = owner.paneView.tiles[id]!
+    let editor = owner.paneScroll(id)!
+    owner.performPaneAction(.split(id, .down))
+    owner.performPaneAction(.activate(id))
+    window.setContentSize(NSSize(width: 1_140, height: 400))
+    window.contentView?.layoutSubtreeIfNeeded()
+    let panel = owner.commentUI.panel
+    let replies = panel.subviews.compactMap { $0 as? NSScrollView }.first!
+    precondition(!panel.isHiddenOrHasHiddenAncestor && tile.commentHost.frame.height < 180)
+    precondition(replies.frame.height >= 20 && panel.composer.input.visibleRect.height >= 20)
+    precondition(editor.isHidden && panel.frame == tile.commentHost.bounds)
+    panel.close.performClick(nil)
+    precondition(!editor.isHidden && tile.commentHost.isHidden)
+}

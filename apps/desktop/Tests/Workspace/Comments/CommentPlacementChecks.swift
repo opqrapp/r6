@@ -137,7 +137,8 @@ private func checkCommentTracking() throws {
     ui.panel.composer.confirm()
     layout()
     let sourceLine = owner.detail.convert(editor.commentRects(for: anchor, near: nil)!.target, from: editor)
-    precondition(ui.isPopupOpen && !ui.panel.frame.intersects(sourceLine))
+    precondition(ui.isPopupOpen && !ui.panel.frame.intersects(sourceLine),
+                 "popup \(ui.panel.frame), line \(sourceLine), body \(owner.detail.body.frame), compact \(ui.panel.compactPopupHeight ?? 0)")
     precondition(ui.panel.composer.frame.height == ui.panel.composer.compactPopupHeight)
     precondition(input.visibleRect.height >= 22 && window.firstResponder === input)
 
@@ -158,10 +159,17 @@ private func checkCommentTracking() throws {
     ui.panel.expand.performClick(nil)
     layout()
     let current = scroll.documentView!.frame.height - scroll.contentView.bounds.minY
-    precondition(ui.isSidebarOpen && !ui.panel.atEnd && abs(current - previous) < 2)
+    precondition(ui.isDocumentOpen && !ui.panel.atEnd && abs(current - previous) < 2)
     window.setContentSize(NSSize(width: 630, height: 620))
     layout()
     let reading = scroll.contentView.bounds.minY
+    let tab = owner.paneLayout.activeTab!.id
+    try owner.openPaneTab(owner.currentID!)
+    precondition(!ui.isDocumentOpen)
+    owner.performPaneAction(.selectTab(tab))
+    layout()
+    precondition(ui.isDocumentOpen && ui.screen == .thread(id) && ui.panel.limit == 41)
+    precondition(abs(scroll.contentView.bounds.minY - reading) < 2, "다른 탭에서 돌아오면 읽던 답글을 보여야 합니다.")
     window.setContentSize(NSSize(width: 630, height: 490))
     layout()
     guard !ui.panel.atEnd, scroll.contentView.bounds.minY == reading else {

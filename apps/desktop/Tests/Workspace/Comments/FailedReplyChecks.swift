@@ -84,8 +84,6 @@ func checkFailedReplies(_ host: WorkspaceWindow, _ client: WorkspaceWindow, docu
     } catch is WorkspaceIssue {}
     try guest.discardFailedOperation(pending.id, in: gone)
     try await awaitComment { ui.screen == .list }
-    ui.panel.filters.selectedSegment = CommentFilter.open.rawValue
-    ui.panel.filters.sendAction(ui.panel.filters.action, to: ui.panel.filters.target)
     guard hasDraft(ui.panel) else { throw WorkspaceIssue("전송 취소로 작성 중이던 다른 답글도 사라졌습니다.") }
     ui.open(live)
     guard input.string == "이어 쓸 답글", try guest.threads(threadID: gone).isEmpty,

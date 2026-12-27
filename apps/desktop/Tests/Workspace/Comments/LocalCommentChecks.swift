@@ -129,15 +129,13 @@ private func checkCommentOrder(document: String, anchor: CommentAnchor) throws {
     var a = try root(first, seq: 1)
     let b = try root(second, seq: 2)
     func expect(_ order: [String]) {
-        for filter in [CommentFilter.open, .inbox] {
-            precondition(filter.conversations([a, b], here: [a, b]).map(\.id) == order)
-        }
+        precondition(CommentFilter.open.conversations([a, b]).map(\.id) == order)
     }
     expect([second, first])
     let response = CommentOperation(id: reply, threadID: first, documentID: document, body: "답글")
     var pending = a
     try pending.apply(event(0, response), delivery: .pending, seen: true)
-    precondition(CommentFilter.open.conversations([], here: [b, pending]).first?.id == first)
+    precondition(CommentFilter.open.conversations([b, pending]).first?.id == first)
     try a.apply(event(3, response), delivery: .sent, seen: false)
     expect([first, second])
     let deletion = CommentOperation(id: UUID().uuidString, threadID: first, documentID: document,

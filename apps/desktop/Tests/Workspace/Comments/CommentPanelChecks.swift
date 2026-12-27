@@ -24,7 +24,6 @@ func checkCommentPanel() throws {
     let ui = owner.commentUI
     let panel = ui.panel
     let input = panel.composer.input
-    checkAppFont(panel.filters.font, size: NSFont.systemFontSize, hangul: "NanumSquareNeo-bRg")
     checkAppFont(panel.resolve.font, size: 12, hangul: "NanumSquareNeo-cBd")
     checkAppFont(panel.more("댓글 더 보기").font, size: NSFont.systemFontSize, hangul: "NanumSquareNeo-bRg")
     let log = owner.syncUI.comments
@@ -65,19 +64,19 @@ func checkCommentPanel() throws {
         throw WorkspaceIssue("아직 저장하지 않은 문장에 댓글을 달지 못했습니다.")
     }
     precondition(input.string.isEmpty && !panel.composer.send.isEnabled && editor.string == text)
-    precondition(ui.isPopupOpen && !ui.isSidebarOpen)
+    precondition(ui.isPopupOpen && !ui.isDocumentOpen)
     precondition(panel.back.superview === panel && panel.resolve.superview === panel)
-    precondition(owner.rail.comments.toolTip?.hasPrefix("댓글 1개") == true)
+    precondition(owner.paneView.tiles[owner.paneLayout.activePane!]?.commentButton.title == "댓글 1")
     input.insertText("아직 쓰는 답글", replacementRange: here)
     try owner.openDocument(other.id)
-    precondition(ui.screen == .list && panel.isHidden && !ui.isPopupOpen && !ui.isSidebarOpen)
+    precondition(ui.screen == .list && panel.isHidden && !ui.isPopupOpen && !ui.isDocumentOpen)
     try owner.openDocument(document.id)
     precondition(panel.isHidden)
     ui.open(thread.id, fromText: true)
     precondition(ui.isPopupOpen && ui.screen == .thread(thread.id) && input.string == "아직 쓰는 답글")
     window.makeFirstResponder(input)
     input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
-    precondition(panel.isHidden && ui.screen == .list && !ui.isSidebarOpen)
+    precondition(panel.isHidden && ui.screen == .list && !ui.isDocumentOpen)
     ui.open(thread.id, fromText: true)
     precondition(ui.isPopupOpen && input.string == "아직 쓰는 답글")
     window.makeFirstResponder(input)
@@ -111,41 +110,41 @@ func checkCommentPanel() throws {
     guard let saved = try log.threads().first, !saved.received,
           saved.messages.first == edited else { throw SyncFailure.invalid }
     panel.resolve.performClick(nil)
-    guard ui.screen == .list, panel.isHidden, !ui.isPopupOpen, !ui.isSidebarOpen,
+    guard ui.screen == .list, panel.isHidden, !ui.isPopupOpen, !ui.isDocumentOpen,
           try log.threads().first?.resolved == true else {
         throw WorkspaceIssue("해결한 대화의 팝업이 닫히지 않았습니다.")
     }
     owner.toggleComments(nil)
-    precondition(ui.isSidebarOpen && ui.screen == .list && panel.composer.isHidden)
-    panel.filters.selectedSegment = CommentFilter.resolved.rawValue
-    panel.filters.sendAction(panel.filters.action, to: panel.filters.target)
+    precondition(ui.isDocumentOpen && ui.screen == .list && panel.composer.isHidden)
+    panel.resolvedSection(count: 1).performClick(nil)
+    precondition(panel.showsResolved)
     ui.open(thread.id)
     precondition(panel.composer.isHidden)
     panel.resolve.performClick(nil)
     precondition(!panel.composer.isHidden && ui.screen == .thread(thread.id))
     try owner.openDocument(other.id)
-    precondition(ui.isSidebarOpen && ui.screen == .list && panel.composer.isHidden)
+    precondition(!ui.isDocumentOpen && ui.screen == .list && panel.isHidden)
     try owner.openDocument(document.id)
+    owner.toggleComments(nil)
     ui.open(thread.id, fromText: true)
-    precondition(ui.isSidebarOpen && !ui.isPopupOpen && ui.screen == .thread(thread.id))
-    let header = panel.back.superview as! SidebarPanelHeader
-    precondition(header.grip.mode == .comments && panel.resolve.superview === header)
+    precondition(ui.isDocumentOpen && !ui.isPopupOpen && ui.screen == .thread(thread.id))
+    precondition(panel.resolve.superview === panel && panel.back.superview === panel)
     precondition(input.string == "보존할 초안")
-    owner.rail.explorer.performClick(nil)
-    precondition(owner.visiblePanel == .pins && ui.screen == .list && panel.isHidden && ui.hasDrafts)
-    owner.rail.comments.performClick(nil)
-    precondition(ui.screen == .list && !panel.isHidden && owner.visiblePanel == .comments)
+    owner.showPanel(.pins)
+    precondition(owner.visiblePanel == .pins && ui.screen == .thread(thread.id) && !panel.isHidden && ui.hasDrafts)
+    owner.showPanel(.comments)
+    precondition(ui.screen == .thread(thread.id) && !panel.isHidden && owner.visiblePanel == .comments)
     ui.open(thread.id)
     precondition(input.string == "보존할 초안" && window.firstResponder === input)
     panel.resolve.performClick(nil)
-    precondition(ui.isSidebarOpen && ui.screen == .list && panel.composer.isHidden)
+    precondition(ui.isDocumentOpen && ui.screen == .list && panel.composer.isHidden)
     ui.open(thread.id)
     panel.resolve.performClick(nil)
     window.setContentSize(NSSize(width: 630, height: 340))
     window.contentView?.layoutSubtreeIfNeeded()
-    checkCommentSidebar(owner)
+    checkDocumentHost(owner)
     ui.reveal(anchor)
-    precondition(ui.isSidebarOpen && window.firstResponder === owner.editor)
+    precondition(ui.isDocumentOpen && window.firstResponder === owner.editor)
     precondition(panel.composer.frame.maxY <= panel.bounds.height && panel.composer.frame.minY > 45)
     panel.close.performClick(nil)
     precondition(panel.isHidden && window.firstResponder === owner.editor)
@@ -161,15 +160,13 @@ func checkCommentPanel() throws {
 }
 
 @MainActor
-private func checkCommentSidebar(_ owner: WorkspaceWindow) {
+private func checkDocumentHost(_ owner: WorkspaceWindow) {
     let comments = owner.commentUI.panel
-    precondition(owner.visiblePanel == .comments && owner.rail.comments.state == .on)
-    precondition(owner.panel.tree.isHidden && comments.superview === owner.panel)
-    let body = owner.panel.bounds.divided(atDistance: SidebarColumn.headerHeight, from: .minYEdge).remainder
-    precondition(comments.close.isHidden && comments.frame == body && comments.frame.width >= 180)
+    let tile = owner.paneView.tiles[owner.paneLayout.activePane!]!
+    precondition(comments.superview === tile.commentHost && !comments.close.isHidden)
+    precondition(comments.frame == tile.commentHost.bounds && comments.frame.width >= 180)
+    precondition(!tile.commentHost.isHidden && tile.commentButton.isHidden)
     precondition(owner.detail.body.frame == owner.detail.bounds)
-    let content = owner.detail.convert(owner.detail.bounds, to: nil)
-    precondition(content.maxX <= comments.convert(comments.bounds, to: nil).minX)
 }
 
 @MainActor
@@ -185,7 +182,7 @@ private func checkNewCommentPopup(_ owner: WorkspaceWindow, selection: NSRange, 
 
     owner.addComment(nil)
     owner.window?.contentView?.layoutSubtreeIfNeeded()
-    precondition(ui.isPopupOpen && !ui.isSidebarOpen && ui.screen == .new(anchor))
+    precondition(ui.isPopupOpen && !ui.isDocumentOpen && ui.screen == .new(anchor))
     precondition(!panel.isHidden && ui.shortcut.isHidden && panel.frame.intersects(body.frame))
     precondition(body.frame.width == width && owner.validateMenuItem(menu) && menu.title == openTitle)
     input.insertText("처음 쓰는 초안", replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -197,16 +194,19 @@ private func checkNewCommentPopup(_ owner: WorkspaceWindow, selection: NSRange, 
 
     owner.rail.comments.performClick(nil)
     owner.window?.contentView?.layoutSubtreeIfNeeded()
-    precondition(ui.isSidebarOpen && !ui.isPopupOpen && ui.screen == .list && !panel.isHidden)
+    precondition(!ui.isDocumentOpen && ui.isPopupOpen && owner.isPanelVisible(.comments))
+    precondition(input.string == "처음 쓰는 초안" && ui.screen == .new(anchor))
+    owner.toggleComments(nil)
+    owner.window?.contentView?.layoutSubtreeIfNeeded()
     precondition(body.frame.width == width && owner.validateMenuItem(menu) && menu.title != openTitle)
-    checkCommentSidebar(owner)
+    checkDocumentHost(owner)
     owner.editor?.setSelectedRange(selection)
     owner.addComment(nil)
-    precondition(ui.isSidebarOpen && !ui.isPopupOpen && ui.screen == .new(anchor))
+    precondition(ui.isDocumentOpen && !ui.isPopupOpen && ui.screen == .new(anchor))
     precondition(input.string == "처음 쓰는 초안")
     owner.toggleComments(nil)
     owner.window?.contentView?.layoutSubtreeIfNeeded()
-    precondition(panel.isHidden && ui.screen == .list && body.frame.width > width)
+    precondition(panel.isHidden && ui.screen == .list && body.frame.width == width)
     owner.editor?.setSelectedRange(selection)
     owner.addComment(nil)
     precondition(ui.isPopupOpen && input.string == "처음 쓰는 초안")
@@ -216,14 +216,14 @@ private func checkNewCommentPopup(_ owner: WorkspaceWindow, selection: NSRange, 
     precondition(!panel.expand.isHidden && !panel.close.isHidden && owner.window?.firstResponder === input)
     panel.expand.performClick(nil)
     owner.window?.contentView?.layoutSubtreeIfNeeded()
-    precondition(ui.isSidebarOpen && !ui.isPopupOpen && ui.screen == .new(anchor))
+    precondition(ui.isDocumentOpen && !ui.isPopupOpen && ui.screen == .new(anchor))
     precondition(panel.expand.isHidden)
-    checkCommentSidebar(owner)
+    checkDocumentHost(owner)
     precondition(input.string == "처음 쓰는 초안" && input.selectedRange() == selectedWords)
     precondition(owner.window?.firstResponder === input)
     checkMovedCommentDraft(owner)
     panel.close.performClick(nil)
-    precondition(panel.isHidden && ui.screen == .list && !ui.isSidebarOpen)
+    precondition(panel.isHidden && ui.screen == .list && !ui.isDocumentOpen)
     owner.editor?.setSelectedRange(selection)
     owner.addComment(nil)
     precondition(ui.isPopupOpen && !panel.expand.isHidden && ui.screen == .new(anchor))
