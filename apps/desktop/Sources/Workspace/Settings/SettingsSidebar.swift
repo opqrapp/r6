@@ -11,10 +11,8 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     let motion = WorkspaceButton(checkboxWithTitle: "편집기 이동 효과", target: nil, action: nil)
     let explorer = SettingsDetailButton("탐색기 배치", symbol: "sidebar.right")
     let sync = SettingsDetailButton("동기화", symbol: "arrow.triangle.2.circlepath")
-    #if R6_RELEASE
-    private let updates = ExplorerHeader(title: "업데이트")
-    private let automatic = WorkspaceButton(checkboxWithTitle: "업데이트 자동 설치", target: nil, action: nil)
-    #endif
+    private let app = ExplorerHeader(title: "앱")
+    let release = SettingsDetailButton("업데이트 및 서버", symbol: "arrow.down.circle")
     private var sections: [(ExplorerHeader, [NSButton])] = []
     private weak var anchor: SettingsDetailButton?
     private weak var syncDetails: SyncSettings?
@@ -39,11 +37,8 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
         motion.action = #selector(changeCheckbox(_:))
         explorer.action = #selector(showExplorer)
         sync.action = #selector(showSync)
-        sections = [(display, [night, motion]), (workspace, [explorer, sync])]
-        #if R6_RELEASE
-        automatic.action = #selector(changeCheckbox(_:))
-        sections.append((updates, [automatic]))
-        #endif
+        release.action = #selector(showRelease)
+        sections = [(display, [night, motion]), (workspace, [explorer, sync]), (app, [release])]
         for (header, buttons) in sections {
             header.onToggle = { [weak self, weak header] in
                 guard let self, let header else { return }
@@ -73,10 +68,6 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     @objc func refresh() {
         night.state = AppSettings.nightTheme ? .on : .off
         motion.state = AppSettings.editorMotion ? .on : .off
-        #if R6_RELEASE
-        automatic.state = AppUpdates.shared.installsAutomatically ? .on : .off
-        automatic.isEnabled = AppUpdates.shared.canInstallAutomatically
-        #endif
         for (header, buttons) in sections {
             for button in buttons { button.isHidden = !header.expanded }
         }
@@ -150,9 +141,19 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
         let enabled = button.state == .on
         if button === night { AppSettings.nightTheme = enabled }
         if button === motion { AppSettings.editorMotion = enabled }
-        #if R6_RELEASE
-        if button === automatic { AppUpdates.shared.installsAutomatically = enabled }
-        #endif
+    }
+
+    @objc private func showRelease() {
+        let body = ReleaseSettings()
+        body.onChangeServer = { [weak self] target in
+            self?.dismissPopover()
+            (NSApp.delegate as? WorkspaceApplication)?.switchServer(to: target)
+        }
+        body.onCheck = { [weak self] in
+            self?.dismissPopover()
+            AppUpdates.shared.checkForUpdates()
+        }
+        show(body, for: release, focus: body.subscription)
     }
 
     @objc private func showExplorer() {

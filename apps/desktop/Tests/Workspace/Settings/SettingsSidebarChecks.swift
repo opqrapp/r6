@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkSettingsSidebar(in directory: URL) throws {
     checkExplorerSettings()
+    checkReleaseSettings()
     let store = try WorkspaceStore(url: directory.appendingPathComponent("설정.r6workspace"), create: true)
     defer { clearNavigationHistory(store) }
     let document = try store.create(.document, name: "원고", parent: nil)
@@ -40,6 +41,14 @@ func checkSettingsSidebar(in directory: URL) throws {
     settings.popover.performClose(nil)
     precondition(window.firstResponder === settings.explorer && !settings.explorer.expanded)
     checkDetailFocusRing(settings.explorer)
+    settings.release.performClick(nil)
+    precondition(settings.release.expanded && settings.popover.isShown)
+    let detail = settings.popover.contentViewController as! SettingsDetail
+    let development = detail.body as! ReleaseSettings
+    precondition(!development.server.isEnabled && !development.subscription.isEnabled)
+    precondition(!development.check.isEnabled && !development.automatic.isEnabled)
+    precondition(settings.release.frame.maxY <= settings.bounds.maxY)
+    settings.popover.performClose(nil)
     openExplorer()
     checkDisplaySettings(settings, editor: owner.editor!)
     openExplorer()
@@ -129,6 +138,7 @@ private func checkSyncSettings(in directory: URL) throws {
     owner.syncUI.button.performClick(nil)
     let settings = owner.panel.settings
     precondition(owner.visiblePanel == .settings && settings.sync.expanded)
+    precondition(settings.release.frame.maxY <= settings.bounds.maxY)
     let detail = settings.popover.contentViewController as! SettingsDetail
     let body = detail.body as! SyncSettings
     precondition(!body.toggle.isEnabled && !body.download.isEnabled)
