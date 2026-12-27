@@ -361,8 +361,12 @@ final class CommentController: NSObject {
 
     func reveal(_ anchor: CommentAnchor) {
         owner.detail.presence.interact()
-        guard owner.editor?.revealComment(anchor) == true else { NSSound.beep(); render(); return }
-        owner.window?.makeFirstResponder(owner.editor)
+        guard let editor = owner.editor, editor.revealComment(anchor) else { NSSound.beep(); render(); return }
+        if isDocumentOpen && editor.isHiddenOrHasHiddenAncestor {
+            close()
+            editor.scrollRangeToVisible(editor.selectedRange())
+        }
+        owner.window?.makeFirstResponder(editor)
     }
 
     func updateTiles() {

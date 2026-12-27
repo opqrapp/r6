@@ -107,7 +107,9 @@ private func checkShortCommentPane(_ owner: WorkspaceWindow, _ id: UUID, below d
     let panel = owner.commentUI.panel
     let replies = panel.subviews.compactMap { $0 as? NSScrollView }.first!
     precondition(!panel.isHiddenOrHasHiddenAncestor && tile.commentHost.frame.height < 180)
-    precondition(replies.frame.height >= 20 && panel.composer.input.visibleRect.height >= 20)
+    let detail = "패널 높이 \(panel.bounds.height), 대화 높이 \(replies.frame.height), " +
+        "입력 가시 높이 \(panel.composer.input.visibleRect.height), 입력 전체 높이 \(panel.composer.frame.height)"
+    precondition(replies.frame.height >= 20 && panel.composer.input.visibleRect.height >= 20, detail)
     precondition(editor.isHidden && panel.frame == tile.commentHost.bounds)
     panel.close.performClick(nil)
     precondition(!editor.isHidden && tile.commentHost.isHidden)

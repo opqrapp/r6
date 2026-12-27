@@ -205,8 +205,9 @@ extension WorkspaceWindow {
         }
         assert(layout.tabIDs.allSatisfy { panes.contents[$0] != nil })
         paneView.render(in: self)
-        window?.initialFirstResponder = content.editor
-        if focusEditor && window?.firstResponder !== content.editor { window?.makeFirstResponder(content.editor) }
+        let responder = content.editor.isHiddenOrHasHiddenAncestor ? nil : content.editor
+        window?.initialFirstResponder = responder
+        if focusEditor && window?.firstResponder !== responder { window?.makeFirstResponder(responder) }
         guard changed else { return }
         sidebar.activateDocument(content.session.id)
         panel.render()

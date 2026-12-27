@@ -197,6 +197,12 @@ final class CommentPanel: NSView {
         card.stroke()
     }
 
+    private var messageLine: CGFloat { scroll.isHidden ? 0 : 20 }
+    private var warningInTitle: Bool {
+        !isPopup && !warning.isHidden && !composer.isHidden &&
+            bounds.height < headerHeight + warningHeight + composer.compactPaneHeight + messageLine
+    }
+
     private func layoutTitle(_ w: CGFloat, narrow: Bool) {
         let y: CGFloat = isPopup ? 5 : 4
         back.frame = NSRect(x: narrow ? 4 : 7, y: y, width: 26, height: 25)
@@ -210,6 +216,11 @@ final class CommentPanel: NSView {
         let x: CGFloat = back.isHidden ? 16 : (narrow ? 32 : 38)
         let end = resolve.isHidden ? trailing : resolve.frame.minX
         heading.frame = NSRect(x: x, y: y + (isPopup ? 4 : 2), width: max(0, end - x - 4), height: 23)
+        heading.isHidden = warningInTitle
+        if warningInTitle {
+            retry.frame = NSRect(x: end - 30, y: y, width: 26, height: 25)
+            warning.frame = NSRect(x: x, y: y + 2, width: max(0, retry.frame.minX - x), height: 22)
+        }
     }
 
     override func layout() {
@@ -221,16 +232,19 @@ final class CommentPanel: NSView {
         if !composer.isHidden {
             let inset: CGFloat = isPopup ? 6 : (narrow ? 8 : 14)
             let width = max(0, w - 2 * inset)
-            let available = max(0, bottom - headerHeight - warningHeight - bottomInset - 6)
+            let top = headerHeight + (warningInTitle ? 0 : warningHeight)
+            let available = max(0, bottom - top - bottomInset - 6)
             let hint = composer.hintRowHeight(for: width)
             composer.fitSuggestions(in: available - hint)
-            let compact = available < 134 ? composer.compactPopupHeight : nil
-            let height = isPopup ? inputHeight : min(available, compact ?? (inputHeight + hint))
+            let height = isPopup ? inputHeight : composer.paneHeight(in: available, hint: hint)
+            // Give up padding before the last visible line of the conversation.
+            let minimum = top + min(messageLine, max(0, bottom - top - height))
             bottom -= height + bottomInset
+            if !isPopup { bottom = max(minimum, bottom) }
             composer.frame = NSRect(x: inset, y: bottom, width: width, height: height)
-            if !isPopup { bottom -= 6 }
+            if !isPopup { bottom = max(minimum, bottom - 6) }
         }
-        if !warning.isHidden {
+        if !warning.isHidden && !warningInTitle {
             bottom -= warningHeight
             warning.frame = NSRect(x: 16, y: bottom + 4, width: w - 54, height: 22)
             retry.frame = NSRect(x: w - 38, y: bottom + 1, width: 26, height: 25)

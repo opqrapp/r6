@@ -166,7 +166,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         if current != nil {
             paneView.render(in: self)
             updateStatus()
-        }
+        } else { commentUI.updateTiles() }
         if selectID != nil { panel.list.deselectAll(nil) }
         if !store.hasPendingWrite { updateNavigation() }
         findContentChanged()
