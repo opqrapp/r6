@@ -1,7 +1,31 @@
 import AppKit
 
 @MainActor
+func checkEditorFonts(in editor: OutlineEditor) {
+    let sample = "r6한" as CFString
+    func check(_ style: RowStyle, _ size: CGFloat, _ name: String) {
+        let font = editor.font(for: style)
+        let latin = CTFontCreateForString(font, sample, CFRange(location: 0, length: 2)) as NSFont
+        let hangul = CTFontCreateForString(font, sample, CFRange(location: 2, length: 1)) as NSFont
+        precondition(latin.familyName == NSFont.systemFont(ofSize: size).familyName && latin.pointSize == size)
+        precondition(hangul.fontName == name && hangul.pointSize == size, "\(style) 한글 글꼴 오류 \(hangul)")
+    }
+    for style in [RowStyle.normal, .quote, .numbered, .unchecked, .checked] {
+        check(style, 18, "NanumSquareNeo-bRg")
+    }
+    check(.heading1, 32, "NanumSquareNeo-dEb")
+    check(.heading2, 28, "NanumSquareNeo-dEb")
+    check(.heading3, 25, "NanumSquareNeo-cBd")
+    check(.heading4, 22, "NanumSquareNeo-cBd")
+    check(.heading5, 20, "NanumSquareNeo-cBd")
+    check(.heading6, 18, "NanumSquareNeo-cBd")
+    precondition(editor.font(for: .code) == .monospacedSystemFont(ofSize: 16, weight: .regular))
+    print("편집기 한글·영문·숫자·코드 글꼴 검사 통과")
+}
+
+@MainActor
 func checkRowFormatting() throws {
+    checkEditorFonts(in: editor)
     try checkTrailingParagraphBreak()
     try checkReusedFoldIDs()
     try checkFoldedOutdent()

@@ -40,6 +40,7 @@ final class AuditEditor: OutlineEditor {
 }
 
 let app = NSApplication.shared
+try registerEditorTestFonts()
 app.setActivationPolicy(.prohibited)
 let frame = NSRect(x: 0, y: 0, width: 760, height: 640)
 let window = AuditWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)

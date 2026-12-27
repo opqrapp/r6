@@ -65,7 +65,10 @@ collect_swift_sources() {
             append_swift_directory packages/outline-swift/Tests
             append_swift_directory apps/desktop/Tests
             ;;
-        audit) append_swift_directory apps/desktop/Tests/EditingAudit ;;
+        audit)
+            append_swift_directory apps/desktop/Tests/Support
+            append_swift_directory apps/desktop/Tests/EditingAudit
+            ;;
         replay) sources+=("$2") ;;
         *) echo "알 수 없는 Swift 빌드 대상: $1" >&2; return 2 ;;
     esac
