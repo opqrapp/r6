@@ -8,7 +8,7 @@ struct DocumentLink: Equatable {
     let row: String?
     let server: SyncServer?
 
-    private static var scheme: String {
+    static var scheme: String {
         let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
         let schemes = types?.first?["CFBundleURLSchemes"] as? [String]
         return schemes?.first ?? "r6-dev"

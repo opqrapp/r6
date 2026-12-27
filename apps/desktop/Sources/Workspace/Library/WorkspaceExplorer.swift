@@ -76,12 +76,12 @@ extension WorkspaceApplication {
                 var cacheFailure: Error?
                 try await library.refresh(onCacheFailure: { cacheFailure = $0 })
                 try requireCurrent(library)
-                if background && cacheFailure == nil &&
-                    before == (library.profile, library.available, library.trash, library.offline) {
-                    return
+                if !background || cacheFailure != nil ||
+                    before != (library.profile, library.available, library.trash, library.offline) {
+                    try applyCatalog(library, reload: !background)
                 }
-                try applyCatalog(library, reload: !background)
                 if manual, let cacheFailure { report(cacheFailure) }
+                try await refreshInvitations(library, background: background)
             } catch {
                 guard !Task.isCancelled, current === library else { return }
                 if !background { updateExplorers(library) }

@@ -62,7 +62,9 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
             switchServer(to: target, forLink: true)
             return
         }
-        let supported = urls.lazy.filter { $0.isFileURL || DocumentLink($0) != nil }
+        let supported = urls.lazy.filter {
+            $0.isFileURL || DocumentLink($0) != nil || InvitationFocus.matches($0)
+        }
         queued.append(contentsOf: supported.prefix(max(0, 32 - queued.count)))
         if current == nil { session.showLogin() } else { processOpenRequests() }
     }
@@ -97,6 +99,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         do {
             let library = try WorkspaceLibrary(api: api, profile: profile, offline: session.isOffline)
             self.library = library
+            if windows.isEmpty && queued.isEmpty && library.copies.isEmpty { library.invitationFocus = .firstLogin }
             library.onMembershipLoss = { [weak self, weak library] ids in
                 guard let self, let library, current === library else { return }
                 closeRevokedSpaces(ids)

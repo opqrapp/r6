@@ -24,10 +24,28 @@ extension WorkspaceApplication {
                 let group = try await api.createOrganization(name: name)
                 try requireCurrent(library)
                 try await library.recordMembership(group, joined: true)
-            case .add(let email, let group):
+            case .invite(let email, let message, let group):
                 try check(group, role: "admin")
-                let members = try await api.addOrganizationMember(email, to: group.id)
-                try showRoster(members, group: group, library: library)
+                let sent = try await api.inviteOrganizationMember(email, message: message, to: group.id)
+                try showInvitation(sent, replacing: nil, in: group, library: library)
+            case .resend(let invitation, let group):
+                try check(group, role: "admin")
+                guard invitation.organizationID == group.id else { throw AccountError.invalid }
+                let sent = try await api.resendInvitation(invitation)
+                try showInvitation(sent, replacing: invitation, in: group, library: library)
+            case .cancel(let invitation, let group):
+                try check(group, role: "admin")
+                guard invitation.organizationID == group.id else { throw AccountError.invalid }
+                try await api.cancelInvitation(invitation)
+                try showInvitation(nil, replacing: invitation, in: group, library: library)
+            case .accept(let invitation):
+                guard library.invitations.contains(invitation) else { throw AccountError.invalid }
+                try await acceptOrganizationInvitation(invitation, from: owner, library: library)
+            case .decline(let invitation):
+                guard library.invitations.contains(invitation) else { throw AccountError.invalid }
+                try await api.declineInvitation(invitation)
+                try requireCurrent(library)
+                library.invitations.removeAll { $0.id == invitation.id }
             case .remove(let member, let group):
                 try check(group, role: "admin")
                 guard member.role == "member" else { throw AccountError.invalid }
@@ -59,15 +77,23 @@ extension WorkspaceApplication {
             try requireCurrent(library)
             // Another session may have already added or removed this person.
             switch change {
-            case .add(_, let group), .remove(_, let group), .leave(let group), .delete(let group),
-                 .agent(_, let group):
+            case .invite(_, _, let group), .resend(_, let group), .cancel(_, let group),
+                 .remove(_, let group), .leave(let group), .delete(let group), .agent(_, let group):
                 for window in windows {
                     window.panel.organizations.reloadMembers(of: group, library: library)
                 }
-            case .create: break
+            case .create, .accept, .decline: break
             }
             refreshExplorer(library)
             throw error
+        }
+    }
+
+    private func showInvitation(_ next: OrganizationInvitation?, replacing old: OrganizationInvitation?,
+                                in group: AccountOrganization, library: WorkspaceLibrary) throws {
+        try requireCurrent(library)
+        for owner in windows {
+            owner.panel.organizations.updateInvitation(next, replacing: old, in: group, library: library)
         }
     }
 

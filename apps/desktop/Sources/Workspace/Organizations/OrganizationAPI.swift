@@ -43,21 +43,6 @@ extension AccountAPI {
         return try await checkedOrganizationMembers(organizationRequest("GET", path: path))
     }
 
-    func addOrganizationMember(_ email: String, to organizationID: String) async throws -> [OrganizationMember] {
-        let path = try organizationPath(organizationID) + "/members"
-        let address = try Self.invitationEmail(email)
-        do {
-            let data = try await organizationRequest("PUT", path: path, body: ["email": address])
-            let members = try checkedOrganizationMembers(data)
-            guard members.contains(where: {
-                $0.role == "member" && $0.email.caseInsensitiveCompare(address) == .orderedSame
-            }) else { throw AccountError.invalid }
-            return members
-        } catch AccountError.rejected(409) {
-            throw WorkspaceIssue("이미 조직에 속한 사람이거나 이메일로 계정을 확인할 수 없습니다.")
-        }
-    }
-
     func removeOrganizationMember(_ userID: String, from organizationID: String) async throws -> [OrganizationMember] {
         guard userID != self.userID else { throw AccountError.invalid }
         let path = try organizationPath(organizationID, member: userID)
@@ -84,8 +69,6 @@ extension AccountAPI {
             return try await send(method, path: path, body: data)
         } catch AccountError.notFound where method == "POST" {
             throw WorkspaceIssue("현재 서버에서는 조직을 만들 수 없습니다.")
-        } catch AccountError.notFound where method == "PUT" {
-            throw WorkspaceIssue("초대할 계정이나 조직을 찾을 수 없습니다. 조직 목록을 새로 고친 뒤 상대방의 로그인 이메일을 확인하세요.")
         } catch AccountError.notFound {
             throw WorkspaceIssue("조직이나 멤버를 찾을 수 없거나 접근 권한이 없습니다.")
         } catch AccountError.rejected(403) {
