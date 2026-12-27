@@ -12,7 +12,8 @@ func checkBlockRanges() throws {
         try tree.setText(body.codeLines, at: index)
     }
     let source = try tree.data()
-    let flat = tree.rows.map(\.storedText).joined(separator: "\n") as NSString
+    let flat = tree.rows.map(\.storedText).joined(separator: "\n")
+    let count = flat.utf16.count
     let motion = view.allowsMotion
     view.allowsMotion = false
     defer { view.allowsMotion = motion }
@@ -35,7 +36,7 @@ func checkBlockRanges() throws {
 
     func replace(_ range: NSRange, with value: String) throws {
         let input = value.replacingOccurrences(of: "\r\n", with: "\n")
-        let expected = flat.replacingCharacters(in: range, with: input)
+        let expected = (flat as NSString).replacingCharacters(in: range, with: input)
         let caret = range.location + input.utf16.count
         try view.load(source)
         view.setSelectedRange(range)
@@ -51,7 +52,7 @@ func checkBlockRanges() throws {
 
     func edit(_ first: NSRange, _ last: NSRange, value: String) throws {
         let input = value.replacingOccurrences(of: "\r\n", with: "\n")
-        let expected = NSMutableString(string: flat as String)
+        let expected = NSMutableString(string: flat)
         expected.deleteCharacters(in: last)
         expected.replaceCharacters(in: first, with: input)
         let ranges = [first, last]
@@ -74,9 +75,9 @@ func checkBlockRanges() throws {
     var single = 0, multiple = 0
     func checkPairs(startingWith first: NSRange) throws {
         let end = NSMaxRange(first)
-        guard first.length <= 5, end + 1 < flat.length else { return }
-        for next in (end + 1)..<flat.length {
-            for length in 1...min(4, flat.length - next) {
+        guard first.length <= 5, end + 1 < count else { return }
+        for next in (end + 1)..<count {
+            for length in 1...min(4, count - next) {
                 let last = NSRange(location: next, length: length)
                 try autoreleasepool {
                     try edit(first, last, value: "")
@@ -87,8 +88,8 @@ func checkBlockRanges() throws {
             }
         }
     }
-    for start in 0..<flat.length {
-        for end in (start + 1)...flat.length {
+    for start in 0..<count {
+        for end in (start + 1)...count {
             let range = NSRange(location: start, length: end - start)
             try autoreleasepool {
                 try replace(range, with: "한")
