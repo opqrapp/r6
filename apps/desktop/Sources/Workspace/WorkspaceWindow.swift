@@ -81,6 +81,8 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
+        // The tab bar handles window drags only from its empty space.
+        window.isMovable = false
         updateName(source?.displayName ?? store.name)
         window.contentMinSize = NSSize(width: 630, height: 340)
         sidebarItem = detail.install(in: window, for: self)
@@ -121,7 +123,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         showEmpty(message)
     }
 
-    private func showEmpty(_ message: String) {
+    func showEmpty(_ message: String) {
         body.subviews.forEach { $0.removeFromSuperview() }
         detail.presence.didShowDocument()
         window?.initialFirstResponder = nil

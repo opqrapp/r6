@@ -18,6 +18,15 @@ extension WorkspaceWindow {
     @objc fileprivate func runPaneCommand(_ sender: NSMenuItem) {
         (sender as? PaneMenuItem)?.perform?(self)
     }
+
+    @objc func moveTabBetweenWindows(_ sender: NSMenuItem) {
+        guard let tab = paneLayout.activeTab, let frame = window?.frame else { return }
+        if movesWindowOnTabDrag, let primary = panes.primary {
+            transferTab(tab.id, to: primary, at: primary.paneLayout.tabs.endIndex)
+        } else {
+            detachTab(tab.id, at: CGPoint(x: frame.midX, y: frame.maxY - 72))
+        }
+    }
 }
 
 extension NSMenu {
@@ -29,6 +38,12 @@ extension NSMenu {
         addItem(item)
     }
 
+    func addTabWindowCommand(for owner: WorkspaceWindow? = nil) {
+        let item = addItem(withTitle: "탭을 새 창으로 이동",
+                           action: #selector(WorkspaceWindow.moveTabBetweenWindows(_:)), keyEquivalent: "")
+        item.target = owner
+    }
+
     func installPaneCommands() {
         func active(_ title: String, _ key: String = "", _ action: @escaping @MainActor (UUID) -> PaneAction) {
             paneCommand(title, key) { owner in
@@ -36,6 +51,7 @@ extension NSMenu {
             }
         }
         paneCommand("새 탭…", "t") { $0.performPaneAction(.newTab) }
+        addTabWindowCommand()
         paneCommand("닫은 패널 다시 열기", "t", [.command, .shift]) { $0.performPaneAction(.reopen) }
         paneCommand("탭 닫기") { owner in
             if let id = owner.paneLayout.activeTab?.id { owner.performPaneAction(.closeTab(id)) }

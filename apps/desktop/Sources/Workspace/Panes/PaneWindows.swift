@@ -19,10 +19,13 @@ extension WorkspaceWindow {
         editor?.endTypingGroup()
     }
 
-    private var canMoveTab: Bool {
+    var canMoveTab: Bool {
         !importing && !panes.switching && window?.attachedSheet == nil &&
             window?.isExcludedFromWindowsMenu == false && paneWindows.contains { $0 === self }
     }
+
+    // The primary is also the workspace's landing window, even when its last tab is torn off.
+    var movesWindowOnTabDrag: Bool { panes.primary !== self && paneLayout.tabs.count == 1 }
 
     func canTransferTab(to target: WorkspaceWindow) -> Bool {
         self !== target && panes === target.panes && store === target.store &&
@@ -33,7 +36,7 @@ extension WorkspaceWindow {
     func detachTab(_ id: UUID, at point: CGPoint) -> WorkspaceWindow? {
         guard canMoveTab, let primary = panes.primary, let window,
               point.x.isFinite, point.y.isFinite, paneLayout.tabs.contains(where: { $0.id == id }) else { return nil }
-        if paneLayout.tabs.count == 1 {
+        if movesWindowOnTabDrag {
             if !window.styleMask.contains(.fullScreen) { positionTabWindow(at: point) }
             return self
         }
@@ -58,29 +61,30 @@ extension WorkspaceWindow {
         target.window?.setFrame(window.frame, display: false)
         target.window?.contentView?.layoutSubtreeIfNeeded()
         target.refreshPaneChrome()
-        guard transferTab(id, to: target, at: 0) else {
+        guard transferTab(id, to: target, at: 0, creatingWindow: true) else {
             target.close()
             return nil
         }
-        target.positionTabWindow(at: point, revealing: paneView)
+        target.positionTabWindow(at: point, revealing: paneView.tabBar)
         target.window?.makeKeyAndOrderFront(nil)
         return target
     }
 
     // Validate both layouts before touching the responder chain or moving a scroll view.
     @discardableResult
-    func transferTab(_ id: UUID, to target: WorkspaceWindow, at index: Int) -> Bool {
+    func transferTab(_ id: UUID, to target: WorkspaceWindow, at index: Int, creatingWindow: Bool = false) -> Bool {
         guard canTransferTab(to: target) else { return false }
         var source = paneLayout
         var destination = target.paneLayout
-        let creatingWindow = destination.tabs.isEmpty
+        assert(!creatingWindow || destination.tabs.isEmpty)
         guard destination.restoreTab(id, from: source, at: index), source.closeTab(id),
               let tab = destination.activeTab,
               tab.panes.allSatisfy({ panes.contents[$0] != nil }) else { return false }
 
         let moving = Set(tab.panes.compactMap { panes.contents[$0]?.session.id })
         let staying = source.panes.compactMap { panes.contents[$0]?.session.id }
-        let documents = source.tabs.isEmpty ? nil : moving.subtracting(staying)
+        let closingSource = source.tabs.isEmpty && !creatingWindow
+        let documents = closingSource ? nil : moving.subtracting(staying)
         guard commentUI.transferDrafts(to: target.commentUI, documents: documents) else {
             window?.subtitle = "두 창에 같은 댓글의 초안이 있습니다. 한쪽 초안을 정리한 뒤 다시 옮겨 주세요."
             return false
@@ -97,7 +101,8 @@ extension WorkspaceWindow {
         if source.tabs.isEmpty {
             paneLayout = source
             paneView.render(in: self)
-            detail.presence.didShowDocument()
+            if closingSource { detail.presence.didShowDocument() }
+            else { showEmpty("탭을 이 창의 탭 줄로 끌어오거나 탐색기에서 문서를 여세요.") }
         } else {
             applyLayout(source)
             updateStatus()
@@ -107,12 +112,12 @@ extension WorkspaceWindow {
         }
         target.applyLayout(destination)
         assert(Set(paneWindows.flatMap { $0.paneLayout.panes }) == Set(panes.contents.keys))
-        if source.tabs.isEmpty { close() }
+        if closingSource { close() }
         if !creatingWindow { target.window?.makeKeyAndOrderFront(nil) }
         return true
     }
 
-    private func positionTabWindow(at point: CGPoint, revealing source: WorkspacePaneView? = nil) {
+    private func positionTabWindow(at point: CGPoint, revealing strip: WorkspaceTabBar? = nil) {
         guard let window, let id = paneLayout.activeTab?.id, let header = paneView.tabs[id],
               let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? window.screen else { return }
         window.contentView?.layoutSubtreeIfNeeded()
@@ -124,8 +129,7 @@ extension WorkspaceWindow {
         let top = window.frame.height - bar.midY
         frame.origin.x = max(area.minX, min(point.x - bar.midX, area.maxX - frame.width))
         frame.origin.y = max(area.minY, min(point.y + top, area.maxY) - frame.height)
-        if let source, let original = source.window {
-            let strip = source.tabBar
+        if let strip, let original = strip.window {
             let tabBar = original.convertToScreen(strip.convert(strip.dropBounds, to: nil))
             let available = tabBar.minY - area.minY
             // Leave a drop target visible even when the original fills the screen.
