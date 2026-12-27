@@ -26,12 +26,34 @@
 
 | 쓰임 | 원본과 배치 |
 | --- | --- |
-| 앱 아이콘 | [기본](icon.svg) · [소형](icon-small.svg) · [플랫폼에서 모서리를 자르는 정사각형](icon-square.svg). 모래 바탕에 먹빛 심볼을 쓴다. |
+| 정식 앱 아이콘 | [기본](icon.svg) · [소형](icon-small.svg) · [플랫폼에서 모서리를 자르는 정사각형](icon-square.svg). 모래 바탕에 먹빛 심볼을 쓴다. |
 | 기본 가로 로고 | 밝은 바탕은 [먹빛](S4-logo-ink.svg), 어두운 바탕은 [모래](S4-logo-sand.svg). 제품 소개 페이지나 문서 표지처럼 앱 밖에서 이름과 심볼을 함께 보여 줄 때 쓴다. |
 | 글자만 쓰는 경우 | [먹빛 글자](S4-wordmark-ink.svg) · [모래색 글자](S4-wordmark-sand.svg). 아이콘을 이미 배치한 소개 자료에 쓴다. |
 | 세로 배치 | [세로 로고](S4-stacked.svg). 세로 공간이 넉넉한 표지에 쓴다. |
 
 원본의 종횡비와 글자 사이, 심볼과 글자 사이의 간격을 지킨다. 주변 요소가 붙거나 글자를 읽기 어려울 만큼 좁아지면 심볼만 쓴다. 가운데 점과 틈을 막거나, 윤곽선과 그림자를 덧대거나, 파도·고래·목록 선을 추가하지 않는다. 소개 자료에 쓰는 로고의 대체 텍스트는 ‘파도파도’로 적는다.
+
+## 빌드별 앱 아이콘
+
+![왼쪽부터 정식, 개발용, 베타 아이콘. 개발용과 베타는 아래쪽에 띠를 두고 작은 크기에서는 글자를 생략한다.](build-icons.png)
+
+**02안의 하단 띠**로 설치된 앱의 종류를 구분한다. 개발용과 베타는 띠와 심볼을 같은 색으로 맞추고, 띠 가운데에 바탕색으로 굵은 산세리프 대문자를 넣는다. 옅은 황토색은 베타 아이콘에만 쓴다.
+
+| 빌드 | 바탕 | 심볼과 하단 띠 | SVG 원본 |
+| --- | --- | --- | --- |
+| 정식 | 모래 `#EEE9DD` | 먹빛 심볼만 사용 | [기본](icon.svg) · [소형](icon-small.svg) |
+| 개발용 · Dev Sync | 먹빛 `#342F30` | 모래 심볼과 띠, `DEV` | [기본](icon-dev.svg) · [64px](icon-dev-64.svg) · [소형](icon-dev-small.svg) |
+| 베타 | 옅은 황토 `#EEC689` | 먹빛 심볼과 띠, `BETA` | [기본](icon-beta.svg) · [64px](icon-beta-64.svg) · [소형](icon-beta-small.svg) |
+
+개발용과 베타는 **실제 PNG의 폭**에 따라 원본을 고른다. 심볼의 가운데 점과 왼쪽 아래 틈은 모든 크기에서 유지한다.
+
+- **128px 이상**은 128×128 기준으로 심볼 중심을 (64, 56)에 두고 아래 24px를 띠로 쓴다. 글자 높이는 14px다.
+- **64px**은 심볼 중심을 (32, 29)에 두고 아래 8px에 글자 없는 띠를 넣는다.
+- **16·32px**은 소형 심볼을 중앙에 두고 아래 2·4px에 각각 글자 없는 띠를 넣는다.
+
+[로컬 빌드](../../script/build_and_run.sh)는 워크트리와 동기화 모드에 관계없이 개발용 아이콘을 쓴다. [릴리스 빌드](../../script/desktop/build.sh)는 `desktop-vX.Y.Z-beta.N` 태그에만 베타 아이콘을 쓴다.
+
+정식과 베타는 같은 경로에 설치된다. 아이콘은 다른 종류의 빌드를 설치할 때 바뀐다. [업데이트 구독이나 동기화 서버](../desktop-release.md#설치와-업데이트)를 바꿔도 아이콘은 그대로다. 예를 들어 베타 앱에서 운영 서버에 연결해도 `BETA` 표시가 유지된다.
 
 ## 색과 글꼴
 
@@ -52,14 +74,15 @@
 
 ## 앱에 반영하고 확인하기
 
-1. 이 폴더의 SVG를 원본으로 관리한다. 심볼을 수정하면 기본·소형·정사각형 아이콘과 가로·세로 로고에 함께 반영하고 위 대표 이미지도 갱신한다. 글자만 있는 원본은 글자 형태가 바뀔 때 갱신한다.
-2. macOS용 `AppIcon.iconset`에 16·32·128·256·512pt의 1배와 2배 PNG를 넣는다. 실제 출력 폭 16·32px는 소형 원본을 사용한다. 예를 들어 `icon_16x16@2x.png`는 소형 32px, `icon_32x32@2x.png`는 기본 64px다. 저장소 루트에서 아래 명령으로 [AppIcon.icns](../../apps/desktop/Resources/Brand/AppIcon.icns)를 만든다.
+1. 이 폴더의 SVG를 원본으로 관리한다. 심볼을 수정하면 빌드별·크기별 아이콘과 정사각형 아이콘, 가로·세로 로고에 함께 반영하고 대표 이미지와 빌드별 비교 이미지도 갱신한다. 글자만 있는 원본은 글자 형태가 바뀔 때 갱신한다.
+2. [아이콘 파일](../../apps/desktop/Resources/Brand)은 정식 `AppIcon`, 개발용 `AppIconDev`, 베타 `AppIconBeta`로 구분한다. 각각의 `.iconset` 폴더에 16·32·128·256·512pt의 1배와 2배 PNG를 넣는다. 예를 들어 `icon_16x16@2x.png`는 소형 32px, `icon_32x32@2x.png`는 64px다. 저장소 루트에서 변경한 종류만 아래와 같이 변환한다.
 
    ```sh
-   iconutil --convert icns .build/AppIcon.iconset --output apps/desktop/Resources/Brand/AppIcon.icns
+   name=AppIconDev
+   iconutil --convert icns ".build/$name.iconset" --output "apps/desktop/Resources/Brand/$name.icns"
    ```
 
-3. [공통 리소스 복사 단계](../../script/swift_sources.sh)에서 앱에 포함하는 브랜드 파일은 `AppIcon.icns` 하나다. `./script/test.sh`로 번들 이름, 아이콘, 로고 파일 미포함, 색상과 탐색기 배치를 확인한다. 화면을 바꾸면 `apps/desktop/Tests/EditingAudit/run.sh`도 실행한다.
-4. `./script/build_and_run.sh --verify`로 개발 앱을 연다. 앱 정보 창과 Dock에서 가운데 점이 선명하고 두 반원의 아래쪽이 나란하며 사이가 열려 있는지 확인한다. 밝고 어두운 화면에서 본문과 선택 항목을 읽을 수 있는지, 탐색기를 180pt로 줄여도 상단에 빈 공간이 없는지 확인한다.
+3. [공통 리소스 복사 단계](../../script/swift_sources.sh)에서 선택한 아이콘 하나를 번들에 `AppIcon.icns`로 넣는다. `./script/test.sh`로 개발용 번들, 색상과 탐색기 배치를 확인한다. `Tests/DesktopRelease/build.sh`로 정식과 베타의 업데이트 압축 파일을 풀어 각 아이콘이 원본과 일치하는지 확인한다. 화면을 바꾸면 `apps/desktop/Tests/EditingAudit/run.sh`도 실행한다.
+4. `./script/build_and_run.sh --verify`로 개발 앱을 연다. 앱 정보 창과 Dock에서 모래색 하단 띠와 가운데 점을 확인한다. 큰 아이콘에서 `DEV`가 읽히고 두 반원의 아래쪽이 나란하며 사이가 열려 있어야 한다. 밝고 어두운 화면에서 본문과 선택 항목을 읽을 수 있는지, 탐색기를 180pt로 줄여도 상단에 빈 공간이 없는지 확인한다.
 
 제품명과 별개로 기존 문서·링크·계정이 계속 열려야 한다. `.r6`, `.r6workspace`, `r6://` 계열 링크, `com.opqrapp.r6.*` 번들 ID와 저장 위치, 키체인, 실행 파일과 업데이트 주소의 `r6`는 호환성을 위해 유지한다. 브랜드를 바꿀 때 이 값들을 일괄 치환하지 않는다.
