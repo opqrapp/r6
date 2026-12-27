@@ -164,8 +164,9 @@ private func checkCommentTracking() throws {
     layout()
     let reading = scroll.contentView.bounds.minY
     let tab = owner.paneLayout.activeTab!.id
-    try owner.openPaneTab(owner.currentID!)
-    precondition(!ui.isDocumentOpen)
+    let other = try store.create(.document, name: "비교 문서", parent: nil)
+    try owner.openDocument(other.id)
+    precondition(owner.currentID == other.id && !ui.isDocumentOpen)
     owner.performPaneAction(.selectTab(tab))
     layout()
     precondition(ui.isDocumentOpen && ui.screen == .thread(id) && ui.panel.limit == 41)

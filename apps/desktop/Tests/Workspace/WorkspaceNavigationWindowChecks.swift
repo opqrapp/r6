@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor
 func clearNavigationHistory(_ store: WorkspaceStore) {
-    for prefix in ["r6.document.", "r6.panes.1.", "r6.caret.", "r6.pins.", "r6.recent."] {
+    for prefix in ["r6.document.", "r6.panes.1.", "r6.panes.2.", "r6.caret.", "r6.pins.", "r6.recent."] {
         UserDefaults.standard.removeObject(forKey: prefix + store.id)
     }
 }
@@ -68,14 +68,14 @@ func checkWorkspaceNavigationWindow() async throws {
     precondition(before.first { $0.id == a.id } == a)
     tree.collapseItem(tree.item(atRow: 0))
     let origin = scroll.documentVisibleRect.origin
-    let preview = controller.paneLayout.previewTabID
-    precondition(preview != nil && list.doubleAction != nil)
+    let original = controller.panes.owner(of: a.id)!.tab
+    precondition(controller.paneLayout.previewTabID == nil && list.doubleAction != nil)
     list.activate(1)
-    precondition(controller.paneLayout.previewTabID == preview && controller.paneLayout.tabs.count == 1)
+    precondition(controller.paneLayout.activeTab?.id == original && controller.paneLayout.tabs.count == 2)
     editor.setSelectedRange(NSRange(location: 1, length: 0))
     panel.activate(panel.pins[1], keepOpen: true)
-    precondition(controller.paneLayout.previewTabID == nil && controller.paneLayout.activeTab?.id == preview)
-    precondition(editor.selectedRange().location == 1 && controller.paneLayout.tabs.count == 1)
+    precondition(controller.paneLayout.previewTabID == nil && controller.paneLayout.activeTab?.id == original)
+    precondition(editor.selectedRange().location == 1 && controller.paneLayout.tabs.count == 2)
     controller.selectPanel(.pins)
     checkNavigationRail(controller)
     precondition(controller.editor === editor && controller.currentTarget == first)
@@ -240,11 +240,12 @@ private func checkQuickMove(_ controller: WorkspaceWindow) async throws {
     try await waitForFind { list.items.count == 2 }
     precondition(list.items.contains { $0.item.path.hasSuffix("회의 › 회의록") })
     precondition(list.items.contains { $0.item.path.hasSuffix("후속 작업") })
+    let active = controller.currentID
     input.doCommand(by: #selector(NSResponder.moveDown(_:)))
-    precondition(list.selectedRow == 1 && controller.currentID == list.selected?.item.id.documentID)
+    precondition(list.selectedRow == 1 && controller.currentID == active)
     precondition(controller.window?.firstResponder === input)
     input.doCommand(by: #selector(NSResponder.moveUp(_:)))
-    precondition(list.selectedRow == 0 && controller.currentID == list.selected?.item.id.documentID)
+    precondition(list.selectedRow == 0 && controller.currentID == active)
     precondition(controller.window?.firstResponder === input)
     input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     precondition(!panel.isSearching && controller.sidebarItem?.isCollapsed == true)

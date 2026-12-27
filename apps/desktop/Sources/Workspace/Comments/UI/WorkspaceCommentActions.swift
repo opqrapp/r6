@@ -14,8 +14,7 @@ extension WorkspaceWindow {
             guard let current = try syncUI.comments.threads(threadID: thread).first,
                   current.inboxItem?.message.id == message, paneNames[current.documentID] != nil else { return }
             let document = current.documentID
-            let target = panes.preferred(document, in: paneLayout) != nil ? self :
-                paneWindows.first { panes.preferred(document, in: $0.paneLayout) != nil } ?? self
+            let target = panes.owner(of: document)?.window ?? self
             guard !target.importing, target.window?.attachedSheet == nil,
                   !target.commentUI.isComposing, target.editor?.hasMarkedText() != true else { return }
             if target !== self { target.window?.makeKeyAndOrderFront(nil) }

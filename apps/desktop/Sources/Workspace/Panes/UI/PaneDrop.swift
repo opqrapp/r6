@@ -81,47 +81,26 @@ extension WorkspacePaneView {
     }
 
     func headerDrop(_ header: PaneHeader, at location: CGPoint) -> PaneDrop? {
-        guard !header.isTab, let owner, header.host === self else { return nil }
-        if let point = tabBar.dropPoint(location) { return tabDrop(header, point, owner.paneLayout) }
-        let point = convert(location, from: nil)
-        guard bounds.contains(point) else { return nil }
-        return tileDrop(at: point, pane: header.id)
+        guard !header.isTab, header.host === self else { return nil }
+        return tileDrop(at: convert(location, from: nil), pane: header.id)
     }
 
     func previewHeaderDrop(_ header: PaneHeader, at location: CGPoint) {
-        let drop = headerDrop(header, at: location)
-        if case .send = drop?.action {
-            preview.drop = nil
-            tabBar.preview.frame = tabBar.bounds
-            tabBar.preview.drop = drop
-        } else {
-            tabBar.preview.drop = nil
-            preview.frame = bounds
-            preview.drop = drop
-        }
+        preview.frame = bounds
+        preview.drop = headerDrop(header, at: location)
     }
 
-    private func tabDrop(_ source: PaneHeader, _ point: CGPoint, _ current: PaneLayout) -> PaneDrop? {
-        var layout = current
-        let target = tabs.values.first { !$0.isHidden && $0.frame.contains(point) }
-        if let target {
-            guard layout.send(source.id, to: target.id, in: paneBounds),
-                  let tab = layout.tabs.first(where: { $0.id == target.id }),
-                  let slot = tab.tree.slot(of: source.id) else { return nil }
-            return PaneDrop(action: .send(source.id, target.id), frames: [target.frame],
-                            title: slot.cut.vertical ? "오른쪽에 놓기" : "아래에 놓기")
-        }
-        guard layout.detach(source.id) else { return nil }
-        return PaneDrop(action: .send(source.id, nil), frames: [tabBar.newTabAnchor], title: "새 탭으로 이동")
-    }
-
-    func tileDrop(at point: CGPoint, pane: UUID? = nil, document: String? = nil) -> PaneDrop? {
-        guard var layout = owner?.paneLayout, let tab = layout.activeTab,
-              let id = tab.panes.reversed().first(where: { tiles[$0]?.isHidden == false && tiles[$0]?.frame.contains(point) == true }),
-              id != pane, let rect = tiles[id]?.frame else { return nil }
-        let edge = PaneDrop.direction(at: point, in: rect)
+    func tileDrop(at point: CGPoint, pane: UUID? = nil, document: String? = nil, tab: UUID? = nil) -> PaneDrop? {
+        guard let owner, let tile = tiles.values.first(where: { !$0.isHidden && $0.frame.contains(point) }),
+              tile.header.id != pane else { return nil }
+        let id = tile.header.id
+        let rect = tile.frame
+        var layout = owner.paneLayout
+        let strip = tile.convert(tile.tabBar.bounds, from: tile.tabBar)
+        let local = tile.convert(point, from: self)
+        let edge = strip.contains(local) ? nil : PaneDrop.direction(at: point, in: rect)
         if let pane {
-            guard tab.panes.contains(pane), let old = tiles[pane] else { return nil }
+            guard let old = tiles[pane] else { return nil }
             guard let edge else {
                 return PaneDrop(action: .move(pane, id, nil), frames: [rect, old.frame], title: "위치 교환")
             }
@@ -129,12 +108,30 @@ extension WorkspacePaneView {
                   let next = layout.geometry(in: paneBounds).frames[pane] else { return nil }
             return PaneDrop(action: .move(pane, id, edge), frames: [next], title: "여기로 이동")
         }
-        guard let document else { return nil }
-        let action = PaneAction.document(document, id, edge)
-        guard let edge else { return PaneDrop(action: action, frames: [rect], title: "여기서 열기") }
-        let newID = UUID()
-        guard layout.split(id, adding: newID, toward: edge, in: paneBounds),
-              let next = layout.geometry(in: paneBounds).frames[newID] else { return nil }
+        let open = document.flatMap { owner.panes.owner(of: $0) }
+        let existing = tab ?? (open?.window === owner ? open?.tab : nil)
+        let action: PaneAction
+        if let tab {
+            guard let source = layout.group(for: tab), source.id != id || edge != nil else { return nil }
+            if let edge { action = .splitTab(tab, id, edge) }
+            else { action = .moveTab(tab, id, nil) }
+        } else if let document {
+            action = .document(document, id, edge)
+        } else { return nil }
+        guard let edge else {
+            if let existing {
+                if layout.group(for: existing)?.id == id {
+                    return PaneDrop(action: action, frames: [rect], title: "탭 선택")
+                }
+                guard layout.moveTab(existing, to: id) else { return nil }
+            } else if !layout.newTab(UUID(), in: id) { return nil }
+            return PaneDrop(action: action, frames: [rect], title: open != nil || tab != nil ? "탭 이동" : "여기서 열기")
+        }
+        if let existing {
+            guard layout.splitTab(existing, beside: id, toward: edge, in: paneBounds) else { return nil }
+        } else if !layout.split(id, adding: UUID(), toward: edge, in: paneBounds) { return nil }
+        guard let destination = layout.activePane,
+              let next = layout.geometry(in: paneBounds).frames[destination] else { return nil }
         return PaneDrop(action: action, frames: [next], title: "나란히 열기")
     }
 }

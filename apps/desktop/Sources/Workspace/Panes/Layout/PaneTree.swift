@@ -20,7 +20,7 @@ struct PaneCut: Equatable, Codable {
     }
 }
 
-// Leaf IDs follow their editors. Divider IDs and fractions belong to the positions.
+// Leaf IDs identify groups of tabs. Divider IDs and fractions belong to the positions.
 indirect enum PaneTree: Equatable, Codable {
     case leaf(UUID)
     case split(PaneCut, PaneTree, PaneTree)
@@ -47,7 +47,7 @@ indirect enum PaneTree: Equatable, Codable {
     }
 
     func validate(ids: inout Set<UUID>, depth: Int = 1) -> Bool {
-        guard depth <= PaneTab.limit, ids.insert(id).inserted else { return false }
+        guard depth <= PaneLayout.paneLimit, ids.insert(id).inserted else { return false }
         guard case let .split(cut, first, last) = self else { return true }
         return cut.ratio > 0 && cut.ratio < 1 && first.validate(ids: &ids, depth: depth + 1)
             && last.validate(ids: &ids, depth: depth + 1)

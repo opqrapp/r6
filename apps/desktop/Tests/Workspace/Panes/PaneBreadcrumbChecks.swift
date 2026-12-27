@@ -49,28 +49,33 @@ func checkPaneBreadcrumbs() throws {
     path.star.performClick(nil)
     precondition(owner.navigation.pins == [.document(doc.id), .branch(rows[3].id)])
     precondition(owner.panel.favorites.toggle.toolTip == "즐겨찾기에서 제거")
-    owner.performPaneAction(.split(a, .right))
+    let second = try store.create(.document, name: "비교 자료", parent: nil, rows: rows.map {
+        WorkspaceRow(depth: $0.depth, content: $0.content)
+    })
+    try owner.refresh()
+    try owner.openInPane(second.id, at: a, direction: .right)
     let b = owner.paneLayout.activePane!
     let right = owner.editor!
     right.allowsMotion = false
     let other = owner.paneView.tiles[b]!.header.breadcrumb!
-    precondition(other.star.toolTip == path.star.toolTip)
-    owner.toggleCurrentPin(nil)
-    precondition(other.star.toolTip == path.star.toolTip && owner.navigation.pins == [.document(doc.id)])
+    let secondRows = try store.load(second.id).rows
+    try right.navigate(to: secondRows[3].id)
+    precondition(other.star.toolTip == "둘째 날 가지를 즐겨찾기에 추가")
+    precondition(path.star.toolTip == "둘째 날 가지를 즐겨찾기에서 제거")
     buttons().last!.performClick(nil)
     precondition(owner.editor === left && window.firstResponder === left)
     precondition(left.focusID != nil && left.workspaceRowID == rows[3].id)
-    precondition(header.title.stringValue == "일정" && right.focusedWorkspaceRow == rows[3])
+    precondition(header.title.stringValue == "일정" && right.focusedWorkspaceRow == secondRows[3])
     other.star.performClick(nil)
-    precondition(owner.editor === right && owner.navigation.pins.last == .branch(rows[3].id))
+    precondition(owner.editor === right && owner.navigation.pins.last == .branch(secondRows[3].id))
     precondition(path.star.toolTip == "일정 가지를 즐겨찾기에 추가")
     precondition(other.star.toolTip == "둘째 날 가지를 즐겨찾기에서 제거")
     buttons().first!.performClick(nil)
-    precondition(left.focusID == nil && right.focusedWorkspaceRow == rows[3])
+    precondition(left.focusID == nil && right.focusedWorkspaceRow == secondRows[3])
     precondition(path.star.toolTip == "여행 노트 문서를 즐겨찾기에서 제거")
     precondition(!owner.current!.dirty)
 
-    // A rename from another view updates the path, including entries in the overflow menu.
+    // Editing the first document must not rename the second pane's ancestors.
     left.insertText("봄 ", replacementRange: NSRange(location: 0, length: 0))
     try owner.saveCurrent()
     root.layoutSubtreeIfNeeded()
@@ -82,10 +87,10 @@ func checkPaneBreadcrumbs() throws {
         .filter { !$0.isHidden && $0 !== other.star }.sorted { $0.frame.minX < $1.frame.minX }
     precondition(compact.map(\.title) == ["…", "일정"])
     let menu = other.ancestorMenu()
-    precondition(menu.items.map(\.title) == ["여행 노트 전체", "봄 일본", "교토 여행"])
+    precondition(menu.items.map(\.title) == ["비교 자료 전체", "일본", "교토 여행"])
     menu.performActionForItem(at: 1)
-    precondition(owner.editor === right && right.focusedWorkspaceRow?.id == rows[0].id)
-    precondition(left.focusID == nil && right.workspaceRowID == rows[1].id)
+    precondition(owner.editor === right && right.focusedWorkspaceRow?.id == secondRows[0].id)
+    precondition(left.focusID == nil && right.workspaceRowID == secondRows[1].id)
     other.frame = original
     print("패널별 경로 이동·축약 메뉴·즐겨찾기 대상과 상태 갱신 통과")
 }

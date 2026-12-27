@@ -37,32 +37,35 @@ func checkWorkspacePanes() async throws {
     let here = NSRange(location: NSNotFound, length: 0)
     left.insertText("회의 ", replacementRange: here)
     left.setMarkedText("중", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
-    owner.performPaneAction(.split(a, .right))
+    try owner.openInPane(second.id, at: a, direction: .right)
     let b = owner.paneLayout.activePane!
-    let right = owner.editor!
-    precondition(a != b && right !== left && right.string == "회의 중")
-    precondition(owner.panes.sessions.count == 1 && right.outline === left.outline)
-    precondition(window.firstResponder === right && owner.current!.dirty)
-    right.setSelectedRange(NSRange(location: 0, length: 0))
-    right.insertText("오늘 ", replacementRange: here)
-    precondition(left.string == "오늘 회의 중")
+    let other = owner.editor!
+    let secondTab = owner.paneLayout.activeTab!.id
+    precondition(a != b && other !== left && left.string == "회의 중" && !left.hasMarkedText())
+    precondition(owner.panes.sessions.count == 2 && other.string.isEmpty)
+    precondition(window.firstResponder === other && owner.panes.contents[mainTab]?.session.dirty == true)
     owner.performPaneAction(.move(b, a, nil))
     owner.performPaneAction(.activate(a))
     precondition(owner.editor === left && window.firstResponder === left)
     owner.performPaneAction(.back)
-    precondition(owner.editor === right)
+    precondition(owner.editor === other)
     owner.performPaneAction(.forward)
     precondition(owner.editor === left)
-
-    try owner.openInPane(second.id, at: b)
-    let other = owner.editor!
-    precondition(other !== left && other !== right && owner.panes.sessions.count == 2)
-    precondition(owner.panes.contents[a]?.session.dirty == true)
     try await checkPaneDuringWrite(owner, writing: a, editing: b)
     precondition(owner.editor === other && owner.current!.dirty)
-    try owner.openInPane(third.id, at: b, direction: .down)
-    let c = owner.paneLayout.activePane!
+    try owner.openPaneTab(third.id)
+    let thirdTab = owner.paneLayout.activeTab!.id
     let thirdView = owner.editor!
+    let tree = owner.paneLayout.tree
+    precondition(owner.paneLayout.activePane == b && owner.paneLayout.groups.count == 2)
+    owner.performPaneAction(.nextTab(true))
+    precondition(owner.editor === other && owner.paneLayout.group(a)?.active == mainTab)
+    owner.performPaneAction(.nextTab(false))
+    precondition(owner.editor === thirdView && owner.paneLayout.tree == tree)
+    thirdView.setMarkedText("글", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
+    owner.performPaneAction(.splitTab(thirdTab, b, .down))
+    precondition(!thirdView.hasMarkedText() && thirdView.string == "글" && window.firstResponder === thirdView)
+    let c = owner.paneLayout.activePane!
     precondition(c != b && owner.panes.contents.count == 3)
     let split = owner.paneLayout
     owner.performPaneAction(.zoom(b))
@@ -72,25 +75,23 @@ func checkWorkspacePanes() async throws {
     precondition(owner.editor === thirdView && window.firstResponder === thirdView)
     owner.performPaneAction(.zoom(c))
     try owner.openPaneTab(first.id)
-    let tab = owner.paneLayout.activeTab!.id
-    precondition(tab != mainTab && owner.editor !== left)
-    owner.performPaneAction(.selectTab(mainTab))
-    precondition(owner.paneLayout.activeTab?.zoomed == c && owner.editor === thirdView)
-    owner.performPaneAction(.zoom(c))
-    owner.performPaneAction(.send(c, tab))
-    precondition(owner.paneLayout.activeTab?.id == mainTab)
-    owner.performPaneAction(.selectTab(tab))
-    precondition(owner.editor === thirdView && window.firstResponder === thirdView)
+    precondition(owner.paneLayout.activeTab?.id == mainTab && owner.editor === left)
+    precondition(owner.paneLayout.zoomed == nil && owner.panes.contents.count == 3)
     owner.performPaneAction(.close(c))
-    precondition(owner.panes.contents[c] == nil)
+    precondition(owner.panes.contents[thirdTab] == nil && owner.paneLayout.groups.count == 2)
     owner.performPaneAction(.reopen)
     precondition(owner.paneLayout.activePane == c && owner.currentID == third.id)
-    owner.performPaneAction(.closeTab(tab))
-    precondition(owner.paneLayout.tabs.count == 1 && owner.panes.contents.count == 2)
+    owner.performPaneAction(.moveTab(thirdTab, b, nil))
+    precondition(owner.paneLayout.groups.count == 2 && owner.paneLayout.activePane == b)
+    precondition(owner.paneLayout.group(b)?.tabs.map(\.id) == [secondTab, thirdTab])
+    owner.performPaneAction(.closeTab(thirdTab))
+    precondition(owner.paneLayout.tabs.count == 2 && owner.editor === other)
     owner.performPaneAction(.reopen)
-    precondition(owner.paneLayout.tabs.count == 2 && owner.panes.contents.count == 4)
-    owner.performPaneAction(.activate(b))
+    precondition(owner.paneLayout.tabs.count == 3 && owner.panes.contents.count == 3)
+    owner.performPaneAction(.selectTab(secondTab))
     other.setSelectedRange(NSRange(location: 1, length: 0))
+    owner.performPaneAction(.selectTab(thirdTab))
+    precondition(owner.panes.contents[secondTab]?.session.dirty == true)
     try owner.saveForClose()
     precondition(!window.isDocumentEdited)
     let saved = try store.load(second.id)
@@ -100,9 +101,10 @@ func checkWorkspacePanes() async throws {
     try restored.start()
     restored.window?.contentView?.layoutSubtreeIfNeeded()
     precondition(restored.paneLayout == owner.paneLayout)
-    precondition(restored.currentID == second.id && restored.panes.sessions.count == 3)
+    precondition(restored.currentID == third.id && restored.panes.sessions.count == 3)
+    restored.activateTab(secondTab)
     precondition(restored.editor?.selectedRange().location == 1)
-    precondition(restored.panes.contents[a]?.session.editors.count == 2)
+    precondition(restored.panes.contents[mainTab]?.session.editors.count == 1)
     print("탭과 패널 분할·이동·전환·닫기 복구·저장 대기 중 입력·창 재개 통과")
 }
 
@@ -119,7 +121,7 @@ private func checkPreviewRestoration() throws {
     let owner = WorkspaceWindow(store: store)
     try owner.start()
     let initial = owner.paneLayout
-    precondition(initial.previewPane == initial.activePane && owner.currentID == first.id)
+    precondition(initial.previewTabID == initial.activeTab?.id && owner.currentID == first.id)
     try owner.saveForClose()
     owner.close()
 
@@ -150,18 +152,19 @@ private func checkPreviewRestoration() throws {
 
     let replaced = try restore(requesting: third)
     defer { replaced.close() }
-    precondition(replaced.paneLayout.tabs.map(\.id) == [kept, preview])
-    precondition(replaced.paneLayout.previewPane == replaced.paneLayout.activePane)
-    replaced.performPaneAction(.closeTab(preview))
-    precondition(replaced.currentID == first.id && replaced.paneLayout.previewPane == nil)
+    let replacement = replaced.paneLayout.previewTabID!
+    precondition(replacement != preview && replaced.paneLayout.tabIDs == [kept, replacement])
+    precondition(replaced.paneLayout.previewTabID == replaced.paneLayout.activeTab?.id)
+    replaced.performPaneAction(.closeTab(replacement))
+    precondition(replaced.currentID == first.id && replaced.paneLayout.previewTabID == nil)
     try replaced.reopenPanes()
-    precondition(replaced.currentID == third.id && replaced.paneLayout.previewPane == nil)
+    precondition(replaced.currentID == third.id && replaced.paneLayout.previewTabID == nil)
 }
 
 @MainActor
 private func checkPaneDuringWrite(_ owner: WorkspaceWindow, writing a: UUID, editing b: UUID) async throws {
     let store = owner.store
-    let session = owner.panes.contents[a]!.session
+    let session = owner.panes.contents[owner.paneLayout.group(a)!.active]!.session
     owner.saves.cancel(session.id)
     let prepared = try await session.beginAutosave()?.prepare()
     let gate = CommitGate()
@@ -216,17 +219,21 @@ private func checkPaneDocuments() async throws {
     owner.stopFinding()
     precondition(Set(results.map(\.text)).isSuperset(of: ["결정 사항", "후속 작업"]))
     let hit = FindMatcher.search(results, query: "결정", options: FindOptions(), limit: 1).hits[0]
+    let tab = owner.paneLayout.group(a)!.active
     let prior = left.selectedRange()
+    owner.previewFindHit(hit)
+    precondition(owner.paneLayout.activePane == b && left.selectedRange() == prior && left.findRanges.isEmpty)
     let found = try owner.revealFindHit(hit)
-    precondition(found && owner.paneLayout.activePane == b && owner.editor !== left)
-    precondition(left.selectedRange() == prior && left.findRanges.isEmpty)
-    precondition(owner.panes.contents[a]?.editor === left && owner.editor?.outline === left.outline)
+    precondition(found && owner.paneLayout.activePane == a && owner.editor === left)
+    precondition(!left.findRanges.isEmpty && owner.paneLayout.tabs.count == 2)
+    precondition(owner.panes.contents[owner.paneLayout.group(b)!.active]?.editor === right)
     try owner.saveAll()
     for doc in docs.dropFirst() { try owner.openPaneTab(doc.id) }
-    precondition(owner.panes.sessions.count == 10 && owner.panes.contents[a]?.editor === left)
+    precondition(owner.panes.sessions.count == 10 && owner.panes.contents[tab]?.editor === left)
 
-    // The inactive tab shows the same document twice. It must get a new revision
-    // in both places, without diverting typing away from the last tab.
+    // A hidden tab must receive a new revision without taking keyboard focus.
+    owner.activatePane(a)
+    try owner.openInPane(docs[9].id, at: a)
     let active = owner.editor!
     let remote = try store.load(docs[0].id)
     var rows = remote.rows
@@ -234,8 +241,8 @@ private func checkPaneDocuments() async throws {
     _ = try store.save(docs[0].id, revision: remote.revision, rows: rows)
     try owner.refreshRemote([docs[0].id])
     precondition(owner.editor === active && owner.window?.firstResponder === active)
-    let views = owner.panes.contents[a]!.session.editors
-    precondition(views.count == 2 && views.allSatisfy { $0.string == "결정 수정" })
+    let views = owner.panes.contents[tab]!.session.editors
+    precondition(views.count == 1 && views.allSatisfy { $0.string == "결정 수정" })
     try owner.openDocument(docs[0].id)
     precondition(owner.editor?.string == "결정 수정")
     let destination = owner.panes.session(for: docs[1].id)!
@@ -243,6 +250,6 @@ private func checkPaneDocuments() async throws {
     try owner.transferBranch(to: target, copy: true)
     precondition(owner.currentID == target.id && owner.current !== destination)
     precondition(owner.editor?.string == "후속 작업\n결정 수정")
-    precondition(owner.panes.contents[a]?.session.editors.count == 2)
+    precondition(owner.panes.contents[tab]?.session.editors.count == 1)
     print("패널별 찾기, 숨겨진 탭의 원격 수정, 열린 문서 10개 유지와 가지 복사 통과")
 }

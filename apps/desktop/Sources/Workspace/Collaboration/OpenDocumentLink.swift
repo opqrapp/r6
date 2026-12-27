@@ -83,10 +83,13 @@ extension WorkspaceWindow {
             }
             try await Task.sleep(for: .milliseconds(150))
         }
-        try openDocument(link.document, reveal: false)
-        window?.makeKeyAndOrderFront(nil)
-        detail.presence.interact()
-        if let row = link.row, !jumpToSharedRow(row) {
+        let target = panes.owner(of: link.document)?.window ?? self
+        guard target.window?.isExcludedFromWindowsMenu == false, !target.importing,
+              target.window?.attachedSheet == nil, target.editor?.canFollow != false else { throw SyncFailure.busy }
+        try target.openDocument(link.document, reveal: false)
+        target.window?.makeKeyAndOrderFront(nil)
+        target.detail.presence.interact()
+        if let row = link.row, !target.jumpToSharedRow(row) {
             throw WorkspaceIssue("해당 행이 이동했거나 삭제되었습니다.")
         }
     }

@@ -51,7 +51,7 @@ final class WorkspaceDetail: NSView {
         let root = NSViewController()
         root.addChild(split)
         root.view = NSView(frame: window.contentLayoutRect)
-        let strip = owner.paneView.tabBar
+        let strip = owner.paneView.toolbar
         strip.install(for: owner)
         let line = NSBox()
         line.boxType = .separator

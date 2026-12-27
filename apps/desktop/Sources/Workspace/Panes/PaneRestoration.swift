@@ -37,75 +37,90 @@ struct PaneLocation: Codable {
 
 struct ClosedPanes {
     let layout: PaneLayout
-    let tab: UUID?
-    let locations: [UUID: PaneLocation]
-
-    @MainActor init(layout: PaneLayout, tab: UUID?, contents: [UUID: PaneContent], ids: [UUID]) {
-        self.layout = layout
-        self.tab = tab
-        locations = Dictionary(uniqueKeysWithValues: ids.compactMap { id in
-            contents[id].map { (id, PaneLocation($0)) }
-        })
-    }
+    let tab: UUID
+    let location: PaneLocation
 }
 
 private struct PaneArchive: Codable {
     let layout: PaneLayout
     let locations: [UUID: PaneLocation]
+
+    private struct Legacy: Decodable {
+        let layout: LegacyPaneLayout
+        let locations: [UUID: PaneLocation]
+    }
+
+    static func read(for store: String) -> (archive: PaneArchive, truncated: Bool)? {
+        let defaults = UserDefaults.standard
+        let decoder = PropertyListDecoder()
+        if let data = defaults.data(forKey: "r6.panes.2." + store) {
+            guard data.count <= 2_000_000, let archive = try? decoder.decode(Self.self, from: data),
+                  Set(archive.layout.tabIDs) == Set(archive.locations.keys),
+                  Set(archive.locations.values.map(\.document)).count == archive.locations.count else { return nil }
+            return (archive, false)
+        }
+        guard let data = defaults.data(forKey: "r6.panes.1." + store), data.count <= 2_000_000,
+              let old = try? decoder.decode(Legacy.self, from: data),
+              let layout = old.layout.migrate(documents: old.locations.mapValues(\.document)) else { return nil }
+        let tabs = Set(layout.tabIDs)
+        let archive = PaneArchive(layout: layout, locations: old.locations.filter { tabs.contains($0.key) })
+        return (archive, Set(old.locations.values.map(\.document)).count > PaneLayout.tabLimit)
+    }
 }
 
 extension WorkspaceWindow {
-    private var paneArchiveKey: String { "r6.panes.1." + store.id }
-
     func savePaneArchive() {
         let defaults = UserDefaults.standard
         if let currentID { defaults.set(currentID, forKey: "r6.document." + store.id) }
-        guard !panes.contents.isEmpty else {
-            defaults.removeObject(forKey: paneArchiveKey)
-            return
-        }
-        // A workspace has one launch archive. Keep detached tabs with their entire split tree.
         var layout = paneLayout
         for other in paneWindows where other !== self {
-            for tab in other.paneLayout.tabs {
-                layout.restoreTab(tab.id, from: other.paneLayout, at: layout.tabs.endIndex)
+            guard layout.appendWindow(other.paneLayout) else {
+                window?.subtitle = "열린 탭이나 패널이 많아 이전 배치를 유지합니다."
+                return
             }
         }
-        if let active = paneLayout.activeTab { layout.selectTab(active.id) }
-        let open = Set(layout.panes)
+        let open = Set(layout.tabIDs)
         let locations = panes.contents.filter { open.contains($0.key) }.mapValues { PaneLocation($0) }
         let archive = PaneArchive(layout: layout, locations: locations)
         guard let data = try? PropertyListEncoder().encode(archive), data.count <= 2_000_000 else {
-            defaults.removeObject(forKey: paneArchiveKey)
+            window?.subtitle = "저장할 화면 배치가 너무 커서 이전 배치를 유지합니다."
             return
         }
-        defaults.set(data, forKey: paneArchiveKey)
+        defaults.set(data, forKey: "r6.panes.2." + store.id)
     }
 
     func restorePaneArchive(requested: DocumentSession? = nil) -> Bool {
-        guard paneLayout.activePane == nil, let data = UserDefaults.standard.data(forKey: paneArchiveKey),
-              data.count <= 2_000_000, let archive = try? PropertyListDecoder().decode(PaneArchive.self, from: data),
-              Set(archive.layout.panes) == Set(archive.locations.keys) else { return false }
+        guard paneLayout.activePane == nil, panes.contents.isEmpty,
+              let (archive, truncated) = PaneArchive.read(for: store.id) else { return false }
         var layout = archive.layout
         var locations = archive.locations
         let documents = Set(entries.filter { $0.kind == .document }.map(\.id))
-        for (id, saved) in archive.locations where !documents.contains(saved.document) {
-            layout.close(id)
+        for id in layout.tabIDs {
+            guard let saved = locations[id], !documents.contains(saved.document) else { continue }
+            layout.closeTab(id)
             locations[id] = nil
         }
-        guard let first = layout.activePane else { return false }
+        guard let first = layout.activeTab?.id else { return false }
         if let requested, locations[first]?.document != requested.id {
-            if let id = layout.panes.first(where: { locations[$0]?.document == requested.id }) {
-                layout.focus(id)
-            } else if layout.selectPreview(), let target = layout.activePane {
-                locations[target] = nil
+            if let id = layout.tabIDs.first(where: { locations[$0]?.document == requested.id }) {
+                layout.selectTab(id)
+            } else {
+                let previous = layout.previewTabID
+                if layout.selectPreview(), let previous { locations[previous] = nil }
             }
         }
         do {
-            // A single panel uses the revision-checked caret saved by saveForClose.
+            // A single editor uses the revision-checked caret saved by saveForClose.
             let single = archive.locations.count == 1 && layout.tabs.count == 1
-            var staged = try prepareLocations(locations, requested: requested, restorePositions: !single)
-            if let requested, let active = layout.activePane, staged[active] == nil {
+            var staged = [UUID: PaneContent]()
+            for (id, location) in locations {
+                let selected = requested?.id == location.document ? requested : nil
+                let session = try selected ?? document(location.document, in: store, entries: entries)
+                let content = try PaneContent(session)
+                if !single { location.restore(content) }
+                staged[id] = content
+            }
+            if let requested, let active = layout.activeTab?.id, staged[active] == nil {
                 staged[active] = try PaneContent(requested)
             }
             for (id, content) in staged { attach(content, at: id) }
@@ -114,6 +129,8 @@ extension WorkspaceWindow {
             if single { restoreSavedCaret() }
             if let requested, currentID != requested.id {
                 window?.subtitle = "탭을 닫은 뒤 문서를 다시 열어 주세요."
+            } else if truncated {
+                window?.subtitle = "이전 배치에서 최대 \(PaneLayout.tabLimit)개 문서만 열었습니다."
             }
             return true
         } catch {
@@ -123,40 +140,20 @@ extension WorkspaceWindow {
     }
 
     func reopenPanes() throws {
-        guard let closed = closedPanes.last, let id = closed.locations.keys.first else { return }
-        var layout = paneLayout
-        if let tab = closed.tab {
-            guard layout.restoreTab(tab, from: closed.layout) else { return }
-        } else {
-            guard layout.restore(id, from: closed.layout, in: paneView.paneBounds) else { return }
+        guard let closed = closedPanes.last else { return }
+        let documentID = closed.location.document
+        if focusDocument(documentID) {
+            closedPanes.removeLast()
+            return
         }
-        if let restored = layout.activeTab { layout.keepTab(restored.id) }
         editor?.finishComposition()
-        let staged = try prepareLocations(closed.locations)
+        var layout = paneLayout
+        guard layout.restoreTab(closed.tab, from: closed.layout, in: paneView.paneBounds) else { return }
+        let session = try document(documentID, in: store, entries: entries)
+        let content = try PaneContent(session)
+        closed.location.restore(content)
         closedPanes.removeLast()
-        for (id, content) in staged { attach(content, at: id) }
+        attach(content, at: closed.tab)
         applyLayout(layout)
-    }
-
-    private func prepareLocations(_ locations: [UUID: PaneLocation], requested: DocumentSession? = nil,
-                                  restorePositions: Bool = true) throws -> [UUID: PaneContent] {
-        var sessions = [String: DocumentSession]()
-        var staged = [UUID: PaneContent]()
-        do {
-            for (id, location) in locations {
-                let doc = location.document
-                let open = sessions[doc] ?? panes.session(for: doc)
-                let selected = requested?.id == doc ? requested : nil
-                let session = try open ?? selected ?? document(doc, in: store, entries: entries)
-                let content = try PaneContent(session, duplicating: open?.editor)
-                staged[id] = content
-                sessions[doc] = session
-                if restorePositions { location.restore(content) }
-            }
-            return staged
-        } catch {
-            for view in staged.values { view.session.releaseView(view.editor) }
-            throw error
-        }
     }
 }

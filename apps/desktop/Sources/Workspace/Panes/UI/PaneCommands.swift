@@ -22,7 +22,7 @@ extension WorkspaceWindow {
     @objc func moveTabBetweenWindows(_ sender: NSMenuItem) {
         guard let tab = paneLayout.activeTab, let frame = window?.frame else { return }
         if movesWindowOnTabDrag, let primary = panes.primary {
-            transferTab(tab.id, to: primary, at: primary.paneLayout.tabs.endIndex)
+            transferTab(tab.id, to: primary, at: primary.paneLayout.activeGroup?.tabs.count ?? 0)
         } else {
             detachTab(tab.id, at: CGPoint(x: frame.midX, y: frame.maxY - 72))
         }
@@ -52,7 +52,7 @@ extension NSMenu {
         }
         paneCommand("새 탭…", "t") { $0.performPaneAction(.newTab) }
         addTabWindowCommand()
-        paneCommand("닫은 패널 다시 열기", "t", [.command, .shift]) { $0.performPaneAction(.reopen) }
+        paneCommand("닫은 탭 다시 열기", "t", [.command, .shift]) { $0.performPaneAction(.reopen) }
         paneCommand("탭 닫기") { owner in
             if let id = owner.paneLayout.activeTab?.id { owner.performPaneAction(.closeTab(id)) }
         }
@@ -62,9 +62,10 @@ extension NSMenu {
         for (name, shift) in [("탭을 왼쪽으로 이동", -1), ("탭을 오른쪽으로 이동", 1)] {
             paneCommand(name) { owner in
                 let layout = owner.paneLayout
-                guard let tab = layout.activeTab, let index = layout.tabs.firstIndex(where: { $0.id == tab.id }),
-                      layout.tabs.indices.contains(index + shift) else { return }
-                owner.performPaneAction(.reorder(tab.id, index + shift))
+                guard let group = layout.activeGroup,
+                      let index = group.tabs.firstIndex(where: { $0.id == group.active }),
+                      group.tabs.indices.contains(index + shift) else { return }
+                owner.performPaneAction(.reorder(group.active, index + shift))
             }
         }
         addItem(.separator())
@@ -76,8 +77,8 @@ extension NSMenu {
         paneCommand("균등 배치") { $0.performPaneAction(.balance) }
         paneCommand("패널 이동 및 교환…") { $0.paneView.showMoveMenu() }
         addItem(.separator())
-        paneCommand("방문한 패널 뒤로") { $0.performPaneAction(.back) }
-        paneCommand("방문한 패널 앞으로") { $0.performPaneAction(.forward) }
+        paneCommand("방문한 탭 뒤로") { $0.performPaneAction(.back) }
+        paneCommand("방문한 탭 앞으로") { $0.performPaneAction(.forward) }
         let directions: [(String, PaneDirection)] = [("왼쪽", .left), ("오른쪽", .right), ("위", .up), ("아래", .down)]
         for (label, direction) in directions {
             paneCommand("\(label) 패널에 초점") { $0.performPaneAction(.focus(direction)) }
@@ -109,33 +110,35 @@ extension WorkspacePaneView {
     func tabMenu() -> NSMenu {
         let menu = NSMenu.r6Menu()
         guard let owner else { return menu }
-        for (index, tab) in owner.paneLayout.tabs.enumerated() {
+        for (index, group) in owner.paneLayout.groups.enumerated() {
             if index > 0 { menu.addItem(.separator()) }
-            for id in tab.panes {
+            for tab in group.tabs {
+                let id = tab.id
                 guard let session = owner.panes.contents[id]?.session else { continue }
                 var title = "\(index + 1)   "
                 if owner.saves.failures[session.id] != nil { title += "저장 실패 · " }
                 else if session.dirty { title += "저장 대기 · " }
                 title += owner.panePath(id)
-                add(menu, title, .activate(id), selected: id == owner.paneLayout.activePane)
+                add(menu, title, .selectTab(id), selected: id == group.active)
             }
         }
         return menu
     }
 
     @objc func showList() {
-        tabMenu().popUp(positioning: nil, at: CGPoint(x: 0, y: -4), in: tabBar.list)
+        tabMenu().popUp(positioning: nil, at: CGPoint(x: 0, y: -4), in: toolbar.list)
     }
 
     func moreMenu() -> NSMenu {
         let menu = NSMenu.r6Menu()
-        guard let owner, let id = owner.paneLayout.activePane else { return menu }
+        guard let owner, let group = owner.paneLayout.activeGroup else { return menu }
+        let id = group.id
         func command(_ title: String, symbol: String, action: Selector) {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             item.target = owner
         }
-        menu.addItem(withTitle: owner.panePath(id), action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: owner.panePath(group.active), action: nil, keyEquivalent: "")
         menu.addItem(.separator())
         let pinned = owner.currentTarget.map(owner.navigation.pins.contains) == true
         command(pinned ? "즐겨찾기에서 제거" : "즐겨찾기에 추가",
@@ -145,18 +148,30 @@ extension WorkspacePaneView {
         add(menu, "오른쪽으로 분할", .split(id, .right))
         menu.items.last?.keyEquivalent = "d"
         add(menu, "아래로 분할", .split(id, .down))
-        if owner.paneLayout.tabs.count > 1 {
-            let targets = NSMenu.r6Menu()
-            addDestinations(targets, for: id, in: owner)
-            menu.addItem(withTitle: "다른 탭으로 이동", action: nil, keyEquivalent: "").submenu = targets
-        }
+        addDestinations(menu, for: group, in: owner)
         return menu
     }
 
-    private func addDestinations(_ menu: NSMenu, for id: UUID, in owner: WorkspaceWindow) {
-        for (index, target) in owner.paneLayout.tabs.enumerated() where target.id != owner.paneLayout.activeTab?.id {
-            add(menu, "\(index + 1)번 탭으로 이동 · \(owner.paneTitle(target.active))", .send(id, target.id))
+    private func addDestinations(_ menu: NSMenu, for group: PaneGroup, in owner: WorkspaceWindow) {
+        guard owner.paneLayout.groups.count > 1 else { return }
+        let targets = NSMenu.r6Menu()
+        for (index, target) in owner.paneLayout.groups.enumerated() where target.id != group.id {
+            let title = "\(index + 1)번 패널 · \(owner.paneTitle(target.active))"
+            add(targets, title, .moveTab(group.active, target.id, nil))
         }
+        menu.addItem(withTitle: "탭을 다른 패널로 이동", action: nil, keyEquivalent: "").submenu = targets
+    }
+
+    func tabMenu(for group: PaneGroup) -> NSMenu {
+        let menu = NSMenu.r6Menu()
+        guard let owner else { return menu }
+        add(menu, "탭 닫기", .closeTab(group.active))
+        if group.tabs.count > 1 {
+            add(menu, "탭을 오른쪽으로 분할", .splitTab(group.active, group.id, .right))
+            add(menu, "탭을 아래로 분할", .splitTab(group.active, group.id, .down))
+        }
+        addDestinations(menu, for: group, in: owner)
+        return menu
     }
 
     func showMoveMenu() {
@@ -167,11 +182,10 @@ extension WorkspacePaneView {
 
     func moveMenu(_ id: UUID) -> NSMenu {
         let menu = NSMenu.r6Menu()
-        guard let owner, let tab = owner.paneLayout.activeTab else { return menu }
-        if tab.panes.count > 1 { add(menu, "새 탭으로 이동", .send(id, nil)) }
-        addDestinations(menu, for: id, in: owner)
-        for (index, target) in tab.panes.enumerated() where target != id {
-            let title = "\(index + 1)번 패널 · \(owner.paneTitle(target))"
+        guard let owner, let group = owner.paneLayout.group(id) else { return menu }
+        for (index, other) in owner.paneLayout.groups.enumerated() where other.id != id {
+            let target = other.id
+            let title = "\(index + 1)번 패널 · \(owner.paneTitle(other.active))"
             let sub = NSMenu.r6Menu()
             menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = sub
             add(sub, "위치 교환", .move(id, target, nil))
@@ -183,10 +197,10 @@ extension WorkspacePaneView {
         if menu.numberOfItems > 0 { menu.addItem(.separator()) }
         add(menu, "오른쪽으로 분할", .split(id, .right))
         add(menu, "아래로 분할", .split(id, .down))
-        if tab.panes.count > 1 {
-            add(menu, tab.zoomed == id ? "확대 해제" : "확대", .zoom(id))
+        if owner.paneLayout.groups.count > 1 {
+            add(menu, owner.paneLayout.zoomed == id ? "확대 해제" : "확대", .zoom(id))
         }
-        add(menu, "닫기", .close(id))
+        add(menu, "탭 닫기", .closeTab(group.active))
         return menu
     }
 }

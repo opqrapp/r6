@@ -45,21 +45,20 @@ func checkPaneTabLabels() throws {
     precondition(header.title.stringValue == a.name && header.toolTip == owner.path(a))
     owner.editor!.allowsMotion = false
     owner.editor!.focus(on: 1)
-    precondition(header.title.lineBreakMode == .byTruncatingHead)
-    precondition(header.title.stringValue.hasSuffix(" › 가격"))
+    precondition(header.title.lineBreakMode == .byTruncatingTail)
+    precondition(header.title.stringValue == a.name && header.toolTip?.hasSuffix(" › 가격") == true)
 
-    // Two views of one document share the branch text without creating a name collision.
+    // Reopening a document selects its original editor, retaining branch navigation.
     try owner.openPaneTab(a.id)
-    let copy = owner.paneView.tabs[owner.paneLayout.activeTab!.id]!
+    precondition(owner.paneLayout.tabIDs == [first.id] && owner.editor === editor)
     owner.editor!.insertText("판매 ", replacementRange: NSRange(location: 0, length: 0))
     try owner.saveCurrent()
-    for view in [header, copy] {
-        precondition(view.title.stringValue == "회의록 › 판매 가격")
-        precondition(view.accessibilityLabel()?.contains(owner.path(a) + " › 판매 가격") == true)
-    }
+    precondition(header.title.stringValue == a.name)
+    precondition(header.accessibilityLabel()?.contains(owner.path(a) + " › 판매 가격") == true)
 
     try owner.openPaneTab(b.id)
-    let other = owner.paneView.tabs[owner.paneLayout.activeTab!.id]!
+    let secondTab = owner.paneLayout.activeTab!.id
+    let other = owner.paneView.tabs[secondTab]!
     precondition(header.title.stringValue.hasPrefix(product.name))
     precondition(header.title.lineBreakMode == .byTruncatingMiddle)
     precondition(other.title.stringValue.hasPrefix(sales.name))
@@ -68,35 +67,35 @@ func checkPaneTabLabels() throws {
                                    clickCount: 1, pressure: 1)!
     let menu = header.menu(for: click)
     checkAppFont(menu?.font, size: NSFont.systemFontSize, hangul: "NanumSquareNeo-bRg")
-    precondition(menu?.items.contains { $0.title.contains("번 탭으로 이동") } == true)
+    precondition(menu?.item(withTitle: "탭을 오른쪽으로 분할") != nil)
     precondition(owner.paneLayout.activeTab?.id == first.id)
     window.contentView?.layoutSubtreeIfNeeded()
     let singleTitle = header.title.stringValue
     let singleFrame = header.title.frame
 
-    // Panel counts belong in the tooltip and accessibility label without taking title space.
-    try owner.openInPane(b.id, at: first.active, direction: .right)
+    let firstPane = owner.paneLayout.activePane!
+    try owner.openInPane(b.id, at: firstPane, direction: .right)
     let second = owner.paneLayout.activePane!
-    precondition(header.toolTip?.contains("패널 2개") == true)
-    owner.performPaneAction(.split(second, .down))
-    owner.performPaneAction(.zoom(first.active))
+    let moved = owner.paneView.tabs[secondTab]!
+    precondition(moved.superview === owner.paneView.tiles[second]?.tabBar)
+    owner.performPaneAction(.zoom(firstPane))
     precondition(owner.currentID == a.id && owner.paneView.tiles[second]?.isHidden == true)
     window.contentView?.layoutSubtreeIfNeeded()
     precondition(header.title.stringValue == singleTitle && header.title.frame == singleFrame)
-    precondition(header.accessibilityLabel()?.contains("패널 3개") == true)
+    precondition(header.accessibilityLabel()?.contains("패널") == false)
 
-    // Zooming A hides B's editors, but a failed save in B must still mark their tab.
+    // Only the failed document shows the error, even when zoom hides its pane.
     owner.saves.failures[b.id] = WorkspaceIssue("저장 실패 검사")
     owner.updateStatus()
     window.contentView?.layoutSubtreeIfNeeded()
-    precondition(header.toolTip?.contains("패널 3개") == true)
-    precondition(header.accessibilityLabel()?.contains("저장 실패") == true)
-    precondition(other.toolTip?.contains("저장 실패") == true && copy.toolTip?.contains("저장 실패") == false)
+    precondition(header.accessibilityLabel()?.contains("저장 실패") == false)
+    precondition(moved.toolTip?.contains("저장 실패") == true)
+    precondition(owner.paneView.toolbar.list.toolTip?.contains("저장 실패") == true)
     precondition(header.title.stringValue == singleTitle && header.title.frame == singleFrame)
     owner.saves.failures[b.id] = nil
     owner.updateStatus()
-    precondition(header.toolTip?.contains("저장 실패") == false)
-    precondition(owner.paneLayout.activeTab?.zoomed == first.active)
+    precondition(moved.toolTip?.contains("저장 실패") == false)
+    precondition(owner.paneLayout.zoomed == firstPane)
 
     let layout = owner.paneLayout
     let splitMenu = header.menu(for: click)!

@@ -21,8 +21,8 @@ struct CommentContent {
         panel.composer.setMembers(members, userID: comments.userID, local: comments.isLocal)
         switch screen {
         case .list:
-            guard let pane = owner.paneLayout.activePane else { return }
-            DocumentCommentList(owner: owner, pane: pane, panel: panel, rows: rows)
+            guard let tab = owner.paneLayout.activeTab?.id else { return }
+            DocumentCommentList(owner: owner, tab: tab, panel: panel, rows: rows)
                 .show(here, drafts: owner.canComment ? drafts : nil, error: error, loaded: readError == nil)
         case .new(let anchor):
             panel.show("새 댓글", resolved: nil, canEdit: owner.canComment,
@@ -82,7 +82,7 @@ struct CommentContent {
 @MainActor
 struct DocumentCommentList {
     let owner: WorkspaceWindow
-    let pane: UUID
+    let tab: UUID
     let panel: CommentPanel
     let rows: CommentRows
 
@@ -105,10 +105,10 @@ struct DocumentCommentList {
         func appendSection(_ items: [CommentThread]) {
             for thread in items.prefix(panel.limit) {
                 let id = thread.id
-                content.append(rows.summary(thread, draft: drafts?.hasReply(id) == true) { [weak owner, pane] in
+                content.append(rows.summary(thread, draft: drafts?.hasReply(id) == true) { [weak owner, tab] in
                     guard let owner else { return }
-                    if owner.paneLayout.activePane != pane { owner.activatePane(pane) }
-                    guard owner.paneLayout.activePane == pane else { return }
+                    if owner.paneLayout.activeTab?.id != tab { owner.activateTab(tab) }
+                    guard owner.paneLayout.activeTab?.id == tab else { return }
                     owner.commentUI.open(id)
                 })
             }

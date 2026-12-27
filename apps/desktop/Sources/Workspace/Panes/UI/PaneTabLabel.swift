@@ -5,7 +5,7 @@ extension WorkspaceWindow {
         var first = [String: String]()
         var duplicates = Set<String>()
         for tab in paneLayout.tabs {
-            guard let id = panes.contents[tab.active]?.session.id, let name = paneNames[id] else { continue }
+            guard let id = panes.contents[tab.id]?.session.id, let name = paneNames[id] else { continue }
             if let previous = first.updateValue(id, forKey: name), previous != id { duplicates.insert(name) }
         }
         return duplicates
@@ -31,9 +31,9 @@ struct PaneTabLabel {
         let suffix = branch.map { " › " + $0 } ?? ""
         let ambiguous = duplicates.contains(name)
         let full = location.isEmpty ? name : location
-        title = (ambiguous ? full : name) + suffix
+        title = ambiguous ? full : name
         path = full + suffix
-        lineBreak = ambiguous ? .byTruncatingMiddle : (branch == nil ? .byTruncatingTail : .byTruncatingHead)
+        lineBreak = ambiguous ? .byTruncatingMiddle : .byTruncatingTail
     }
 }
 
@@ -45,14 +45,9 @@ enum PaneTabStatus: String {
     @MainActor
     static func status(_ tab: PaneTab, in owner: WorkspaceWindow) -> Self {
         let saves = owner.saves
-        guard !saves.failures.isEmpty || !saves.delayed.isEmpty else { return .normal }
-        var status = Self.normal
-        for pane in tab.panes {
-            guard let id = owner.panes.contents[pane]?.session.id else { continue }
-            if saves.failures[id] != nil { return .failed }
-            if saves.delayed.contains(id) { status = .delayed }
-        }
-        return status
+        guard let id = owner.panes.contents[tab.id]?.session.id else { return .normal }
+        if saves.failures[id] != nil { return .failed }
+        return saves.delayed.contains(id) ? .delayed : .normal
     }
 }
 

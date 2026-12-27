@@ -47,12 +47,7 @@ extension InlineNameEditor {
             + "\n\n입력한 이름은 그대로 있습니다. 문서를 ⌘S로 저장한 뒤 이름 칸에서 Return을 눌러 주세요."
         showError(message, title: "열린 문서를 확인해 주세요", action: "문서로 돌아가기") { [weak owner, weak session] in
             guard let owner, let session, owner.panes.session(for: session.id) === session else { return }
-            for target in owner.paneWindows {
-                guard let pane = target.panes.preferred(session.id, in: target.paneLayout) else { continue }
-                target.window?.makeKeyAndOrderFront(nil)
-                target.activatePane(pane)
-                return
-            }
+            owner.focusDocument(session.id)
         }
     }
 }

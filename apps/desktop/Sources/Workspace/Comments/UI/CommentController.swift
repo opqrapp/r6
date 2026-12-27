@@ -11,7 +11,7 @@ final class CommentController: NSObject {
     private var pendingReload = false
     private var changes = CommentChange.all
     private lazy var panes = DocumentCommentPanes(owner: owner)
-    private var activePane: UUID?
+    private var activeTab: UUID?
     let inbox = CommentInbox(frame: .zero)
     private let activity = CommentAgentActivity()
     var screen: CommentScreen { drafts.screen }
@@ -69,15 +69,15 @@ final class CommentController: NSObject {
     func showDocument() {
         let switched = drafts.workspace != owner.store.id
         var restore: CGFloat?
-        if switched || document != owner.currentID || activePane != owner.paneLayout.activePane {
-            panes.remember(activePane, panel: panel, screen: screen)
+        if switched || document != owner.currentID || activeTab != owner.paneLayout.activeTab?.id {
+            panes.remember(activeTab, panel: panel, screen: screen)
             if switched {
                 panes.reset()
                 inbox.update(threads: [], names: [:], error: nil)
                 threads.removeAll()
             }
             hide()
-            activePane = owner.paneLayout.activePane
+            activeTab = owner.paneLayout.activeTab?.id
             drafts.visit(workspace: owner.store.id, document: owner.currentID)
             panel.startAtTop(limit: panes.current?.limit ?? 40)
             panel.showsResolved = false
@@ -212,7 +212,7 @@ final class CommentController: NSObject {
     }
 
     func closeInactive(_ id: UUID) {
-        guard id != activePane else { return }
+        guard id != activeTab else { return }
         panes.close(id)
         updateTiles()
     }
@@ -235,7 +235,7 @@ final class CommentController: NSObject {
     }
 
     @objc private func close() {
-        if !panel.isPopup { panes.close(activePane) }
+        if !panel.isPopup { panes.close(activeTab) }
         let focused = (owner.window?.firstResponder as? NSView)?.isDescendant(of: panel) == true
         hide()
         drafts.show(.list)
@@ -367,7 +367,7 @@ final class CommentController: NSObject {
 
     func updateTiles() {
         guard drafts.workspace == owner.store.id else { return }
-        panes.update(threads, panel: panel, active: activePane, screen: screen)
+        panes.update(threads, panel: panel, active: activeTab, screen: screen)
         inbox.update(threads: threads, names: owner.paneNames, error: readError ?? comments.syncError)
         owner.rail.updateInbox(unread: inbox.list.items.count(where: \.unread))
     }

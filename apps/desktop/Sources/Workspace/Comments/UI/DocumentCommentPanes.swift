@@ -1,6 +1,6 @@
 import AppKit
 
-/// The active pane shares its composer with the popover. Other visible panes
+/// The active tab shares its composer with the popover. Other visible tabs
 /// keep interactive lists, never a second copy of an unsent reply.
 @MainActor
 final class DocumentCommentPanes {
@@ -23,41 +23,42 @@ final class DocumentCommentPanes {
     }
 
     var current: Reading? {
-        guard let pane = owner.paneLayout.activePane, let value = expanded[pane],
+        guard let tab = owner.paneLayout.activeTab?.id, let value = expanded[tab],
               value.document == owner.currentID else { return nil }
         return value
     }
 
-    func remember(_ pane: UUID?, panel: CommentPanel, screen: CommentScreen) {
-        guard let pane, !panel.isHidden, !panel.isPopup else { return }
-        expanded[pane]?.thread = screen.threadID
-        if case .new(let anchor) = screen { expanded[pane]?.newAnchor = anchor }
-        else { expanded[pane]?.newAnchor = nil }
-        expanded[pane]?.inboxMessage = panel.inboxMessage
-        expanded[pane]?.limit = panel.limit
-        expanded[pane]?.position = panel.readingPosition
-        expanded[pane]?.resolved = panel.showsResolved
+    func remember(_ tab: UUID?, panel: CommentPanel, screen: CommentScreen) {
+        guard let tab, !panel.isHidden, !panel.isPopup else { return }
+        expanded[tab]?.thread = screen.threadID
+        if case .new(let anchor) = screen { expanded[tab]?.newAnchor = anchor }
+        else { expanded[tab]?.newAnchor = nil }
+        expanded[tab]?.inboxMessage = panel.inboxMessage
+        expanded[tab]?.limit = panel.limit
+        expanded[tab]?.position = panel.readingPosition
+        expanded[tab]?.resolved = panel.showsResolved
     }
 
-    func close(_ pane: UUID?) {
-        guard let pane else { return }
-        expanded[pane] = nil
-        previews.removeValue(forKey: pane)?.panel.removeFromSuperview()
+    func close(_ tab: UUID?) {
+        guard let tab else { return }
+        expanded[tab] = nil
+        previews.removeValue(forKey: tab)?.panel.removeFromSuperview()
     }
 
     func reset() {
-        for pane in Array(expanded.keys) { close(pane) }
+        for tab in Array(expanded.keys) { close(tab) }
     }
 
     func expand() {
-        guard current == nil, let pane = owner.paneLayout.activePane, let document = owner.currentID else { return }
-        expanded[pane] = Reading(document: document)
+        guard current == nil, let tab = owner.paneLayout.activeTab?.id, let document = owner.currentID else { return }
+        expanded[tab] = Reading(document: document)
     }
 
     func update(_ threads: [CommentThread], panel: CommentPanel, active: UUID?, screen: CommentScreen) {
-        let visible = Set(owner.paneLayout.activeTab?.panes ?? [])
-        let selected = owner.paneLayout.activePane
-        for (id, saved) in expanded where owner.paneView.tiles[id] == nil ||
+        let layout = owner.paneLayout
+        let visible = Set(layout.groups.map(\.active))
+        let selected = layout.activeTab?.id
+        for (id, saved) in expanded where layout.group(for: id) == nil ||
                 owner.panes.contents[id]?.session.id != saved.document {
             close(id)
         }
@@ -70,8 +71,9 @@ final class DocumentCommentPanes {
             preview.panel.removeFromSuperview()
             previews[id] = nil
         }
-        for id in visible {
-            guard let tile = owner.paneView.tiles[id], let content = owner.panes.contents[id] else { continue }
+        for group in layout.groups {
+            let id = group.active
+            guard let tile = owner.paneView.tiles[group.id], let content = owner.panes.contents[id] else { continue }
             let document = content.session.id
             let here = threads.filter { $0.documentID == document }
             var anchors = [String: CommentAnchor]()
@@ -87,7 +89,7 @@ final class DocumentCommentPanes {
             } else {
                 let prior = previews[id]
                 let resolved = id == active ? panel.showsResolved : reading.resolved
-                let preview = prior ?? InactiveComments(owner: owner, pane: id, resolved: resolved)
+                let preview = prior ?? InactiveComments(owner: owner, tab: id, resolved: resolved)
                 previews[id] = preview
                 let leavingList = id == active && screen == .list
                 if prior == nil { preview.panel.startAtTop(limit: leavingList ? panel.limit : reading.limit) }
@@ -112,12 +114,12 @@ final class DocumentCommentPanes {
 private final class InactiveComments: NSObject {
     let panel = CommentPanel()
     private weak var owner: WorkspaceWindow?
-    private let pane: UUID
+    private let tab: UUID
     private var snapshot: [CommentThread]?
 
-    init(owner: WorkspaceWindow, pane: UUID, resolved: Bool) {
+    init(owner: WorkspaceWindow, tab: UUID, resolved: Bool) {
         self.owner = owner
-        self.pane = pane
+        self.tab = tab
         super.init()
         panel.showsResolved = resolved
         panel.close.target = self
@@ -126,7 +128,7 @@ private final class InactiveComments: NSObject {
     }
 
     @objc private func close() {
-        owner?.commentUI.closeInactive(pane)
+        owner?.commentUI.closeInactive(tab)
     }
 
     func show(_ threads: [CommentThread]) {
@@ -138,7 +140,7 @@ private final class InactiveComments: NSObject {
     private func render() {
         guard let owner, let snapshot else { return }
         let rows = CommentRows(userID: owner.syncUI.comments.userID, members: [])
-        DocumentCommentList(owner: owner, pane: pane, panel: panel, rows: rows)
+        DocumentCommentList(owner: owner, tab: tab, panel: panel, rows: rows)
             .show(snapshot, drafts: nil, error: nil, loaded: true)
     }
 }

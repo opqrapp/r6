@@ -17,7 +17,7 @@ func checkPaneViews() throws {
     window.contentView?.layoutSubtreeIfNeeded()
     let host = owner.paneView
     let a = owner.paneLayout.activePane!
-    let first = owner.paneScroll(a)!
+    let first = owner.paneScroll(owner.paneLayout.activeTab!.id)!
     let original = host.tiles[a]!
     precondition(first.superview === original && first.frame.width > 525)
     checkPaneButtons(in: original, single: true)
@@ -29,12 +29,14 @@ func checkPaneViews() throws {
     precondition(back.minY >= original.header.frame.maxY)
     editor.focusOutRow(nil)
     precondition(host.tabs.values.first?.toolTip == title + " · 임시 탭")
-    let strip = host.tabBar
+    let strip = host.toolbar
     let tab = owner.paneLayout.activeTab!.id
     checkExplorerPosition(owner, tab: tab)
     precondition(window.styleMask.contains(.fullSizeContentView) && window.titleVisibility == .hidden)
     precondition(strip.frame.maxY == window.contentView!.bounds.maxY && strip.frame.height == 40)
     precondition(strip.convert(strip.bounds, to: nil).minY == original.convert(original.bounds, to: nil).maxY)
+    let grip = strip.convert(CGPoint(x: 98, y: strip.bounds.midY), to: strip.superview)
+    precondition(strip.hitTest(grip) === strip)
     precondition(owner.detail.status.convert(owner.detail.status.bounds, to: nil).maxY <= 28)
     precondition(owner.detail.status.window === window && owner.syncUI.button.window === window)
     let syncFrame = owner.syncUI.button.convert(owner.syncUI.button.bounds, to: nil)
@@ -46,31 +48,35 @@ func checkPaneViews() throws {
     precondition(owner.detail.notice.stringValue == window.subtitle)
     window.subtitle = ""
     precondition(owner.detail.notice.stringValue.isEmpty)
+    let next = try store.create(.document, name: "자료", parent: nil)
+    let third = try store.create(.document, name: "일정", parent: nil)
+    try owner.refresh()
     try owner.openPaneTab(doc.id)
-    let other = owner.paneLayout.activePane!
-    precondition(other != a && host.tiles[other]!.frame == host.paneBounds)
-    precondition(host.moreMenu().item(withTitle: "다른 탭으로 이동")?.submenu?.numberOfItems == 1)
-    let upper = host.tiles[other]!
-    checkPaneButtons(in: upper, single: true).down.performClick(nil)
+    precondition(owner.paneLayout.tabIDs == [tab] && owner.editor === editor)
+    try owner.openInPane(next.id, at: a, direction: .down)
+    let upper = original
     let lower = host.tiles[owner.paneLayout.activePane!]!
     precondition(upper.frame.maxY <= lower.frame.minY)
-    precondition(window.firstResponder === owner.editor && original.isHidden)
-    let inactive = checkPaneButtons(in: upper)
-    let selected = checkPaneButtons(in: lower)
+    precondition(window.firstResponder === owner.editor && !original.isHidden)
+    precondition(host.moreMenu().item(withTitle: "탭을 다른 패널로 이동")?.submenu?.numberOfItems == 1)
+    precondition(upper.tabBar.tabs.keys.first == tab && lower.tabBar.tabs[tab] == nil)
+    checkPaneButtons(in: upper)
+    checkPaneButtons(in: lower)
     precondition(upper.header.title.font == lower.header.title.font)
     precondition(upper.header.title.textColor == lower.header.title.textColor)
-    precondition(inactive.close.frame == selected.close.frame && inactive.zoom.frame == selected.zoom.frame)
-    inactive.zoom.performClick(nil)
-    precondition(owner.paneLayout.activePane == other && lower.isHidden)
-    checkPaneButtons(in: upper, zoomed: true).zoom.performClick(nil)
+    host.runMenuAction(host.moveMenu(a).item(withTitle: "확대")!)
+    precondition(owner.paneLayout.activePane == a && lower.isHidden)
+    checkPaneButtons(in: upper)
+    host.runMenuAction(host.moveMenu(a).item(withTitle: "확대 해제")!)
     precondition(!lower.isHidden && !upper.isHidden)
-    checkPaneButtons(in: lower).close.performClick(nil)
-    precondition(owner.paneLayout.activePane == other && upper.frame == host.paneBounds)
+    checkPaneButtons(in: lower).performClick(nil)
+    precondition(window.firstResponder === editor && owner.editor === editor)
+    precondition(owner.paneLayout.activePane == a && upper.frame == host.paneBounds)
     checkPaneButtons(in: upper, single: true)
 
     owner.performPaneAction(.selectTab(tab))
     precondition(original.frame == host.paneBounds)
-    checkPaneButtons(in: original, single: true).right.performClick(nil)
+    try owner.openInPane(next.id, at: a, direction: .right)
     let beside = host.tiles[owner.paneLayout.activePane!]!
     precondition(original.frame.maxX <= beside.frame.minX && window.firstResponder === owner.editor)
     checkPaneButtons(in: original)
@@ -81,7 +87,7 @@ func checkPaneViews() throws {
     let more = host.moreMenu()
     precondition(more.item(withTitle: "즐겨찾기에 추가")?.target === owner)
     precondition(more.item(withTitle: "파일 첨부…")?.action == #selector(owner.attachFile(_:)))
-    precondition(host.tabMenu().items.filter { !$0.isSeparatorItem }.count == 2)
+    precondition(host.tabMenu().items.filter { !$0.isSeparatorItem }.count == 1)
 
     let menu = NSMenu()
     menu.installPaneCommands()
@@ -93,10 +99,35 @@ func checkPaneViews() throws {
     }
     let split = more.indexOfItem(withTitle: "오른쪽으로 분할")
     precondition(split >= 0)
-    more.performActionForItem(at: split)
+    guard case .split(a, .right) = more.items[split].representedObject as? PaneAction else {
+        preconditionFailure("더 보기의 분할 메뉴가 활성 패널을 가리키지 않습니다.")
+    }
+    try owner.openInPane(next.id, at: a, direction: .right)
     let b = owner.paneLayout.activePane!
     precondition(a != b && !original.header.title.isHidden && first.superview === original)
     precondition(window.firstResponder === owner.editor && host.tiles[b]?.isHidden == false)
+    let rightTile = host.tiles[b]!
+    let existing = owner.editor
+    try owner.openPaneTab(third.id)
+    let thirdTab = owner.paneLayout.activeTab!.id
+    precondition(rightTile.tabBar.tabs.count == 2 && original.tabBar.tabs.count == 1)
+    precondition(original.tabBar.tabs[tab]?.isAccessibilitySelected() == true)
+    checkTabBarButtons(rightTile.tabBar)
+    let normalSize = rightTile.tabBar.frame.size
+    rightTile.tabBar.setFrameSize(CGSize(width: PaneLayout.minimumSize.width, height: normalSize.height))
+    rightTile.tabBar.positionTabs()
+    checkTabBarButtons(rightTile.tabBar)
+    let narrowTabs = rightTile.tabBar.tabs.values.sorted { $0.frame.minX < $1.frame.minX }
+    precondition(narrowTabs.allSatisfy { !$0.isHidden && $0.frame.width >= 85 })
+    precondition(narrowTabs[0].frame.maxX <= narrowTabs[1].frame.minX)
+    rightTile.tabBar.setFrameSize(normalSize)
+    rightTile.tabBar.positionTabs()
+    owner.performPaneAction(.nextTab(true))
+    precondition(owner.editor === existing && owner.paneLayout.activePane == b)
+    precondition(editor.window === window && first.superview === original)
+    precondition(rightTile.header.title.stringValue == next.name)
+    owner.performPaneAction(.closeTab(thirdTab))
+    precondition(owner.editor === existing && owner.paneLayout.groups.count == 2)
     let line = host.subviews.compactMap { $0 as? PaneDividerView }.first!
     let before = original.frame.width
     precondition(line.accessibilityPerformIncrement() && original.frame.width > before)
@@ -128,7 +159,7 @@ func checkPaneViews() throws {
     }
     let sidebar = owner.sidebar
     sidebar.canOrganize = false
-    let writer = sidebar.outlineView(sidebar.tree, pasteboardWriterForItem: sidebar.active.items[doc.id]!)
+    let writer = sidebar.outlineView(sidebar.tree, pasteboardWriterForItem: sidebar.active.items[third.id]!)
     precondition(writer != nil, "보기 권한으로도 문서를 나란히 열 수 있어야 합니다.")
     let drag = SidebarDrag()
     defer { drag.draggingPasteboard.releaseGlobally() }
@@ -151,7 +182,7 @@ func checkPaneViews() throws {
     owner.performPaneAction(.zoom(c))
     precondition(!original.isHidden && first.superview === original)
     window.closePaneOrWindow(nil)
-    precondition(host.tiles[c] == nil && !owner.paneLayout.panes.contains(c))
+    precondition(host.tiles[c] == nil && owner.paneLayout.group(c) == nil)
     checkPaneComments(owner, a, b)
     try checkDocumentCommentPanes()
 }
@@ -163,8 +194,8 @@ private func checkPaneComments(_ owner: WorkspaceWindow, _ a: UUID, _ b: UUID) {
     owner.performPaneAction(.activate(a))
     let first = host.tiles[a]!
     let second = host.tiles[b]!
-    let editor = owner.paneScroll(a)!
-    let neighbor = owner.paneScroll(b)!
+    let editor = owner.paneScroll(owner.paneLayout.group(a)!.active)!
+    let neighbor = owner.paneScroll(owner.paneLayout.group(b)!.active)!
     let original = editor.frame
     precondition(first.commentButton.title == "댓글 0" && !second.commentButton.isHidden)
     second.commentButton.performClick(nil)
@@ -174,7 +205,7 @@ private func checkPaneComments(_ owner: WorkspaceWindow, _ a: UUID, _ b: UUID) {
     precondition(second.commentHost.bounds.width == second.bounds.width)
     precondition(neighbor.frame.maxY < second.commentHost.frame.minY)
 
-    // Two views of the same document can independently show its comments.
+    // Each visible document can show its own comments.
     first.commentButton.performClick(nil)
     root.layoutSubtreeIfNeeded()
     precondition(owner.paneLayout.activePane == a && !second.commentHost.isHidden)
@@ -200,8 +231,8 @@ private func checkExplorerPosition(_ owner: WorkspaceWindow, tab: UUID) {
     let strip = owner.paneView.tabBar
     let tabFrame = strip.tabs[tab]!.frame
     let dropBounds = strip.dropBounds
-    precondition(tabFrame.minX == 88 && dropBounds.minX == tabFrame.minX,
-                 "첫 탭과 드롭 영역은 창 제어 버튼 여백 바로 뒤에서 시작해야 합니다.")
+    precondition(dropBounds.contains(tabFrame) && tabFrame.minX == 4)
+    precondition(strip.superview === owner.paneView.tiles[owner.paneLayout.activePane!])
     let rail = root.convert(owner.rail.right.bounds, from: owner.rail.right)
     let panel = root.convert(owner.panel.bounds, from: owner.panel)
     let detail = root.convert(owner.detail.bounds, from: owner.detail)
@@ -213,17 +244,19 @@ private func checkExplorerPosition(_ owner: WorkspaceWindow, tab: UUID) {
         let area = root.convert(owner.detail.bounds, from: owner.detail)
         precondition(area.minX == detail.minX && (area.width > detail.width) == collapsed)
         precondition(root.convert(owner.rail.right.bounds, from: owner.rail.right) == rail)
-        precondition(strip.dropBounds == dropBounds && strip.tabs[tab]!.frame == tabFrame)
+        precondition(strip.dropBounds.width == area.width && strip.tabs[tab]!.frame == tabFrame)
+        precondition((strip.dropBounds.width > dropBounds.width) == collapsed)
     }
 }
 
 @MainActor
 @discardableResult
-private func checkPaneButtons(in tile: PaneTile, single: Bool = false, zoomed: Bool = false)
-    -> (right: PaneButton, down: PaneButton, zoom: PaneButton, close: PaneButton) {
+private func checkPaneButtons(in tile: PaneTile, single: Bool = false) -> PaneButton {
     let root = tile.window!.contentView!
     root.layoutSubtreeIfNeeded()
-    let (top, body) = tile.bounds.divided(atDistance: 28, from: .minYEdge)
+    let (strip, rest) = tile.bounds.divided(atDistance: 34, from: .minYEdge)
+    let (top, body) = rest.divided(atDistance: 28, from: .minYEdge)
+    precondition(tile.tabBar.frame == strip && tile.tabBar.tabs.count == 1)
     let scroll = tile.subviews.compactMap { $0 as? NSScrollView }.first!
     let (footer, editor) = body.divided(atDistance: 26, from: .maxYEdge)
     precondition(tile.header.frame == top && scroll.frame == editor && scroll.scrollerInsets.top == 0)
@@ -232,30 +265,43 @@ private func checkPaneButtons(in tile: PaneTile, single: Bool = false, zoomed: B
     precondition(footer.contains(comments.frame) && comments.frame.maxX > footer.maxX - 10)
     let point = tile.convert(CGPoint(x: comments.frame.midX, y: comments.frame.midY), to: root.superview)
     precondition(root.hitTest(point) === comments)
-    let buttons = tile.header.subviews.compactMap { $0 as? PaneButton }
-    precondition(buttons.count == 4 && !tile.header.title.isHiddenOrHasHiddenAncestor)
+    checkTabBarButtons(tile.tabBar)
+    precondition(!tile.header.subviews.contains { $0 is NSButton })
+    precondition(!tile.header.title.isHiddenOrHasHiddenAncestor)
     precondition(tile.header.singlePane == single && tile.header.breadcrumb?.isHidden == false)
-    func visible(_ name: String) -> PaneButton {
-        let matches = buttons.filter { !$0.isHiddenOrHasHiddenAncestor && $0.toolTip == name }
-        precondition(matches.count == 1, "\(name) 버튼은 패널마다 하나만 보여야 합니다.")
-        let button = matches[0]
-        precondition(button.image != nil && button.accessibilityLabel() == name)
-        let box = button.convert(button.bounds, to: tile)
-        precondition(!box.isEmpty && top.contains(box))
-        let center = tile.convert(CGPoint(x: box.midX, y: box.midY), to: root.superview)
+    let tab = tile.tabBar.tabs.values.first!
+    let buttons = tab.subviews.compactMap { $0 as? PaneButton }
+    precondition(buttons.count == 1)
+    let close = buttons[0]
+    precondition(close.toolTip == "탭 닫기" && close.accessibilityLabel() == "탭 닫기")
+    precondition(close.image != nil && !close.isHiddenOrHasHiddenAncestor && tab.bounds.contains(close.frame))
+    let center = tab.convert(CGPoint(x: close.frame.midX, y: close.frame.midY), to: root.superview)
+    precondition(root.hitTest(center) === close)
+    return close
+}
+
+@MainActor
+private func checkTabBarButtons(_ bar: WorkspaceTabBar) {
+    let root = bar.window!.contentView!
+    let buttons = bar.subviews.compactMap { $0 as? PaneButton }
+    precondition(buttons.count == 2)
+    func frame(_ label: String, _ direction: PaneDirection) -> CGRect {
+        guard let button = buttons.first(where: { $0.toolTip == label }) else {
+            preconditionFailure("탭 줄에 ‘\(label)’ 버튼이 없습니다.")
+        }
+        let box = button.frame
+        precondition(!button.isHiddenOrHasHiddenAncestor && button.image != nil && button.accessibilityLabel() == label)
+        precondition(bar.bounds.contains(box) && box.width == 26 && box.midY == bar.bounds.midY)
+        precondition(bar.menuAnchor(for: direction) == box)
+        let center = bar.convert(CGPoint(x: box.midX, y: box.midY), to: root.superview)
         precondition(root.hitTest(center) === button)
-        return button
+        return box
     }
-    let right = visible("오른쪽으로 분할")
-    let down = visible("아래로 분할")
-    let zoom = visible(zoomed ? "확대 해제" : "확대")
-    let close = visible("패널 닫기")
-    precondition(zoom.isEnabled == !single)
-    var edge = tile.header.bounds.maxX - 4
-    for button in [close, zoom, down, right] {
-        precondition(button.frame.width == 23 && button.frame.maxX == edge)
-        precondition(button.frame.midY == tile.header.bounds.midY)
-        edge = button.frame.minX
-    }
-    return (right, down, zoom, close)
+    let right = frame("오른쪽으로 분할", .right)
+    let down = frame("아래로 분할", .down)
+    let visible = bar.tabs.values.filter { !$0.isHidden }
+    guard let end = visible.map({ $0.frame.maxX }).max() else { preconditionFailure("표시된 탭이 없습니다.") }
+    precondition(right.maxX == down.minX && down.maxX == bar.bounds.maxX - 4)
+    precondition(right.minX >= end + 4 && bar.newTabAnchor.minX == end + 4)
+    precondition(bar.menuAnchor(for: nil) == bar.newTabAnchor)
 }

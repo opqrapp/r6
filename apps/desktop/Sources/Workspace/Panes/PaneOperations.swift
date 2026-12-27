@@ -23,21 +23,19 @@ extension WorkspaceWindow {
                     editor.returnToAncestor(row)
                 }
             case .newTab: chooseTabDocument()
-            case .close(let id): try closePanes([id], tab: nil)
-            case .closeTab(let id):
-                if let tab = paneLayout.tabs.first(where: { $0.id == id }) {
-                    try closePanes(tab.panes, tab: id)
-                }
+            case .close(let pane):
+                if let tab = paneLayout.group(pane)?.active { try closeTab(tab) }
+            case .closeTab(let tab): try closeTab(tab)
             case .reopen: try reopenPanes()
-            case .split(let id, let direction):
-                guard let content = panes.contents[id] else { return }
-                try insertPane(content.session, beside: id, direction: direction, source: content.editor)
+            case .split(let pane, let direction):
+                guard paneLayout.group(pane) != nil else { return }
+                chooseTabDocument(split: PaneSplit(pane: pane, direction: direction))
             case .document(let document, let id, let direction):
                 try openInPane(document, at: id, direction: direction)
             case .back, .forward:
                 let back: Bool
                 if case .back = action { back = true } else { back = false }
-                if let id = panes.step(back: back, in: paneLayout) { activatePane(id) }
+                if let id = panes.step(back: back, in: paneLayout) { activateTab(id) }
             default: rearrange(action)
             }
         } catch { showError(error) }
@@ -53,16 +51,17 @@ extension WorkspaceWindow {
             return
         case .selectTab(let id): changed = layout.selectTab(id)
         case .nextTab(let forward):
-            let tabs = layout.tabs
+            guard let tabs = layout.activeGroup?.tabs else { return }
             guard let i = tabs.firstIndex(where: { $0.id == layout.activeTab?.id }) else { return }
             let next = (i + (forward ? 1 : tabs.count - 1)) % tabs.count
             changed = layout.selectTab(tabs[next].id)
         case .move(let id, let other, let direction):
             if let direction { changed = layout.move(id, beside: other, toward: direction, in: bounds) }
             else { changed = layout.swap(id, with: other) }
-        case .send(let id, let tab):
-            if let tab { changed = layout.send(id, to: tab, in: bounds) }
-            else { changed = layout.detach(id) }
+        case .moveTab(let tab, let pane, let index):
+            changed = layout.moveTab(tab, to: pane, at: index)
+        case .splitTab(let tab, let pane, let direction):
+            changed = layout.splitTab(tab, beside: pane, toward: direction, in: bounds)
         case .reorder(let id, let index): changed = layout.reorder(id, to: index)
         case .zoom(let id): changed = layout.toggleZoom(id)
         case .balance: changed = layout.balance()
@@ -76,139 +75,145 @@ extension WorkspaceWindow {
         if changed { applyLayout(layout) }
     }
 
-    func openInPane(_ document: String, at id: UUID, direction: PaneDirection? = nil) throws {
-        guard let old = panes.contents[id] else { return }
-        if old.session.id == document && direction == nil {
-            activatePane(id)
-            return
-        }
-        if direction == nil, old.session.editors.count == 1 { try saveSession(old.session) }
-        let session = try self.document(document, in: store, entries: entries)
-        if let direction {
-            try insertPane(session, beside: id, direction: direction)
-        } else {
-            var layout = paneLayout
-            layout.focus(id)
-            try showContent(session, at: id, layout: layout)
-        }
-    }
-
-    private func insertPane(_ session: DocumentSession, beside id: UUID, direction: PaneDirection,
-                            source: OutlineEditor? = nil) throws {
+    // Explicit drops and split choices move an existing tab. Ordinary opens only select it.
+    func openInPane(_ document: String, at pane: UUID, direction: PaneDirection? = nil) throws {
+        guard let group = paneLayout.group(pane) else { return }
         var layout = paneLayout
-        let next = UUID()
-        guard layout.split(id, adding: next, toward: direction, in: paneView.paneBounds) else {
-            window?.subtitle = "패널을 나눌 공간이 부족합니다."
+        if let existing = panes.owner(of: document) {
+            let tab = existing.tab
+            if existing.window !== self {
+                existing.window.transferTab(tab, to: self, at: group.tabs.count, in: pane, direction: direction)
+                return
+            }
+            if let direction {
+                guard layout.splitTab(tab, beside: pane, toward: direction, in: paneView.paneBounds) else {
+                    window?.subtitle = "이 탭을 여기로 분할할 수 없습니다."
+                    return
+                }
+            } else if layout.group(for: tab)?.id == pane {
+                layout.selectTab(tab)
+            } else {
+                guard layout.moveTab(tab, to: pane) else { return }
+            }
+            layout.keepTab(tab)
+            applyLayout(layout)
             return
         }
-        try showContent(session, at: next, layout: layout, source: source)
+
+        let tab = UUID()
+        if let direction {
+            guard layout.split(pane, adding: tab, toward: direction, in: paneView.paneBounds) else {
+                window?.subtitle = "패널을 나눌 공간이 부족하거나 탭이 가득 찼습니다."
+                return
+            }
+        } else if !layout.newTab(tab, in: pane) {
+            throw WorkspaceIssue("탭을 닫은 뒤 문서를 다시 열어 주세요.")
+        }
+        let session = try self.document(document, in: store, entries: entries)
+        try showContent(session, at: tab, layout: layout)
     }
 
     func openPaneTab(_ documentID: String) throws {
+        guard !focusDocument(documentID) else { return }
         var layout = paneLayout
-        let next = UUID()
-        guard layout.newTab(next) else { NSSound.beep(); return }
+        let tab = UUID()
+        guard layout.newTab(tab) else { throw WorkspaceIssue("탭을 닫은 뒤 문서를 다시 열어 주세요.") }
         let session = try document(documentID, in: store, entries: entries)
-        try showContent(session, at: next, layout: layout)
+        try showContent(session, at: tab, layout: layout)
     }
 
-    func showContent(_ session: DocumentSession, at id: UUID, layout: PaneLayout,
-                     source: OutlineEditor? = nil) throws {
-        let previous = panes.contents[id]
-        let existing = panes.session(for: session.id)
-        assert(existing == nil || existing === session)
+    func showContent(_ session: DocumentSession, at id: UUID, layout: PaneLayout) throws {
+        assert(layout.activeTab?.id == id && panes.contents[id] == nil && panes.session(for: session.id) == nil)
         editor?.finishComposition()
         editor?.endTypingGroup()
-        let content = try PaneContent(session, duplicating: source ?? existing?.editor)
-        if previous != nil {
-            clearFindHighlight()
-            if previous?.editor === window?.firstResponder { window?.makeFirstResponder(nil) }
+        let content = try PaneContent(session)
+        // A preview replacement gets a new tab ID. Never remove the previous editor until
+        // the replacement is ready and the previous tab is still an unedited preview.
+        if let previous = paneLayout.previewTabID, layout.group(for: previous) == nil {
+            if previous == paneLayout.activeTab?.id {
+                clearFindHighlight()
+                window?.makeFirstResponder(nil)
+            }
+            panes.release(previous)
         }
         attach(content, at: id)
         applyLayout(layout, replacing: true)
     }
 
-    /// Stage every replacement before removing an editor. Reloading after a transfer
-    /// must invalidate stale undo targets in all views of the changed document.
-    func replaceViews(with next: DocumentSession, replacing session: DocumentSession? = nil,
-                      resetting target: UUID? = nil) throws {
-        let old = session ?? panes.session(for: next.id)
-        guard let old, old !== next else { return }
-        var staged = [UUID: PaneContent]()
-        // Explicit reload starts the selected view at the root. A remote refresh
-        // keeps all surviving positions, even when the document is in a hidden tab.
-        if let target { staged[target] = try PaneContent(next) }
-        for (id, original) in panes.contents where original.session === old && id != target {
-            let view = try PaneContent(next, duplicating: staged.isEmpty ? nil : next.editor)
-            restorePosition(from: original.editor, in: view.editor)
-            staged[id] = view
-        }
-        for owner in paneWindows {
-            let local = owner.paneLayout.panes.filter { staged[$0] != nil }
-            guard !local.isEmpty else { continue }
-            let active = old === owner.current
-            let focused = active && owner.window?.firstResponder === owner.editor
-            if active { owner.clearFindHighlight() }
-            if focused { owner.window?.makeFirstResponder(nil) }
-            for id in local {
-                if let view = staged[id] { owner.attach(view, at: id) }
-            }
-            if active { owner.applyLayout(owner.paneLayout, focusEditor: focused, replacing: true) }
-            else { owner.paneView.render(in: owner) }
-        }
-    }
-
-    private func closePanes(_ ids: [UUID], tab: UUID?) throws {
-        guard let id = ids.first, panes.contents[id] != nil else { return }
-        if ids.count == paneLayout.panes.count {
+    private func closeTab(_ id: UUID) throws {
+        guard let content = panes.contents[id], paneLayout.group(for: id) != nil else { return }
+        if paneLayout.tabs.count == 1 {
             window?.performClose(nil)
             return
         }
-        var next = paneLayout
-        if let tab { guard next.closeTab(tab) else { return } }
-        else { guard next.close(id) else { return } }
         editor?.finishComposition()
-        let closing = Set(ids)
-        let remaining = Set(panes.contents.compactMap { closing.contains($0.key) ? nil : $0.value.session.id })
-        for session in panes.sessions where !remaining.contains(session.id) { try saveSession(session) }
-
-        let closed = ClosedPanes(layout: paneLayout, tab: tab, contents: panes.contents, ids: ids)
-        closedPanes.append(closed)
+        try saveSession(content.session)
+        var next = paneLayout
+        guard next.closeTab(id) else { return }
+        closedPanes.append(ClosedPanes(layout: paneLayout, tab: id, location: PaneLocation(content)))
         if closedPanes.count > 12 { closedPanes.removeFirst() }
-        let removedActive = paneLayout.activePane != next.activePane
+        let removedActive = paneLayout.activeTab?.id == id
         if removedActive {
-            finding.opening = nil
             clearFindHighlight()
             window?.makeFirstResponder(nil)
         }
-        for id in ids { panes.release(id) }
+        panes.release(id)
         applyLayout(next, replacing: removedActive)
     }
+}
 
-    private func chooseTabDocument() {
-        let bar = paneView.tabBar
+struct PaneSplit {
+    let pane: UUID
+    let direction: PaneDirection
+}
+
+extension WorkspaceWindow {
+    private struct DocumentChoice {
+        let document: String?
+        let split: PaneSplit?
+    }
+
+    private func chooseTabDocument(split: PaneSplit? = nil) {
+        let bar = split.flatMap { paneView.tiles[$0.pane]?.tabBar } ?? paneView.tabBar
         let menu = NSMenu.r6Menu()
-        for entry in entries where entry.kind == .document {
-            let item = menu.addItem(withTitle: path(entry), action: #selector(pickTabDocument(_:)), keyEquivalent: "")
+        func add(_ title: String, _ id: String?, symbol: String) {
+            let item = menu.addItem(withTitle: title, action: #selector(pickTabDocument(_:)), keyEquivalent: "")
             item.target = self
-            item.representedObject = entry.id
-            item.image = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)
+            item.representedObject = DocumentChoice(document: id, split: split)
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        }
+        for entry in entries where entry.kind == .document {
+            if let split, let existing = panes.owner(of: entry.id) {
+                if let group = paneLayout.group(split.pane), group.tabs.count == 1, group.active == existing.tab {
+                    continue
+                }
+                add(path(entry) + "  ·  탭 이동", entry.id, symbol: "arrow.right")
+            } else {
+                add(path(entry), entry.id, symbol: "doc.text")
+            }
         }
         if canAddToSelection {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
-            let item = menu.addItem(withTitle: "새 문서…", action: #selector(pickTabDocument(_:)), keyEquivalent: "")
-            item.target = self
-            item.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+            add("새 문서…", nil, symbol: "plus")
         }
         guard !menu.items.isEmpty else { return }
-        menu.popUp(positioning: nil, at: CGPoint(x: bar.newTabAnchor.minX, y: bar.newTabAnchor.maxY), in: bar)
+        let anchor = bar.menuAnchor(for: split?.direction)
+        menu.popUp(positioning: nil, at: CGPoint(x: anchor.minX, y: anchor.maxY), in: bar)
     }
 
     @objc private func pickTabDocument(_ item: NSMenuItem) {
-        if let document = item.representedObject as? String {
-            do { try openPaneTab(document) } catch { showError(error) }
-        } else {
-            newWorkspaceDocument(nil)
-        }
+        guard let choice = item.representedObject as? DocumentChoice,
+              !importing, window?.attachedSheet == nil, !panes.switching else { return }
+        do {
+            if let document = choice.document {
+                if let split = choice.split {
+                    try openInPane(document, at: split.pane, direction: split.direction)
+                } else {
+                    try openPaneTab(document)
+                }
+            } else if canAddToSelection {
+                editEntryName(.document(sidebar.selection), split: choice.split)
+            }
+        } catch { showError(error) }
     }
 }

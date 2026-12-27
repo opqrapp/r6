@@ -16,6 +16,7 @@ func checkDocumentCommentPanes() throws {
     }
     let (plan, planAnchor) = try document("계획")
     let (notes, notesAnchor) = try document("회의록")
+    let (reference, _) = try document("참고")
     let schedule = try comments.add(documentID: plan, anchor: planAnchor, body: "일정 검토")
     try comments.reply(to: schedule, body: "일정 확인했습니다")
     let done = try comments.add(documentID: plan, anchor: planAnchor, body: "이미 해결한 일")
@@ -42,21 +43,22 @@ func checkDocumentCommentPanes() throws {
     input.insertText("첫 문서 답글 초안", replacementRange: NSRange(location: NSNotFound, length: 0))
     try owner.openPaneTab(notes)
     let secondTab = owner.paneLayout.activeTab!.id
-    let other = owner.paneView.tiles[owner.paneLayout.activePane!]!
-    precondition(!ui.isDocumentOpen && left.isHidden && other.commentButton.title == "댓글 2")
-    other.commentButton.performClick(nil)
+    precondition(owner.paneLayout.activePane == leftID && !left.isHidden)
+    precondition(!ui.isDocumentOpen && left.commentButton.title == "댓글 2")
+    left.commentButton.performClick(nil)
     ui.open(attendees)
     precondition(ui.screen == .thread(attendees) && input.string.isEmpty)
     owner.performPaneAction(.selectTab(firstTab))
     precondition(ui.panel.superview === left.commentHost && ui.screen == .thread(schedule))
     precondition(input.string == "첫 문서 답글 초안")
 
-    // Another view of the second document starts collapsed even though its own tab is expanded.
+    // The open conversation follows its document tab into the new pane.
     try owner.openInPane(notes, at: leftID, direction: .right)
     let right = owner.paneView.tiles[owner.paneLayout.activePane!]!
-    precondition(!ui.isDocumentOpen && !left.commentHost.isHidden && right.commentButton.title == "댓글 2")
-    right.commentButton.performClick(nil)
     root.layoutSubtreeIfNeeded()
+    precondition(right !== left && owner.paneLayout.activeTab?.id == secondTab)
+    precondition(ui.isDocumentOpen && !left.commentHost.isHidden && ui.panel.superview === right.commentHost)
+    precondition(ui.screen == .thread(attendees))
     let preview = inactiveCommentList(in: left)
     let rows = preview.subviews.compactMap { $0 as? NSScrollView }.first!.documentView as! NSStackView
     let buttons = rows.arrangedSubviews.compactMap { $0 as? NSButton }
@@ -78,10 +80,10 @@ func checkDocumentCommentPanes() throws {
     precondition(right.commentHost.isHidden && !left.commentHost.isHidden)
     precondition(window.firstResponder === input && ui.panel.superview === left.commentHost)
     owner.performPaneAction(.selectTab(secondTab))
-    precondition(ui.screen == .thread(attendees) && ui.panel.superview === other.commentHost)
+    precondition(!ui.isDocumentOpen && right.commentHost.isHidden && right.commentButton.title == "댓글 2")
     owner.performPaneAction(.selectTab(firstTab))
     precondition(ui.screen == .thread(schedule) && right.commentHost.isHidden && ui.panel.showsResolved)
-    checkShortCommentPane(owner, leftID)
+    try checkShortCommentPane(owner, leftID, below: reference)
 }
 
 @MainActor
@@ -93,11 +95,12 @@ private func inactiveCommentList(in tile: PaneTile) -> CommentPanel {
 }
 
 @MainActor
-private func checkShortCommentPane(_ owner: WorkspaceWindow, _ id: UUID) {
+private func checkShortCommentPane(_ owner: WorkspaceWindow, _ id: UUID, below document: String) throws {
     let window = owner.window!
     let tile = owner.paneView.tiles[id]!
-    let editor = owner.paneScroll(id)!
-    owner.performPaneAction(.split(id, .down))
+    let editor = owner.paneScroll(owner.paneLayout.group(id)!.active)!
+    try owner.openInPane(document, at: id, direction: .down)
+    precondition(owner.paneLayout.groups.count == 3 && owner.currentID == document)
     owner.performPaneAction(.activate(id))
     window.setContentSize(NSSize(width: 1_140, height: 400))
     window.contentView?.layoutSubtreeIfNeeded()

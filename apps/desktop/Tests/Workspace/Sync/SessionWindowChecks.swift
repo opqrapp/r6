@@ -24,10 +24,13 @@ func checkSessionWindow(_ fixture: SyncServerFixture, endpoint: SyncEndpoint,
     try await sender.synchronize()
     guard transfers == 0 else { throw WorkspaceIssue("빈 동기화에서 활동 표시가 발생했습니다.") }
     try window.openDocument(document)
-    try window.openPaneTab(document)
     let tab = window.paneLayout.activeTab!.id
+    try window.openPaneTab(document)
+    precondition(window.paneLayout.activeTab?.id == tab)
     let detached = window.detachTab(tab, at: CGPoint(x: 400, y: 520))!
     defer { if detached.window?.isVisible == true { detached.close() } }
+    let remaining = window.editor
+    precondition(window.currentID != document && detached.currentID == document)
     let original = try sender.store.load(document)
     var rows = original.rows
     rows[0].content = [.init(type: .text, text: "다시 연결한 창")]
@@ -35,17 +38,17 @@ func checkSessionWindow(_ fixture: SyncServerFixture, endpoint: SyncEndpoint,
     try await sender.synchronize()
     guard transfers == 1 else { throw WorkspaceIssue("전송 확인 표시가 누락되었습니다.") }
     for _ in 0..<240 {
-        if window.editor?.string.hasPrefix("다시 연결한 창\n") == true { break }
+        if detached.editor?.string.hasPrefix("다시 연결한 창\n") == true { break }
         try await Task.sleep(for: .milliseconds(50))
     }
-    guard window.editor?.string.hasPrefix("다시 연결한 창\n") == true,
+    guard detached.editor?.string.hasPrefix("다시 연결한 창\n") == true,
           try copy.syncCursor() == sender.store.syncCursor() else {
         throw WorkspaceIssue("계정 세션 연결 후 화면 갱신에 실패했습니다.")
     }
-    guard detached.editor?.string == window.editor?.string,
-          detached.current === window.current,
-          detached.transferTab(tab, to: window, at: 0) else { throw SyncFailure.invalid }
-    print("서버 사본 저장, 분리한 두 창의 원격 갱신과 탭 재결합 통과")
+    guard let updated = detached.editor, window.editor === remaining,
+          detached.transferTab(tab, to: window, at: 0), window.editor === updated,
+          window.currentID == document else { throw SyncFailure.invalid }
+    print("서버 사본 저장, 분리한 창의 원격 갱신과 탭 재결합 통과")
 
     // Let the real timer wake a long poll. No manual save or sync wake on the sending window.
     guard let editor = window.editor else { throw SyncFailure.invalid }

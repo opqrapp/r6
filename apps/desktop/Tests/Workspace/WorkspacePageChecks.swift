@@ -119,16 +119,18 @@ func checkWorkspacePages() throws {
     let afterFailure = try other.entries()
     precondition(afterFailure == entries && controller.editor === active && active.string.hasPrefix("/page"))
 
-    // Retry the uncommitted command from a second window showing the same source.
-    try controller.openPaneTab(original.id)
+    // Move the uncommitted command to another window, then bring only the source tab back.
     let tabID = controller.paneLayout.activeTab!.id
     guard let detached = controller.detachTab(tabID, at: CGPoint(x: 250, y: 450)), detached !== controller else {
         throw WorkspaceIssue("페이지를 만들 탭을 분리하지 못했습니다.")
     }
     defer { detached.window?.close() }
+    precondition(detached.editor === active && controller.currentID == page.id)
     try detached.createPage(named: "두 번째", replacing: NSRange(location: 0, length: 5))
     let secondID = detached.currentID!
+    precondition(detached.transferTab(tabID, to: controller, at: 0))
     precondition(controller.editor === active && controller.currentID == original.id && secondID != original.id)
+    precondition(detached.currentID == secondID && detached.paneLayout.tabs.count == 1)
     detached.editor!.insertText(" 문서", replacementRange: here)
     try detached.saveCurrent()
     let link = active.textStorage?.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment

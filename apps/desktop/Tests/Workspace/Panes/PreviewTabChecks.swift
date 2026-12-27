@@ -33,17 +33,19 @@ func checkPreviewTabs() throws {
     owner.performAction(.open, a)
     precondition(owner.editor === original && owner.paneLayout.previewTabID == preview.id)
     owner.performAction(.open, c)
-    precondition(owner.paneLayout.tabs == [first, preview] && owner.currentID == c.id)
-    precondition(owner.panes.session(for: b.id) == nil && owner.panes.contents[first.active]?.editor === original)
+    let currentPreview = owner.paneLayout.activeTab!
+    precondition(owner.paneLayout.tabs == [first, currentPreview] && owner.currentID == c.id)
+    precondition(currentPreview != preview && owner.panes.contents[preview.id] == nil)
+    precondition(owner.panes.session(for: b.id) == nil && owner.panes.contents[first.id]?.editor === original)
     let editor = owner.editor!
     editor.allowsMotion = false
     editor.collapseRow(nil)
     editor.expandCompletely(nil)
     editor.focus(on: 1)
-    precondition(owner.paneLayout.previewTabID == preview.id)
+    precondition(owner.paneLayout.previewTabID == currentPreview.id)
     editor.goHome(nil)
     editor.changeStyle(.checked, at: 0)
-    precondition(owner.paneLayout.previewTabID == nil && owner.paneLayout.activeTab == preview)
+    precondition(owner.paneLayout.previewTabID == nil && owner.paneLayout.activeTab == currentPreview)
     editor.undo(nil)
     try owner.saveCurrent()
     precondition(owner.paneLayout.previewTabID == nil)
@@ -53,32 +55,37 @@ func checkPreviewTabs() throws {
     owner.performAction(.open, d)
     let composing = owner.editor!
     composing.setMarkedText("값", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
-    precondition(owner.paneLayout.previewPane != nil)
+    precondition(owner.paneLayout.previewTabID != nil)
     owner.performAction(.open, a)
-    precondition(owner.paneLayout.previewPane == nil && composing.string == "값" && !composing.hasMarkedText())
+    precondition(owner.paneLayout.previewTabID == nil && composing.string == "값" && !composing.hasMarkedText())
     owner.performAction(.open, e)
-    let last = owner.paneLayout.activePane!
+    let last = owner.paneLayout.activeTab!.id
     owner.editor!.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
     owner.performAction(.open, b)
     precondition(owner.panes.contents[last]?.editor.string == "한" && owner.currentID == b.id)
-    precondition(owner.paneLayout.tabs.count == 5 && owner.paneLayout.previewPane == owner.paneLayout.activePane)
+    precondition(owner.paneLayout.tabs.count == 5 && owner.paneLayout.previewTabID == owner.paneLayout.activeTab?.id)
 
     let remote = try store.load(b.id)
     var updated = remote.rows
     updated[0].content = [.init(type: .text, text: "공유된 내용")]
     _ = try store.save(b.id, revision: remote.revision, rows: updated)
     try owner.refreshRemote([b.id])
-    precondition(owner.editor?.string == "공유된 내용" && owner.paneLayout.previewPane != nil)
-    owner.performPaneAction(.split(owner.paneLayout.activePane!, .right))
-    let split = owner.paneLayout.activeTab!
-    precondition(split.panes.count == 2 && owner.paneLayout.previewPane == nil)
+    precondition(owner.editor?.string == "공유된 내용" && owner.paneLayout.previewTabID != nil)
+    let originalPane = owner.paneLayout.activePane!
+    let originalPreview = owner.paneLayout.previewTabID!
     let f = try store.create(.document, name: "F", parent: nil)
-    try owner.openSidebarDocument(f.id, keepOpen: false)
-    precondition(owner.paneLayout.tabs.count == 6 && owner.paneLayout.tabs.contains(split))
+    let g = try store.create(.document, name: "G", parent: nil)
+    try owner.refresh()
+    try owner.openInPane(f.id, at: originalPane, direction: .right)
+    let secondPane = owner.paneLayout.activePane!
+    try owner.openSidebarDocument(g.id, keepOpen: false)
     let view = owner.editor
-    owner.performAction(.keepOpen, f)
-    precondition(owner.editor === view && owner.paneLayout.tabs.count == 6 && owner.paneLayout.previewPane == nil)
+    precondition(owner.paneLayout.group(originalPane)?.previewTabID == originalPreview)
+    precondition(owner.paneLayout.group(secondPane)?.previewTabID == owner.paneLayout.activeTab?.id)
+    owner.performAction(.keepOpen, g)
+    precondition(owner.editor === view && owner.paneLayout.tabs.count == 7 && owner.paneLayout.previewTabID == nil)
     owner.performAction(.open, b)
-    precondition(owner.paneLayout.activeTab == split)
-    print("임시 탭 재사용, 편집·조합 확정·분할·더블 클릭으로 유지, 원격 수정 통과")
+    precondition(owner.paneLayout.activePane == originalPane && owner.paneLayout.activeTab?.id == originalPreview)
+    precondition(owner.paneLayout.group(secondPane)?.active == owner.panes.owner(of: g.id)?.tab)
+    print("페인별 임시 탭 교체, 편집·조합 확정·더블 클릭으로 유지, 원격 수정 통과")
 }

@@ -33,7 +33,9 @@ func checkSidebarWindow() throws {
     size(1100, 790)
     let header = owner.panel.subviews.compactMap { $0 as? SidebarPanelHeader }.first!
     checkSidebarHeaderDrawing(header)
-    owner.performPaneAction(.split(owner.paneLayout.activePane!, .down))
+    let next = try store.create(.document, name: "아래 문서", parent: nil)
+    try owner.refresh()
+    try owner.openInPane(next.id, at: owner.paneLayout.activePane!, direction: .down)
     root.layoutSubtreeIfNeeded()
     let panes = owner.paneLayout
     let tiles = owner.paneView.tiles

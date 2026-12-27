@@ -255,7 +255,7 @@ final class FindPanel: NSView {
         followFirstResult = false
         restoring = false
         render()
-        panel?.controller?.followFindHit(hit)
+        panel?.controller?.previewFindHit(hit)
     }
 
     func activate() {

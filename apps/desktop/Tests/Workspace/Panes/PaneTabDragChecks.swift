@@ -6,7 +6,7 @@ func checkPaneTabDragging() throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = try WorkspaceStore(url: directory, create: true)
     defer { clearNavigationHistory(store) }
-    let doc = try store.create(.document, name: "창 사이의 탭", parent: nil)
+    _ = try store.create(.document, name: "창 사이의 탭", parent: nil)
     let owner = WorkspaceWindow(store: store)
     try owner.start()
     let window = owner.window!
@@ -19,7 +19,7 @@ func checkPaneTabDragging() throws {
     window.contentView?.layoutSubtreeIfNeeded()
     let first = owner.paneLayout.activeTab!.id
     let host = owner.paneView
-    let bar = host.tabBar
+    var bar: WorkspaceTabBar { host.tabBar }
 
     func start(_ tab: PaneHeader) {
         let local = CGPoint(x: tab.bounds.midX, y: tab.bounds.midY)
@@ -46,6 +46,8 @@ func checkPaneTabDragging() throws {
         window.convertPoint(toScreen: bar.convert(CGPoint(x: x, y: bar.bounds.midY), to: nil))
     }
 
+    let outside = CGPoint(x: window.frame.midX, y: window.frame.minY - 15)
+
     // The workspace stays open when its only tab moves. The empty strip must accept it back.
     do {
         let layout = owner.paneLayout
@@ -56,11 +58,15 @@ func checkPaneTabDragging() throws {
         only.mouseDragged(with: mouse(.leftMouseDragged, only, at: middle))
         precondition(owner.paneLayout == layout && owner.detachedWindows.isEmpty)
         only.mouseUp(with: mouse(.leftMouseUp, only, at: middle))
+        precondition(owner.paneLayout == layout && owner.detachedWindows.isEmpty)
+        start(only)
+        only.mouseDragged(with: mouse(.leftMouseDragged, only, at: outside))
+        only.mouseUp(with: mouse(.leftMouseUp, only, at: outside))
         guard let detached = owner.detachedWindows.first, let other = detached.window,
               let tab = detached.paneView.tabs[first] else {
             throw WorkspaceIssue("주 창의 유일한 탭을 분리하지 못했습니다.")
         }
-        precondition(detached.paneLayout == layout && detached.editor === editor && other.isVisible)
+        precondition(detached.paneLayout.tabIDs == layout.tabIDs && detached.editor === editor && other.isVisible)
         precondition(window.isVisible && owner.paneLayout.tabs.isEmpty && owner.editor == nil)
         precondition(host.superview == nil && !owner.detail.body.subviews.isEmpty)
         precondition(bar.window === window && bar.tabs.isEmpty && !bar.dropBounds.isEmpty)
@@ -74,10 +80,12 @@ func checkPaneTabDragging() throws {
         precondition(!bar.preview.isHidden)
         tab.mouseUp(with: mouse(.leftMouseUp, tab, at: target))
         precondition(bar.preview.isHidden && !other.isVisible && owner.detachedWindows.isEmpty)
-        precondition(owner.paneLayout == layout && owner.editor === editor && editor.window === window)
+        precondition(owner.paneLayout.tabIDs == layout.tabIDs && owner.editor === editor && editor.window === window)
         precondition(host.superview === owner.detail.body && window.firstResponder === editor)
     }
 
+    let doc = try store.create(.document, name: "두 번째 탭", parent: nil)
+    try owner.refresh()
     try owner.openPaneTab(doc.id)
     let second = owner.paneLayout.activeTab!.id
     let moving = host.tabs[second]!
@@ -87,7 +95,7 @@ func checkPaneTabDragging() throws {
         return window.convertPoint(toScreen: bar.convert(point, to: nil))
     }
     let original = owner.paneLayout
-    for point in [barPoint(5), barPoint(bar.bounds.maxX - 5), belowBar(4), belowBar(12)] {
+    for point in [barPoint(5), belowBar(4), belowBar(12)] {
         start(fixed)
         fixed.mouseDragged(with: mouse(.leftMouseDragged, fixed, at: point))
         precondition(bar.preview.isHidden && host.preview.isHidden)
@@ -95,17 +103,16 @@ func checkPaneTabDragging() throws {
         precondition(owner.paneLayout == original && owner.detachedWindows.isEmpty)
     }
 
-    // Go through the full-size title bar. Direct calls to mouseDown bypass AppKit's window drag.
+    // Exercise AppKit hit testing and event delivery to the pane-local strip.
     let title = barPoint(fixed.frame.midX)
     let down = mouse(.leftMouseDown, fixed, at: title)
     let root = window.contentView!
     precondition(root.hitTest(root.superview!.convert(down.locationInWindow, from: nil)) === fixed)
-    // On macOS the native title bar can start a window drag before delivering mouseDown to the view.
     precondition(!window.isMovable && !fixed.mouseDownCanMoveWindow && fixed.acceptsFirstMouse(for: down))
     let frame = window.frame
-    let body = belowBar(13)
-    precondition(frame.contains(body))
-    func dragIntoBody() throws -> NSWindow {
+    let body = outside
+    precondition(!frame.contains(body))
+    func dragOutside() throws -> NSWindow {
         let visible = Set(NSApp.windows.filter(\.isVisible))
         window.sendEvent(mouse(.leftMouseDown, fixed, at: title))
         let responder = window.firstResponder
@@ -114,30 +121,30 @@ func checkPaneTabDragging() throws {
         precondition(owner.paneLayout == original && owner.detachedWindows.isEmpty)
         guard let panel = NSApp.windows.first(where: {
             $0 is NSPanel && $0.isVisible && $0.ignoresMouseEvents && !visible.contains($0)
-        }) else { throw WorkspaceIssue("탭을 본문으로 끌었는데 새 창 미리보기가 없습니다.") }
+        }) else { throw WorkspaceIssue("탭을 창 밖으로 끌었는데 새 창 미리보기가 없습니다.") }
         precondition(!panel.isKeyWindow)
         return panel
     }
 
-    let returned = try dragIntoBody()
+    let returned = try dragOutside()
     let initial = returned.frame
-    window.sendEvent(mouse(.leftMouseDragged, fixed, at: belowBar(80)))
+    window.sendEvent(mouse(.leftMouseDragged, fixed, at: CGPoint(x: outside.x + 75, y: outside.y)))
     precondition(returned.frame != initial && window.frame == frame)
     window.sendEvent(mouse(.leftMouseDragged, fixed, at: title))
     precondition(!returned.isVisible && bar.preview.isHidden)
     window.sendEvent(mouse(.leftMouseUp, fixed, at: title))
     precondition(owner.paneLayout == original && owner.detachedWindows.isEmpty)
 
-    let cancelled = try dragIntoBody()
+    let cancelled = try dragOutside()
     escape(in: window)
     precondition(!cancelled.isVisible)
     window.sendEvent(mouse(.leftMouseUp, fixed, at: body))
     precondition(owner.paneLayout == original && owner.detachedWindows.isEmpty)
 
-    let released = try dragIntoBody()
+    let released = try dragOutside()
     window.sendEvent(mouse(.leftMouseUp, fixed, at: body))
     guard let child = owner.detachedWindows.first, child.paneLayout.activeTab?.id == first else {
-        throw WorkspaceIssue("탭을 본문에서 놓았는데 분리된 창이 없습니다.")
+        throw WorkspaceIssue("탭을 창 밖에서 놓았는데 분리된 창이 없습니다.")
     }
     precondition(!released.isVisible && window.frame == frame && owner.paneLayout.activeTab?.id == second)
     precondition(child.transferTab(first, to: owner, at: 0))
@@ -155,7 +162,6 @@ func checkPaneTabDragging() throws {
     moving.mouseUp(with: mouse(.leftMouseUp, moving, at: before))
     precondition(owner.paneLayout.tabs.map(\.id) == [second, first] && bar.preview.isHidden)
 
-    let outside = CGPoint(x: window.frame.midX, y: window.frame.minY - 15)
     start(moving)
     moving.mouseDragged(with: mouse(.leftMouseDragged, moving, at: outside))
     precondition(owner.paneLayout.tabs.count == 2)
@@ -170,7 +176,7 @@ func checkPaneTabDragging() throws {
     other.contentView?.layoutSubtreeIfNeeded()
     let tab = detached.paneView.tabs[second]!
     let prior = other.frame
-    let move = CGPoint(x: prior.midX, y: prior.maxY - 155)
+    let move = CGPoint(x: prior.midX, y: prior.minY - 16)
     start(tab)
     tab.mouseDragged(with: mouse(.leftMouseDragged, tab, at: move))
     precondition(other.frame == prior)
@@ -213,37 +219,34 @@ func checkPaneTabDragging() throws {
     precondition(bar.preview.isHidden && owner.paneLayout.tabs.map(\.id) == [second, first])
     precondition(owner.paneLayout.activeTab?.id == second && !other.isVisible)
 
-    // Cross from the editor to the sibling title bar, then back before committing.
+    // Drop a tab at the bottom edge to split, then move it back into the upper strip.
     window.setContentSize(CGSize(width: 790, height: 560))
     window.contentView?.layoutSubtreeIfNeeded()
     let top = owner.paneLayout.activePane!
-    owner.performPaneAction(.split(top, .down))
-    let bottom = owner.paneLayout.activePane!
-    let pane = host.tiles[bottom]!.header
     let upper = host.tiles[top]!
-    precondition(bottom != top && !pane.isHidden)
-    let local = CGPoint(x: upper.bounds.midX, y: upper.bounds.midY)
-    let center = window.convertPoint(toScreen: upper.convert(local, to: nil))
-    let destination = host.tabs[first]!
-    let send = leftEdge(destination)
-    let anchor = bar.newTabAnchor
-    let grip = CGPoint(x: anchor.midX, y: anchor.midY)
-    precondition(bar.dropBounds.contains(anchor) && anchor.minX > destination.frame.maxX)
-    precondition(bar.hitTest(bar.convert(grip, to: bar.superview)) === bar)
-    let create = window.convertPoint(toScreen: bar.convert(grip, to: nil))
-    start(pane)
-    pane.mouseDragged(with: mouse(.leftMouseDragged, pane, at: create))
-    precondition(host.preview.isHidden && bar.preview.drop?.frames == [anchor])
-    pane.mouseDragged(with: mouse(.leftMouseDragged, pane, at: barPoint(5)))
-    precondition(host.preview.isHidden && bar.preview.isHidden)
-    pane.mouseDragged(with: mouse(.leftMouseDragged, pane, at: send))
-    precondition(host.preview.isHidden && bar.preview.drop?.frames == [destination.frame])
-    pane.mouseDragged(with: mouse(.leftMouseDragged, pane, at: center))
-    precondition(bar.preview.isHidden && host.preview.drop?.frames.count == 2)
-    pane.mouseDragged(with: mouse(.leftMouseDragged, pane, at: send))
-    pane.mouseUp(with: mouse(.leftMouseUp, pane, at: send))
-    precondition(host.preview.isHidden && bar.preview.isHidden)
-    precondition(owner.paneLayout.tabs.first?.panes == [top])
-    precondition(owner.paneLayout.tabs.last?.panes.contains(bottom) == true)
-    print("탭 드래그 순서 변경·본문과 창 밖 분리·미리보기와 취소·마지막 탭 이동·겹친 창 합치기·패널 이동 통과")
+    let dragged = host.tabs[second]!
+    let edge = CGPoint(x: upper.bounds.midX, y: upper.bounds.maxY - 2)
+    let bottomEdge = window.convertPoint(toScreen: upper.convert(edge, to: nil))
+    start(dragged)
+    dragged.mouseDragged(with: mouse(.leftMouseDragged, dragged, at: bottomEdge))
+    let proposed = host.preview.drop?.frames.first
+    precondition(proposed != nil && owner.paneLayout.groups.count == 1)
+    dragged.mouseUp(with: mouse(.leftMouseUp, dragged, at: bottomEdge))
+    let bottom = owner.paneLayout.activePane!
+    precondition(host.preview.isHidden && bottom != top && host.tiles[bottom]?.frame == proposed)
+    window.contentView?.layoutSubtreeIfNeeded()
+    let moved = host.tabs[second]!
+    let destination = leftEdge(host.tabs[first]!)
+    let center = window.convertPoint(toScreen: upper.convert(CGPoint(x: upper.bounds.midX, y: upper.bounds.midY), to: nil))
+    start(moved)
+    moved.mouseDragged(with: mouse(.leftMouseDragged, moved, at: destination))
+    precondition(!upper.tabBar.preview.isHidden && host.preview.isHidden)
+    moved.mouseDragged(with: mouse(.leftMouseDragged, moved, at: center))
+    precondition(upper.tabBar.preview.isHidden && host.preview.drop?.frames == [upper.frame])
+    moved.mouseDragged(with: mouse(.leftMouseDragged, moved, at: destination))
+    moved.mouseUp(with: mouse(.leftMouseUp, moved, at: destination))
+    precondition(host.preview.isHidden && upper.tabBar.preview.isHidden)
+    precondition(owner.paneLayout.groups.count == 1 && owner.paneLayout.activePane == top)
+    precondition(owner.paneLayout.tabIDs == [second, first])
+    print("탭 순서 변경·가장자리 분할·페인 간 이동·창 밖 분리·미리보기 취소·겹친 창 합치기 통과")
 }

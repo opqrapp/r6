@@ -60,7 +60,7 @@ extension WorkspaceWindow {
 
     func updateStatus() {
         let status = detail.status
-        window?.isDocumentEdited = paneLayout.panes.contains { panes.contents[$0]?.session.dirty == true }
+        window?.isDocumentEdited = paneLayout.tabIDs.contains { panes.contents[$0]?.session.dirty == true }
         paneView.updateTabStatus()
         status.isHidden = current == nil
         guard let current else { return }
@@ -102,8 +102,8 @@ extension WorkspaceWindow {
         } catch {
             recordFailure(error, id: session.id)
             if current !== session {
-                if let id = panes.preferred(session.id, in: paneLayout) {
-                    activatePane(id)
+                if let (owner, tab) = panes.owner(of: session.id), owner === self {
+                    activateTab(tab)
                 } else if case WorkspaceStoreError.conflict = error {
                     let title = paneNames[session.id] ?? "문서"
                     throw WorkspaceIssue("다른 창의 ‘\(title)’에 저장 충돌이 있습니다. 해당 창에서 다시 저장해 주세요.")

@@ -9,6 +9,7 @@ func checkPaneWindowSync() throws {
     let store = try WorkspaceStore(url: url, create: true)
     defer { clearNavigationHistory(store) }
     let note = try store.create(.document, name: "공유 기록", parent: nil)
+    let other = try store.create(.document, name: "다른 기록", parent: nil)
     let endpoint = try SyncEndpoint(server: AppChannel.dev.server, workspace: store.id, token: "fixture")
     try store.enableSync(server: endpoint.binding.server, workspace: store.id, publish: true)
     let key = SyncLocation(store: store, binding: endpoint.binding).pauseKey
@@ -22,6 +23,7 @@ func checkPaneWindowSync() throws {
     try owner.syncUI.authorize(endpoint)
     defer { owner.syncUI.stop() }
     try owner.openPaneTab(note.id)
+    try owner.openPaneTab(other.id)
     let point = CGPoint(x: 400, y: 450)
     let detached = owner.detachTab(owner.paneLayout.activeTab!.id, at: point)!
     defer { detached.close() }
@@ -130,16 +132,21 @@ private func checkPaneWindowDrafts() throws {
     owner.commentUI.resume(anchor)
     precondition(input.string == "분리한 창의 초안")
 
-    // Two windows can compose different replies before merging.
-    try owner.openPaneTab(note.id)
-    let duplicate = owner.paneLayout.activeTab!.id
-    let second = owner.detachTab(duplicate, at: point)!
+    // A closed tab can leave a draft behind. Reopening the document in a different
+    // window and merging must still protect the first draft.
+    owner.performPaneAction(.closeTab(tab))
+    let second = owner.detachTab(owner.paneLayout.activeTab!.id, at: point)!
     defer { second.close() }
+    try second.openPaneTab(note.id)
+    let reopened = second.paneLayout.activeTab!.id
     second.commentUI.resume(anchor)
     let other = second.commentUI.panel.composer.input
     other.string = "다른 초안"
-    precondition(!second.transferTab(duplicate, to: owner, at: 0))
-    precondition(input.string == "분리한 창의 초안" && other.string == "다른 초안")
-    precondition(owner.paneWindows.count == 2)
+    precondition(!second.transferTab(reopened, to: owner, at: 0))
+    precondition(other.string == "다른 초안" && owner.paneWindows.count == 2)
+    second.performPaneAction(.closeTab(reopened))
+    try owner.openPaneTab(note.id)
+    owner.commentUI.resume(anchor)
+    precondition(input.string == "분리한 창의 초안")
     print("창 분리와 합치기에서 미전송 댓글 보존, 같은 위치의 서로 다른 초안 덮어쓰기 방지 통과")
 }

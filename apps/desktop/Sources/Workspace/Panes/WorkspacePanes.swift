@@ -1,25 +1,15 @@
 import AppKit
 
-/// A pane keeps its own text view, even when another pane shows the same document.
+/// Each open document has one tab and one editor across all windows sharing this store.
 @MainActor
 struct PaneContent {
     let session: DocumentSession
-    let editor: OutlineEditor
-    let scroll: NSScrollView
+    var editor: OutlineEditor { session.editor }
+    var scroll: NSScrollView { session.scroll }
 
-    init(_ session: DocumentSession, duplicating source: OutlineEditor? = nil) throws {
+    init(_ session: DocumentSession) throws {
+        guard session.editors.count == 1 else { throw WorkspaceIssue("이미 열린 문서입니다.") }
         self.session = session
-        if let source {
-            let copy = try session.duplicateView(from: source)
-            guard let editor = copy.documentView as? OutlineEditor else {
-                throw WorkspaceIssue("분할한 편집기를 열 수 없습니다.")
-            }
-            self.editor = editor
-            scroll = copy
-        } else {
-            editor = session.editor
-            scroll = session.scroll
-        }
     }
 }
 
@@ -34,8 +24,15 @@ final class WorkspacePanes {
     var switching = false
 
     var sessions: [DocumentSession] {
-        var seen = Set<String>()
-        return contents.values.compactMap { seen.insert($0.session.id).inserted ? $0.session : nil }
+        contents.values.map(\.session)
+    }
+
+    func owner(of document: String) -> (window: WorkspaceWindow, tab: UUID)? {
+        guard let tab = contents.first(where: { $0.value.session.id == document })?.key,
+              let window = primary?.paneWindows.first(where: { $0.paneLayout.group(for: tab) != nil }) else {
+            return nil
+        }
+        return (window, tab)
     }
 
     func session(for document: String) -> DocumentSession? {
@@ -46,19 +43,10 @@ final class WorkspacePanes {
         idle.last { $0.id == id && $0.editor.workspaceID == store.id }
     }
 
-    func preferred(_ document: String, in layout: PaneLayout) -> UUID? {
-        func matches(_ id: UUID) -> Bool { contents[id]?.session.id == document }
-        if let active = layout.activePane, matches(active) { return active }
-        let here = layout.activeTab?.panes ?? []
-        let order = visits.prefix(position + 1).reversed()
-        let local = layout.panes
-        return order.first { here.contains($0) && matches($0) } ?? here.first { matches($0) }
-            ?? order.first { local.contains($0) && matches($0) } ?? local.first { matches($0) }
-    }
-
     func install(_ content: PaneContent, at id: UUID) {
         if let previous = contents[id], previous.editor !== content.editor { release(id) }
         idle.removeAll { $0.id == content.session.id && $0.editor.workspaceID == content.editor.workspaceID }
+        precondition(!contents.contains { $0.key != id && $0.value.session.id == content.session.id })
         contents[id] = content
     }
 
@@ -68,7 +56,7 @@ final class WorkspacePanes {
         contents[id] = nil
         let session = previous.session
         session.releaseView(previous.editor)
-        if !session.dirty && !contents.values.contains(where: { $0.session === session }) {
+        if !session.dirty {
             idle.append(session)
             if idle.count > 8 { idle.removeFirst() }
         }
@@ -92,12 +80,12 @@ final class WorkspacePanes {
 
     func step(back: Bool, in layout: PaneLayout) -> UUID? {
         guard visits.indices.contains(position) else { return nil }
-        let local = Set(layout.panes)
+        let local = Set(layout.tabIDs)
         let earlier = visits.indices.prefix(upTo: position)
         let later = visits.indices.suffix(from: visits.index(after: position))
         func eligible(_ index: Int) -> Bool {
             let id = visits[index]
-            return id != layout.activePane && local.contains(id)
+            return id != layout.activeTab?.id && local.contains(id)
         }
         guard let index = back ? earlier.last(where: eligible) : later.first(where: eligible) else { return nil }
         position = index
@@ -123,20 +111,19 @@ extension WorkspaceWindow {
         view.trackSharedEdits = syncUI.binding != nil
         view.isEditable = canEdit
         view.onPaneActivate = { [weak self, weak view] in
-            guard let self, !panes.switching, paneLayout.activePane != id,
+            guard let self, !panes.switching, paneLayout.activeTab?.id != id,
                   panes.contents[id]?.editor === view else { return }
-            activatePane(id, focusEditor: false)
+            activateTab(id, focusEditor: false)
         }
         view.onFindInteraction = { [weak self] in self?.clearFindHighlight() }
         view.onWorkspaceChange = { [weak self, weak session, weak view] change in
             guard let self, let session, let view, panes.contents[id]?.editor === view else { return }
             session.changed(change, from: view)
-            for owner in paneWindows {
-                owner.keepPreview(for: session.id)
-                guard owner.current === session else { continue }
-                owner.clearFindHighlight()
-                if let editor = owner.editor { owner.commentUI.panel.quote?.refresh(in: editor, change: change) }
-                owner.detail.presence.edited(change)
+            keepTab(id)
+            if current === session {
+                clearFindHighlight()
+                commentUI.panel.quote?.refresh(in: view, change: change)
+                detail.presence.edited(change)
             }
             findContentChanged()
             scheduleAutosave(session)
@@ -161,44 +148,59 @@ extension WorkspaceWindow {
         }
     }
 
+    @discardableResult
+    func focusDocument(_ id: String, keep: Bool = true) -> Bool {
+        guard let (owner, tab) = panes.owner(of: id) else { return false }
+        if keep { owner.keepTab(tab) }
+        owner.activateTab(tab)
+        if owner !== self { owner.window?.makeKeyAndOrderFront(nil) }
+        return true
+    }
+
+    func activateTab(_ id: UUID, focusEditor: Bool = true) {
+        var layout = paneLayout
+        guard layout.selectTab(id) else { return }
+        applyLayout(layout, focusEditor: focusEditor)
+    }
+
     func activatePane(_ id: UUID, focusEditor: Bool = true) {
         var layout = paneLayout
-        guard layout.focus(id) || layout.activePane == id else { return }
+        guard layout.focus(id) else { return }
         applyLayout(layout, focusEditor: focusEditor)
     }
 
     /// No store reads or session reconstruction on this path. A switch must not wait for SQLite.
     func applyLayout(_ layout: PaneLayout, focusEditor: Bool = true, replacing: Bool = false) {
-        guard let id = layout.activePane, let content = panes.contents[id], !panes.switching else { return }
+        guard let id = layout.activeTab?.id, let content = panes.contents[id], !panes.switching else { return }
         panes.switching = true
         defer { panes.switching = false }
-        let changed = replacing || id != paneLayout.activePane
+        // Moving the selected tab reattaches its text view even when its ID stays the same.
+        let changed = replacing || id != paneLayout.activeTab?.id || layout.activePane != paneLayout.activePane
+        if changed { finding.opening = nil }
         if changed && !replacing {
-            finding.opening = nil
             previewFindHit(nil)
             editor?.finishComposition()
             editor?.endTypingGroup()
             if commentUI.isComposing { commentUI.panel.composer.input.unmarkText() }
         }
-        // Committing marked text can promote a tab after this layout was prepared.
-        // Only a newly inserted tab can gain preview status.
+        // Finishing composition may have promoted the outgoing preview during this switch.
         var layout = layout
-        if let preview = layout.previewTabID, preview != paneLayout.previewTabID,
-           paneLayout.tabs.contains(where: { $0.id == preview }) {
-            layout.keepTab(preview)
+        for group in layout.groups {
+            if let preview = group.previewTabID, let old = paneLayout.group(for: preview),
+               old.previewTabID != preview {
+                layout.keepTab(preview)
+            }
         }
         paneLayout = layout
         panes.visit(id)
-        if !paneWindows.contains(where: { $0 !== self && $0.window?.isKeyWindow == true && $0.current === content.session }) {
-            content.session.activate(content.editor)
-        }
+        content.session.activate(content.editor)
         if paneView.superview == nil {
             detail.body.subviews.forEach { $0.removeFromSuperview() }
             paneView.frame = detail.body.bounds
             paneView.autoresizingMask = [.width, .height]
             detail.body.addSubview(paneView)
         }
-        assert(layout.panes.allSatisfy { panes.contents[$0] != nil })
+        assert(layout.tabIDs.allSatisfy { panes.contents[$0] != nil })
         paneView.render(in: self)
         window?.initialFirstResponder = content.editor
         if focusEditor && window?.firstResponder !== content.editor { window?.makeFirstResponder(content.editor) }

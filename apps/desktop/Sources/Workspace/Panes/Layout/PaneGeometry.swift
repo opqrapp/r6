@@ -18,7 +18,7 @@ struct PaneDivider: Equatable {
     }
 }
 
-// The content rect excludes the tab bar and uses flipped coordinates.
+// Each frame includes its own tab strip in flipped coordinates.
 struct PaneGeometry: Equatable {
     var frames: [UUID: CGRect] = [:]
     var dividers: [PaneDivider] = []
@@ -90,29 +90,23 @@ extension PaneTree {
     }
 }
 
-extension PaneTab {
+extension PaneLayout {
+    static let minimumSize = CGSize(width: 260, height: 150)
+    static let dividerWidth: CGFloat = 5
+
     func geometry(in bounds: CGRect, ignoringZoom: Bool = false) -> PaneGeometry {
         var result = PaneGeometry()
-        guard !bounds.isEmpty else { return result }
+        guard let tree, let activePane, !bounds.isEmpty else { return result }
         result.compact = !tree.fits(in: bounds)
         if result.compact || (!ignoringZoom && zoomed != nil) {
-            result.frames[active] = bounds
+            result.frames[activePane] = bounds
             return result
         }
         result.place(tree, in: bounds)
         return result
     }
-}
-
-extension PaneLayout {
-    static let minimumSize = CGSize(width: 260, height: 150)
-    static let dividerWidth: CGFloat = 5
-
-    func geometry(in bounds: CGRect) -> PaneGeometry {
-        activeTab?.geometry(in: bounds) ?? PaneGeometry()
-    }
 
     func neighbor(of pane: UUID, toward direction: PaneDirection, in bounds: CGRect) -> UUID? {
-        activeTab?.geometry(in: bounds, ignoringZoom: true).neighbor(of: pane, toward: direction)
+        geometry(in: bounds, ignoringZoom: true).neighbor(of: pane, toward: direction)
     }
 }
