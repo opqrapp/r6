@@ -4,7 +4,7 @@ final class ExplorerSettings: NSView {
     private let explorer: ExplorerPanes
     let top: NSSegmentedControl
     let workspace = WorkspaceButton(checkboxWithTitle: "워크스페이스 펼치기", target: nil, action: nil)
-    let pins = WorkspaceButton(checkboxWithTitle: "바로가기 펼치기", target: nil, action: nil)
+    let pins = WorkspaceButton(checkboxWithTitle: "즐겨찾기 펼치기", target: nil, action: nil)
 
     override var isFlipped: Bool { true }
 

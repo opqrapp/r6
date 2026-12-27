@@ -66,7 +66,7 @@ extension WorkspaceSidebar {
             if entry.kind == .document {
                 let pinned = space === active ? isPinned?(entry.id) == true
                     : WorkspaceNavigation.isPinned(entry.id, in: space.choice?.copy)
-                add(pinned ? "바로가기에서 해제" : "바로가기에 추가", pinned ? "star.slash" : "star", .togglePin)
+                add(pinned ? "즐겨찾기에서 제거" : "즐겨찾기에 추가", pinned ? "star.slash" : "star", .togglePin)
             }
         }
         guard canOrganize(space) else { return menu }

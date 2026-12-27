@@ -77,7 +77,7 @@ func checkPaneViews() throws {
     precondition(owner.paneLayout.activePane == a && original.frame == host.paneBounds)
     checkPaneButtons(in: original, single: true)
     let more = host.moreMenu()
-    precondition(more.item(withTitle: "바로가기에 추가")?.target === owner)
+    precondition(more.item(withTitle: "즐겨찾기에 추가")?.target === owner)
     precondition(more.item(withTitle: "파일 첨부…")?.action == #selector(owner.attachFile(_:)))
     precondition(host.tabMenu().items.filter { !$0.isSeparatorItem }.count == 2)
 

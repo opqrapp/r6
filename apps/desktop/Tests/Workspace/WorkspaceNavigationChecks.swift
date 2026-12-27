@@ -63,5 +63,5 @@ func checkWorkspaceNavigation() throws {
     let attachment = WorkspacePart(type: .image, name: "스케치.png", caption: "스케치")
     precondition(WorkspaceRow(depth: 0, content: [attachment]).navigationTitle == "스케치")
     precondition(WorkspaceStore.blankRow().navigationTitle == "빈 행")
-    print("워크스페이스별 바로가기와 가지 이동·복사·삭제 통과")
+    print("워크스페이스별 즐겨찾기와 가지 이동·복사·삭제 통과")
 }

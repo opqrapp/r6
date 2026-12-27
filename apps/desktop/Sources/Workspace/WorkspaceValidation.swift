@@ -32,7 +32,7 @@ extension WorkspaceWindow: NSMenuItemValidation {
             item.title = sidebarItem?.isCollapsed == true ? "사이드바 보기" : "사이드바 가리기"
         case #selector(toggleBranchPin(_:)):
             guard let row = editor?.workspaceRowID else { return false }
-            item.title = navigation.pins.contains(.branch(row)) ? "이 가지를 바로가기에서 해제" : "이 가지를 바로가기에 추가"
+            item.title = navigation.pins.contains(.branch(row)) ? "이 가지를 즐겨찾기에서 제거" : "이 가지를 즐겨찾기에 추가"
         case #selector(revealCurrentDocument(_:)):
             return currentID != nil
         case #selector(configureSync(_:)):

@@ -92,7 +92,7 @@ extension WorkspaceWindow {
     }
 
     func openDestination(_ destination: SidebarDestination, keepOpen: Bool = false) throws {
-        guard let id = destination.documentID else { throw WorkspaceIssue("바로가기 대상이 없습니다.") }
+        guard let id = destination.documentID else { throw WorkspaceIssue("즐겨찾기에 추가한 항목을 찾을 수 없습니다.") }
         if keepOpen, currentID == id, currentTarget == destination.target {
             // The first click already positioned the caret in this branch.
             try openSidebarDocument(id, keepOpen: true, reveal: false)
@@ -102,7 +102,7 @@ extension WorkspaceWindow {
             try saveCurrent()
             guard let header = try store.branchHeader(row) else {
                 updateNavigation()
-                throw WorkspaceIssue("바로가기 대상이 없습니다.")
+                throw WorkspaceIssue("즐겨찾기에 추가한 항목을 찾을 수 없습니다.")
             }
             try openSidebarDocument(header.documentID, keepOpen: keepOpen, reveal: false)
             try editor?.navigate(to: row)

@@ -51,7 +51,7 @@ func checkExplorerLayout(_ panel: NavigationSidebar) {
     panel.tree.activate(row: 0)
     panel.layoutSubtreeIfNeeded()
     precondition(tree.numberOfRows == 2 && frame(cell(1)).minY == frame(cell(0)).maxY)
-    print("조직·공간·문서와 바로가기 정렬, 패널 접기·이동·높이 복원 통과")
+    print("조직·공간·문서와 즐겨찾기 정렬, 패널 접기·이동·높이 복원 통과")
 }
 
 @MainActor
