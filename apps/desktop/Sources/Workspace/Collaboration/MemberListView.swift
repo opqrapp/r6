@@ -57,6 +57,7 @@ final class MemberListView: NSScrollView, NSTableViewDataSource, NSTableViewDele
         let right: NSView
         if editable, !member.readOnly {
             let button = NSPopUpButton()
+            button.font = .r6Font()
             button.addItems(withTitles: [CollaborationRole.viewer.title, CollaborationRole.editor.title])
             button.menu?.addItem(.separator())
             button.addItem(withTitle: "권한 삭제…")
@@ -72,7 +73,7 @@ final class MemberListView: NSScrollView, NSTableViewDataSource, NSTableViewDele
             let role = NSTextField(labelWithString: (inherited ? parentScope : "") + member.role.title)
             role.textColor = .secondaryLabelColor
             role.alignment = .right
-            role.font = .systemFont(ofSize: 12)
+            role.font = .r6Font(ofSize: 12)
             right = role
         }
         return MemberCell(label, person: person, color: colors[member.userID] ?? person.color, right: right)
@@ -99,7 +100,7 @@ private final class MemberCell: NSTableCellView {
         self.person = person
         self.color = color
         super.init(frame: .zero)
-        let label = NSTextField(labelWithString: email)
+        let label = NSTextField.r6Label(email)
         label.lineBreakMode = .byTruncatingMiddle
         label.toolTip = email
         textField = label

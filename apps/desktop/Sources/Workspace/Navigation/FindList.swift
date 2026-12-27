@@ -100,7 +100,7 @@ private final class FindCell: NSTableCellView {
             addSubview(label)
         }
         path.lineBreakMode = .byTruncatingMiddle
-        path.font = .systemFont(ofSize: 11)
+        path.font = .r6Font(ofSize: 11)
         path.textColor = .secondaryLabelColor
         icon.symbolConfiguration = .init(pointSize: 12, weight: .medium)
         icon.contentTintColor = .secondaryLabelColor
@@ -140,7 +140,7 @@ private final class FindCell: NSTableCellView {
         let section = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: min(150, text.length - start)))
         let body = text.substring(with: section).components(separatedBy: .newlines).joined(separator: "↵")
         let prefix = section.location > 0 ? "…" : ""
-        let result = NSMutableAttributedString(string: prefix + body)
+        let result = NSMutableAttributedString(string: prefix + body, attributes: [.font: NSFont.r6Font()])
         for range in hit.ranges {
             let marked = NSIntersectionRange(range, section)
             guard marked.length > 0 else { continue }

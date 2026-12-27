@@ -6,14 +6,21 @@ import Foundation
 struct PaneLayout: Equatable, Codable {
     static let tabLimit = 128
     private(set) var tabs: [PaneTab] = []
+    private(set) var previewTabID: UUID?
     private var selection: UUID?
 
     var activeTab: PaneTab? { tabs.first { $0.id == selection } }
     var activePane: UUID? { activeTab?.active }
+    var previewPane: UUID? {
+        guard let previewTabID, let tab = tabs.first(where: { $0.id == previewTabID }),
+              case let .leaf(pane) = tab.tree else { return nil }
+        return pane
+    }
     var panes: [UUID] { tabs.flatMap(\.panes) }
 
     var isValid: Bool {
         guard tabs.count <= Self.tabLimit, tabs.isEmpty ? selection == nil : activeTab != nil else { return false }
+        if previewTabID != nil && previewPane == nil { return false }
         var ids = Set<UUID>()
         return tabs.allSatisfy { $0.validate(ids: &ids) }
     }
@@ -24,6 +31,7 @@ struct PaneLayout: Equatable, Codable {
         let data = try decoder.container(keyedBy: CodingKeys.self)
         tabs = try data.decode([PaneTab].self, forKey: .tabs)
         selection = try data.decodeIfPresent(UUID.self, forKey: .selection)
+        previewTabID = try data.decodeIfPresent(UUID.self, forKey: .previewTabID)
         guard isValid else {
             throw DecodingError.dataCorruptedError(forKey: .tabs, in: data, debugDescription: "Invalid pane layout")
         }
@@ -36,11 +44,26 @@ struct PaneLayout: Equatable, Codable {
     }
 
     @discardableResult
-    mutating func newTab(_ pane: UUID) -> Bool {
-        guard tabs.count < Self.tabLimit, available(pane) else { return false }
+    mutating func newTab(_ pane: UUID, preview: Bool = false) -> Bool {
+        guard !preview || previewTabID == nil, tabs.count < Self.tabLimit, available(pane) else { return false }
         let tab = PaneTab(pane: pane)
         tabs.append(tab)
         selection = tab.id
+        if preview { previewTabID = tab.id }
+        assert(isValid)
+        return true
+    }
+
+    @discardableResult
+    mutating func selectPreview() -> Bool {
+        if let previewPane { return focus(previewPane) }
+        return newTab(UUID(), preview: true)
+    }
+
+    @discardableResult
+    mutating func keepTab(_ tab: UUID) -> Bool {
+        guard previewTabID == tab else { return false }
+        previewTabID = nil
         assert(isValid)
         return true
     }
@@ -77,6 +100,7 @@ struct PaneLayout: Equatable, Codable {
         guard available(other), let index = index(of: pane) else { return false }
         var tab = tabs[index]
         guard tab.insert(other, beside: pane, toward: direction, in: bounds) else { return false }
+        keepTab(tab.id)
         tabs[index] = tab
         selection = tab.id
         assert(isValid)
@@ -166,6 +190,7 @@ struct PaneLayout: Equatable, Codable {
     @discardableResult
     mutating func closeTab(_ tab: UUID) -> Bool {
         guard let index = tabs.firstIndex(where: { $0.id == tab }) else { return false }
+        keepTab(tab)
         tabs.remove(at: index)
         if selection == tab {
             selection = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id
@@ -183,6 +208,7 @@ struct PaneLayout: Equatable, Codable {
         var tab = tabs[index]
         guard tab.restore(pane, from: old, in: bounds) else { return newTab(pane) }
         var candidate = self
+        candidate.keepTab(tab.id)
         candidate.tabs[index] = tab
         candidate.selection = tab.id
         guard candidate.isValid else { return newTab(pane) }
@@ -200,6 +226,8 @@ struct PaneLayout: Equatable, Codable {
         var candidate = self
         candidate.tabs.insert(previous.tabs[index], at: insertion)
         candidate.selection = tab
+        // When merging windows the destination keeps its own preview.
+        if previewTabID == nil && previous.previewTabID == tab { candidate.previewTabID = tab }
         guard candidate.isValid else { return false }
         self = candidate
         return true

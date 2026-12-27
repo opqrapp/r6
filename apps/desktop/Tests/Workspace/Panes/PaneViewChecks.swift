@@ -28,7 +28,7 @@ func checkPaneViews() throws {
     let back = original.convert(editor.visibleRows().first!.backButton!, from: editor)
     precondition(back.minY >= original.header.frame.maxY)
     editor.focusOutRow(nil)
-    precondition(host.tabs.values.first?.toolTip == title)
+    precondition(host.tabs.values.first?.toolTip == title + " · 임시 탭")
     let strip = host.tabBar
     let tab = owner.paneLayout.activeTab!.id
     checkExplorerPosition(owner, tab: tab)
@@ -83,6 +83,7 @@ func checkPaneViews() throws {
 
     let menu = NSMenu()
     menu.installPaneCommands()
+    precondition(menu.item(withTitle: "새 탭…")?.keyEquivalent == "t")
     precondition(menu.item(withTitle: "오른쪽으로 분할")?.keyEquivalent == "d")
     precondition(menu.item(withTitle: "아래로 분할")?.keyEquivalent == "")
     for commands in [menu, host.moveMenu(a), more] {

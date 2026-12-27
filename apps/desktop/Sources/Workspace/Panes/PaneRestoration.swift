@@ -60,7 +60,7 @@ extension WorkspaceWindow {
     func savePaneArchive() {
         let defaults = UserDefaults.standard
         if let currentID { defaults.set(currentID, forKey: "r6.document." + store.id) }
-        guard panes.contents.count > 1 else {
+        guard !panes.contents.isEmpty else {
             defaults.removeObject(forKey: paneArchiveKey)
             return
         }
@@ -94,21 +94,27 @@ extension WorkspaceWindow {
             locations[id] = nil
         }
         guard let first = layout.activePane else { return false }
-        if let requested {
-            if locations[first]?.document != requested.id {
-                if let id = layout.panes.first(where: { locations[$0]?.document == requested.id }) {
-                    layout.focus(id)
-                } else {
-                    locations[first] = nil
-                }
+        if let requested, locations[first]?.document != requested.id {
+            if let id = layout.panes.first(where: { locations[$0]?.document == requested.id }) {
+                layout.focus(id)
+            } else if layout.selectPreview(), let target = layout.activePane {
+                locations[target] = nil
             }
         }
         do {
-            var staged = try prepareLocations(locations, requested: requested)
-            if let requested, staged[first] == nil { staged[first] = try PaneContent(requested) }
+            // A single panel uses the revision-checked caret saved by saveForClose.
+            let single = archive.locations.count == 1 && layout.tabs.count == 1
+            var staged = try prepareLocations(locations, requested: requested, restorePositions: !single)
+            if let requested, let active = layout.activePane, staged[active] == nil {
+                staged[active] = try PaneContent(requested)
+            }
             for (id, content) in staged { attach(content, at: id) }
             applyLayout(layout, replacing: true)
             refreshPaneChrome()
+            if single { restoreSavedCaret() }
+            if let requested, currentID != requested.id {
+                window?.subtitle = "탭을 닫은 뒤 문서를 다시 열어 주세요."
+            }
             return true
         } catch {
             // Fall back to the ordinary last document if one of the saved views cannot be opened.
@@ -124,6 +130,7 @@ extension WorkspaceWindow {
         } else {
             guard layout.restore(id, from: closed.layout, in: paneView.paneBounds) else { return }
         }
+        if let restored = layout.activeTab { layout.keepTab(restored.id) }
         editor?.finishComposition()
         let staged = try prepareLocations(closed.locations)
         closedPanes.removeLast()
@@ -131,8 +138,8 @@ extension WorkspaceWindow {
         applyLayout(layout)
     }
 
-    private func prepareLocations(_ locations: [UUID: PaneLocation],
-                                  requested: DocumentSession? = nil) throws -> [UUID: PaneContent] {
+    private func prepareLocations(_ locations: [UUID: PaneLocation], requested: DocumentSession? = nil,
+                                  restorePositions: Bool = true) throws -> [UUID: PaneContent] {
         var sessions = [String: DocumentSession]()
         var staged = [UUID: PaneContent]()
         do {
@@ -144,7 +151,7 @@ extension WorkspaceWindow {
                 let content = try PaneContent(session, duplicating: open?.editor)
                 staged[id] = content
                 sessions[doc] = session
-                location.restore(content)
+                if restorePositions { location.restore(content) }
             }
             return staged
         } catch {

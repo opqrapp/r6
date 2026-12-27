@@ -75,7 +75,7 @@ private final class OrganizationCell: NSTableCellView {
         label.lineBreakMode = .byTruncatingMiddle
         textField = label
         detail.textColor = .secondaryLabelColor
-        detail.font = .systemFont(ofSize: 11)
+        detail.font = .r6Font(ofSize: 11)
         more.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
         more.imagePosition = .imageOnly
         more.isBordered = false
@@ -91,7 +91,7 @@ private final class OrganizationCell: NSTableCellView {
         self.organization = organization
         textField?.stringValue = title
         textField?.textColor = .labelColor
-        textField?.font = organization ? .systemFont(ofSize: 13, weight: .semibold) : .systemFont(ofSize: 12)
+        textField?.font = organization ? .r6Font(ofSize: 13, weight: .semibold) : .r6Font(ofSize: 12)
         detail.stringValue = info
         toolTip = info.isEmpty ? title : title + " " + info
         setAccessibilityLabel(toolTip)

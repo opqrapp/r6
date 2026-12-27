@@ -29,6 +29,10 @@ func checkExplorerLayout(_ panel: NavigationSidebar) {
         let label = view.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == title }!
         precondition(!view.isHiddenOrHasHiddenAncestor && icon.image != nil)
         precondition(frame(view).height == 22 && frame(icon).minX == iconX && frame(label).minX == iconX + 20)
+        if view is SidebarCell && iconX == 25 {
+            precondition(label.font == .r6Font(ofSize: 13) && label.textColor == .labelColor)
+            checkAppFont(label.font, size: 13, hangul: "NanumSquareNeo-bRg")
+        }
     }
 
     let pin = panel.list.view(atColumn: 0, row: 0, makeIfNecessary: true)!
@@ -44,7 +48,7 @@ func checkExplorerLayout(_ panel: NavigationSidebar) {
     precondition(abs(arrow.midY - frame(cell(1)).midY) <= 0.5 && arrow.maxX <= frame(cell(1)).minX)
     checkExplorerGestures(panes)
 
-    panel.tree.activate(row: 0, openFile: false)
+    panel.tree.activate(row: 0)
     panel.layoutSubtreeIfNeeded()
     precondition(tree.numberOfRows == 2 && frame(cell(1)).minY == frame(cell(0)).maxY)
     print("조직·공간·문서와 바로가기 정렬, 패널 접기·이동·높이 복원 통과")

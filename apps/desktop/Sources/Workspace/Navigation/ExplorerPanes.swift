@@ -49,7 +49,7 @@ final class ExplorerPanes: NSView {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = list
-        hint.font = .systemFont(ofSize: 12)
+        hint.font = .r6Font(ofSize: 12)
         hint.textColor = .secondaryLabelColor
         hint.lineBreakMode = .byTruncatingTail
         for button in [locate, refresh, shares, star] {

@@ -76,7 +76,7 @@ final class SidebarCell: NSTableCellView {
         imageView?.image = Self.icon(symbol)
         imageView?.contentTintColor = .secondaryLabelColor
         textField?.stringValue = organization.title
-        textField?.font = .systemFont(ofSize: 13)
+        textField?.font = .r6Font(ofSize: 13)
         textField?.textColor = .labelColor
         textField?.lineBreakMode = .byTruncatingMiddle
         needsLayout = true
@@ -101,7 +101,7 @@ final class SidebarCell: NSTableCellView {
         if offline { details.append("오프라인") }
         textField?.stringValue = name
         textField?.lineBreakMode = .byTruncatingTail
-        textField?.font = .systemFont(ofSize: 13)
+        textField?.font = .r6Font(ofSize: 13)
         textField?.textColor = .labelColor
         toolTip = details.joined(separator: " · ")
         setAccessibilityLabel(toolTip)
@@ -113,7 +113,7 @@ final class SidebarCell: NSTableCellView {
         textField?.stringValue = notice.text
         textField?.lineBreakMode = .byTruncatingTail
         textField?.textColor = notice.failed ? .systemRed : .secondaryLabelColor
-        textField?.font = .systemFont(ofSize: 12)
+        textField?.font = .r6Font(ofSize: 12)
         toolTip = notice.text
         setAccessibilityLabel(notice.text)
         needsLayout = true
@@ -136,7 +136,7 @@ final class SidebarCell: NSTableCellView {
         imageView?.contentTintColor = current ? .controlAccentColor : .secondaryLabelColor
         textField?.stringValue = entry.name
         textField?.lineBreakMode = .byTruncatingTail
-        textField?.font = .systemFont(ofSize: 13, weight: current ? .semibold : .regular)
+        textField?.font = .r6Font(ofSize: 13, weight: current ? .semibold : .regular)
         toolTip = entry.name
         setAccessibilityLabel(current ? "\(entry.name), 현재 문서" : entry.name)
     }

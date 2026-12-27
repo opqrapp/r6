@@ -202,8 +202,8 @@ final class SidebarTree: NSOutlineView {
             return
         }
         switch event.keyCode {
-        case 36, 76: sidebar?.activate(row: selectedRow, openFile: true)
-        case 49: sidebar?.openKeepingFocus()
+        case 36, 76: sidebar?.activate(row: selectedRow, by: .enter)
+        case 49: sidebar?.activate(row: selectedRow, by: .space)
         case 123: moveToParent()
         case 124: moveToChild()
         case 125: moveVertically(forward: true)

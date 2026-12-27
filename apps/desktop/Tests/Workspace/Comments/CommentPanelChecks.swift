@@ -23,6 +23,9 @@ func checkCommentPanel() throws {
     let ui = owner.commentUI
     let panel = ui.panel
     let input = panel.composer.input
+    checkAppFont(panel.filters.font, size: NSFont.systemFontSize, hangul: "NanumSquareNeo-bRg")
+    checkAppFont(panel.resolve.font, size: 12, hangul: "NanumSquareNeo-cBd")
+    checkAppFont(panel.more("댓글 더 보기").font, size: NSFont.systemFontSize, hangul: "NanumSquareNeo-bRg")
     let log = owner.syncUI.comments
     let command = NSMenuItem(title: "댓글 추가", action: #selector(owner.addComment(_:)), keyEquivalent: "m")
     window.makeFirstResponder(editor)
@@ -52,6 +55,8 @@ func checkCommentPanel() throws {
     }
     input.selectAll(nil)
     input.insertText("목요일에 검토할까요?", replacementRange: here)
+    let font = input.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+    checkAppFont(font, size: 14, hangul: "NanumSquareNeo-bRg")
     input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     guard let thread = try log.threads().first, thread.anchor == anchor,
           thread.messages.map(\.body) == ["목요일에 검토할까요?"], ui.screen == .thread(thread.id),

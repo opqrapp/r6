@@ -21,7 +21,7 @@ extension WorkspaceApplication {
         let sheets = targets.compactMap { target -> NSWindow? in
             target.syncUI.stop()
             guard let window = target.window else { return nil }
-            let label = NSTextField(labelWithString: "휴지통으로 이동 중…")
+            let label = NSTextField.r6Label("휴지통으로 이동 중…")
             let sheet = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 230, height: 68),
                                 styleMask: .titled, backing: .buffered, defer: false)
             label.alignment = .center

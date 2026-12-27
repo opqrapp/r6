@@ -70,11 +70,11 @@ func checkExplorerPerformance() {
     measure("방향키 이동") { tree.keyDown(with: $0.isMultiple(of: 2) ? down : up) }
     precondition(tree.selectedRow == 2)
     measure("문서 8개 접기·펼치기") { index in
-        sidebar.activate(row: 1, openFile: false)
+        sidebar.activate(row: 1)
         precondition(tree.numberOfRows == (index.isMultiple(of: 2) ? 2_001 : 2_009))
     }
     measure("폴더 2,000개 접기·펼치기") { index in
-        sidebar.activate(row: 0, openFile: false)
+        sidebar.activate(row: 0)
         precondition(tree.numberOfRows == (index.isMultiple(of: 2) ? 1 : 2_009))
     }
     let divider = panes.divider

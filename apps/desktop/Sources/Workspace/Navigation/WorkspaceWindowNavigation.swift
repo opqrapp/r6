@@ -91,18 +91,23 @@ extension WorkspaceWindow {
         if let id = editor?.workspaceRowID { togglePin(.branch(id)) }
     }
 
-    func openDestination(_ destination: SidebarDestination) throws {
+    func openDestination(_ destination: SidebarDestination, keepOpen: Bool = false) throws {
         guard let id = destination.documentID else { throw WorkspaceIssue("바로가기 대상이 없습니다.") }
+        if keepOpen, currentID == id, currentTarget == destination.target {
+            // The first click already positioned the caret in this branch.
+            try openSidebarDocument(id, keepOpen: true, reveal: false)
+            return
+        }
         if case .branch(let row) = destination.target {
             try saveCurrent()
             guard let header = try store.branchHeader(row) else {
                 updateNavigation()
                 throw WorkspaceIssue("바로가기 대상이 없습니다.")
             }
-            try openDocument(header.documentID, reveal: false)
+            try openSidebarDocument(header.documentID, keepOpen: keepOpen, reveal: false)
             try editor?.navigate(to: row)
         } else {
-            try openDocument(id, reveal: false)
+            try openSidebarDocument(id, keepOpen: keepOpen, reveal: false)
             editor?.goHome(nil)
         }
         sidebar.shortcutDocument = activeEntry

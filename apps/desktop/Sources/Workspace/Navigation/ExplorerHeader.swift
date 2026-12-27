@@ -112,7 +112,7 @@ final class ExplorerHeader: ExplorerHandle {
         self.title = title
         label = NSTextField(labelWithString: title)
         super.init(frame: .zero)
-        label.font = .systemFont(ofSize: 12, weight: .semibold)
+        label.font = .r6Font(ofSize: 12, weight: .semibold)
         label.lineBreakMode = .byTruncatingTail
         label.setAccessibilityElement(false)
         disclosure.symbolConfiguration = .init(pointSize: 10, weight: .medium)

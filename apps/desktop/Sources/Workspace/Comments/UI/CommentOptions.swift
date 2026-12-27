@@ -31,7 +31,7 @@ final class CommentOptions: NSButton {
         target = self
         if discard {
             title = "전송 취소"
-            font = .systemFont(ofSize: 12)
+            font = .r6Font(ofSize: 12)
             action = #selector(discardFailedOperation)
             return
         }
@@ -43,7 +43,7 @@ final class CommentOptions: NSButton {
         widthAnchor.constraint(equalToConstant: 24).isActive = true
         heightAnchor.constraint(equalToConstant: 22).isActive = true
         action = #selector(showOptions)
-        let options = NSMenu()
+        let options = NSMenu.r6Menu()
         for (title, symbol, action) in [("댓글 수정…", "pencil", #selector(editComment)),
                                          ("댓글 삭제…", "trash", #selector(deleteComment))] {
             let item = options.addItem(withTitle: title, action: action, keyEquivalent: "")

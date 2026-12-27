@@ -37,7 +37,7 @@ extension OrganizationSidebar {
               agent: OrganizationAgent? = nil) -> NSMenu? {
         let target = Target(library: panel?.explorerLibrary, group: group, member: member, agent: agent)
         guard isCurrent(target) else { return nil }
-        let menu = NSMenu()
+        let menu = NSMenu.r6Menu()
         func add(_ title: String, _ symbol: String, _ action: Selector) {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)

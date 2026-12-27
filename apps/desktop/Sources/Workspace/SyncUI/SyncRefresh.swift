@@ -30,7 +30,7 @@ extension WorkspaceWindow {
         try refresh()
         guard current != nil else {
             if let first = entries.first(where: { $0.kind == .document && targets.contains($0.id) }) {
-                try openDocument(first.id)
+                try openDocument(first.id, preview: true)
             }
             return
         }

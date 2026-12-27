@@ -22,8 +22,8 @@ final class OrganizationSidebar: NSView {
     init() {
         super.init(frame: .zero)
         setAccessibilityLabel("조직 관리")
-        heading.font = .systemFont(ofSize: 14, weight: .semibold)
-        notice.font = .systemFont(ofSize: 12)
+        heading.font = .r6Font(ofSize: 14, weight: .semibold)
+        notice.font = .r6Font(ofSize: 12)
         notice.textColor = .secondaryLabelColor
         notice.maximumNumberOfLines = 2
         progress.style = .spinning
@@ -35,7 +35,7 @@ final class OrganizationSidebar: NSView {
             button.isBordered = false
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             button.imagePosition = text.isEmpty ? .imageOnly : .imageLeading
-            button.font = .systemFont(ofSize: 12, weight: .medium)
+            button.font = .r6Font(ofSize: 12, weight: .medium)
             button.title = text
             button.toolTip = help
             button.setAccessibilityLabel(help)

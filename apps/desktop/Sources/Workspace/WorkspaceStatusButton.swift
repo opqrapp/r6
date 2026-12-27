@@ -9,7 +9,7 @@ final class WorkspaceStatusButton: WorkspaceButton {
     override init(frame: NSRect) {
         super.init(frame: frame)
         isBordered = false
-        font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        font = .r6Font(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         lineBreakMode = .byTruncatingTail
         wantsLayer = true
         layer?.cornerRadius = 4

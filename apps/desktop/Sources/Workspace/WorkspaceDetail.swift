@@ -102,7 +102,7 @@ final class WorkspaceDetail: NSView {
         status.target = owner
         status.action = #selector(owner.saveWorkspace(_:))
         status.isHidden = true
-        notice.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        notice.font = .r6Font(ofSize: NSFont.smallSystemFontSize)
         notice.textColor = .secondaryLabelColor
         notice.lineBreakMode = .byTruncatingTail
         notice.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -165,9 +165,10 @@ final class WorkspaceDetail: NSView {
 
     func showEmpty(_ message: String, for owner: WorkspaceWindow) {
         let label = NSTextField(wrappingLabelWithString: message)
+        label.font = .r6Font()
         label.alignment = .center
         label.textColor = .secondaryLabelColor
-        let button = WorkspaceButton(title: "새 문서 만들기", target: owner,
+        let button = WorkspaceButton("새 문서 만들기", target: owner,
                                      action: #selector(owner.newWorkspaceDocument(_:)))
         createDocument = button
         button.isHidden = !canEdit

@@ -66,7 +66,7 @@ final class PaneTabDrag {
         let host = owner.paneView
         let tabs = owner.paneLayout.tabs
         var index = tabs.endIndex
-        var x = host.newTabAnchor?.frame.minX ?? point.x
+        var x = host.tabBar.newTabAnchor.minX
         if let tab = host.tabs.values.first(where: { !$0.isHidden && $0.frame.contains(point) }),
            let i = tabs.firstIndex(where: { $0.id == tab.id }) {
             let after = point.x > tab.frame.midX
@@ -86,7 +86,7 @@ final class PaneTabDrag {
     private func showBadge(_ text: String, at point: CGPoint) {
         if badge == nil {
             let label = NSTextField(labelWithString: text)
-            label.font = .systemFont(ofSize: 12, weight: .medium)
+            label.font = .r6Font(ofSize: 12, weight: .medium)
             label.textColor = .white
             label.sizeToFit()
             label.setFrameOrigin(CGPoint(x: 10, y: 6))

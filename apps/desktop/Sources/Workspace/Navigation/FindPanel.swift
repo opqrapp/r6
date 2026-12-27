@@ -47,7 +47,7 @@ final class FindPanel: NSView {
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled),
                                               name: NSView.boundsDidChangeNotification, object: scroll.contentView)
-        message.font = .systemFont(ofSize: 12)
+        message.font = .r6Font(ofSize: 12)
         message.textColor = .secondaryLabelColor
         message.maximumNumberOfLines = 3
         addSubview(header)

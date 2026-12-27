@@ -62,6 +62,7 @@ func checkOrganizationAgents(_ view: OrganizationSidebar, window: NSWindow, grou
     let model = try await field("모델 ID", as: NSTextField.self)
     let token = try await field("API 토큰", as: NSSecureTextField.self)
     let prompt = try await field("시스템 프롬프트", as: NSTextView.self)
+    checkAppFont(name.font, size: NSFont.systemFontSize, hangul: "NanumSquareNeo-bRg")
     name.stringValue = "팀 도우미"
     url.stringValue = endpoint
     model.stringValue = "test"

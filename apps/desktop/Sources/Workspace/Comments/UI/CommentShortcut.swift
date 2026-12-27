@@ -26,7 +26,7 @@ final class CommentShortcut: NSView {
         button.image = NSImage(systemSymbolName: "bubble.left", accessibilityDescription: nil)
         button.imagePosition = .imageLeading
         button.title = " 댓글"
-        button.font = .systemFont(ofSize: 13, weight: .medium)
+        button.font = .r6Font(ofSize: 13, weight: .medium)
         button.toolTip = "댓글 추가 (⇧⌘M)"
         button.setAccessibilityLabel("선택 영역에 댓글 추가")
         button.target = owner

@@ -128,12 +128,14 @@ func checkPaneTabDragging() throws {
     let center = window.convertPoint(toScreen: upper.convert(local, to: nil))
     let destination = host.tabs[first]!
     let send = leftEdge(destination)
-    let plus = host.newTabAnchor!
-    let anchor = CGPoint(x: plus.bounds.midX, y: plus.bounds.midY)
-    let create = window.convertPoint(toScreen: plus.convert(anchor, to: nil))
+    let anchor = bar.newTabAnchor
+    let grip = CGPoint(x: anchor.midX, y: anchor.midY)
+    precondition(bar.dropBounds.contains(anchor) && anchor.minX > destination.frame.maxX)
+    precondition(bar.hitTest(bar.convert(grip, to: bar.superview)) === bar)
+    let create = window.convertPoint(toScreen: bar.convert(grip, to: nil))
     start(pane)
     pane.mouseDragged(with: mouse(.leftMouseDragged, pane, at: create))
-    precondition(host.preview.isHidden && bar.preview.drop?.frames == [plus.frame])
+    precondition(host.preview.isHidden && bar.preview.drop?.frames == [anchor])
     pane.mouseDragged(with: mouse(.leftMouseDragged, pane, at: barPoint(5)))
     precondition(host.preview.isHidden && bar.preview.isHidden)
     pane.mouseDragged(with: mouse(.leftMouseDragged, pane, at: send))

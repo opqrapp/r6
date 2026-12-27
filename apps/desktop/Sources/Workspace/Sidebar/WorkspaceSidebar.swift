@@ -251,40 +251,31 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     @objc private func click() {
         guard tree.clickedRow >= 0 else { selectRoot(); return }
-        activate(row: tree.clickedRow, openFile: false)
+        activate(row: tree.clickedRow)
     }
 
     @objc private func doubleClick() {
-        if item(at: tree.clickedRow)?.entry.kind == .file { activate(row: tree.clickedRow, openFile: true) }
+        activate(row: tree.clickedRow, by: .doubleClick)
     }
 
-    func openKeepingFocus() {
-        guard let node = item(at: tree.selectedRow), node.entry.kind == .document else { return }
-        activate(row: tree.selectedRow, openFile: false, keepFocus: true)
-    }
+    enum Activation { case click, doubleClick, enter, space }
 
-    func activate(row: Int, openFile: Bool, keepFocus: Bool = false) {
-        if let root = node(at: row), root is SidebarOrganization || root is SidebarSpace {
-            if tree.isItemExpanded(root) { tree.collapseItem(root) }
-            else { tree.expandItem(root) }
+    func activate(row: Int, by input: Activation = .click) {
+        guard let node = node(at: row) else { return }
+        if input == .space, (node as? SidebarItem)?.entry.kind != .document { return }
+        if tree.isExpandable(node) {
+            guard input != .doubleClick else { return }
+            if tree.isItemExpanded(node) { tree.collapseItem(node) }
+            else { tree.expandItem(node) }
             return
         }
-        guard let item = item(at: row) else { return }
-        if item.space !== active, item.entry.kind != .folder {
-            if let choice = item.space?.choice, item.entry.kind == .document || openFile {
-                onSpaceAction?(choice, .open, item.entry, keepFocus)
-            }
-            return
-        }
-        switch item.entry.kind {
-        case .folder:
-            if tree.isItemExpanded(item) { tree.collapseItem(item) }
-            else { tree.expandItem(item) }
-        case .document:
-            onAction?(.open, item.entry)
-            if keepFocus { window?.makeFirstResponder(tree) }
-        case .file:
-            if openFile { onAction?(.open, item.entry) }
+        guard let item = node as? SidebarItem, item.entry.kind == .document || input != .click else { return }
+        let action: WorkspaceAction = item.entry.kind == .document && input == .doubleClick ? .keepOpen : .open
+        if item.space === active {
+            onAction?(action, item.entry)
+            if input == .space { window?.makeFirstResponder(tree) }
+        } else if let choice = item.space?.choice {
+            onSpaceAction?(choice, action, item.entry, input == .space)
         }
     }
 }

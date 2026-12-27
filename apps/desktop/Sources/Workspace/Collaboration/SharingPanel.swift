@@ -19,7 +19,7 @@ final class SharingPanel: NSObject, NSTextFieldDelegate {
     private let email = NSTextField()
     private let permission = NSPopUpButton()
     private let invite = WorkspacePrimaryButton()
-    private let leave = WorkspaceButton(title: "공유 나가기…", target: nil, action: nil)
+    private let leave = WorkspaceButton("공유 나가기…")
     var onLeave: (() -> Void)?
     private let status = NSTextField(wrappingLabelWithString: "")
     private let roster = MemberListView()
@@ -51,9 +51,10 @@ final class SharingPanel: NSObject, NSTextFieldDelegate {
             view.frame = NSRect(x: x, y: y, width: w, height: h)
             content.addSubview(view)
         }
-        title.font = .systemFont(ofSize: 17, weight: .semibold)
+        title.font = .r6Font(ofSize: 17, weight: .semibold)
         title.lineBreakMode = .byTruncatingMiddle
         place(title, 22, 391, 352, 25)
+        links.font = .r6Font()
         links.addItems(withTitles: ["링크 복사", "문서 링크 복사", "현재 행 링크 복사"])
         links.item(at: 0)?.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
         links.autoenablesItems = false
@@ -62,6 +63,7 @@ final class SharingPanel: NSObject, NSTextFieldDelegate {
         links.target = self
         links.action = #selector(copyLink)
         place(links, 380, 390, 120, 28)
+        scope.font = .r6Font()
         scope.selectedSegment = document == nil ? 1 : 0
         scope.target = self
         scope.action = #selector(reload)
@@ -69,20 +71,22 @@ final class SharingPanel: NSObject, NSTextFieldDelegate {
         scope.setEnabled(document != nil, forSegment: 0)
         scope.setEnabled(access.documentID == nil, forSegment: 1)
         place(scope, 19, 353, 480, 30)
-        info.font = .systemFont(ofSize: 12)
+        info.font = .r6Font(ofSize: 12)
         info.textColor = .secondaryLabelColor
         place(info, 23, 305, 472, 42)
         if canShare {
+            email.font = .r6Font()
             email.delegate = self
             email.placeholderString = "r6에 로그인한 계정의 이메일"
             email.setAccessibilityLabel("초대할 이메일")
             email.bezelStyle = .roundedBezel
             place(email, 20, 270, 286, 25)
+            permission.font = .r6Font()
             permission.addItems(withTitles: [CollaborationRole.viewer.title, CollaborationRole.editor.title])
             permission.setAccessibilityLabel("초대 권한")
             place(permission, 309, 269, 110, 28)
             invite.title = "초대"
-            invite.font = .systemFont(ofSize: 13, weight: .medium)
+            invite.font = .r6Font(ofSize: 13, weight: .medium)
             invite.target = self
             invite.action = #selector(add)
             invite.isBordered = false
@@ -90,7 +94,7 @@ final class SharingPanel: NSObject, NSTextFieldDelegate {
             panel.initialFirstResponder = email
         }
         let heading = NSTextField(labelWithString: "액세스 권한이 있는 사람")
-        heading.font = .systemFont(ofSize: 13, weight: .semibold)
+        heading.font = .r6Font(ofSize: 13, weight: .semibold)
         let top: CGFloat = canShare ? 234 : 272
         place(heading, 23, top, 410, 20)
         refresh.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "새로 고침")
@@ -101,7 +105,7 @@ final class SharingPanel: NSObject, NSTextFieldDelegate {
         place(refresh, 466, top - 2, 28, 26)
         roster.onChange = { [weak self] member, role in self?.change(member, to: role) }
         place(roster, 20, 68, 478, top - 76)
-        status.font = .systemFont(ofSize: 12)
+        status.font = .r6Font(ofSize: 12)
         if access.isDirectShare {
             leave.target = self
             leave.action = #selector(leaveShare)
@@ -112,7 +116,7 @@ final class SharingPanel: NSObject, NSTextFieldDelegate {
         } else {
             place(status, 23, 10, 365, 48)
         }
-        let done = WorkspaceButton(title: "완료", target: self, action: #selector(close))
+        let done = WorkspaceButton("완료", target: self, action: #selector(close))
         done.bezelStyle = .rounded
         done.keyEquivalent = "\u{1b}"
         place(done, 408, 16, 92, 30)

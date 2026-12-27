@@ -38,7 +38,7 @@ final class PanePreview: NSView {
         }
         guard let target = drop.frames.first, !drop.title.isEmpty else { return }
         let label = NSAttributedString(string: drop.title, attributes: [.foregroundColor: NSColor.white,
-                                                                        .font: NSFont.systemFont(ofSize: 12, weight: .medium)])
+                                                                        .font: NSFont.r6Font(ofSize: 12, weight: .medium)])
         let size = label.size()
         let x = min(max(target.midX - size.width / 2, 10), bounds.width - size.width - 10)
         let y = max(8, target.midY - size.height / 2)
@@ -111,8 +111,8 @@ extension WorkspacePaneView {
             return PaneDrop(action: .send(source.id, target.id), frames: [target.frame],
                             title: slot.cut.vertical ? "오른쪽에 놓기" : "아래에 놓기")
         }
-        guard layout.detach(source.id), let anchor = newTabAnchor else { return nil }
-        return PaneDrop(action: .send(source.id, nil), frames: [anchor.frame], title: "새 탭으로 이동")
+        guard layout.detach(source.id) else { return nil }
+        return PaneDrop(action: .send(source.id, nil), frames: [tabBar.newTabAnchor], title: "새 탭으로 이동")
     }
 
     func tileDrop(at point: CGPoint, pane: UUID? = nil, document: String? = nil) -> PaneDrop? {

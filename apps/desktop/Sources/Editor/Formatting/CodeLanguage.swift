@@ -10,7 +10,7 @@ extension RowLayout {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
         return NSAttributedString(string: title ?? plainText, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+            .font: NSFont.r6Font(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style
         ])
     }
@@ -52,7 +52,7 @@ extension OutlineEditor {
         guard isEditable, let index = outline.rows.index(ofID: id) else { return nil }
         let row = outline.rows[index]
         guard row.style == .code else { return nil }
-        let menu = NSMenu(title: "코드 언어")
+        let menu = NSMenu.r6Menu(title: "코드 언어")
         menu.autoenablesItems = false
         func add(_ language: String?, _ title: String) {
             let item = menu.addItem(withTitle: title, action: #selector(chooseLanguage(_:)), keyEquivalent: "")

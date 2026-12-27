@@ -66,7 +66,7 @@ extension NSMenu {
         for (label, direction) in directions {
             paneCommand("\(label) 패널에 초점") { $0.performPaneAction(.focus(direction)) }
         }
-        let move = NSMenu()
+        let move = NSMenu.r6Menu()
         addItem(withTitle: "패널 위치 및 크기", action: nil, keyEquivalent: "").submenu = move
         for (label, direction) in directions {
             move.paneCommand("\(label)로 패널 이동") { $0.performPaneAction(.shift(direction)) }
@@ -91,7 +91,7 @@ extension WorkspacePaneView {
     }
 
     func tabMenu() -> NSMenu {
-        let menu = NSMenu()
+        let menu = NSMenu.r6Menu()
         guard let owner else { return menu }
         for (index, tab) in owner.paneLayout.tabs.enumerated() {
             if index > 0 { menu.addItem(.separator()) }
@@ -112,7 +112,7 @@ extension WorkspacePaneView {
     }
 
     func moreMenu() -> NSMenu {
-        let menu = NSMenu()
+        let menu = NSMenu.r6Menu()
         guard let owner, let id = owner.paneLayout.activePane else { return menu }
         func command(_ title: String, symbol: String, action: Selector) {
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
@@ -130,7 +130,7 @@ extension WorkspacePaneView {
         menu.items.last?.keyEquivalent = "d"
         add(menu, "아래로 분할", .split(id, .down))
         if owner.paneLayout.tabs.count > 1 {
-            let targets = NSMenu()
+            let targets = NSMenu.r6Menu()
             addDestinations(targets, for: id, in: owner)
             menu.addItem(withTitle: "다른 탭으로 이동", action: nil, keyEquivalent: "").submenu = targets
         }
@@ -150,13 +150,13 @@ extension WorkspacePaneView {
     }
 
     func moveMenu(_ id: UUID) -> NSMenu {
-        let menu = NSMenu()
+        let menu = NSMenu.r6Menu()
         guard let owner, let tab = owner.paneLayout.activeTab else { return menu }
         if tab.panes.count > 1 { add(menu, "새 탭으로 이동", .send(id, nil)) }
         addDestinations(menu, for: id, in: owner)
         for (index, target) in tab.panes.enumerated() where target != id {
             let title = "\(index + 1)번 패널 · \(owner.paneTitle(target))"
-            let sub = NSMenu()
+            let sub = NSMenu.r6Menu()
             menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = sub
             add(sub, "위치 교환", .move(id, target, nil))
             add(sub, "왼쪽에 놓기", .move(id, target, .left))

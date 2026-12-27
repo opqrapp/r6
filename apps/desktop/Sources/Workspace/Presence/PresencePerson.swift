@@ -21,7 +21,7 @@ struct PresencePerson: Equatable {
     func drawBadge(in badge: NSRect, color: NSColor? = nil) {
         (color ?? self.color).setFill()
         NSBezierPath(ovalIn: badge).fill()
-        let style: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+        let style: [NSAttributedString.Key: Any] = [.font: NSFont.r6Font(ofSize: 13, weight: .semibold),
                                                     .foregroundColor: NSColor.white]
         let size = initial.size(withAttributes: style)
         let point = NSPoint(x: badge.midX - size.width / 2, y: badge.midY - size.height / 2)

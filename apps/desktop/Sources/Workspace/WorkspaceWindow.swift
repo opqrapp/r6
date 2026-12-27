@@ -110,7 +110,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         var message = "오른쪽 탐색기에서 문서를 만들거나 기존 개요를 가져오세요."
         if let first = documents.first(where: { $0.id == preferred }) ?? documents.first {
             do {
-                try openDocument(first.id)
+                try openDocument(first.id, preview: true)
                 if first.id == preferred { restoreSavedCaret() }
                 return
             } catch {
@@ -161,7 +161,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         sidebar.reload(entries, currentID: currentID, selectID: selectID)
     }
 
-    func openDocument(_ id: String, reload: Bool = false, reveal: Bool = true) throws {
+    func openDocument(_ id: String, reload: Bool = false, reveal: Bool = true, preview: Bool = false) throws {
         if !reload, let existing = panes.preferred(id, in: paneLayout) {
             activatePane(existing)
             return
@@ -170,7 +170,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         if reload, let session = panes.session(for: id), session !== current { try saveSession(session) }
         let list = try store.entries()
         let next = try document(id, in: store, entries: list, reload: reload)
-        try show(next, entries: list, reveal: reveal)
+        try show(next, entries: list, reveal: reveal, preview: preview)
     }
 
     func document(_ id: String, in store: WorkspaceStore, entries: [WorkspaceEntry],
@@ -189,7 +189,8 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         return next
     }
 
-    private func show(_ next: DocumentSession, entries list: [WorkspaceEntry], reveal: Bool) throws {
+    private func show(_ next: DocumentSession, entries list: [WorkspaceEntry], reveal: Bool,
+                      preview: Bool = false) throws {
         publishEntries(list)
         if let target = panes.preferred(next.id, in: paneLayout) {
             try replaceViews(with: next, resetting: target)
@@ -197,7 +198,11 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         } else {
             if let old = panes.session(for: next.id), old !== next { try replaceViews(with: next) }
             var layout = paneLayout
-            if layout.activePane == nil { layout.newTab(UUID()) }
+            if preview {
+                guard layout.selectPreview() else { throw WorkspaceIssue("탭을 닫은 뒤 문서를 다시 열어 주세요.") }
+            } else if layout.activePane == nil {
+                layout.newTab(UUID())
+            }
             guard let id = layout.activePane else { throw WorkspaceIssue("문서를 열 수 없습니다.") }
             try showContent(next, at: id, layout: layout)
         }
@@ -245,7 +250,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         syncUI.start(in: self)
         configure()
         if !restorePaneArchive(requested: entry?.kind == .document ? next : nil) {
-            if let next { try show(next, entries: list, reveal: true) }
+            if let next { try show(next, entries: list, reveal: true, preview: true) }
             else { showEmpty("오른쪽 탐색기에서 문서를 만들거나 기존 개요를 가져오세요.") }
         }
         if let entry, entry.kind == .file { performAction(.open, entry) }

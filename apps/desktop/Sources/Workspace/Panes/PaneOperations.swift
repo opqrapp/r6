@@ -170,8 +170,8 @@ extension WorkspaceWindow {
     }
 
     private func chooseTabDocument() {
-        guard let anchor = paneView.newTabAnchor ?? window?.contentView else { return }
-        let menu = NSMenu()
+        let bar = paneView.tabBar
+        let menu = NSMenu.r6Menu()
         for entry in entries where entry.kind == .document {
             let item = menu.addItem(withTitle: path(entry), action: #selector(pickTabDocument(_:)), keyEquivalent: "")
             item.target = self
@@ -185,14 +185,14 @@ extension WorkspaceWindow {
             item.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         }
         guard !menu.items.isEmpty else { return }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.isFlipped ? anchor.bounds.height : 0), in: anchor)
+        menu.popUp(positioning: nil, at: CGPoint(x: bar.newTabAnchor.minX, y: bar.newTabAnchor.maxY), in: bar)
     }
 
     @objc private func pickTabDocument(_ item: NSMenuItem) {
         if let document = item.representedObject as? String {
             do { try openPaneTab(document) } catch { showError(error) }
         } else {
-            createInNewTab()
+            newWorkspaceDocument(nil)
         }
     }
 }

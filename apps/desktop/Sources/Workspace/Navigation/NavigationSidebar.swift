@@ -35,8 +35,8 @@ final class NavigationSidebar: NSView {
         explorer.locate.action = #selector(locateDocument)
         explorer.star.target = self
         explorer.star.action = #selector(pinCurrent)
-        tree.onOrganizationMenu = { [weak self] in self?.organizationMenu(for: $0) ?? NSMenu() }
-        tree.onWorkspaceMenu = { [weak self] in self?.workspaceMenu(for: $0) ?? NSMenu() }
+        tree.onOrganizationMenu = { [weak self] in self?.organizationMenu(for: $0) ?? NSMenu.r6Menu() }
+        tree.onWorkspaceMenu = { [weak self] in self?.workspaceMenu(for: $0) ?? NSMenu.r6Menu() }
         find.panel = self
         list.panel = self
         organizations.panel = self
@@ -136,10 +136,10 @@ final class NavigationSidebar: NSView {
         window?.makeFirstResponder(controller?.editor)
     }
 
-    func activate(_ item: SidebarDestination) {
+    func activate(_ item: SidebarDestination, keepOpen: Bool = false) {
         guard let controller else { return }
         do {
-            try controller.openDestination(item)
+            try controller.openDestination(item, keepOpen: keepOpen)
         } catch {
             controller.showError(error)
         }

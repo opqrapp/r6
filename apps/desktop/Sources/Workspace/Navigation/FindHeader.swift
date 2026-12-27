@@ -18,7 +18,7 @@ final class FindHeader: NSView {
 
     init() {
         super.init(frame: .zero)
-        title.font = .systemFont(ofSize: 14, weight: .semibold)
+        title.font = .r6Font(ofSize: 14, weight: .semibold)
         count.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         count.alignment = .right
         count.textColor = .secondaryLabelColor
@@ -112,7 +112,7 @@ final class FindHeader: NSView {
 
     @objc private func showPins() {
         guard let find else { return }
-        let menu = NSMenu(title: "고정한 검색")
+        let menu = NSMenu.r6Menu(title: "고정한 검색")
         for (index, pin) in find.pins.enumerated() {
             var attributes = [String]()
             if pin.options.matchCase { attributes.append("Aa") }

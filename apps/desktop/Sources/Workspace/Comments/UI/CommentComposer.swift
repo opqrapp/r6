@@ -43,7 +43,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         input.isRichText = false
         input.importsGraphics = false
         input.drawsBackground = false
-        input.font = .systemFont(ofSize: 14)
+        input.font = .r6Font(ofSize: 14)
         input.textColor = .labelColor
         input.allowsUndo = true
         input.isVerticallyResizable = true
@@ -56,7 +56,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         scroll.documentView = input
         placeholder.textColor = .placeholderTextColor
         placeholder.font = input.font
-        hint.font = .systemFont(ofSize: 11)
+        hint.font = .r6Font(ofSize: 11)
         hint.textColor = .secondaryLabelColor
         hint.lineBreakMode = .byTruncatingTail
         suggestions.orientation = .vertical
@@ -262,7 +262,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         for row in matches.indices.dropFirst(start).prefix(limit) {
             let member = matches[row].member
             let label = (member.isAgent ? "AI · " : "") + member.accountLabel(in: directory ?? [])
-            let item = WorkspaceButton(title: label, target: self, action: #selector(selectPerson(_:)))
+            let item = WorkspaceButton(label, target: self, action: #selector(selectPerson(_:)))
             item.tag = row
             item.toolTip = label
             item.setAccessibilityLabel(label + (row == index ? " · 선택됨" : ""))
@@ -273,7 +273,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
             item.image = NSImage(systemSymbolName: row == index ? "chevron.right.circle.fill" : icon,
                                  accessibilityDescription: nil)
             item.contentTintColor = row == index ? .controlAccentColor : .secondaryLabelColor
-            item.font = .systemFont(ofSize: 13, weight: row == index ? .semibold : .regular)
+            item.font = .r6Font(ofSize: 13, weight: row == index ? .semibold : .regular)
             item.cell?.lineBreakMode = .byTruncatingMiddle
             item.heightAnchor.constraint(equalToConstant: 25).isActive = true
             suggestions.addArrangedSubview(item)

@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkWorkspacePanes() async throws {
     checkPaneLayout()
+    try checkPreviewTabs()
     try checkPaneViews()
     try checkPaneTabLabels()
     try checkPaneTabDragging()
@@ -11,6 +12,7 @@ func checkWorkspacePanes() async throws {
     try await checkWindowPaneSessions()
     try checkPaneEditing()
     try await checkPaneDocuments()
+    try checkPreviewRestoration()
     let files = FileManager.default
     let url = files.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".r6workspace")
     let store = try WorkspaceStore(url: url, create: true)
@@ -101,6 +103,58 @@ func checkWorkspacePanes() async throws {
     precondition(restored.editor?.selectedRange().location == 1)
     precondition(restored.panes.contents[a]?.session.editors.count == 2)
     print("탭과 패널 분할·이동·전환·닫기 복구·저장 대기 중 입력·창 재개 통과")
+}
+
+@MainActor
+private func checkPreviewRestoration() throws {
+    let files = FileManager.default
+    let url = files.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".r6workspace")
+    let store = try WorkspaceStore(url: url, create: true)
+    defer {
+        clearNavigationHistory(store)
+        try? files.removeItem(at: url)
+    }
+    let first = try store.create(.document, name: "원본", parent: nil)
+    let owner = WorkspaceWindow(store: store)
+    try owner.start()
+    let initial = owner.paneLayout
+    precondition(initial.previewPane == initial.activePane && owner.currentID == first.id)
+    try owner.saveForClose()
+    owner.close()
+
+    let reopened = WorkspaceWindow(store: store)
+    try reopened.start()
+    precondition(reopened.paneLayout == initial)
+    let kept = initial.activeTab!.id
+    reopened.keepTab(kept)
+    try reopened.saveForClose()
+    reopened.close()
+
+    func restore(requesting entry: WorkspaceEntry) throws -> WorkspaceWindow {
+        let window = WorkspaceWindow(store: store)
+        try window.refresh()
+        let requested = try window.document(entry.id, in: store, entries: window.entries)
+        precondition(window.restorePaneArchive(requested: requested) && window.currentID == entry.id)
+        return window
+    }
+
+    let second = try store.create(.document, name: "둘째", parent: nil)
+    let third = try store.create(.document, name: "셋째", parent: nil)
+    let added = try restore(requesting: second)
+    let preview = added.paneLayout.previewTabID!
+    precondition(added.paneLayout.tabs.count == 2 && added.paneLayout.activeTab?.id == preview)
+    added.performPaneAction(.selectTab(kept))
+    try added.saveForClose()
+    added.close()
+
+    let replaced = try restore(requesting: third)
+    defer { replaced.close() }
+    precondition(replaced.paneLayout.tabs.map(\.id) == [kept, preview])
+    precondition(replaced.paneLayout.previewPane == replaced.paneLayout.activePane)
+    replaced.performPaneAction(.closeTab(preview))
+    precondition(replaced.currentID == first.id && replaced.paneLayout.previewPane == nil)
+    try replaced.reopenPanes()
+    precondition(replaced.currentID == third.id && replaced.paneLayout.previewPane == nil)
 }
 
 @MainActor

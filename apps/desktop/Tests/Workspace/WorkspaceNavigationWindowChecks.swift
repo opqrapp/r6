@@ -62,7 +62,14 @@ func checkWorkspaceNavigationWindow() async throws {
     precondition(before.first { $0.id == a.id } == a)
     tree.collapseItem(tree.item(atRow: 0))
     let origin = scroll.documentVisibleRect.origin
+    let preview = controller.paneLayout.previewTabID
+    precondition(preview != nil && list.doubleAction != nil)
     list.activate(1)
+    precondition(controller.paneLayout.previewTabID == preview && controller.paneLayout.tabs.count == 1)
+    editor.setSelectedRange(NSRange(location: 1, length: 0))
+    panel.activate(panel.pins[1], keepOpen: true)
+    precondition(controller.paneLayout.previewTabID == nil && controller.paneLayout.activeTab?.id == preview)
+    precondition(editor.selectedRange().location == 1 && controller.paneLayout.tabs.count == 1)
     checkNavigationRail(controller)
     precondition(controller.editor === editor && controller.currentTarget == first)
     precondition(tree.numberOfRows == 2 && tree.selectedRow == -1 && scroll.documentVisibleRect.origin == origin)
@@ -179,6 +186,7 @@ private func checkPinHeader(_ controller: WorkspaceWindow) {
     header.performClick(nil)
     panel.layoutSubtreeIfNeeded()
     precondition(!panes.hint.isHidden && header.expanded)
+    precondition(panes.hint.frame.width >= panes.hint.intrinsicContentSize.width)
     let frame = header.frame
     header.performClick(nil)
     panes.star.performClick(nil)
@@ -240,6 +248,7 @@ private func checkQuickMove(_ controller: WorkspaceWindow) async throws {
     precondition(panel.list.isHiddenOrHasHiddenAncestor)
     let field = search.currentEditor() as! NSTextView
     precondition(field === search.input)
+    checkAppFont(field.font, size: 13, hangul: "NanumSquareNeo-bRg")
     let here = NSRange(location: NSNotFound, length: 0)
     field.setMarkedText("값", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
     for selector in [#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:))] {
