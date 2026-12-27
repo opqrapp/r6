@@ -56,8 +56,45 @@ func checkWorkspaceAttachmentMenu(_ editor: OutlineEditor, window: NSWindow) thr
     precondition(editor.attachment(at: editor.convert(blank, from: nil)) == nil)
     precondition(menu(badge.midX, picture.minY + 2)?.item(withTitle: "첨부 열기")?.tag == 1)
 
+    let editable = menu(badge.midX, picture.minY + 2)!
+    let display = editable.indexOfItem(withTitle: "표시 설정…")
+    editable.performActionForItem(at: display)
+    guard let form = editor.inlinePanel?.form as? AttachmentDisplayEditor else {
+        throw WorkspaceIssue("첨부 옆에 표시 편집기가 없습니다.")
+    }
+    window.contentView?.layoutSubtreeIfNeeded()
+    precondition(form.name.stringValue == pdf.name && form.name.currentEditor() === window.firstResponder)
+    precondition(editor.visibleRect.contains(editor.inlinePanel!.frame))
+    form.name.stringValue = "안내문"
+    form.width.stringValue = "481"
+    form.caption.stringValue = "첫 번째"
+    form.submit()
+    let unchanged = try editor.workspaceRows()
+    precondition(unchanged == [media] && editor.inlinePanel?.form === form)
+    form.width.stringValue = "128"
+    (form.name.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    let updated = try editor.workspaceRows()
+    let revised = WorkspacePart(type: .file, assetID: "guide", name: "안내문", width: 128, caption: "첫 번째")
+    precondition(updated[0].content == [image, revised] && editor.inlinePanel == nil)
+    editor.undo(nil)
+    let restored = try editor.workspaceRows()
+    precondition(restored == [media])
+    editable.performActionForItem(at: display)
+    guard let stale = editor.inlinePanel?.form as? AttachmentDisplayEditor else {
+        throw WorkspaceIssue("첨부 편집기를 다시 열 수 없습니다.")
+    }
+    stale.name.stringValue = "변경 금지"
+    let replacement = WorkspaceRow(depth: 0, content: media.content)
+    try editor.loadWorkspace([replacement])
+    stale.submit()
+    let untouched = try editor.workspaceRows()
+    precondition(untouched == [replacement])
+    (stale.name.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    precondition(editor.inlinePanel == nil && window.firstResponder === editor)
+    try editor.loadWorkspace([media])
+    let restoredBadge = box(1)
     editor.isEditable = false
-    let context = menu(badge.midX, picture.minY + 2)!
+    let context = menu(restoredBadge.midX, restoredBadge.midY)!
     precondition(context.item(withTitle: "첨부 열기")?.tag == 1)
     precondition(context.item(withTitle: "표시 설정…") == nil)
 }

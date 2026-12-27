@@ -64,20 +64,25 @@ extension OutlineEditor {
     }
 
     func attachment(at point: NSPoint) -> (Int, WorkspacePart)? {
-        guard let workspace, workspace.hasAttachments, let storage = textStorage,
-              let manager = textLayoutManager else { return nil }
+        guard let workspace, workspace.hasAttachments, let storage = textStorage else { return nil }
         let index = characterIndexForInsertion(at: point)
         for i in [index, index - 1] {
             guard let part = workspace.part(in: storage, at: i),
-                  let location = manager.location(manager.documentRange.location, offsetBy: i),
-                  let fragment = manager.textLayoutFragment(for: location) else { continue }
-            // The selection rectangle can be as tall as a neighboring image.
-            let origin = fragment.layoutFragmentFrame.origin
-            let frame = fragment.frameForTextAttachment(at: location)
-                .offsetBy(dx: origin.x + textContainerOrigin.x, dy: origin.y + textContainerOrigin.y)
-            if frame.contains(point) { return (i, part) }
+                  attachmentFrame(at: i)?.contains(point) == true else { continue }
+            return (i, part)
         }
         return nil
+    }
+
+    func attachmentFrame(at index: Int) -> NSRect? {
+        guard let manager = textLayoutManager, let storage = textStorage,
+              (0..<storage.length).contains(index), storage.mutableString.character(at: index) == 0xfffc,
+              let location = manager.location(manager.documentRange.location, offsetBy: index),
+              let fragment = manager.textLayoutFragment(for: location) else { return nil }
+        // The selection rectangle can be as tall as a neighboring image.
+        let origin = fragment.layoutFragmentFrame.origin
+        return fragment.frameForTextAttachment(at: location)
+            .offsetBy(dx: origin.x + textContainerOrigin.x, dy: origin.y + textContainerOrigin.y)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -115,10 +120,8 @@ extension OutlineEditor {
 
     @objc private func editPart(_ sender: NSMenuItem) {
         guard isEditable, let storage = textStorage, let part = workspace?.part(in: storage, at: sender.tag),
-              let replacement = part.editDisplay() else { return }
-        isOutlineMode = false
-        setSelectedRange(NSRange(location: sender.tag, length: 1))
-        do { try insertPart(replacement) } catch { presentError(error) }
+              workspace?.pageTitle(for: part) == nil else { return }
+        AttachmentDisplayEditor(part: part).present(in: self, at: sender.tag)
     }
 
     override func becomeFirstResponder() -> Bool {

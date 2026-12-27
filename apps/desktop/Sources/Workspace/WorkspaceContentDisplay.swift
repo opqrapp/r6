@@ -77,37 +77,4 @@ extension WorkspacePart {
         attachment.bounds = bounds
         return attachment
     }
-
-    func editDisplay() -> WorkspacePart? {
-        let alert = NSAlert()
-        alert.messageText = "첨부 표시 설정"
-        alert.informativeText = "이 위치의 표시만 변경합니다. 너비는 48~480pt로 입력하거나 비워 두세요."
-        let nameField = NSTextField(string: name ?? "")
-        let widthField = NSTextField(string: width.map(String.init) ?? "")
-        let captionField = NSTextField(string: caption ?? "")
-        for field in [nameField, widthField, captionField] { field.font = .r6Font() }
-        let grid = NSGridView(views: [[NSTextField.r6Label("표시 이름"), nameField],
-                                      [NSTextField.r6Label("너비"), widthField],
-                                      [NSTextField.r6Label("설명"), captionField]])
-        grid.column(at: 1).width = 235
-        grid.frame.size = grid.fittingSize
-        alert.accessoryView = grid
-        alert.addButton(withTitle: "적용")
-        alert.addButton(withTitle: "취소")
-        alert.window.initialFirstResponder = nameField
-        while alert.runModal() == .alertFirstButtonReturn {
-            let value = nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            let requested = Int(widthField.stringValue)
-            guard !value.isEmpty, widthField.stringValue.isEmpty || (48...480).contains(requested ?? 0) else {
-                alert.informativeText = "표시 이름을 입력하고 너비를 48~480 사이의 정수로 지정하거나 비워 두세요."
-                continue
-            }
-            var updated = self
-            updated.name = value
-            updated.width = requested
-            updated.caption = captionField.stringValue.isEmpty ? nil : captionField.stringValue
-            return updated
-        }
-        return nil
-    }
 }
