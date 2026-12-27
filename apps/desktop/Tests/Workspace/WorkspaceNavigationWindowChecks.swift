@@ -243,8 +243,7 @@ private func checkQuickMove(_ controller: WorkspaceWindow) async throws {
     controller.quickMove(nil)
     precondition(controller.sidebarItem?.isCollapsed == false && panel.isSearching)
     let list = panel.find.list
-    try await waitForFind { list.items.count == 4 }
-    precondition(Set(list.items.map(\.item.text)) == ["안건", "결정", "배송비"])
+    precondition(list.items.isEmpty && !controller.finding.active)
     precondition(panel.list.isHiddenOrHasHiddenAncestor)
     let field = search.currentEditor() as! NSTextView
     precondition(field === search.input)
@@ -255,6 +254,7 @@ private func checkQuickMove(_ controller: WorkspaceWindow) async throws {
         precondition(!search.control(search, textView: field, doCommandBy: selector))
     }
     precondition(field.hasMarkedText() && panel.isSearching)
+    precondition(list.items.isEmpty && !controller.finding.active)
     let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                   windowNumber: controller.window!.windowNumber, context: nil, characters: "\u{1b}",
                                   charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!

@@ -10,7 +10,7 @@ final class FindPanel: NSView {
         var scroll = NSPoint.zero
 
         var hasQuery: Bool {
-            options.regex ? !query.isEmpty : !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            FindMatcher.searchTerm(query, options: options) != nil
         }
     }
 
@@ -75,8 +75,10 @@ final class FindPanel: NSView {
     }
 
     func start() {
-        progress = "검색 중…"
-        render()
+        guard state.hasQuery else {
+            render()
+            return
+        }
         panel?.controller?.startFinding { [weak self] items, status in
             guard let self, panel?.isSearching == true else { return }
             source = items
@@ -93,6 +95,7 @@ final class FindPanel: NSView {
     func stop() {
         remember()
         cancelWork()
+        progress = nil
         source = []
         list.show([], keeping: nil)
         panel?.controller?.stopFinding()
@@ -108,10 +111,16 @@ final class FindPanel: NSView {
         guard panel?.isSearching == true else { return }
         pendingEnter = false
         guard !search.input.hasMarkedText() else { return }
-        let query = search.stringValue
-        guard query != state.query || header.options != state.options else { return }
+        let next = SavedSearch(query: search.stringValue, options: header.options)
+        guard next.query != state.query || next.options != state.options else { return }
+        guard next.hasQuery else {
+            stop()
+            state = next
+            render()
+            return
+        }
         remember()
-        replace(with: SavedSearch(query: query, options: header.options), restoring: false)
+        replace(with: next, restoring: false)
     }
 
     private func replace(with searchState: SavedSearch, restoring: Bool) {
@@ -120,9 +129,13 @@ final class FindPanel: NSView {
         panel?.controller?.previewFindHit(nil)
         state = searchState
         list.show([], keeping: nil)
-        followFirstResult = state.hasQuery
+        followFirstResult = true
         self.restoring = restoring
-        run()
+        if panel?.controller?.finding.active == true {
+            run()
+        } else {
+            start()
+        }
     }
 
     private func cancelWork() {
@@ -187,15 +200,16 @@ final class FindPanel: NSView {
     }
 
     private func render() {
+        let hasQuery = state.hasQuery
         let searching = searchTask != nil && list.items.isEmpty
-        let empty = list.items.isEmpty ? "검색 결과가 없습니다." : ""
+        let empty = hasQuery && list.items.isEmpty ? "검색 결과가 없습니다." : ""
         let status = error ?? progress ?? (searching ? "검색 중…" : empty)
         message.stringValue = status
         message.toolTip = status
         message.isHidden = status.isEmpty
         message.textColor = error == nil ? .secondaryLabelColor : .systemRed
-        header.render(position: list.selectedRow + 1, total: list.items.count, more: more,
-                      canPin: state.hasQuery && error == nil && !searching,
+        header.render(hasQuery: hasQuery, position: list.selectedRow + 1, total: list.items.count, more: more,
+                      canPin: hasQuery && error == nil && !searching,
                       pinned: pinIndex != nil, hasPins: !pins.isEmpty)
         needsLayout = true
     }

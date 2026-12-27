@@ -27,15 +27,34 @@ func checkFindPanel(_ directory: URL) async throws {
     let find = owner.panel.find
     let input = find.search.input
     let list = find.list
+    let message = find.subviews.compactMap { $0 as? NSTextField }.first!
+    let count = find.header.subviews.compactMap { $0 as? NSTextField }.first {
+        !$0.isEditable && $0.stringValue != "찾기"
+    }!
     func type(_ text: String) {
         input.selectAll(nil)
         input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
     }
+    func checkIdle() {
+        precondition(!owner.finding.active && find.searchTask == nil)
+        precondition(list.items.isEmpty && list.selectedRow == -1)
+        precondition(message.isHidden && count.isHidden && !find.header.pin.isEnabled)
+    }
+    func checkNoMatches() async throws {
+        try await waitForFind { !owner.finding.isLoading && find.searchTask == nil }
+        precondition(list.items.isEmpty && !message.isHidden && message.stringValue == "검색 결과가 없습니다.")
+        precondition(!count.isHidden && count.stringValue == "0/0")
+    }
 
-    try await waitForFind { list.items.count == 30 }
+    checkIdle()
+    type("발표")
+    type("  ")
+    checkIdle()
+    find.header.regex.performClick(nil)
+    checkIdle()
+    find.header.regex.performClick(nil)
     type("문서")
-    await find.searchTask?.value
-    precondition(list.items.isEmpty)
+    try await checkNoMatches()
     type("발표")
     try await waitForFind { list.items.count == 30 }
     precondition(!find.header.saved.isEnabled && find.header.pin.isEnabled)
@@ -83,11 +102,11 @@ func checkFindPanel(_ directory: URL) async throws {
     try await waitForFind { list.items.first?.item.text == "발표 3" }
     precondition(owner.currentID == entries[2].id && window.firstResponder === input)
     type("")
-    try await waitForFind { list.items.count == 30 }
-    precondition(owner.currentID == entries[2].id)
+    checkIdle()
+    precondition(owner.currentID == entries[2].id && owner.editor?.findRanges.isEmpty == true)
     type("새 검색")
-    await find.searchTask?.value
-    precondition(list.items.isEmpty && find.pinIndex == nil && owner.currentID == entries[2].id)
+    try await checkNoMatches()
+    precondition(find.pinIndex == nil && owner.currentID == entries[2].id)
     find.header.wholeWord.performClick(nil)
     precondition(!find.header.options.wholeWord)
     find.restorePin(at: 0)
