@@ -47,7 +47,7 @@ func TestOrganizationAgentAccessAndRevision(t *testing.T) {
 	path := org + "/agents"
 	expect(t, call(h, "POST", organizationsPath+"/"+admin.PersonalOrganizationID+"/agents", directoryAgent), 403)
 	expect(t, requestAs(h, otherToken, "GET", path, ""), 404)
-	expect(t, call(h, "PUT", org+"/members", `{"email":"b@example.invalid"}`), 200)
+	inviteAndJoin(t, h, team.ID)
 	expect(t, requestAs(h, otherToken, "POST", path, directoryAgent), 403)
 	a := agentFromDirectory(t, expect(t, call(h, "POST", path, directoryAgent), 200))
 	if a.AgentSettings == nil || a.BaseURL != "https://api.example.com/v1" || a.Model != "my-model" || a.Prompt != "요약해줘" {

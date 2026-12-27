@@ -37,7 +37,7 @@ func (s *server) changeOrganization(w http.ResponseWriter, r *http.Request) {
 		fault(w, errInvalid)
 		return
 	}
-	var name, email string
+	var name string
 	switch r.Method {
 	case "POST":
 		var in struct {
@@ -48,22 +48,6 @@ func (s *server) changeOrganization(w http.ResponseWriter, r *http.Request) {
 		}
 		name = canonical.NFC(strings.TrimSpace(in.Name))
 		if !validWorkspaceName(name) || len(name) > 180 || strings.HasPrefix(name, ".") || strings.Contains(name, ":") {
-			fault(w, errInvalid)
-			return
-		}
-	case "PUT":
-		if !s.limits.accept("invite:"+current(r), 60) {
-			limited(w)
-			return
-		}
-		var in struct {
-			Email string `json:"email"`
-		}
-		if !readRequest(w, r, &in) {
-			return
-		}
-		email = strings.TrimSpace(in.Email)
-		if !validInvitationEmail(email) {
 			fault(w, errInvalid)
 			return
 		}
@@ -89,7 +73,7 @@ func (s *server) changeOrganization(w http.ResponseWriter, r *http.Request) {
 		err = s.catalog.DeleteOrganization(r.Context(), current(r), org)
 	default:
 		var change catalog.MembershipChange
-		change, err = s.catalog.ChangeMembership(r.Context(), current(r), org, email, target)
+		change, err = s.catalog.RemoveMember(r.Context(), current(r), org, target)
 		if err == nil {
 			s.applyMembershipChange(r.Context(), org, change)
 			if target != current(r) {
