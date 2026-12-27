@@ -22,6 +22,8 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     private(set) var panes: WorkspacePanes
     var saves: PaneSaves { panes.saves }
     var detachedWindows: [WorkspaceWindow] = []
+    var paneHistory = PaneHistory()
+    private(set) var preservingPaneArchive = false
     var closedPanes: [ClosedPanes] = []
     var paneLayout = PaneLayout()
     let paneView = WorkspacePaneView()
@@ -122,6 +124,13 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
             }
         }
         showEmpty(message)
+    }
+
+    // Closing a whole account must not overwrite its merged layout with the last remaining window.
+    func closePreservingPaneArchive() {
+        preservingPaneArchive = true
+        defer { preservingPaneArchive = false }
+        close()
     }
 
     func showEmpty(_ message: String) {
@@ -236,6 +245,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         } else {
             panes.leaveWorkspace()
         }
+        paneHistory = PaneHistory()
         closedPanes.removeAll()
         paneLayout = PaneLayout()
         paneView.render(in: self)

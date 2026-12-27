@@ -364,7 +364,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         guard closed, let transition = closing, transition.library === current,
               documents.documents.isEmpty, transition.server == nil || readyToSwitchServer(),
               prepareToQuit() else { return }
-        for window in windows { window.close() }
+        for window in windows { window.closePreservingPaneArchive() }
         lock()
         if let server = transition.server {
             session.prepareForRestart()
@@ -375,7 +375,12 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     }
 
     func prepareToQuit() -> Bool {
-        windows.allSatisfy { $0.prepareToClose() }
+        // Each window saves a merged archive. Write the frontmost window's selection last.
+        let order = NSApp.orderedWindows
+        func rank(_ owner: WorkspaceWindow) -> Int {
+            order.firstIndex { $0 === owner.window } ?? Int.max
+        }
+        return windows.sorted { rank($0) > rank($1) }.allSatisfy { $0.prepareToClose() }
     }
 
     func report(_ error: Error) { NSAlert(error: error).runModal() }

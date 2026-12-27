@@ -9,6 +9,7 @@ extension WorkspaceWindow {
             guard let session = panes.contents[id]?.session else { throw WorkspaceIssue("열린 문서를 찾을 수 없습니다.") }
             try saveSession(session)
         }
+        guard !preservingPaneArchive else { return }
         savePaneArchive()
         guard let editor, let currentID, let currentRevision, let row = editor.workspaceRowID else { return }
         // A new window should never reopen with text or a whole branch selected for deletion.
