@@ -8,6 +8,13 @@
 - `script/deploy.sh`, `script/server.sh … deploy`, 직접 VM 설치와 같이 배포하는 명령뿐 아니라 자동 배포를 일으키는 원격 `main` 푸시·PR 병합·자동 병합 설정, 릴리스 발행·정식 전환, Actions 재실행·대기 승인에도 적용한다. UI, API, 하위 에이전트 등 실행 경로가 달라도 같은 규칙을 지킨다.
 - 배포를 유발하지 않는 로컬 빌드·테스트·커밋·머지, 상태·로그 조회, 승인한 배포의 진행 확인과 설치기의 자동 복구에는 추가 승인이 필요 없다.
 
+## 맥앱 배포용 로컬 Tart VM
+1. 맥앱 베타·정식 배포는 위 절차에 따라 사용자 승인을 받은 뒤에만 `r6-tart-actions start`로 일회용 VM을 켠다.
+2. 발행 또는 재실행 전에 `r6-tart-actions status`로 `r6-tart-m5`가 온라인·유휴 상태이고 `R6_DESKTOP_RUNNER=tart`인지 확인한다. 준비되지 않으면 배포를 보류하고 사용자에게 알린다.
+3. GitHub Actions의 `Desktop release`에서 `build` 작업이 실제로 `r6-tart-m5`에 배정됐는지 확인하고 게시까지 추적한다.
+4. 배포 성공·실패·취소 또는 VM 시작 실패 후에도 종료 상태를 점검한다. 배포가 끝나거나 중단된 뒤 러너가 유휴 상태로 남으면 `r6-tart-actions stop`으로 정상 종료한다. 진행 중인 작업은 강제 종료하지 않는다.
+5. `r6-tart-actions status`에서 서비스 종료, 러너 등록 해제, `R6_DESKTOP_RUNNER=macos-26` 복원을 확인한다. `"$HOME/Library/Application Support/r6-runner/bin/tart" list`에서 작업용 VM `r6-tart-m5-worker`가 사라졌는지 확인하고 배포 결과와 함께 사용자에게 알린다.
+
 ## 커밋 방법
 - 커밋은 의미 단위로 나누고, 변경 줄 수는 200·400·800줄을 기준으로 삼되 기계적 번역이나 대규모 이동은 예외로 둔다.
 - 제목은 `접두어: 한글 설명`으로 쓰고, 순서대로 읽으면 작업 흐름이 드러나게 한다.
