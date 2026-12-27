@@ -93,6 +93,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         displayName = name
         window?.title = AppChannel.current == .prod ? name : "\(AppChannel.current.name) · \(name)"
         panel.updateName(name)
+        syncUI.refreshName()
     }
 
     func start() throws {

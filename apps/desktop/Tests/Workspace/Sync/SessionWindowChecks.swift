@@ -18,6 +18,11 @@ func checkSessionWindow(_ fixture: SyncServerFixture, endpoint: SyncEndpoint,
     defer { window.window?.close() }
     try window.start()
     try window.syncUI.authorize(endpoint)
+    var transfers = 0
+    sender.onTransfer = { transfers += 1 }
+    defer { sender.onTransfer = nil }
+    try await sender.synchronize()
+    guard transfers == 0 else { throw WorkspaceIssue("빈 동기화에서 활동 표시가 발생했습니다.") }
     try window.openDocument(document)
     try window.openPaneTab(document)
     let tab = window.paneLayout.activeTab!.id
@@ -28,6 +33,7 @@ func checkSessionWindow(_ fixture: SyncServerFixture, endpoint: SyncEndpoint,
     rows[0].content = [.init(type: .text, text: "다시 연결한 창")]
     _ = try sender.store.save(document, revision: original.revision, rows: rows)
     try await sender.synchronize()
+    guard transfers == 1 else { throw WorkspaceIssue("전송 확인 표시가 누락되었습니다.") }
     for _ in 0..<240 {
         if window.editor?.string.hasPrefix("다시 연결한 창\n") == true { break }
         try await Task.sleep(for: .milliseconds(50))
@@ -53,7 +59,9 @@ func checkSessionWindow(_ fixture: SyncServerFixture, endpoint: SyncEndpoint,
             if window.window?.isDocumentEdited == false, try copy.syncCursor() > before { break }
             try await Task.sleep(for: .milliseconds(50))
         }
+        transfers = 0
         try await sender.synchronize()
+        guard transfers == 1 else { throw WorkspaceIssue("원격 반영 표시가 누락되었습니다.") }
         guard try copy.syncCursor() == before + 1, try sender.store.syncCursor() == before + 1,
               try copy.pendingSync() == nil, try sender.store.load(document).rows == expected,
               window.window?.isDocumentEdited == false else { throw SyncFailure.invalid }

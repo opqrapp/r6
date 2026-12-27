@@ -4,20 +4,19 @@ import AppKit
 final class WorkspaceSyncUI: NSObject {
     private(set) var comments = WorkspaceComments()
     private var primary: WorkspaceSyncUI { owner?.panes.primary?.syncUI ?? self }
-    let button = WorkspaceButton(title: "동기화 설정", target: nil, action: nil)
+    let button = WorkspaceStatusButton()
     private weak var owner: WorkspaceWindow?
     private var worker: WorkspaceSync?
     private var endpoint: SyncEndpoint?
     var onFirstSync: (() -> Void)?
     var onAccessFailure: ((SyncFailure) -> Void)?
-    private var conflict = false
+    private var status: SyncStatus?
+    private var conflict: Bool { status == .conflict }
     private(set) var paused = false
     private(set) var binding: SyncBinding?
 
     override init() {
         super.init()
-        button.isBordered = false
-        button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         button.target = self
         button.action = #selector(configure)
         button.toolTip = "워크스페이스 동기화 설정"
@@ -32,7 +31,7 @@ final class WorkspaceSyncUI: NSObject {
             comments = primary.comments
             binding = primary.binding
             paused = primary.paused
-            mirrorButton(primary.button)
+            showStatus(primary.status)
             return
         }
         comments.open(owner.store)
@@ -42,20 +41,16 @@ final class WorkspaceSyncUI: NSObject {
             if change != .status { window.findContentChanged() }
         }
         paused = false
-        conflict = false
         binding = nil
-        button.isEnabled = true
         do {
             binding = try owner.store.syncBinding()
             guard let binding else {
-                button.title = "이 Mac에만 저장됨"
-                button.toolTip = "이 워크스페이스는 로컬에서 편집합니다."
-                button.isEnabled = false
+                showStatus(nil)
                 return
             }
             let key = SyncLocation(store: owner.store, binding: binding)
             paused = UserDefaults.standard.bool(forKey: key.pauseKey)
-            if paused { showPause() } else { display(.checking) }
+            if paused { showStatus(nil) } else { display(.checking) }
         } catch { display(.stopped(error.localizedDescription)) }
     }
 
@@ -79,6 +74,7 @@ final class WorkspaceSyncUI: NSObject {
         active.canApply = nil
         active.willApply = nil
         active.onApplied = nil
+        active.onTransfer = nil
         active.onAccessFailure = nil
         active.onStatus = nil
         return active
@@ -90,7 +86,6 @@ final class WorkspaceSyncUI: NSObject {
         owner?.collaboration.disconnect()
         next.worker = worker
         next.endpoint = endpoint
-        next.conflict = conflict
         next.onFirstSync = onFirstSync
         if next.onAccessFailure == nil { next.onAccessFailure = onAccessFailure }
         worker = nil
@@ -126,6 +121,10 @@ final class WorkspaceSyncUI: NSObject {
             ui.onAccessFailure?(failure)
         }
         next.onStatus = { current()?.display($0) }
+        next.onTransfer = {
+            guard let owner = current()?.owner else { return }
+            for peer in owner.paneWindows { peer.syncUI.button.pulse() }
+        }
         next.canApply = { current()?.owner?.canApplyRemote($0, saving: true) == true }
         var transitions = [String: RemoteEdit]()
         next.willApply = { operation, targets in
@@ -188,60 +187,60 @@ final class WorkspaceSyncUI: NSObject {
             peer.collaboration.disconnect()
             peer.syncUI.paused = true
             peer.finding.catalogChanged(in: peer)
-            peer.syncUI.showPause()
+            peer.syncUI.showStatus(nil)
         }
-    }
-
-    private func showPause() {
-        button.title = "일시 정지"
-        button.contentTintColor = .secondaryLabelColor
-        button.toolTip = "로컬에만 저장 중입니다. 파일 메뉴에서 동기화를 재개하세요."
     }
 
     private func display(_ status: SyncStatus) {
-        conflict = status == .conflict
-        button.contentTintColor = .secondaryLabelColor
-        switch status {
-        case .checking:
-            button.title = "동기화 중"
-            button.toolTip = "서버와 변경 사항을 확인하고 있습니다."
-        case .pending:
-            button.title = "동기화 대기"
-            button.toolTip = "로컬 변경 사항이나 원격 변경 사항이 반영되기를 기다립니다."
-        case .synced:
+        guard let owner else { return }
+        for peer in owner.paneWindows { peer.syncUI.showStatus(status) }
+        if status == .synced {
             onFirstSync?()
             onFirstSync = nil
-            button.title = "동기화됨"
-            button.toolTip = "저장된 변경 사항을 서버와 동기화했습니다."
-        case .offline:
-            button.title = "오프라인"
-            button.toolTip = "로컬에 저장하고 자동으로 다시 연결합니다. 파일 메뉴에서 지금 동기화할 수도 있습니다."
-        case .conflict:
-            button.title = "동기화 충돌"
-            button.contentTintColor = .systemOrange
-            button.toolTip = "서버판과 로컬 변경이 겹쳐 동기화를 멈췄습니다. 서버판을 따로 가져와 비교하세요."
-        case .stopped(let message):
-            button.title = "동기화 중단"
-            button.contentTintColor = .systemRed
-            button.toolTip = message + " 클릭하여 설정을 확인하세요."
-        }
-        if let owner {
-            for peer in owner.paneWindows where peer !== owner { peer.syncUI.mirrorButton(button) }
         }
     }
 
-    private func mirrorButton(_ source: WorkspaceButton) {
-        button.title = source.title
-        button.contentTintColor = source.contentTintColor
-        button.toolTip = source.toolTip
-        button.isEnabled = source.isEnabled
+    func refreshName() { showStatus(status) }
+
+    private func showStatus(_ status: SyncStatus?) {
+        guard let owner else { return }
+        self.status = status
+        let name = owner.displayName
+        let store = owner.store
+        switch status {
+        case nil where paused:
+            button.show("일시 정지", symbol: "pause.circle", for: store, name: name,
+                        help: "이 Mac에만 저장 중입니다. 클릭하여 동기화를 재개하세요.")
+        case nil:
+            button.show("이 Mac에만 저장됨", symbol: "desktopcomputer", for: store, name: name,
+                        help: "이 워크스페이스는 로컬에서 편집합니다.", enabled: false)
+        case .checking:
+            button.show("동기화 중", symbol: "arrow.triangle.2.circlepath", for: store, name: name,
+                        help: "서버와 변경 사항을 확인하고 있습니다.")
+        case .pending:
+            button.show("동기화 대기", symbol: "icloud.and.arrow.up", for: store, name: name,
+                        help: "로컬 변경 사항이나 원격 변경 사항이 반영되기를 기다립니다.")
+        case .synced:
+            button.show("동기화됨", symbol: "icloud", for: store, name: name,
+                        help: "저장된 변경 사항을 서버와 동기화했습니다.")
+        case .offline:
+            button.show("오프라인", symbol: "icloud.slash", for: store, name: name,
+                        help: "로컬에 저장하고 자동으로 다시 연결합니다. 파일 메뉴에서 지금 동기화할 수도 있습니다.")
+        case .conflict:
+            button.show("동기화 충돌", symbol: "exclamationmark.icloud", for: store, name: name,
+                        help: "서버판과 로컬 변경이 겹쳐 동기화를 멈췄습니다. 서버판을 따로 가져와 비교하세요.",
+                        warning: .systemOrange)
+        case .stopped(let message):
+            button.show("동기화 중단", symbol: "xmark.icloud", for: store, name: name,
+                        help: message + " 클릭하여 설정을 확인하세요.", warning: .systemRed)
+        }
     }
 
     @objc func configure() {
         guard let owner, let binding, primary.endpoint != nil else { return }
         let alert = NSAlert()
         alert.messageText = owner.displayName + " · " + button.title
-        alert.informativeText = button.toolTip ?? ""
+        alert.informativeText = button.accessibilityHelp() ?? ""
         alert.addButton(withTitle: "닫기")
         alert.addButton(withTitle: paused ? "동기화 재개" : "동기화 일시 정지")
         alert.addButton(withTitle: "서버판 따로 가져오기…")
