@@ -22,7 +22,7 @@ func checkRosterPosition(_ panel: NavigationSidebar, group: AccountOrganization,
     view.configure(reload: true)
     view.layoutSubtreeIfNeeded()
     guard view.members(in: group).isEmpty, !view.canChange(group), view.menu(for: group) == nil,
-          tree.numberOfRows <= view.groups.count + 1 else {
+          tree.numberOfChildren(ofItem: branch) == 1, tree.row(forItem: branch.notice) == start else {
         throw WorkspaceIssue("권한을 확인하는 동안 이전 명단이 남았습니다.")
     }
     view.configure(reload: true)

@@ -43,6 +43,14 @@ final class OrganizationBranch: NSObject {
         notice.failed = failed
     }
 
+    func showOwner(_ profile: AccountProfile) {
+        assert(personal && group.id == profile.personalOrganizationID && group.role == "admin")
+        reset()
+        let email = profile.email.isEmpty ? "사용자 \(profile.userID.prefix(8))" : profile.email
+        let owner = OrganizationMember(userID: profile.userID, email: email, role: group.role)
+        people = [OrganizationPerson(owner)]
+    }
+
     func read(_ library: WorkspaceLibrary, after previous: Task<Void, Never>?, in sidebar: OrganizationSidebar) {
         assert(!personal && !library.offline)
         reset()

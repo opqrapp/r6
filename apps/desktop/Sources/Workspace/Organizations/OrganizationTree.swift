@@ -1,39 +1,15 @@
 import AppKit
 
-final class OrganizationTree: NSOutlineView {
+final class OrganizationTree: SidebarOutline {
     private weak var sidebar: OrganizationSidebar?
     private var pending: Position?
     private var lastOrigin: CGFloat = 0
 
     func install(in scroll: NSScrollView, sidebar: OrganizationSidebar) {
         self.sidebar = sidebar
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        let column = NSTableColumn(identifier: .init("organization"))
-        column.minWidth = 0
-        addTableColumn(column)
-        outlineTableColumn = column
-        headerView = nil
-        backgroundColor = .clear
-        style = .inset
-        rowHeight = 26
-        indentationPerLevel = 16
-        intercellSpacing = .zero
-        allowsEmptySelection = true
-        setAccessibilityLabel("내 조직과 멤버")
+        install(in: scroll, columnID: "organization", label: "내 조직과 멤버")
         dataSource = sidebar
         delegate = sidebar
-        target = self
-        action = #selector(toggleBranch)
-        scroll.documentView = self
-    }
-
-    @objc private func toggleBranch() {
-        guard clickedRow >= 0, let branch = item(atRow: clickedRow) as? OrganizationBranch,
-              isExpandable(branch) else { return }
-        if isItemExpanded(branch) { collapseItem(branch) }
-        else { expandItem(branch) }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

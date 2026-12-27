@@ -5,12 +5,19 @@ func checkOrganizationTree(_ owner: WorkspaceWindow, library: WorkspaceLibrary,
                            teams: [AccountOrganization]) async throws {
     let view = owner.panel.organizations
     let tree = view.tree
-    guard let personal = view.groups.first(where: { $0.id == library.profile.personalOrganizationID }),
-          let home = view.branch(for: personal), !tree.isExpandable(home), home.reading == nil,
-          view.members(in: personal).isEmpty, !view.canChange(personal), view.menu(for: personal) == nil else {
-        throw WorkspaceIssue("개인 조직에는 명단을 조회하거나 관리 작업을 표시하지 않아야 합니다.")
+    guard view.create.title.isEmpty, view.create.image != nil, view.create.imagePosition == .imageOnly,
+          view.create.toolTip == "새 조직 만들기", view.create.accessibilityLabel() == view.create.toolTip,
+          tree.style == .fullWidth, tree.rowHeight == SidebarLayout.rowHeight,
+          tree.indentationPerLevel == SidebarLayout.indent else {
+        throw WorkspaceIssue("새 조직 버튼이나 조직 명단의 배치가 탐색기와 다릅니다.")
     }
-    for team in teams {
+    guard let personal = view.groups.first(where: { $0.id == library.profile.personalOrganizationID }),
+          let home = view.branch(for: personal), tree.isExpandable(home), home.reading == nil,
+          home.childCount == 1, !home.notice.failed, !view.canManage(personal),
+          !view.canChange(personal), view.menu(for: personal) == nil else {
+        throw WorkspaceIssue("개인 조직은 내 계정 하나만 읽기 전용으로 표시해야 합니다.")
+    }
+    for team in [personal] + teams {
         guard let branch = view.branch(for: team), tree.isItemExpanded(branch) else {
             throw WorkspaceIssue("조직 관리에 처음 들어갔을 때 모든 팀이 펼쳐지지 않았습니다.")
         }
@@ -18,16 +25,37 @@ func checkOrganizationTree(_ owner: WorkspaceWindow, library: WorkspaceLibrary,
         let row = tree.row(forItem: branch)
         guard row >= 0, row + 1 < tree.numberOfRows, tree.level(forRow: row) == 0,
               tree.level(forRow: row + 1) == 1, view.members(in: team).count == 1,
-              let header = tree.view(atColumn: 0, row: row, makeIfNecessary: true),
+              let header = tree.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView,
+              header.imageView?.image != nil, header.frame.minX == SidebarLayout.leading,
               header.toolTip == view.title(for: team) + " (1명)",
               let me = view.members(in: team).first, me.userID == library.api.userID,
-              view.menu(for: team, member: me) == nil,
-              let cell = tree.view(atColumn: 0, row: row + 1, makeIfNecessary: true),
-              cell.toolTip?.contains("관리자") == true, cell.toolTip?.contains("나") == true else {
+              me.role == "admin", view.menu(for: team, member: me) == nil,
+              let cell = tree.view(atColumn: 0, row: row + 1, makeIfNecessary: true) as? NSTableCellView,
+              cell.imageView?.image != nil, cell.frame.minX == header.frame.minX + SidebarLayout.indent,
+              cell.textField?.stringValue == library.profile.email,
+              cell.toolTip?.contains("관리자 · 나") == true else {
             throw WorkspaceIssue("조직 바로 아래에 내 계정과 관리자 표시가 없습니다.")
+        }
+        for rowView in [header, cell] {
+            rowView.layoutSubtreeIfNeeded()
+            for case let label as NSTextField in rowView.subviews {
+                if rowView === cell && label === cell.textField { continue }
+                guard label.frame.width >= label.intrinsicContentSize.width + 4 else {
+                    throw WorkspaceIssue("짧은 조직 이름이나 인원·역할 표시가 잘립니다.")
+                }
+            }
         }
     }
     try checkOrganizationLabels(view)
+    guard let heading = view.subviews.compactMap({ $0 as? ExplorerHeader }).first else { throw SyncFailure.invalid }
+    heading.performClick(nil)
+    view.layoutSubtreeIfNeeded()
+    guard tree.isHiddenOrHasHiddenAncestor else { throw WorkspaceIssue("제목을 눌러도 조직 명단이 접히지 않습니다.") }
+    heading.performClick(nil)
+    view.layoutSubtreeIfNeeded()
+    guard !tree.isHiddenOrHasHiddenAncestor, tree.isItemExpanded(home) else {
+        throw WorkspaceIssue("조직 관리를 다시 펼치자 개인 조직의 명단이 사라졌습니다.")
+    }
 
     // Both teams have the same account. Revoking one roster must not affect its other occurrence.
     guard teams.count == 2, let branch = view.branch(for: teams[0]),
@@ -41,6 +69,46 @@ func checkOrganizationTree(_ owner: WorkspaceWindow, library: WorkspaceLibrary,
     view.reloadMembers(of: teams[0], library: library)
     await branch.reading?.value
     guard view.members(in: teams[0]) == [me], view.canChange(teams[0]) else { throw SyncFailure.invalid }
+}
+
+@MainActor
+private func checkOrganizationKeyboard(_ tree: OrganizationTree, team: OrganizationBranch,
+                                       home: OrganizationBranch) throws {
+    guard let window = tree.window else { throw SyncFailure.invalid }
+    let focus = window.firstResponder
+    defer { window.makeFirstResponder(focus) }
+    func key(_ code: UInt16, _ value: String) throws {
+        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                          windowNumber: window.windowNumber, context: nil, characters: value,
+                                          charactersIgnoringModifiers: value, isARepeat: false, keyCode: code)
+        else { throw SyncFailure.invalid }
+        tree.keyDown(with: event)
+    }
+
+    let row = tree.row(forItem: team)
+    let personal = tree.row(forItem: home)
+    guard row >= 0, personal >= 0, window.makeFirstResponder(tree) else { throw SyncFailure.invalid }
+    tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+    guard let cell = tree.view(atColumn: 0, row: row, makeIfNecessary: true),
+          let menu = cell.subviews.compactMap({ $0 as? WorkspaceButton }).first, !menu.isHidden else {
+        throw WorkspaceIssue("키보드로 선택한 팀의 작업 메뉴가 보이지 않습니다.")
+    }
+    try key(124, "\u{F703}")
+    guard tree.selectedRow == row + 1 else { throw WorkspaceIssue("오른쪽 방향키로 첫 멤버를 선택하지 못했습니다.") }
+    try key(123, "\u{F702}")
+    guard tree.selectedRow == row else { throw WorkspaceIssue("왼쪽 방향키로 소속 조직에 돌아오지 못했습니다.") }
+    tree.activate(row: personal, by: .click)
+    tree.activate(row: personal, by: .doubleClick)
+    guard !tree.isItemExpanded(home) else { throw WorkspaceIssue("더블클릭으로 개인 조직이 두 번 전환됐습니다.") }
+    tree.activate(row: personal, by: .click)
+    tree.selectRowIndexes(IndexSet(integer: personal), byExtendingSelection: false)
+    try key(125, "\u{F701}")
+    guard tree.selectedRow == personal + 1 else { throw SyncFailure.invalid }
+    try key(126, "\u{F700}")
+    try key(36, "\r")
+    guard !tree.isItemExpanded(home), tree.isItemExpanded(team) else {
+        throw WorkspaceIssue("Return으로 개인 조직만 접지 못했습니다.")
+    }
 }
 
 @MainActor
@@ -61,6 +129,7 @@ func checkOrganizationNavigation(_ app: WorkspaceApplication, owner: WorkspaceWi
     let view = panel.organizations
     let tree = view.tree
     guard let window = owner.window, let library = app.current, let original = panel.organizationID,
+          let home = view.branches.first(where: { $0.personal }),
           let branch = view.branch(for: group), let second = view.branch(for: other) else { throw SyncFailure.invalid }
     panel.onExplorerAction?(.organization(other.id))
     defer { panel.onExplorerAction?(.organization(original)) }
@@ -71,6 +140,7 @@ func checkOrganizationNavigation(_ app: WorkspaceApplication, owner: WorkspaceWi
     guard !owner.validateMenuItem(folder), NSApp.mainWindow !== window || !app.validateMenuItem(document) else {
         throw WorkspaceIssue("다른 조직을 둘러볼 때 현재 공간의 새 문서·폴더 명령이 활성화됐습니다.")
     }
+    try checkOrganizationKeyboard(tree, team: branch, home: home)
     let row = tree.row(forItem: branch)
     let previous = view.members(in: group)
     guard row >= 0, !previous.isEmpty else { throw SyncFailure.invalid }
@@ -86,7 +156,7 @@ func checkOrganizationNavigation(_ app: WorkspaceApplication, owner: WorkspaceWi
         input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     }
     view.configure(reload: true)
-    guard let pending = view.branch(for: group)?.reading else { throw SyncFailure.invalid }
+    guard !tree.isItemExpanded(home), let pending = view.branch(for: group)?.reading else { throw SyncFailure.invalid }
     owner.quickMove(nil)
     owner.quickMove(nil)
     view.show(previous, in: group.id, library: library)
@@ -111,9 +181,11 @@ func checkOrganizationNavigation(_ app: WorkspaceApplication, owner: WorkspaceWi
     owner.toggleNavigation(nil)
     await view.branch(for: group)?.reading?.value
     guard owner.visiblePanel == .organizations, view.canChange(group),
+          let personal = view.branch(for: home.group), !tree.isItemExpanded(personal),
           let folded = view.branch(for: other), !tree.isItemExpanded(folded) else {
         throw WorkspaceIssue("패널을 다시 열자 조직별로 접어 둔 상태가 사라졌습니다.")
     }
+    tree.expandItem(personal)
     tree.expandItem(folded)
     await folded.reading?.value
     guard view.canChange(other), view.members(in: group) == previous, panel.organizationID == other.id else {
@@ -141,6 +213,7 @@ func checkOrganizationResize(_ owner: WorkspaceWindow, api: AccountAPI) throws {
     }
     resize(620)
     guard let team = groups.last, let branch = view.branch(for: team),
+          let home = view.branch(for: groups[0]), !tree.isExpandable(home), home.people.isEmpty,
           !view.create.isEnabled, view.menu(for: team) == nil, branch.reading == nil else {
         throw WorkspaceIssue("오프라인에서 조직 작업이 활성화됐습니다.")
     }
@@ -157,5 +230,18 @@ func checkOrganizationResize(_ owner: WorkspaceWindow, api: AccountAPI) throws {
     resize(340)
     guard tree.selectedRow == row, tree.visibleRect.intersects(tree.rect(ofRow: 0)) else {
         throw WorkspaceIssue("다른 조직을 둘러보던 위치가 창 크기에 따라 바뀌었습니다.")
+    }
+
+    // The account can have a valid session before a verified address is available.
+    let unnamed = AccountProfile(userID: api.userID, email: "", personalOrganizationID: home.group.id,
+                                 organizations: [home.group])
+    let online = try WorkspaceLibrary(api: api, profile: unnamed, offline: false, applicationSupport: root)
+    defer { withExtendedLifetime((library, online)) {} }
+    panel.explorerLibrary = online
+    view.configure()
+    guard tree.numberOfRows == 2,
+          let cell = tree.view(atColumn: 0, row: 1, makeIfNecessary: true) as? NSTableCellView,
+          cell.textField?.stringValue == "사용자 \(api.userID.prefix(8))" else {
+        throw WorkspaceIssue("이메일이 없는 개인 조직의 계정 이름을 확인하세요.")
     }
 }

@@ -8,11 +8,11 @@ final class OrganizationSidebar: NSView {
     private var saving = false
     private(set) var offline = false
 
-    private let heading = NSTextField(labelWithString: "조직 관리")
+    private let heading = ExplorerHeader(title: "조직 관리")
     private let notice = NSTextField(wrappingLabelWithString: "")
     private let progress = NSProgressIndicator()
-    let create = WorkspaceButton()
-    let refresh = WorkspaceButton()
+    let create = ExplorerHeader.makeButton()
+    let refresh = ExplorerHeader.makeButton()
     let tree = OrganizationTree()
     private let scroll = NSScrollView()
 
@@ -22,7 +22,7 @@ final class OrganizationSidebar: NSView {
     init() {
         super.init(frame: .zero)
         setAccessibilityLabel("조직 관리")
-        heading.font = .r6Font(ofSize: 14, weight: .semibold)
+        heading.onToggle = { [weak self] in self?.toggleList() }
         notice.font = .r6Font(ofSize: 12)
         notice.textColor = .secondaryLabelColor
         notice.maximumNumberOfLines = 2
@@ -31,36 +31,47 @@ final class OrganizationSidebar: NSView {
         progress.isDisplayedWhenStopped = false
         for view in [heading, notice, progress] { addSubview(view) }
 
-        func button(_ button: NSButton, _ symbol: String, _ text: String, _ help: String, _ action: Selector) {
-            button.isBordered = false
+        func button(_ button: NSButton, _ symbol: String, _ help: String, _ action: Selector) {
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            button.imagePosition = text.isEmpty ? .imageOnly : .imageLeading
-            button.font = .r6Font(ofSize: 12, weight: .medium)
-            button.title = text
             button.toolTip = help
             button.setAccessibilityLabel(help)
             button.target = self
             button.action = action
             addSubview(button)
         }
-        button(refresh, "arrow.clockwise", "", "조직과 멤버 새로 고침", #selector(refreshAll))
-        button(create, "plus", "새 조직", "새 조직 만들기", #selector(createGroup))
-        create.contentTintColor = .controlAccentColor
+        button(refresh, "arrow.clockwise", "조직과 멤버 새로 고침", #selector(refreshAll))
+        button(create, "plus", "새 조직 만들기", #selector(createGroup))
         tree.install(in: scroll, sidebar: self)
         addSubview(scroll)
     }
 
     required init?(coder: NSCoder) { nil }
 
+    private func toggleList() {
+        if heading.expanded, window?.firstResponder === tree {
+            window?.makeFirstResponder(heading)
+        }
+        heading.expanded.toggle()
+        updateVisibility()
+    }
+
+    private func updateVisibility() {
+        scroll.isHidden = !heading.expanded
+        notice.isHidden = !heading.expanded || (!offline && !branches.isEmpty)
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let w = bounds.width
-        heading.frame = NSRect(x: 14, y: 12, width: max(0, w - 114), height: 21)
-        create.frame = NSRect(x: w - 74, y: 8, width: 64, height: 28)
-        refresh.frame = NSRect(x: w - 101, y: 9, width: 26, height: 26)
-        progress.frame = refresh.frame.insetBy(dx: 5, dy: 5)
-        notice.frame = NSRect(x: 14, y: 39, width: max(0, w - 28), height: 36)
-        let top = notice.isHidden ? 38 : notice.frame.maxY
+        let headerHeight = SidebarLayout.rowHeight
+        heading.frame = NSRect(x: 0, y: 0, width: max(0, w - 40), height: headerHeight)
+        create.frame = NSRect(x: w - 20, y: 0, width: 20, height: headerHeight)
+        refresh.frame = NSRect(x: w - 40, y: 0, width: 20, height: headerHeight)
+        progress.frame = refresh.frame.insetBy(dx: 2, dy: 3)
+        guard heading.expanded else { return }
+        notice.frame = NSRect(x: SidebarLayout.leading, y: headerHeight, width: max(0, w - 30), height: 36)
+        let top = notice.isHidden ? headerHeight : notice.frame.maxY
         let height = max(0, bounds.height - top)
         let row = tree.selectedRow
         let keepVisible = height < scroll.frame.height && row >= 0
@@ -94,7 +105,7 @@ final class OrganizationSidebar: NSView {
 
     private func rememberCollapsed() {
         guard !branches.isEmpty, !offline else { return }
-        collapsed = Set(branches.filter { !$0.personal && !tree.isItemExpanded($0) }.map { $0.group.id })
+        collapsed = Set(branches.filter { !tree.isItemExpanded($0) }.map { $0.group.id })
     }
 
     func clear() {
@@ -120,9 +131,7 @@ final class OrganizationSidebar: NSView {
         source = library
         offline = library.offline
         create.isEnabled = !saving && !offline
-        notice.isHidden = !offline && !list.isEmpty
         notice.stringValue = offline ? "오프라인입니다. 연결 후 새로 고침을 눌러 주세요." : "소속된 조직이 없습니다."
-        needsLayout = true
 
         tree.update {
             for branch in branches where !list.contains(branch.group) { branch.reset() }
@@ -130,9 +139,11 @@ final class OrganizationSidebar: NSView {
             branches = list.map { group in
                 let existing = branch(for: group)
                 let node = existing ?? OrganizationBranch(group, personal: group.id == profile.personalOrganizationID)
-                guard !node.personal, refreshAll || existing == nil else { return node }
+                guard refreshAll || existing == nil else { return node }
                 if offline {
                     node.reset()
+                } else if node.personal {
+                    node.showOwner(profile)
                 } else {
                     // Start in list order and keep at most four reads in flight per refresh.
                     let previous = reads.count >= 4 ? reads[reads.count - 4] : nil
@@ -142,10 +153,11 @@ final class OrganizationSidebar: NSView {
                 return node
             }
             tree.reloadData()
-            for branch in branches where !offline && !branch.personal && !collapsed.contains(branch.group.id) {
+            for branch in branches where !offline && !collapsed.contains(branch.group.id) {
                 tree.expandItem(branch)
             }
         }
+        updateVisibility()
     }
 
     func reloadMembers(of group: AccountOrganization, library: WorkspaceLibrary) {
