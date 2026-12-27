@@ -116,9 +116,8 @@ extension OrganizationSidebar {
     }
 
     @objc private func editAgent(_ item: NSMenuItem) {
-        guard let target = item.representedObject as? Target, isCurrent(target), canManage(target.group) else { return }
-        let form = OrganizationAgentForm(group: title(for: target.group), agent: target.agent)
-        beginEdit(form, target: target)
+        guard let target = item.representedObject as? Target else { return }
+        beginAgentEdit(target)
     }
 
     @objc private func testAgent(_ item: NSMenuItem) {

@@ -17,6 +17,7 @@ extension InlineNameEditor: OrganizationEditor {}
 final class OrganizationDraft: NSObject {
     let target: OrganizationSidebar.Target?
     let editor: any OrganizationEditor
+    let popover: AgentSettingsPopover?
     weak var library: WorkspaceLibrary?
     var selectedOrganizationID: String?
     weak var previousFocus: NSResponder?
@@ -26,13 +27,15 @@ final class OrganizationDraft: NSObject {
         self.editor = editor
         self.target = target
         self.library = library
+        if target?.agent != nil, let form = editor as? OrganizationAgentForm {
+            popover = AgentSettingsPopover(form: form)
+        } else {
+            popover = nil
+        }
     }
 
     func index(in branch: OrganizationBranch) -> Int? {
-        guard branch.group == target?.group else { return nil }
-        guard let agent = target?.agent,
-              let index = branch.agents.firstIndex(where: { $0.id == agent.id }) else { return 0 }
-        return branch.pending.count + branch.people.count + index + 1
+        branch.group == target?.group && target?.agent == nil ? 0 : nil
     }
 
     func height(in tree: NSOutlineView) -> CGFloat {
@@ -78,14 +81,18 @@ extension OrganizationSidebar {
                 }
             }
         }
-        tree.reloadData()
+        if draft.popover == nil { tree.reloadData() }
         reveal(draft)
     }
 
-    private func reveal(_ draft: OrganizationDraft) {
+    func reveal(_ draft: OrganizationDraft) {
         expandList()
         if let group = draft.target?.group, let branch = branch(for: group) {
             tree.expandItem(branch)
+        }
+        if let popover = draft.popover {
+            showAgentSettings(popover, for: draft)
+            return
         }
         let row = tree.row(forItem: draft)
         guard row >= 0 else { return }
@@ -96,6 +103,10 @@ extension OrganizationSidebar {
 
     func resizeDraft() {
         guard let draft else { return }
+        if let popover = draft.popover {
+            popover.resize()
+            return
+        }
         let row = tree.row(forItem: draft)
         guard row >= 0 else { return }
         NSAnimationContext.runAnimationGroup { context in
@@ -130,6 +141,10 @@ extension OrganizationSidebar {
 
     private func finish(_ draft: OrganizationDraft, restoreFocus: Bool) {
         self.draft = nil
+        if draft.popover != nil {
+            focusAgentRow(for: draft)
+            return
+        }
         tree.reloadData()
         guard restoreFocus else { return }
         if let item = draft.previousItem {

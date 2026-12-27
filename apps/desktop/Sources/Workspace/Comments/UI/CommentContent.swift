@@ -25,7 +25,6 @@ struct CommentContent {
             panel.show("댓글", filter: filter, unread: unread, resolved: nil, canEdit: owner.canComment,
                        error: error, content: list(rows, here: here, loaded: readError == nil))
         case .new(let anchor):
-            panel.composer.withoutSelection = anchor.withoutSelection == true
             panel.show("새 댓글", filter: nil, unread: unread, resolved: nil, canEdit: owner.canComment,
                        error: error, content: quote(rows, anchor))
         case .thread(let id), .edit(let id, _):
@@ -35,7 +34,6 @@ struct CommentContent {
                 return
             }
             var content = quote(rows, thread.anchor)
-            panel.composer.withoutSelection = thread.anchor.withoutSelection == true
             let page = panel.page(thread.messages)
             if page.startIndex > 0 { content.append(panel.more("이전 답글 보기")) }
             let editing = screen != .thread(id)

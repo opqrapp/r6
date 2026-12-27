@@ -26,12 +26,15 @@ func checkCommentAgentSelection(_ composer: CommentComposer) throws {
     pick("@jun")
     pick("@글")
     pick("@글-검")
+    let ranges = composer.draft.submittedRanges
+    composer.input.insertText("한 문장으로 줄여 주세요. ", replacementRange: here)
     let draft = composer.draft
     let revisions = try draft.selectedAgents()
     precondition(draft.mentions == [other, agent] && revisions == [agent: revision])
     precondition(draft.submittedRanges?.map(\.recipient) == [0, 1, 1])
+    precondition(draft.submittedRanges == ranges && composer.send.isEnabled)
     let body = draft.body.trimmingCharacters(in: .whitespacesAndNewlines)
-    precondition(body == "@글-검토 @jun @글-검토 @글-검토")
+    precondition(body == "@글-검토 @jun @글-검토 @글-검토 한 문장으로 줄여 주세요.")
 
     // A directory refresh must not silently consent to a new destination. Only a new pick can do so.
     var updated = people

@@ -7,7 +7,10 @@ final class OrganizationSidebar: NSView {
     private(set) var branches: [OrganizationBranch] = []
     private var collapsed: Set<String> = []
     private var saving = false
-    var draft: OrganizationDraft?
+    var draft: OrganizationDraft? {
+        didSet { if oldValue !== draft { oldValue?.popover?.dismiss() } }
+    }
+    var agentEdits: [String: PendingAgentEdits] = [:]
     var composing: InvitationStart?
     var invitationDrafts: [String: (email: String, message: String)] = [:]
     weak var invitationLibrary: WorkspaceLibrary?
@@ -139,6 +142,7 @@ final class OrganizationSidebar: NSView {
 
     // Hiding the panel releases rosters, but a typed draft belongs to this window.
     func suspend() {
+        if draft?.editor.isBusy != true { suspendAgentSettings() }
         let pending = draft
         dismissInvitation(keepingDraft: true)
         clearRows()
@@ -152,6 +156,7 @@ final class OrganizationSidebar: NSView {
     }
 
     func clear() {
+        agentEdits.removeAll()
         dismissInvitation(keepingDraft: false)
         invitationDrafts.removeAll()
         invitationLibrary = nil
@@ -171,6 +176,7 @@ final class OrganizationSidebar: NSView {
     func configure(reload: Bool = false) {
         guard let panel, let library = panel.explorerLibrary else { return }
         checkInvitationAccess(in: library)
+        checkAgentSettingsAccess(in: library)
         var dropped = false
         if let draft, draft.library !== library || draft.selectedOrganizationID != panel.organizationID ||
             draft.target.map({ !library.profile.organizations.contains($0.group) }) == true {
@@ -251,12 +257,14 @@ final class OrganizationSidebar: NSView {
         guard library.profile.organizations.contains(branch.group),
               people.contains(where: { $0.userID == library.api.userID && $0.role == branch.group.role }) else {
             if draft?.target?.group.id == id { draft = nil }
+            keepAgentSettings(in: id, agents: [])
             if composing?.group.id == id { dismissInvitation(keepingDraft: false) }
             showError("조직 권한이 바뀌었습니다. 새로 고침을 눌러 주세요.", in: branch)
             return
         }
         tree.update {
             branch.replace(people, agents: agents, invitations: invitations)
+            if case .success(let list) = agents { keepAgentSettings(in: id, agents: list) }
             tree.reloadItem(branch, reloadChildren: true)
         }
     }
