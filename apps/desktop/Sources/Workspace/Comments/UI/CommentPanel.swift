@@ -45,7 +45,7 @@ final class CommentPanel: NSView {
             layer?.shadowOpacity = isPopup ? 0.19 : 0
             layer?.shadowRadius = 10
             layer?.shadowOffset = CGSize(width: 0, height: -3)
-            heading.font = .systemFont(ofSize: isPopup ? 13 : 15, weight: .semibold)
+            heading.font = .r6Font(ofSize: isPopup ? 13 : 15, weight: .semibold)
             heading.textColor = isPopup ? .secondaryLabelColor : .labelColor
             list.edgeInsets = NSEdgeInsets(top: isPopup ? 6 : 14, left: 16, bottom: 14, right: 16)
             setAccessibilityLabel(isPopup ? "댓글 팝업" : "댓글 패널")
@@ -90,21 +90,22 @@ final class CommentPanel: NSView {
         clipsToBounds = true
         isHidden = true
         setAccessibilityLabel("댓글 패널")
-        heading.font = .systemFont(ofSize: 15, weight: .semibold)
+        heading.font = .r6Font(ofSize: 15, weight: .semibold)
         heading.lineBreakMode = .byTruncatingTail
         line.boxType = .separator
         divider.boxType = .separator
+        filters.font = .r6Font()
         filters.segmentDistribution = .fillEqually
         filters.setAccessibilityLabel("표시할 댓글")
         filters.selectedSegment = 0
-        warning.font = .systemFont(ofSize: 12)
+        warning.font = .r6Font(ofSize: 12)
         warning.textColor = .systemOrange
         warning.lineBreakMode = .byTruncatingTail
         warning.isHidden = true
         retry.isHidden = true
         expand.isHidden = true
         resolve.isBordered = false
-        resolve.font = .systemFont(ofSize: 12, weight: .medium)
+        resolve.font = .r6Font(ofSize: 12, weight: .medium)
         resolve.imagePosition = .imageLeading
         for (button, symbol, title) in [(back, "chevron.left", "댓글 목록으로"),
                                         (expand, "sidebar.right", "댓글창에서 이어 보기"),
@@ -301,7 +302,7 @@ final class CommentPanel: NSView {
     }
 
     func more(_ title: String) -> NSButton {
-        WorkspaceButton(title: title, target: self, action: #selector(showMore))
+        WorkspaceButton(title, target: self, action: #selector(showMore))
     }
 
     @objc private func showMore() {

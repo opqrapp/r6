@@ -119,16 +119,17 @@ final class CommentAgentActivity: NSObject {
         let label = NSTextField(labelWithString: text)
         label.lineBreakMode = .byTruncatingMiddle
         label.toolTip = text
-        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.font = .r6Font(ofSize: 12, weight: .medium)
         label.textColor = failed ? .systemOrange : .secondaryLabelColor
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let stack = NSStackView(views: [label])
         if failed {
             let title = id == nil ? "새로 고침" : "다시 시도"
-            let button = WorkspaceButton(title: title, target: self, action: #selector(reload(_:)))
+            let button = WorkspaceButton(title, target: self, action: #selector(reload(_:)))
             button.identifier = id.map { NSUserInterfaceItemIdentifier($0) }
             button.isEnabled = retrying == nil
             button.controlSize = .small
+            button.font = .r6Font(ofSize: NSFont.smallSystemFontSize)
             button.setAccessibilityLabel(text + " · " + title)
             stack.addArrangedSubview(button)
         }

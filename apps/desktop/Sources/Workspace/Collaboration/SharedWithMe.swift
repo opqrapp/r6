@@ -22,7 +22,7 @@ extension NavigationSidebar {
     }
 
     func sharingMenu(_ library: WorkspaceLibrary) -> NSMenu {
-        let menu = NSMenu()
+        let menu = NSMenu.r6Menu()
         menu.autoenablesItems = false
         let choices = library.choices.filter { $0.sharedAccess != nil }
         for group in library.profile.organizations {

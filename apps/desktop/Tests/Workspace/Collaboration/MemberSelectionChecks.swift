@@ -63,6 +63,7 @@ private func checkShareSelection(_ people: [CommentMember], me: String) {
     var changes = [String]()
     view.onChange = { member, _ in changes.append(member.userID) }
     let menu = controls[0]
+    checkAppFont(menu.font, size: NSFont.systemFontSize, hangul: "NanumSquareNeo-bRg")
     menu.selectItem(at: 1)
     _ = menu.sendAction(menu.action, to: menu.target)
     precondition(changes == [members[0].userID])

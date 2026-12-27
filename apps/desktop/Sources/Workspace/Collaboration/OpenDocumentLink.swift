@@ -7,6 +7,7 @@ extension DocumentLink {
         alert.messageText = "문서 링크 열기"
         alert.informativeText = "현재 계정에 권한이 있는 문서만 열 수 있습니다."
         let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
+        input.font = .r6Font()
         input.placeholderString = "r6에서 복사한 링크 붙여넣기"
         input.setAccessibilityLabel("문서 링크")
         alert.accessoryView = input

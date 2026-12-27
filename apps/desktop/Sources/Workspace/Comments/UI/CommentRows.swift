@@ -83,7 +83,7 @@ struct CommentRows {
     private func text(_ value: String, size: CGFloat = 13, color: NSColor = .labelColor,
                       weight: NSFont.Weight = .regular, lines: Int = 0) -> NSTextField {
         let field = NSTextField(wrappingLabelWithString: value)
-        field.font = .systemFont(ofSize: size, weight: weight)
+        field.font = .r6Font(ofSize: size, weight: weight)
         field.textColor = color
         field.maximumNumberOfLines = lines
         if lines != 0 { field.cell?.truncatesLastVisibleLine = true }
@@ -167,7 +167,7 @@ struct CommentRows {
         case .failed: message.detachedEdit ? "삭제된 댓글의 수정 초안" : "전송 실패"
         }
         let when = NSTextField(labelWithString: status)
-        when.font = .systemFont(ofSize: 11)
+        when.font = .r6Font(ofSize: 11)
         when.textColor = message.delivery == .failed ? .systemRed : .secondaryLabelColor
         when.toolTip = message.createdAt.formatted(date: .long, time: .standard)
         let row = NSStackView(views: [avatar, who, when])
@@ -193,7 +193,7 @@ struct CommentRows {
         for mark in draft.marks {
             let color: NSColor = mark.revision == nil ? .controlAccentColor : .systemPurple
             content.addAttributes([.foregroundColor: color,
-                                   .font: NSFont.systemFont(ofSize: 14, weight: .medium)], range: mark.range)
+                                   .font: NSFont.r6Font(ofSize: 14, weight: .medium)], range: mark.range)
         }
         field.attributedStringValue = content
         return column([header, field])

@@ -28,13 +28,14 @@ final class OrganizationAgentForm {
         let fields = [("표시 이름", name), ("API 기본 주소", address), ("모델 ID", model), ("API 토큰", token)]
         var rows: [[NSView]] = []
         for (label, field) in fields {
+            field.font = .r6Font()
             field.setAccessibilityLabel(label)
             field.usesSingleLineMode = true
             field.lineBreakMode = .byClipping
-            rows.append([NSTextField(labelWithString: label), field])
+            rows.append([NSTextField.r6Label(label), field])
         }
         let instructions = agentTextBox(prompt, label: "시스템 프롬프트", width: 322, height: 104)
-        rows.append([NSTextField(labelWithString: "지침 (선택)"), instructions])
+        rows.append([NSTextField.r6Label("지침 (선택)"), instructions])
         let grid = NSGridView(views: rows)
         grid.column(at: 1).width = 322
         grid.column(at: 1).xPlacement = .fill
@@ -59,7 +60,7 @@ final class OrganizationAgentTest: NSObject {
     private let alert = NSAlert()
     private let message = NSTextView()
     private let response = NSTextView()
-    private let run = WorkspaceButton(title: "테스트 보내기", target: nil, action: nil)
+    private let run = WorkspaceButton("테스트 보내기")
     private var task: Task<Void, Never>?
     private var request: ((String) async throws -> String)?
 
@@ -73,9 +74,9 @@ final class OrganizationAgentTest: NSObject {
         run.action = #selector(send)
         let input = agentTextBox(message, label: "테스트 메시지", width: 340, height: 70)
         let output = agentTextBox(response, label: "모델 답변", width: 340, height: 142)
-        let grid = NSGridView(views: [[NSTextField(labelWithString: "메시지"), input],
+        let grid = NSGridView(views: [[NSTextField.r6Label("메시지"), input],
                                       [NSGridCell.emptyContentView, run],
-                                      [NSTextField(labelWithString: "답변"), output]])
+                                      [NSTextField.r6Label("답변"), output]])
         grid.column(at: 1).width = 340
         grid.column(at: 1).xPlacement = .fill
         grid.rowSpacing = 8
@@ -141,7 +142,7 @@ private func agentTextBox(_ view: NSTextView, label: String, width: CGFloat, hei
     view.isAutomaticDashSubstitutionEnabled = false
     view.isAutomaticTextReplacementEnabled = false
     view.allowsUndo = view.isEditable
-    view.font = .systemFont(ofSize: 13)
+    view.font = .r6Font(ofSize: 13)
     view.textContainerInset = NSSize(width: 1, height: 4)
     view.textContainer?.widthTracksTextView = true
     view.isHorizontallyResizable = false
