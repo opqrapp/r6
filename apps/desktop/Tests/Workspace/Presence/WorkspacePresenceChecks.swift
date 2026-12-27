@@ -106,7 +106,7 @@ func checkWorkspacePresence() throws {
         window.setContentSize(window.contentMinSize)
         view.layoutSubtreeIfNeeded()
         let frame = view.convert(ui.share.bounds, from: ui.share)
-        let bar = host.paneView.tabBar
+        let bar = host.paneView.toolbar.emptyBar
         let tools = view.convert(bar.dropBounds, from: bar)
         precondition(ui.share.image != nil && ui.share.imagePosition == .imageOnly)
         precondition(view.bounds.contains(frame) && frame.width >= 26 && frame.height >= 26)

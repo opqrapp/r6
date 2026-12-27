@@ -78,11 +78,13 @@ func checkFindPanel(_ directory: URL) async throws {
     find.header.wholeWord.performClick(nil)
     try await waitForFind { list.items.count == 30 && find.header.options.wholeWord }
     input.setSelectedRange(NSRange(location: 1, length: 0))
+    let initial = owner.currentID
     func checkSelection() {
-        precondition(owner.currentID == list.selected?.item.id.documentID)
+        precondition(owner.currentID == initial && owner.paneLayout.tabs.count == 1)
         precondition(window.firstResponder === input && input.string == "발표")
         precondition(input.selectedRange() == NSRange(location: 1, length: 0))
-        precondition(owner.editor?.findRanges == [NSRange(location: 0, length: 2)])
+        let matches = initial == list.selected?.item.id.documentID
+        precondition(owner.editor?.findRanges == (matches ? [NSRange(location: 0, length: 2)] : []))
     }
     input.doCommand(by: #selector(NSResponder.moveDown(_:)))
     precondition(list.selectedRow == 1)
@@ -117,23 +119,26 @@ func checkFindPanel(_ directory: URL) async throws {
     precondition(input.selectedRange() == NSRange(location: 0, length: 2))
     type("발표 5")
     try await waitForFind { list.items.first?.item.text == "발표 5" }
-    precondition(list.selectedRow == 0 && owner.currentID == entries[4].id)
-    precondition(owner.editor?.findRanges == [NSRange(location: 0, length: 4)])
+    precondition(list.selectedRow == 0 && owner.currentID == initial)
+    precondition(owner.editor?.findRanges.isEmpty == true)
     precondition(window.firstResponder === input && input.selectedRange() == NSRange(location: 4, length: 0))
     type("발표 2")
     type("발표 3")
     try await waitForFind { list.items.first?.item.text == "발표 3" }
-    precondition(owner.currentID == entries[2].id && window.firstResponder === input)
+    precondition(owner.currentID == initial && window.firstResponder === input)
     type("")
     checkIdle()
-    precondition(owner.currentID == entries[2].id && owner.editor?.findRanges.isEmpty == true)
+    precondition(owner.currentID == initial && owner.editor?.findRanges.isEmpty == true)
     type("새 검색")
     try await checkNoMatches()
-    precondition(find.pinIndex == nil && owner.currentID == entries[2].id)
+    precondition(find.pinIndex == nil && owner.currentID == initial)
     find.header.wholeWord.performClick(nil)
     precondition(!find.header.options.wholeWord)
     find.restorePin(at: 0)
-    try await waitForFind { list.selected?.id == selected && owner.currentID == selected.item.documentID }
+    // Explicitly restoring a saved search opens its saved result. Subsequent arrow
+    // navigation only previews matches in that document until Return.
+    let restoredDocument = selected.item.documentID
+    try await waitForFind { list.selected?.id == selected && owner.currentID == restoredDocument }
     precondition(find.header.options.wholeWord && find.search.stringValue == "발표")
     precondition(owner.panel.isSearching && list.visibleRect.intersects(rect))
     find.header.pin.performClick(nil)
@@ -153,7 +158,7 @@ func checkFindPanel(_ directory: URL) async throws {
     owner.quickMove(nil)
     let removed = entries[1].id
     list.select(list.items.firstIndex { $0.item.id.documentID == removed }!)
-    precondition(owner.currentID == removed)
+    precondition(owner.currentID == restoredDocument)
     let document = try store.load(removed)
     var rows = document.rows
     rows[0].content = [.init(type: .text, text: "기록")]
@@ -161,9 +166,9 @@ func checkFindPanel(_ directory: URL) async throws {
     try owner.refreshRemote([removed])
     try await waitForFind { list.items.count == 40 && list.selectedRow == -1 }
     input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-    precondition(owner.panel.isSearching && owner.currentID == removed)
+    precondition(owner.panel.isSearching && owner.currentID == restoredDocument)
     input.doCommand(by: #selector(NSResponder.moveDown(_:)))
-    precondition(owner.currentID == added.id)
+    precondition(owner.currentID == restoredDocument && list.selected?.item.id.documentID == added.id)
     input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
     try await waitForFind { owner.currentID == added.id }
     precondition(owner.panel.isSearching)

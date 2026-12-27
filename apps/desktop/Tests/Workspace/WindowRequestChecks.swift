@@ -7,15 +7,17 @@ func checkWindowRequests(_ app: WorkspaceApplication) async throws {
     guard let library = app.current, app.windows.count == 1, let home = app.windows.first,
           let editor = home.editor, let document = home.currentID else { throw SyncFailure.invalid }
     let text = editor.string
-    try home.openPaneTab(document)
     let tab = home.paneLayout.activeTab!.id
+    let editable = editor.isEditable
+    try home.openPaneTab(document)
+    precondition(home.paneLayout.activeTab?.id == tab && home.editor === editor)
     guard let detached = home.detachTab(tab, at: CGPoint(x: 400, y: 520)),
           app.windows.count == 2, app.windows.last === detached, detached.lease === home.lease,
-          detached.editor?.isEditable == editor.isEditable, detached.current === home.current,
+          detached.editor === editor, detached.editor?.isEditable == editable,
+          detached.currentID == document, home.paneLayout.group(for: tab) == nil,
           detached.transferTab(tab, to: home, at: 0), app.windows.count == 1,
           app.windows.first === home else { throw WorkspaceIssue("계정에 연결된 창 사이의 탭 이동 실패") }
-    home.performPaneAction(.closeTab(tab))
-    precondition(home.editor === editor)
+    precondition(home.editor === editor && home.paneLayout.activeTab?.id == tab)
     let other = try await library.create(name: "여러 창 열기", organizationID: library.profile.personalOrganizationID).store
     app.application(NSApp, open: [home.store.url, other.url])
     await app.operation?.value

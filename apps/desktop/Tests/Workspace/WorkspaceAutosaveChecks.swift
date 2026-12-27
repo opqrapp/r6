@@ -130,10 +130,16 @@ func checkSaveIndicators() async throws {
     try owner.start()
     defer { owner.close() }
     precondition(owner.detail.status.accessibilityLabel()?.contains("초안") == true)
+    let original = owner.paneLayout.activeTab!.id
+    let other = try store.create(.document, name: "비교", parent: nil)
+    try owner.refresh()
+    try owner.openPaneTab(other.id)
+    let otherTab = owner.paneLayout.activeTab!.id
     try owner.openPaneTab(note.id)
     let status = owner.detail.status
-    let tabs = owner.paneView.tabs.values
-    precondition(tabs.count == 2 && status.imagePosition == .imageOnly && status.image != nil)
+    let tabs = owner.paneView.tabs
+    precondition(owner.paneLayout.activeTab?.id == original && tabs.count == 2)
+    precondition(status.imagePosition == .imageOnly && status.image != nil)
     precondition(!owner.syncUI.button.isEnabled && owner.syncUI.button.image != nil)
 
     let gate = CommitGate()
@@ -152,12 +158,13 @@ func checkSaveIndicators() async throws {
         if owner.saves.delayed.contains(note.id) { break }
         try await Task.sleep(for: .milliseconds(25))
     }
-    precondition(tabs.allSatisfy { $0.toolTip?.contains("저장 대기 중") == true })
+    precondition(tabs[original]?.toolTip?.contains("저장 대기 중") == true)
+    precondition(tabs[otherTab]?.toolTip?.contains("저장 대기 중") == false)
     gate.resume()
     await task.value
     store.beforeAutosaveCommit = nil
     precondition(owner.saves.delayed.isEmpty && !owner.current!.dirty)
-    precondition(tabs.allSatisfy { $0.toolTip?.contains("저장 대기 중") == false })
+    precondition(tabs.values.allSatisfy { $0.toolTip?.contains("저장 대기 중") == false })
 
     try store.enableSync(server: AppChannel.dev.server, workspace: store.id, publish: true)
     try store.db.execute("""
@@ -170,10 +177,11 @@ func checkSaveIndicators() async throws {
         preconditionFailure("저장 실패가 누락됨")
     } catch WorkspaceStoreError.sqlite {}
     precondition(status.imagePosition == .imageLeading && status.title.contains("다시 시도"))
-    precondition(tabs.allSatisfy { $0.toolTip?.contains("저장 실패") == true })
+    precondition(tabs[original]?.toolTip?.contains("저장 실패") == true)
+    precondition(tabs[otherTab]?.toolTip?.contains("저장 실패") == false)
     try store.db.execute("DROP TRIGGER reject_save")
     status.performClick(nil)
     precondition(owner.saves.failures.isEmpty && status.imagePosition == .imageOnly)
-    precondition(!owner.current!.dirty && tabs.allSatisfy { $0.toolTip?.contains("저장 실패") == false })
-    print("문서별 지연 표시, 공유 탭의 저장 실패와 하단 재시도 통과")
+    precondition(!owner.current!.dirty && tabs.values.allSatisfy { $0.toolTip?.contains("저장 실패") == false })
+    print("문서별 지연·실패 표시와 하단 재시도 통과")
 }
