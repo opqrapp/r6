@@ -23,14 +23,16 @@ func checkOrganizationTree(_ owner: WorkspaceWindow, library: WorkspaceLibrary,
         }
         await branch.reading?.value
         let row = tree.row(forItem: branch)
-        guard row >= 0, row + 1 < tree.numberOfRows, tree.level(forRow: row) == 0,
-              tree.level(forRow: row + 1) == 1, view.members(in: team).count == 1,
+        let memberRow = row + 1
+        guard row >= 0, memberRow < tree.numberOfRows, tree.level(forRow: row) == 0,
+              tree.level(forRow: memberRow) == 1, tree.numberOfChildren(ofItem: branch) == 1,
+              view.members(in: team).count == 1, view.composing == nil,
               let header = tree.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSTableCellView,
               header.imageView?.image != nil, header.frame.minX == SidebarLayout.leading,
               header.toolTip == view.title(for: team) + " (1명)",
               let me = view.members(in: team).first, me.userID == library.api.userID,
               me.role == "admin", view.menu(for: team, member: me) == nil,
-              let cell = tree.view(atColumn: 0, row: row + 1, makeIfNecessary: true) as? NSTableCellView,
+              let cell = tree.view(atColumn: 0, row: memberRow, makeIfNecessary: true) as? NSTableCellView,
               cell.imageView?.image != nil, cell.frame.minX == header.frame.minX + SidebarLayout.indent,
               cell.textField?.stringValue == library.profile.email,
               cell.toolTip?.contains("관리자 · 나") == true else {
@@ -94,7 +96,10 @@ private func checkOrganizationKeyboard(_ tree: OrganizationTree, team: Organizat
         throw WorkspaceIssue("키보드로 선택한 팀의 작업 메뉴가 보이지 않습니다.")
     }
     try key(124, "\u{F703}")
-    guard tree.selectedRow == row + 1 else { throw WorkspaceIssue("오른쪽 방향키로 첫 멤버를 선택하지 못했습니다.") }
+    guard tree.selectedRow == row + 1, let first = team.people.first,
+          tree.node(at: row + 1) as? OrganizationPerson === first else {
+        throw WorkspaceIssue("오른쪽 방향키로 조직의 첫 멤버를 선택하지 못했습니다.")
+    }
     try key(123, "\u{F702}")
     guard tree.selectedRow == row else { throw WorkspaceIssue("왼쪽 방향키로 소속 조직에 돌아오지 못했습니다.") }
     tree.activate(row: personal, by: .click)

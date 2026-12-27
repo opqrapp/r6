@@ -45,7 +45,7 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
     }
     guard let group = view.groups.first(where: { $0.name == name }), view.canManage(group),
           let branch = view.branch(for: group), view.tree.isItemExpanded(branch),
-          view.menu(for: group)?.items.filter({ !$0.isSeparatorItem }).map(\.title) == ["멤버 추가…", "에이전트 추가…", "조직 삭제…"],
+          view.menu(for: group)?.items.filter({ !$0.isSeparatorItem }).map(\.title) == ["멤버 초대…", "에이전트 추가…", "조직 삭제…"],
           panel.organizationID == original, library.profile.managedOrganization(group.id) == group else {
         throw WorkspaceIssue("새 팀이 펼쳐지지 않았거나 관리자 메뉴와 탐색기 선택이 잘못됐습니다.")
     }
@@ -59,15 +59,8 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
     if WorktreeProfile.current != nil {
         try await checkOrganizationAgents(view, window: window, group: group, library: library)
     }
-    try await checkAddMemberInput(view, window: window, group: group, app: app)
-    try await eventuallyShared("멤버 추가") { view.members(in: group).count == 2 && view.canChange(group) }
-    guard let person = view.members(in: group).first(where: { $0.role == "member" }) else {
-        throw WorkspaceIssue("추가한 멤버가 해당 조직에 표시되지 않습니다.")
-    }
-    try performOrganizationAction(view.menu(for: group, member: person), "내보내기…")
-    try await answerOrganizationSheet(window, "내보내기")
-    try await eventuallyShared("멤버 내보내기") { view.members(in: group).count == 1 && view.canChange(group) }
-
+    try await checkInvitationInput(view, window: window, group: group, app: app)
+    try await checkSentInvitations(app, view: view, window: window, group: group, peer: peer)
     owner.rail.explorer.performClick(nil)
     guard owner.visiblePanel == .pins, view.members(in: group).isEmpty, panel.organizationID == original else {
         throw WorkspaceIssue("조직 관리에서 탐색기로 돌아오자 조직 선택이 달라졌습니다.")
@@ -99,9 +92,10 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
     owner.rail.explorer.performClick(nil)
     guard owner.visiblePanel == .pins, owner.editor === editor, owner.currentID == document,
           editor.string == text else { throw WorkspaceIssue("조직 관리 중 현재 문서가 바뀌었습니다.") }
-    print("조직 사이드바에서 조직 생성·삭제, 멤버 추가·내보내기, 탐색기·검색 전환 통과")
+    print("조직 사이드바에서 조직 생성·삭제, 멤버 초대·취소, 탐색기·검색 전환 통과")
     if let peer {
         owner.rail.organizations.performClick(nil)
+        try await checkReceivedInvitations(app, owner: owner, peer: peer.api)
         try await checkMembershipPanel(app, owner: owner, peer: peer)
     }
 }
@@ -130,13 +124,14 @@ private func checkMembershipPanel(_ app: WorkspaceApplication, owner: WorkspaceW
         try await checkPausedGrant(app, library: library, peer: peer, scope: scope, group: group.id)
         window.makeKeyAndOrderFront(nil)
     } else {
-        _ = try await peer.api.addOrganizationMember(library.profile.email, to: group.id)
+        _ = try await inviteAndJoin(peer.api, library.api, group: group.id)
     }
     view.refresh.performClick(nil)
     await app.catalogRefresh?.value
     guard let joined = view.groups.first(where: { $0.id == group.id }) else { throw SyncFailure.invalid }
     await view.branch(for: joined)?.reading?.value
-    guard view.members(in: joined).count == 2, !view.canManage(joined),
+    guard let joinedBranch = view.branch(for: joined), view.members(in: joined).count == 2,
+          !view.canManage(joined), view.tree.numberOfChildren(ofItem: joinedBranch) == 2,
           view.menu(for: joined)?.items.map(\.title) == ["조직 나가기…"],
           view.members(in: joined).allSatisfy({ view.menu(for: joined, member: $0) == nil }) else {
         throw WorkspaceIssue("관리자가 아닌 멤버에게 조직 관리 권한이 표시됩니다.")
@@ -176,7 +171,7 @@ private func checkMembershipRemoval(_ app: WorkspaceApplication, owner: Workspac
         throw SyncFailure.invalid
     }
     func join() async throws -> WorkspaceChoice {
-        _ = try await peer.addOrganizationMember(library.profile.email, to: space.organizationID)
+        _ = try await inviteAndJoin(peer, library.api, group: space.organizationID)
         app.refreshExplorer(library)
         await app.catalogRefresh?.value
         guard let choice = library.choices.first(where: { $0.id == space.id }) else { throw SyncFailure.invalid }

@@ -53,7 +53,7 @@ func checkPausedGrant(_ app: WorkspaceApplication, library: WorkspaceLibrary,
     _ = try await owner.share(scope, with: library.profile.email, as: .viewer, existing: library.api.userID)
     _ = try await owner.share(extra, with: library.profile.email, as: .viewer)
     guard try await library.resolve(link).id == extra.workspace, !guest.canEdit else { throw SyncFailure.invalid }
-    _ = try await owner.addOrganizationMember(library.profile.email, to: group)
+    _ = try await inviteAndJoin(owner, library.api, group: group)
     let remote = try await library.verifiedWorkspace(extra.workspace, restoreAccess: false)
     let offline = try WorkspaceLibrary(api: library.api, profile: library.profile, offline: true)
     guard remote.inherited == true, library.profile.organizationsByID[group]?.role == "member",
@@ -70,7 +70,7 @@ func checkPausedGrant(_ app: WorkspaceApplication, library: WorkspaceLibrary,
 func checkReinvitedLink(_ app: WorkspaceApplication, space: AccountWorkspace, peer: AccountAPI) async throws {
     guard let library = app.current, let owner = app.windows.first,
           let home = owner.remoteID, app.windows.count == 1 else { throw SyncFailure.invalid }
-    _ = try await peer.addOrganizationMember(library.profile.email, to: space.organizationID)
+    _ = try await inviteAndJoin(peer, library.api, group: space.organizationID)
     app.refreshExplorer(library)
     await app.catalogRefresh?.value
     guard let choice = library.choices.first(where: { $0.id == space.id }) else { throw SyncFailure.invalid }
@@ -101,4 +101,5 @@ func checkReinvitedLink(_ app: WorkspaceApplication, space: AccountWorkspace, pe
     }
     await app.catalogRefresh?.value
     print("마지막 창에서 조직을 나간 뒤 다시 공유받은 문서 링크 열기 통과")
+    try await checkJoiningFromSharedDocument(app, peer: peer, scope: scope, group: space.organizationID, home: home)
 }

@@ -22,7 +22,8 @@ func checkRosterPosition(_ panel: NavigationSidebar, group: AccountOrganization,
     view.configure(reload: true)
     view.layoutSubtreeIfNeeded()
     guard view.members(in: group).isEmpty, !view.canChange(group), view.menu(for: group) == nil,
-          tree.numberOfChildren(ofItem: branch) == 1, tree.row(forItem: branch.notice) == start else {
+          tree.numberOfChildren(ofItem: branch) == 1, tree.row(forItem: branch.notice) == start,
+          view.composing == nil else {
         throw WorkspaceIssue("권한을 확인하는 동안 이전 명단이 남았습니다.")
     }
     view.configure(reload: true)
@@ -41,15 +42,21 @@ func checkRosterPosition(_ panel: NavigationSidebar, group: AccountOrganization,
     people.remove(at: 1)
     show(people)
     let expected = tree.rect(ofRow: start + 63).minY + 10
-    guard view.members(in: group)[63] == person, tree.visibleRect.minY == expected else {
+    // Mixed row heights produce fractional estimates. NSClipView snaps to a display pixel.
+    let pixel = 1 / (tree.window?.backingScaleFactor ?? 1)
+    guard view.members(in: group)[63] == person, tree.rows(in: tree.visibleRect).location == start + 63,
+          abs(tree.visibleRect.minY - expected) <= pixel else {
         throw WorkspaceIssue("앞쪽 멤버가 빠지자 보던 위치가 달라졌습니다.")
     }
     people.remove(at: 63)
     show(people)
-    guard tree.visibleRect.minY == expected else { throw SyncFailure.invalid }
+    guard tree.rows(in: tree.visibleRect).location == start + 63,
+          abs(tree.visibleRect.minY - expected) <= pixel else { throw SyncFailure.invalid }
     tree.scrollRowToVisible(0)
     show(people)
-    guard tree.visibleRect.minY == 0 else { throw SyncFailure.invalid }
+    guard abs(tree.visibleRect.minY) <= pixel else {
+        throw WorkspaceIssue("명단 맨 위로 이동한 뒤 위치가 바뀌었습니다. \(tree.visibleRect)")
+    }
     print("트리에서 명단 갱신과 내보내기 후 보던 멤버 위치 유지 통과")
 }
 
@@ -84,7 +91,7 @@ func checkRosterConflict(_ app: WorkspaceApplication, first: WorkspaceWindow, se
     let api = library.api
     let group = try await api.createOrganization(name: "동시 멤버 변경")
     let email = try await peer.me().email
-    let roster = try await api.addOrganizationMember(email, to: group.id)
+    let roster = try await inviteAndJoin(api, peer, group: group.id)
     guard let person = roster.first(where: { $0.userID == peer.userID }) else { throw SyncFailure.invalid }
     try await library.refresh()
     app.updateExplorers(library)
@@ -122,8 +129,8 @@ func checkRosterConflict(_ app: WorkspaceApplication, first: WorkspaceWindow, se
 
     try await peer.leaveOrganization(group.id)
     try await conflict(.remove(person, from: group), from: first)
-    _ = try await api.addOrganizationMember(email, to: group.id)
-    try await conflict(.add(email, to: group), from: second)
+    _ = try await inviteAndJoin(api, peer, group: group.id)
+    try await conflict(.invite(email, to: group), from: second)
     try await api.deleteOrganization(group.id)
     try await library.refresh()
     app.updateExplorers(library)
