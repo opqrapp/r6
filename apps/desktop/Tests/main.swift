@@ -8,6 +8,7 @@ final class TestEditor: OutlineEditor {
 let app = NSApplication.shared
 let isWorktreeCheck = CommandLine.arguments.contains("--check-worktree")
 if !isWorktreeCheck { try registerEditorTestFonts() }
+checkAppBrand(bundled: isWorktreeCheck)
 if CommandLine.arguments.contains("--history-memory") {
     try benchmarkRetainedHistory()
     exit(EXIT_SUCCESS)

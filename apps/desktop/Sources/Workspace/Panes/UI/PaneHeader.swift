@@ -86,7 +86,7 @@ final class PaneHeader: NSView {
         if preview { tabDescription += " · 임시 탭" }
         title.lineBreakMode = label.lineBreak
         active = owner.paneLayout.activeTab?.id == id
-        title.textColor = active ? .labelColor : .secondaryLabelColor
+        title.textColor = active ? .padoInk : .padoSecondary
         let font = NSFont.r6Font(ofSize: 13, weight: active ? .semibold : .regular)
         // The system italic face leaves Hangul fallback glyphs upright.
         var slant = CGAffineTransform(a: 1, b: 0, c: 0.22, d: 1, tx: 0, ty: 0)
@@ -150,7 +150,7 @@ final class PaneHeader: NSView {
         }
         let highlight = active && !singlePane
         let height: CGFloat = highlight ? 2 : 1
-        (highlight ? NSColor.systemBlue : NSColor.separatorColor).setFill()
+        (highlight ? NSColor.systemBlue : NSColor.padoSeparator).setFill()
         CGRect(x: 0, y: bounds.height - height, width: bounds.width, height: height).fill()
     }
 

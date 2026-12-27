@@ -72,13 +72,13 @@ extension RowLayout {
         case .numbered:
             let label = NSAttributedString(string: "\(controls.number).", attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 16, weight: .regular),
-                .foregroundColor: NSColor.secondaryLabelColor
+                .foregroundColor: NSColor.padoSecondary
             ])
             let size = label.size()
             label.draw(at: CGPoint(x: first.minX - 8 - size.width, y: first.midY - size.height / 2))
         case .quote:
             let bar = CGRect(x: contentLeft + 1, y: first.minY, width: 3, height: last.maxY - first.minY)
-            NSColor.secondaryLabelColor.setFill()
+            NSColor.padoSecondary.setFill()
             NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
         default: break
         }

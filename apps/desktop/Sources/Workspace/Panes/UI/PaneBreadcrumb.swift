@@ -32,7 +32,7 @@ final class PaneBreadcrumb: NSView {
         }
         addSubview(star)
         current.font = .r6Font(ofSize: 13, weight: .semibold)
-        current.textColor = .labelColor
+        current.textColor = .padoInk
         addSubview(current)
     }
 
@@ -129,7 +129,7 @@ final class PaneBreadcrumb: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 16),
-                                                         .foregroundColor: NSColor.secondaryLabelColor]
+                                                         .foregroundColor: NSColor.padoSecondary]
         for link in links where !link.isHidden {
             ("›" as NSString).draw(at: CGPoint(x: link.frame.maxX + 3, y: bounds.midY - 10),
                                    withAttributes: attributes)

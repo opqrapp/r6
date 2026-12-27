@@ -15,7 +15,7 @@ final class NavigationCell: NSTableCellView {
             label.lineBreakMode = label === name ? .byTruncatingTail : .byTruncatingHead
             addSubview(label)
         }
-        path.textColor = .secondaryLabelColor
+        path.textColor = .padoSecondary
         path.font = .r6Font(ofSize: 11)
         icon.symbolConfiguration = .init(pointSize: 12, weight: .regular)
         addSubview(icon)
@@ -37,9 +37,9 @@ final class NavigationCell: NSTableCellView {
         let missing = item.documentID == nil
         icon.image = NSImage(systemSymbolName: missing ? "exclamationmark.triangle" : symbol,
                              accessibilityDescription: nil)
-        icon.contentTintColor = missing ? .systemOrange : current ? .controlAccentColor : .secondaryLabelColor
+        icon.contentTintColor = missing ? .systemOrange : current ? .padoInk : .padoSecondary
         name.font = .r6Font(ofSize: 13, weight: current ? .medium : .regular)
-        name.textColor = missing ? .secondaryLabelColor : .labelColor
+        name.textColor = missing ? .padoSecondary : .padoInk
         name.stringValue = item.title
         path.stringValue = item.pinSubtitle ?? item.path
         let fullName = item.path.isEmpty ? item.title : item.path + "  ›  " + item.title

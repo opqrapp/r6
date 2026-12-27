@@ -19,7 +19,7 @@ final class NavigationRail: NSView {
         selection.boxType = .custom
         selection.borderWidth = 0
         selection.cornerRadius = 9
-        selection.fillColor = .controlAccentColor.withAlphaComponent(0.15)
+        selection.fillColor = .padoSelection
         selection.setAccessibilityElement(false)
         divider.boxType = .separator
         addSubview(selection)
@@ -57,7 +57,7 @@ final class NavigationRail: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
+        NSColor.padoSidebar.setFill()
         dirtyRect.fill()
     }
 
@@ -81,7 +81,7 @@ final class NavigationRail: NSView {
         selection.isHidden = mode == nil
         func update(_ button: NSButton, _ selected: Bool) {
             button.state = selected ? .on : .off
-            button.contentTintColor = selected ? .controlAccentColor : .secondaryLabelColor
+            button.contentTintColor = selected ? .padoInk : .padoSecondary
             if selected { selection.frame = button.frame }
         }
         update(explorer, mode == .pins)

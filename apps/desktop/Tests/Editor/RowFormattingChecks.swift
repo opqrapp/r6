@@ -47,6 +47,9 @@ func checkRowFormatting() throws {
     func font(at index: Int) -> NSFont? {
         storage.attribute(.font, at: editor.lines[index].start, effectiveRange: nil) as? NSFont
     }
+    func color(at index: Int) -> NSColor? {
+        storage.attribute(.foregroundColor, at: editor.lines[index].start, effectiveRange: nil) as? NSColor
+    }
     precondition(font(at: 0) == editor.font(for: .heading1) && font(at: 1) == editor.rowFont)
     editor.textLayoutManager?.textViewportLayoutController.layoutViewport()
     let visible = editor.visibleRows()
@@ -54,6 +57,7 @@ func checkRowFormatting() throws {
           let button = task.taskButton, let title = visible.first else {
         preconditionFailure("체크박스가 보이지 않음")
     }
+    precondition(color(at: title.index) == .padoInk && color(at: task.index) == .padoInk)
     precondition(task.handle.midX == title.handle.midX && !task.handle.intersects(button))
     precondition(button.maxX < task.first.minX)
     let click = editor.convert(NSPoint(x: button.midX, y: button.midY), to: nil)
@@ -63,8 +67,10 @@ func checkRowFormatting() throws {
     let selection = editor.selectedRange()
     editor.mouseDown(with: event)
     precondition(editor.selectedRange() == selection && editor.outline.rows[5].style == .checked)
+    precondition(color(at: task.index) == .secondaryLabelColor)
     precondition(storage.attribute(.strikethroughStyle, at: editor.lines[task.index].start, effectiveRange: nil) != nil)
     editor.undo(nil)
+    precondition(color(at: task.index) == .padoInk)
     let restored = try editor.workspaceRows()
     precondition(restored == source)
 
@@ -103,6 +109,7 @@ func checkRowFormatting() throws {
     editor.insertNewline(nil)
     type("본문")
     precondition(font(at: 2) == editor.rowFont && editor.string == "일반\n한\n본문")
+    precondition(color(at: 1) == .padoInk && color(at: 2) == .padoInk)
     print("제목·체크박스 표시, 같은 부모의 연속 번호, 행 복사와 서식 검증 통과")
 }
 

@@ -50,7 +50,7 @@ final class ExplorerPanes: NSView {
         scroll.autohidesScrollers = true
         scroll.documentView = list
         hint.font = .r6Font(ofSize: 12)
-        hint.textColor = .secondaryLabelColor
+        hint.textColor = .padoSecondary
         hint.lineBreakMode = .byTruncatingTail
         locate.image = NSImage(systemSymbolName: "scope", accessibilityDescription: nil)
         locate.toolTip = "탐색기에서 보기"
@@ -111,7 +111,7 @@ final class ExplorerPanes: NSView {
         let title = pinned ? "즐겨찾기에서 제거" : "즐겨찾기에 추가"
         if title != star.toolTip {
             star.image = NSImage(systemSymbolName: pinned ? "star.fill" : "star", accessibilityDescription: nil)
-            star.contentTintColor = pinned ? .controlAccentColor : .secondaryLabelColor
+            star.contentTintColor = pinned ? .padoInk : .padoSecondary
             star.toolTip = title
             star.setAccessibilityLabel(title)
         }

@@ -23,7 +23,7 @@ final class PaneTabDragPreview {
         let view = NSView(frame: frame)
         view.wantsLayer = true
         view.layer?.cornerRadius = 12
-        view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        view.layer?.backgroundColor = NSColor.padoChrome.cgColor
         panel.contentView = view
 
         let hint = NSTextField(labelWithString: source.movesWindowOnTabDrag ? "창 이동" : "새 창으로 분리")
@@ -43,8 +43,8 @@ final class PaneTabDragPreview {
             let preview = NSView(frame: tile.insetBy(dx: 1, dy: 1))
             preview.wantsLayer = true
             preview.layer?.cornerRadius = 7
-            preview.layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
-            let border = id == tab.active ? NSColor.controlAccentColor : NSColor.separatorColor
+            preview.layer?.backgroundColor = NSColor.padoPaper.cgColor
+            let border = id == tab.active ? NSColor.controlAccentColor : NSColor.padoSeparator
             preview.layer?.borderColor = border.cgColor
             preview.layer?.borderWidth = id == tab.active ? 1.5 : 1
             view.addSubview(preview)
@@ -59,7 +59,7 @@ final class PaneTabDragPreview {
             guard body.height >= 14 else { continue }
             let excerpt = NSTextField(wrappingLabelWithString: Self.excerpt(editor))
             excerpt.font = .r6Font(ofSize: 10)
-            excerpt.textColor = .secondaryLabelColor
+            excerpt.textColor = .padoSecondary
             excerpt.frame = body
             preview.addSubview(excerpt)
         }

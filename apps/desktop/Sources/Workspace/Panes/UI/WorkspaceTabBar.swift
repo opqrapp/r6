@@ -135,12 +135,9 @@ final class WorkspaceTabBar: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.textBackgroundColor.setFill()
+        NSColor.padoChrome.setFill()
         bounds.fill()
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        NSColor.black.withAlphaComponent(dark ? 0.37 : 0.085).setFill()
-        bounds.fill()
-        NSColor.separatorColor.setFill()
+        NSColor.padoSeparator.setFill()
         CGRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
     }
 

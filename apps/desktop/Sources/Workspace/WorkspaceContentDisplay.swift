@@ -46,13 +46,13 @@ extension WorkspacePart {
         default: "doc"
         }
         let symbol = NSImage(systemSymbolName: icon, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(paletteColors: [.secondaryLabelColor]))
+            .withSymbolConfiguration(.init(paletteColors: [.padoSecondary]))
         let preview = thumbnail(resolve)
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingMiddle
         let label = NSAttributedString(string: caption ?? name ?? "첨부",
                                        attributes: [.font: NSFont.r6Font(ofSize: 13, weight: .medium),
-                                                    .foregroundColor: NSColor.labelColor, .paragraphStyle: style])
+                                                    .foregroundColor: NSColor.padoInk, .paragraphStyle: style])
         let size = preview?.size ?? .zero
         let natural = preview == nil ? min(250, ceil(label.size().width) + 36) : 190
         let w = min(480, max(48, width.map(CGFloat.init) ?? natural))

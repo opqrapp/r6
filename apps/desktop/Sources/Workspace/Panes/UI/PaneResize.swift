@@ -31,7 +31,7 @@ final class PaneDividerView: NSView {
         let size: CGFloat = hover ? 3 : 1
         let dx = divider.vertical ? (bounds.width - size) / 2 : 0
         let dy = divider.vertical ? 0 : (bounds.height - size) / 2
-        (hover ? NSColor.controlAccentColor : NSColor.separatorColor).setFill()
+        (hover ? NSColor.controlAccentColor : NSColor.padoSeparator).setFill()
         bounds.insetBy(dx: dx, dy: dy).fill()
     }
 

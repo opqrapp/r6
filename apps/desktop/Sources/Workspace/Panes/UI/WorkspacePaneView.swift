@@ -144,7 +144,7 @@ final class PaneTile: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        (header.singlePane ? NSColor.textBackgroundColor : NSColor.windowBackgroundColor).setFill()
+        (header.singlePane ? NSColor.padoPaper : NSColor.padoSidebar).setFill()
         bounds.fill()
     }
 }
