@@ -2,7 +2,11 @@ import AppKit
 
 enum OrganizationChange {
     case create(String)
-    case add(String, to: AccountOrganization)
+    case invite(String, message: String = "", to: AccountOrganization)
+    case resend(OrganizationInvitation, in: AccountOrganization)
+    case cancel(OrganizationInvitation, in: AccountOrganization)
+    case accept(OrganizationInvitation)
+    case decline(OrganizationInvitation)
     case remove(OrganizationMember, from: AccountOrganization)
     case leave(AccountOrganization)
     case delete(AccountOrganization)
@@ -16,6 +20,7 @@ extension OrganizationSidebar {
         let group: AccountOrganization
         let member: OrganizationMember?
         let agent: OrganizationAgent?
+        var invitation: OrganizationInvitation?
     }
 
     func isCurrent(_ target: Target?) -> Bool {
@@ -23,6 +28,11 @@ extension OrganizationSidebar {
         guard let target else { return create.isEnabled }
         guard let library = target.library, panel?.explorerLibrary === library,
               canChange(target.group) else { return false }
+        if let invitation = target.invitation {
+            return canManage(target.group) && branch(for: target.group)?.pending.contains {
+                $0.invitation == invitation
+            } == true
+        }
         if let agent = target.agent {
             return canManage(target.group) && branch(for: target.group)?.agents.contains(where: {
                 $0.id == agent.id && $0.revision == agent.revision
@@ -34,8 +44,9 @@ extension OrganizationSidebar {
     }
 
     func menu(for group: AccountOrganization, member: OrganizationMember? = nil,
-              agent: OrganizationAgent? = nil) -> NSMenu? {
-        let target = Target(library: panel?.explorerLibrary, group: group, member: member, agent: agent)
+              agent: OrganizationAgent? = nil, invitation: OrganizationInvitation? = nil) -> NSMenu? {
+        let target = Target(library: panel?.explorerLibrary, group: group, member: member,
+                            agent: agent, invitation: invitation)
         guard isCurrent(target) else { return nil }
         let menu = NSMenu.r6Menu()
         func add(_ title: String, _ symbol: String, _ action: Selector) {
@@ -44,14 +55,22 @@ extension OrganizationSidebar {
             item.target = self
             item.representedObject = target
         }
-        if member != nil {
+        if let invitation {
+            let expiry = Date(timeIntervalSince1970: TimeInterval(invitation.expiresAt))
+            menu.addItem(.sectionHeader(title: expiry.formatted(date: .abbreviated, time: .shortened) + " 만료"))
+            if invitation.mailStatus == "disabled" || invitation.mailStatus == "failed" {
+                add("초대 안내 복사", "doc.on.doc", #selector(copyInvitation(_:)))
+            }
+            add("초대 메일 다시 보내기", "paperplane", #selector(resendInvitation(_:)))
+            add("초대 취소…", "xmark.circle", #selector(confirmCancellation(_:)))
+        } else if member != nil {
             add("내보내기…", "person.badge.minus", #selector(confirmRemoval(_:)))
         } else if agent != nil {
             add("에이전트 설정…", "slider.horizontal.3", #selector(editAgent(_:)))
             add("비공개 테스트…", "bubble.left", #selector(testAgent(_:)))
             add("에이전트 삭제…", "trash", #selector(removeAgent(_:)))
         } else if canManage(group) {
-            add("멤버 추가…", "person.badge.plus", #selector(addPerson(_:)))
+            add("멤버 초대…", "person.badge.plus", #selector(invitePerson(_:)))
             add("에이전트 추가…", "sparkles", #selector(editAgent(_:)))
             add("조직 삭제…", "trash", #selector(confirmExit(_:)))
         } else if group.role == "member" {
@@ -69,14 +88,31 @@ extension OrganizationSidebar {
         beginEdit(field, target: nil)
     }
 
-    @objc private func addPerson(_ item: NSMenuItem) {
+    @objc private func invitePerson(_ item: NSMenuItem) {
         guard let target = item.representedObject as? Target, isCurrent(target), canManage(target.group) else { return }
-        let detail = """
-        ‘\(title(for: target.group))’의 모든 문서를 바로 편집하고 과거 기록을 볼 수 있습니다. 기존 개별 공유 권한은 조직 권한으로 대체됩니다.
-        """
-        let field = InlineNameEditor(placeholder: "멤버 이메일", symbol: "person.badge.plus",
-                                     detail: detail, actionTitle: "추가")
-        beginEdit(field, target: target)
+        startInvitation(in: target.group)
+    }
+
+    @objc private func copyInvitation(_ item: NSMenuItem) {
+        guard let target = item.representedObject as? Target, let invitation = target.invitation,
+              isCurrent(target) else { return }
+        let text = invitation.guidance
+        NSPasteboard.general.clearContents()
+        if !NSPasteboard.general.setString(text, forType: .string) { NSSound.beep() }
+    }
+
+    @objc private func resendInvitation(_ item: NSMenuItem) {
+        guard let target = item.representedObject as? Target, let invitation = target.invitation,
+              isCurrent(target) else { return }
+        panel?.onExplorerAction?(.manage(.resend(invitation, in: target.group)))
+    }
+
+    @objc private func confirmCancellation(_ item: NSMenuItem) {
+        guard let target = item.representedObject as? Target, let invitation = target.invitation,
+              isCurrent(target) else { return }
+        confirm("‘\(title(for: target.group))’의 초대를 취소할까요?",
+                "\(invitation.email) 계정은 이 초대로 참여할 수 없게 됩니다.",
+                button: "초대 취소", target: target, change: .cancel(invitation, in: target.group))
     }
 
     @objc private func editAgent(_ item: NSMenuItem) {
@@ -121,7 +157,7 @@ extension OrganizationSidebar {
         let name = title(for: group)
         if group.role == "member" {
             confirm("‘\(name)’ 조직에서 나갈까요?",
-                    "이 조직의 자료에 접근할 수 없게 됩니다. 미전송 편집은 이 Mac에 남습니다. 다시 참여하려면 관리자가 추가해야 합니다.",
+                    "이 조직의 자료에 접근할 수 없게 됩니다. 미전송 편집은 이 Mac에 남습니다. 다시 참여하려면 관리자가 초대해야 합니다.",
                     button: "나가기", target: target, change: .leave(group))
             return
         }
@@ -155,5 +191,19 @@ extension OrganizationSidebar {
                   let self, isCurrent(target) else { return }
             panel?.onExplorerAction?(.manage(change))
         }
+    }
+}
+
+extension OrganizationInvitation {
+    var guidance: String {
+        let note = message.map { "\n\n" + $0 } ?? ""
+        let link = InvitationLink()
+        let server = link.server.map { " \($0.title) 서버" } ?? " 개발 환경"
+        return """
+        r6\(server)의 ‘\(organizationName)’ 조직에 초대합니다.\(note)
+
+        \(email) 계정으로 Google 로그인 후 조직 관리에서 ‘참여’를 눌러 주세요.
+        \(link.string)
+        """
     }
 }

@@ -57,12 +57,15 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
 
     func application(_ sender: NSApplication, open urls: [URL]) {
         // A link may launch the app before a session for the selected server has been restored.
-        if urls.count == 1, let url = urls.first, let target = DocumentLink(url)?.server,
+        if urls.count == 1, let url = urls.first,
+           let target = InvitationLink(url)?.server ?? DocumentLink(url)?.server,
            target != SyncServer.current {
             switchServer(to: target, forLink: true)
             return
         }
-        let supported = urls.lazy.filter { $0.isFileURL || DocumentLink($0) != nil }
+        let supported = urls.lazy.filter {
+            $0.isFileURL || InvitationLink($0) != nil || DocumentLink($0) != nil
+        }
         queued.append(contentsOf: supported.prefix(max(0, 32 - queued.count)))
         if current == nil { session.showLogin() } else { processOpenRequests() }
     }
@@ -97,6 +100,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         do {
             let library = try WorkspaceLibrary(api: api, profile: profile, offline: session.isOffline)
             self.library = library
+            if windows.isEmpty && queued.isEmpty && library.copies.isEmpty { library.invitationFocus = .firstLogin }
             library.onMembershipLoss = { [weak self, weak library] ids in
                 guard let self, let library, current === library else { return }
                 closeRevokedSpaces(ids)
@@ -317,7 +321,9 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     func switchServer(to target: SyncServer, forLink: Bool = false) {
         guard closing == nil, !session.restarting, NSApp.modalWindow == nil,
               SyncServer.canChoose, let source = SyncServer.current, target != source,
-              readyToSwitchServer(), target.confirmSwitch(from: source, forLink: forLink) else { return }
+              readyToSwitchServer() else { return }
+        let drafts = windows.contains { $0.panel.organizations.hasInvitationDrafts }
+        guard target.confirmSwitch(from: source, forLink: forLink, discardingInvitations: drafts) else { return }
         closeForAccountChange(server: target)
     }
 

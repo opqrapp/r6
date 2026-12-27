@@ -24,13 +24,13 @@ func TestWorkspacePageAfterLeavingEarlierOrganization(t *testing.T) {
 	member := login(t, h, "b", otherToken)
 	first := createTeam(t, h)
 	members := organizationsPath + "/" + first.ID + "/members"
-	expect(t, call(h, "PUT", members, `{"email":"b@example.invalid"}`), 200)
+	inviteAndJoin(t, h, first.ID)
 	var second catalog.Organization
 	raw := expect(t, call(h, "POST", organizationsPath, `{"name":"두 번째"}`), 200)
 	if err := json.Unmarshal([]byte(raw), &second); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, call(h, "PUT", organizationsPath+"/"+second.ID+"/members", `{"email":"b@example.invalid"}`), 200)
+	inviteAndJoin(t, h, second.ID)
 
 	register := func(n int, org string) string {
 		t.Helper()

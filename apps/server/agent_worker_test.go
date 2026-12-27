@@ -36,7 +36,7 @@ func mentionFixture(t *testing.T) (*server, catalog.Agent) {
 	login(t, h, "b", otherToken)
 	sqlExec(t, fixtureDB(t, h), "UPDATE workspaces SET organization_id=? WHERE id=?", team.ID, ws)
 	path := organizationsPath + "/" + team.ID
-	expect(t, call(h, "PUT", path+"/members", `{"email":"b@example.invalid"}`), 200)
+	inviteAndJoin(t, h, team.ID)
 	raw := expect(t, call(h, "POST", path+"/agents", `{"name":"편집자","model":"fake","baseURL":"https://model.example/v1","token":"test-model-token","prompt":"문장 다듬기"}`), 200)
 	var list struct {
 		Agents []catalog.Agent `json:"agents"`

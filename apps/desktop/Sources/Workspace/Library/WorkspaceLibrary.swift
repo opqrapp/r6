@@ -5,6 +5,8 @@ import Foundation
 final class WorkspaceLibrary {
     let api: AccountAPI
     private(set) var profile: AccountProfile
+    var invitations: [OrganizationInvitation] = []
+    var invitationFocus: InvitationFocus = .badge
     private let storage: AppStorage
     private let root: URL
     private let deniedKey: String

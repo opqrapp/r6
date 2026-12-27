@@ -60,7 +60,7 @@ private func joinDuringRefresh(_ guest: WorkspaceLibrary, owner: AccountAPI,
         guard let role = profile.organizationsByID[group]?.role else { throw SyncFailure.invalid }
         roles.append(role)
         if roles.count == 1 {
-            _ = try await owner.addOrganizationMember(profile.email, to: group)
+            _ = try await inviteAndJoin(owner, guest.api, group: group)
         }
     }
     let library = try WorkspaceLibrary(api: api, profile: guest.profile, offline: false, applicationSupport: root)

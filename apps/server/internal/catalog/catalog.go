@@ -32,6 +32,12 @@ var organizations string
 //go:embed agents.sql
 var agentsSchema string
 
+//go:embed invitations.sql
+var invitationsSchema string
+
+//go:embed invitation_message.sql
+var invitationMessageSchema string
+
 type Store struct{ db *sql.DB }
 
 func Open(root string) (*Store, error) {
@@ -91,7 +97,17 @@ func migrate(db *sql.DB) error {
 		if _, err = tx.Exec(agentsSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 5:
+		if _, err = tx.Exec(invitationsSchema); err != nil {
+			return err
+		}
+		fallthrough
+	case 6:
+		if _, err = tx.Exec(invitationMessageSchema); err != nil {
+			return err
+		}
+	case 7:
 	default:
 		return errors.New("unsupported catalog version")
 	}
@@ -137,6 +153,21 @@ func (s *Store) Login(ctx context.Context, sub, email, token string, now, expire
 	}
 	if err != nil {
 		return "", err
+	}
+	// Bind pre-signup invitations once. Login itself never enrolls a member.
+	if sub != "" && email != "" {
+		// A newly verified address may have been invited to an organization
+		// this user already belongs to. Do not leave a second route back in.
+		_, err = tx.ExecContext(ctx, `DELETE FROM organization_invitations WHERE email=?1 AND recipient_id IS NULL
+            AND organization_id IN (SELECT organization_id FROM memberships WHERE user_id=?2)`, email, id)
+		if err != nil {
+			return "", err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE organization_invitations SET recipient_id=?
+            WHERE email=? AND recipient_id IS NULL AND expires_at>?`, id, email, now.Unix())
+		if err != nil {
+			return "", err
+		}
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE expires_at<=? OR revoked_at IS NOT NULL", now.Unix()); err != nil {
 		return "", err

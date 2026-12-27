@@ -1,4 +1,5 @@
 """Exercise the actual offline tool on isolated SQLite and archive fixtures."""
+from contextlib import closing
 import fcntl
 import hashlib
 import json
@@ -133,16 +134,42 @@ class Migration(unittest.TestCase):
             db.execute("INSERT INTO grants VALUES(?,?,?,?, 'viewer')", (ORG, SPACE, USER, OTHER))
         db.close()
         target = self.root / "restored"
-        for version in (3, 4, 5):
-            if version >= 4:
-                db = sqlite3.connect(self.catalog)
-                with db:
-                    migration = "organizations.sql" if version == 4 else "agents.sql"
-                    db.executescript((folder / migration).read_text())
-                db.close()
+        for migration in (None, "organizations", "agents", "invitations", "invitation_message"):
+            if migration:
+                with closing(sqlite3.connect(self.catalog)) as db:
+                    db.executescript((folder / (migration + ".sql")).read_text())
             self.backup()
             self.tool("restore", self.archive, root=target, success=False)
             self.assertFalse(target.exists())
+
+    def test_restore_discards_invitations_and_rejects_missing_message_column(self):
+        self.tool(*self.mapping, "--apply")
+        folder = HERE.parent / "internal/catalog"
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            for migration in ("workspace_metadata", "sharing", "organizations", "agents", "invitations"):
+                db.executescript((folder / (migration + ".sql")).read_text())
+            db.execute("INSERT INTO organizations VALUES(?, 'team', NULL)", (OTHER,))
+            db.execute("INSERT INTO memberships VALUES(?, ?, 'admin')", (USER, OTHER))
+            db.execute("""INSERT INTO organization_invitations
+                          VALUES(?,?,?,NULL,'test@example.invalid',1,8888888888,'sent')""", (SPACE, OTHER, USER))
+        self.backup()
+        self.tool("restore", self.archive, root=self.root / "v6")
+        with closing(sqlite3.connect(self.catalog)) as db:
+            db.execute("PRAGMA user_version=7")
+        self.backup()
+        self.tool("restore", self.archive, root=self.root / "incomplete", success=False)
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            db.executescript((folder / "invitation_message.sql").read_text())
+            db.execute("UPDATE organization_invitations SET message='함께해요'")
+        self.backup()
+        self.tool("restore", self.archive, root=self.root / "v7")
+        for version in (6, 7):
+            with closing(sqlite3.connect(self.root / f"v{version}/v2/catalog.sqlite")) as db:
+                self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (version,))
+                self.assertIsNone(db.execute("SELECT 1 FROM organization_invitations").fetchone())
+                self.assertIsNone(db.execute("SELECT 1 FROM sessions").fetchone())
+        with closing(sqlite3.connect(self.catalog)) as db:
+            self.assertEqual(db.execute("SELECT message FROM organization_invitations").fetchall(), [("함께해요",)])
 
     def test_only_organization_admin_can_import(self):
         folder = HERE.parent / "internal/catalog"

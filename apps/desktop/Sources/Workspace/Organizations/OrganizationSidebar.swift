@@ -3,10 +3,14 @@ import AppKit
 final class OrganizationSidebar: NSView {
     weak var panel: NavigationSidebar?
     private weak var source: WorkspaceLibrary?
+    private(set) var received: [ReceivedInvitation] = []
     private(set) var branches: [OrganizationBranch] = []
     private var collapsed: Set<String> = []
     private var saving = false
     var draft: OrganizationDraft?
+    var composing: InvitationStart?
+    var invitationDrafts: [String: (email: String, message: String)] = [:]
+    weak var invitationLibrary: WorkspaceLibrary?
     private(set) var offline = false
 
     private let heading = ExplorerHeader(title: "조직 관리")
@@ -86,8 +90,24 @@ final class OrganizationSidebar: NSView {
         let resized = w != scroll.frame.width
         scroll.frame = NSRect(x: 0, y: top, width: w, height: height)
         tree.sizeLastColumnToFit()
-        if resized { resizeDraft() }
+        if resized {
+            resizeDraft()
+            if !received.isEmpty {
+                let rows = received.map { tree.row(forItem: $0) }.filter { $0 >= 0 }
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0
+                    tree.noteHeightOfRows(withIndexesChanged: IndexSet(rows))
+                }
+            }
+        }
         if keepVisible { tree.scrollRowToVisible(row) }
+    }
+
+    func revealInvitations() {
+        guard let first = received.first else { return }
+        expandList()
+        let row = tree.row(forItem: first)
+        if row >= 0 { tree.scrollRowToVisible(row) }
     }
 
     func title(for group: AccountOrganization) -> String {
@@ -120,7 +140,8 @@ final class OrganizationSidebar: NSView {
     // Hiding the panel releases rosters, but a typed draft belongs to this window.
     func suspend() {
         let pending = draft
-        clear()
+        dismissInvitation(keepingDraft: true)
+        clearRows()
         guard let pending else { return }
         if let input = pending.editor as? InlineNameEditor,
            !pending.editor.isBusy, input.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -131,16 +152,25 @@ final class OrganizationSidebar: NSView {
     }
 
     func clear() {
+        dismissInvitation(keepingDraft: false)
+        invitationDrafts.removeAll()
+        invitationLibrary = nil
+        clearRows()
+    }
+
+    private func clearRows() {
         draft = nil
         rememberCollapsed()
         for branch in branches { branch.reset() }
         branches = []
+        received = []
         source = nil
         tree.clear()
     }
 
     func configure(reload: Bool = false) {
         guard let panel, let library = panel.explorerLibrary else { return }
+        checkInvitationAccess(in: library)
         var dropped = false
         if let draft, draft.library !== library || draft.selectedOrganizationID != panel.organizationID ||
             draft.target.map({ !library.profile.organizations.contains($0.group) }) == true {
@@ -155,7 +185,9 @@ final class OrganizationSidebar: NSView {
             collapsed.removeAll()
         }
         let refreshAll = reload || source !== library || offline != library.offline
-        guard refreshAll || dropped || groups != list else { return }
+        let inbox = library.offline ? [] : library.invitations
+        let changed = received.map(\.invitation) != inbox
+        guard refreshAll || changed || dropped || groups != list else { return }
         rememberCollapsed()
         source = library
         offline = library.offline
@@ -163,6 +195,9 @@ final class OrganizationSidebar: NSView {
         notice.stringValue = offline ? "오프라인입니다. 연결 후 새로 고침을 눌러 주세요." : "소속된 조직이 없습니다."
 
         tree.update {
+            if changed {
+                received = inbox.map { ReceivedInvitation($0, sidebar: self) }
+            }
             for branch in branches where !list.contains(branch.group) { branch.reset() }
             var reads: [Task<Void, Never>] = []
             branches = list.map { group in
@@ -189,6 +224,16 @@ final class OrganizationSidebar: NSView {
         updateVisibility()
     }
 
+    func refreshPending(in library: WorkspaceLibrary) {
+        guard source === library, !library.offline, !offline, !saving, draft == nil, composing == nil,
+              panel?.controller?.visiblePanel == .organizations, heading.expanded else { return }
+        var previous: Task<Void, Never>?
+        for branch in branches where !branch.pending.isEmpty && tree.isItemExpanded(branch) && branch.reading == nil {
+            branch.read(library, after: previous, in: self, background: true)
+            previous = branch.reading
+        }
+    }
+
     func reloadMembers(of group: AccountOrganization, library: WorkspaceLibrary) {
         guard source === library, !offline, !library.offline,
               let branch = branch(for: group), !branch.personal else { return }
@@ -199,19 +244,33 @@ final class OrganizationSidebar: NSView {
     }
 
     func show(_ people: [OrganizationMember], in id: String, library: WorkspaceLibrary,
-              agents: Result<[OrganizationAgent], Error>? = nil) {
+              agents: Result<[OrganizationAgent], Error>? = nil,
+              invitations: Result<[OrganizationInvitation], Error>? = nil) {
         guard source === library, !offline, !library.offline,
               let branch = branches.first(where: { $0.group.id == id }), !branch.personal else { return }
         guard library.profile.organizations.contains(branch.group),
               people.contains(where: { $0.userID == library.api.userID && $0.role == branch.group.role }) else {
             if draft?.target?.group.id == id { draft = nil }
+            if composing?.group.id == id { dismissInvitation(keepingDraft: false) }
             showError("조직 권한이 바뀌었습니다. 새로 고침을 눌러 주세요.", in: branch)
             return
         }
         tree.update {
-            branch.replace(people, agents: agents)
+            branch.replace(people, agents: agents, invitations: invitations)
             tree.reloadItem(branch, reloadChildren: true)
         }
+    }
+
+    func updateInvitation(_ invitation: OrganizationInvitation?, replacing old: OrganizationInvitation?,
+                          in group: AccountOrganization, library: WorkspaceLibrary) {
+        guard source === library, let branch = branch(for: group), canManage(group) else { return }
+        guard branch.reading == nil, !branch.people.isEmpty else {
+            reloadMembers(of: group, library: library)
+            return
+        }
+        var list = branch.pending.map(\.invitation).filter { $0.id != old?.id && $0.id != invitation?.id }
+        if let invitation { list.insert(invitation, at: 0) }
+        show(members(in: group), in: group.id, library: library, invitations: .success(list))
     }
 
     func showError(_ message: String, in branch: OrganizationBranch) {
@@ -224,6 +283,7 @@ final class OrganizationSidebar: NSView {
     func setSaving(_ value: Bool) {
         saving = value
         create.isEnabled = !saving && !offline
+        for row in received { row.setEnabled(create.isEnabled) }
         refresh.isHidden = saving
         if saving { progress.startAnimation(nil) } else { progress.stopAnimation(nil) }
         tree.update { tree.reloadData() }

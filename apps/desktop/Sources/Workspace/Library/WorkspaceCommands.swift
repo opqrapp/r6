@@ -36,7 +36,16 @@ extension WorkspaceApplication: NSMenuItemValidation {
     func openFile(_ url: URL) {
         guard let library = current else { return }
         if !url.isFileURL {
-            if let link = DocumentLink(url) { openDocumentLink(link) }
+            if let link = InvitationLink(url) {
+                if let target = link.server, target != SyncServer.current {
+                    switchServer(to: target, forLink: true)
+                    return
+                }
+                library.invitationFocus = .link
+                if windows.isEmpty { openDefault() } else { refreshExplorer(library, manual: true) }
+            } else if let link = DocumentLink(url) {
+                openDocumentLink(link)
+            }
             return
         }
         if url.pathExtension.lowercased() == "r6" {

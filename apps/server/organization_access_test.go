@@ -28,14 +28,14 @@ func TestOrganizationMembershipReplacesDirectShares(t *testing.T) {
 		t.Fatal("document sharing created a membership")
 	}
 	expect(t, requestAs(h, otherToken, "GET", members, ""), 404)
-	expect(t, requestAs(h, otherToken, "PUT", members, `{"email":"b@example.invalid"}`), 404)
+	expect(t, requestAs(h, otherToken, "POST", organizationsPath+"/"+team.ID+"/invitations", `{"email":"b@example.invalid"}`), 404)
 	expect(t, requestAs(h, otherToken, "DELETE", members+"/"+b.UserID, ""), 404)
 	// A direct workspace grant hidden in the trash must also be replaced.
 	second := spaces + "/" + other
 	expect(t, call(h, "POST", second+"/changes", strings.ReplaceAll(seed, ws, other)), 200)
 	expect(t, call(h, "PUT", second+"/collaborators", shareRequest(b.Email, "viewer")), 200)
 	expect(t, call(h, "PATCH", second, `{"revision":0,"deleted":true}`), 200)
-	expect(t, call(h, "PUT", members, `{"email":"b@example.invalid"}`), 200)
+	inviteAndJoin(t, h, team.ID)
 	expect(t, requestAs(h, otherToken, "GET", spaces+"/"+view.ID+"/changes", ""), 404)
 	if got := guestWorkspace(t, h, otherToken); got.ID != ws || got.Role != "editor" ||
 		!got.Inherited || got.CanManage || got.DocumentID != "" || got.CanMigrateLocalV2 {
@@ -73,7 +73,7 @@ func TestOrganizationAccessAndRevocation(t *testing.T) {
 	team := createTeam(t, h)
 	members := organizationsPath + "/" + team.ID + "/members"
 	sqlExec(t, fixtureDB(t, h), "UPDATE workspaces SET organization_id=? WHERE id=?", team.ID, ws)
-	expect(t, call(h, "PUT", members, `{"email":"b@example.invalid"}`), 200)
+	inviteAndJoin(t, h, team.ID)
 	create := fmt.Sprintf(`{"organizationID":%q,"name":"새 공간","requestID":%q}`, team.ID, uid(99))
 	expect(t, requestAs(h, otherToken, "POST", spaces, create), 404)
 	expect(t, requestAs(h, otherToken, "GET", prefix, ""), 404) // Not published.
@@ -130,7 +130,7 @@ func TestOrganizationChangeRechecksSession(t *testing.T) {
 	login(t, h, "b", otherToken)
 	team := createTeam(t, h)
 	members := organizationsPath + "/" + team.ID + "/members"
-	finish := pendingUpload(t, h, testToken, "PUT", members, `{"email":"b@example.invalid"}`)
+	finish := pendingUpload(t, h, testToken, "POST", organizationsPath+"/"+team.ID+"/invitations", `{"email":"b@example.invalid"}`)
 	expect(t, call(h, "DELETE", "/v1/session", ""), 204)
 	finish(401)
 	expect(t, requestAs(h, otherToken, "GET", members, ""), 404)
@@ -142,7 +142,7 @@ func TestDeleteOrganizationProtectsActiveSpacesAndPreservesTrash(t *testing.T) {
 	login(t, h, "c", thirdToken)
 	team := createTeam(t, h)
 	path := organizationsPath + "/" + team.ID
-	expect(t, call(h, "PUT", path+"/members", `{"email":"b@example.invalid"}`), 200)
+	inviteAndJoin(t, h, team.ID)
 	create := fmt.Sprintf(`{"organizationID":%q,"name":"조직 자료","requestID":%q}`, team.ID, uid(42))
 	space := defaultResult(t, call(h, "POST", spaces, create))
 	base := spaces + "/" + space.ID

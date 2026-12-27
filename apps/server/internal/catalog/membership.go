@@ -51,12 +51,9 @@ type MembershipChange struct {
 	Workspaces map[string][]string // affected source IDs and their obsolete document aliases
 }
 
-// An addition takes a verified email. A removal takes a stable account ID.
-func (s *Store) ChangeMembership(ctx context.Context, actor, org, email, removeID string) (MembershipChange, error) {
-	var change MembershipChange
-	if (email == "") == (removeID == "") {
-		return change, ErrConflict
-	}
+// Only an invitation accepted by the recipient may add a membership.
+func (s *Store) RemoveMember(ctx context.Context, actor, org, removeID string) (MembershipChange, error) {
+	change := MembershipChange{UserID: removeID}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return change, err
@@ -65,16 +62,10 @@ func (s *Store) ChangeMembership(ctx context.Context, actor, org, email, removeI
 	if err := authorizeOrganizationChange(ctx, tx, actor, org, actor == removeID); err != nil {
 		return change, err
 	}
-	if removeID == "" {
-		change.UserID, err = addMember(ctx, tx, org, email)
-	} else {
-		change.UserID = removeID
-		err = removeMember(ctx, tx, org, removeID)
-	}
-	if err != nil {
+	if err := removeMember(ctx, tx, org, removeID); err != nil {
 		return change, err
 	}
-	change.Workspaces, err = replaceGrants(ctx, tx, org, change.UserID, removeID != "")
+	change.Workspaces, err = replaceGrants(ctx, tx, org, removeID, true)
 	if err != nil {
 		return change, err
 	}
@@ -87,29 +78,25 @@ func (s *Store) ChangeMembership(ctx context.Context, actor, org, email, removeI
 	return change, tx.Commit()
 }
 
-func addMember(ctx context.Context, tx *sql.Tx, org, email string) (string, error) {
-	user, err := recipient(ctx, tx, email)
-	if err != nil {
-		return "", err
-	}
+func addMember(ctx context.Context, tx *sql.Tx, org, user string) error {
 	var count int
 	var duplicate bool
-	err = tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE user_id=?)
+	err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER(WHERE user_id=?)
         FROM memberships WHERE organization_id=?`, user, org).Scan(&count, &duplicate)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if duplicate {
-		return "", ErrConflict
+		return ErrConflict
 	}
 	if count >= MaxMembers {
-		return "", ErrLimit
+		return ErrLimit
 	}
 	if err := membershipCapacity(ctx, tx, user); err != nil {
-		return "", err
+		return err
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO memberships(user_id,organization_id,role) VALUES(?,?,'member')", user, org)
-	return user, err
+	return err
 }
 
 func removeMember(ctx context.Context, tx *sql.Tx, org, user string) error {

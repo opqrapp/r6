@@ -55,7 +55,7 @@ def files(root):
 
 def check_catalog(db):
     version, = db.execute("PRAGMA user_version").fetchone()
-    require(version in (1, 2, 3, 4, 5), "카탈로그 버전 오류")
+    require(version in (1, 2, 3, 4, 5, 6, 7), "카탈로그 버전 오류")
     if version >= 2:
         db.execute("SELECT workspace_id, display_name, deleted, revision FROM workspace_metadata LIMIT 0")
     if version >= 3:
@@ -66,7 +66,21 @@ def check_catalog(db):
     if version >= 5:
         db.execute("""SELECT id, organization_id, revision, name, base_url, model, prompt, sealed_token
                       FROM organization_agents LIMIT 0""")
+    if version >= 6:
+        db.execute("""SELECT id, organization_id, inviter_id, recipient_id, email, created_at, expires_at, mail_status
+                      FROM organization_invitations LIMIT 0""")
+    if version >= 7:
+        db.execute("SELECT message FROM organization_invitations LIMIT 0")
     return version
+
+
+def revoke_restored_access(db):
+    # A later logout, cancellation or decline may be missing in this backup.
+    db.execute("DELETE FROM sessions")
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 6:
+        db.execute("DELETE FROM organization_invitations")
+        require(db.execute("SELECT 1 FROM organization_invitations LIMIT 1").fetchone() is None, "초대 폐기 실패")
+    require(db.execute("SELECT 1 FROM sessions LIMIT 1").fetchone() is None, "세션 폐기 실패")
 
 
 def sharing_bytes(db, grants):
@@ -238,8 +252,7 @@ def restore(target, channel, archive):
                     LEFT JOIN legacy_bindings b ON w.id=b.workspace_id"""):
                 require(ID.fullmatch(space), "공간 ID 오류")
                 check_space(v2 / space, published=old is not None, sharing=sharing, restoring=True)
-            # Login attempts only live in memory. Restored devices must sign in again.
-            db.execute("DELETE FROM sessions")
+            revoke_restored_access(db)
         copy.rename(target)
 
 

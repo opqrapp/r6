@@ -46,6 +46,7 @@ type server struct {
 	catalog               *catalog.Store
 	google                *auth.Google
 	agentModels           *agents.Client
+	sendInvitationMail    func(context.Context, catalog.Invitation) error
 	agentWork             chan string
 	agentScan             chan struct{}
 	worktreeKey, probeKey string
@@ -86,6 +87,7 @@ func main() {
 		}
 	}
 	if *activated {
+		handler.configureInvitationMail()
 		handler.probeKey = os.Getenv("R6_PROBE_TOKEN")
 		if !validToken(handler.probeKey) || *config == "" {
 			log.Fatal("set R6_PROBE_TOKEN and -google-oauth")
@@ -172,7 +174,7 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	}
 	const members = "/v1/organizations/{organization}/members"
 	s.mux.HandleFunc("GET "+members, s.listOrganizationMembers)
-	s.mux.HandleFunc("PUT "+members, s.changeOrganization)
+	s.registerInvitations()
 	s.mux.HandleFunc("DELETE "+members+"/{member}", s.changeOrganization)
 	s.mux.HandleFunc("GET /v1/workspaces", s.list)
 	s.mux.HandleFunc("POST /v1/workspaces", s.register)

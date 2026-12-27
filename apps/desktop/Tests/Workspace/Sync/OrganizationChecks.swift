@@ -11,7 +11,7 @@ func checkOrganizationManagement(owner: WorkspaceLibrary, directory: URL) async 
     let member = OrganizationMember(userID: profile.userID, email: profile.email, role: "member")
     guard try await owner.api.organizationMembers(personal) == [admin] else { throw SyncFailure.invalid }
     try await expectOrganizationIssue { try await owner.api.deleteOrganization(personal) }
-    try await expectOrganizationIssue { _ = try await owner.api.addOrganizationMember(member.email, to: personal) }
+    try await expectOrganizationIssue { _ = try await owner.api.inviteOrganizationMember(member.email, to: personal) }
     try await expectOrganizationIssue { _ = try await owner.api.createOrganization(name: " ") }
 
     let group = try await owner.api.createOrganization(name: "  공동 연구  ".decomposedStringWithCanonicalMapping)
@@ -20,9 +20,7 @@ func checkOrganizationManagement(owner: WorkspaceLibrary, directory: URL) async 
         throw WorkspaceIssue("새 조직의 관리자 권한이 프로필에 반영되지 않았습니다.")
     }
     try await expectOrganizationIssue { _ = try await owner.api.createOrganization(name: group.name) }
-    let unknown = try await expectOrganizationIssue {
-        _ = try await owner.api.addOrganizationMember("unknown@example.invalid", to: group.id)
-    }
+    try await checkInvitations(owner: owner.api, member: api, group: group.id)
     try await expectOrganizationIssue { try await owner.api.leaveOrganization(group.id) }
     let opened = try await owner.create(name: "연구 노트", organizationID: group.id)
     try await expectOrganizationIssue { try await owner.api.deleteOrganization(group.id) }
@@ -32,14 +30,14 @@ func checkOrganizationManagement(owner: WorkspaceLibrary, directory: URL) async 
     }
     try await expectOrganizationIssue { _ = try await api.organizationMembers(group.id) }
 
-    let roster = try await owner.api.addOrganizationMember("  \(member.email.uppercased()) ", to: group.id)
+    let roster = try await inviteAndJoin(owner.api, api, group: group.id)
     try await other.refresh()
     guard roster.count == 2, roster.contains(member), roster.contains(admin),
           try await api.organizationMembers(group.id) == roster,
           other.profile.organizations.contains(where: { $0.id == group.id && $0.role == "member" }) else {
         throw WorkspaceIssue("조직 멤버 명단과 현재 소속이 일치하지 않습니다.")
     }
-    try await expectOrganizationIssue { _ = try await owner.api.addOrganizationMember(member.email, to: group.id) }
+    try await expectOrganizationIssue { _ = try await owner.api.inviteOrganizationMember(member.email, to: group.id) }
     try await checkMemberPermissions(other, in: group.id, admin: admin.userID)
     if sync {
         try await checkOrganizationEditor(opened, owner: owner, other: other)
@@ -76,7 +74,7 @@ func checkOrganizationManagement(owner: WorkspaceLibrary, directory: URL) async 
     } catch AccountError.notFound {}
 
     if sync { try await checkOrganizationPresence(opened, owner: owner, other: other) }
-    _ = try await owner.api.addOrganizationMember(member.email, to: group.id)
+    _ = try await inviteAndJoin(owner.api, api, group: group.id)
     try await api.leaveOrganization(group.id)
     guard try await owner.api.organizationMembers(group.id) == [admin], try await api.me() == profile else {
         throw WorkspaceIssue("조직을 나간 뒤에도 멤버십이 남았습니다.")
@@ -88,10 +86,10 @@ func checkOrganizationManagement(owner: WorkspaceLibrary, directory: URL) async 
     try await owner.moveToTrash(space)
     try await owner.api.deleteOrganization(group.id)
     let deleted = try await expectOrganizationIssue {
-        _ = try await owner.api.addOrganizationMember(member.email, to: group.id)
+        _ = try await owner.api.inviteOrganizationMember(member.email, to: group.id)
     }
-    guard unknown.localizedDescription.contains("계정"), deleted.localizedDescription.contains("조직") else {
-        throw WorkspaceIssue("멤버 추가 실패 안내에 찾지 못한 계정이나 조직이 빠졌습니다.")
+    guard deleted.localizedDescription.contains("조직") else {
+        throw WorkspaceIssue("삭제된 조직의 초대 실패 안내가 없습니다.")
     }
     try await owner.refresh()
     guard !owner.profile.organizations.contains(group), owner.choices.allSatisfy({ $0.organizationID != group.id }),
@@ -221,7 +219,7 @@ private func checkRejoinDuringProfileSave(_ member: WorkspaceLibrary, owner: Acc
             guard profile.organizationsByID[groupID] == nil,
                   !current.copies.contains(where: { $0.remoteID == workspace }) else { throw SyncFailure.invalid }
             // Another window confirms the new membership before the earlier save returns.
-            _ = try await owner.addOrganizationMember(profile.email, to: groupID)
+            _ = try await inviteAndJoin(owner, member.api, group: groupID)
             try await current.refreshForAccessCheck()
         }
         let library = try WorkspaceLibrary(api: api, profile: member.profile, offline: false)
@@ -277,7 +275,7 @@ private func checkReinvitedViewerCache(_ member: WorkspaceLibrary, owner: Accoun
           !offline.copies.contains(where: { $0.remoteID == workspace }) else {
         throw WorkspaceIssue("목록 저장 실패 후 재초대된 열람 창 또는 오프라인 사본의 권한이 다릅니다.")
     }
-    _ = try await owner.addOrganizationMember(member.profile.email, to: groupID)
+    _ = try await inviteAndJoin(owner, member.api, group: groupID)
     try await library.refresh()
     let restored = try WorkspaceLibrary(api: member.api, profile: library.profile, offline: true)
     guard restored.copies.first(where: { $0.remoteID == workspace })?.access?.inherited == true else {

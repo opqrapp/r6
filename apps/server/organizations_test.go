@@ -74,7 +74,7 @@ func TestOrganizationMembershipLifecycle(t *testing.T) {
 		t.Fatal(got)
 	}
 	for _, try := range []struct{ method, path, body string }{
-		{"GET", members, ""}, {"PUT", members, invite}, {"DELETE", members + "/" + a.UserID, ""}, {"DELETE", path, ""},
+		{"GET", members, ""}, {"POST", path + "/invitations", invite}, {"DELETE", members + "/" + a.UserID, ""}, {"DELETE", path, ""},
 	} {
 		raw := expect(t, requestAs(h, otherToken, try.method, try.path, try.body), 404)
 		if strings.Contains(raw, team.Name) || strings.Contains(raw, a.Email) {
@@ -82,7 +82,8 @@ func TestOrganizationMembershipLifecycle(t *testing.T) {
 		}
 	}
 	want := []catalog.OrganizationMember{admin, {UserID: b.UserID, Email: b.Email, Role: "member"}}
-	if got := organizationPeople(t, call(h, "PUT", members, invite)); !slices.Equal(got, want) {
+	inviteAndJoin(t, h, team.ID)
+	if got := organizationPeople(t, call(h, "GET", members, "")); !slices.Equal(got, want) {
 		t.Fatal(got)
 	}
 	h = serve(t, root)
@@ -96,19 +97,19 @@ func TestOrganizationMembershipLifecycle(t *testing.T) {
 		organizationRole(t, h, thirdToken, team.ID, true, true) != "" {
 		t.Fatal("new or legacy profile returned the wrong role")
 	}
-	expect(t, call(h, "PUT", members, invite), 409)
+	expect(t, call(h, "POST", path+"/invitations", invite), 409)
 	expect(t, call(h, "DELETE", members+"/"+a.UserID, ""), 403)
 	expect(t, call(h, "DELETE", members+"/"+c.UserID, ""), 404)
-	expect(t, requestAs(h, otherToken, "PUT", members, `{"email":"c@example.invalid"}`), 403)
+	expect(t, requestAs(h, otherToken, "POST", organizationsPath+"/"+team.ID+"/invitations", `{"email":"c@example.invalid"}`), 403)
 	expect(t, requestAs(h, otherToken, "DELETE", path, ""), 403)
 	expect(t, requestAs(h, otherToken, "DELETE", members+"/"+a.UserID, ""), 403)
 	expect(t, requestAs(h, otherToken, "DELETE", members+"/"+b.UserID, ""), 204)
 	expect(t, requestAs(h, otherToken, "GET", members, ""), 404)
-	expect(t, call(h, "PUT", members, invite), 200)
+	inviteAndJoin(t, h, team.ID)
 	if got := organizationPeople(t, call(h, "DELETE", members+"/"+b.UserID, "")); len(got) != 1 || got[0] != admin {
 		t.Fatal("wrong roster after removal", got)
 	}
-	expect(t, call(h, "PUT", members, invite), 200)
+	inviteAndJoin(t, h, team.ID)
 	expect(t, call(h, "DELETE", path, ""), 204)
 	for _, token := range []string{testToken, otherToken} {
 		if organizationRole(t, h, token, team.ID, true, true) != "" {
@@ -129,7 +130,7 @@ func TestOrganizationInputAndPersonalProtection(t *testing.T) {
 	const invite = `{"email":"b@example.invalid"}`
 	expect(t, requestAs(h, "", "POST", organizationsPath, `{"name":"팀"}`), 401)
 	expect(t, call(h, "GET", personal+"/members", ""), 200)
-	expect(t, call(h, "PUT", personal+"/members", invite), 403)
+	expect(t, call(h, "POST", personal+"/invitations", invite), 403)
 	expect(t, call(h, "DELETE", personal+"/members/"+a.UserID, ""), 403)
 	expect(t, call(h, "DELETE", personal, ""), 403)
 	expect(t, call(h, "POST", organizationsPath, `{"name":"개인"}`), 409)
@@ -142,19 +143,22 @@ func TestOrganizationInputAndPersonalProtection(t *testing.T) {
 	members := path + "/members"
 	expect(t, call(h, "POST", organizationsPath, `{"name":"편집팀"}`), 409)
 	expect(t, call(h, "GET", members+"?other=1", ""), 400)
-	expect(t, call(h, "PUT", organizationsPath+"/invalid/members", invite), 400)
+	expect(t, call(h, "POST", organizationsPath+"/invalid/invitations", invite), 400)
 	expect(t, call(h, "DELETE", members+"/invalid", ""), 400)
 	expect(t, call(h, "DELETE", path, "{}"), 400)
 	for _, body := range []string{"{}", `{"email":"a b@x"}`, `{"email":"b@@x"}`, `{"email":"no-address"}`,
 		`{"role":"admin","email":"b@example.invalid"}`, `{"userID":"member","email":"b@example.invalid"}`} {
-		expect(t, call(h, "PUT", members, body), 400)
+		expect(t, call(h, "POST", path+"/invitations", body), 400)
 	}
-	expect(t, call(h, "PUT", members, `{"email":"nobody@example.invalid"}`), 404)
+	expect(t, call(h, "POST", path+"/invitations", `{"email":"nobody@example.invalid"}`), 200)
 	db := fixtureDB(t, h)
 	sqlExec(t, db, "UPDATE users SET email_verified=0 WHERE id=?", b.UserID)
-	expect(t, call(h, "PUT", members, invite), 404)
+	expect(t, call(h, "POST", path+"/invitations", invite), 200)
+	if len(incoming(t, h, otherToken)) != 0 {
+		t.Fatal("unverified account received invitation")
+	}
 	sqlExec(t, db, "UPDATE users SET email=?,email_verified=1", b.Email)
-	expect(t, call(h, "PUT", members, invite), 409)
+	expect(t, call(h, "POST", path+"/invitations", invite), 409)
 	sqlExec(t, db, "INSERT INTO memberships VALUES(?,?,'admin')", b.UserID, team.ID)
 	expect(t, call(h, "DELETE", members+"/"+b.UserID, ""), 403)
 	expect(t, requestAs(h, otherToken, "DELETE", members+"/"+a.UserID, ""), 403)
