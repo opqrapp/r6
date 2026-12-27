@@ -5,7 +5,6 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
     private static let dragType = NSPasteboard.PasteboardType("com.opqrapp.r6.pin")
     private(set) var items: [SidebarDestination] = []
     private var current: SidebarTarget?
-    private var narrow = false
     weak var panel: NavigationSidebar?
 
     init() {
@@ -17,7 +16,8 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         headerView = nil
         style = .fullWidth
         backgroundColor = .clear
-        intercellSpacing = NSSize(width: 0, height: 0)
+        intercellSpacing = .zero
+        rowHeight = SidebarLayout.rowHeight
         allowsEmptySelection = true
         setAccessibilityLabel("바로가기")
         dataSource = self
@@ -30,12 +30,11 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
 
     required init?(coder: NSCoder) { nil }
 
-    func show(_ items: [SidebarDestination], current: SidebarTarget?, narrow: Bool) {
-        guard self.items != items || self.current != current || self.narrow != narrow else { return }
+    func show(_ items: [SidebarDestination], current: SidebarTarget?) {
+        guard self.items != items || self.current != current else { return }
         let keep = item(at: selectedRow)?.target
         self.items = items
         self.current = current
-        self.narrow = narrow
         reloadData()
         if let index = items.firstIndex(where: { $0.target == keep }) {
             selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
@@ -91,18 +90,13 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
     override func frameOfCell(atColumn column: Int, row: Int) -> NSRect {
         var frame = super.frameOfCell(atColumn: column, row: row)
         guard column == 0, items.indices.contains(row) else { return frame }
-        frame.origin.x = SidebarLayout.leading + SidebarLayout.indent
-        frame.size.width = max(0, bounds.width - SidebarLayout.leading - frame.minX)
+        frame.origin.x = SidebarLayout.leading
+        frame.size.width = max(0, bounds.width - 8 - frame.minX)
         return frame
     }
 
     func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
         SidebarRowView()
-    }
-
-    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        if narrow && !items[row].path.isEmpty { return 41 }
-        return SidebarLayout.rowHeight
     }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {

@@ -9,6 +9,13 @@ func clearNavigationHistory(_ store: WorkspaceStore) {
 
 @MainActor
 func checkWorkspaceNavigationWindow() async throws {
+    let defaults = UserDefaults.standard
+    let keys = ["r6.explorer.pinsOpen", "r6.explorer.pinsFirst", "r6.explorer.pinHeight", "r6.explorer.treeClosed"]
+    let saved = keys.map { defaults.object(forKey: $0) }
+    for key in keys { defaults.removeObject(forKey: key) }
+    defer {
+        for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+    }
     try checkWorkspaceExplorerMenus()
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -138,7 +145,7 @@ private func checkNavigationRail(_ controller: WorkspaceWindow) {
     checkActive(rail.explorer)
     let frames = buttons.map { $0.convert($0.bounds, to: nil) }
     precondition(frames[0].minY >= frames[1].maxY && frames[1].minY >= frames[2].maxY)
-    precondition(rail.convert(rail.bounds, to: nil).maxX <= panel.convert(panel.bounds, to: nil).minX)
+    precondition(panel.convert(panel.bounds, to: nil).maxX <= rail.convert(rail.bounds, to: nil).minX)
     let width = controller.detail.bounds.width
     rail.explorer.performClick(nil)
     checkActive(nil)
@@ -162,32 +169,31 @@ private func checkNavigationRail(_ controller: WorkspaceWindow) {
 @MainActor
 private func checkPinHeader(_ controller: WorkspaceWindow) {
     let panel = controller.panel
-    let header = panel.subviews.compactMap { $0 as? NSButton }.first { $0.title == "바로가기" }!
-    let arrow = panel.subviews.compactMap { $0 as? NSImageView }.first!
-    let hint = panel.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue.contains("⋯에서 추가") }!
-    let frame = header.frame
-    let point = NSPoint(x: arrow.frame.midX, y: arrow.frame.midY)
+    let panes = panel.explorer
+    let header = panes.pinHeader
     let selected = panel.tree.selection
     let editor = controller.editor
-    precondition(!header.isHidden && !arrow.isHidden && !hint.isHidden && panel.search.isHidden)
-    precondition(panel.bounds.maxX - point.x == SidebarTree.disclosureInset)
-    precondition(panel.hitTest(panel.convert(point, to: panel.superview)) === header)
+    precondition(!header.isHidden && !header.expanded && panes.hint.isHidden && panel.search.isHidden)
+    let point = NSPoint(x: 13, y: header.frame.midY)
+    precondition(panes.hitTest(panes.convert(point, to: panes.superview)) === header)
     header.performClick(nil)
     panel.layoutSubtreeIfNeeded()
-    precondition(hint.isHidden && !header.isHidden && header.frame == frame)
-    controller.toggleCurrentPin(nil)
+    precondition(!panes.hint.isHidden && header.expanded)
+    let frame = header.frame
+    header.performClick(nil)
+    panes.star.performClick(nil)
     panel.layoutSubtreeIfNeeded()
-    precondition(!panel.list.isHiddenOrHasHiddenAncestor && hint.isHidden && header.frame == frame)
+    precondition(!panel.list.isHiddenOrHasHiddenAncestor && panes.hint.isHidden && header.frame == frame)
     header.performClick(nil)
     precondition(panel.list.isHiddenOrHasHiddenAncestor && !panel.tree.isHidden)
     controller.quickMove(nil)
-    precondition(arrow.isHidden && hint.isHidden)
+    precondition(header.isHiddenOrHasHiddenAncestor)
     panel.cancel()
-    precondition(!arrow.isHidden && panel.list.isHiddenOrHasHiddenAncestor)
+    precondition(!header.isHiddenOrHasHiddenAncestor && panel.list.isHiddenOrHasHiddenAncestor)
     header.performClick(nil)
     controller.toggleCurrentPin(nil)
     panel.layoutSubtreeIfNeeded()
-    precondition(panel.pins.isEmpty && !header.isHidden && !hint.isHidden && header.frame == frame)
+    precondition(panel.pins.isEmpty && !header.isHidden && !panes.hint.isHidden && header.frame == frame)
     precondition(panel.tree.selection == selected && controller.editor === editor)
 
     let many = (0..<20).map { index in

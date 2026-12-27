@@ -20,7 +20,7 @@ func checkOrganizationSidebar(_ app: WorkspaceApplication, owner: WorkspaceWindo
     owner.rail.organizations.performClick(nil)
     window.contentView?.layoutSubtreeIfNeeded()
     guard owner.visiblePanel == .organizations, owner.rail.organizations.state == .on,
-          !view.isHidden, panel.tree.isHidden, panel.search.isHidden, view.create.isEnabled else {
+          !view.isHidden, panel.tree.isHiddenOrHasHiddenAncestor, panel.search.isHidden, view.create.isEnabled else {
         throw WorkspaceIssue("조직 관리 패널이 열리지 않았습니다.")
     }
     try await checkOrganizationTree(owner, library: library, teams: [previous, other])

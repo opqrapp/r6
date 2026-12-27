@@ -118,6 +118,7 @@ extension WorkspaceWindow {
     func revealDocument(_ id: String) {
         temporarilyRevealed = false
         panel.show(.pins)
+        panel.explorer.setOpen(panel.explorer.treeHeader, true)
         sidebarItem?.isCollapsed = false
         panel.list.deselectAll(nil)
         panel.layoutSubtreeIfNeeded()

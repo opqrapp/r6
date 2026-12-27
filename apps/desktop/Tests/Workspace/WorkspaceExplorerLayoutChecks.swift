@@ -13,52 +13,114 @@ func checkExplorerLayout(_ panel: NavigationSidebar) {
     panel.tree.reload([doc], currentID: doc.id, selectID: doc.id)
     panel.update([SidebarDestination(target: .document(doc.id), documentID: doc.id, title: doc.name, path: "")])
     panel.render()
-    panel.window?.contentView?.layoutSubtreeIfNeeded()
+    let panes = panel.explorer
+    panes.setOpen(panes.treeHeader, true)
+    panes.setOpen(panes.pinHeader, true)
+    panel.window!.contentView!.layoutSubtreeIfNeeded()
 
     let tree = panel.tree.tree
     func frame(_ view: NSView) -> NSRect { view.convert(view.bounds, to: panel) }
     func cell(_ row: Int) -> SidebarCell {
         tree.view(atColumn: 0, row: row, makeIfNecessary: true) as! SidebarCell
     }
-    func checkDivider(in view: NSView, below previous: NSView, above next: NSView, gap: CGFloat) {
-        let line = view.subviews.compactMap { $0 as? NSBox }.first { $0.boxType == .separator }!
-        let bottom = frame(previous).maxY
-        precondition(frame(next).minY - bottom == gap)
-        precondition(frame(line).minX == 16 && frame(line).maxX == panel.bounds.width - 16)
-        precondition(!line.isHiddenOrHasHiddenAncestor && abs(frame(line).midY - bottom - gap / 2) <= 0.5)
-    }
     func checkRow(_ view: NSView, title: String, iconX: CGFloat) {
         view.layoutSubtreeIfNeeded()
         let icon = view.subviews.compactMap { $0 as? NSImageView }.first!
         let label = view.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == title }!
         precondition(!view.isHiddenOrHasHiddenAncestor && icon.image != nil)
-        precondition(frame(view).height == 26 && frame(icon).minX == iconX && frame(label).minX == iconX + 24)
-        if iconX == 16 {
-            precondition(label.font == .systemFont(ofSize: 13, weight: .semibold) && label.textColor == .labelColor)
-        }
+        precondition(frame(view).height == 22 && frame(icon).minX == iconX && frame(label).minX == iconX + 20)
     }
 
-    let header = panel.subviews.compactMap { $0 as? SidebarCell }.first!
-    let button = panel.subviews.compactMap { $0 as? NSButton }.first { $0.title == "바로가기" }!
     let pin = panel.list.view(atColumn: 0, row: 0, makeIfNecessary: true)!
-    checkRow(header, title: "바로가기", iconX: 16)
-    checkRow(pin, title: doc.name, iconX: 29)
-    checkRow(cell(0), title: personal.name, iconX: 16)
-    checkRow(cell(1), title: space.name, iconX: 29)
-    checkRow(cell(2), title: doc.name, iconX: 42)
-    checkRow(cell(3), title: team.name, iconX: 16)
-    precondition(frame(pin).minY == frame(header).maxY)
-    precondition(frame(cell(1)).minY == frame(cell(0)).maxY)
-    checkDivider(in: panel, below: pin, above: cell(0), gap: 12)
-    checkDivider(in: tree.rowView(atRow: 3, makeIfNecessary: true)!, below: cell(2), above: cell(3), gap: 8)
-    let arrow = tree.convert(tree.frameOfOutlineCell(atRow: 3), to: panel)
-    precondition(abs(arrow.midY - frame(cell(3)).midY) <= 0.5)
+    checkRow(pin, title: doc.name, iconX: 25)
+    checkRow(cell(0), title: personal.name, iconX: 25)
+    checkRow(cell(1), title: space.name, iconX: 35)
+    checkRow(cell(2), title: doc.name, iconX: 45)
+    checkRow(cell(3), title: team.name, iconX: 25)
+    precondition(frame(pin).minY == frame(panes.pinHeader).maxY)
+    precondition(frame(cell(0)).minY == frame(panes.treeHeader).maxY)
+    for row in 1...3 { precondition(frame(cell(row)).minY == frame(cell(row - 1)).maxY) }
+    let arrow = tree.convert(tree.frameOfOutlineCell(atRow: 1), to: panel)
+    precondition(abs(arrow.midY - frame(cell(1)).midY) <= 0.5 && arrow.maxX <= frame(cell(1)).minX)
+    checkExplorerGestures(panes)
 
-    button.performClick(nil)
     panel.tree.activate(row: 0, openFile: false)
     panel.layoutSubtreeIfNeeded()
-    precondition(panel.list.isHiddenOrHasHiddenAncestor && tree.numberOfRows == 2)
-    checkDivider(in: panel, below: header, above: cell(0), gap: 12)
-    checkDivider(in: tree.rowView(atRow: 1, makeIfNecessary: true)!, below: cell(0), above: cell(1), gap: 8)
-    print("바로가기와 조직 제목·하위 항목 정렬, 구분선과 접기 간격 통과")
+    precondition(tree.numberOfRows == 2 && frame(cell(1)).minY == frame(cell(0)).maxY)
+    print("조직·공간·문서와 바로가기 정렬, 패널 접기·이동·높이 복원 통과")
+}
+
+@MainActor
+private func checkExplorerGestures(_ panes: ExplorerPanes) {
+    let header = panes.pinHeader
+    let divider = panes.divider
+    let scroll = panes.list.enclosingScrollView!
+    let window = panes.window!
+    let focus = window.firstResponder
+    let selection = panes.tree.selection
+    let original = scroll.frame.height
+    let tree = panes.tree.tree
+    let root = tree.item(atRow: 0) as! SidebarOrganization
+    let expand = panes.tree.onExpand
+    let collapse = panes.tree.onCollapse
+    panes.tree.onExpand = { _ in preconditionFailure("패널 조작이 워크스페이스를 다시 읽음") }
+    panes.tree.onCollapse = { _ in preconditionFailure("패널 조작이 트리 가지를 접음") }
+    defer {
+        panes.tree.onExpand = expand
+        panes.tree.onCollapse = collapse
+    }
+    func mouse(_ type: NSEvent.EventType, _ y: CGFloat) -> NSEvent {
+        let point = panes.convert(NSPoint(x: 36, y: y), to: nil)
+        return NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                 clickCount: 1, pressure: 1)!
+    }
+
+    precondition(!header.isFirst && !divider.isHidden && original == 88)
+    let start = divider.frame.midY
+    divider.mouseDown(with: mouse(.leftMouseDown, start))
+    divider.mouseDragged(with: mouse(.leftMouseDragged, start - 35))
+    panes.layoutSubtreeIfNeeded()
+    precondition(scroll.frame.height == original + 35)
+    divider.cancelOperation(nil)
+    panes.layoutSubtreeIfNeeded()
+    precondition(scroll.frame.height == original)
+    divider.mouseDown(with: mouse(.leftMouseDown, start))
+    divider.mouseDragged(with: mouse(.leftMouseDragged, start - 22))
+    divider.mouseUp(with: mouse(.leftMouseUp, start - 22))
+    panes.layoutSubtreeIfNeeded()
+    precondition(scroll.frame.height == original + 22)
+
+    let target = panes.treeHeader.frame.midY
+    header.mouseDown(with: mouse(.leftMouseDown, header.frame.midY))
+    header.mouseDragged(with: mouse(.leftMouseDragged, target))
+    panes.layoutSubtreeIfNeeded()
+    precondition(!header.isFirst && header.frame.minY > target)
+    header.mouseUp(with: mouse(.leftMouseUp, target))
+    panes.layoutSubtreeIfNeeded()
+    precondition(header.isFirst && header.frame.minY == 0 && scroll.frame.height == original + 22)
+    precondition(window.firstResponder === focus)
+    header.performClick(nil)
+    panes.layoutSubtreeIfNeeded()
+    precondition(divider.isHidden && scroll.isHidden && panes.treeHeader.frame.minY == 23)
+    panes.treeHeader.performClick(nil)
+    panes.layoutSubtreeIfNeeded()
+    precondition(panes.tree.isHidden && !header.isHidden && !panes.treeHeader.isHidden)
+    let copy = ExplorerPanes(name: "복원")
+    precondition(copy.pinHeader.isFirst && !copy.pinHeader.expanded && !copy.treeHeader.expanded)
+    copy.setOpen(copy.treeHeader, true)
+    copy.setOpen(copy.pinHeader, true)
+    copy.update(panes.list.items, current: nil)
+    copy.layoutSubtreeIfNeeded()
+    precondition(copy.list.enclosingScrollView!.frame.height == original + 22)
+
+    panes.treeHeader.performClick(nil)
+    header.performClick(nil)
+    panes.layoutSubtreeIfNeeded()
+    precondition(tree.isItemExpanded(root) && panes.tree.selection == selection && tree.numberOfRows == 4)
+    precondition(scroll.frame.height == original + 22)
+    precondition(divider.accessibilityPerformDecrement())
+    header.onMove?()
+    panes.layoutSubtreeIfNeeded()
+    precondition(!header.isFirst && scroll.frame.height == original)
 }
