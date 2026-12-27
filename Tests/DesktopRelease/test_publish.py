@@ -19,6 +19,7 @@ PROD = "desktop-v0.1.0"
 FINAL = "desktop-v0.2.0"
 BETA = "desktop-v0.2.0-beta.10"
 PREVIOUS = "desktop-v0.2.0-beta.9"
+SIGNATURE = "a" * 86 + "=="
 
 
 def feed_name(tag):
@@ -41,6 +42,8 @@ def release(tag, uploaded=False, legacy=False):
     names = [package.archive_name(tag), "SHA256SUMS", feed_name(tag)] if uploaded else []
     if uploaded and not legacy:
         names.append(package.installer_name(tag))
+        if feed_name(tag) == "preview.xml":
+            names.append(package.SUMS_SIGNATURE)
     return {"tag_name": tag, "draft": False, "prerelease": "-beta." in tag,
             "assets": [{"name": name, "state": "uploaded", "size": 3} for name in names]}
 
@@ -56,11 +59,13 @@ class Publish(unittest.TestCase):
         self.manifest = (f"{hashlib.sha256(b'zip').hexdigest()}  {self.name}\n"
                          f"{hashlib.sha256(b'pkg').hexdigest()}  {self.installer}\n")
         (package.ASSETS / "SHA256SUMS").write_text(self.manifest)
+        (package.ASSETS / package.SUMS_SIGNATURE).write_text(SIGNATURE)
         (package.ASSETS / "preview.xml").write_bytes(feed(BETA, 12))
         self.current = release(BETA)
         self.releases = [release("server-v1.0.0", True), self.current, release(PROD, True, legacy=True),
                          release(OLD_BETA, True), release(PREVIOUS, True), release("desktop-v0.3.0-beta.1")]
         self.remote = {PROD: feed(PROD, 5), OLD_BETA: feed(OLD_BETA, 4), PREVIOUS: feed(PREVIOUS, 11)}
+        self.beta_files = {path.name: path.read_bytes() for path in package.ASSETS.iterdir()}
         self.run_command = self.enterContext(patch("subprocess.run"))
         self.corrupt = None
         self.enterContext(patch("publish.download", self.download))
@@ -70,13 +75,15 @@ class Publish(unittest.TestCase):
             if name == self.corrupt:
                 return b"changed"
             return (package.ASSETS / name).read_bytes()
+        if tag == BETA and name != package.PREVIEW:
+            return self.beta_files[name]
         self.assertEqual(name, feed_name(tag))
         return self.remote[tag]
 
     def test_preview_last_without_touching_old_beta_or_prod(self):
         publish.prepare(BETA, 12, self.releases)
         uploads = [call.args[0][4].name for call in self.run_command.call_args_list]
-        self.assertEqual(uploads, [self.name, self.installer, "SHA256SUMS", "preview.xml"])
+        self.assertEqual(uploads, [self.name, self.installer, "SHA256SUMS", "SHA256SUMS.sig", "preview.xml"])
         for channel, data in (("beta", self.remote[OLD_BETA]), ("prod", self.remote[PROD]),
                               ("preview", feed(BETA, 12))):
             self.assertEqual((publish.PAGES / channel / "appcast.xml").read_bytes(), data)
@@ -90,21 +97,68 @@ class Publish(unittest.TestCase):
         for channel, data in expected.items():
             self.assertEqual((publish.PAGES / channel / publish.FEED).read_bytes(), data)
 
-    def test_final_promotes_both_active_feeds_and_recovery_does_not_revive_the_beta(self):
+    def stage_final(self):
         self.current.update(release(FINAL))
+        self.releases.append(release(BETA, True))
+        self.remote[BETA] = feed(BETA, 12)
         archive = package.ASSETS / package.archive_name(FINAL)
         installer = package.ASSETS / package.installer_name(FINAL)
         archive.write_bytes(b"zip")
         installer.write_bytes(b"pkg")
         (package.ASSETS / "SHA256SUMS").write_text(package.checksums(archive, installer))
         (package.ASSETS / "appcast.xml").write_bytes(feed(FINAL, 12))
-        publish.prepare(FINAL, 12, self.releases)
+
+    def test_final_promotes_both_active_feeds_and_recovery_does_not_revive_the_beta(self):
+        self.stage_final()
+        publish.prepare(FINAL, 12, self.releases, BETA)
         self.current.update(release(FINAL, True))
         expected = {"prod": feed(FINAL, 12), "preview": feed(FINAL, 12), "beta": self.remote[OLD_BETA]}
         for channel, data in expected.items():
             self.assertEqual((publish.PAGES / channel / "appcast.xml").read_bytes(), data)
         publish.recover(self.releases, {key: hashlib.sha256(data).hexdigest() for key, data in expected.items()})
         self.assertEqual((publish.PAGES / "preview/appcast.xml").read_bytes(), feed(FINAL, 12))
+
+    def test_promotion_requires_same_latest_preview_and_still_advances_stable(self):
+        self.stage_final()
+        for source in ("", PREVIOUS, "desktop-v0.1.0-beta.1"):
+            with self.subTest(source=source), self.assertRaises(SystemExit):
+                publish.prepare(FINAL, 12, self.releases, source)
+        for tag, data in [(BETA, feed(BETA, 11)), (BETA, feed(BETA, 13)),
+                          (BETA, feed(BETA, 12).replace(b"signature", b"different")),
+                          (PROD, feed(PROD, 12))]:
+            with patch.dict(self.remote, {tag: data}), self.assertRaises(SystemExit):
+                publish.prepare(FINAL, 12, self.releases, BETA)
+        self.run_command.assert_not_called()
+
+    def test_replaced_installer_with_matching_local_manifest_cannot_be_published(self):
+        self.stage_final()
+        archive = package.ASSETS / package.archive_name(FINAL)
+        installer = package.ASSETS / package.installer_name(FINAL)
+        installer.write_bytes(b"new")
+        (package.ASSETS / package.SUMS).write_text(package.checksums(archive, installer))
+        with self.assertRaisesRegex(SystemExit, "PKG"):
+            publish.prepare(FINAL, 12, self.releases, BETA)
+        self.run_command.assert_not_called()
+
+    def test_fetch_requires_complete_beta_and_checks_public_download_sizes(self):
+        self.stage_final()
+        beta = self.releases[-1]
+        for asset in beta["assets"]:
+            asset["size"] = len(self.beta_files[asset["name"]])
+        with patch.dict(beta, assets=beta["assets"][:-1]), self.assertRaises(SystemExit):
+            publish.fetch_beta(FINAL, BETA, self.releases)
+        with patch.dict(beta["assets"][0], size=2**30), self.assertRaises(SystemExit):
+            publish.fetch_beta(FINAL, BETA, self.releases)
+        self.assertFalse(package.BETA_ASSETS.exists())
+        publish.fetch_beta(FINAL, BETA, self.releases)
+        self.assertEqual({p.name: p.read_bytes() for p in package.BETA_ASSETS.iterdir()}, self.beta_files)
+        self.run_command.assert_not_called()
+
+    def test_truncated_beta_download_stops_before_signing(self):
+        self.stage_final()
+        with patch("publish.download", return_value=b""), self.assertRaisesRegex(SystemExit, "크기"):
+            publish.fetch_beta(FINAL, BETA, self.releases)
+        self.run_command.assert_not_called()
 
     def test_first_unified_beta_keeps_legacy_files(self):
         releases = [rel for rel in self.releases if rel["tag_name"] != PREVIOUS]
@@ -189,6 +243,9 @@ class Publish(unittest.TestCase):
                 directory = Path(command[-1])
                 self.assertEqual({path.suffix for path in directory.iterdir()}, {".zip", ".html"})
                 (directory / "appcast.xml").write_bytes(feed(BETA, 12))
+            elif "-p" in command:
+                return subprocess.CompletedProcess(command, 0, stdout=SIGNATURE + "\n")
+            return subprocess.CompletedProcess(command, 0)
 
         self.run_command.side_effect = run
         with patch.dict(os.environ, {"SPARKLE_PRIVATE_KEY": "test"}, clear=True), \
@@ -198,8 +255,11 @@ class Publish(unittest.TestCase):
         self.assertEqual((package.ASSETS / "SHA256SUMS").read_text(), self.manifest)
         self.assertEqual((package.ASSETS / self.name).read_bytes(), b"zip")
         self.assertEqual((package.ASSETS / "preview.xml").read_bytes(), feed(BETA, 12))
+        self.assertEqual((package.ASSETS / package.SUMS_SIGNATURE).read_text().strip(), SIGNATURE)
 
     def test_staple_failure_stops_signing_before_sparkle(self):
+        (package.ASSETS / self.name).unlink()
+
         def run(command, **kwargs):
             self.assertTrue(kwargs["check"])
             if command[:3] == ["xcrun", "stapler", "validate"]:
@@ -209,10 +269,10 @@ class Publish(unittest.TestCase):
         self.run_command.side_effect = run
         with patch.dict(os.environ, {"SPARKLE_PRIVATE_KEY": "test"}, clear=True), \
                 self.assertRaises(subprocess.CalledProcessError):
-            package.sign(PROD, 12)
+            package.sign(BETA, 12)
         tools = [call.args[0][0] for call in self.run_command.call_args_list]
         self.assertEqual(tools, ["ditto", "ditto", "codesign", "xcrun"])
-        self.assertFalse((package.ASSETS / package.archive_name(PROD)).exists())
+        self.assertFalse((package.ASSETS / self.name).exists())
 
     def test_reject_older_version_or_build(self):
         for tag, number in [("desktop-v0.2.0-beta.11", 9), (PREVIOUS, 12), (PREVIOUS, 15),

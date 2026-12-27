@@ -51,6 +51,8 @@ def check_beta(repo, version, sha):
             if (run["event"] != "release" or run["head_sha"] != sha
                     or not re.fullmatch(rf"desktop-v{re.escape(version)}-beta\.{BETA}", tag)):
                 continue
+            if type(run.get("run_number")) is not int or run["run_number"] < 1:
+                raise SystemExit("베타 릴리스의 실행 번호가 올바르지 않습니다.")
             if latest is None or run["run_number"] > latest["run_number"]:
                 latest = run
 
@@ -64,9 +66,13 @@ def check_beta(repo, version, sha):
         raise SystemExit("베타 태그와 검증된 커밋이 다릅니다.")
     check_release(api(f"repos/{repo}/releases/tags/{tag}"), tag, "beta")
     print(f"베타 릴리스 {tag} 검증 통과")
+    return tag, latest["run_number"]
 
 
 def main():
+    # main supplies this gate even when an old tag still runs a workflow that rebuilds for prod.
+    if os.environ.get("DESKTOP_PROMOTION") != "1":
+        raise SystemExit("베타를 그대로 승격하는 새 워크플로가 포함된 커밋을 사용하세요.")
     repo = os.environ["GITHUB_REPOSITORY"]
     sha = os.environ["GITHUB_SHA"]
     tag = os.environ["GITHUB_REF_NAME"]
@@ -84,11 +90,17 @@ def main():
         raise SystemExit("발행할 때와 다른 릴리스입니다.")
     check_release(current, tag, channel)
     if channel == "prod":
-        check_beta(repo, version, sha)
+        beta_tag, run_number = check_beta(repo, version, sha)
+    else:
+        run_number = int(os.environ["GITHUB_RUN_NUMBER"])
+        if run_number < 1:
+            raise SystemExit("베타 릴리스의 실행 번호가 올바르지 않습니다.")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         print(f"channel={channel}", file=output)
         # Local previews use the original bundle's build 1, before the first published release.
-        print(f"build={int(os.environ['GITHUB_RUN_NUMBER']) + 1}", file=output)
+        print(f"build={run_number + 1}", file=output)
+        if channel == "prod":
+            print(f"beta_tag={beta_tag}", file=output)
 
 
 if __name__ == "__main__":

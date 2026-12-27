@@ -6,9 +6,9 @@ import shutil
 import subprocess
 import sys
 
-from package import (ASSETS, DOWNLOAD, FEED, PREVIEW, PREVIOUS_PROD, RELEASE, archive_name,
-                     check_feed, checksums, installer_name)
-from verify import api, check_release, parse_tag
+from package import (ASSETS, BETA_ASSETS, DOWNLOAD, FEED, PREVIEW, PREVIOUS_PROD, RELEASE,
+                     SUMS, SUMS_SIGNATURE, archive_name, check_feed, checksums, installer_name)
+from verify import api, build_version, check_release, parse_tag
 
 REPO = "opqrapp/r6"
 PAGES = RELEASE / "pages"
@@ -81,7 +81,30 @@ def previous_prod(releases):
     PREVIOUS_PROD.unlink(missing_ok=True)
     if previous:
         data, _ = published_feed(previous[1])
+        RELEASE.mkdir(parents=True, exist_ok=True)
         PREVIOUS_PROD.write_bytes(data)
+
+
+def promotion_source(tag, beta_tag, latest):
+    preview = latest.get("preview")
+    if not preview or preview[1]["tag_name"] != beta_tag or tag != f"desktop-v{build_version(beta_tag)}":
+        raise SystemExit("같은 버전의 최신 베타만 정식으로 승격할 수 있습니다.")
+    return preview[1]
+
+
+def fetch_beta(tag, beta_tag, releases):
+    release = promotion_source(tag, beta_tag, latest_releases(releases))
+    sizes = asset_sizes(release)
+    files = {SUMS: 1024, SUMS_SIGNATURE: 128, PREVIEW: 2 * 1024 * 1024,
+             archive_name(beta_tag): 512 * 1024 * 1024, installer_name(beta_tag): 512 * 1024 * 1024}
+    if any(not 0 < sizes.get(name, 0) <= limit for name, limit in files.items()):
+        raise SystemExit("베타 원본 파일 또는 서명이 없거나 크기가 유효하지 않습니다.")
+    BETA_ASSETS.mkdir(parents=True)
+    for name in files:
+        data = download(beta_tag, name, sizes[name])
+        if len(data) != sizes[name]:
+            raise SystemExit(f"베타 원본 파일 크기가 다릅니다. {name}")
+        (BETA_ASSETS / name).write_bytes(data)
 
 
 def write_pages(feeds):
@@ -111,7 +134,7 @@ def recover(releases, expected):
     write_pages(feeds)
 
 
-def prepare(tag, number, releases):
+def prepare(tag, number, releases, beta_tag=""):
     channel, version, beta = parse_tag(tag)
     current = next(rel for rel in releases if rel["tag_name"] == tag)
     check_release(current, tag, channel)
@@ -120,18 +143,30 @@ def prepare(tag, number, releases):
     manifest = checksums(archive, installer)
     feed_name = PREVIEW if beta else FEED
     data = (ASSETS / feed_name).read_bytes()
-    build, _ = check_feed(data, tag, archive.stat().st_size)
-    if build != number or (ASSETS / "SHA256SUMS").read_text(encoding="ascii") != manifest:
+    build, signature = check_feed(data, tag, archive.stat().st_size)
+    if build != number or (ASSETS / SUMS).read_text(encoding="ascii") != manifest:
         raise SystemExit("릴리스의 빌드 번호 또는 ZIP, PKG 체크섬이 다릅니다.")
 
     # Never change the legacy beta feed. Both opt-in and stable now install 파도파도.app.
+    latest = latest_releases(releases)
     feeds = {"preview": data}
-    if not beta:
+    if beta:
+        if not (ASSETS / SUMS_SIGNATURE).read_bytes().strip():
+            raise SystemExit("베타 체크섬 서명이 없습니다.")
+    else:
+        promotion_source(tag, beta_tag, latest)
+        expected = checksums(archive, installer, source_tag=beta_tag).encode("ascii")
+        if download(beta_tag, SUMS, 1024) != expected:
+            raise SystemExit("정식 ZIP 또는 PKG가 베타와 다릅니다.")
         feeds["prod"] = data
-    for previous_channel, (order, release) in latest_releases(releases).items():
+    for previous_channel, (order, release) in latest.items():
         if release["tag_name"] == tag:
             continue
         published, prior_build = published_feed(release)
+        if not beta and previous_channel == "preview":
+            if check_feed(published, beta_tag, archive.stat().st_size) != (number, signature):
+                raise SystemExit("승격할 베타의 빌드 번호 또는 ZIP 서명이 다릅니다.")
+            continue
         if order >= release_order(version, beta) or prior_build >= number:
             raise SystemExit("버전과 빌드 번호는 이전 정식과 베타 릴리스보다 커야 합니다.")
         feeds.setdefault(previous_channel, published)
@@ -139,7 +174,10 @@ def prepare(tag, number, releases):
     if set(feeds) != {"prod", "preview", "beta"}:
         raise SystemExit("정식과 이전 베타 앱의 피드를 확인하세요.")
     existing = asset_sizes(current)
-    for filename in (archive.name, installer.name, "SHA256SUMS", feed_name):
+    filenames = [archive.name, installer.name, SUMS]
+    if beta:
+        filenames.append(SUMS_SIGNATURE)
+    for filename in [*filenames, feed_name]:
         publish_file(tag, filename, existing)
     write_pages(feeds)
 
@@ -149,8 +187,11 @@ if __name__ == "__main__":
         sys.exit("릴리스 대상 저장소를 확인하세요.")
     pages = api(f"repos/{REPO}/releases?per_page=100", "--paginate", "--slurp")
     releases = [release for page in pages for release in page]
-    if sys.argv[1:] == ["--previous-prod"]:
+    if sys.argv[1:] == ["--inputs"]:
         previous_prod(releases)
+        tag = os.environ["GITHUB_REF_NAME"]
+        if parse_tag(tag)[0] == "prod":
+            fetch_beta(tag, os.environ["BETA_TAG"], releases)
         sys.exit(0)
     if sys.argv[1:] == ["--recover"]:
         if os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch" or os.environ["GITHUB_REF"] != "refs/heads/main":
@@ -160,7 +201,7 @@ if __name__ == "__main__":
     else:
         if os.environ["GITHUB_EVENT_NAME"] != "release" or sys.argv[1] != os.environ["GITHUB_REF_NAME"]:
             sys.exit("릴리스 태그를 확인하세요.")
-        prepare(sys.argv[1], int(sys.argv[2]), releases)
+        prepare(sys.argv[1], int(sys.argv[2]), releases, os.environ.get("BETA_TAG", ""))
 
     digests = {p.parent.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in PAGES.glob("*/" + FEED)}
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:

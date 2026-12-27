@@ -22,7 +22,7 @@ def git(*args):
 
 
 def release(tag, **overrides):
-    return {"tag_name": tag, "prerelease": tag == BETA, "draft": False, "id": 42, **overrides}
+    return {"tag_name": tag, "prerelease": "-beta." in tag, "draft": False, "id": 42, **overrides}
 
 
 class DesktopRelease(unittest.TestCase):
@@ -31,7 +31,7 @@ class DesktopRelease(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {
             "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
             "GITHUB_REPOSITORY": REPO, "GITHUB_EVENT_PATH": "event", "GITHUB_OUTPUT": "output",
-            "GITHUB_RUN_NUMBER": "1",
+            "GITHUB_RUN_NUMBER": "1", "DESKTOP_PROMOTION": "1",
         }, clear=True))
         git("init", "-q", "-b", "main")
         git("config", "user.name", "Test")
@@ -68,7 +68,7 @@ class DesktopRelease(unittest.TestCase):
         Path("event").write_text(json.dumps({"action": action, "release": release(tag, **overrides)}))
         with patch.object(verify, "api", self.api):
             verify.main()
-        self.assertEqual(Path("output").read_text(), f"channel={'beta' if tag == BETA else 'prod'}\nbuild=2\n")
+        return Path("output").read_text()
 
     def test_beta_release_and_canonical_versions(self):
         self.assertEqual(verify.parse_tag(BETA), ("beta", "0.10.2", 1))
@@ -77,7 +77,19 @@ class DesktopRelease(unittest.TestCase):
                     f"{PROD}-beta.0", f"{PROD}-beta.01", f"{PROD}-rc.1", f"{BETA}+build"]:
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 verify.parse_tag(tag)
-        self.check(BETA)
+        self.assertEqual(self.check(BETA), "channel=beta\nbuild=2\n")
+
+    def test_only_beta_can_build_the_production_version(self):
+        self.assertEqual(verify.build_version(BETA), "0.10.2")
+        with self.assertRaisesRegex(ValueError, "승격"):
+            verify.build_version(PROD)
+
+    def test_old_workflow_cannot_rebuild_for_prod(self):
+        del os.environ["DESKTOP_PROMOTION"]
+        self.pages = [[self.beta_run()]]
+        with self.assertRaisesRegex(SystemExit, "워크플로"):
+            self.check(PROD)
+        self.assertFalse(Path("output").exists())
 
     def test_mismatched_channel_or_replaced_release(self):
         for tag, options in [(BETA, {"prerelease": False}), (PROD, {"prerelease": True}),
@@ -97,9 +109,24 @@ class DesktopRelease(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "main"):
             self.check(BETA)
 
-    def test_matching_success_across_pages(self):
-        self.pages = [[self.beta_run(head_branch=PROD, run_number=9)], [self.beta_run()]]
-        self.check(PROD)
+    def test_promotion_keeps_latest_matching_beta_build_across_pages(self):
+        second = f"{PROD}-beta.2"
+        git("tag", second)
+        self.releases[second] = release(second)
+        self.pages = [[self.beta_run(head_branch=PROD, run_number=11), self.beta_run()],
+                      [self.beta_run(head_branch=second, run_number=8)]]
+        os.environ["GITHUB_RUN_NUMBER"] = "11"
+        self.assertEqual(self.check(PROD), f"channel=prod\nbuild=9\nbeta_tag={second}\n")
+
+    def test_missing_build_identity_blocks_promotion(self):
+        for number in (None, 0, "7", True):
+            self.pages = [[self.beta_run(run_number=number)]]
+            with self.subTest(number=number), self.assertRaisesRegex(SystemExit, "실행 번호"):
+                self.check(PROD)
+        os.environ["GITHUB_RUN_NUMBER"] = "0"
+        with self.assertRaisesRegex(SystemExit, "실행 번호"):
+            self.check(BETA)
+        self.assertFalse(Path("output").exists())
 
     def test_prod_needs_successful_matching_beta(self):
         for fields in [{"head_sha": self.base}, {"head_branch": "desktop-v0.10.3-beta.1"},

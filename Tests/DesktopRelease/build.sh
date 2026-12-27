@@ -14,7 +14,7 @@ for file in .build/Sparkle-*.tar.xz; do
 done
 cd "$fixture"
 
-# Build real bundles with a throwaway update key.
+# Build one real bundle with a throwaway update key.
 keys=$(xcrun swift -e 'import CryptoKit
 let key = Curve25519.Signing.PrivateKey()
 print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentation.base64EncodedString())')
@@ -28,15 +28,13 @@ reject() {
 }
 reject dev 1 "$key"
 reject desktop-v1.2.3-beta.0 1 "$key"
-reject desktop-v1.2.3 0 "$key"
-reject desktop-v1.2.3 1 invalid
+reject desktop-v1.2.3 1 "$key"
+reject desktop-v1.2.3-beta.1 0 "$key"
+reject desktop-v1.2.3-beta.1 1 invalid
 [[ ! -e dist ]]
 
 check_bundle() {
-  local channel=$1 icon=$2 name=파도파도
-  local tag=desktop-v1.2.3
-  if [[ $channel == beta ]]; then tag+=-beta.1; fi
-  rm -rf "dist/release/$name.app"
+  local name=파도파도 tag=desktop-v1.2.3-beta.1
   SPARKLE_PUBLIC_KEY="$key" python3 script/desktop/package.py build "$tag" 42
   local staged="dist/release/$name.staged"
   [[ -d "$staged" && ! -e "dist/release/$name.app" ]]
@@ -57,7 +55,7 @@ for bundle in (staged, staged.with_suffix(".app")):
     if result.returncode != 1 or "배포 준비 중인 앱" not in result.stderr:
         raise SystemExit(f"임시 앱의 실행을 차단하지 못했습니다. {result}")
 PY
-  # Exercise Sparkle on both ad-hoc bundles without requiring Apple credentials.
+  # Exercise Sparkle with a stand-in for the notarized installer.
   SPARKLE_PRIVATE_KEY="$secret" python3 - "$tag" <<'PY'
 import sys
 from unittest.mock import patch
@@ -71,18 +69,18 @@ with patch("package.verify_archive"):
     package.sign(tag, 42)
 PY
   (cd dist/release/assets && shasum -a 256 -c SHA256SUMS)
-  ditto -x -k dist/release/assets/*.zip "$channel"
-  codesign --verify --strict --deep "$channel/$name.app"
-  local contents="$channel/$name.app/Contents"
+  ditto -x -k dist/release/assets/*.zip unpacked
+  codesign --verify --strict --deep "unpacked/$name.app"
+  local contents="unpacked/$name.app/Contents"
   local info="$contents/Info.plist"
   [[ $(plutil -extract CFBundleName raw "$info") == "$name" ]]
   [[ $(plutil -extract CFBundleDisplayName raw "$info") == "$name" ]]
   test "$(plutil -extract CFBundleIconFile raw "$info")" = AppIcon.icns
   test "$(find "$contents/Resources" -name 'AppIcon*.icns')" = "$contents/Resources/AppIcon.icns"
-  cmp "apps/desktop/Resources/Brand/$icon" "$contents/Resources/AppIcon.icns"
+  cmp "apps/desktop/Resources/Brand/AppIcon.icns" "$contents/Resources/AppIcon.icns"
   [[ ! -e "$contents/Resources/Logo.png" ]]
   [[ $(plutil -extract CFBundleIdentifier raw "$info") == "com.opqrapp.r6.prod" ]]
-  [[ $(plutil -extract R6ReleaseVersion raw "$info") == "${tag#desktop-v}" ]]
+  [[ $(plutil -extract R6ReleaseVersion raw "$info") == 1.2.3 ]]
   [[ $(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes raw "$info") == 1 ]]
   [[ $(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$info") == r6 ]]
   [[ $(plutil -extract CFBundleShortVersionString raw "$info") == 1.2.3 ]]
@@ -102,10 +100,44 @@ PY
   cmp .build/sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE.txt"
   otool -L "$contents/MacOS/r6" | grep -F '@rpath/Sparkle.framework/' >/dev/null
 }
-check_bundle prod AppIcon.icns
-cp dist/release/assets/appcast.xml dist/release/previous-prod.xml
-check_bundle beta AppIconBeta.icns
+check_bundle
 [[ -s dist/release/assets/preview.xml && ! -e dist/release/assets/appcast.xml ]]
+mv dist/release/assets dist/release/beta
+mv "dist/release/파도파도.app" "unused.app"
+beta=desktop-v1.2.3-beta.1
+prod=desktop-v1.2.3
+promote() {
+  BETA_TAG="$beta" SPARKLE_PRIVATE_KEY="$secret" python3 script/desktop/package.py sign "$prod" 42
+}
+# Changing both the installer and its checksum still requires the original signature.
+(
+  cd dist/release/beta
+  cp SHA256SUMS original
+  echo changed > r6-1.2.3-beta.1-macos-arm64.pkg
+  shasum -a 256 *.zip *.pkg > SHA256SUMS
+)
+if promote >result 2>&1; then exit 1; fi
+[[ ! -e dist/release/assets ]]
+mv dist/release/beta/original dist/release/beta/SHA256SUMS
+printf fixture > dist/release/beta/r6-1.2.3-beta.1-macos-arm64.pkg
+promote
+(cd dist/release/assets && shasum -a 256 -c SHA256SUMS)
+for extension in pkg zip; do
+  cmp dist/release/beta/*."$extension" dist/release/assets/*."$extension"
+done
+[[ ! -e dist/release/assets/preview.xml ]]
+python3 - "$beta" "$prod" <<'PY'
+import sys
+sys.path.insert(0, "script/desktop")
+import package
+
+beta, prod = sys.argv[1:]
+size = (package.ASSETS / package.archive_name(prod)).stat().st_size
+preview = package.check_feed((package.BETA_ASSETS / package.PREVIEW).read_bytes(), beta, size)
+stable = package.check_feed((package.ASSETS / package.FEED).read_bytes(), prod, size)
+if preview != stable or stable[0] != 42:
+    sys.exit("승격 전후 빌드 번호 또는 ZIP 서명이 다릅니다.")
+PY
 for file in .build/Sparkle-*.tar.xz; do echo broken > "$file"; done
 if ./script/desktop/sparkle.sh >result 2>&1; then exit 1; fi
 grep -q FAILED result
