@@ -166,10 +166,8 @@ extension WorkspacePaneView {
         let menu = NSMenu.r6Menu()
         guard let owner else { return menu }
         add(menu, "탭 닫기", .closeTab(group.active))
-        if group.tabs.count > 1 {
-            add(menu, "탭을 오른쪽으로 분할", .splitTab(group.active, group.id, .right))
-            add(menu, "탭을 아래로 분할", .splitTab(group.active, group.id, .down))
-        }
+        add(menu, "오른쪽으로 분할", .split(group.id, .right))
+        add(menu, "아래로 분할", .split(group.id, .down))
         addDestinations(menu, for: group, in: owner)
         return menu
     }

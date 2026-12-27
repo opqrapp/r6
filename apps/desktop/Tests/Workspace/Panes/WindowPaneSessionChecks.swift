@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkWindowPaneSessions() async throws {
+    try checkSplitSessionRestoration()
     let files = FileManager.default
     let url = files.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".r6workspace")
     let store = try WorkspaceStore(url: url, create: true)
@@ -68,4 +69,71 @@ func checkWindowPaneSessions() async throws {
     let saved = try store.load(note.id)
     precondition(saved.rows[0].content.first?.text == "마감회의")
     print("분리된 창에서 기존 탭 선택, 편집·실행 취소, 원격 갱신과 창 병합 중 자동 저장 통과")
+}
+
+@MainActor
+private func checkSplitSessionRestoration() throws {
+    let files = FileManager.default
+    let url = files.temporaryDirectory.appending(component: UUID().uuidString)
+    let store = try WorkspaceStore(url: url, create: true)
+    defer {
+        clearNavigationHistory(store)
+        try? files.removeItem(at: url)
+    }
+    let rows = [WorkspaceRow(depth: 0, content: [.init(type: .text, text: "회의")]),
+                WorkspaceRow(depth: 0, content: [.init(type: .text, text: "후속")])]
+    let note = try store.create(.document, name: "회의록", parent: nil, rows: rows)
+    let other = try store.create(.document, name: "일정", parent: nil)
+    let owner = WorkspaceWindow(store: store)
+    try owner.start()
+    owner.window?.setContentSize(NSSize(width: 1_200, height: 800))
+    owner.window?.contentView?.layoutSubtreeIfNeeded()
+    try owner.openPaneTab(other.id)
+    try owner.openPaneTab(note.id)
+    let left = owner.paneLayout.activeTab!.id
+    owner.editor!.setSelectedRange(NSRange(location: 1, length: 0))
+    owner.performPaneAction(.split(owner.paneLayout.activePane!, .right))
+    let right = owner.paneLayout.activeTab!.id
+    precondition(left != right && owner.current?.editors.count == 2)
+    owner.editor!.focus(on: 1)
+    owner.editor!.setSelectedRange(NSRange(location: 2, length: 0))
+    let layout = owner.paneLayout
+
+    func checkPositions(in window: WorkspaceWindow) {
+        precondition(window.paneLayout == layout && window.panes.sessions.count == 2)
+        let first = window.panes.contents[left]!, second = window.panes.contents[right]!
+        precondition(first.session === second.session && first.session.editors.count == 2)
+        precondition(first.editor.string == "회의\n후속" && first.editor.selectedRange().location == 1)
+        precondition(second.editor.string == "후속" && second.editor.selectedRange().location == 2)
+        precondition(second.session.editor === second.editor)
+    }
+
+    owner.performPaneAction(.closeTab(right))
+    owner.performPaneAction(.closeTab(left))
+    precondition(owner.currentID == other.id && owner.panes.sessions.count == 1)
+    try owner.reopenPanes()
+    try owner.reopenPanes()
+    checkPositions(in: owner)
+    try owner.saveForClose()
+    owner.close()
+
+    let restored = WorkspaceWindow(store: store)
+    defer { restored.close() }
+    try restored.start()
+    checkPositions(in: restored)
+    let detached = restored.detachTab(right, at: CGPoint(x: 250, y: 450))!
+    defer { detached.close() }
+    restored.activateTab(left)
+    let previous = restored.current!
+    precondition(previous.editor === restored.editor && previous === detached.current)
+    let stored = try store.load(note.id)
+    var updated = stored.rows
+    updated[1].content = [.init(type: .text, text: "후속 작업")]
+    _ = try store.save(note.id, revision: stored.revision, rows: updated)
+    try restored.refreshRemote([note.id])
+    precondition(restored.current !== previous && restored.current === detached.current)
+    precondition(restored.current?.editor === restored.editor && restored.current?.editors.count == 2)
+    precondition(restored.editor?.string == "회의\n후속 작업" && restored.editor?.selectedRange().location == 1)
+    precondition(detached.editor?.string == "후속 작업" && detached.editor?.selectedRange().location == 2)
+    print("같은 문서의 두 탭 재열기, 창 복원과 창별 읽던 위치를 유지한 원격 갱신 통과")
 }

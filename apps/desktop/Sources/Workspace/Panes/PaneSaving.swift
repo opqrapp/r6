@@ -102,7 +102,7 @@ extension WorkspaceWindow {
         } catch {
             recordFailure(error, id: session.id)
             if current !== session {
-                if let (owner, tab) = panes.owner(of: session.id), owner === self {
+                if let (owner, tab) = panes.owner(of: session.id, preferring: self), owner === self {
                     activateTab(tab)
                 } else if case WorkspaceStoreError.conflict = error {
                     let title = paneNames[session.id] ?? "문서"

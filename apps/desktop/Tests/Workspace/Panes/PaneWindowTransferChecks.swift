@@ -58,34 +58,34 @@ func checkPaneWindowTransfers() async throws {
     precondition(owner.paneLayout.tabs.first == moved && owner.editor === editor)
     precondition(editor.window === window && editor.selectedRange() == selection && owner.currentID == second.id)
     precondition(owner.paneWindows.count == 1 && owner.panes.contents.count == 2)
-    try checkSplitCreationAndTransfer(owner, pane: left, tab: moved.id, point: drop)
+    try checkSplitAndTransfer(owner, pane: left, tab: moved.id, point: drop)
     try await checkTransferDuringSave(owner, tab: original, point: drop)
     try checkDetachedWorkspaceChange(owner, tab: original, point: drop, directory: directory)
-    print("확대한 패널에서 탭 분리, 문서당 한 탭과 한글 조합, 잘못된 이동 거절, 재시작 복원과 공간 전환 통과")
+    print("확대한 패널에서 탭 분리, 같은 문서 분할과 한글 조합, 잘못된 이동 거절, 재시작 복원과 공간 전환 통과")
 }
 
 @MainActor
-private func checkSplitCreationAndTransfer(_ owner: WorkspaceWindow, pane: UUID, tab: UUID, point: CGPoint) throws {
+private func checkSplitAndTransfer(_ owner: WorkspaceWindow, pane: UUID, tab: UUID, point: CGPoint) throws {
     let initial = owner.paneLayout
-    let target = PaneSplit(pane: pane, direction: .right)
-    owner.editEntryName(.document(nil), split: target)
-    owner.sidebar.editing!.cancel()
-    precondition(owner.paneLayout == initial)
-    owner.editEntryName(.document(nil), split: target)
-    let draft = owner.sidebar.editing!
-    draft.field.stringValue = "새 비교 문서"
-    draft.submit()
+    let session = owner.current!
+    let menu = owner.paneView.tabMenu(for: initial.activeGroup!)
+    menu.performActionForItem(at: menu.indexOfItem(withTitle: "오른쪽으로 분할"))
     let right = owner.paneLayout.activePane!
     let created = owner.paneLayout.activeTab!.id
-    precondition(right != pane && owner.paneLayout.group(pane)?.active == tab)
+    precondition(right != pane && owner.paneLayout.group(pane) == initial.group(pane))
+    precondition(created != tab && owner.current === session && session.editors.count == 2)
     let detached = owner.detachTab(tab, at: point)!
     let editor = detached.editor!
+    precondition(owner.current === session && detached.current === session && owner.editor !== editor)
+    try owner.openDocument(session.id)
+    precondition(owner.paneLayout.activeTab?.id == created && session.editor === owner.editor)
     precondition(!detached.transferTab(tab, to: owner, at: 0, in: UUID()))
     precondition(detached.transferTab(tab, to: owner, at: 0, in: pane))
     precondition(owner.editor === editor && owner.paneLayout.activePane == pane)
     precondition(owner.paneLayout.group(right)?.active == created)
     owner.performPaneAction(.close(right))
     precondition(owner.paneLayout == initial && owner.panes.contents[created] == nil)
+    precondition(owner.current === session && session.editors.count == 1 && owner.editor === editor)
 }
 
 @MainActor

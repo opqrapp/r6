@@ -34,7 +34,7 @@ func checkPaneEditing() throws {
     let left = attach(session.scroll, at: 0)
     window.makeFirstResponder(left)
     left.setSelectedRange(NSRange(location: 0, length: 2))
-    let rightScroll = try session.duplicateView(from: left)
+    let rightScroll = try session.duplicateView(from: left).scroll
     let right = attach(rightScroll, at: 680)
     precondition(right.selectedRange() == NSRange(location: 2, length: 0) && left.selectedRange().length == 2)
     precondition(left.textStorage !== right.textStorage && left.string == right.string)
@@ -75,7 +75,7 @@ func checkPaneEditing() throws {
 
     left.setSelectedRange(NSRange(location: 0, length: 0))
     left.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
-    let next = attach(try session.duplicateView(from: left), at: 680)
+    let next = attach(try session.duplicateView(from: left).scroll, at: 680)
     precondition(!left.hasMarkedText() && next.string == left.string && next.string.hasPrefix("한값회의"))
     precondition(next.visibility.folded == left.visibility.folded)
     precondition(next.lines.count == left.lines.count && next.string == left.string)

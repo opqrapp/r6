@@ -70,7 +70,7 @@ extension WorkspaceWindow {
         window?.contentView?.layoutSubtreeIfNeeded()
     }
 
-    func editEntryName(_ edit: EntryNameEdit, in choice: WorkspaceChoice? = nil, split: PaneSplit? = nil) {
+    func editEntryName(_ edit: EntryNameEdit, in choice: WorkspaceChoice? = nil) {
         let restore = panelRestorer(for: .pins)
         let previousFocus = window?.firstResponder as? NSView
         let previousDocument = currentID
@@ -87,7 +87,7 @@ extension WorkspaceWindow {
         draft.onSubmit = { [weak self, weak draft] name in
             guard let self, let draft, sidebar.editing === draft else { return }
             if choice != nil || store.id != localID {
-                guard split == nil, let app = finding.application, let original else {
+                guard let app = finding.application, let original else {
                     draft.showSubmissionError(SidebarNameFailure.unavailable("원래 워크스페이스에서 다시 시도해 주세요."))
                     return
                 }
@@ -95,7 +95,7 @@ extension WorkspaceWindow {
                 return
             }
             do {
-                try commitName(edit, name: name, split: split) { self.sidebar.finishEditing(draft) }
+                try commitName(edit, name: name) { self.sidebar.finishEditing(draft) }
             } catch { draft.showSubmissionError(error) }
         }
         sidebar.editEntry(in: choice, parent: edit.parent, replacing: edit.replacing, editor: draft)
@@ -115,7 +115,7 @@ extension WorkspaceWindow {
         }
     }
 
-    func commitName(_ edit: EntryNameEdit, name: String, split: PaneSplit? = nil, didWrite: () -> Void) throws {
+    func commitName(_ edit: EntryNameEdit, name: String, didWrite: () -> Void) throws {
         guard canOrganize, sidebar.activeSpaceVisible else { throw AccountError.rejected(403) }
         guard !importing, window?.attachedSheet == nil else { throw SyncFailure.busy }
         let selected: String
@@ -123,12 +123,6 @@ extension WorkspaceWindow {
         if case .document = edit {
             guard paneLayout.tabs.count < PaneLayout.tabLimit else {
                 throw WorkspaceIssue("탭을 닫은 뒤 새 문서를 만들어 주세요.")
-            }
-            if let split {
-                var layout = paneLayout
-                guard layout.split(split.pane, adding: UUID(), toward: split.direction, in: paneView.paneBounds) else {
-                    throw WorkspaceIssue("분할할 패널이 닫혔거나 공간이 부족합니다.")
-                }
             }
             openTab = true
         }
@@ -152,11 +146,8 @@ extension WorkspaceWindow {
         didWrite()
         do {
             try refresh(selectID: selected)
-            if openTab, let split {
-                try openInPane(selected, at: split.pane, direction: split.direction)
-            } else if openTab {
-                try openPaneTab(selected)
-            } else if case .copy = edit { try openDocument(selected) }
+            if openTab { try openPaneTab(selected) }
+            else if case .copy = edit { try openDocument(selected) }
             else { window?.makeFirstResponder(sidebar.tree) }
         } catch { showError(error) }
     }

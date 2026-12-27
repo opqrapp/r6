@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkWorkspacePanes() async throws {
     checkPaneLayout()
+    try checkSameDocumentSplit()
     try checkPreviewTabs()
     try checkPaneViews()
     try checkPaneBreadcrumbs()

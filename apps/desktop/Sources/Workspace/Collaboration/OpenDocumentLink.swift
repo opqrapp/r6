@@ -83,7 +83,7 @@ extension WorkspaceWindow {
             }
             try await Task.sleep(for: .milliseconds(150))
         }
-        let target = panes.owner(of: link.document)?.window ?? self
+        let target = panes.owner(of: link.document, preferring: self)?.window ?? self
         guard target.window?.isExcludedFromWindowsMenu == false, !target.importing,
               target.window?.attachedSheet == nil, target.editor?.canFollow != false else { throw SyncFailure.busy }
         try target.openDocument(link.document, reveal: false)

@@ -39,6 +39,14 @@ struct ClosedPanes {
     let layout: PaneLayout
     let tab: UUID
     let location: PaneLocation
+    let sharedDocument: Bool
+
+    @MainActor init(layout: PaneLayout, tab: UUID, content: PaneContent) {
+        self.layout = layout
+        self.tab = tab
+        location = PaneLocation(content)
+        sharedDocument = content.session.hasMultipleViews
+    }
 }
 
 private struct PaneArchive: Codable {
@@ -55,8 +63,7 @@ private struct PaneArchive: Codable {
         let decoder = PropertyListDecoder()
         if let data = defaults.data(forKey: "r6.panes.2." + store) {
             guard data.count <= 2_000_000, let archive = try? decoder.decode(Self.self, from: data),
-                  Set(archive.layout.tabIDs) == Set(archive.locations.keys),
-                  Set(archive.locations.values.map(\.document)).count == archive.locations.count else { return nil }
+                  Set(archive.layout.tabIDs) == Set(archive.locations.keys) else { return nil }
             return (archive, false)
         }
         guard let data = defaults.data(forKey: "r6.panes.1." + store), data.count <= 2_000_000,
@@ -109,21 +116,31 @@ extension WorkspaceWindow {
                 if layout.selectPreview(), let previous { locations[previous] = nil }
             }
         }
+        var staged = [UUID: PaneContent]()
         do {
             // A single editor uses the revision-checked caret saved by saveForClose.
             let single = archive.locations.count == 1 && layout.tabs.count == 1
-            var staged = [UUID: PaneContent]()
+            var originals = [String: PaneContent]()
             for (id, location) in locations {
-                let selected = requested?.id == location.document ? requested : nil
-                let session = try selected ?? document(location.document, in: store, entries: entries)
-                let content = try PaneContent(session)
-                if !single { location.restore(content) }
-                staged[id] = content
+                let documentID = location.document
+                if let source = originals[documentID] {
+                    staged[id] = try PaneContent(source.session, copying: source)
+                } else {
+                    let selected = requested?.id == documentID ? requested : nil
+                    let session = try selected ?? document(documentID, in: store, entries: entries)
+                    let content = try PaneContent(session)
+                    originals[documentID] = content
+                    staged[id] = content
+                }
             }
             if let requested, let active = layout.activeTab?.id, staged[active] == nil {
                 staged[active] = try PaneContent(requested)
             }
-            for (id, content) in staged { attach(content, at: id) }
+            assert(Set(layout.tabIDs) == Set(staged.keys))
+            for (id, content) in staged {
+                if !single { locations[id]?.restore(content) }
+                attach(content, at: id)
+            }
             applyLayout(layout, replacing: true)
             refreshPaneChrome()
             if single { restoreSavedCaret() }
@@ -134,7 +151,10 @@ extension WorkspaceWindow {
             }
             return true
         } catch {
-            // Fall back to the ordinary last document if one of the saved views cannot be opened.
+            // The requested or cached session may be reused by the fallback open.
+            for content in staged.values where content.editor !== content.session.editor {
+                content.session.releaseView(content.editor)
+            }
             return false
         }
     }
@@ -142,7 +162,7 @@ extension WorkspaceWindow {
     func reopenPanes() throws {
         guard let closed = closedPanes.last else { return }
         let documentID = closed.location.document
-        if focusDocument(documentID) {
+        if !closed.sharedDocument && focusDocument(documentID) {
             closedPanes.removeLast()
             return
         }
@@ -150,7 +170,8 @@ extension WorkspaceWindow {
         var layout = paneLayout
         guard layout.restoreTab(closed.tab, from: closed.layout, in: paneView.paneBounds) else { return }
         let session = try document(documentID, in: store, entries: entries)
-        let content = try PaneContent(session)
+        let source = panes.contents.values.first { $0.session === session }
+        let content = try PaneContent(session, copying: source)
         closed.location.restore(content)
         closedPanes.removeLast()
         attach(content, at: closed.tab)

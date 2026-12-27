@@ -67,7 +67,7 @@ func checkPaneTabLabels() throws {
                                    clickCount: 1, pressure: 1)!
     let menu = header.menu(for: click)
     checkAppFont(menu?.font, size: NSFont.systemFontSize, hangul: "NanumSquareNeo-bRg")
-    precondition(menu?.item(withTitle: "탭을 오른쪽으로 분할") != nil)
+    precondition(menu?.item(withTitle: "오른쪽으로 분할") != nil)
     precondition(owner.paneLayout.activeTab?.id == first.id)
     window.contentView?.layoutSubtreeIfNeeded()
     let singleTitle = header.title.stringValue
@@ -99,6 +99,10 @@ func checkPaneTabLabels() throws {
 
     let layout = owner.paneLayout
     let splitMenu = header.menu(for: click)!
+    guard case .split(firstPane, .right) = splitMenu.item(withTitle: "오른쪽으로 분할")?.representedObject as? PaneAction,
+          case .split(firstPane, .down) = splitMenu.item(withTitle: "아래로 분할")?.representedObject as? PaneAction else {
+        preconditionFailure("탭이 하나인 패널에서도 현재 문서를 양쪽에 열 수 있어야 합니다.")
+    }
     let detach = splitMenu.indexOfItem(withTitle: "탭을 새 창으로 이동")
     precondition(detach >= 0 && owner.validateMenuItem(splitMenu.items[detach]))
     splitMenu.performActionForItem(at: detach)

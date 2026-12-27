@@ -10,7 +10,7 @@ extension WorkspaceWindow {
     }
 
     func keepPreview(for document: String) {
-        guard let (owner, tab) = panes.owner(of: document), owner === self else { return }
+        guard let (owner, tab) = panes.owner(of: document, preferring: self), owner === self else { return }
         keepTab(tab)
     }
 }

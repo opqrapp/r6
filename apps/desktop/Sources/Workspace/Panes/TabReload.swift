@@ -1,19 +1,40 @@
 import AppKit
 
 extension WorkspaceWindow {
-    // Reload a tab without interrupting another editor, including in a detached window.
+    // Stage every view before retiring the old session, including tabs in detached windows.
     func replaceViews(with next: DocumentSession, replacing session: DocumentSession? = nil,
                       resetting target: UUID? = nil) throws {
-        guard let (owner, tab) = panes.owner(of: session?.id ?? next.id),
-              let previous = panes.contents[tab], previous.session !== next else { return }
-        let replacement = try PaneContent(next)
-        if target != tab { restorePosition(from: previous.editor, in: replacement.editor) }
-        let active = owner.paneLayout.activeTab?.id == tab
-        let focused = active && owner.window?.firstResponder === previous.editor
-        if active { owner.clearFindHighlight() }
-        if focused { owner.window?.makeFirstResponder(nil) }
-        owner.attach(replacement, at: tab)
-        if active { owner.applyLayout(owner.paneLayout, focusEditor: focused, replacing: true) }
-        else { owner.paneView.render(in: owner) }
+        guard let previous = session ?? panes.session(for: next.id), previous !== next else { return }
+        let originals = panes.contents.filter { $0.value.session === previous }
+        guard !originals.isEmpty else { return }
+        let active = originals.first { $0.value.editor === previous.editor }?.key
+        var replacements = [UUID: PaneContent]()
+        for tab in originals.keys {
+            replacements[tab] = try PaneContent(next, copying: replacements.values.first)
+        }
+        for (tab, original) in originals where tab != target {
+            if let replacement = replacements[tab] {
+                restorePosition(from: original.editor, in: replacement.editor)
+            }
+        }
+        let owners = paneWindows.filter { owner in
+            owner.paneLayout.tabIDs.contains { originals[$0] != nil }
+        }
+        let focused = owners.filter { $0.current === previous && $0.window?.firstResponder === $0.editor }
+        for owner in owners where owner.current === previous { owner.clearFindHighlight() }
+        for owner in focused { owner.window?.makeFirstResponder(nil) }
+        for tab in originals.keys { panes.release(tab) }
+        for owner in owners {
+            for tab in owner.paneLayout.tabIDs {
+                if let content = replacements[tab] { owner.attach(content, at: tab) }
+            }
+            if owner.current === next {
+                owner.applyLayout(owner.paneLayout, focusEditor: focused.contains(owner), replacing: true)
+            } else {
+                owner.paneView.render(in: owner)
+            }
+        }
+        if let active, let replacement = replacements[active] { next.activate(replacement.editor) }
+        assert(next.editors.count == originals.count)
     }
 }
