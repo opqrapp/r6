@@ -76,11 +76,11 @@ func checkRowDrag(in view: OutlineEditor) throws {
         click(point)
     }
     func drag(_ id: UInt64, to point: NSPoint, flags: NSEvent.ModifierFlags = [], cancel: Bool = false,
-              marker: NSPoint? = nil, hold: Bool = false) {
+              marker: NSPoint? = nil, whileHeld: () -> Void = {}) {
         view.mouseDown(with: event(.leftMouseDown, handle(id), flags))
         let release = event(.leftMouseUp, point, flags)
         view.mouseDragged(with: event(.leftMouseDragged, point, flags))
-        if hold { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.20)) }
+        whileHeld()
         if let marker {
             guard let line = view.layer?.sublayers?.first(where: { $0.name == "r6.drop" }) as? CAShapeLayer else {
                 preconditionFailure("행 삽입선이 없음")
@@ -289,9 +289,15 @@ func checkRowDrag(in view: OutlineEditor) throws {
     let long = try JSONSerialization.data(withJSONObject: ["version": 1, "rows": rows])
     try view.load(long)
     window.displayIfNeeded()
-    let bottom = view.visibleRect.maxY
-    drag(2, to: NSPoint(x: 200, y: bottom - 2), hold: true)
-    precondition(view.visibleRect.maxY > bottom)
+    let viewport = view.visibleRect
+    drag(2, to: NSPoint(x: 200, y: viewport.maxY - 2)) {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while view.visibleRect.minY <= viewport.minY && ContinuousClock.now < deadline {
+            _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
+        }
+        precondition(view.visibleRect.minY > viewport.minY, "드래그 중 아래 가장자리 자동 스크롤이 시작되지 않음")
+    }
+    precondition(view.visibleRect.maxY > viewport.maxY, "행을 놓은 뒤 스크롤 위치가 되돌아감")
     let reordered = try Outline(data: view.fileData()).rows
     precondition(reordered[1].id == 3 && reordered.map(\.id).sorted() == Array(1...50))
     view.undo(nil)

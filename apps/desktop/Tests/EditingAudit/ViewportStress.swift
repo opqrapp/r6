@@ -268,6 +268,13 @@ private let sample = "가나다라마바사아자차카타파하"
     precondition(view.string == expected)
     try view.verifySaved(view.fileData())
 
+    // 812001/46. Shrinking the window left just the top of the caret visible.
+    try replay(4, "UThtDrDpBXjuwHQ")
+    let beforeShrink = view.selectedRange()
+    try performViewport("m")
+    check("shrink around blank row")
+    precondition(view.selectedRange() == beforeShrink)
+
     // 316227767/6. A single-character undo can leave the next row unpainted, too.
     scroll.scrollerStyle = .overlay
     try replay(6, "BjUWNiUFZ")
