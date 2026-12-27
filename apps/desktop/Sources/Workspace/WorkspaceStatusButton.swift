@@ -3,6 +3,7 @@ import AppKit
 /// Save and sync activity use the same quiet indicator. Only errors need a visible title.
 final class WorkspaceStatusButton: WorkspaceButton {
     enum Activity { case save, sync }
+    static let iconConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
 
     private let activity: Activity
     private var lastEvent: ContinuousClock.Instant?
@@ -13,6 +14,7 @@ final class WorkspaceStatusButton: WorkspaceButton {
         self.activity = activity
         super.init(frame: .zero)
         isBordered = false
+        symbolConfiguration = Self.iconConfiguration
         font = .r6Font(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         lineBreakMode = .byTruncatingTail
         wantsLayer = true
@@ -40,8 +42,7 @@ final class WorkspaceStatusButton: WorkspaceButton {
         }
         self.subject = subject
         title = text
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         imagePosition = warning == nil ? .imageOnly : .imageLeading
         isEnabled = enabled
         if resetTint == nil { contentTintColor = warning ?? .secondaryLabelColor }
