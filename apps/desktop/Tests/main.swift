@@ -16,6 +16,10 @@ if CommandLine.arguments.contains("--history-memory") {
 let testSession = AuthSession()
 let testDocuments = AuthDocumentController(session: testSession)
 precondition(NSDocumentController.shared === testDocuments)
+if CommandLine.arguments.contains("--explorer-benchmark") {
+    checkExplorerPerformance()
+    exit(EXIT_SUCCESS)
+}
 if CommandLine.arguments.contains("--panes") {
     Task { @MainActor in
         do {
