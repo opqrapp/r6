@@ -113,6 +113,7 @@ func checkWorkspaceNavigationWindow() async throws {
     } catch WorkspaceStoreError.conflict {}
     precondition(controller.editor === local && local.string.contains("초안") && local.selectedRange() == selection)
     precondition(window.isDocumentEdited && controller.currentID == b.id && controller.currentTarget == first)
+    checkExplorerLayout(restored.panel)
     print("사이드바 아이콘 전환, 바로가기 순서와 원본 보존, 패널 복귀, 한글 검색, 가지 이동과 저장 충돌 통과")
 }
 
