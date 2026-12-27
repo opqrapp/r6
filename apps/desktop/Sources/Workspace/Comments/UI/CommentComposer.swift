@@ -7,9 +7,11 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     private let mention = WorkspaceButton()
     let send = WorkspaceButton()
     private let hint = NSTextField(wrappingLabelWithString: "")
-    private let suggestions = NSStackView()
+    private var suggestions: [WorkspaceButton] = []
+    private let suggestionRowHeight: CGFloat = 25
     private var people = [CommentMention]()
     private var matches = [CommentMention]()
+    private var suggestionLimit = 2
     private var chosen = [CommentMention]()
     private var index = 0
     private var query: NSRange?
@@ -27,7 +29,10 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     var draft: CommentDraft {
         CommentDraft(body: input.string, recipients: chosen, storage: input.textStorage)
     }
-    private var suggestionHeight: CGFloat { suggestions.isHidden ? 0 : suggestions.fittingSize.height + 8 }
+    private var suggestionHeight: CGFloat {
+        guard !suggestions.isEmpty else { return 0 }
+        return CGFloat(suggestions.count) * suggestionRowHeight + CGFloat(suggestions.count - 1) + 8
+    }
     var preferredHeight: CGFloat { (isPopup ? 84 : 94) + suggestionHeight }
     var compactPopupHeight: CGFloat? { isPopup && !needsHint ? 34 : nil }
     override var isFlipped: Bool { true }
@@ -62,11 +67,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         hint.font = .r6Font(ofSize: 11)
         hint.textColor = .secondaryLabelColor
         hint.maximumNumberOfLines = 2
-        suggestions.orientation = .vertical
-        suggestions.alignment = .leading
-        suggestions.spacing = 1
-        suggestions.isHidden = true
-        for view in [placeholder, scroll, mention, hint, send, suggestions] { addSubview(view) }
+        for view in [placeholder, scroll, mention, hint, send] { addSubview(view) }
         for (button, symbol, title, action) in [
             (mention, "at", "멤버 멘션", #selector(showPeople)),
             (send, "arrow.up.circle.fill", "전송 (Return)", #selector(submit))
@@ -104,7 +105,10 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         } else {
             let top = suggestionHeight
             let extra = hintRowHeight(for: width)
-            suggestions.frame = NSRect(x: 6, y: 0, width: max(0, width - 12), height: max(0, top - 8))
+            for (row, button) in suggestions.enumerated() {
+                let offset = CGFloat(row) * (suggestionRowHeight + 1)
+                button.frame = NSRect(x: 6, y: offset, width: max(0, width - 12), height: suggestionRowHeight)
+            }
             scroll.frame = NSRect(x: 1, y: top + 5, width: max(0, width - 2),
                                   height: max(0, bounds.height - top - 40 - extra))
             hint.frame = extra > 0 ? NSRect(x: 9, y: y - extra, width: max(0, width - 18), height: extra)
@@ -256,13 +260,20 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         showSuggestions()
     }
 
+    func fitSuggestions(in room: CGFloat) {
+        // Keep a line of text visible below the suggestions, even with a two-line sharing notice.
+        let limit = isPopup ? 2 : (room >= 210 ? 4 : (room >= 130 ? 2 : 1))
+        guard suggestionLimit != limit else { return }
+        suggestionLimit = limit
+        if hasSuggestions { showSuggestions() }
+    }
+
     private func showSuggestions() {
-        let previousCount = suggestions.arrangedSubviews.count
-        suggestions.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        suggestions.isHidden = matches.isEmpty
-        let limit = !isPopup && (superview?.bounds.height ?? 0) >= 380 ? 4 : 2
-        let start = max(0, index - limit + 1)
-        for row in matches.indices.dropFirst(start).prefix(limit) {
+        let previousCount = suggestions.count
+        suggestions.forEach { $0.removeFromSuperview() }
+        suggestions.removeAll(keepingCapacity: true)
+        let start = max(0, index - suggestionLimit + 1)
+        for row in matches.indices.dropFirst(start).prefix(suggestionLimit) {
             let member = matches[row].member
             let label = (member.isAgent ? "AI · " : "") + member.accountLabel(in: directory ?? [])
             let item = WorkspaceButton(label, target: self, action: #selector(selectPerson(_:)))
@@ -278,17 +289,16 @@ final class CommentComposer: NSView, NSTextViewDelegate {
             item.contentTintColor = row == index ? .controlAccentColor : .secondaryLabelColor
             item.font = .r6Font(ofSize: 13, weight: row == index ? .semibold : .regular)
             item.cell?.lineBreakMode = .byTruncatingMiddle
-            item.heightAnchor.constraint(equalToConstant: 25).isActive = true
-            suggestions.addArrangedSubview(item)
-            item.widthAnchor.constraint(equalTo: suggestions.widthAnchor).isActive = true
+            suggestions.append(item)
+            addSubview(item)
         }
         needsLayout = true
         needsDisplay = true
-        updateButtons(suggestionCountChanged: suggestions.arrangedSubviews.count != previousCount)
+        updateButtons(suggestionCountChanged: suggestions.count != previousCount)
     }
 
     @objc private func selectPerson(_ sender: NSButton) {
-        guard suggestions.arrangedSubviews.contains(sender) else { return }
+        guard suggestions.contains(where: { $0 === sender }) else { return }
         index = sender.tag
         pick()
     }

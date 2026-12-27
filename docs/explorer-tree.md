@@ -2,7 +2,7 @@
 
 > 탐색기 설계와 구현 · 비교 기준 r6 `ff40918` · macOS용 VS Code 1.149.0
 
-**조직이 늘어나면 트리의 첫 단계에 행이 하나 늘어난다. 패널 수는 그대로다.** 위쪽 **워크스페이스**에는 접근할 수 있는 모든 조직을, 아래쪽 **즐겨찾기**에는 지금 쓰는 공간에서 별표를 붙인 문서와 가지를 둔다. 두 제목을 끌어 순서를 바꾸고 사이의 선을 끌어 높이를 나눈다.
+**조직이 늘어나면 트리의 첫 단계에 행이 하나 늘어난다. 패널 수는 그대로다.** **탐색기**에는 접근할 수 있는 모든 조직을, **즐겨찾기**에는 지금 쓰는 공간에서 별표를 붙인 문서와 가지를 둔다. 두 패널을 창 양쪽에 나누거나 한쪽에 위아래로 쌓을 수 있다.
 
 ‘디자인 팀 → 제품 → 회의록 → 금요일’을 보면서 ‘개인 → 연구 노트’를 펼쳐 본다. 방향키로 ‘아이디어’까지 내려가도 금요일 회의록은 그대로다. 아이디어를 열면 그때 본문과 즐겨찾기가 바뀐다. 디자인 팀의 열린 경로는 남아 있어 돌아갈 때 다시 찾을 필요가 없다.
 
@@ -23,7 +23,7 @@
 
 변경 전 개발 앱의 접근성 트리에는 ‘파일 탐색기’ 하나 아래에 개인, 나의 워크스페이스, 제목 없음이 차례로 있었다. [데이터 소스](../apps/desktop/Sources/Workspace/Sidebar/WorkspaceSidebar.swift)도 이미 하나의 [NSOutlineView](../apps/desktop/Sources/Workspace/Sidebar/SidebarTree.swift)에 모든 조직, 공간, 폴더와 문서를 연결한다. 다음 세 가지를 바꾸면 이 구조가 눈에 드러난다.
 
-1. **조직을 첫 단계 행으로 그린다.** 이전에는 즐겨찾기 제목과 각 조직에 같은 굵기의 아이콘·제목을 쓰고 조직마다 8pt 간격과 선을 뒀다. 한 줄 높이와 굵기를 맞추고 선은 패널 경계에만 남긴다. ‘워크스페이스’ 패널 안에 같은 이름의 루트는 추가하지 않는다.
+1. **조직을 첫 단계 행으로 그린다.** 이전에는 즐겨찾기 제목과 각 조직에 같은 굵기의 아이콘·제목을 쓰고 조직마다 8pt 간격과 선을 뒀다. 한 줄 높이와 굵기를 맞추고 선은 패널 경계에만 남긴다. 탐색기 제목 바로 아래에 조직을 표시한다.
 2. **펼침 표시를 이름 앞에 둔다.** [펼침 표시](../apps/desktop/Sources/Workspace/Sidebar/SidebarTree.swift)는 깊이와 관계없이 오른쪽 끝에 있었다. 왼쪽 화살표부터 10pt씩 들여쓰고, 마우스가 들어오거나 키보드 포커스가 있을 때 가는 세로선으로 부모를 짚어 준다. 현재 공간에는 작은 색상 아이콘을, 열린 문서에는 한 줄 배경을 쓴다. 같은 문서가 즐겨찾기에도 있으면 아이콘으로만 표시한다. 작업 메뉴는 행에 마우스나 포커스가 올 때 보이고 우클릭과 VoiceOver로도 접근할 수 있게 한다.
 3. **트리의 시작 위치를 고정한다.** [기존 위쪽 즐겨찾기](../apps/desktop/Sources/Workspace/Navigation/NavigationSidebar.swift)는 항목 수에 따라 남은 높이의 45%까지 늘어났다. 232pt 폭에서 1개가 4개가 되면 첫 조직이 78pt 내려갔다. 트리를 위에 두면 이 이동이 없다. 즐겨찾기를 더 자주 쓰면 이 목록을 위로 옮길 수 있다.
 
@@ -38,26 +38,27 @@
 | 두 패널의 제목과 행을 24pt로 | 600 − 48 − 96 − 1 = 455pt | 18 |
 | 두 패널의 제목과 행을 22pt로 | 600 − 44 − 88 − 1 = 467pt | 21 |
 
-근거는 r6의 [간격](../apps/desktop/Sources/Workspace/Sidebar/SidebarLayout.swift)과 [즐겨찾기 높이](../apps/desktop/Sources/Workspace/Navigation/ExplorerPanes.swift), VS Code의 [파일 행 22 CSS px](https://github.com/microsoft/vscode/blob/1.149.0/src/vs/workbench/contrib/files/browser/views/explorerViewer.ts#L75-L81)와 [기본 헤더·한글 굵기·도구 노출](https://github.com/microsoft/vscode/blob/1.149.0/src/vs/base/browser/ui/splitview/paneview.css#L6-L108)이다. 앱에서는 22pt를 적용했다. 위 숫자는 배치 계산이며, 그리기 성능은 아래에서 별도로 측정한다.
+근거는 r6의 [간격](../apps/desktop/Sources/Workspace/Sidebar/SidebarLayout.swift)과 [패널 높이](../apps/desktop/Sources/Workspace/Navigation/Dock/SidebarColumn.swift), VS Code의 [파일 행 22 CSS px](https://github.com/microsoft/vscode/blob/1.149.0/src/vs/workbench/contrib/files/browser/views/explorerViewer.ts#L75-L81)와 [기본 헤더·한글 굵기·도구 노출](https://github.com/microsoft/vscode/blob/1.149.0/src/vs/base/browser/ui/splitview/paneview.css#L6-L108)이다. 현재 앱의 행은 22pt, 제목은 24pt, 경계는 7pt다. 위 숫자는 배치 계산이며, 그리기 성능은 아래에서 별도로 측정한다.
 
 ## 조작 규칙
 
 | 입력 | 결과 |
 | --- | --- |
-| 제목 클릭, Return, Space | 해당 패널만 접거나 펼친다. 둘을 모두 접으면 두 제목이 남는다. ←와 →로 접기와 펼치기를 따로 실행한다. |
-| 제목 끌기 | 다른 패널의 위 또는 아래에 예상 위치를 보여 준 뒤 놓을 때 한 번 옮긴다. 두 패널만 있으므로 상대 제목에 바로 놓아도 순서를 바꾼다. 제자리, 영역 밖, Esc는 취소다. 제목에 포커스가 있을 때 ⌥↑와 ⌥↓로 이동한다. |
-| 경계 끌기 | 양쪽이 펼쳐진 동안만 높이를 바꾼다. 보이는 선은 1pt, 잡는 범위는 더 넓게 둔다. 더블클릭은 반반, 방향키는 한 행 단위다. |
+| 하단 아이콘 클릭 | 한쪽 사이드바 전체를 선택한 패널로 전환한다. 위아래로 나눈 패널은 어느 아이콘을 눌러도 함께 열리거나 닫힌다. 반대편은 그대로 둔다. |
+| 상태바에서 아이콘 옮기기 | 양끝의 배경과 세로선으로 사이드바 도구 영역을 구분한다. 같은 쪽에서는 아이콘 순서만 바뀐다. 반대쪽에 놓으면 해당 패널만 분리해 옮기며 열림 상태를 유지한다. |
+| 하단 아이콘 또는 제목 끌기 | 아이콘과 이름이 포인터를 따라가며 놓을 수 있는 구역과 상태바 삽입 위치가 표시된다. 포인터가 들어간 구역은 더 진하게 표시한다. 창 좌우 끝 22pt에 놓으면 전체 높이로 열고, 열린 패널의 위·아래 절반에 놓으면 그 방향으로 나눈다. 본문에 놓거나 Esc를 누르면 취소한다. 우클릭 또는 ⌥↓로도 위치를 바꾼다. |
+| 경계 끌기 | 위아래 칸의 높이를 바꾼다. 더블클릭은 균등 분할, 방향키는 12pt 단위 조절이다. |
 | 행 클릭 또는 Return | 조직·공간·폴더는 접기와 펼치기, 개요 문서는 열기다. 일반 파일은 기존처럼 더블클릭이나 Return으로 연다. macOS용 VS Code의 [Return 이름 변경](https://github.com/microsoft/vscode/blob/1.149.0/src/vs/workbench/contrib/files/browser/fileActions.contribution.ts#L54-L64)은 가져오지 않는다. |
 | 트리에서 ↑↓, ←→ | 보이는 행 사이로 포커스만 옮긴다. ←는 접기 또는 부모, →는 펼치기 또는 첫 자식이다. 안내 행은 건너뛴다. |
 | 문서에서 Space | 문서를 열고 트리에 포커스를 둔다. |
 | 즐겨찾기 또는 ⌘K로 열기 | 현재 트리의 스크롤과 접힘을 보존한다. ‘탐색기에서 보기’를 실행하면 트리 패널과 원본의 상위 경로를 펼친다. |
 | 항목 끌기 | 즐겨찾기는 목록 순서 변경, 트리 안은 권한 있는 현재 공간의 폴더 이동, 편집기는 문서 배치다. 패널 순서 변경과 드롭 대상을 공유하지 않는다. |
 
-**즐겨찾기**는 [현재 공간별 문서·가지 목록](../apps/desktop/Sources/Workspace/Navigation/WorkspaceNavigation.swift)이다. 처음에 비어 있으면 제목만 둔다. 별표를 눌러 추가하면 [새 항목을 펼쳐 보여 준다](../apps/desktop/Sources/Workspace/Navigation/WorkspaceWindowNavigation.swift). 이후 공간 전환은 사용자가 정한 패널 순서·높이·접힘을 바꾸지 않는다. 펼친 목록이 비면 한 줄만 안내한다.
+**즐겨찾기**는 [현재 공간별 문서·가지 목록](../apps/desktop/Sources/Workspace/Navigation/WorkspaceNavigation.swift)이다. 제목 옆 ＋ 또는 −로 현재 항목을 추가하거나 뺀다. [추가한 항목](../apps/desktop/Sources/Workspace/Navigation/WorkspaceWindowNavigation.swift)은 패널이 열려 있을 때만 스크롤해 보여 준다. 목록이 비면 한 줄로 추가 방법을 안내한다.
 
-**공유받은 항목**은 대상이 있을 때만 워크스페이스 제목 옆에 [기존 메뉴](../apps/desktop/Sources/Workspace/Collaboration/SharedWithMe.swift)를 둔다. 직접 공유받은 문서에서 같은 조직의 다른 자료까지 보이는 일은 없어야 한다. 조직 멤버와 권한 관리는 기존 관리 화면에서 계속 다룬다.
+**공유받은 항목**은 대상이 있을 때만 탐색기 제목 옆에 [기존 메뉴](../apps/desktop/Sources/Workspace/Collaboration/SharedWithMe.swift)를 둔다. 직접 공유받은 문서에서 같은 조직의 다른 자료까지 보이는 일은 없어야 한다. 조직 멤버와 권한 관리는 기존 관리 화면에서 계속 다룬다.
 
-**위치**는 [창](../apps/desktop/Sources/Workspace/WorkspaceDetail.swift)의 오른쪽이다. 댓글이 열리면 편집기와 탐색기 사이에 표시한다. 맨 오른쪽 아이콘으로 탐색기를 접어도 탭 줄은 그대로다. 시안에 있던 별표는 즐겨찾기 제목 옆에, 현재 문서의 위치를 찾는 버튼은 워크스페이스 제목 옆에 두었다.
+**위치**는 [사이드바 배치](../apps/desktop/Sources/Workspace/Navigation/Dock/SidebarLayoutModel.swift)에서 관리한다. 처음에는 오른쪽에 탐색기가 열린다. 하단의 별 아이콘을 누르면 즐겨찾기가 탐색기 자리에 열린다. 두 패널을 함께 보려면 한쪽 아이콘을 다른 패널의 위나 아래에 끌어 놓는다. 패널을 옮겨도 문서 탭과 본문 분할은 유지한다.
 
 ## 시안으로 확인한 범위
 
@@ -67,16 +68,16 @@
 
 ## 앱에서의 처리와 검증
 
-- [두 패널](../apps/desktop/Sources/Workspace/Navigation/ExplorerPanes.swift)은 각각 같은 스크롤 뷰를 계속 사용한다. 드래그 중에는 배치나 드롭 표시만 바꾸고 놓을 때 순서 또는 높이를 기록한다. 패널을 접어도 내부 트리의 가지는 접지 않는다.
+- [즐겨찾기](../apps/desktop/Sources/Workspace/Navigation/FavoritesPanel.swift)와 탐색기는 위치를 바꿔도 각자 같은 스크롤 뷰를 계속 사용한다. 순서와 높이는 놓을 때 기록한다. 패널을 닫아도 내부 트리의 가지는 접지 않는다.
 - [트리](../apps/desktop/Sources/Workspace/Sidebar/SidebarTree.swift)는 펼쳐진 가지의 깊이를 기록해 전체 행을 훑지 않고 필요한 열 너비를 계산한다. [데이터 소스](../apps/desktop/Sources/Workspace/Sidebar/WorkspaceSidebar.swift)는 AppKit이 요청한 행만 꺼낸다. 형제 배열 전체를 행마다 변환하던 비용을 없앴다.
 - 다른 공간을 펼치면 기존 [목록 미리 읽기](../apps/desktop/Sources/Workspace/Library/WorkspacePreviews.swift)가 시작된다. 공간을 접으면 요청을 취소한다. 패널 높이·순서 변경으로 이 요청이 발생하지 않는지 [조작 검사](../apps/desktop/Tests/Workspace/WorkspaceExplorerLayoutChecks.swift)에서 확인한다.
 - [좁은 창 검사](../apps/desktop/Tests/Workspace/WorkspaceSidebarChecks.swift)는 180pt 폭에서 16단계로 들어간 이름과 가로 스크롤을 확인한다. [키보드 검사](../apps/desktop/Tests/Workspace/WorkspaceSidebarKeyboardChecks.swift)는 방향키 이동과 현재 문서 표시, Space로 열고 포커스를 유지하는 동작을 확인한다.
 
 ## 성능 측정
 
-전체 검사로 만든 바이너리에서 `fnox exec -- .build/checks --explorer-benchmark --draw`를 실행한다. [측정 코드](../apps/desktop/Tests/Workspace/ExplorerPerformance.swift)는 232 × 600pt 창에 폴더 2,000개와 첫 폴더 안의 문서 8개를 표시한다. 동작마다 준비 8회를 제외하고 100회 측정한다. 시간은 AppKit 입력 처리부터 레이아웃과 Core Animation 그리기 제출까지다. 모니터에 표시될 때까지의 시간과 네트워크 대기는 포함하지 않는다.
+전체 검사로 만든 바이너리에서 `fnox exec -- .build/checks --explorer-benchmark --draw`를 실행한다. [측정 코드](../apps/desktop/Tests/Workspace/ExplorerPerformance.swift)는 워크스페이스 창에 폴더 2,000개와 첫 폴더 안의 문서 8개를 표시한다. 동작마다 준비 8회를 제외하고 100회 측정한다. 시간은 AppKit 입력 처리부터 레이아웃과 Core Animation 그리기 제출까지다. 모니터에 표시될 때까지의 시간과 네트워크 대기는 포함하지 않는다.
 
-임시 탭과 한글 글꼴 변경을 병합하기 전 이 Mac에서 최적화 빌드로 측정한 결과다. 접기와 펼치기는 50회씩 번갈아 실행했다. p95는 100번 중 95번째로 빠른 기록이다. 두 모드는 별도로 실행했다.
+아래는 즐겨찾기 분리와 임시 탭·한글 글꼴 변경 이전의 기록이다. 이 Mac에서 최적화 빌드와 232 × 600pt 창으로 측정했다. 접기와 펼치기는 50회씩 번갈아 실행했다. p95는 100번 중 95번째로 빠른 기록이다. 두 모드는 별도로 실행했다.
 
 | 입력 한 번 | 배치까지 p95 | 그리기 제출까지 중앙값 | 그리기 제출까지 p95 |
 | --- | ---: | ---: | ---: |

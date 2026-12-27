@@ -37,7 +37,11 @@ final class CommentPanel: NSView {
             lastPopupHeight = nil
             lastCompactHeight = nil
             composer.isPopup = isPopup
+            if isPopup {
+                for button in [back, resolve] where button.superview !== self { addSubview(button) }
+            }
             expand.isHidden = !isPopup
+            close.isHidden = !isPopup
             clipsToBounds = !isPopup
             shadow = isPopup ? NSShadow() : nil
             layer?.shadowOpacity = isPopup ? 0.19 : 0
@@ -61,9 +65,25 @@ final class CommentPanel: NSView {
         let margin: CGFloat = isPopup ? 16 : 12
         return NSEdgeInsets(top: isPopup ? 6 : 14, left: margin, bottom: 14, right: margin)
     }
-    private var headerHeight: CGFloat { isPopup ? 36 : (filterPicker.isHidden ? 46 : 83) }
+    private var sidebarHeader: SidebarPanelHeader? { back.superview as? SidebarPanelHeader }
+
+    func attachHeader(_ header: SidebarPanelHeader) {
+        heading.isHidden = true
+        resolve.imagePosition = .imageOnly
+        let title = heading.stringValue.isEmpty ? SidebarMode.comments.sidebarTitle : heading.stringValue
+        header.grip.title = title
+        header.grip.setAccessibilityLabel(title)
+        header.needsLayout = true
+        needsLayout = true
+    }
+
+    private var headerHeight: CGFloat {
+        if isPopup { return 36 }
+        if !filterPicker.isHidden { return 40 }
+        return sidebarHeader == nil ? 34 : 0
+    }
     private var warningHeight: CGFloat { warning.isHidden ? 0 : 32 }
-    private var bottomInset: CGFloat { isPopup ? 8 : 14 }
+    private var bottomInset: CGFloat { isPopup || bounds.height < 260 ? 8 : 14 }
     var preferredPopupHeight: CGFloat {
         let messages = scroll.isHidden ? 0 : list.bounds.height
         let input = composer.isHidden ? 0 : composer.preferredHeight + bottomInset
@@ -101,6 +121,7 @@ final class CommentPanel: NSView {
         warning.isHidden = true
         retry.isHidden = true
         expand.isHidden = true
+        close.isHidden = true
         resolve.isBordered = false
         resolve.font = .r6Font(ofSize: 12, weight: .medium)
         resolve.imagePosition = .imageLeading
@@ -189,29 +210,35 @@ final class CommentPanel: NSView {
         card.stroke()
     }
 
-    override func layout() {
-        super.layout()
-        let w = bounds.width
-        let y: CGFloat = isPopup ? 5 : 10
-        let narrow = !isPopup && w < 250
+    private func layoutTitle(_ w: CGFloat, narrow: Bool) {
+        let y: CGFloat = isPopup ? 5 : 4
         back.frame = NSRect(x: narrow ? 4 : 7, y: y, width: 26, height: 25)
         let margin: CGFloat = narrow ? 4 : (isPopup ? 8 : 12)
         close.frame = NSRect(x: w - margin - 26, y: y, width: 26, height: 25)
         expand.frame = NSRect(x: close.frame.minX - 28, y: y, width: 26, height: 25)
         resolve.imagePosition = narrow ? .imageOnly : .imageLeading
         let actionWidth = narrow ? 26 : resolve.fittingSize.width + 4
-        let trailing = isPopup ? expand.frame.minX : close.frame.minX
+        let trailing = isPopup ? expand.frame.minX : w - margin
         resolve.frame = NSRect(x: trailing - (narrow ? 2 : 8) - actionWidth, y: y, width: actionWidth, height: 25)
         let x: CGFloat = back.isHidden ? 16 : (narrow ? 32 : 38)
         let end = resolve.isHidden ? trailing : resolve.frame.minX
         heading.frame = NSRect(x: x, y: y + (isPopup ? 4 : 2), width: max(0, end - x - 4), height: 23)
-        filterPicker.frame = NSRect(x: 12, y: 45, width: max(0, w - 24), height: 26)
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        let narrow = !isPopup && w < 250
+        if sidebarHeader == nil { layoutTitle(w, narrow: narrow) }
+        filterPicker.frame = NSRect(x: 12, y: 7, width: max(0, w - 24), height: 26)
         var bottom = bounds.height
         if !composer.isHidden {
             let inset: CGFloat = isPopup ? 6 : (narrow ? 8 : 14)
             let width = max(0, w - 2 * inset)
             let available = max(0, bottom - headerHeight - warningHeight - bottomInset - 6)
-            let height = isPopup ? inputHeight : min(available, inputHeight + composer.hintRowHeight(for: width))
+            let hint = composer.hintRowHeight(for: width)
+            composer.fitSuggestions(in: available - hint)
+            let height = isPopup ? inputHeight : min(available, inputHeight + hint)
             bottom -= height + bottomInset
             composer.frame = NSRect(x: inset, y: bottom, width: width, height: height)
             if !isPopup { bottom -= 6 }
@@ -221,7 +248,7 @@ final class CommentPanel: NSView {
             warning.frame = NSRect(x: 16, y: bottom + 4, width: w - 54, height: 22)
             retry.frame = NSRect(x: w - 38, y: bottom + 1, width: 26, height: 25)
         }
-        divider.isHidden = isPopup && (scroll.isHidden || composer.isHidden)
+        divider.isHidden = headerHeight == 0 || (isPopup && (scroll.isHidden || composer.isHidden))
         divider.frame = isPopup ? NSRect(x: 14, y: bottom, width: w - 28, height: 1)
                                : NSRect(x: 0, y: headerHeight - 1, width: w, height: 1)
         let height = max(0, bottom - headerHeight)
@@ -240,6 +267,7 @@ final class CommentPanel: NSView {
         updating = true
         defer { updating = false }
         heading.stringValue = title
+        heading.isHidden = !isPopup && title == SidebarMode.comments.sidebarTitle
         back.isHidden = filter != nil || (isPopup && !editing)
         back.toolTip = editing ? "수정 취소" : "댓글 목록으로"
         back.setAccessibilityLabel(back.toolTip)
@@ -253,6 +281,7 @@ final class CommentPanel: NSView {
                                     accessibilityDescription: nil)
             resolve.contentTintColor = resolved ? .controlAccentColor : .systemGreen
         }
+        if let sidebarHeader { attachHeader(sidebarHeader) }
         composer.isHidden = !canEdit || filter != nil || resolved == true
         warning.isHidden = error == nil
         retry.isHidden = !canEdit || error == nil

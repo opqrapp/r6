@@ -11,6 +11,10 @@ func waitForFind(line: UInt = #line, _ condition: () -> Bool) async throws {
 
 @MainActor
 func checkFindPanel(_ directory: URL) async throws {
+    let key = SidebarLayoutModel.defaultsKey
+    let saved = UserDefaults.standard.object(forKey: key)
+    defer { UserDefaults.standard.set(saved, forKey: key) }
+    SidebarLayoutModel().save()
     let store = try WorkspaceStore(url: directory.appending(component: "검색.r6workspace"), create: true)
     defer { clearNavigationHistory(store) }
     let entries = try (1...40).map { index in
@@ -28,9 +32,11 @@ func checkFindPanel(_ directory: URL) async throws {
     let input = find.search.input
     let list = find.list
     let message = find.subviews.compactMap { $0 as? NSTextField }.first!
-    let count = find.header.subviews.compactMap { $0 as? NSTextField }.first {
-        !$0.isEditable && $0.stringValue != "찾기"
-    }!
+    let actions = find.header.sidebarActions
+    let count = actions[0] as! NSTextField
+    let previous = actions[1] as! NSButton
+    let next = actions[2] as! NSButton
+    precondition(find.search.frame.minY < SidebarColumn.headerHeight)
     func type(_ text: String) {
         input.selectAll(nil)
         input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -57,6 +63,17 @@ func checkFindPanel(_ directory: URL) async throws {
     try await checkNoMatches()
     type("발표")
     try await waitForFind { list.items.count == 30 }
+    let header = count.superview as! SidebarPanelHeader
+    precondition(header.superview === owner.panelHost(.search))
+    let originalSize = header.frame.size
+    header.setFrameSize(NSSize(width: SidebarColumn.minimumWidth, height: SidebarColumn.headerHeight))
+    header.layoutSubtreeIfNeeded()
+    precondition(actions.allSatisfy { $0.superview === header && header.bounds.contains($0.frame) })
+    precondition(header.grip.frame.maxX <= count.frame.minX && count.frame.maxX <= previous.frame.minX)
+    precondition(previous.frame.maxX <= next.frame.minX)
+    header.setFrameSize(originalSize)
+    header.layoutSubtreeIfNeeded()
+    precondition(count.stringValue == "1/30+" && !previous.isEnabled && next.isEnabled)
     precondition(!find.header.saved.isEnabled && find.header.pin.isEnabled)
     find.header.wholeWord.performClick(nil)
     try await waitForFind { list.items.count == 30 && find.header.options.wholeWord }
@@ -72,6 +89,12 @@ func checkFindPanel(_ directory: URL) async throws {
     checkSelection()
     input.doCommand(by: #selector(NSResponder.moveUp(_:)))
     precondition(list.selectedRow == 0)
+    checkSelection()
+    next.performClick(nil)
+    precondition(count.stringValue == "2/30+" && previous.isEnabled)
+    checkSelection()
+    previous.performClick(nil)
+    precondition(list.selectedRow == 0 && !previous.isEnabled)
     checkSelection()
     list.select(29)
     input.doCommand(by: #selector(NSResponder.moveDown(_:)))
@@ -145,4 +168,77 @@ func checkFindPanel(_ directory: URL) async throws {
     try await waitForFind { owner.currentID == added.id }
     precondition(owner.panel.isSearching)
     owner.panel.cancel()
+    checkGroupedFindPanel(owner)
+}
+
+@MainActor
+private func checkGroupedFindPanel(_ owner: WorkspaceWindow) {
+    let window = owner.window!
+    let rail = owner.rail
+    let input = owner.panel.search.input
+    window.setContentSize(NSSize(width: 1100, height: 750))
+    window.contentView?.layoutSubtreeIfNeeded()
+    owner.movePanel(.settings, to: .full(.left))
+
+    func check(_ modes: [SidebarMode], line: UInt = #line) {
+        precondition(owner.sidebarModes(.left) == [.settings], "왼쪽 패널 변경 \(line)")
+        precondition(owner.sidebarModes(.right) == modes, "오른쪽 패널 불일치 \(line)")
+        for button in rail.right.buttons {
+            precondition(button.state == (modes.contains(button.mode) ? .on : .off), "아이콘 불일치 \(line)")
+        }
+    }
+    func escape() {
+        precondition(window.firstResponder === input)
+        input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        precondition(window.firstResponder === owner.editor && !owner.temporarilyRevealed)
+    }
+
+    // A deliberate split has no temporary search to return from.
+    rail.favorites.performClick(nil)
+    check([.favorites])
+    owner.movePanel(.search, to: .split(.favorites, above: false))
+    check([.favorites, .search])
+    owner.quickMove(nil)
+    escape()
+    check([])
+
+    rail.explorer.performClick(nil)
+    check([.pins])
+    owner.quickMove(nil)
+    owner.quickMove(nil)
+    check([.favorites, .search])
+    escape()
+    check([.pins])
+
+    owner.movePanel(.comments, to: .split(.pins, above: false))
+    check([.pins, .comments])
+    rail.search.performClick(nil)
+    check([.favorites, .search])
+    escape()
+    check([.pins, .comments])
+
+    // The close button and either highlighted icon hide the group, unlike Escape.
+    rail.search.performClick(nil)
+    let header = owner.panel.find.header.sidebarActions[0].superview as! SidebarPanelHeader
+    let label = "즐겨찾기 · 찾기 함께 닫기"
+    guard let close = header.subviews.compactMap({ $0 as? PaneButton }).first(where: { $0.toolTip == label }),
+          close.accessibilityLabel() == label else {
+        preconditionFailure("찾기 닫기 버튼이 함께 닫히는 패널을 안내하지 않습니다.")
+    }
+    close.performClick(nil)
+    check([])
+    owner.quickMove(nil)
+    precondition(owner.temporarilyRevealed)
+    escape()
+    check([])
+    rail.search.performClick(nil)
+    check([.favorites, .search])
+    rail.favorites.performClick(nil)
+    check([])
+    precondition(window.firstResponder === owner.editor)
+    rail.favorites.performClick(nil)
+    check([.favorites, .search])
+    rail.search.performClick(nil)
+    check([])
+    print("찾기 분할 묶음과 단독 전환, ⌘K·Esc 이전 배치 복원, 제목과 상태바에서 묶음 닫기 통과")
 }

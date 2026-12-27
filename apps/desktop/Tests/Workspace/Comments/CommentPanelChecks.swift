@@ -66,6 +66,7 @@ func checkCommentPanel() throws {
     }
     precondition(input.string.isEmpty && !panel.composer.send.isEnabled && editor.string == text)
     precondition(ui.isPopupOpen && !ui.isSidebarOpen)
+    precondition(panel.back.superview === panel && panel.resolve.superview === panel)
     precondition(owner.rail.comments.toolTip?.hasPrefix("댓글 1개") == true)
     input.insertText("아직 쓰는 답글", replacementRange: here)
     try owner.openDocument(other.id)
@@ -127,6 +128,8 @@ func checkCommentPanel() throws {
     try owner.openDocument(document.id)
     ui.open(thread.id, fromText: true)
     precondition(ui.isSidebarOpen && !ui.isPopupOpen && ui.screen == .thread(thread.id))
+    let header = panel.back.superview as! SidebarPanelHeader
+    precondition(header.grip.mode == .comments && panel.resolve.superview === header)
     precondition(input.string == "보존할 초안")
     owner.rail.explorer.performClick(nil)
     precondition(owner.visiblePanel == .pins && ui.screen == .list && panel.isHidden && ui.hasDrafts)
@@ -161,8 +164,9 @@ func checkCommentPanel() throws {
 private func checkCommentSidebar(_ owner: WorkspaceWindow) {
     let comments = owner.commentUI.panel
     precondition(owner.visiblePanel == .comments && owner.rail.comments.state == .on)
-    precondition(owner.panel.explorer.isHidden && comments.superview === owner.panel)
-    precondition(comments.frame == owner.panel.bounds && comments.frame.width >= 180)
+    precondition(owner.panel.tree.isHidden && comments.superview === owner.panel)
+    let body = owner.panel.bounds.divided(atDistance: SidebarColumn.headerHeight, from: .minYEdge).remainder
+    precondition(comments.close.isHidden && comments.frame == body && comments.frame.width >= 180)
     precondition(owner.detail.body.frame == owner.detail.bounds)
     let content = owner.detail.convert(owner.detail.bounds, to: nil)
     precondition(content.maxX <= comments.convert(comments.bounds, to: nil).minX)
@@ -209,7 +213,7 @@ private func checkNewCommentPopup(_ owner: WorkspaceWindow, selection: NSRange, 
 
     let selectedWords = NSRange(location: 3, length: 2)
     input.setSelectedRange(selectedWords)
-    precondition(!panel.expand.isHidden && owner.window?.firstResponder === input)
+    precondition(!panel.expand.isHidden && !panel.close.isHidden && owner.window?.firstResponder === input)
     panel.expand.performClick(nil)
     owner.window?.contentView?.layoutSubtreeIfNeeded()
     precondition(ui.isSidebarOpen && !ui.isPopupOpen && ui.screen == .new(anchor))
@@ -217,6 +221,7 @@ private func checkNewCommentPopup(_ owner: WorkspaceWindow, selection: NSRange, 
     checkCommentSidebar(owner)
     precondition(input.string == "처음 쓰는 초안" && input.selectedRange() == selectedWords)
     precondition(owner.window?.firstResponder === input)
+    checkMovedCommentDraft(owner)
     panel.close.performClick(nil)
     precondition(panel.isHidden && ui.screen == .list && !ui.isSidebarOpen)
     owner.editor?.setSelectedRange(selection)

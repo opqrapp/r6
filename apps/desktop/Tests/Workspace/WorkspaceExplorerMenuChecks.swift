@@ -38,7 +38,7 @@ func checkWorkspaceExplorerMenus() throws {
     panel.updateName("바뀐 이름")
     precondition(panel.organizationID == team.id && panel.activeOrganizationID == team.id)
     precondition(!panel.subviews.contains { $0 is NSPopUpButton || $0.toolTip == "항목 추가" })
-    precondition(panel.explorer.treeHeader.title == "워크스페이스" && !panel.refresh.isHidden)
+    precondition(panel.tree.superview === panel && !panel.refresh.isHidden && panel.locate.image != nil)
     precondition(panel.validationMessage(for: space.name, organization: team.id, excluding: nil) != nil)
     precondition(panel.validationMessage(for: space.name, organization: personal.id, excluding: nil) == nil)
     for title in [".\u{301}팀", "작업:\u{20DD}기록", "날짜/\u{301}항목", "문서\\\u{FE0F}팀"] {

@@ -1,13 +1,14 @@
 import AppKit
 
-final class NavigationSidebar: NSView {
-    enum Mode { case pins, search, organizations, comments, settings }
+final class NavigationSidebar: SidebarColumn {
+    enum Mode: String, CaseIterable, Codable { case pins, favorites, search, organizations, comments, settings }
 
-    let explorer: ExplorerPanes
-    var tree: WorkspaceSidebar { explorer.tree }
-    var list: NavigationList { explorer.list }
-    var refresh: WorkspaceButton { explorer.refresh }
-    var shares: WorkspaceButton { explorer.shares }
+    let tree: WorkspaceSidebar
+    let favorites = FavoritesPanel()
+    var list: NavigationList { favorites.list }
+    let locate = ExplorerHeader.makeButton()
+    let refresh = ExplorerHeader.makeButton()
+    let shares = ExplorerHeader.makeButton()
     let organizations = OrganizationSidebar()
     let settings = SettingsSidebar()
     let find = FindPanel()
@@ -23,75 +24,74 @@ final class NavigationSidebar: NSView {
         onInlineAction(action, completion)
     }
 
-    private(set) var mode = Mode.pins
-    private var modeBeforeSearch = Mode.pins
-    var isSearching: Bool { mode == .search }
-    private var loadedPins: [SidebarDestination]?
-    var pins: [SidebarDestination] { loadedPins ?? [] }
-    weak var controller: WorkspaceWindow?
-
-    override var isFlipped: Bool { true }
+    private var mode = Mode.pins
+    var isSearching: Bool { controller?.isPanelVisible(.search) ?? (mode == .search) }
+    private(set) var pins: [SidebarDestination] = []
 
     init(name: String) {
-        explorer = ExplorerPanes(name: name)
+        tree = WorkspaceSidebar(name: name)
         super.init(frame: NSRect(x: 0, y: 0, width: 232, height: 600))
+        locate.image = NSImage(systemSymbolName: "scope", accessibilityDescription: nil)
+        locate.toolTip = "탐색기에서 보기"
+        locate.setAccessibilityLabel(locate.toolTip)
+        shares.image = NSImage(systemSymbolName: "person.2", accessibilityDescription: nil)
+        shares.contentTintColor = .controlAccentColor
+        shares.isHidden = true
+        refresh.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
+        refresh.isHidden = true
         refresh.target = self
         refresh.action = #selector(refreshExplorer)
         shares.target = self
         shares.action = #selector(showShares)
-        explorer.locate.target = self
-        explorer.locate.action = #selector(locateDocument)
-        explorer.star.target = self
-        explorer.star.action = #selector(pinCurrent)
+        locate.target = self
+        locate.action = #selector(locateDocument)
+        favorites.toggle.target = self
+        favorites.toggle.action = #selector(pinCurrent)
         tree.onOrganizationMenu = { [weak self] in self?.organizationMenu(for: $0) ?? NSMenu.r6Menu() }
         tree.onWorkspaceMenu = { [weak self] in self?.workspaceMenu(for: $0) ?? NSMenu.r6Menu() }
         find.panel = self
         list.panel = self
         organizations.panel = self
         settings.panel = self
-        addSubview(explorer)
-        for view in [organizations, find, settings] {
+        addSubview(tree)
+        for view in [favorites, organizations, find, settings] {
             view.isHidden = true
             addSubview(view)
         }
+        search.isHidden = true
         tree.onSelect = { [weak self] in self?.list.deselectAll(nil) }
     }
 
     required init?(coder: NSCoder) { nil }
 
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.padoSidebar.setFill()
-        dirtyRect.fill()
+    func content(_ mode: Mode) -> NSView? {
+        switch mode {
+        case .pins: tree
+        case .favorites: favorites
+        case .search: find
+        case .organizations: organizations
+        case .settings: settings
+        case .comments: controller?.commentUI.panel
+        }
     }
 
     override func layout() {
         super.layout()
-        switch mode {
-        case .comments:
-            if let comments = controller?.commentUI.panel, comments.superview === self { comments.frame = bounds }
-        case .organizations: organizations.frame = bounds
-        case .settings: settings.frame = bounds
-        case .search: find.frame = bounds
-        case .pins: explorer.frame = bounds
-        }
+        if controller?.panel !== self { content(mode)?.frame = bounds }
     }
 
     func update(_ pins: [SidebarDestination]) {
-        loadedPins = pins
+        self.pins = pins
     }
 
     func render() {
-        organizations.isHidden = mode != .organizations
-        settings.isHidden = mode != .settings
-        find.isHidden = !isSearching
-        search.isHidden = !isSearching
-        explorer.isHidden = mode != .pins
         controller?.rail.refresh()
-        needsLayout = true
         shares.isHidden = shares.title.isEmpty
         refresh.isHidden = explorerLibrary == nil
-        guard mode == .pins, let controller, let loadedPins else { return }
-        explorer.update(loadedPins, current: controller.currentTarget)
+        locate.superview?.needsLayout = true
+        let current = controller?.currentTarget
+        locate.isEnabled = current != nil
+        favorites.update(pins, current: current)
     }
 
     func updateName(_ name: String) {
@@ -107,12 +107,10 @@ final class NavigationSidebar: NSView {
     @objc private func pinCurrent() { controller?.toggleCurrentPin(nil) }
 
     func revealPin(_ target: SidebarTarget) {
-        guard let row = pins.firstIndex(where: { $0.target == target }) else { return }
-        explorer.setOpen(explorer.pinHeader, true)
-        if mode == .pins {
-            layoutSubtreeIfNeeded()
-            list.scrollRowToVisible(row)
-        }
+        guard let controller, controller.isPanelVisible(.favorites),
+              let row = pins.firstIndex(where: { $0.target == target }) else { return }
+        controller.panelHost(.favorites).layoutSubtreeIfNeeded()
+        list.scrollRowToVisible(row)
     }
 
     func movePin(_ target: SidebarTarget, to index: Int) {
@@ -122,40 +120,45 @@ final class NavigationSidebar: NSView {
         list.select(index)
     }
 
-    func updateVisibility(_ visible: Bool) {
-        if mode == .organizations {
+    func updateVisibility(_ mode: Mode, visible: Bool) {
+        switch mode {
+        case .pins:
+            tree.isHidden = !visible
+        case .favorites:
+            favorites.isHidden = !visible
+        case .organizations:
+            organizations.isHidden = !visible
             if visible { organizations.configure() } else { organizations.suspend() }
-        } else if mode == .settings {
+        case .settings:
+            settings.isHidden = !visible
             if visible { settings.refresh() } else { settings.dismissPopover() }
-        } else if mode == .comments {
+        case .comments:
             controller?.commentUI.setSidebarVisible(visible)
+        case .search:
+            find.isHidden = !visible
+            search.isHidden = !visible
+            if visible { find.start() } else { find.stop() }
         }
     }
 
     func show(_ mode: Mode) {
-        let leavingSearch = isSearching && mode != .search
-        let enteringSearch = !isSearching && mode == .search
-        if self.mode != mode { updateVisibility(false) }
+        if let controller, controller.panel === self { controller.showPanel(mode); return }
+        guard self.mode != mode else { return }
+        updateVisibility(self.mode, visible: false)
         self.mode = mode
-        if leavingSearch { find.stop() }
-        render()
-        if enteringSearch { find.start() }
-        if leavingSearch { controller?.restoreAfterSearch() }
-        updateVisibility(controller?.visiblePanel != nil)
+        updateVisibility(mode, visible: true)
+        needsLayout = true
     }
 
-    func beginSearch() {
-        if !isSearching { modeBeforeSearch = mode }
-        show(.search)
-    }
+    func beginSearch() { controller?.showPanel(.search) }
 
     func endSearch() {
-        if isSearching { show(.pins) }
+        if isSearching { controller?.dock.endSearch() }
     }
 
     func cancel() {
         if isSearching {
-            show(modeBeforeSearch)
+            endSearch()
             find.reset()
         }
         window?.makeFirstResponder(controller?.editor)

@@ -2,14 +2,11 @@ import AppKit
 
 final class SettingsSidebar: NSView, NSPopoverDelegate {
     weak var panel: NavigationSidebar?
-    private let title = NSTextField.r6Label("설정")
-    private let close = ExplorerHeader.makeButton()
-    private let separator = NSBox()
     private let display = ExplorerHeader(title: "화면")
     private let workspace = ExplorerHeader(title: "워크스페이스")
     let night = WorkspaceButton(checkboxWithTitle: "야간 집필 테마", target: nil, action: nil)
     let motion = WorkspaceButton(checkboxWithTitle: "편집기 이동 효과", target: nil, action: nil)
-    let explorer = SettingsDetailButton("탐색기 배치", symbol: "sidebar.right")
+    let explorer = SettingsDetailButton("사이드바 배치", symbol: "rectangle.split.3x1")
     let sync = SettingsDetailButton("동기화", symbol: "arrow.triangle.2.circlepath")
     private let app = ExplorerHeader(title: "앱")
     let release = SettingsDetailButton("업데이트 및 서버", symbol: "arrow.down.circle")
@@ -23,14 +20,6 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     init() {
         super.init(frame: .zero)
         setAccessibilityLabel("설정")
-        title.font = .r6Font(ofSize: 14, weight: .semibold)
-        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
-        close.toolTip = "설정 닫기"
-        close.setAccessibilityLabel(close.toolTip)
-        close.target = self
-        close.action = #selector(cancelOperation(_:))
-        separator.boxType = .separator
-        for item in [title, close, separator] { addSubview(item) }
         night.toolTip = "끄면 macOS의 화면 모드를 따릅니다."
         motion.toolTip = "커서와 행을 부드럽게 이동합니다. macOS의 동작 줄이기가 우선합니다."
         night.action = #selector(changeCheckbox(_:))
@@ -77,7 +66,7 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     }
 
     func refreshSync() {
-        guard panel?.controller?.visiblePanel == .settings else { return }
+        guard panel?.controller?.isPanelVisible(.settings) == true else { return }
         let hidden = !workspace.expanded || panel?.controller?.syncUI.binding == nil
         if sync.isHidden != hidden {
             sync.isHidden = hidden
@@ -90,10 +79,7 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     override func layout() {
         super.layout()
         let width = bounds.width
-        title.frame = NSRect(x: 12, y: 8, width: max(0, width - 48), height: 20)
-        close.frame = NSRect(x: width - 32, y: 3, width: 28, height: 28)
-        separator.frame = NSRect(x: 0, y: 34, width: width, height: 1)
-        var y: CGFloat = 41
+        var y: CGFloat = 5
         for (header, buttons) in sections {
             header.frame = NSRect(x: 0, y: y, width: width, height: SidebarLayout.rowHeight)
             y = header.frame.maxY + 1
@@ -133,7 +119,7 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
 
     override func cancelOperation(_ sender: Any?) {
         if popover.isShown { dismissPopover() }
-        else { panel?.controller?.toggleNavigation(nil) }
+        else { panel?.controller?.hidePanel(.settings) }
     }
 
     @objc private func changeCheckbox(_ button: NSButton) {
@@ -157,9 +143,9 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     }
 
     @objc private func showExplorer() {
-        guard let panel else { return }
-        let body = ExplorerSettings(explorer: panel.explorer)
-        show(body, for: explorer, focus: body.top)
+        guard let owner = panel?.controller else { return }
+        let body = ExplorerSettings(owner: owner)
+        show(body, for: explorer, focus: body.explorer)
     }
 
     @objc func showSync() {
@@ -174,7 +160,7 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     }
 
     private func show(_ body: NSView, for button: SettingsDetailButton, focus: NSControl) {
-        guard panel?.controller?.visiblePanel == .settings, !button.isHidden, window?.isVisible == true else { return }
+        guard panel?.controller?.isPanelVisible(.settings) == true, !button.isHidden, window?.isVisible == true else { return }
         let same = anchor === button
         dismissPopover()
         guard !same else { return }
@@ -184,7 +170,7 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
         anchor = button
         button.expanded = true
         window?.makeFirstResponder(button)
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minX)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: SidebarLayout.popoverEdge(for: button))
         detail.view.window?.makeFirstResponder(focus)
     }
 

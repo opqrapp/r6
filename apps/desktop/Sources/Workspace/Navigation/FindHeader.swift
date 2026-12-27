@@ -4,11 +4,10 @@ import AppKit
 final class FindHeader: NSView {
     weak var find: FindPanel?
     let search = QuickMoveField()
-    private let title = NSTextField(labelWithString: "찾기")
     private let count = NSTextField(labelWithString: "")
-    private let previous = WorkspaceButton()
-    private let next = WorkspaceButton()
-    private let close = WorkspaceButton()
+    private let previous = ExplorerHeader.makeButton()
+    private let next = ExplorerHeader.makeButton()
+    var sidebarActions: [NSView] { [count, previous, next] }
     let matchCase = WorkspaceButton()
     let wholeWord = WorkspaceButton()
     let regex = WorkspaceButton()
@@ -18,11 +17,13 @@ final class FindHeader: NSView {
 
     init() {
         super.init(frame: .zero)
-        title.font = .r6Font(ofSize: 14, weight: .semibold)
-        count.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        count.frame.size = NSSize(width: 40, height: 16)
+        count.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
         count.alignment = .right
+        count.lineBreakMode = .byTruncatingTail
         count.textColor = .secondaryLabelColor
-        for view in [title, count, search] { addSubview(view) }
+        for button in [previous, next] { button.frame.size = NSSize(width: 20, height: 24) }
+        for view in [search, matchCase, wholeWord, regex, pin, saved] { addSubview(view) }
         func prepare(_ button: WorkspaceButton, _ label: String, _ action: Selector, _ symbol: String? = nil) {
             button.toolTip = label
             button.setAccessibilityLabel(label)
@@ -34,11 +35,9 @@ final class FindHeader: NSView {
                 button.imagePosition = .imageOnly
                 button.symbolConfiguration = .init(pointSize: 12, weight: .medium)
             }
-            addSubview(button)
         }
         prepare(previous, "이전 결과", #selector(move), "chevron.up")
         prepare(next, "다음 결과", #selector(move), "chevron.down")
-        prepare(close, "찾기 닫기", #selector(cancel), "xmark")
         prepare(pin, "검색 결과 고정", #selector(togglePin), "pin")
         prepare(saved, "고정한 검색", #selector(showPins), "list.bullet")
         prepare(matchCase, "대소문자 구분", #selector(toggleOption))
@@ -61,17 +60,12 @@ final class FindHeader: NSView {
     override func layout() {
         super.layout()
         let width = bounds.width
-        title.frame = NSRect(x: 12, y: 11, width: 32, height: 20)
-        count.frame = NSRect(x: 44, y: 14, width: max(0, width - 124), height: 16)
-        previous.frame = NSRect(x: width - 77, y: 8, width: 23, height: 24)
-        next.frame = NSRect(x: width - 54, y: 8, width: 23, height: 24)
-        close.frame = NSRect(x: width - 31, y: 8, width: 23, height: 24)
-        search.frame = NSRect(x: 10, y: 39, width: max(0, width - 20), height: 26)
-        matchCase.frame = NSRect(x: 9, y: 69, width: 34, height: 24)
-        wholeWord.frame = NSRect(x: 44, y: 69, width: 34, height: 24)
-        regex.frame = NSRect(x: 79, y: 69, width: 34, height: 24)
-        pin.frame = NSRect(x: width - 61, y: 69, width: 24, height: 24)
-        saved.frame = NSRect(x: width - 35, y: 69, width: 24, height: 24)
+        search.frame = NSRect(x: 10, y: 6, width: max(0, width - 20), height: 26)
+        matchCase.frame = NSRect(x: 9, y: 36, width: 34, height: 24)
+        wholeWord.frame = NSRect(x: 44, y: 36, width: 34, height: 24)
+        regex.frame = NSRect(x: 79, y: 36, width: 34, height: 24)
+        pin.frame = NSRect(x: width - 61, y: 36, width: 24, height: 24)
+        saved.frame = NSRect(x: width - 35, y: 36, width: 24, height: 24)
     }
 
     func render(hasQuery: Bool, position: Int, total: Int, more: Bool, canPin: Bool, pinned: Bool, hasPins: Bool) {
@@ -99,7 +93,6 @@ final class FindHeader: NSView {
     }
 
     @objc private func move(_ sender: NSButton) { find?.step(sender === previous ? -1 : 1) }
-    @objc private func cancel() { find?.panel?.cancel() }
 
     @objc private func toggleOption() {
         find?.queryChanged()

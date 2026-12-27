@@ -10,12 +10,17 @@ func clearNavigationHistory(_ store: WorkspaceStore) {
 @MainActor
 func checkWorkspaceNavigationWindow() async throws {
     let defaults = UserDefaults.standard
-    let keys = ["r6.explorer.pinsOpen", "r6.explorer.pinsFirst", "r6.explorer.pinHeight", "r6.explorer.treeClosed"]
+    let keys = [SidebarLayoutModel.defaultsKey, "r6.explorer.pinsOpen",
+                "r6.explorer.pinsFirst", "r6.explorer.pinHeight", "r6.explorer.treeClosed"]
     let saved = keys.map { defaults.object(forKey: $0) }
     for key in keys { defaults.removeObject(forKey: key) }
     defer {
         for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
     }
+    checkSidebarLayoutModel()
+    try checkSidebarPanelDragging()
+    try checkSidebarWindow()
+    try checkSidebarStrips()
     try checkWorkspaceExplorerMenus()
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -43,7 +48,7 @@ func checkWorkspaceNavigationWindow() async throws {
     let sidebar = controller.sidebar
     let scroll = sidebar.subviews.compactMap { $0 as? NSScrollView }.first!
     let tree = scroll.documentView as! NSOutlineView
-    precondition(panel.pins.isEmpty && panel.mode == .pins)
+    precondition(panel.pins.isEmpty && controller.isPanelVisible(.pins))
     checkPinHeader(controller)
     try controller.openDocument(a.id)
     let editor = controller.editor!
@@ -71,6 +76,7 @@ func checkWorkspaceNavigationWindow() async throws {
     panel.activate(panel.pins[1], keepOpen: true)
     precondition(controller.paneLayout.previewTabID == nil && controller.paneLayout.activeTab?.id == preview)
     precondition(editor.selectedRange().location == 1 && controller.paneLayout.tabs.count == 1)
+    controller.selectPanel(.pins)
     checkNavigationRail(controller)
     precondition(controller.editor === editor && controller.currentTarget == first)
     precondition(tree.numberOfRows == 2 && tree.selectedRow == -1 && scroll.documentVisibleRect.origin == origin)
@@ -135,35 +141,29 @@ func checkWorkspaceNavigationWindow() async throws {
 @MainActor
 private func checkPinHeader(_ controller: WorkspaceWindow) {
     let panel = controller.panel
-    let panes = panel.explorer
-    let header = panes.pinHeader
+    let favorites = panel.favorites
     let selected = panel.tree.selection
     let editor = controller.editor
-    precondition(header.title == "즐겨찾기" && panel.list.accessibilityLabel() == header.title)
-    precondition(panes.star.toolTip == "즐겨찾기에 추가" && panes.star.accessibilityLabel() == panes.star.toolTip)
-    precondition(!header.isHidden && !header.expanded && panes.hint.isHidden && panel.search.isHidden)
-    let point = NSPoint(x: 13, y: header.frame.midY)
-    precondition(panes.hitTest(panes.convert(point, to: panes.superview)) === header)
-    header.performClick(nil)
-    panel.layoutSubtreeIfNeeded()
-    precondition(!panes.hint.isHidden && header.expanded)
-    precondition(panes.hint.frame.width >= panes.hint.intrinsicContentSize.width)
-    let frame = header.frame
-    header.performClick(nil)
-    panes.star.performClick(nil)
-    panel.layoutSubtreeIfNeeded()
-    precondition(panes.star.toolTip == "즐겨찾기에서 제거" && panes.star.accessibilityLabel() == panes.star.toolTip)
-    precondition(!panel.list.isHiddenOrHasHiddenAncestor && panes.hint.isHidden && header.frame == frame)
-    header.performClick(nil)
-    precondition(panel.list.isHiddenOrHasHiddenAncestor && !panel.tree.isHidden)
-    controller.quickMove(nil)
-    precondition(header.isHiddenOrHasHiddenAncestor)
-    panel.cancel()
-    precondition(!header.isHiddenOrHasHiddenAncestor && panel.list.isHiddenOrHasHiddenAncestor)
-    header.performClick(nil)
+    precondition(!controller.isPanelVisible(.favorites) && panel.search.isHidden)
+    precondition(favorites.toggle.toolTip == "즐겨찾기에 추가")
+    precondition(favorites.toggle.accessibilityLabel() == favorites.toggle.toolTip)
     controller.toggleCurrentPin(nil)
+    precondition(!controller.isPanelVisible(.favorites) && panel.pins.count == 1)
+    let explorer = panel.locate.superview as! SidebarPanelHeader
+    precondition(explorer.grip.mode == .pins && panel.refresh.superview === explorer && panel.shares.superview === explorer)
+    precondition(explorer.frame.maxY == panel.tree.frame.minY)
+    controller.rail.favorites.performClick(nil)
     panel.layoutSubtreeIfNeeded()
-    precondition(panel.pins.isEmpty && !header.isHidden && !panes.hint.isHidden && header.frame == frame)
+    let header = favorites.toggle.superview as! SidebarPanelHeader
+    precondition(header.grip.mode == .favorites && panel.list.accessibilityLabel() == "즐겨찾기")
+    precondition(header.frame.maxY == favorites.frame.minY && favorites.frame.maxY == panel.bounds.maxY)
+    precondition(favorites.toggle.toolTip == "즐겨찾기에서 제거" && favorites.hint.isHidden)
+    precondition(!panel.list.isHiddenOrHasHiddenAncestor && panel.tree.isHidden)
+    let frame = header.frame
+    favorites.toggle.performClick(nil)
+    panel.layoutSubtreeIfNeeded()
+    precondition(panel.pins.isEmpty && !favorites.hint.isHidden && header.frame == frame)
+    precondition(favorites.hint.frame.width >= favorites.hint.intrinsicContentSize.width)
     precondition(panel.tree.selection == selected && controller.editor === editor)
 
     let many = (0..<20).map { index in

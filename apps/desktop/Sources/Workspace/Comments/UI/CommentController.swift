@@ -23,7 +23,7 @@ final class CommentController: NSObject {
     let panel = CommentPanel()
     let shortcut: CommentShortcut
     private let popup: CommentPopup
-    var isSidebarOpen: Bool { owner.visiblePanel == .comments }
+    var isSidebarOpen: Bool { owner.isPanelVisible(.comments) }
     var isPopupOpen: Bool { !panel.isHidden && panel.isPopup }
     var isComposing: Bool { panel.composer.input.hasMarkedText() }
     var hasDrafts: Bool { isComposing || drafts.hasUnsubmittedChanges }
@@ -168,11 +168,15 @@ final class CommentController: NSObject {
         panel.isHidden = false
         shortcut.isHidden = true
         // Move the same input between hosts to keep selection, undo and unsent mentions.
-        let host: NSView = panel.isPopup ? owner.detail : owner.panel
+        let host: NSView = panel.isPopup ? owner.detail : owner.panelHost(.comments)
         if panel.superview !== host { host.addSubview(panel) }
-        if !panel.isPopup && !isSidebarOpen { owner.selectPanel(.comments) }
+        if panel.isPopup {
+            let symbol = owner.sidebarLayout.side(of: .comments) == .left ? "sidebar.left" : "sidebar.right"
+            panel.expand.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        } else if !isSidebarOpen {
+            owner.showPanel(.comments)
+        }
         owner.window?.contentView?.layoutSubtreeIfNeeded()
-        if !panel.isPopup { panel.frame = host.bounds }
         panel.findHit = match
         render(scrollToEnd: true, warning: warning)
         if focus && !panel.composer.isHidden {
@@ -209,14 +213,15 @@ final class CommentController: NSObject {
     }
 
     @objc private func close() {
-        if isSidebarOpen { owner.toggleNavigation(nil) }
+        if isSidebarOpen { owner.hidePanel(.comments) }
         else { dismiss() }
     }
 
     private func dismiss() {
+        let focused = (owner.window?.firstResponder as? NSView)?.isDescendant(of: panel) == true
         hide()
         drafts.show(.list)
-        owner.window?.makeFirstResponder(owner.editor)
+        if focused { owner.window?.makeFirstResponder(owner.editor) }
         render()
     }
 

@@ -62,7 +62,9 @@ extension OrganizationSidebar {
             guard let self, let draft, self.draft === draft else { return }
             suspendAgentSettings()
         }
-        if !popover.isShown { popover.show(relativeTo: rect, of: tree, preferredEdge: .minX) }
+        if !popover.isShown {
+            popover.show(relativeTo: rect, of: tree, preferredEdge: SidebarLayout.popoverEdge(for: tree))
+        }
         guard popover.isShown else {
             suspendAgentSettings()
             return

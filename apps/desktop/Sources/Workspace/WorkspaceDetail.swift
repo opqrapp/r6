@@ -16,6 +16,22 @@ final class WorkspaceDetail: NSView {
         let split = NSSplitViewController()
         split.splitView.isVertical = true
 
+        func sidebar(_ view: NSView) -> NSSplitViewItem {
+            let navigation = NSViewController()
+            navigation.view = view
+            let item = NSSplitViewItem(sidebarWithViewController: navigation)
+            item.minimumThickness = SidebarColumn.minimumWidth
+            item.maximumThickness = 400
+            item.preferredThicknessFraction = 0.235
+            item.canCollapse = true
+            item.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
+            split.addSplitViewItem(item)
+            return item
+        }
+        let left = sidebar(owner.dock.left)
+        left.isCollapsed = true
+        owner.dock.leftItem = left
+
         presence.install(for: owner)
         body.translatesAutoresizingMaskIntoConstraints = false
         addSubview(body)
@@ -31,27 +47,16 @@ final class WorkspaceDetail: NSView {
         editor.minimumThickness = 320
         split.addSplitViewItem(editor)
 
-        let navigation = NSViewController()
-        navigation.view = owner.panel
-        let item = NSSplitViewItem(sidebarWithViewController: navigation)
-        item.minimumThickness = 180
-        item.maximumThickness = 400
-        item.preferredThicknessFraction = 0.235
-        item.canCollapse = true
-        item.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
-        split.addSplitViewItem(item)
-
-        // Keep the icons reachable even when AppKit collapses the entire sidebar item.
+        let item = sidebar(owner.panel)
         let root = NSViewController()
         root.addChild(split)
         root.view = NSView(frame: window.contentLayoutRect)
-        let rail = owner.rail
         let strip = owner.paneView.tabBar
         strip.install(for: owner)
         let line = NSBox()
         line.boxType = .separator
         let footer = statusBar(for: owner, in: window)
-        for view in [rail, split.view, strip, line, footer] {
+        for view in [split.view, strip, line, footer] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.view.addSubview(view)
         }
@@ -59,21 +64,17 @@ final class WorkspaceDetail: NSView {
             strip.topAnchor.constraint(equalTo: root.view.topAnchor),
             strip.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
             strip.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
-            rail.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
-            rail.topAnchor.constraint(equalTo: strip.bottomAnchor),
-            rail.bottomAnchor.constraint(equalTo: line.topAnchor),
-            rail.widthAnchor.constraint(equalToConstant: 48),
             split.view.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
-            split.view.topAnchor.constraint(equalTo: rail.topAnchor),
-            split.view.bottomAnchor.constraint(equalTo: rail.bottomAnchor),
-            split.view.trailingAnchor.constraint(equalTo: rail.leadingAnchor),
+            split.view.topAnchor.constraint(equalTo: strip.bottomAnchor),
+            split.view.bottomAnchor.constraint(equalTo: line.topAnchor),
+            split.view.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
             line.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
             line.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
             footer.topAnchor.constraint(equalTo: line.bottomAnchor),
-            footer.leadingAnchor.constraint(equalTo: root.view.leadingAnchor, constant: 12),
-            footer.trailingAnchor.constraint(equalTo: root.view.trailingAnchor, constant: -10),
+            footer.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
             footer.bottomAnchor.constraint(equalTo: root.view.bottomAnchor),
-            footer.heightAnchor.constraint(equalToConstant: 22)
+            footer.heightAnchor.constraint(equalToConstant: 28)
         ])
         window.contentViewController = root
         return item
@@ -101,11 +102,14 @@ final class WorkspaceDetail: NSView {
             server.font = .r6Font(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
             server.textColor = .systemOrange
             server.setContentCompressionResistancePriority(.required, for: .horizontal)
-            footer.setViews([server, notice], in: .leading)
+            footer.setViews([owner.rail.left, server, notice], in: .leading)
         } else {
-            footer.setViews([notice], in: .leading)
+            footer.setViews([owner.rail.left, notice], in: .leading)
         }
-        footer.setViews([status, owner.syncUI.button], in: .trailing)
+        footer.setViews([status, owner.syncUI.button, owner.rail.right], in: .trailing)
+        for group in [owner.rail.left, owner.rail.right] {
+            footer.setVisibilityPriority(.mustHold, for: group)
+        }
         footer.spacing = 3
         return footer
     }

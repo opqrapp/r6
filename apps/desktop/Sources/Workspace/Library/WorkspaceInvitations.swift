@@ -56,9 +56,9 @@ extension WorkspaceApplication {
                 revealJoinedOrganization(id, in: owner)
             }
         case .firstLogin, .link:
-            if focus == .firstLogin && (incoming.isEmpty || background || owner.panel.mode != .pins) { return }
+            if focus == .firstLogin && (incoming.isEmpty || background || !owner.isPanelVisible(.pins)) { return }
             owner.window?.makeKeyAndOrderFront(nil)
-            if owner.visiblePanel != .organizations { owner.selectPanel(.organizations) }
+            owner.showPanel(.organizations)
             owner.panel.organizations.revealInvitations()
             if incoming.isEmpty {
                 throw WorkspaceIssue("받은 초대가 없습니다. 초대받은 Google 계정으로 로그인했는지 확인하세요.")
@@ -94,7 +94,7 @@ extension WorkspaceApplication {
     }
 
     private func revealJoinedOrganization(_ id: String, in owner: WorkspaceWindow) {
-        if owner.visiblePanel != .pins { owner.selectPanel(.pins) }
+        owner.showPanel(.pins)
         owner.sidebar.revealOrganization(id)
     }
 

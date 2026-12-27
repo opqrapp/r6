@@ -35,10 +35,12 @@ func checkPaneViews() throws {
     precondition(window.styleMask.contains(.fullSizeContentView) && window.titleVisibility == .hidden)
     precondition(strip.frame.maxY == window.contentView!.bounds.maxY && strip.frame.height == 40)
     precondition(strip.convert(strip.bounds, to: nil).minY == original.convert(original.bounds, to: nil).maxY)
-    precondition(owner.detail.status.convert(owner.detail.status.bounds, to: nil).maxY <= 22)
+    precondition(owner.detail.status.convert(owner.detail.status.bounds, to: nil).maxY <= 28)
     precondition(owner.detail.status.window === window && owner.syncUI.button.window === window)
     let syncFrame = owner.syncUI.button.convert(owner.syncUI.button.bounds, to: nil)
-    precondition(syncFrame.maxX >= window.frame.width - 12 && syncFrame.maxY <= 22)
+    let iconFrame = owner.rail.right.convert(owner.rail.right.bounds, to: nil)
+    precondition(syncFrame.maxX <= iconFrame.minX && syncFrame.maxY <= iconFrame.maxY)
+    precondition(iconFrame.maxX >= window.frame.width - 12)
     precondition(owner.detail.status.image != nil && owner.detail.status.imagePosition == .imageOnly)
     window.subtitle = "편집 알림"
     precondition(owner.detail.notice.stringValue == window.subtitle)
@@ -160,17 +162,17 @@ private func checkExplorerPosition(_ owner: WorkspaceWindow, tab: UUID) {
     let dropBounds = strip.dropBounds
     precondition(tabFrame.minX == 88 && dropBounds.minX == tabFrame.minX,
                  "첫 탭과 드롭 영역은 창 제어 버튼 여백 바로 뒤에서 시작해야 합니다.")
-    let rail = root.convert(owner.rail.bounds, from: owner.rail)
+    let rail = root.convert(owner.rail.right.bounds, from: owner.rail.right)
     let panel = root.convert(owner.panel.bounds, from: owner.panel)
     let detail = root.convert(owner.detail.bounds, from: owner.detail)
     precondition(detail.minX == root.bounds.minX && detail.maxX <= panel.minX)
-    precondition(panel.width >= 180 && panel.maxX == rail.minX && rail.maxX == root.bounds.maxX)
+    precondition(panel.width >= 180 && panel.maxX == root.bounds.maxX && rail.maxY <= panel.minY)
     for collapsed in [true, false] {
         owner.sidebarItem!.isCollapsed = collapsed
         root.layoutSubtreeIfNeeded()
         let area = root.convert(owner.detail.bounds, from: owner.detail)
         precondition(area.minX == detail.minX && (area.width > detail.width) == collapsed)
-        precondition(root.convert(owner.rail.bounds, from: owner.rail) == rail)
+        precondition(root.convert(owner.rail.right.bounds, from: owner.rail.right) == rail)
         precondition(strip.dropBounds == dropBounds && strip.tabs[tab]!.frame == tabFrame)
     }
 }

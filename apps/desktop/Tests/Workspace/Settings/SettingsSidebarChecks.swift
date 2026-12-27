@@ -2,7 +2,10 @@ import AppKit
 
 @MainActor
 func checkSettingsSidebar(in directory: URL) throws {
-    checkExplorerSettings()
+    let key = SidebarLayoutModel.defaultsKey
+    let saved = UserDefaults.standard.object(forKey: key)
+    defer { UserDefaults.standard.set(saved, forKey: key) }
+    SidebarLayoutModel().save()
     checkReleaseSettings()
     let store = try WorkspaceStore(url: directory.appendingPathComponent("설정.r6workspace"), create: true)
     defer { clearNavigationHistory(store) }
@@ -27,14 +30,15 @@ func checkSettingsSidebar(in directory: URL) throws {
     header.performClick(nil)
     precondition(!settings.night.isHidden && !settings.motion.isHidden)
 
-    func openExplorer() {
+    func openExplorer(on side: SidebarSide = .right) {
         settings.explorer.performClick(nil)
         precondition(settings.explorer.expanded && settings.popover.isShown)
         let detail = settings.popover.contentViewController as! SettingsDetail
         precondition(detail.body is ExplorerSettings)
-        let edge = window.convertToScreen(settings.convert(settings.bounds, to: nil)).minX
+        let column = window.convertToScreen(settings.convert(settings.bounds, to: nil))
         let frame = detail.view.window!.convertToScreen(detail.view.convert(detail.view.bounds, to: nil))
-        precondition(frame.maxX <= edge, "탐색기 배치가 설정 패널을 가립니다.")
+        let clear = side == .right ? frame.maxX <= column.minX : frame.minX >= column.maxX
+        precondition(clear, "사이드바 배치가 설정 패널을 가립니다.")
     }
 
     openExplorer()
@@ -60,7 +64,18 @@ func checkSettingsSidebar(in directory: URL) throws {
     precondition(!settings.popover.isShown && owner.visiblePanel == .pins)
     precondition(owner.currentID == document.id)
     try checkSyncSettings(in: directory)
-    print("설정 체크박스·왼쪽 팝오버·접기와 패널 전환·동기화 제어 통과")
+    window.setContentSize(NSSize(width: 1000, height: 690))
+    window.center()
+    owner.movePanel(.settings, to: .full(.left))
+    owner.showSettings(nil)
+    precondition(owner.isPanelVisible(.pins) && settings.superview === owner.panelHost(.settings))
+    openExplorer(on: .left)
+    settings.cancelOperation(nil)
+    precondition(!settings.popover.isShown && owner.isPanelVisible(.settings))
+    settings.cancelOperation(nil)
+    precondition(!owner.isPanelVisible(.settings) && owner.isPanelVisible(.pins))
+    checkExplorerSettings(owner)
+    print("설정 체크박스·좌우 팝오버·접기와 패널 전환·동기화 제어 통과")
 }
 
 @MainActor

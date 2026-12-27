@@ -16,11 +16,12 @@ final class OrganizationSidebar: NSView {
     weak var invitationLibrary: WorkspaceLibrary?
     private(set) var offline = false
 
-    private let heading = ExplorerHeader(title: "조직 관리")
     private let notice = NSTextField(wrappingLabelWithString: "")
+    private let refreshSlot = NSView(frame: NSRect(x: 0, y: 0, width: 20, height: 24))
     private let progress = NSProgressIndicator()
     let create = ExplorerHeader.makeButton()
     let refresh = ExplorerHeader.makeButton()
+    var sidebarActions: [NSView] { [refreshSlot, create] }
     let tree = OrganizationTree()
     private let scroll = NSScrollView()
 
@@ -31,14 +32,19 @@ final class OrganizationSidebar: NSView {
     init() {
         super.init(frame: .zero)
         setAccessibilityLabel("조직 관리")
-        heading.onToggle = { [weak self] in self?.toggleList() }
         notice.font = .r6Font(ofSize: 12)
         notice.textColor = .secondaryLabelColor
         notice.maximumNumberOfLines = 2
+        addSubview(notice)
+        create.frame = refreshSlot.bounds
+        refresh.frame = refreshSlot.bounds
+        progress.frame = refreshSlot.bounds.insetBy(dx: 2, dy: 4)
         progress.style = .spinning
         progress.controlSize = .small
         progress.isDisplayedWhenStopped = false
-        for view in [heading, notice, progress] { addSubview(view) }
+        progress.setAccessibilityLabel("조직 변경 사항 저장 중")
+        refreshSlot.addSubview(progress)
+        refreshSlot.addSubview(refresh)
 
         func button(_ button: NSButton, _ symbol: String, _ help: String, _ action: Selector) {
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -46,7 +52,6 @@ final class OrganizationSidebar: NSView {
             button.setAccessibilityLabel(help)
             button.target = self
             button.action = action
-            addSubview(button)
         }
         button(refresh, "arrow.clockwise", "조직과 멤버 새로 고침", #selector(refreshAll))
         button(create, "plus", "새 조직 만들기", #selector(createGroup))
@@ -56,36 +61,11 @@ final class OrganizationSidebar: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func expandList() {
-        if !heading.expanded { toggleList() }
-        layoutSubtreeIfNeeded()
-    }
-
-    private func toggleList() {
-        if heading.expanded, window?.firstResponder === tree {
-            window?.makeFirstResponder(heading)
-        }
-        heading.expanded.toggle()
-        updateVisibility()
-    }
-
-    private func updateVisibility() {
-        scroll.isHidden = !heading.expanded
-        notice.isHidden = !heading.expanded || (!offline && !branches.isEmpty)
-        needsLayout = true
-    }
-
     override func layout() {
         super.layout()
         let w = bounds.width
-        let headerHeight = SidebarLayout.rowHeight
-        heading.frame = NSRect(x: 0, y: 0, width: max(0, w - 40), height: headerHeight)
-        create.frame = NSRect(x: w - 20, y: 0, width: 20, height: headerHeight)
-        refresh.frame = NSRect(x: w - 40, y: 0, width: 20, height: headerHeight)
-        progress.frame = refresh.frame.insetBy(dx: 2, dy: 3)
-        guard heading.expanded else { return }
-        notice.frame = NSRect(x: SidebarLayout.leading, y: headerHeight, width: max(0, w - 30), height: 36)
-        let top = notice.isHidden ? headerHeight : notice.frame.maxY
+        notice.frame = NSRect(x: SidebarLayout.leading, y: 0, width: max(0, w - 30), height: 36)
+        let top = notice.isHidden ? 0 : notice.frame.maxY
         let height = max(0, bounds.height - top)
         let row = tree.selectedRow
         let keepVisible = height < scroll.frame.height && row >= 0
@@ -108,7 +88,7 @@ final class OrganizationSidebar: NSView {
 
     func revealInvitations() {
         guard let first = received.first else { return }
-        expandList()
+        layoutSubtreeIfNeeded()
         let row = tree.row(forItem: first)
         if row >= 0 { tree.scrollRowToVisible(row) }
     }
@@ -183,7 +163,7 @@ final class OrganizationSidebar: NSView {
             self.draft = nil
             dropped = true
         }
-        guard panel.controller?.visiblePanel == .organizations else { return }
+        guard panel.controller?.isPanelVisible(.organizations) == true else { return }
         let profile = library.profile
         let list = profile.organizations.filter { $0.role == "admin" || $0.role == "member" }
         if source !== library && source != nil {
@@ -227,12 +207,13 @@ final class OrganizationSidebar: NSView {
                 tree.expandItem(branch)
             }
         }
-        updateVisibility()
+        notice.isHidden = !offline && !branches.isEmpty
+        needsLayout = true
     }
 
     func refreshPending(in library: WorkspaceLibrary) {
         guard source === library, !library.offline, !offline, !saving, draft == nil, composing == nil,
-              panel?.controller?.visiblePanel == .organizations, heading.expanded else { return }
+              panel?.controller?.isPanelVisible(.organizations) == true else { return }
         var previous: Task<Void, Never>?
         for branch in branches where !branch.pending.isEmpty && tree.isItemExpanded(branch) && branch.reading == nil {
             branch.read(library, after: previous, in: self, background: true)

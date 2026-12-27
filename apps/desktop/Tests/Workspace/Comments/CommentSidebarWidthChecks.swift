@@ -45,7 +45,8 @@ func checkCommentSidebarWidth() {
             $0.stringValue == "해결된 댓글"
         }) else { preconditionFailure("대화 제목을 찾지 못했습니다.") }
         precondition(title.frame.width >= title.fittingSize.width)
-        precondition(title.frame.maxX <= panel.resolve.frame.minX && panel.resolve.frame.maxX <= panel.close.frame.minX)
+        precondition(!title.isHidden && panel.close.isHidden && panel.bounds.contains(panel.resolve.frame))
+        precondition(title.frame.maxX <= panel.resolve.frame.minX)
     }
     precondition(panel.resolve.imagePosition == .imageLeading)
 
@@ -72,4 +73,38 @@ func checkCommentSidebarWidth() {
     precondition(panel.bounds.contains(composer.frame) && composer.bounds.contains(composer.send.frame))
     resize(400)
     precondition(composer.input.string == "@helper " && hint.frame.maxX <= composer.send.frame.minX)
+
+    let peer = CommentMember(userID: UUID().uuidString, email: "other@example.invalid")
+    composer.setMembers([member, peer], userID: "local", local: false)
+    composer.input.insertText("@", replacementRange: NSRange(location: NSNotFound, length: 0))
+    panel.show("댓글", filter: nil, unread: 0, resolved: false, canEdit: true, error: "전송 실패", content: replies)
+    panel.setFrameSize(NSSize(width: 180, height: 216))
+    panel.layoutSubtreeIfNeeded()
+    let field = composer.input.enclosingScrollView!.frame
+    precondition(composer.hasSuggestions && field.height >= 24)
+    let choices = composer.mentionChoices
+    precondition(!choices.isEmpty && choices.allSatisfy { $0.frame.height > 0 && $0.frame.maxY <= field.minY })
+    precondition(composer.bounds.contains(composer.send.frame))
+}
+
+@MainActor
+func checkMovedCommentDraft(_ owner: WorkspaceWindow) {
+    let key = SidebarLayoutModel.defaultsKey
+    let saved = UserDefaults.standard.object(forKey: key)
+    defer { UserDefaults.standard.set(saved, forKey: key) }
+    let panel = owner.commentUI.panel
+    let input = panel.composer.input
+    let screen = owner.commentUI.screen
+    let draft = input.string
+    let selection = input.selectedRange()
+    let layout = owner.paneLayout
+    for side in [SidebarSide.left, .right] {
+        owner.movePanel(.comments, to: .full(side))
+        owner.window?.contentView?.layoutSubtreeIfNeeded()
+        precondition(owner.sidebarLayout.side(of: .comments) == side && panel.superview === owner.panelHost(.comments))
+        precondition(!panel.isHidden && owner.commentUI.screen == screen && owner.paneLayout == layout)
+        precondition(input.string == draft)
+        precondition(input.selectedRange() == selection)
+        precondition(owner.window?.firstResponder === input)
+    }
 }

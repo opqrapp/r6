@@ -43,7 +43,7 @@ final class SidebarNameErrorPopover: NSPopover, NSPopoverDelegate {
         }
         // AppKit can move focus to the popover button while the name is still being edited.
         let selection = editor.field.currentEditor()?.selectedRange
-        show(relativeTo: anchor, of: editor, preferredEdge: .minX)
+        show(relativeTo: anchor, of: editor, preferredEdge: SidebarLayout.popoverEdge(for: editor))
         if let selection, editor.field.currentEditor() == nil,
            editor.window?.makeFirstResponder(editor.field) == true {
             editor.field.currentEditor()?.selectedRange = selection

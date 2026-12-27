@@ -86,7 +86,7 @@ extension OrganizationSidebar {
     }
 
     func reveal(_ draft: OrganizationDraft) {
-        expandList()
+        layoutSubtreeIfNeeded()
         if let group = draft.target?.group, let branch = branch(for: group) {
             tree.expandItem(branch)
         }

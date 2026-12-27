@@ -24,7 +24,7 @@ extension OrganizationSidebar {
     }
 
     func isCurrent(_ target: Target?) -> Bool {
-        guard panel?.controller?.visiblePanel == .organizations else { return false }
+        guard panel?.controller?.isPanelVisible(.organizations) == true else { return false }
         guard let target else { return create.isEnabled }
         guard let library = target.library, panel?.explorerLibrary === library,
               canChange(target.group) else { return false }
