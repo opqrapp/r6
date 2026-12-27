@@ -226,9 +226,17 @@ final class CommentPanel: NSView {
             composer.fitSuggestions(in: available - hint)
             let compact = available < 134 ? composer.compactPopupHeight : nil
             let height = isPopup ? inputHeight : min(available, compact ?? (inputHeight + hint))
-            bottom -= height + bottomInset
+            var margin = bottomInset
+            var gap: CGFloat = isPopup ? 0 : 6
+            if !isPopup, compact != nil, !scroll.isHidden {
+                // Keep one line of replies visible even at the minimum split height.
+                let space = max(0, bottom - headerHeight - warningHeight - height - 20)
+                margin = min(margin, space)
+                gap = min(gap, space - margin)
+            }
+            bottom -= height + margin
             composer.frame = NSRect(x: inset, y: bottom, width: width, height: height)
-            if !isPopup { bottom -= 6 }
+            bottom -= gap
         }
         if !warning.isHidden {
             bottom -= warningHeight

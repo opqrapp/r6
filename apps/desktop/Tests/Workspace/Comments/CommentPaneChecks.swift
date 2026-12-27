@@ -109,6 +109,12 @@ private func checkShortCommentPane(_ owner: WorkspaceWindow, _ id: UUID, below d
     precondition(!panel.isHiddenOrHasHiddenAncestor && tile.commentHost.frame.height < 180)
     precondition(replies.frame.height >= 20 && panel.composer.input.visibleRect.height >= 20)
     precondition(editor.isHidden && panel.frame == tile.commentHost.bounds)
+    let chrome = 400 - owner.paneView.paneBounds.height
+    window.setContentSize(NSSize(width: 1_140, height: chrome + owner.paneLayout.tree!.minimumSize.height))
+    window.contentView?.layoutSubtreeIfNeeded()
+    precondition(tile.frame.height == PaneLayout.minimumSize.height)
+    precondition(replies.frame.height >= 20 && replies.frame.maxY <= panel.composer.frame.minY)
+    precondition(panel.composer.input.visibleRect.height >= 20 && panel.bounds.contains(panel.composer.frame))
     panel.close.performClick(nil)
     precondition(!editor.isHidden && tile.commentHost.isHidden)
 }
