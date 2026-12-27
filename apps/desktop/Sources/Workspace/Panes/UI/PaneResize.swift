@@ -85,10 +85,10 @@ extension WorkspacePaneView {
     }
 
     func adjustSize(_ direction: PaneDirection) {
-        guard let tab = owner?.paneLayout.activeTab, let tile = tiles[tab.active] else { return }
+        guard let layout = owner?.paneLayout, let pane = layout.activePane, let tile = tiles[pane] else { return }
         let step: CGFloat = direction.before ? -24 : 24
         let contacts = tile.frame.insetBy(dx: -1, dy: -1)
-        let lines = tab.geometry(in: paneBounds).dividers
+        let lines = layout.geometry(in: paneBounds).dividers
         if let divider = lines.last(where: { $0.vertical == direction.verticalDivider && $0.frame.intersects(contacts) }) {
             adjust(divider, by: step)
         }

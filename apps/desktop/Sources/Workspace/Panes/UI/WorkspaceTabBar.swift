@@ -1,65 +1,62 @@
 import AppKit
 
-/// The tab strip spans the window, independently of the comment panel and editor geometry.
+/// A strip only routes gestures to its own pane, even when another pane has focus.
 final class WorkspaceTabBar: NSView {
-    private weak var owner: WorkspaceWindow?
+    weak var owner: WorkspaceWindow?
+    let pane: UUID?
     private(set) var tabs: [UUID: PaneHeader] = [:]
     let preview = PanePreview()
-    private(set) var dropBounds = CGRect.zero
-    private(set) var newTabAnchor = CGRect.zero
-    private let tools = NSStackView()
-    private(set) lazy var list = PaneButton("chevron.down", "탭 및 패널 목록") { [weak self] in
-        self?.owner?.paneView.showList()
+    var dropBounds: CGRect { bounds }
+    private(set) var newTabAnchor = CGRect(x: 4, y: 6, width: 26, height: 26)
+
+    private lazy var splitRight = PaneButton("rectangle.split.2x1", "오른쪽으로 분할") { [weak self] in
+        self?.split(.right)
     }
-    private lazy var more = PaneButton("ellipsis", "더 보기") { [weak self] in self?.showMore() }
+    private lazy var splitDown = PaneButton("rectangle.split.1x2", "아래로 분할") { [weak self] in
+        self?.split(.down)
+    }
+
     override var isFlipped: Bool { true }
 
-    init() {
+    init(pane: UUID? = nil) {
+        self.pane = pane
         super.init(frame: .zero)
         preview.isHidden = true
-        addSubview(tools)
+        if pane != nil {
+            addSubview(splitRight)
+            addSubview(splitDown)
+        }
         addSubview(preview)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    private func showMore() {
-        owner?.paneView.moreMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: more)
+    private func split(_ direction: PaneDirection) {
+        guard let pane else { return }
+        owner?.performPaneAction(.split(pane, direction))
     }
 
-    func install(for owner: WorkspaceWindow) {
+    func menuAnchor(for direction: PaneDirection?) -> CGRect {
+        guard let direction, pane != nil else { return newTabAnchor }
+        return direction.verticalDivider ? splitRight.frame : splitDown.frame
+    }
+
+    private func perform(_ action: PaneAction) {
+        guard let owner, let pane else { return }
+        if pane != owner.paneLayout.activePane { owner.performPaneAction(.activate(pane)) }
+        guard pane == owner.paneLayout.activePane else { return }
+        owner.performPaneAction(action)
+    }
+
+    func render(_ group: PaneGroup, in owner: WorkspaceWindow, duplicates: Set<String>) {
+        assert(group.id == pane)
         self.owner = owner
-        let presence = owner.detail.presence
-        let separator = NSBox()
-        separator.boxType = .separator
-        separator.heightAnchor.constraint(equalToConstant: 15).isActive = true
-        tools.spacing = 4
-        for view in [list, separator, presence.avatars, presence.share, more] {
-            if let button = view as? NSButton {
-                button.widthAnchor.constraint(equalToConstant: 26).isActive = true
-                button.heightAnchor.constraint(equalToConstant: 26).isActive = true
-            }
-            tools.addArrangedSubview(view)
-        }
-        tools.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 40),
-            tools.centerYAnchor.constraint(equalTo: centerYAnchor),
-            tools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            tools.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.36)
-        ])
-        render(in: owner)
-    }
-
-    func render(in owner: WorkspaceWindow) {
-        let model = owner.paneLayout
-        let ids = Set(model.tabs.map(\.id))
+        let ids = Set(group.tabs.map(\.id))
         for (id, item) in tabs where !ids.contains(id) {
             item.removeFromSuperview()
             tabs[id] = nil
         }
-        let duplicates = owner.ambiguousTabNames()
-        for tab in model.tabs {
+        for tab in group.tabs {
             let header = tabs[tab.id] ?? PaneHeader(tab.id, in: owner.paneView, tab: true)
             if header.superview == nil {
                 tabs[tab.id] = header
@@ -67,28 +64,7 @@ final class WorkspaceTabBar: NSView {
             }
             header.showTab(tab, in: owner, duplicates: duplicates)
         }
-        more.isEnabled = model.activePane != nil
-        list.isEnabled = !model.tabs.isEmpty
-        updateList(in: owner)
         positionTabs()
-    }
-
-    func updateStatus(in owner: WorkspaceWindow) {
-        for tab in owner.paneLayout.tabs {
-            tabs[tab.id]?.updateTabStatus(tab, in: owner)
-        }
-        updateList(in: owner)
-    }
-
-    private func updateList(in owner: WorkspaceWindow) {
-        let failed = !owner.saves.failures.isEmpty && owner.paneLayout.panes.contains { id in
-            guard let document = owner.panes.contents[id]?.session.id else { return false }
-            return owner.saves.failures[document] != nil
-        }
-        let title = failed ? "탭 및 패널 목록 · 저장 실패" : "탭 및 패널 목록"
-        guard list.toolTip != title else { return }
-        list.show(failed ? "exclamationmark.triangle" : "chevron.down", title)
-        list.contentTintColor = failed ? .systemRed : .secondaryLabelColor
     }
 
     override func layout() {
@@ -96,31 +72,33 @@ final class WorkspaceTabBar: NSView {
         positionTabs()
     }
 
-    private func positionTabs() {
-        guard let owner, bounds.width > 0 else { return }
-        let model = owner.paneLayout
-        let left: CGFloat = 88 // Reserve space for the window controls.
-        let right = tools.frame.minX - 6
-        dropBounds = CGRect(x: left, y: 0, width: max(0, right - left), height: bounds.height)
-
-        // The empty drag grip doubles as a drop target and the ⌘T menu anchor.
-        let space = max(0, dropBounds.width - 36)
-        let count = min(model.tabs.count, max(1, Int(space / 110)))
-        let selected = model.tabs.firstIndex { $0.id == model.activeTab?.id } ?? 0
-        let start = max(0, min(selected - count / 2, model.tabs.count - count))
+    func positionTabs() {
+        guard let pane, let group = owner?.paneLayout.group(pane), bounds.width > 0 else { return }
+        let inset: CGFloat = 4
+        let size: CGFloat = 26
+        let right = bounds.maxX - inset - 2 * size
+        splitRight.frame = CGRect(x: right, y: bounds.midY - size / 2, width: size, height: size)
+        splitDown.frame = splitRight.frame.offsetBy(dx: size, dy: 0)
+        let space = max(0, right - 2 * inset)
+        // Keep both tabs reachable at the minimum pane width, including their close buttons.
+        let count = min(group.tabs.count, max(space >= 2 * 85 ? 2 : 1, Int(space / 110)))
+        let selected = group.tabs.firstIndex { $0.id == group.active } ?? 0
+        let start = max(0, min(selected - count / 2, group.tabs.count - count))
         let width = min(166, floor(space / CGFloat(max(1, count))))
-        var x = left
-        for (index, tab) in model.tabs.enumerated() {
+        var x = inset
+        for (index, tab) in group.tabs.enumerated() {
             guard let header = tabs[tab.id] else { continue }
             header.isHidden = !(start..<(start + count)).contains(index)
             guard !header.isHidden else { continue }
-            header.frame = CGRect(x: x, y: 6, width: width, height: bounds.height - 6)
+            header.frame = CGRect(x: x, y: 3, width: width, height: max(0, bounds.height - 3))
             x += width
         }
-        newTabAnchor = CGRect(x: x + 4, y: 7, width: 28, height: 28)
+        // Keep the tab insertion marker and ⌘T menu next to the last visible tab.
+        newTabAnchor = CGRect(x: x + inset, y: splitRight.frame.minY, width: size, height: size)
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard pane != nil else { return }
         NSColor.padoChrome.setFill()
         bounds.fill()
         NSColor.padoSeparator.setFill()
@@ -128,8 +106,8 @@ final class WorkspaceTabBar: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { window?.performZoom(nil) }
-        else { window?.performDrag(with: event) }
+        if let pane { owner?.performPaneAction(.activate(pane)) }
+        else { super.mouseDown(with: event) }
     }
 
     override func swipe(with event: NSEvent) {
@@ -137,6 +115,6 @@ final class WorkspaceTabBar: NSView {
             super.swipe(with: event)
             return
         }
-        owner?.performPaneAction(.nextTab(event.deltaX < 0))
+        perform(.nextTab(event.deltaX < 0))
     }
 }

@@ -39,7 +39,7 @@ final class PaneBreadcrumb: NSView {
     required init?(coder: NSCoder) { nil }
 
     func update(in owner: WorkspaceWindow) -> String? {
-        guard let content = owner.panes.contents[pane] else { return nil }
+        guard let tab = owner.paneLayout.group(pane)?.active, let content = owner.panes.contents[tab] else { return nil }
         let document = content.session.id
         var path = [Part(target: .document(document), name: owner.paneNames[document] ?? "제목 없음")]
         for row in content.editor.focusedPath {

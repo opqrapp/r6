@@ -37,7 +37,7 @@ final class PaneHeader: NSView {
     private var hover = false
     private var tabDescription = ""
     private var tabStatus = PaneTabStatus.normal
-    private var buttons: [PaneButton] = []
+    private let tabClose: PaneButton?
     private var origin: CGPoint?
     private var cancelMonitor: Any?
     private var tabDrag: PaneTabDrag?
@@ -49,6 +49,9 @@ final class PaneHeader: NSView {
         self.host = host
         isTab = tab
         breadcrumb = tab ? nil : PaneBreadcrumb(id, in: host, current: title)
+        tabClose = tab ? PaneButton("xmark", "탭 닫기") { [weak host] in
+            host?.owner?.performPaneAction(.closeTab(id))
+        } : nil
         super.init(frame: .zero)
         if let breadcrumb { addSubview(breadcrumb) }
         else { addSubview(title) }
@@ -57,21 +60,11 @@ final class PaneHeader: NSView {
         title.setAccessibilityElement(false)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        func button(_ symbol: String, _ label: String, _ action: PaneAction) {
-            let view = PaneButton(symbol, label) { [weak host] in host?.owner?.performPaneAction(action) }
-            buttons.append(view)
-            addSubview(view)
-        }
-        if tab {
+        if let tabClose {
+            addSubview(tabClose)
             let options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect]
             addTrackingArea(NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil))
             clipsToBounds = true
-            button("xmark", "탭 닫기", .closeTab(id))
-        } else {
-            button("rectangle.split.2x1", "오른쪽으로 분할", .split(id, .right))
-            button("rectangle.split.1x2", "아래로 분할", .split(id, .down))
-            button("arrow.up.left.and.arrow.down.right", "확대", .zoom(id))
-            button("xmark", "패널 닫기", .close(id))
         }
     }
 
@@ -79,13 +72,13 @@ final class PaneHeader: NSView {
 
     func showTab(_ tab: PaneTab, in owner: WorkspaceWindow, duplicates: Set<String> = []) {
         assert(isTab && tab.id == id)
-        let label = PaneTabLabel(tab.active, in: owner, duplicates: duplicates)
-        let panelCount = tab.panes.count
-        let preview = owner.paneLayout.previewTabID == id
-        tabDescription = label.path + (panelCount > 1 ? " · 패널 \(panelCount)개" : "")
+        let label = PaneTabLabel(id, in: owner, duplicates: duplicates)
+        let group = owner.paneLayout.group(for: id)
+        let preview = group?.previewTabID == id
+        tabDescription = label.path
         if preview { tabDescription += " · 임시 탭" }
         title.lineBreakMode = label.lineBreak
-        active = owner.paneLayout.activeTab?.id == id
+        active = group?.active == id
         title.textColor = active ? .padoInk : .padoSecondary
         let font = NSFont.r6Font(ofSize: 13, weight: active ? .semibold : .regular)
         // The system italic face leaves Hangul fallback glyphs upright.
@@ -112,14 +105,10 @@ final class PaneHeader: NSView {
         }
     }
 
-    func showPane(active: Bool, singlePane: Bool, zoomed: Bool) {
+    func showPane(active: Bool, singlePane: Bool) {
         assert(!isTab)
         self.active = active
         self.singlePane = singlePane
-        let zoom = buttons[2]
-        zoom.isEnabled = !singlePane || zoomed
-        if zoomed { zoom.show("arrow.down.right.and.arrow.up.left", "확대 해제") }
-        else { zoom.show("arrow.up.left.and.arrow.down.right", "확대") }
         setAccessibilitySelected(active)
         needsDisplay = true
         needsLayout = true
@@ -128,19 +117,14 @@ final class PaneHeader: NSView {
     override func layout() {
         super.layout()
         guard !isHidden, bounds.height > 2 else { return }
-        if isTab {
+        if let tabClose {
             let frame = PaneTabFrame(bounds: bounds)
-            buttons[0].isHidden = !(active || hover) || bounds.width < 85
-            buttons[0].frame = frame.close
+            tabClose.isHidden = !(active || hover) || bounds.width < 85
+            tabClose.frame = frame.close
             title.frame = frame.title
-            return
+        } else {
+            breadcrumb?.frame = bounds.insetBy(dx: 5, dy: 0)
         }
-        var right = bounds.maxX - 4
-        for button in buttons.reversed() {
-            right -= 23
-            button.frame = CGRect(x: right, y: 1, width: 23, height: bounds.height - 2)
-        }
-        breadcrumb?.frame = CGRect(x: 5, y: 0, width: max(0, right - 9), height: bounds.height)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -168,7 +152,6 @@ final class PaneHeader: NSView {
         return view === title || view === breadcrumb ? self : view
     }
 
-    // The strip overlaps the native title bar. Only its empty space should move the window.
     override var mouseDownCanMoveWindow: Bool { false }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { isTab }
 
@@ -180,25 +163,24 @@ final class PaneHeader: NSView {
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard isTab else { return host?.moveMenu(id) }
-        guard let host, let owner = host.owner,
-              let tab = owner.paneLayout.tabs.first(where: { $0.id == id }) else { return nil }
+        guard let host, let owner = host.owner else { return nil }
         if owner.paneLayout.activeTab?.id != id { owner.performPaneAction(.selectTab(id)) }
-        guard owner.paneLayout.activePane == tab.active else { return nil }
-        let menu = tab.panes.count == 1 ? host.moveMenu(tab.active) : NSMenu.r6Menu()
+        guard owner.paneLayout.activeTab?.id == id, let group = owner.paneLayout.activeGroup else { return nil }
+        let menu = host.tabMenu(for: group)
         if !menu.items.isEmpty { menu.addItem(.separator()) }
         menu.addTabWindowCommand(for: owner)
         return menu
     }
 
     override func magnify(with event: NSEvent) {
-        guard !isTab, let owner = host?.owner, let tab = owner.paneLayout.activeTab else {
+        guard !isTab, let owner = host?.owner else {
             super.magnify(with: event)
             return
         }
         if event.phase.contains(.began) { magnification = 0 }
         guard !event.phase.contains(.cancelled) else { return }
         magnification += event.magnification
-        if (magnification > 0.2 && tab.zoomed != id) || (magnification < -0.2 && tab.zoomed == id) {
+        if (magnification > 0.2 && owner.paneLayout.zoomed != id) || (magnification < -0.2 && owner.paneLayout.zoomed == id) {
             owner.performPaneAction(.zoom(id))
         }
     }
@@ -264,7 +246,6 @@ final class PaneHeader: NSView {
         tabDrag?.clear()
         tabDrag = nil
         host?.preview.drop = nil
-        host?.tabBar.preview.drop = nil
         alphaValue = 1
         NSCursor.arrow.set()
     }

@@ -6,8 +6,14 @@ final class WorkspacePaneView: NSView {
     private(set) var tiles: [UUID: PaneTile] = [:]
     private var dividers: [UUID: PaneDividerView] = [:]
     let preview = PanePreview()
-    let tabBar = WorkspaceTabBar()
-    var tabs: [UUID: PaneHeader] { tabBar.tabs }
+    let toolbar = WorkspacePaneTools()
+    var tabBar: WorkspaceTabBar {
+        guard let pane = owner?.paneLayout.activePane, let tile = tiles[pane] else { return toolbar.emptyBar }
+        return tile.tabBar
+    }
+    var tabs: [UUID: PaneHeader] {
+        Dictionary(uniqueKeysWithValues: tiles.values.flatMap { $0.tabBar.tabs.map { ($0.key, $0.value) } })
+    }
     override var isFlipped: Bool { true }
     var paneBounds: CGRect { bounds }
 
@@ -22,43 +28,44 @@ final class WorkspacePaneView: NSView {
 
     func updateTabStatus() {
         guard let owner else { return }
-        tabBar.updateStatus(in: owner)
+        let headers = tabs
+        for tab in owner.paneLayout.tabs { headers[tab.id]?.updateTabStatus(tab, in: owner) }
+        toolbar.updateList(in: owner)
     }
 
     // A saved edit can rename another view's ancestors. Pins also affect document roots.
     func refreshNavigation() {
         guard let owner else { return }
-        let focused = owner.paneLayout.tabs.filter { owner.panes.contents[$0.active]?.editor.focusID != nil }
+        let focused = owner.paneLayout.tabs.filter { owner.panes.contents[$0.id]?.editor.focusID != nil }
         if !focused.isEmpty {
             let duplicates = owner.ambiguousTabNames()
-            for tab in focused { tabs[tab.id]?.showTab(tab, in: owner, duplicates: duplicates) }
+            let headers = tabs
+            for tab in focused { headers[tab.id]?.showTab(tab, in: owner, duplicates: duplicates) }
         }
-        for id in owner.paneLayout.activeTab?.panes ?? [] { tiles[id]?.refreshPath(in: owner) }
+        for tile in tiles.values { tile.refreshPath(in: owner) }
     }
 
     func render(in owner: WorkspaceWindow) {
         self.owner = owner
         let model = owner.paneLayout
-        let open = Set(model.panes)
         for (id, tile) in tiles {
-            tile.detachUnlessShowing(owner.paneScroll(id))
-            guard !open.contains(id) else { continue }
+            let group = model.group(id)
+            tile.detachUnlessShowing(group.flatMap { owner.paneScroll($0.active) })
+            guard group == nil else { continue }
             tile.removeFromSuperview()
             tiles[id] = nil
         }
-        tabBar.render(in: owner)
-        if let tab = model.activeTab {
-            let panes = tab.panes
-            for id in panes {
-                guard let scroll = owner.paneScroll(id) else { continue }
-                let tile = tiles[id] ?? PaneTile(id, in: self)
-                if tile.superview == nil {
-                    tiles[id] = tile
-                    addSubview(tile, positioned: .below, relativeTo: preview)
-                }
-                tile.show(scroll, in: owner, active: id == tab.active,
-                          singlePane: panes.count == 1, zoomed: tab.zoomed == id)
+        toolbar.render(in: owner)
+        let duplicates = owner.ambiguousTabNames()
+        for group in model.groups {
+            guard let scroll = owner.paneScroll(group.active) else { continue }
+            let tile = tiles[group.id] ?? PaneTile(group.id, in: self)
+            if tile.superview == nil {
+                tiles[group.id] = tile
+                addSubview(tile, positioned: .below, relativeTo: preview)
             }
+            tile.tabBar.render(group, in: owner, duplicates: duplicates)
+            tile.show(scroll, in: owner, group: group)
         }
         positionPanes()
     }
@@ -97,13 +104,16 @@ final class WorkspacePaneView: NSView {
 }
 
 final class PaneTile: NSView {
+    let tabBar: WorkspaceTabBar
     let header: PaneHeader
     private weak var scroll: NSScrollView?
     override var isFlipped: Bool { true }
 
     init(_ id: UUID, in host: WorkspacePaneView) {
+        tabBar = WorkspaceTabBar(pane: id)
         header = PaneHeader(id, in: host, tab: false)
         super.init(frame: .zero)
+        addSubview(tabBar)
         addSubview(header)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -125,8 +135,9 @@ final class PaneTile: NSView {
         setAccessibilityLabel(path)
     }
 
-    func show(_ view: NSScrollView, in owner: WorkspaceWindow, active: Bool, singlePane: Bool, zoomed: Bool) {
-        header.showPane(active: active, singlePane: singlePane, zoomed: zoomed)
+    func show(_ view: NSScrollView, in owner: WorkspaceWindow, group: PaneGroup) {
+        let layout = owner.paneLayout
+        header.showPane(active: layout.activePane == group.id, singlePane: layout.groups.count == 1)
         refreshPath(in: owner)
         if scroll !== view {
             scroll = view
@@ -138,7 +149,12 @@ final class PaneTile: NSView {
     }
 
     func placeContent() {
-        let (top, body) = bounds.divided(atDistance: 28, from: .minYEdge)
+        let (strip, rest) = bounds.divided(atDistance: 34, from: .minYEdge)
+        if tabBar.frame != strip {
+            tabBar.frame = strip
+            tabBar.positionTabs()
+        }
+        let (top, body) = rest.divided(atDistance: 28, from: .minYEdge)
         header.frame = top
         if scroll?.frame != body { scroll?.frame = body }
     }

@@ -32,37 +32,26 @@ final class PaneTabDragPreview {
         hint.frame = CGRect(x: 0, y: height + 7, width: width, height: 18)
         view.addSubview(hint)
 
-        guard !bounds.isEmpty, let tab = source.paneLayout.tabs.first(where: { $0.id == header.id }) else { return }
-        let scaleX = (width - 8) / bounds.width
-        let scaleY = (height - 4) / bounds.height
-        for (id, rect) in tab.geometry(in: bounds).frames {
-            guard let editor = source.panes.contents[id]?.editor else { continue }
-            let tile = CGRect(x: 4 + (rect.minX - bounds.minX) * scaleX,
-                              y: 4 + (bounds.maxY - rect.maxY) * scaleY,
-                              width: rect.width * scaleX, height: rect.height * scaleY)
-            let preview = NSView(frame: tile.insetBy(dx: 1, dy: 1))
-            preview.wantsLayer = true
-            preview.layer?.cornerRadius = 7
-            preview.layer?.backgroundColor = NSColor.padoPaper.cgColor
-            let border = id == tab.active ? NSColor.controlAccentColor : NSColor.padoSeparator
-            preview.layer?.borderColor = border.cgColor
-            preview.layer?.borderWidth = id == tab.active ? 1.5 : 1
-            view.addSubview(preview)
-            let area = preview.bounds.insetBy(dx: 9, dy: 7)
-            guard area.width >= 20, area.height >= 15 else { continue }
-            let (top, body) = area.divided(atDistance: 18, from: .maxYEdge)
-            let title = NSTextField(labelWithString: source.paneTitle(id))
-            title.font = .r6Font(ofSize: 11, weight: .semibold)
-            title.lineBreakMode = .byTruncatingTail
-            title.frame = top
-            preview.addSubview(title)
-            guard body.height >= 14 else { continue }
-            let excerpt = NSTextField(wrappingLabelWithString: Self.excerpt(editor))
-            excerpt.font = .r6Font(ofSize: 10)
-            excerpt.textColor = .padoSecondary
-            excerpt.frame = body
-            preview.addSubview(excerpt)
-        }
+        guard let editor = source.panes.contents[header.id]?.editor else { return }
+        let preview = NSView(frame: CGRect(x: 5, y: 5, width: width - 10, height: height - 6))
+        preview.wantsLayer = true
+        preview.layer?.cornerRadius = 7
+        preview.layer?.backgroundColor = NSColor.padoPaper.cgColor
+        preview.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        preview.layer?.borderWidth = 1.5
+        view.addSubview(preview)
+        let area = preview.bounds.insetBy(dx: 9, dy: 7)
+        let (top, body) = area.divided(atDistance: 18, from: .maxYEdge)
+        let title = NSTextField(labelWithString: source.paneTitle(header.id))
+        title.font = .r6Font(ofSize: 11, weight: .semibold)
+        title.lineBreakMode = .byTruncatingTail
+        title.frame = top
+        preview.addSubview(title)
+        let excerpt = NSTextField(wrappingLabelWithString: Self.excerpt(editor))
+        excerpt.font = .r6Font(ofSize: 10)
+        excerpt.textColor = .padoSecondary
+        excerpt.frame = body
+        preview.addSubview(excerpt)
     }
 
     // Read a bounded slice of the projected outline, including when its text view is hidden.
