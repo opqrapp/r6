@@ -1,7 +1,7 @@
 import AppKit
 
 /// The visible panel owns selection. A collapsed panel leaves no button selected.
-final class NavigationRail: NSVisualEffectView {
+final class NavigationRail: NSView {
     let explorer = WorkspaceButton()
     let search = WorkspaceButton()
     let organizations = WorkspaceButton()
@@ -14,8 +14,6 @@ final class NavigationRail: NSVisualEffectView {
 
     func connect(to controller: WorkspaceWindow) {
         self.controller = controller
-        material = .sidebar
-        blendingMode = .behindWindow
         selection.boxType = .custom
         selection.borderWidth = 0
         selection.cornerRadius = 9
@@ -50,9 +48,14 @@ final class NavigationRail: NSVisualEffectView {
         }
     }
 
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.windowBackgroundColor.setFill()
+        dirtyRect.fill()
+    }
+
     override func layout() {
         super.layout()
-        divider.frame = NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height)
+        divider.frame = NSRect(x: bounds.minX, y: 0, width: 1, height: bounds.height)
         var y: CGFloat = 6
         for button in [explorer, search, organizations] {
             button.frame = NSRect(x: bounds.midX - 17, y: y, width: 34, height: 34)

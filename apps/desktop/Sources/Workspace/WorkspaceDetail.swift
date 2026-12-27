@@ -24,15 +24,6 @@ final class WorkspaceDetail: NSView {
     func install(in window: NSWindow, for owner: WorkspaceWindow) -> NSSplitViewItem {
         let split = NSSplitViewController()
         split.splitView.isVertical = true
-        let left = NSViewController()
-        left.view = owner.panel
-        let item = NSSplitViewItem(sidebarWithViewController: left)
-        item.minimumThickness = 180
-        item.maximumThickness = 400
-        item.preferredThicknessFraction = 0.235
-        item.canCollapse = true
-        item.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
-        split.addSplitViewItem(item)
 
         comments.isBordered = false
         comments.image = NSImage(systemSymbolName: "bubble.left", accessibilityDescription: nil)
@@ -53,11 +44,22 @@ final class WorkspaceDetail: NSView {
             body.leadingAnchor.constraint(equalTo: leadingAnchor),
             edge
         ])
-        let right = NSViewController()
-        right.view = self
-        let editor = NSSplitViewItem(viewController: right)
+        let content = NSViewController()
+        content.view = self
+        let editor = NSSplitViewItem(viewController: content)
         editor.minimumThickness = 320
         split.addSplitViewItem(editor)
+
+        let navigation = NSViewController()
+        navigation.view = owner.panel
+        let item = NSSplitViewItem(sidebarWithViewController: navigation)
+        item.minimumThickness = 180
+        item.maximumThickness = 400
+        item.preferredThicknessFraction = 0.235
+        item.canCollapse = true
+        item.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
+        split.addSplitViewItem(item)
+
         // Keep the icons reachable even when AppKit collapses the entire sidebar item.
         let root = NSViewController()
         root.addChild(split)
@@ -76,14 +78,14 @@ final class WorkspaceDetail: NSView {
             strip.topAnchor.constraint(equalTo: root.view.topAnchor),
             strip.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
             strip.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
-            rail.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
+            rail.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
             rail.topAnchor.constraint(equalTo: strip.bottomAnchor),
             rail.bottomAnchor.constraint(equalTo: line.topAnchor),
             rail.widthAnchor.constraint(equalToConstant: 48),
-            split.view.leadingAnchor.constraint(equalTo: rail.trailingAnchor),
+            split.view.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
             split.view.topAnchor.constraint(equalTo: rail.topAnchor),
             split.view.bottomAnchor.constraint(equalTo: rail.bottomAnchor),
-            split.view.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
+            split.view.trailingAnchor.constraint(equalTo: rail.leadingAnchor),
             line.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
             line.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
             footer.topAnchor.constraint(equalTo: line.bottomAnchor),
@@ -148,7 +150,6 @@ final class WorkspaceDetail: NSView {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        (window?.windowController as? WorkspaceWindow)?.paneView.tabBar.needsLayout = true
         updateEditorWidth()
     }
 

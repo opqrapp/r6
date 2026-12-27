@@ -129,6 +129,7 @@ func checkCommentPanel() throws {
     window.setContentSize(NSSize(width: 630, height: 340))
     window.contentView?.layoutSubtreeIfNeeded()
     precondition(panel.frame.width >= 300 && panel.frame.maxX <= owner.detail.bounds.width)
+    checkCommentAndExplorerEdges(owner)
     precondition(panel.composer.frame.maxY <= panel.bounds.height && panel.composer.frame.minY > 45)
     panel.close.performClick(nil)
     precondition(panel.isHidden && window.firstResponder === owner.editor)
@@ -141,6 +142,15 @@ func checkCommentPanel() throws {
     try checkCommentAgentSelection(panel.composer)
     checkMemberSelection(panel.composer)
     print("댓글 팝업·패널 전환, 미저장 본문, 한글 조합, 초안과 원격 갱신, 답글, 수정·취소, 해결·재개, 멘션 선택 통과")
+}
+
+@MainActor
+private func checkCommentAndExplorerEdges(_ owner: WorkspaceWindow) {
+    let comments = owner.commentUI.panel
+    let explorer = owner.panel
+    precondition(owner.sidebarItem?.isCollapsed == false)
+    precondition(comments.frame.maxX == owner.detail.bounds.maxX)
+    precondition(comments.convert(comments.bounds, to: nil).maxX <= explorer.convert(explorer.bounds, to: nil).minX)
 }
 
 @MainActor
@@ -170,6 +180,7 @@ private func checkNewCommentPopup(_ owner: WorkspaceWindow, selection: NSRange, 
     owner.window?.contentView?.layoutSubtreeIfNeeded()
     precondition(ui.isSidebarOpen && !ui.isPopupOpen && ui.screen == .list && !panel.isHidden)
     precondition(body.frame.maxX <= panel.frame.minX && owner.validateMenuItem(menu) && menu.title != openTitle)
+    checkCommentAndExplorerEdges(owner)
     owner.editor?.setSelectedRange(selection)
     owner.addComment(nil)
     precondition(ui.isSidebarOpen && !ui.isPopupOpen && ui.screen == .new(anchor))

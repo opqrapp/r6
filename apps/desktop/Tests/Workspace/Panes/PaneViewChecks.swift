@@ -31,6 +31,7 @@ func checkPaneViews() throws {
     precondition(host.tabs.values.first?.toolTip == title)
     let strip = host.tabBar
     let tab = owner.paneLayout.activeTab!.id
+    checkExplorerPosition(owner, tab: tab)
     precondition(window.styleMask.contains(.fullSizeContentView) && window.titleVisibility == .hidden)
     precondition(strip.frame.maxY == window.contentView!.bounds.maxY && strip.frame.height == 40)
     precondition(strip.convert(strip.bounds, to: nil).minY == original.convert(original.bounds, to: nil).maxY)
@@ -148,6 +149,27 @@ func checkPaneViews() throws {
     precondition(!original.isHidden && first.superview === original)
     window.closePaneOrWindow(nil)
     precondition(host.tiles[c] == nil && !owner.paneLayout.panes.contains(c))
+}
+
+@MainActor
+private func checkExplorerPosition(_ owner: WorkspaceWindow, tab: UUID) {
+    let root = owner.window!.contentView!
+    let strip = owner.paneView.tabBar
+    let tabFrame = strip.tabs[tab]!.frame
+    let dropBounds = strip.dropBounds
+    let rail = root.convert(owner.rail.bounds, from: owner.rail)
+    let panel = root.convert(owner.panel.bounds, from: owner.panel)
+    let detail = root.convert(owner.detail.bounds, from: owner.detail)
+    precondition(detail.minX == root.bounds.minX && detail.maxX <= panel.minX)
+    precondition(panel.width >= 180 && panel.maxX == rail.minX && rail.maxX == root.bounds.maxX)
+    for collapsed in [true, false] {
+        owner.sidebarItem!.isCollapsed = collapsed
+        root.layoutSubtreeIfNeeded()
+        let area = root.convert(owner.detail.bounds, from: owner.detail)
+        precondition(area.minX == detail.minX && (area.width > detail.width) == collapsed)
+        precondition(root.convert(owner.rail.bounds, from: owner.rail) == rail)
+        precondition(strip.dropBounds == dropBounds && strip.tabs[tab]!.frame == tabFrame)
+    }
 }
 
 @MainActor

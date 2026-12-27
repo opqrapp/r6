@@ -106,13 +106,17 @@ final class WorkspaceTabBar: NSView {
         guard let owner, bounds.width > 0 else { return }
         let model = owner.paneLayout
         let right = tools.frame.minX - 6
-        let left = max(88, min(bounds.width - owner.detail.bounds.width, right - 174))
-        name.frame = CGRect(x: 88, y: 11, width: max(0, left - 100), height: 18)
-        name.isHidden = name.frame.width < 40
         let channel = AppChannel.current
         let prefix = channel == .prod ? "" : channel.rawValue.capitalized + " · "
         name.stringValue = prefix + owner.displayName
         name.toolTip = owner.window?.title
+        // Keep space for the window controls and one tab regardless of the explorer width.
+        let controls: CGFloat = 88
+        let gap: CGFloat = 12
+        let room = max(0, min(floor(bounds.width * 0.25), right - 174 - controls - gap))
+        name.frame = CGRect(x: controls, y: 11, width: min(room, ceil(name.intrinsicContentSize.width)), height: 18)
+        name.isHidden = room < 40
+        let left = name.isHidden ? controls : name.frame.maxX + gap
         dropBounds = CGRect(x: left, y: 0, width: max(0, right - left), height: bounds.height)
 
         // Always leave a grip for the window next to the new-tab button.
