@@ -39,7 +39,7 @@ func TestOrganizationUpgradePreservesGrantsAtomically(t *testing.T) {
 	}
 	defer s.Close()
 	var version int
-	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 5 {
+	if err = s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
 		t.Fatal(version, err)
 	}
 	if owner, err := s.Workspace(ctx, "a", "space"); err != nil || !owner.CanManage || owner.Inherited {
@@ -49,7 +49,12 @@ func TestOrganizationUpgradePreservesGrantsAtomically(t *testing.T) {
 	    BEGIN SELECT RAISE(ABORT, 'blocked'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ChangeMembership(ctx, "a", "team", "b@example.invalid", ""); err == nil {
+	now := time.Now()
+	invite, _, err := s.CreateInvitation(ctx, "a", "team", "b@example.invalid", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AcceptInvitation(ctx, "b", invite.ID, true, now); err == nil {
 		t.Fatal("failed grant replacement published membership")
 	}
 	if member, err := s.Workspace(ctx, "b", "space"); err != nil || member.Role != "viewer" || member.Inherited {
@@ -58,10 +63,10 @@ func TestOrganizationUpgradePreservesGrantsAtomically(t *testing.T) {
 	if _, err := s.db.Exec("DROP TRIGGER keep_grant"); err != nil {
 		t.Fatal(err)
 	}
-	if change, err := s.ChangeMembership(ctx, "a", "team", "b@example.invalid", ""); err != nil || len(change.Members) != 2 {
+	if _, change, err := s.AcceptInvitation(ctx, "b", invite.ID, true, now); err != nil || len(change.Members) != 2 {
 		t.Fatal("new membership rejected after migration", change, err)
 	}
-	if _, err := s.ChangeMembership(ctx, "a", "team", "", "b"); err != nil {
+	if _, err := s.RemoveMember(ctx, "a", "team", "b"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Workspace(ctx, "b", "space"); !errors.Is(err, sql.ErrNoRows) {
@@ -111,21 +116,31 @@ func TestConcurrentOrganizationCreationAndLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal("organization names collided across administrators", err)
 	}
-	if _, err := s.ChangeMembership(ctx, actor, team.ID, "owner@example.invalid", ""); !errors.Is(err, ErrLimit) {
+	invite, _, err := s.CreateInvitation(ctx, actor, team.ID, "owner@example.invalid", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AcceptInvitation(ctx, owner, invite.ID, false, now); !errors.Is(err, ErrLimit) {
 		t.Fatal("invitation bypassed organization limit", err)
+	}
+	if err := s.DeclineInvitation(ctx, owner, invite.ID, now); err != nil {
+		t.Fatal(err)
 	}
 	for i := range MaxMembers {
 		key := fmt.Sprint(i)
 		email := key + "@example.invalid"
-		if _, err := s.Login(ctx, key, email, key, now, now.Add(time.Hour)); err != nil {
+		user, err := s.Login(ctx, key, email, key, now, now.Add(time.Hour))
+		if err != nil {
 			t.Fatal(err)
 		}
-		_, err := s.ChangeMembership(ctx, actor, team.ID, email, "")
+		invite, _, err := s.CreateInvitation(ctx, actor, team.ID, email, now)
 		if i == MaxMembers-1 {
 			if !errors.Is(err, ErrLimit) {
 				t.Fatal("member limit ignored", err)
 			}
 		} else if err != nil {
+			t.Fatal(err)
+		} else if _, _, err = s.AcceptInvitation(ctx, user, invite.ID, false, now); err != nil {
 			t.Fatal(err)
 		}
 	}
