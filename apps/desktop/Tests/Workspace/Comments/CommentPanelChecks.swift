@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkCommentPanel() throws {
+    checkCommentSidebarWidth()
     let fixture = try SyncServerFixture()
     defer { fixture.cleanUp() }
     let store = try fixture.store("댓글 패널")
