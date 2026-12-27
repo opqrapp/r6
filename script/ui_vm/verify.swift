@@ -41,7 +41,9 @@ func visibleWindow(for pid: pid_t, sync: Bool) -> Bool {
               let alpha = window[kCGWindowAlpha as String] as? Double, alpha > 0,
               let bounds = window[kCGWindowBounds as String] as? [String: Double],
               let width = bounds["Width"], let height = bounds["Height"] else { return false }
-        return sync ? width >= 400 && height >= 250 : width >= 630 && height >= 340
+        // A normal workspace must never satisfy the login-window check.
+        if sync { return (400..<630).contains(width) && (250..<340).contains(height) }
+        return width >= 630 && height >= 340
     }
 }
 
