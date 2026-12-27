@@ -170,7 +170,7 @@ extension WorkspaceApplication {
                 guard !library.offline else { throw WorkspaceIssue("인터넷 연결 후 다시 시도하세요.") }
                 let opened = try await library.create(name: name, organizationID: organization)
                 try replace(owner, with: opened, entry: nil, library: library)
-                if owner.panel.mode == .organizations { owner.panel.show(.pins) }
+                if owner.isPanelVisible(.organizations) { owner.showPanel(.pins) }
                 refreshExplorer(library)
             case .rename(let remote, let name):
                 try await library.rename(remote, to: name)

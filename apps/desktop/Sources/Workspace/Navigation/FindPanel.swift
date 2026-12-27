@@ -67,7 +67,7 @@ final class FindPanel: NSView {
     override func layout() {
         super.layout()
         let width = bounds.width
-        header.frame = NSRect(x: 0, y: 0, width: width, height: 99)
+        header.frame = NSRect(x: 0, y: 0, width: width, height: 66)
         let inset = max(0, width - 24)
         let size = message.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: inset, height: 50))
         let height = message.isHidden ? 0 : min(50, ceil(size?.height ?? 16)) + 4

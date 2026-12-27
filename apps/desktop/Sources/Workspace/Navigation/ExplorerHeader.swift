@@ -95,20 +95,10 @@ final class ExplorerHeader: ExplorerHandle {
     var expanded = true {
         didSet { if expanded != oldValue { updateDisclosure() } }
     }
-    var isFirst = true {
-        didSet { if isFirst != oldValue { updateDirection() } }
-    }
     var onToggle: (() -> Void)?
-    var onMove: (() -> Void)? {
-        didSet { updateDirection() }
-    }
-    var onDrag: ((NSPoint?) -> Void)?
-    var onDrop: ((NSPoint) -> Void)?
 
     private let label: NSTextField
     private let disclosure = NSImageView()
-    private let move = ExplorerHeader.makeButton()
-    private var dragging = false
 
     init(title: String) {
         self.title = title
@@ -121,12 +111,8 @@ final class ExplorerHeader: ExplorerHandle {
         disclosure.symbolConfiguration = .init(pointSize: 10, weight: .medium)
         disclosure.contentTintColor = .padoSecondary
         disclosure.setAccessibilityElement(false)
-        move.target = self
-        move.action = #selector(movePane)
-        move.isHidden = true
         addSubview(disclosure)
         addSubview(label)
-        addSubview(move)
         setAccessibilityRole(.button)
         setAccessibilityLabel(title)
         updateDisclosure()
@@ -152,34 +138,10 @@ final class ExplorerHeader: ExplorerHandle {
         toolTip = title + (expanded ? " 접기" : " 펼치기")
     }
 
-    private func updateDirection() {
-        guard onMove != nil else {
-            move.isHidden = true
-            setAccessibilityCustomActions([])
-            return
-        }
-        let action = isFirst ? "아래로 이동" : "위로 이동"
-        move.image = NSImage(systemSymbolName: isFirst ? "arrow.down" : "arrow.up", accessibilityDescription: nil)
-        move.toolTip = title + " " + action + (isFirst ? " (⌥↓)" : " (⌥↑)")
-        move.setAccessibilityLabel(title + " " + action)
-        setAccessibilityCustomActions([NSAccessibilityCustomAction(name: action) { [weak self] in
-            guard let move = self?.onMove else { return false }
-            move()
-            return true
-        }])
-    }
-
-    override func updateAppearance() {
-        super.updateAppearance()
-        move.isHidden = onMove == nil || !(hover || focused)
-    }
-
     override func layout() {
         super.layout()
         disclosure.frame = NSRect(x: 6, y: bounds.midY - 7, width: 14, height: 14)
-        move.frame = NSRect(x: bounds.maxX - 22, y: 0, width: 22, height: bounds.height)
-        let end = onMove == nil ? bounds.maxX : move.frame.minX
-        label.frame = NSRect(x: 24, y: bounds.midY - 8, width: max(0, end - 24), height: 16)
+        label.frame = NSRect(x: 24, y: bounds.midY - 8, width: max(0, bounds.width - 24), height: 16)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -200,10 +162,9 @@ final class ExplorerHeader: ExplorerHandle {
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        addCursorRect(visibleRect, cursor: onMove == nil ? .pointingHand : .openHand)
+        addCursorRect(visibleRect, cursor: .pointingHand)
     }
 
-    @objc private func movePane() { onMove?() }
     @objc func performClick(_ sender: Any?) { onToggle?() }
 
     override func accessibilityPerformPress() -> Bool {
@@ -214,10 +175,6 @@ final class ExplorerHeader: ExplorerHandle {
 
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection([.option, .control, .shift, .command])
-        if let onMove, flags == .option, event.keyCode == 125 || event.keyCode == 126 {
-            if isFirst == (event.keyCode == 125) { onMove() }
-            return
-        }
         guard flags.isEmpty else { super.keyDown(with: event); return }
         switch event.keyCode {
         case 36, 49, 76: onToggle?()
@@ -226,41 +183,14 @@ final class ExplorerHeader: ExplorerHandle {
         }
     }
 
-    override func mouseDragged(with event: NSEvent) {
-        guard let origin, let onDrag else { return }
-        let point = event.locationInWindow
-        if !dragging {
-            guard hypot(point.x - origin.x, point.y - origin.y) >= 5 else { return }
-            dragging = true
-            alphaValue = 0.55
-        }
-        NSCursor.closedHand.set()
-        onDrag(point)
-    }
-
     override func mouseUp(with event: NSEvent) {
         guard origin != nil else { return }
         endTracking()
-        if dragging {
-            finishDrag()
-            onDrop?(event.locationInWindow)
-        } else if bounds.contains(convert(event.locationInWindow, from: nil)) {
-            onToggle?()
-        }
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onToggle?() }
     }
 
     override func cancelOperation(_ sender: Any?) {
         guard origin != nil else { super.cancelOperation(sender); return }
         endTracking()
-        if dragging {
-            finishDrag()
-            onDrag?(nil)
-        }
-    }
-
-    private func finishDrag() {
-        dragging = false
-        alphaValue = 1
-        NSCursor.arrow.set()
     }
 }

@@ -77,7 +77,7 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
         case 36, 76: activate(selectedRow)
-        case 53: panel?.cancel()
+        case 53: window?.makeFirstResponder(panel?.controller?.editor)
         default: super.keyDown(with: event)
         }
     }

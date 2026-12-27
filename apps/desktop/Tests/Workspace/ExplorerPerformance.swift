@@ -3,14 +3,15 @@ import AppKit
 /// Measure one input through layout and optional drawing submission, excluding display server latency.
 @MainActor
 func checkExplorerPerformance() {
-    let suite = "r6.explorer.test." + UUID().uuidString
-    let defaults = UserDefaults(suiteName: suite)!
-    defer { defaults.removePersistentDomain(forName: suite) }
-    let panes = ExplorerPanes(name: "개인", defaults: defaults)
-    let window = NSWindow(contentRect: panes.frame, styleMask: .titled, backing: .buffered, defer: false)
-    window.contentView = panes
-    window.isReleasedWhenClosed = false
+    let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try! WorkspaceStore(url: directory, create: true)
+    defer { clearNavigationHistory(store) }
+    let owner = WorkspaceWindow(store: store)
+    let panes = owner.panel
+    let window = owner.window!
     defer { window.close() }
+    owner.movePanel(.favorites, to: .split(.pins, above: false))
     let draw = CommandLine.arguments.contains("--draw")
     if draw {
         window.alphaValue = 0
@@ -30,7 +31,8 @@ func checkExplorerPerformance() {
     let tree = sidebar.tree
     sidebar.reload([root] + folders + docs, currentID: docs[0].id, selectID: docs[0].id)
     let pins = docs.map { SidebarDestination(target: .document($0.id), documentID: $0.id, title: $0.name, path: "") }
-    panes.update(pins, current: .document(docs[0].id))
+    panes.update(pins)
+    panes.render()
     panes.layoutSubtreeIfNeeded()
     window.makeFirstResponder(tree)
     precondition(tree.numberOfRows == 2_009 && tree.selectedRow == 2)
@@ -77,7 +79,8 @@ func checkExplorerPerformance() {
         sidebar.activate(row: 0)
         precondition(tree.numberOfRows == (index.isMultiple(of: 2) ? 1 : 2_009))
     }
-    let divider = panes.divider
+    let divider = panes.subviews.compactMap { $0 as? ExplorerDivider }.first!
+    let original = panes.favorites.frame.height
     let origin = panes.convert(NSPoint(x: 90, y: divider.frame.midY), to: nil)
     func mouse(_ type: NSEvent.EventType, _ offset: Int) -> NSEvent {
         NSEvent.mouseEvent(with: type, location: NSPoint(x: origin.x, y: origin.y + CGFloat(offset)),
@@ -87,10 +90,9 @@ func checkExplorerPerformance() {
     divider.mouseDown(with: mouse(.leftMouseDown, 0))
     measure("경계 드래그 1pt") { divider.mouseDragged(with: mouse(.leftMouseDragged, $0 + 1)) }
     divider.mouseUp(with: mouse(.leftMouseUp, 108))
-    precondition(panes.list.enclosingScrollView!.frame.height == 196)
-    measure("제목 드롭으로 순서 변경") { _ in
-        let point = NSPoint(x: 36, y: panes.treeHeader.frame.midY)
-        panes.pinHeader.onDrop?(panes.convert(point, to: nil))
+    precondition(panes.favorites.frame.height == original + 108)
+    measure("제목 드롭으로 순서 변경") { index in
+        owner.movePanel(.favorites, to: .split(.pins, above: index.isMultiple(of: 2)))
     }
-    precondition(!panes.pinHeader.isFirst && requests == 0)
+    precondition(owner.sidebarModes(.right) == [.pins, .favorites] && requests == 0)
 }
