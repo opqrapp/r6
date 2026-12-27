@@ -66,10 +66,10 @@ struct SidebarLayoutModel: Equatable, Codable {
         assert(isValid)
     }
 
-    // A transient search must not roll back changes made on the other side.
+    // Closing a temporary panel must keep any divider edits made while it was open.
     mutating func restore(_ side: SidebarSide, from previous: Self) {
         guard icons(side) == previous.icons(side) else { return }
-        self[side] = previous[side]
+        self[side].restoreSelection(from: previous[side])
         assert(isValid)
     }
 
@@ -162,6 +162,13 @@ private struct SidebarStack: Equatable, Codable {
     mutating func select(_ mode: SidebarMode?) {
         if active != mode { previous = nil }
         active = mode
+    }
+
+    mutating func restoreSelection(from saved: Self) {
+        active = saved.active
+        previous = saved.previous
+        // A different group may have been resized without invalidating this split.
+        if previous != nil && !isValid { previous = nil }
     }
 
     mutating func resize(_ weights: [CGFloat]) {
