@@ -311,4 +311,4 @@ Apple M5 Max, macOS 27.2.1, Swift 6.4.4에서 기준 커밋 `be09e0f`와 1차 �
 - [행 트리 검사](../packages/outline-swift/Tests/OutlineRowsChecks.swift)는 배열과 트리의 결과를 비교하고, 임의 편집·구간 교환 후에도 예전 버전의 행, UTF-16 위치, 형제 경계와 서식 인덱스를 대조한다. [코어 비교 검사](../packages/outline-swift/Tests/OutlineBufferChecks.swift)는 같은 명령을 전체 Blood 문서와 새 코어에 주고 행 ID, 본문 바이트, 깊이, 서식, 언어와 커서 ID를 비교한다. 별도 실험에서 1~6행의 가능한 깊이 배열 196개에 명령 81,627건과 가지 이동·복제 36,480건을 적용했다. 결과와 변경 범위 밖의 행을 대조해 불일치가 없었다.
 - [표시 행 검사](../apps/desktop/Tests/Editor/VisibleLineChecks.swift)에서는 한글 조합, 문단 서식과 커서 복원, 긴 가지 접기와 포커스, 번호가 9에서 10으로 바뀌는 문단의 들여쓰기, 번호 밀도에 따른 계산 방식 전환을 확인했다. 별도 편집 스트레스 검사 5,000회와 7차의 저장 중 추가 편집 실험 240묶음을 다시 실행했다.
 - 깊이가 바뀌는 큰 가지, 여러 줄 붙여넣기와 자손의 깊이를 복구해야 하는 삭제는 처리할 행 수에 비례한 비용이 든다. ID가 많이 뒤섞이면 ID 범위만으로 탐색을 줄이기 어렵다. 멀리 떨어진 구조 변경은 편집기 갱신이나 저장 계획을 세울 때 전체 비교로 넘어갈 수 있다. 독립 `.r6` 파일을 직렬화할 때도 전체 문서를 읽는다.
-- 재측정은 `fnox exec -- ./script/test.sh --benchmark`로 실행한다. 이력 보관 메모리만 확인하려면 빌드 후 `fnox exec -- /usr/bin/time -l .build/checks --history-memory`를 실행한다.
+- 재측정은 `fnox exec -- ./script/test.sh --benchmark`로 실행한다. 이력 보관 메모리만 확인하려면 빌드 후 `./script/ui-vm checks --history-memory`를 실행한다. VM 안에서 `/usr/bin/time -l`로 검사 프로세스를 측정한다.

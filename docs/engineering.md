@@ -45,5 +45,5 @@
 
 - 검사 규칙을 바꾸면 `Tests/Structure/run.sh`로 줄 수 경계값, 기존 초과 파일의 처리, 빌드 대상별 소스 목록을 확인한다.
 - 개발 중 `./script/test.sh`를 실행한다. 편집기와 화면 표시를 바꾸면 `apps/desktop/Tests/EditingAudit/run.sh`도 실행한다.
-- `./script/build_and_run.sh --verify`로 앱을 열고 수동 검증할 수 있도록 둔다. 실제 한글 입력기 확인 항목은 [저장소 안내](../README.md#검증)에 있다.
+- `./script/build_and_run.sh --verify`로 앱과 전용 서버의 시작·종료를 확인한다. 주 에이전트와 하위 에이전트는 모든 UI 검사를 [전용 VM](ui-vm.md)에서 실행한다. 사용자가 요청한 로컬 수동 실행은 `./script/build_and_run.sh`를 사용한다. 실제 한글 입력기 확인 항목은 [저장소 안내](../README.md#검증)에 있다.
 - `devdone`에서는 커밋 전에 구조 검사만 다시 실행한다.

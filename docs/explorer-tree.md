@@ -75,7 +75,7 @@
 
 ## 성능 측정
 
-전체 검사로 만든 바이너리에서 `fnox exec -- .build/checks --explorer-benchmark --draw`를 실행한다. [측정 코드](../apps/desktop/Tests/Workspace/ExplorerPerformance.swift)는 워크스페이스 창에 폴더 2,000개와 첫 폴더 안의 문서 8개를 표시한다. 동작마다 준비 8회를 제외하고 100회 측정한다. 시간은 AppKit 입력 처리부터 레이아웃과 Core Animation 그리기 제출까지다. 모니터에 표시될 때까지의 시간과 네트워크 대기는 포함하지 않는다.
+전체 검사 후 `./script/ui-vm checks --explorer-benchmark --draw`를 실행하면 같은 빌드로 VM에서 탐색기 성능을 측정한다. [측정 코드](../apps/desktop/Tests/Workspace/ExplorerPerformance.swift)는 워크스페이스 창에 폴더 2,000개와 첫 폴더 안의 문서 8개를 표시한다. 동작마다 준비 8회를 제외하고 100회 측정한다. 시간은 AppKit 입력 처리부터 레이아웃과 Core Animation 그리기 제출까지다. 모니터에 표시될 때까지의 시간과 네트워크 대기는 포함하지 않는다.
 
 아래는 즐겨찾기 분리와 임시 탭·한글 글꼴 변경 이전의 기록이다. 이 Mac에서 최적화 빌드와 232 × 600pt 창으로 측정했다. 접기와 펼치기는 50회씩 번갈아 실행했다. p95는 100번 중 95번째로 빠른 기록이다. 두 모드는 별도로 실행했다.
 
