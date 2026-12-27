@@ -5,16 +5,16 @@ import AppKit
 final class PaneTabDrag {
     private enum Target {
         case bar(WorkspaceWindow, index: Int, line: CGRect)
-        case outside(CGPoint)
+        case detach(CGPoint)
     }
 
     private weak var preview: PanePreview?
-    private var badge: NSPanel?
+    private var windowPreview: PaneTabDragPreview?
 
     func clear() {
         preview?.drop = nil
         preview = nil
-        badge?.orderOut(nil)
+        windowPreview?.hide()
     }
 
     func update(_ header: PaneHeader, at location: CGPoint) {
@@ -28,10 +28,11 @@ final class PaneTabDrag {
             }
             bar.preview.frame = bar.bounds
             bar.preview.drop = PaneDrop(action: .reorder(header.id, index), frames: [line], title: "")
-        case .outside(let point):
+        case .detach(let point):
             preview?.drop = nil
             preview = nil
-            showBadge(source.paneLayout.tabs.count == 1 ? "창 이동" : "새 창으로 분리", at: point)
+            if windowPreview == nil { windowPreview = PaneTabDragPreview(header: header, source: source) }
+            windowPreview?.show(at: point)
         case nil:
             clear()
         }
@@ -43,7 +44,7 @@ final class PaneTabDrag {
         case .bar(let owner, let index, _):
             if owner === source { source.performPaneAction(.reorder(header.id, index)) }
             else { source.transferTab(header.id, to: owner, at: index) }
-        case .outside(let point):
+        case .detach(let point):
             source.detachTab(header.id, at: point)
         case nil:
             break
@@ -60,7 +61,12 @@ final class PaneTabDrag {
         } : window
         guard let front, let owner = front.windowController as? WorkspaceWindow,
               let point = owner.paneView.tabBar.dropPoint(front.convertPoint(fromScreen: screen)) else {
-            return outside ? .outside(screen) : nil
+            // Allow vertical drift while reordering. A maximized window has no reachable outside edge.
+            let bar = source.paneView.tabBar
+            guard outside || bar.convert(location, from: nil).y > bar.bounds.maxY + 12,
+                  source.canMoveTab,
+                  !source.movesWindowOnTabDrag || !window.styleMask.contains(.fullScreen) else { return nil }
+            return .detach(screen)
         }
         guard owner === source || source.canTransferTab(to: owner) else { return nil }
         let host = owner.paneView
@@ -81,35 +87,6 @@ final class PaneTabDrag {
         let line = CGRect(x: max(strip.minX, x - 2), y: strip.minY + 1,
                           width: 4, height: max(0, strip.height - 2))
         return .bar(owner, index: index, line: line)
-    }
-
-    private func showBadge(_ text: String, at point: CGPoint) {
-        if badge == nil {
-            let label = NSTextField(labelWithString: text)
-            label.font = .r6Font(ofSize: 12, weight: .medium)
-            label.textColor = .white
-            label.sizeToFit()
-            label.setFrameOrigin(CGPoint(x: 10, y: 6))
-            let panel = NSPanel(contentRect: label.frame.insetBy(dx: -10, dy: -6),
-                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            panel.ignoresMouseEvents = true
-            panel.level = .floating
-            panel.isOpaque = false
-            panel.backgroundColor = .clear
-            panel.contentView?.wantsLayer = true
-            panel.contentView?.layer?.cornerRadius = 6
-            panel.contentView?.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-            panel.contentView?.addSubview(label)
-            badge = panel
-        }
-        guard let badge else { return }
-        var topLeft = CGPoint(x: point.x + 16, y: point.y - 12)
-        if let area = NSScreen.screens.first(where: { $0.frame.contains(point) })?.visibleFrame {
-            if topLeft.x + badge.frame.width > area.maxX { topLeft.x = point.x - badge.frame.width - 16 }
-            topLeft.y = max(area.minY + badge.frame.height, min(topLeft.y, area.maxY))
-        }
-        badge.setFrameTopLeftPoint(topLeft)
-        if !badge.isVisible { badge.orderFront(nil) }
     }
 }
 

@@ -166,6 +166,10 @@ final class PaneHeader: NSView {
         return view === title ? self : view
     }
 
+    // The strip overlaps the native title bar. Only its empty space should move the window.
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { isTab }
+
     override func accessibilityPerformPress() -> Bool {
         guard let owner = host?.owner else { return false }
         owner.performPaneAction(isTab ? .selectTab(id) : .activate(id))
@@ -175,11 +179,13 @@ final class PaneHeader: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard isTab else { return host?.moveMenu(id) }
         guard let host, let owner = host.owner,
-              let tab = owner.paneLayout.tabs.first(where: { $0.id == id }),
-              tab.panes.count == 1 else { return nil }
+              let tab = owner.paneLayout.tabs.first(where: { $0.id == id }) else { return nil }
         if owner.paneLayout.activeTab?.id != id { owner.performPaneAction(.selectTab(id)) }
         guard owner.paneLayout.activePane == tab.active else { return nil }
-        return host.moveMenu(tab.active)
+        let menu = tab.panes.count == 1 ? host.moveMenu(tab.active) : NSMenu.r6Menu()
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        menu.addTabWindowCommand(for: owner)
+        return menu
     }
 
     override func magnify(with event: NSEvent) {
@@ -201,7 +207,7 @@ final class PaneHeader: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard origin != nil, let host else { return }
+        guard origin != nil, let host else { cancelMove(); return }
         if let tabDrag {
             cancelMove()
             tabDrag.finish(self, at: event.locationInWindow)
@@ -227,6 +233,9 @@ final class PaneHeader: NSView {
         if cancelMonitor == nil {
             guard hypot(dx, dy) >= 4 else { return }
             if isTab { tabDrag = PaneTabDrag() }
+            for name in [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(cancelMove(_:)), name: name, object: window)
+            }
             cancelMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, event.keyCode == 53 else { return event }
                 cancelMove()
@@ -242,9 +251,12 @@ final class PaneHeader: NSView {
         }
     }
 
-    private func cancelMove() {
+    @objc private func cancelMove(_ notification: Notification? = nil) {
         origin = nil
         guard let cancelMonitor else { return }
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
+        center.removeObserver(self, name: NSWindow.willCloseNotification, object: window)
         NSEvent.removeMonitor(cancelMonitor)
         self.cancelMonitor = nil
         tabDrag?.clear()
@@ -255,8 +267,13 @@ final class PaneHeader: NSView {
         NSCursor.arrow.set()
     }
 
+    override func viewDidHide() {
+        cancelMove()
+        super.viewDidHide()
+    }
+
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        if newWindow == nil { cancelMove() }
+        if newWindow !== window { cancelMove() }
         super.viewWillMove(toWindow: newWindow)
     }
 }

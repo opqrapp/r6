@@ -8,6 +8,13 @@ extension WorkspaceWindow: NSMenuItemValidation {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(moveTabBetweenWindows(_:)):
+            if movesWindowOnTabDrag, let primary = panes.primary {
+                item.title = "탭을 주 창으로 이동"
+                return canTransferTab(to: primary)
+            }
+            item.title = "탭을 새 창으로 이동"
+            return canMoveTab && paneLayout.activeTab != nil
         case #selector(addComment(_:)):
             return window?.firstResponder === editor && commentUI.anchor != nil
         case #selector(toggleComments(_:)):
