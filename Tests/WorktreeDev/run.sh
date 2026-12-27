@@ -67,19 +67,30 @@ value() {
   plutil -extract "$2" raw "$1/Contents/Info.plist"
 }
 
+check_dev_icon() {
+  local resources="$1/Contents/Resources"
+  test "$(value "$1" CFBundleIconFile)" = AppIcon.icns
+  test "$(find "$resources" -name 'AppIcon*.icns')" = "$resources/AppIcon.icns"
+  cmp apps/desktop/Resources/Brand/AppIconDev.icns "$resources/AppIcon.icns"
+}
+
+source ./script/swift_sources.sh
+expect_rejection copy_desktop_resources rejected invalid
+test ! -e rejected
+
 build=./script/build_and_run.sh
 dev="$PWD/dist/dev/파도파도 Dev.app"
 sync="$PWD/dist/dev-sync/파도파도 Dev Sync.app"
 expect_rejection "$build" --build --with-sync
 expect_rejection "$build" --stop
 mkdir -p "$dev/Contents/Resources"
+cp apps/desktop/Resources/Brand/AppIcon.icns "$dev/Contents/Resources/"
 touch "$dev/Contents/Resources/Logo.png" "$dev/Contents/Resources/Prism.js" "$dev/Contents/Resources/Prism-LICENSE.txt"
 "$build" --build
 [[ $(value "$dev" CFBundleIdentifier) == com.opqrapp.r6.dev ]]
 [[ $(value "$dev" CFBundleName) == "파도파도 Dev" ]]
 [[ $(value "$dev" CFBundleDisplayName) == "파도파도 Dev" ]]
-[[ $(value "$dev" CFBundleIconFile) == AppIcon.icns ]]
-cmp apps/desktop/Resources/Brand/AppIcon.icns "$dev/Contents/Resources/AppIcon.icns"
+check_dev_icon "$dev"
 [[ ! -e "$dev/Contents/Resources/Logo.png" ]]
 [[ $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes) == 1 ]]
 [[ $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes.0) == r6-dev ]]
@@ -124,6 +135,7 @@ id="com.opqrapp.r6.dev.$(cat first/r6-dev-id)"
 [[ $(value "$sync" CFBundleName) == "파도파도 Dev Sync · ${PWD##*/}" ]]
 [[ $(tail -n 2 signed) == "$sync/Contents/Helpers/r6-sync-server"$'\n'"$sync" ]]
 for bundle in "$dev" "$sync"; do
+  check_dev_icon "$bundle"
   [[ $(value "$bundle" CFBundleDisplayName) == "$(value "$bundle" CFBundleName)" ]]
   [[ $(value "$bundle" CFBundleURLTypes.0.CFBundleURLSchemes) == 1 ]]
   [[ $(value "$bundle" CFBundleURLTypes.0.CFBundleURLSchemes.0) != r6-dev ]]

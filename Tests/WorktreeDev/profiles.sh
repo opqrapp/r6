@@ -11,7 +11,7 @@ for mode in local sync; do
   if [[ $mode == sync && " $* " != *" --sync "* ]]; then break; fi
   contents="$home/$mode.app/Contents"
   mkdir -p "$contents/MacOS"
-  copy_desktop_resources "$contents/Resources"
+  copy_desktop_resources "$contents/Resources" dev
   cp .build/checks "$contents/MacOS/r6"
   mkdir -p "$contents/Helpers"
   cp .build/r6-sync-server "$contents/Helpers/"

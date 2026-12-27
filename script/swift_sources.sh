@@ -1,7 +1,14 @@
 # Source this file at the repository root. Each target has its own main.swift.
 copy_desktop_resources() {
+    local icon
+    case "${2:-}" in
+        dev) icon=AppIconDev.icns ;;
+        beta) icon=AppIconBeta.icns ;;
+        prod) icon=AppIcon.icns ;;
+        *) echo "알 수 없는 데스크톱 빌드 종류입니다. ${2:-}" >&2; return 2 ;;
+    esac
     mkdir -p "$1/Fonts"
-    cp apps/desktop/Resources/Brand/AppIcon.icns "$1/"
+    cp "apps/desktop/Resources/Brand/$icon" "$1/AppIcon.icns"
     cp apps/desktop/Sources/Auth/GoogleSignIn.png "$1/"
     cp apps/desktop/Vendor/SwiftHighlight/LICENSE "$1/SwiftHighlight-LICENSE.txt"
     cp apps/desktop/Vendor/NanumSquareNeo/NanumSquareNeoOTF-{Rg,Bd,Eb}.otf "$1/Fonts/"

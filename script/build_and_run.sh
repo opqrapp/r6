@@ -88,7 +88,7 @@ xcrun swiftc -Onone -j 8 -incremental -output-file-map .build/swift/outputs.json
   "${highlight_flags[@]}" -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o .build/r6
 
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-copy_desktop_resources "$bundle/Contents/Resources"
+copy_desktop_resources "$bundle/Contents/Resources" dev
 info="$bundle/Contents/Info.plist"
 cp apps/desktop/Info.plist "$info"
 plutil -replace CFBundleIdentifier -string "$identifier" "$info"

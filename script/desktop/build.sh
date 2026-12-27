@@ -8,7 +8,7 @@ usage() {
 }
 
 [[ $# == 3 && $2 =~ ^[1-9][0-9]*$ ]] || usage
-python3 -c 'import sys; from script.desktop.verify import parse_tag; parse_tag(sys.argv[1])' "$1" || usage
+channel=$(python3 -c 'import sys; from script.desktop.verify import parse_tag; print(parse_tag(sys.argv[1])[0])' "$1") || usage
 name=파도파도
 release=${1#desktop-v}
 version=${release%-beta.*}
@@ -28,7 +28,7 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/$name.app"
 contents="$app/Contents"
 mkdir -p "$contents"/{MacOS,Frameworks,Resources}
-copy_desktop_resources "$contents/Resources"
+copy_desktop_resources "$contents/Resources" "$channel"
 binary="$contents/MacOS/r6"
 xcrun swiftc -O -whole-module-optimization -num-threads 8 -D R6_RELEASE \
   -swift-version 6 -target arm64-apple-macos15.0 -module-name R6 \

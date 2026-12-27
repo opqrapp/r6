@@ -33,7 +33,7 @@ reject desktop-v1.2.3 1 invalid
 [[ ! -e dist ]]
 
 check_bundle() {
-  local channel=$1 name=파도파도
+  local channel=$1 icon=$2 name=파도파도
   local tag=desktop-v1.2.3
   if [[ $channel == beta ]]; then tag+=-beta.1; fi
   rm -rf "dist/release/$name.app"
@@ -57,7 +57,6 @@ for bundle in (staged, staged.with_suffix(".app")):
     if result.returncode != 1 or "배포 준비 중인 앱" not in result.stderr:
         raise SystemExit(f"임시 앱의 실행을 차단하지 못했습니다. {result}")
 PY
-  local contents="dist/release/$name.app/Contents"
   # Exercise Sparkle on both ad-hoc bundles without requiring Apple credentials.
   SPARKLE_PRIVATE_KEY="$secret" python3 - "$tag" <<'PY'
 import sys
@@ -74,11 +73,13 @@ PY
   (cd dist/release/assets && shasum -a 256 -c SHA256SUMS)
   ditto -x -k dist/release/assets/*.zip "$channel"
   codesign --verify --strict --deep "$channel/$name.app"
+  local contents="$channel/$name.app/Contents"
   local info="$contents/Info.plist"
   [[ $(plutil -extract CFBundleName raw "$info") == "$name" ]]
   [[ $(plutil -extract CFBundleDisplayName raw "$info") == "$name" ]]
-  [[ $(plutil -extract CFBundleIconFile raw "$info") == AppIcon.icns ]]
-  cmp apps/desktop/Resources/Brand/AppIcon.icns "$contents/Resources/AppIcon.icns"
+  test "$(plutil -extract CFBundleIconFile raw "$info")" = AppIcon.icns
+  test "$(find "$contents/Resources" -name 'AppIcon*.icns')" = "$contents/Resources/AppIcon.icns"
+  cmp "apps/desktop/Resources/Brand/$icon" "$contents/Resources/AppIcon.icns"
   [[ ! -e "$contents/Resources/Logo.png" ]]
   [[ $(plutil -extract CFBundleIdentifier raw "$info") == "com.opqrapp.r6.prod" ]]
   [[ $(plutil -extract R6ReleaseVersion raw "$info") == "${tag#desktop-v}" ]]
@@ -101,9 +102,9 @@ PY
   cmp .build/sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE.txt"
   otool -L "$contents/MacOS/r6" | grep -F '@rpath/Sparkle.framework/' >/dev/null
 }
-check_bundle prod
+check_bundle prod AppIcon.icns
 cp dist/release/assets/appcast.xml dist/release/previous-prod.xml
-check_bundle beta
+check_bundle beta AppIconBeta.icns
 [[ -s dist/release/assets/preview.xml && ! -e dist/release/assets/appcast.xml ]]
 for file in .build/Sparkle-*.tar.xz; do echo broken > "$file"; done
 if ./script/desktop/sparkle.sh >result 2>&1; then exit 1; fi
