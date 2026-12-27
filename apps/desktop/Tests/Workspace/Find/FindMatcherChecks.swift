@@ -18,9 +18,12 @@ func checkFindMatcher() throws {
     let tie = search(["axbyc", "abxxc", "a-b-c", "axByC"], "abc")
     precondition(tie.hits.map(\.item.text) == ["a-b-c", "axByC", "abxxc", "axbyc"])
     let same = (1...50).map { "같은 행 \($0)" }
-    let blank = search(same, " \t")
-    precondition(blank.more && blank.hits.map(\.item.text) == Array(same.prefix(30)))
-    precondition(blank.hits.allSatisfy { $0.ranges.isEmpty })
+    for query in ["", " ", " \t\n"] {
+        for options in [FindOptions(), FindOptions(regex: true)] {
+            let blank = search(same, query, options)
+            precondition(blank.hits.isEmpty && !blank.more && blank.error == nil)
+        }
+    }
     let last = search(same + ["같은 행"], "같은 행", limit: 1)
     precondition(last.more && last.hits.first?.item.text == "같은 행")
     precondition(search(same, "같은 행", limit: 50).more == false)
@@ -59,6 +62,7 @@ func checkFindMatcher() throws {
     precondition(search(["Project Settings", "project settings"], "PS", matchCase).hits.count == 1)
 
     let regex = FindOptions(regex: true)
+    precondition(search(same, " 행 ", regex).hits.first?.ranges == [NSRange(2..<5)])
     let lines = ["# TODO 0\nTODO 1\nTodo 2", "TODO 3"]
     let matched = search(lines, #"^todo \d$"#, regex)
     precondition(matched.hits.map(\.occurrence) == [0, 1, 0])

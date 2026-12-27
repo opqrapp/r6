@@ -74,7 +74,8 @@ final class FindHeader: NSView {
         saved.frame = NSRect(x: width - 35, y: 69, width: 24, height: 24)
     }
 
-    func render(position: Int, total: Int, more: Bool, canPin: Bool, pinned: Bool, hasPins: Bool) {
+    func render(hasQuery: Bool, position: Int, total: Int, more: Bool, canPin: Bool, pinned: Bool, hasPins: Bool) {
+        count.isHidden = !hasQuery
         count.stringValue = "\(position)/\(total)" + (more ? "+" : "")
         count.toolTip = count.stringValue
         count.setAccessibilityLabel("검색 결과 \(count.stringValue)")

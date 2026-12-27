@@ -1,13 +1,17 @@
 import Foundation
 
 enum FindMatcher {
+    static func searchTerm(_ query: String, options: FindOptions) -> String? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return options.regex ? query : trimmed
+    }
+
     static func search(_ items: [FindItem], query: String, options: FindOptions, limit: Int) -> FindResults {
-        let count = max(0, limit)
-        let term = options.regex ? query : query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if term.isEmpty {
-            let hits = items.prefix(count).map { FindHit(item: $0, occurrence: 0, ranges: []) }
-            return FindResults(hits: hits, more: items.count > count)
+        guard let term = searchTerm(query, options: options) else {
+            return FindResults(hits: [], more: false)
         }
+        let count = max(0, limit)
         if options.regex {
             return pattern(items, query: term, options: options, limit: count, deadline: .now + .seconds(1))
         }
