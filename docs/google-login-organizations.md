@@ -167,7 +167,7 @@ A와 B는 각자 개인 조직을 관리하고 공통 조직에는 A가 관리�
 
 - 서버와 앱은 `(cd apps/server && go test -race ./...)`, `./script/test.sh`, `./script/test.sh --sync --sync-keychain --no-motion`으로 검사한다. 기존 [앱 시작 검사](../apps/desktop/Tests/Workspace/WorkspaceApplicationChecks.swift)와 [동기화 왕복 검사](../apps/desktop/Tests/Workspace/Sync/SyncRoundTrip.swift)를 새 계약에 맞춘다.
 - 설치와 복원은 `apps/server/deploy/test.sh`, `uv run --script script/ops/test_ops.py`, `python3 script/ops/test_promotion.py`로 검사한다. [소켓 인계 검사](../apps/server/deploy/test-handoff.py)에는 배포용 바이너리와 격리된 시험 카탈로그를 쓴다.
-- 수동 검증에는 `./script/build_and_run.sh --verify`와 `./script/build_and_run.sh --verify --with-sync`를 사용한다. 실제 로그인, 재실행, 한글 조합 중 로그아웃, Finder 열기, 두 계정 전환을 확인한다.
+- 수동 검증은 추가 워크트리에서 `./script/build_and_run.sh`와 `./script/build_and_run.sh --with-sync`로 두 개발 앱을 열어 진행한다. 실제 로그인, 재실행, 한글 조합 중 로그아웃, Finder 열기, 두 계정 전환을 확인한다.
 - 배포 전에 [앱 안내](../apps/desktop/README.md), [서버 안내](../apps/server/README.md), [저장 형식](workspace-storage.md), [운영 절차](sync-environments.md), [루트 안내](../README.md)를 갱신한다.
 
 ### 공개 전 확인할 사항

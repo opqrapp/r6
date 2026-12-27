@@ -14,7 +14,7 @@ if !isWorktreeCheck {
     SidebarLayoutModel().save()
 }
 checkAppBrand(bundled: isWorktreeCheck)
-if CommandLine.arguments.contains("--history-memory") {
+if !isWorktreeCheck, CommandLine.arguments.contains("--history-memory") {
     try benchmarkRetainedHistory()
     exit(EXIT_SUCCESS)
 }
@@ -22,11 +22,11 @@ if CommandLine.arguments.contains("--history-memory") {
 let testSession = AuthSession()
 let testDocuments = AuthDocumentController(session: testSession)
 precondition(NSDocumentController.shared === testDocuments)
-if CommandLine.arguments.contains("--explorer-benchmark") {
+if !isWorktreeCheck, CommandLine.arguments.contains("--explorer-benchmark") {
     checkExplorerPerformance()
     exit(EXIT_SUCCESS)
 }
-if CommandLine.arguments.contains("--panes") {
+if !isWorktreeCheck, CommandLine.arguments.contains("--panes") {
     Task { @MainActor in
         do {
             try await checkWorkspacePanes()

@@ -23,7 +23,27 @@ done
 
 # Exercise packaging without starting an app, building the products or reading credentials.
 export PATH="$PWD/bin:$PATH"
-printf '#!/bin/bash\nexit 0\n' > script/build_core.sh
+printf '#!/bin/bash\necho build >> vm-order\n' > script/build_core.sh
+# A regression in --verify must fail the fixture without asking Launch Services to open an app.
+sed -i '' 's|/usr/bin/open |./bin/unexpected-open |g' script/build_and_run.sh
+printf '#!/bin/bash\necho open >> vm-order\nexit 1\n' > bin/unexpected-open
+cat > script/ui-vm <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "$1" >> vm-order
+case "$1" in
+  start) [[ $# == 1 ]] ;;
+  app)
+    [[ $# == 2 && $2 == "$PWD/.build/verify."*/Dev.app ]]
+    [[ -f "$2/Contents/MacOS/r6" && -f "$2/Contents/Helpers/r6-sync-server" ]]
+    [[ $(tail -2 signed) == "$2/Contents/Helpers/r6-sync-server"$'\n'"$2" ]]
+    plutil -extract CFBundleIdentifier raw "$2/Contents/Info.plist" > vm-id
+    echo "$2" > vm-bundle ;;
+  *) exit 1 ;;
+esac
+if [[ ${FAIL_VM:-} == "$1" ]]; then exit 17; fi
+EOF
+chmod +x script/ui-vm bin/unexpected-open
 cat > bin/tool <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -165,6 +185,28 @@ touch "$dev/active" "$legacy/active" "$sync/active" "$demo/active"
 source ./script/stop_app.sh
 [[ $(binary_pids "$dev/Contents/MacOS/r6") == 42 ]]
 [[ $(binary_pids "$dev/Contents/Helpers/r6-sync-server") == 43 ]]
+
+# Guest verification must leave both local apps running, even on failure.
+for tree in first repository; do
+  : > vm-order
+  GIT_DIR="$PWD/$tree" "$build" --verify
+  [[ $(cat vm-order) == $'start\nbuild\napp' && ! -e $(cat vm-bundle) ]]
+  guest_id=$(cat vm-id)
+  [[ $guest_id =~ ^com\.opqrapp\.r6\.dev\.[0-9A-F-]{36}$ && $guest_id != "$id" ]]
+  : > vm-order
+  GIT_DIR="$PWD/$tree" "$build" --verify --with-sync
+  [[ $(cat vm-order) == $'start\nbuild\napp' && ! -e $(cat vm-bundle) ]]
+  [[ $(cat vm-id) =~ ^com\.opqrapp\.r6\.dev\.[0-9A-F-]{36}\.sync$ && $(cat vm-id) != "$id.sync" ]]
+done
+for step in start app; do
+  : > vm-order
+  status=0
+  FAIL_VM=$step "$build" --verify || status=$?
+  [[ $status == 17 && ! -e $(cat vm-bundle) ]]
+  if [[ $step == start ]]; then [[ $(cat vm-order) == start ]]; fi
+done
+[[ ! -e terminated && ! -e repository/r6-dev-id ]]
+[[ $(value "$dev" CFBundleIdentifier) == "$id" && $(value "$sync" CFBundleIdentifier) == "$id.sync" ]]
 "$build" --stop > stopped
 [[ $(cat terminated) == "$dev"$'\n'"$legacy"$'\n'"$sync"$'\n'"$demo" ]]
 grep -Fxq "$HOME/Library/Application Support/$demo_id" stopped

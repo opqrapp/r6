@@ -143,11 +143,11 @@ apps/desktop/Tests/EditingAudit/run.sh
 apps/desktop/Tests/EditingAudit/run.sh --stress
 ```
 
-`--stress`의 기본 시드는 103이다. 여러 시드를 한 번에 실행하거나 특정 순서 하나만 재생할 수 있다.
+`--stress`의 기본 시드는 103이다. 첫 명령은 여러 시드를 한 번에 검사한다. 두 번째 명령은 같은 빌드로 VM에서 시드 42의 7번째 순서만 재생한다.
 
 ```sh
 apps/desktop/Tests/EditingAudit/run.sh --stress 103 42 777 2026
-.build/editing-audit --no-motion --trial 42 7
+./script/ui-vm audit --no-motion --trial 42 7
 ```
 
 시드마다 초기 개요 5종을 번갈아 열고 25번의 조작을 200회 반복한다. 실패하면 시드, 순서 번호(1~200), 단계(1~25), 그때까지의 입력을 출력한다. `--trial`은 한 순서의 입력을 전부 표시한다. 조작마다 저장값을 검사하므로 연속 타이핑의 실행 취소 묶음은 별도로 검증해야 한다.

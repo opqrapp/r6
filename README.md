@@ -46,7 +46,7 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으�
 
 ### 여러 워크트리에서 개발하기
 
-추가 워크트리에서 **Run**이나 `./script/build_and_run.sh --verify`를 실행하면 로컬 개발 계정의 워크스페이스가 열립니다. Google 로그인을 시험하려면 **앱 메뉴 → 로그아웃…**을 선택하세요. 저장된 Google 계정이 있으면 다음 실행 때 그 계정을 먼저 복원합니다. 개발 계정으로 돌아가려면 로그아웃 후 앱을 다시 여세요.
+추가 워크트리에서 **Run**이나 `./script/build_and_run.sh`를 실행하면 로컬 개발 계정의 워크스페이스가 열립니다. Google 로그인을 시험하려면 **앱 메뉴 → 로그아웃…**을 선택하세요. 저장된 Google 계정이 있으면 다음 실행 때 그 계정을 먼저 복원합니다. 개발 계정으로 돌아가려면 로그아웃 후 앱을 다시 여세요.
 
 동기화까지 확인하려면 같은 디렉터리에서 `./script/build_and_run.sh --with-sync`를 실행하세요. 두 앱을 동시에 열 수 있으며 워크스페이스, 최근 목록, 설정이 분리됩니다.
 
@@ -66,15 +66,19 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으�
 
 ## 검증
 
+최초 한 번 `./script/ui-vm setup`으로 [UI 검증용 macOS VM](docs/ui-vm.md)을 준비하세요. 로컬에서 빌드하는 동안 2코어·4GiB VM이 부팅됩니다. 아래 명령은 UI 검사를 VM에서 실행하고 사용자의 Mac에 창을 띄우지 않습니다. 여러 워크트리의 검사 요청은 차례로 실행하며 마지막 사용 후 10분이 지나면 VM을 종료합니다.
+
 ```sh
 ./script/test.sh
 ./script/test.sh --sync --no-motion
 apps/desktop/Tests/EditingAudit/run.sh
 apps/desktop/Tests/EditingAudit/run.sh --stress
 ./script/test.sh --benchmark
-/usr/bin/time -l .build/checks --history-memory
+./script/ui-vm checks --history-memory
 ./script/build_and_run.sh --verify
 ```
+
+`--verify`는 게스트에서 개발 앱의 전면 창과 전용 서버를 확인한 다음 둘 다 종료합니다. `--verify --with-sync`는 동기화용 앱의 로그인 창까지 확인합니다. 실행 중인 로컬 앱은 그대로 둡니다.
 
 첫 명령은 [파일 길이 검사](script/check_structure.sh) 후 Blood 테스트와 Swift 연동, 조합·편집, 파일 저장·재열기, [워크트리별 앱 격리 검사](Tests/WorktreeDev)를 실행합니다. 워크스페이스에서는 문서 전환, 첨부와 링크, 저장 충돌과 문서 간 가지 이동도 검사합니다. Blood 0.0.22 테스트 링커가 macOS 27 SDK의 일부 타깃을 읽지 못해, 설치되어 있으면 Command Line Tools의 26.5 SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
 

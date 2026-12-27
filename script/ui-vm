@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""Start a shared, headless macOS test session or run a desktop check in it."""
+from ui_vm.runner import main
+
+if __name__ == "__main__":
+    main()
