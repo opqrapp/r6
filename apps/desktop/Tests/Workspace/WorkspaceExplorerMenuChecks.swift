@@ -76,6 +76,8 @@ func checkWorkspaceExplorerMenus() throws {
     let menu = panel.workspaceMenu(for: choice)
     precondition(menu.items.map(\.isEnabled) == [true, true, false])
 
+    try checkInlineWorkspaceMenus(panel, choice: choice, library: library)
+
     var event: WorkspaceExplorerAction?
     panel.onExplorerAction = { event = $0 }
     menu.performActionForItem(at: 0)

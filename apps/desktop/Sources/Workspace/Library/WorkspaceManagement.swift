@@ -11,32 +11,6 @@ enum WorkspaceExplorerAction {
     case manage(OrganizationChange)
 }
 
-private final class WorkspaceNameCell: NSTextFieldCell {
-    private let input = QuickMoveEditor(frame: .zero)
-
-    override func fieldEditor(for controlView: NSView) -> NSTextView? {
-        input.isFieldEditor = true
-        return input
-    }
-}
-
-extension NSAlert {
-    func workspaceInput(_ placeholder: String, value: String = "") -> NSTextField {
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 286, height: 26))
-        field.cell = WorkspaceNameCell(textCell: "")
-        field.isEditable = true
-        field.isBezeled = true
-        field.bezelStyle = .roundedBezel
-        field.font = .r6Font(ofSize: 14)
-        field.stringValue = value
-        field.placeholderString = placeholder
-        field.setAccessibilityLabel(placeholder)
-        accessoryView = field
-        window.initialFirstResponder = field
-        return field
-    }
-}
-
 extension NavigationSidebar {
     func configureExplorer(library: WorkspaceLibrary, currentID: String) {
         explorerLibrary = library
@@ -115,32 +89,39 @@ extension NavigationSidebar {
     private func editWorkspace(_ remote: AccountWorkspace?, in id: String) {
         guard let library = explorerLibrary, !library.offline,
               let group = library.profile.managedOrganization(id) else { return }
-        let alert = NSAlert()
-        alert.messageText = remote == nil ? "새 워크스페이스" : "워크스페이스 이름 변경"
         let organization = library.profile.organizationTitle(group)
-        if remote == nil && group.id != library.profile.personalOrganizationID {
-            alert.informativeText = "‘\(organization)’ 조직의 모든 멤버가 이 공간의 문서와 첨부 파일을 보고 편집할 수 있습니다."
-        } else {
-            alert.informativeText = "조직 · " + organization
-        }
-        let name = alert.workspaceInput("워크스페이스 이름", value: remote?.name ?? "")
-        alert.addButton(withTitle: remote == nil ? "만들기" : "저장")
-        alert.addButton(withTitle: "취소")
-        name.selectText(nil)
-        while alert.runModal() == .alertFirstButtonReturn {
-            guard explorerLibrary === library, !library.offline,
-                  library.profile.managedOrganization(id) == group else { return }
-            let title = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if title == remote?.name { return }
-            if let message = validationMessage(for: title, organization: id, excluding: remote?.id) {
-                alert.informativeText = organization + " · " + message
-                name.selectText(nil)
-                continue
+        let shared = remote == nil && group.id != library.profile.personalOrganizationID
+        let detail = shared ? "‘\(organization)’의 모든 멤버가 문서와 첨부 파일을 보고 편집할 수 있습니다." : nil
+        let editor = InlineNameEditor(placeholder: "워크스페이스 이름", value: remote?.name ?? "",
+                                      symbol: "square.3.layers.3d", detail: detail)
+        editor.onSubmit = { [weak self, weak library, weak editor] title in
+            guard let self, let editor, tree.editing === editor else { return }
+            guard let library, explorerLibrary === library, !library.offline,
+                  library.profile.managedOrganization(id) == group else {
+                editor.showError("연결 상태와 조직 관리 권한을 확인해 주세요.")
+                return
             }
-            if let remote { onExplorerAction?(.rename(remote, title)) }
-            else { onExplorerAction?(.create(title, id)) }
-            return
+            if let remote {
+                guard remote.canManage == true, remote.revision != nil, library.available.contains(remote) else {
+                    editor.showError("워크스페이스가 변경되었습니다. 목록을 새로 고쳐 주세요.")
+                    return
+                }
+                if title == remote.name { tree.finishEditing(editor); return }
+            }
+            if let message = validationMessage(for: title, organization: id, excluding: remote?.id) {
+                editor.showError(message)
+                return
+            }
+            editor.isBusy = true
+            let action = remote.map { WorkspaceExplorerAction.rename($0, title) } ?? .create(title, id)
+            submitInline(action) { [weak self, weak editor] error in
+                guard let self, let editor, tree.editing === editor else { return }
+                if let error { editor.showError(error.localizedDescription) }
+                else { tree.finishEditing(editor) }
+            }
         }
+        controller?.showEntryEditor()
+        tree.editWorkspace(in: id, replacing: remote?.id, editor: editor)
     }
 
     func validationMessage(for name: String, organization: String, excluding id: String?) -> String? {

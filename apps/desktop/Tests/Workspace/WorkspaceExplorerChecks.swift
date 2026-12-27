@@ -75,7 +75,17 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
             .first(where: { $0.id == team.id }), !tree.isItemExpanded(other) else {
         throw WorkspaceIssue("개인 조직과 새로 만든 빈 조직이 한 트리에 나타나지 않았습니다.")
     }
-    await perform(.create("두 번째 공간", team.id))
+    let create = sidebar.contextMenu(row: tree.row(forItem: other))
+    create.performActionForItem(at: create.indexOfItem(withTitle: "새 워크스페이스…"))
+    guard let creating = sidebar.editing, creating.field.stringValue.isEmpty,
+          first.currentID == homeDoc, first.remoteID == home, application.operation == nil else {
+        throw WorkspaceIssue("이름을 입력하기 전에 새 공간으로 전환했습니다.")
+    }
+    creating.field.stringValue = "  두 번째 공간  "
+    creating.submit()
+    await application.operation?.value
+    await application.catalogRefresh?.value
+    guard sidebar.editing == nil else { throw WorkspaceIssue("워크스페이스 생성이 끝나지 않았습니다.") }
     guard let second = first.remoteID, second != home, let doc = first.currentID,
           tree.parent(forItem: sidebar.active) as? SidebarOrganization === other,
           tree.isItemExpanded(other), tree.isItemExpanded(personal),
@@ -131,8 +141,17 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
     try first.saveCurrent()
     try await settleExplorerSync(first)
     await application.catalogRefresh?.value
-    guard let remote = library.available.first(where: { $0.id == second }) else { throw SyncFailure.invalid }
-    await perform(.rename(remote, "바뀐 이름"))
+    let rename = sidebar.contextMenu(row: tree.row(forItem: sidebar.active))
+    rename.performActionForItem(at: rename.indexOfItem(withTitle: "이름 변경…"))
+    guard let renaming = sidebar.editing, renaming.field.stringValue == first.displayName,
+          first.editor === editor, application.operation == nil else {
+        throw WorkspaceIssue("기존 공간에서 이름을 바꿀 수 없습니다.")
+    }
+    renaming.field.stringValue = "바뀐 이름"
+    renaming.submit()
+    await application.operation?.value
+    await application.catalogRefresh?.value
+    guard sidebar.editing == nil else { throw WorkspaceIssue("워크스페이스 이름 변경이 끝나지 않았습니다.") }
     guard first.displayName == "바뀐 이름", first.store.url == package,
           visibleExplorerSpace(tree, id: second)?.choice?.name == "바뀐 이름",
           let renamed = library.available.first(where: { $0.id == second }) else {
@@ -153,6 +172,7 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
         throw WorkspaceIssue("오른쪽 클릭한 문서가 해당 조직의 바로가기에 추가되지 않았습니다.")
     }
     first.togglePin(.document(homeDoc))
+    try await checkPreviewNameEntry(application, owner: first, destination: second)
 
     first.quickMove(nil)
     let find = first.panel.find

@@ -4,6 +4,7 @@ import AppKit
 func checkWorkspaceSidebar() throws {
     checkSidebarSpaces()
     checkSidebarKeyboard()
+    checkSidebarEditing()
     checkExplorerMenuTargets()
     let view = WorkspaceSidebar(name: "회의")
     let window = NSWindow(contentRect: view.frame, styleMask: .titled, backing: .buffered, defer: false)
