@@ -10,6 +10,7 @@ extension WorkspaceSidebar {
 
     func contextMenu(row: Int) -> NSMenu {
         let node = node(at: row)
+        if let node, nameEdit?.displays(node) == true { return NSMenu.r6Menu() }
         if let organization = node as? SidebarOrganization {
             return onOrganizationMenu?(organization.id) ?? NSMenu.r6Menu()
         }
