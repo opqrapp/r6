@@ -1,35 +1,35 @@
 import AppKit
 
 /// Build the visible rows from one snapshot. Inline conversations use the
-/// highlighted text itself as the quote, while the sidebar includes a link.
+/// highlighted text itself as the quote, while the document panel includes a link.
 @MainActor
 struct CommentContent {
     let owner: WorkspaceWindow
     let panel: CommentPanel
     let drafts: CommentDrafts
-    let filter: CommentFilter
-    let threads: [CommentThread]
     let activity: CommentAgentActivity
 
-    func show(here: [CommentThread], unread: Int, readError: String?, scrollToEnd: Bool) {
+    func show(here: [CommentThread], readError: String?, scrollToEnd: Bool) {
         panel.quote = nil
+        panel.matchedRow = nil
         let screen = drafts.screen
         let comments = owner.syncUI.comments
         let members = comments.members(for: owner.currentID)
         let rows = CommentRows(userID: comments.userID, members: members)
-        let failed = threads.contains { $0.delivery == .failed && !$0.deleted }
+        let failed = here.contains { $0.delivery == .failed && !$0.deleted }
         let error = readError ?? comments.syncError ?? (failed ? "전송하지 못한 댓글이 있습니다." : nil)
         panel.composer.setMembers(members, userID: comments.userID, local: comments.isLocal)
         switch screen {
         case .list:
-            panel.show("댓글", filter: filter, unread: unread, resolved: nil, canEdit: owner.canComment,
-                       error: error, content: list(rows, here: here, loaded: readError == nil))
+            guard let pane = owner.paneLayout.activePane else { return }
+            DocumentCommentList(owner: owner, pane: pane, panel: panel, rows: rows)
+                .show(here, drafts: owner.canComment ? drafts : nil, error: error, loaded: readError == nil)
         case .new(let anchor):
-            panel.show("새 댓글", filter: nil, unread: unread, resolved: nil, canEdit: owner.canComment,
+            panel.show("새 댓글", resolved: nil, canEdit: owner.canComment,
                        error: error, content: quote(rows, anchor))
         case .thread(let id), .edit(let id, _):
             guard let thread = here.first(where: { $0.id == id }) else {
-                panel.show("댓글", filter: nil, unread: unread, resolved: nil, canEdit: false, error: error,
+                panel.show("댓글", resolved: nil, canEdit: false, error: error,
                            content: [rows.note("댓글을 불러오지 못했습니다", "목록으로 돌아가 다시 시도하세요.")])
                 return
             }
@@ -47,6 +47,9 @@ struct CommentContent {
                    !message.deleted, message.body.utf8.elementsEqual(hit.item.text.utf8) {
                     ranges = hit.ranges
                 }
+                if messageID == panel.inboxMessage && !message.deleted {
+                    ranges = [NSRange(location: 0, length: message.body.utf16.count)]
+                }
                 let view = rows.message(message, choose: editing || !owner.canComment ? nil : choose,
                                         ranges: ranges)
                 if !ranges.isEmpty { panel.matchedRow = view }
@@ -61,7 +64,7 @@ struct CommentContent {
                 }
             }
             let title = editing ? "댓글 수정" : (thread.resolved ? "해결된 댓글" : "댓글")
-            panel.show(title, filter: nil, unread: unread, resolved: editing ? nil : thread.resolved,
+            panel.show(title, resolved: editing ? nil : thread.resolved,
                        canEdit: owner.canComment && !thread.deleted, error: error, content: content,
                        scrollToEnd: scrollToEnd, editing: editing)
         }
@@ -74,11 +77,18 @@ struct CommentContent {
         panel.quote = quote
         return [quote.button]
     }
+}
 
-    private func list(_ rows: CommentRows, here: [CommentThread], loaded: Bool) -> [NSView] {
-        let items = filter.conversations(threads, here: here)
+@MainActor
+struct DocumentCommentList {
+    let owner: WorkspaceWindow
+    let pane: UUID
+    let panel: CommentPanel
+    let rows: CommentRows
+
+    func show(_ here: [CommentThread], drafts: CommentDrafts?, error: String?, loaded: Bool) {
         var content = [NSView]()
-        if filter == .open, owner.canComment {
+        if let drafts {
             if loaded {
                 for draft in drafts.missingDrafts(in: here) {
                     content.append(rows.unsentDraft(draft.body, editing: draft.editing))
@@ -90,16 +100,30 @@ struct CommentContent {
                 })
             }
         }
-        for thread in items.prefix(panel.limit) {
-            let id = thread.id
-            let name = filter == .inbox ? owner.entries.first { $0.id == thread.documentID }?.name : nil
-            let draft = owner.canComment && drafts.hasReply(id)
-            content.append(rows.summary(thread, document: name, draft: draft) { [weak owner] in
-                owner?.commentUI.open(id)
-            })
+        let open = CommentFilter.open.conversations(here)
+        let resolved = CommentFilter.resolved.conversations(here)
+        func appendSection(_ items: [CommentThread]) {
+            for thread in items.prefix(panel.limit) {
+                let id = thread.id
+                content.append(rows.summary(thread, draft: drafts?.hasReply(id) == true) { [weak owner, pane] in
+                    guard let owner else { return }
+                    if owner.paneLayout.activePane != pane { owner.activatePane(pane) }
+                    guard owner.paneLayout.activePane == pane else { return }
+                    owner.commentUI.open(id)
+                })
+            }
+            if items.count > panel.limit { content.append(panel.more("댓글 더 보기")) }
         }
-        if items.count > panel.limit { content.append(panel.more("댓글 더 보기")) }
-        if content.isEmpty { content.append(filter.empty(rows)) }
-        return content
+        appendSection(open)
+        if content.isEmpty {
+            let hint = owner.canComment ? "본문을 선택하고 댓글 버튼을 누르거나 ⇧⌘M을 누르세요." : ""
+            content.append(rows.note("진행 중인 댓글이 없습니다", hint))
+        }
+        if !resolved.isEmpty {
+            content.append(panel.resolvedSection(count: resolved.count))
+            if panel.showsResolved { appendSection(resolved) }
+        }
+        panel.show("문서 댓글 · 진행 중 " + String(open.count), listing: true, resolved: nil,
+                   canEdit: owner.canComment && drafts != nil, error: error, content: content)
     }
 }

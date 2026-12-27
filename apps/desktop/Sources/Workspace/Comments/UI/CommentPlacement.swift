@@ -57,7 +57,13 @@ enum CommentPlacement {
         // A minimum-size window can be shorter than two composers. Put the
         // card against the far edge and keep the input and controls operable.
         let size = min(compactMinimum ?? minimum, minimum)
-        let y = target.midY >= area.midY ? area.minY : area.maxY - size
+        // The pane footer can leave just enough room if we give up the shadow margin.
+        let below = target.midY >= area.midY
+        var y = below ? area.minY : area.maxY - size
+        if compactMinimum != nil {
+            y = below ? max(body.minY, min(y, floor(target.minY - gap - size)))
+                      : min(body.maxY - size, max(y, ceil(target.maxY + gap)))
+        }
         return NSRect(x: x, y: y, width: width, height: size)
     }
 }

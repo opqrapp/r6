@@ -71,7 +71,7 @@ final class NavigationSidebar: SidebarColumn {
         case .search: find
         case .organizations: organizations
         case .settings: settings
-        case .comments: controller?.commentUI.panel
+        case .comments: controller?.commentUI.inbox
         }
     }
 
@@ -133,7 +133,7 @@ final class NavigationSidebar: SidebarColumn {
             settings.isHidden = !visible
             if visible { settings.refresh() } else { settings.dismissPopover() }
         case .comments:
-            controller?.commentUI.setSidebarVisible(visible)
+            controller?.commentUI.inbox.isHidden = !visible
         case .search:
             find.isHidden = !visible
             search.isHidden = !visible

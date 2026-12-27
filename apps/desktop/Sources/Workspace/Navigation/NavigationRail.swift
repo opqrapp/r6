@@ -40,10 +40,10 @@ final class NavigationRail {
         }
     }
 
-    func updateComments(open: Int, unread count: Int) {
-        let symbol = open == 0 && count == 0 ? "bubble.left" : "bubble.left.fill"
+    func updateInbox(unread count: Int) {
+        let symbol = count == 0 ? "tray" : "tray.fill"
         comments.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        comments.toolTip = "댓글 \(open)개 · 읽지 않은 멘션과 답글 \(count)개"
+        comments.toolTip = "인박스 · 읽지 않은 대화 \(count)개"
         comments.setAccessibilityLabel(comments.toolTip)
         unread.update(count)
         let top = comments.isFlipped ? 0 : comments.bounds.height - unread.frame.height

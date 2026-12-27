@@ -61,6 +61,7 @@ final class WorkspacePaneView: NSView {
             }
         }
         positionPanes()
+        owner.commentUI.updateTiles()
     }
 
     override func layout() {
@@ -98,6 +99,9 @@ final class WorkspacePaneView: NSView {
 
 final class PaneTile: NSView {
     let header: PaneHeader
+    let commentButton = WorkspaceButton()
+    let commentHost = NSView()
+    private let divider = NSBox()
     private weak var scroll: NSScrollView?
     override var isFlipped: Bool { true }
 
@@ -105,11 +109,46 @@ final class PaneTile: NSView {
         header = PaneHeader(id, in: host, tab: false)
         super.init(frame: .zero)
         addSubview(header)
+        commentButton.isBordered = false
+        commentButton.image = NSImage(systemSymbolName: "bubble.left", accessibilityDescription: nil)
+        commentButton.imagePosition = .imageLeading
+        commentButton.symbolConfiguration = .init(pointSize: 12, weight: .medium)
+        commentButton.font = .r6Font(ofSize: 12, weight: .medium)
+        commentButton.contentTintColor = .padoSecondary
+        commentButton.target = self
+        commentButton.action = #selector(openComments)
+        addSubview(commentButton)
+        commentHost.isHidden = true
+        addSubview(commentHost)
+        divider.boxType = .separator
+        divider.isHidden = true
+        addSubview(divider)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
     }
 
     required init?(coder: NSCoder) { nil }
+
+    @objc private func openComments() {
+        guard let owner = header.host?.owner, !isHidden, commentHost.isHidden,
+              !owner.importing, owner.window?.attachedSheet == nil, !owner.panes.switching else { return }
+        let id = header.id
+        if owner.paneLayout.activePane != id { owner.performPaneAction(.activate(id)) }
+        guard owner.paneLayout.activePane == id, owner.paneView.tiles[id] === self else { return }
+        owner.toggleComments(nil)
+    }
+
+    func showComments(count: Int, expanded: Bool) {
+        assert(count >= 0)
+        let title = "댓글 \(count)"
+        guard commentButton.title != title || commentHost.isHidden == expanded else { return }
+        commentButton.title = title
+        commentButton.toolTip = "문서 댓글 보기 · 진행 중 \(count)개"
+        commentButton.setAccessibilityLabel(commentButton.toolTip)
+        commentButton.isHidden = expanded
+        commentHost.isHidden = !expanded
+        placeContent()
+    }
 
     func detachUnlessShowing(_ current: NSScrollView?) {
         if let scroll, scroll !== current {
@@ -140,7 +179,41 @@ final class PaneTile: NSView {
     func placeContent() {
         let (top, body) = bounds.divided(atDistance: 28, from: .minYEdge)
         header.frame = top
-        if scroll?.frame != body { scroll?.frame = body }
+        guard !body.isEmpty else { return }
+        let editor: CGRect
+        if commentHost.isHidden {
+            let (footer, rest) = body.divided(atDistance: 26, from: .maxYEdge)
+            let width = min(footer.width, ceil(commentButton.fittingSize.width) + 12)
+            commentButton.frame = CGRect(x: max(0, footer.maxX - width - 6), y: footer.minY,
+                                         width: width, height: footer.height)
+            editor = rest
+            divider.isHidden = true
+        } else {
+            editor = placeComments(in: body)
+        }
+        let covered = !commentHost.isHidden && commentHost.frame == body
+        if scroll?.isHidden != covered { scroll?.isHidden = covered }
+        if scroll?.frame != editor { scroll?.frame = editor }
+    }
+
+    private func placeComments(in body: CGRect) -> CGRect {
+        let beside = body.width >= 680
+        // A short split can fit only the conversation. Keep the hidden editor's viewport intact.
+        if !beside && body.height < 224 {
+            commentHost.frame = body
+            divider.isHidden = true
+            return body
+        }
+        let edge: CGRectEdge = beside ? .maxXEdge : .maxYEdge
+        let width = min(CommentPanel.width, floor(body.width * 0.4))
+        let height = min(body.height - 49, max(216, floor(body.height * 0.45)))
+        let (comments, rest) = body.divided(atDistance: beside ? width : height, from: edge)
+        commentHost.frame = comments
+        let (line, editor) = rest.divided(atDistance: 1, from: edge)
+        divider.frame = line
+        divider.isHidden = false
+        assert(!comments.intersects(editor))
+        return editor
     }
 
     override func draw(_ dirtyRect: NSRect) {

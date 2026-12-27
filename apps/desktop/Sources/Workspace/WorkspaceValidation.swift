@@ -22,7 +22,10 @@ extension WorkspaceWindow: NSMenuItemValidation {
         case #selector(addComment(_:)):
             return window?.firstResponder === editor && commentUI.anchor != nil
         case #selector(toggleComments(_:)):
-            item.title = commentUI.isSidebarOpen ? "댓글 가리기" : "댓글 보기"
+            item.title = commentUI.isDocumentOpen ? "문서 댓글 가리기" : "문서 댓글 보기"
+            return currentID != nil
+        case #selector(toggleInbox(_:)):
+            item.title = isPanelVisible(.comments) ? "인박스 가리기" : "인박스 보기"
         case #selector(newWorkspaceDocument(_:)), #selector(newWorkspaceFolder(_:)),
              #selector(addFile(_:)), #selector(importOutline(_:)):
             return canAddToSelection

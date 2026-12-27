@@ -7,7 +7,7 @@ extension SidebarMode {
         case .favorites: "star"
         case .search: "magnifyingglass"
         case .organizations: "building.2"
-        case .comments: "bubble.left"
+        case .comments: "tray"
         case .settings: "gearshape"
         }
     }
@@ -47,7 +47,7 @@ final class SidebarButton: WorkspaceButton {
             addTrackingArea(NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil))
             toolTip = switch mode {
             case .search: "찾기 (⌘K)"
-            case .comments: "댓글 보기"
+            case .comments: "인박스 보기"
             case .settings: "설정 (⌘,)"
             default: mode.sidebarTitle
             }

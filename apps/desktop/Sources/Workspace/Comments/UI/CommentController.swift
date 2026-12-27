@@ -1,12 +1,5 @@
 import AppKit
 
-extension WorkspaceWindow {
-    var canComment: Bool { canEdit && syncUI.comments.canPost }
-
-    @objc func toggleComments(_ sender: Any?) { selectPanel(.comments) }
-    @objc func addComment(_ sender: Any?) { commentUI.compose() }
-}
-
 @MainActor
 final class CommentController: NSObject {
     private unowned let owner: WorkspaceWindow
@@ -17,13 +10,15 @@ final class CommentController: NSObject {
     private var readError: String?
     private var pendingReload = false
     private var changes = CommentChange.all
-    private var filter = CommentFilter.open
+    private lazy var panes = DocumentCommentPanes(owner: owner)
+    private var activePane: UUID?
+    let inbox = CommentInbox(frame: .zero)
     private let activity = CommentAgentActivity()
     var screen: CommentScreen { drafts.screen }
     let panel = CommentPanel()
     let shortcut: CommentShortcut
     private let popup: CommentPopup
-    var isSidebarOpen: Bool { owner.isPanelVisible(.comments) }
+    var isDocumentOpen: Bool { panes.current != nil }
     var isPopupOpen: Bool { !panel.isHidden && panel.isPopup }
     var isComposing: Bool { panel.composer.input.hasMarkedText() }
     var hasDrafts: Bool { isComposing || drafts.hasUnsubmittedChanges }
@@ -44,8 +39,10 @@ final class CommentController: NSObject {
             button.target = self
             button.action = action
         }
-        panel.filters.target = self
-        panel.filters.action = #selector(selectFilter)
+        inbox.isHidden = true
+        inbox.onOpen = { [weak owner] thread, message in
+            owner?.openInboxItem(thread: thread, message: message)
+        }
         panel.composer.onCancel = { [weak self] in self?.back() }
         panel.composer.onSubmit = { [weak self] in self?.send() }
         panel.composer.onMention = { [weak self] in self?.comments.refreshMembers() }
@@ -71,12 +68,29 @@ final class CommentController: NSObject {
 
     func showDocument() {
         let switched = drafts.workspace != owner.store.id
-        if switched || document != owner.currentID {
-            if isPopupOpen { hide() }
+        var restore: CGFloat?
+        if switched || document != owner.currentID || activePane != owner.paneLayout.activePane {
+            panes.remember(activePane, panel: panel, screen: screen)
+            if switched {
+                panes.reset()
+                inbox.update(threads: [], names: [:], error: nil)
+                threads.removeAll()
+            }
+            hide()
+            activePane = owner.paneLayout.activePane
             drafts.visit(workspace: owner.store.id, document: owner.currentID)
-            panel.findHit = nil
-            filter = .open
-            panel.startAtTop()
+            panel.startAtTop(limit: panes.current?.limit ?? 40)
+            panel.showsResolved = false
+            if let reading = panes.current {
+                panel.showsResolved = reading.resolved
+                if let id = reading.thread, threads.contains(where: { $0.id == id && $0.documentID == document }) {
+                    panel.inboxMessage = reading.inboxMessage
+                    drafts.show(.thread(id))
+                } else if let anchor = reading.newAnchor, owner.canComment {
+                    drafts.show(.new(anchor))
+                }
+                restore = reading.position
+            }
         }
         if owner.window?.isKeyWindow == true || owner.paneWindows.count == 1 {
             comments.showDocument(owner.currentID)
@@ -91,10 +105,11 @@ final class CommentController: NSObject {
             changes = .all
             pendingReload = false
             if owner.store.hasPendingWrite {
-                threads.removeAll()
+                updateTiles()
                 scheduleReload(.all)
             } else { reload() }
         } else { render() }
+        if let restore { panel.restorePosition(restore) }
     }
 
     func editingAccessChanged() {
@@ -129,7 +144,7 @@ final class CommentController: NSObject {
     }
 
     @objc private func readIfVisible() {
-        guard isSidebarOpen || isPopupOpen, !panel.isHidden, owner.window?.isKeyWindow == true, panel.atEnd,
+        guard isDocumentOpen || isPopupOpen, !panel.isHidden, owner.window?.isKeyWindow == true, panel.atEnd,
               case .thread(let id) = screen, threads.contains(where: { $0.id == id && $0.unread }) else { return }
         do { try comments.markRead(id) }
         catch { readError = error.localizedDescription }
@@ -150,7 +165,6 @@ final class CommentController: NSObject {
         if let id = screen.threadID, readError == nil, !screen.hasTarget(in: threads.first { $0.id == id }) {
             if isPopupOpen { hide() }
             drafts.show(.list)
-            filter = .open
             panel.startAtTop()
             owner.window?.makeFirstResponder(owner.editor)
         }
@@ -159,7 +173,8 @@ final class CommentController: NSObject {
     }
 
     private func display(_ next: CommentScreen, focus: Bool = true, initial: CommentDraft = CommentDraft(),
-                         discardCurrent: Bool = false, warning: String? = nil, match: FindHit? = nil) {
+                         discardCurrent: Bool = false, warning: String? = nil, match: FindHit? = nil,
+                         message: String? = nil) {
         if next != .list { owner.detail.presence.interact() }
         if screen != next {
             drafts.show(next, initial: initial, discardCurrent: discardCurrent)
@@ -168,65 +183,67 @@ final class CommentController: NSObject {
         panel.isHidden = false
         shortcut.isHidden = true
         // Move the same input between hosts to keep selection, undo and unsent mentions.
-        let host: NSView = panel.isPopup ? owner.detail : owner.panelHost(.comments)
-        if panel.superview !== host { host.addSubview(panel) }
         if panel.isPopup {
-            let symbol = owner.sidebarLayout.side(of: .comments) == .left ? "sidebar.left" : "sidebar.right"
-            panel.expand.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        } else if !isSidebarOpen {
-            owner.showPanel(.comments)
+            panel.autoresizingMask = []
+            if panel.superview !== owner.detail { owner.detail.addSubview(panel) }
+        } else {
+            panes.expand()
+            updateTiles()
         }
         owner.window?.contentView?.layoutSubtreeIfNeeded()
         panel.findHit = match
+        panel.inboxMessage = message
         render(scrollToEnd: true, warning: warning)
         if focus && !panel.composer.isHidden {
             owner.window?.makeFirstResponder(panel.composer.input)
-        } else { owner.window?.makeFirstResponder(owner.editor) }
+        } else {
+            owner.window?.makeFirstResponder(owner.editor?.isHiddenOrHasHiddenAncestor == true ? nil : owner.editor)
+        }
     }
 
-    func setSidebarVisible(_ visible: Bool) {
-        guard visible else {
-            if !panel.isHidden && !panel.isPopup { dismiss() }
-            return
+    func toggleDocument() {
+        guard document != nil else { return }
+        if isDocumentOpen { close() }
+        else if isPopupOpen { expand() }
+        else {
+            panel.startAtTop()
+            display(.list)
         }
-        // An explicit thread or popup expansion already chose its own screen.
-        guard panel.isHidden || panel.isPopup else { return }
-        popup.detach()
-        filter = threads.contains(where: \.unread) ? .inbox : .open
-        panel.startAtTop()
-        display(.list)
+    }
+
+    func closeInactive(_ id: UUID) {
+        guard id != activePane else { return }
+        panes.close(id)
+        updateTiles()
     }
 
     @objc private func expand() {
         guard isPopupOpen else { return }
         panel.prepareToExpand()
         popup.detach()
-        display(screen)
+        display(screen, match: panel.findHit, message: panel.inboxMessage)
     }
 
     private func hide() {
         activity.stop()
         panel.quote = nil
         panel.findHit = nil
+        panel.inboxMessage = nil
+        panel.clearWarning()
         panel.isHidden = true
         popup.detach()
     }
 
     @objc private func close() {
-        if isSidebarOpen { owner.hidePanel(.comments) }
-        else { dismiss() }
-    }
-
-    private func dismiss() {
+        if !panel.isPopup { panes.close(activePane) }
         let focused = (owner.window?.firstResponder as? NSView)?.isDescendant(of: panel) == true
         hide()
         drafts.show(.list)
-        if focused { owner.window?.makeFirstResponder(owner.editor) }
         render()
+        if focused || owner.window?.firstResponder == nil { owner.window?.makeFirstResponder(owner.editor) }
     }
 
     @objc private func back() {
-        if case .new = screen { filter = .open }
         if case .edit(let thread, _) = screen {
             display(.thread(thread), discardCurrent: true)
             return
@@ -241,15 +258,9 @@ final class CommentController: NSObject {
         reload()
     }
 
-    @objc private func selectFilter() {
-        filter = CommentFilter(rawValue: panel.filters.selectedSegment) ?? .open
-        panel.startAtTop()
-        render()
-    }
-
     func compose() {
         guard let editor = owner.editor, let anchor, document != nil else { NSSound.beep(); return }
-        if !isSidebarOpen {
+        if !isDocumentOpen {
             // The keyboard command can refer to a selection scrolled out of view.
             let position = editor.commentPosition(for: anchor)
             if position == nil { editor.scrollRangeToVisible(editor.selectedRange()) }
@@ -260,11 +271,11 @@ final class CommentController: NSObject {
 
     func resume(_ anchor: CommentAnchor) {
         guard owner.canComment else { return }
-        filter = .open
         display(.new(anchor))
     }
 
     func revealMatch(_ hit: FindHit, thread: String) {
+        owner.panel.endSearch()
         changes = .all
         reload()
         open(thread, match: hit)
@@ -277,54 +288,33 @@ final class CommentController: NSObject {
         render()
     }
 
-    func open(_ threadID: String, fromText: Bool = false, near position: CommentPosition? = nil, match: FindHit? = nil) {
+    func open(_ threadID: String, fromText: Bool = false, near position: CommentPosition? = nil,
+              match: FindHit? = nil, inboxMessage: String? = nil) {
         guard let thread = threads.first(where: { $0.id == threadID }) else { return }
         do {
-            let previous = filter
-            if thread.documentID != document {
-                try owner.openDocument(thread.documentID)
-                filter = previous
-            }
-            if thread.unread { try comments.markRead(threadID) }
-            if fromText, !isSidebarOpen { popup.attach(to: thread.anchor, near: position) }
+            if thread.documentID != document { try owner.openDocument(thread.documentID, preview: true) }
+            guard document == thread.documentID, owner.currentID == document else { return }
+            let reveal = inboxMessage != nil && !thread.resolved && !isDocumentOpen
+                && owner.editor?.revealComment(thread.anchor) == true
+            if (fromText || reveal) && !isDocumentOpen { popup.attach(to: thread.anchor, near: position) }
             else { popup.detach() }
-            // A click in the text already placed the caret. Leave it ready for typing.
             if fromText, !panel.isHidden, screen == .thread(threadID) {
                 popup.reposition()
                 return
             }
-            display(.thread(threadID), focus: !fromText, match: match)
-            if !fromText { owner.editor?.revealComment(thread.anchor) }
+            display(.thread(threadID), focus: !fromText, match: match, message: inboxMessage)
+            if !fromText && !reveal { owner.editor?.revealComment(thread.anchor) }
+            if inboxMessage != nil { panel.scrollToFindHit() }
+            if thread.unread && !panel.isHidden { try comments.markRead(threadID) }
         } catch { owner.showError(error) }
     }
 
     private func send() {
         guard owner.canComment, let document, owner.currentID == document, owner.store.id == drafts.workspace else { return }
         let draft = panel.composer.draft
-        let body = draft.body.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            let agents = try draft.selectedAgents()
-            let id: String
-            switch screen {
-            case .list: return
-            case .new(let anchor):
-                try owner.saveCurrent()
-                guard owner.editor?.hasCommentTarget(anchor, requireAll: true) == true else {
-                    throw WorkspaceIssue("원문이 바뀌어 위치를 찾지 못했습니다. 본문에서 다시 선택해 주세요.")
-                }
-                id = try comments.add(documentID: document, anchor: anchor, body: body,
-                                      mentions: draft.mentions, mentionRanges: draft.submittedRanges, agentRevisions: agents)
-            case .thread(let thread):
-                try comments.reply(to: thread, body: body, mentions: draft.mentions,
-                                   mentionRanges: draft.submittedRanges, agentRevisions: agents)
-                id = thread
-            case .edit(let thread, let message):
-                if drafts.hasChanges(draft) {
-                    try comments.edit(message, in: thread, body: body, mentions: draft.mentions,
-                                      mentionRanges: draft.submittedRanges, agentRevisions: agents)
-                }
-                id = thread
-            }
+            let id = try owner.submitComment(draft, for: screen, document: document, changed: drafts.hasChanges(draft))
+            panel.inboxMessage = nil
             drafts.show(.thread(id), discardCurrent: true)
             reload(scrollToEnd: true)
             if !panel.composer.isHidden { owner.window?.makeFirstResponder(panel.composer.input) }
@@ -364,7 +354,7 @@ final class CommentController: NSObject {
         do {
             try comments.resolve(id, resolved: !thread.resolved)
             reload()
-            if thread.resolved { filter = .open; display(.thread(id)) }
+            if thread.resolved { display(.thread(id)) }
             else { back() }
         } catch { owner.showError(error) }
     }
@@ -375,20 +365,21 @@ final class CommentController: NSObject {
         owner.window?.makeFirstResponder(owner.editor)
     }
 
+    func updateTiles() {
+        guard drafts.workspace == owner.store.id else { return }
+        panes.update(threads, panel: panel, active: activePane, screen: screen)
+        inbox.update(threads: threads, names: owner.paneNames, error: readError ?? comments.syncError)
+        owner.rail.updateInbox(unread: inbox.list.items.count(where: \.unread))
+    }
+
     private func render(scrollToEnd: Bool = false, warning: String? = nil) {
-        let personal = threads.count(where: \.unread)
-        let here = threads.filter { $0.documentID == document }
-        var anchors = [String: CommentAnchor]()
-        for thread in here where !thread.resolved && !thread.deleted { anchors[thread.id] = thread.anchor }
-        owner.rail.updateComments(open: anchors.count, unread: personal)
-        if case .new(let anchor) = screen { anchors["draft"] = anchor }
-        owner.editor?.setCommentHighlights(anchors, active: screen.threadID ?? "draft")
+        updateTiles()
         guard !panel.isHidden else { return }
+        let here = threads.filter { $0.documentID == document }
         let selected = here.first { $0.id == screen.threadID }
         activity.observe(owner.canComment ? selected : nil, in: comments)
-        let content = CommentContent(owner: owner, panel: panel, drafts: drafts, filter: filter, threads: threads,
-                                     activity: activity)
-        content.show(here: here, unread: personal, readError: warning ?? readError, scrollToEnd: scrollToEnd)
+        let content = CommentContent(owner: owner, panel: panel, drafts: drafts, activity: activity)
+        content.show(here: here, readError: warning ?? readError, scrollToEnd: scrollToEnd)
         popup.reposition()
     }
 }

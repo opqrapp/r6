@@ -34,7 +34,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         return CGFloat(suggestions.count) * suggestionRowHeight + CGFloat(suggestions.count - 1) + 8
     }
     var preferredHeight: CGFloat { (isPopup ? 84 : 94) + suggestionHeight }
-    var compactPopupHeight: CGFloat? { isPopup && !needsHint ? 34 : nil }
+    var compactPopupHeight: CGFloat? { !needsHint && !hasSuggestions ? 34 : nil }
     override var isFlipped: Bool { true }
 
     // Keep long hints visible above the buttons on a narrow sidebar.

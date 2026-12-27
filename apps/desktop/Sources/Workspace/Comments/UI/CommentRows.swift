@@ -199,11 +199,10 @@ struct CommentRows {
         return column([header, field])
     }
 
-    func summary(_ thread: CommentThread, document: String?, draft: Bool,
+    func summary(_ thread: CommentThread, draft: Bool,
                  action: @escaping () -> Void) -> NSView {
         guard let last = thread.lastVisibleMessage else { return NSView() }
         var rows = [NSView]()
-        if let document { rows.append(text(document, size: 12, color: .secondaryLabelColor, lines: 1)) }
         let quote = text("“\(thread.anchor.quote)”", color: .secondaryLabelColor, lines: 2)
         let body = text(last.body, size: 14, lines: 3)
         rows.append(contentsOf: [quote, byline(last), body])

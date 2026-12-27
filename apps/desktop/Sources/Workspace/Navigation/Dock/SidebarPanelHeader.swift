@@ -7,7 +7,7 @@ extension SidebarMode {
         case .favorites: "즐겨찾기"
         case .search: "찾기"
         case .organizations: "조직 관리"
-        case .comments: "댓글"
+        case .comments: "인박스"
         case .settings: "설정"
         }
     }
@@ -41,8 +41,7 @@ final class SidebarPanelHeader: NSView {
         case .favorites: actions = [panel.favorites.toggle]
         case .search: actions = panel.find.header.sidebarActions
         case .organizations: actions = panel.organizations.sidebarActions
-        case .comments: actions = [owner.commentUI.panel.back, owner.commentUI.panel.resolve]
-        case .settings: actions = []
+        case .comments, .settings: actions = []
         }
         super.init(frame: .zero)
         for view in [grip, restore, close] { addSubview(view) }
@@ -52,7 +51,6 @@ final class SidebarPanelHeader: NSView {
             }
             addSubview(action)
         }
-        if mode == .comments { owner.commentUI.panel.attachHeader(self) }
         refresh()
     }
 
