@@ -5,6 +5,8 @@ import Foundation
 struct CRDTSpan: Codable, Equatable, Sendable {
     static let maxRuns = 1 << 18
     static let maxPrefix = 512 - 9
+    // Inserting between two scalars in a run needs its index, terminator and one new UUID.
+    private static let splittablePrefix = maxPrefix - 9 - 32
 
     let prefix: String
     let start: Int
@@ -26,13 +28,17 @@ struct CRDTSpan: Codable, Equatable, Sendable {
         guard remaining == 0 else { throw SyncFailure.invalid }
     }
 
-    static func inserting(_ count: Int, after prior: Self?, before right: String?,
-                          continuing own: inout Self?) throws -> Self {
+    static func inserting(_ count: Int, after prior: Self?, before nextKey: String?,
+                          replacingFrom removed: String? = nil, continuing own: inout Self?) throws -> Self {
         guard count > 0, UInt32(exactly: count) != nil else { throw SyncFailure.size }
         let left = prior?.last
+        // Keep replacements before the deleted IDs so concurrent typing past them follows.
+        let right = removed ?? nextKey
+        // Leave space to split the next run too, even after adding its 8-digit fraction.
+        let deep = (left?.utf8.count ?? 0) > splittablePrefix - 32 - 8
         // Only this writer can extend the range it allocated. Remember both
         // ends even after a deletion; no deleted ID may be handed out again.
-        if let range = own {
+        if let range = own, !deep {
             let end = range.start + range.count
             if range.last == left, end <= Int(UInt32.max) - (count - 1) {
                 let next = Self(prefix: range.prefix, start: end, count: count)
@@ -49,10 +55,19 @@ struct CRDTSpan: Codable, Equatable, Sendable {
                 }
             }
         }
-        let prefix = try allocatePrefix(after: left, before: right)
+        var candidate = deep ? gapPrefix(after: left, before: right) ?? adjacentPrefix(after: left, before: right)
+                             : adjacentPrefix(after: left, before: right) ?? gapPrefix(after: left, before: right)
+        // Repeatedly replacing the last scalar can exhaust the gap before it.
+        // Only cross deleted IDs. Keep both surviving neighbors and their IDs intact.
+        if removed != nil, (candidate?.utf8.count ?? Int.max) > splittablePrefix,
+           let fresh = gapPrefix(after: left, before: nextKey, replacing: true),
+           candidate == nil || fresh.utf8.count <= splittablePrefix {
+            candidate = fresh
+        }
+        guard let prefix = candidate else { throw SyncFailure.textPosition }
         let start = (Int(UInt32.max) - count) / 2
         let span = Self(prefix: prefix, start: start, count: count)
-        assert((left ?? "") < span.first && span.last < (right ?? "g"))
+        assert((left ?? "") < span.first && span.last < (nextKey ?? "g"))
         own = span
         return span
     }
@@ -60,7 +75,7 @@ struct CRDTSpan: Codable, Equatable, Sendable {
     // Two writers alternating in one gap cannot extend each other's run.
     // Step through adjacent fractions at the longer edge before bisecting
     // again. Each fresh run still has a distinct UUID and its own index range.
-    private static func allocatePrefix(after left: String?, before right: String?) throws -> String {
+    private static func adjacentPrefix(after left: String?, before right: String?) -> String? {
         let edges = [(left ?? "", 1), (right ?? "", -1)]
         for (key, step) in edges.sorted(by: { $0.0.utf8.count > $1.0.utf8.count }) {
             let fraction = key.dropLast(32 + 9) // UUID, scalar index and terminator.
@@ -70,12 +85,17 @@ struct CRDTSpan: Codable, Equatable, Sendable {
             guard (left ?? "") < prefix, prefix + "g" < (right ?? "g") else { continue }
             return prefix + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         }
+        return nil
+    }
+
+    private static func gapPrefix(after left: String?, before right: String?, replacing: Bool = false) -> String? {
         guard let key = RowRank.keys(between: left, and: right, count: 1)?.first,
-              key.utf8.count <= maxPrefix + 1 else { throw SyncFailure.size }
+              key.utf8.count <= maxPrefix + 1 else { return nil }
         let prefix = key.dropLast()
         guard prefix.utf8.count <= maxPrefix - 8 else { return String(prefix) }
-        // Center a new fractional range immediately before the writer UUID.
-        return String(prefix.dropLast(32)) + "80000000" + String(prefix.suffix(32))
+        // A concurrent append in this same gap sorts after the replacement.
+        let fraction = replacing ? "40000000" : "80000000"
+        return String(prefix.dropLast(32)) + fraction + String(prefix.suffix(32))
     }
 
     var first: String { key(0) }

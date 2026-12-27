@@ -171,14 +171,15 @@ enum SyncStatus: Equatable {
 }
 
 enum SyncFailure: LocalizedError {
-    case invalid, authentication, size, storage, temporary, busy
+    case invalid, authentication, size, textPosition, storage, temporary, busy
     case rejected(Int)
 
     var errorDescription: String? {
         switch self {
         case .invalid: "서버의 응답이나 동기화 기록이 올바르지 않습니다."
         case .authentication: "로그인이 만료되었습니다. Google로 다시 로그인하세요."
-        case .size: "동기화 한도는 작업당 64 MiB, 원본당 128 MiB, 공간당 항목 10만 개, 문서당 행 25만 개입니다."
+        case .size: "동기화할 데이터가 한도를 넘었습니다. 큰 첨부 파일을 확인하거나 변경 내용을 나누어 저장해 주세요."
+        case .textPosition: "같은 곳을 여러 번 수정해 글자 순서를 기록할 수 없습니다. 수정한 줄의 내용을 새 줄로 옮겨 주세요."
         case .storage: "서버의 저장 한도를 초과했습니다. 이 Mac에 미전송 작업을 보관합니다."
         case .temporary: "서버에 연결할 수 없습니다. 다시 시도합니다."
         case .busy: "편집이 끝난 후 원격 변경을 반영합니다."
