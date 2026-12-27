@@ -48,6 +48,17 @@ extension OutlineEditor {
         focusID == nil ? nil : workspaceRow(at: lines[0].row)
     }
 
+    var focusedPath: [WorkspaceRow] {
+        guard workspace != nil else { return [] }
+        var path = [WorkspaceRow]()
+        path.reserveCapacity(visibility.focusPath.count)
+        for level in visibility.focusPath {
+            guard let index = outline.rows.index(ofID: level.id), let row = workspaceRow(at: index) else { return [] }
+            path.append(row)
+        }
+        return path
+    }
+
     private func workspaceRow(at index: Int) -> WorkspaceRow? {
         guard let workspace else { return nil }
         let row = try? workspace.rows([outline.rows[index]]).first
@@ -276,15 +287,29 @@ extension OutlineEditor {
 
     @objc func focusOutRow(_ sender: Any?) {
         finishComposition()
-        guard let focusID else { return }
-        visibility.leaveFocus()
-        present(outline, at: Selection(focusID, 0), motion: .focus, reuse: .matching)
+        guard let last = visibility.focusPath.indices.last else { return }
+        leaveFocus(from: last)
+    }
+
+    func returnToAncestor(_ rowID: String) {
+        finishComposition()
+        guard let workspace, let ancestor = visibility.focusPath.dropLast().firstIndex(where: {
+            workspace.ids[$0.id] == rowID
+        }) else { return }
+        leaveFocus(from: visibility.focusPath.index(after: ancestor))
     }
 
     @objc func goHome(_ sender: Any?) {
         finishComposition()
-        guard let root = visibility.focusPath.first else { return }
-        visibility.leaveAllFocus()
-        present(outline, at: Selection(root.id, 0), motion: .focus, reuse: .matching)
+        guard let first = visibility.focusPath.indices.first else { return }
+        leaveFocus(from: first)
+    }
+
+    // Select the child we came from, restoring its original fold even across a multi-level jump.
+    private func leaveFocus(from level: Int) {
+        assert(visibility.focusPath.indices.contains(level))
+        let child = visibility.focusPath[level].id
+        while visibility.focusPath.count > level { visibility.leaveFocus() }
+        present(outline, at: Selection(child, 0), motion: .focus, reuse: .matching)
     }
 }
