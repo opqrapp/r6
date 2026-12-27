@@ -30,9 +30,10 @@ func checkPaneLayout() {
     precondition(layout.geometry(in: paneArea).frames == [c: paneArea])
     precondition(layout.toggleZoom(c) && layout.geometry(in: paneArea) == original)
     checkPaneClosures(layout, a, b, c)
-    checkFloatingPanes(layout, a, b, c)
+    checkPaneArchive(layout, a, b, c)
 
     let before = layout
+    precondition(!layout.toggleZoom(d) && layout == before)
     precondition(!layout.move(c, beside: c, toward: .left, in: paneArea))
     precondition(!layout.split(c, adding: d, toward: .left, in: paneArea))
     precondition(!layout.split(c, adding: UUID(), toward: .left, in: paneArea))
@@ -64,7 +65,7 @@ func checkPaneLayout() {
     precondition(layout.tabs.count == 2 && layout.activeTab?.id == other && layout.activePane == c)
     precondition(layout.geometry(in: narrow).frames[c]?.maxY == narrow.maxY)
     checkPaneSizes()
-    print("패널 분할·배치·교환·창 크기·띄우기·탭 이동과 닫기 복원 통과")
+    print("패널 분할·배치·교환·창 크기·탭 이동과 이전 배치 복원 통과")
 }
 
 private func checkPaneClosures(_ saved: PaneLayout, _ a: UUID, _ b: UUID, _ c: UUID) {
@@ -78,6 +79,10 @@ private func checkPaneClosures(_ saved: PaneLayout, _ a: UUID, _ b: UUID, _ c: U
     precondition(layout.closeTab(home))
     precondition(layout.restoreTab(home, from: saved) && layout == saved)
     precondition(!layout.restoreTab(home, from: saved) && layout == saved)
+    var zoomed = saved
+    precondition(zoomed.toggleZoom(c) && zoomed.close(a) && zoomed.close(b))
+    precondition(zoomed.activeTab?.zoomed == c && zoomed.toggleZoom(c))
+    precondition(zoomed.activeTab?.zoomed == nil && !zoomed.toggleZoom(c))
     precondition(layout.close(c) && layout.close(b))
     precondition(layout.restore(c, from: saved, in: paneArea))
     precondition(layout.activeTab?.id != home && layout.activeTab?.panes == [c])
@@ -85,39 +90,42 @@ private func checkPaneClosures(_ saved: PaneLayout, _ a: UUID, _ b: UUID, _ c: U
     precondition(layout == PaneLayout())
 }
 
-private func checkFloatingPanes(_ saved: PaneLayout, _ a: UUID, _ b: UUID, _ c: UUID) {
-    var layout = saved
-    precondition(layout.toggleFloat(c, in: paneArea))
-    precondition(layout.geometry(in: paneArea).frames[b]?.height == paneArea.height)
-    let outside = CGRect(x: -100, y: -200, width: 40, height: 110)
-    precondition(layout.setFloatingFrame(c, frame: outside, in: paneArea))
-    precondition(layout.geometry(in: paneArea).frames[c] == CGRect(origin: paneArea.origin, size: PaneLayout.minimumSize))
-    var smaller = layout
-    let shallow = CGRect(x: 12, y: 32, width: 1_405, height: 240)
-    precondition(smaller.toggleFloat(c, in: shallow))
-    precondition(smaller.activeTab?.id == layout.activeTab?.id && smaller.activeTab?.floating[c] == nil)
-    precondition(smaller.geometry(in: shallow).frames.count == 3)
-    var tiny = layout
-    let cramped = CGRect(x: 0, y: 32, width: 350, height: 240)
-    precondition(tiny.toggleFloat(c, in: cramped) && tiny.activeTab?.panes == [c])
-    precondition(layout.minimize(c) && layout.activePane != c && layout.geometry(in: paneArea).frames[c] == nil)
-    precondition(layout.focus(c) && layout.geometry(in: paneArea).frames[c] != nil)
-    precondition(layout.toggleFloat(c, in: paneArea) && layout == saved)
-    precondition(layout.toggleFloat(c, in: paneArea) && layout.toggleFloat(b, in: paneArea))
-    precondition(layout.focus(c) && layout.activeTab?.panes.last == c)
-    precondition(layout.minimize(c))
-    guard let data = try? JSONEncoder().encode(layout),
+private func checkPaneArchive(_ saved: PaneLayout, _ a: UUID, _ b: UUID, _ c: UUID) {
+    guard let data = try? JSONEncoder().encode(saved),
           let object = String(data: data, encoding: .utf8) else { preconditionFailure("배치 인코딩 실패") }
     let restored = try? JSONDecoder().decode(PaneLayout.self, from: data)
-    precondition(restored == layout)
+    precondition(restored == saved)
     let duplicate = object.replacingOccurrences(of: a.uuidString, with: b.uuidString)
     let damaged = try? JSONDecoder().decode(PaneLayout.self, from: Data(duplicate.utf8))
     precondition(damaged == nil)
-    let floating = layout
-    precondition(layout.close(a) && layout.isValid)
-    precondition(layout.activeTab?.floating.count == 1)
-    precondition(layout.restore(a, from: floating, in: paneArea))
-    precondition(layout.activeTab?.floating == floating.activeTab?.floating)
+
+    // Old archives kept the original tree even for panels displayed outside the split.
+    struct PreviousTab: Encodable {
+        let id: UUID
+        let tree: PaneTree
+        let active: UUID
+        let floating: [UUID: CGRect]
+        let minimized: Set<UUID>
+        let stacking: [UUID]
+    }
+    struct PreviousLayout: Encodable {
+        let tabs: [PreviousTab]
+        let selection: UUID
+    }
+    let tab = saved.activeTab!
+    let previous = PreviousTab(id: tab.id, tree: tab.tree, active: c, floating: [a: paneArea, c: paneArea],
+                               minimized: [a], stacking: [a, c])
+    let archive = PreviousLayout(tabs: [previous], selection: tab.id)
+    guard let oldData = try? PropertyListEncoder().encode(archive),
+          let layout = try? PropertyListDecoder().decode(PaneLayout.self, from: oldData) else {
+        preconditionFailure("기존 창 배치 복원 실패")
+    }
+    precondition(layout.activeTab == tab && layout.panes == [a, b, c])
+    precondition(layout.geometry(in: paneArea) == saved.geometry(in: paneArea))
+    guard let encoded = try? PropertyListEncoder().encode(layout),
+          let plist = try? PropertyListSerialization.propertyList(from: encoded, format: nil) as? [String: Any],
+          let tabs = plist["tabs"] as? [[String: Any]] else { preconditionFailure("창 배치 저장 실패") }
+    precondition(tabs.count == 1 && Set(tabs[0].keys) == ["id", "tree", "active"])
 }
 
 private func checkPaneSizes() {
