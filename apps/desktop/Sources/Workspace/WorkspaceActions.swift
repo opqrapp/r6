@@ -275,6 +275,7 @@ extension WorkspaceWindow {
         stopFinding()
         previews.cancelAll()
         panel.organizations.clear()
+        panel.settings.dismissPopover()
         if !leavePaneWindows() { syncUI.stop() }
         lease = nil
         onClose?()

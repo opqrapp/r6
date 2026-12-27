@@ -17,13 +17,24 @@ final class AppUpdates: NSObject, NSMenuItemValidation {
                      keyEquivalent: "").target = self
     }
 
+    var canInstallAutomatically: Bool { controller.updater.allowsAutomaticUpdates }
+
+    var installsAutomatically: Bool {
+        get { controller.updater.automaticallyDownloadsUpdates }
+        set {
+            guard canInstallAutomatically else { return }
+            controller.updater.automaticallyDownloadsUpdates = newValue
+            NotificationCenter.default.post(name: AppSettings.changed, object: nil)
+        }
+    }
+
     @objc private func toggleAutomaticUpdates(_ sender: NSMenuItem) {
-        controller.updater.automaticallyDownloadsUpdates.toggle()
+        installsAutomatically.toggle()
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
-        menuItem.state = controller.updater.automaticallyDownloadsUpdates ? .on : .off
-        return controller.updater.allowsAutomaticUpdates
+        menuItem.state = installsAutomatically ? .on : .off
+        return canInstallAutomatically
     }
 }
 #endif

@@ -7,7 +7,12 @@ final class WorkspaceSyncUI: NSObject {
     let button = WorkspaceStatusButton()
     private weak var owner: WorkspaceWindow?
     private var worker: WorkspaceSync?
-    private var endpoint: SyncEndpoint?
+    private var endpoint: SyncEndpoint? {
+        didSet {
+            guard let owner, primary === self else { return }
+            for peer in owner.paneWindows { peer.panel.settings.refreshSync() }
+        }
+    }
     var onFirstSync: (() -> Void)?
     var onAccessFailure: ((SyncFailure) -> Void)?
     private var status: SyncStatus?
@@ -24,6 +29,7 @@ final class WorkspaceSyncUI: NSObject {
 
     func start(in owner: WorkspaceWindow) {
         self.owner = owner
+        owner.panel.settings.dismissPopover()
         comments = WorkspaceComments()
         owner.collaboration.reset()
         onFirstSync = nil
@@ -210,7 +216,7 @@ final class WorkspaceSyncUI: NSObject {
         switch status {
         case nil where paused:
             button.show("일시 정지", symbol: "pause.circle", for: store, name: name,
-                        help: "이 Mac에만 저장 중입니다. 클릭하여 동기화를 재개하세요.")
+                        help: "이 Mac에만 저장 중입니다. 동기화를 재개할 수 있습니다.")
         case nil:
             button.show("이 Mac에만 저장됨", symbol: "desktopcomputer", for: store, name: name,
                         help: "이 워크스페이스는 로컬에서 편집합니다.", enabled: false)
@@ -232,23 +238,16 @@ final class WorkspaceSyncUI: NSObject {
                         warning: .systemOrange)
         case .stopped(let message):
             button.show("동기화 중단", symbol: "xmark.icloud", for: store, name: name,
-                        help: message + " 클릭하여 설정을 확인하세요.", warning: .systemRed)
+                        help: message, warning: .systemRed)
         }
+        owner.panel.settings.refreshSync()
     }
 
+    var canConfigure: Bool { binding != nil && primary.endpoint?.binding == binding }
+
     @objc func configure() {
-        guard let owner, let binding, primary.endpoint != nil else { return }
-        let alert = NSAlert()
-        alert.messageText = owner.displayName + " · " + button.title
-        alert.informativeText = button.accessibilityHelp() ?? ""
-        alert.addButton(withTitle: "닫기")
-        alert.addButton(withTitle: paused ? "동기화 재개" : "동기화 일시 정지")
-        alert.addButton(withTitle: "서버판 따로 가져오기…")
-        switch alert.runModal() {
-        case .alertSecondButtonReturn: if paused { retry() } else { pause() }
-        case .alertThirdButtonReturn:
-            (NSApp.delegate as? WorkspaceApplication)?.downloadWorkspace(binding)
-        default: break
-        }
+        guard let owner, binding != nil else { return }
+        owner.showSettings(nil)
+        owner.panel.settings.showSync()
     }
 }

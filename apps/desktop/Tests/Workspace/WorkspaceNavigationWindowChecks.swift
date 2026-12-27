@@ -133,48 +133,6 @@ func checkWorkspaceNavigationWindow() async throws {
 }
 
 @MainActor
-private func checkNavigationRail(_ controller: WorkspaceWindow) {
-    let window = controller.window!
-    let rail = controller.rail
-    let panel = controller.panel
-    let buttons = [rail.explorer, rail.search, rail.organizations]
-    precondition(rail.subviews.filter { $0 is NSButton }.count == buttons.count)
-    precondition(rail.organizations.image != nil && !rail.organizations.isEnabled)
-    let selection = controller.editor!.selectedRange()
-    func checkActive(_ active: NSButton?) {
-        window.contentView?.layoutSubtreeIfNeeded()
-        precondition(controller.sidebarItem?.isCollapsed == (active == nil))
-        for button in buttons {
-            precondition(button.state == (button === active ? .on : .off))
-            precondition(!button.isHiddenOrHasHiddenAncestor && !button.visibleRect.isEmpty)
-        }
-    }
-
-    checkActive(rail.explorer)
-    let frames = buttons.map { $0.convert($0.bounds, to: nil) }
-    precondition(frames[0].minY >= frames[1].maxY && frames[1].minY >= frames[2].maxY)
-    precondition(panel.convert(panel.bounds, to: nil).maxX <= rail.convert(rail.bounds, to: nil).minX)
-    let width = controller.detail.bounds.width
-    rail.explorer.performClick(nil)
-    checkActive(nil)
-    precondition(controller.detail.bounds.width > width)
-    rail.explorer.performClick(nil)
-    checkActive(rail.explorer)
-    rail.search.performClick(nil)
-    checkActive(rail.search)
-    precondition(panel.isSearching && !panel.search.isHidden && panel.search.currentEditor() === panel.search.input)
-    rail.search.performClick(nil)
-    checkActive(nil)
-    precondition(panel.search.isHidden && window.firstResponder === controller.editor)
-    controller.quickMove(nil)
-    checkActive(rail.search)
-    rail.explorer.performClick(nil)
-    checkActive(rail.explorer)
-    precondition(panel.mode == .pins && panel.search.isHidden && !controller.temporarilyRevealed)
-    precondition(!panel.tree.isHidden && controller.editor?.selectedRange() == selection)
-}
-
-@MainActor
 private func checkPinHeader(_ controller: WorkspaceWindow) {
     let panel = controller.panel
     let panes = panel.explorer

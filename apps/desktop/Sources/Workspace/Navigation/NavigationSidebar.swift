@@ -1,7 +1,7 @@
 import AppKit
 
 final class NavigationSidebar: NSView {
-    enum Mode { case pins, search, organizations }
+    enum Mode { case pins, search, organizations, settings }
 
     let explorer: ExplorerPanes
     var tree: WorkspaceSidebar { explorer.tree }
@@ -9,6 +9,7 @@ final class NavigationSidebar: NSView {
     var refresh: WorkspaceButton { explorer.refresh }
     var shares: WorkspaceButton { explorer.shares }
     let organizations = OrganizationSidebar()
+    let settings = SettingsSidebar()
     let find = FindPanel()
     var search: QuickMoveField { find.search }
     weak var explorerLibrary: WorkspaceLibrary?
@@ -47,9 +48,12 @@ final class NavigationSidebar: NSView {
         find.panel = self
         list.panel = self
         organizations.panel = self
-        organizations.isHidden = true
-        find.isHidden = true
-        for view in [explorer, organizations, find] { addSubview(view) }
+        settings.panel = self
+        addSubview(explorer)
+        for view in [organizations, find, settings] {
+            view.isHidden = true
+            addSubview(view)
+        }
         tree.onSelect = { [weak self] in self?.list.deselectAll(nil) }
     }
 
@@ -64,6 +68,7 @@ final class NavigationSidebar: NSView {
         super.layout()
         switch mode {
         case .organizations: organizations.frame = bounds
+        case .settings: settings.frame = bounds
         case .search: find.frame = bounds
         case .pins: explorer.frame = bounds
         }
@@ -75,6 +80,7 @@ final class NavigationSidebar: NSView {
 
     func render() {
         organizations.isHidden = mode != .organizations
+        settings.isHidden = mode != .settings
         find.isHidden = !isSearching
         search.isHidden = !isSearching
         explorer.isHidden = mode != .pins
@@ -114,16 +120,24 @@ final class NavigationSidebar: NSView {
         list.select(index)
     }
 
+    func updateVisibility(_ visible: Bool) {
+        if mode == .organizations {
+            if visible { organizations.configure() } else { organizations.suspend() }
+        } else if mode == .settings {
+            if visible { settings.refresh() } else { settings.dismissPopover() }
+        }
+    }
+
     func show(_ mode: Mode) {
         let leavingSearch = isSearching && mode != .search
         let enteringSearch = !isSearching && mode == .search
-        if self.mode == .organizations && mode != .organizations { organizations.suspend() }
+        if self.mode != mode { updateVisibility(false) }
         self.mode = mode
         if leavingSearch { find.stop() }
         render()
         if enteringSearch { find.start() }
         if leavingSearch { controller?.restoreAfterSearch() }
-        if mode == .organizations { organizations.configure() }
+        updateVisibility(controller?.visiblePanel != nil)
     }
 
     func beginSearch() {

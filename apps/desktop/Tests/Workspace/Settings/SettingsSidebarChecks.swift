@@ -1,0 +1,148 @@
+import AppKit
+
+@MainActor
+func checkSettingsSidebar(in directory: URL) throws {
+    checkExplorerSettings()
+    let store = try WorkspaceStore(url: directory.appendingPathComponent("설정.r6workspace"), create: true)
+    defer { clearNavigationHistory(store) }
+    let document = try store.create(.document, name: "원고", parent: nil)
+    let owner = WorkspaceWindow(store: store)
+    let window = owner.window!
+    defer { window.close() }
+    try owner.start()
+    window.setContentSize(NSSize(width: 630, height: 340))
+    window.center()
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    window.orderBack(nil)
+    owner.showSettings(nil)
+    let settings = owner.panel.settings
+    let configure = NSMenuItem(title: "", action: #selector(owner.configureSync(_:)), keyEquivalent: "")
+    precondition(settings.sync.isHidden && !owner.validateMenuItem(configure))
+    precondition(settings.explorer.frame.maxY <= settings.bounds.maxY)
+    let header = settings.subviews.compactMap { $0 as? ExplorerHeader }.first!
+    header.performClick(nil)
+    precondition(window.firstResponder === header && settings.night.isHidden && settings.motion.isHidden)
+    header.performClick(nil)
+    precondition(!settings.night.isHidden && !settings.motion.isHidden)
+
+    func openExplorer() {
+        settings.explorer.performClick(nil)
+        precondition(settings.explorer.expanded && settings.popover.isShown)
+        let detail = settings.popover.contentViewController as! SettingsDetail
+        precondition(detail.body is ExplorerSettings)
+        let edge = window.convertToScreen(settings.convert(settings.bounds, to: nil)).minX
+        let frame = detail.view.window!.convertToScreen(detail.view.convert(detail.view.bounds, to: nil))
+        precondition(frame.maxX <= edge, "탐색기 배치가 설정 패널을 가립니다.")
+    }
+
+    openExplorer()
+    settings.popover.performClose(nil)
+    precondition(window.firstResponder === settings.explorer && !settings.explorer.expanded)
+    checkDetailFocusRing(settings.explorer)
+    openExplorer()
+    checkDisplaySettings(settings, editor: owner.editor!)
+    openExplorer()
+    owner.sidebarItem?.isCollapsed = true
+    precondition(!settings.popover.isShown)
+    owner.showSettings(nil)
+    openExplorer()
+    owner.rail.explorer.performClick(nil)
+    precondition(!settings.popover.isShown && owner.visiblePanel == .pins)
+    precondition(owner.currentID == document.id)
+    try checkSyncSettings(in: directory)
+    print("설정 체크박스·왼쪽 팝오버·접기와 패널 전환·동기화 제어 통과")
+}
+
+@MainActor
+private func checkDetailFocusRing(_ button: SettingsDetailButton) {
+    let bounds = button.bounds
+    precondition(button.focusRingMaskBounds == bounds.insetBy(dx: 6, dy: 0))
+    let arrow = button.subviews.compactMap { $0 as? NSImageView }.first!
+    let mask = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width), pixelsHigh: Int(bounds.height),
+                                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: mask)!
+    NSGraphicsContext.current!.cgContext.clear(bounds)
+    NSColor.black.setFill()
+    button.drawFocusRingMask()
+    func alpha(_ x: CGFloat) -> CGFloat {
+        mask.colorAt(x: Int(x), y: Int(bounds.midY))!.alphaComponent
+    }
+    precondition(alpha(2) == 0 && alpha(bounds.midX) == 1 && alpha(arrow.frame.midX) == 1)
+}
+
+@MainActor
+private func checkDisplaySettings(_ settings: SettingsSidebar, editor: OutlineEditor) {
+    let defaults = UserDefaults.standard
+    let night = AppSettings.nightTheme
+    let motion = AppSettings.editorMotion
+    let original = NSApp.appearance
+    let savedNight = defaults.object(forKey: "r6.nightTheme")
+    let savedMotion = defaults.object(forKey: "r6.editor.motion")
+    defer {
+        AppSettings.nightTheme = night
+        AppSettings.editorMotion = motion
+        NSApp.appearance = original
+        defaults.set(savedNight, forKey: "r6.nightTheme")
+        defaults.set(savedMotion, forKey: "r6.editor.motion")
+    }
+    let other = SettingsSidebar()
+    let initial = editor.backgroundColor
+    settings.night.performClick(nil)
+    precondition(!settings.popover.isShown)
+    precondition(defaults.bool(forKey: "r6.nightTheme") != night && AppSettings.nightTheme != night)
+    precondition(other.night.state == settings.night.state && initial != editor.backgroundColor)
+    precondition(editor.backgroundColor == editor.enclosingScrollView?.backgroundColor)
+    settings.night.performClick(nil)
+    precondition(editor.backgroundColor == initial && AppSettings.nightTheme == night)
+    for _ in 0..<2 {
+        settings.motion.performClick(nil)
+        let enabled = settings.motion.state == .on
+        precondition(defaults.bool(forKey: "r6.editor.motion") == enabled)
+        precondition(other.motion.state == settings.motion.state)
+        precondition(editor.motionEnabled == (enabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
+    }
+    precondition(!settings.popover.isShown)
+}
+
+@MainActor
+private func checkSyncSettings(in directory: URL) throws {
+    let store = try WorkspaceStore(url: directory.appendingPathComponent("동기화.r6workspace"), create: true)
+    let endpoint = try SyncEndpoint(server: AppChannel.dev.server, workspace: store.id, token: "fixture")
+    try store.enableSync(server: endpoint.binding.server, workspace: store.id, publish: true)
+    let key = SyncLocation(store: store, binding: endpoint.binding).pauseKey
+    UserDefaults.standard.set(true, forKey: key)
+    defer {
+        UserDefaults.standard.removeObject(forKey: key)
+        clearNavigationHistory(store)
+    }
+    let owner = WorkspaceWindow(store: store)
+    let window = owner.window!
+    defer { window.close() }
+    try owner.start()
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    window.orderBack(nil)
+    owner.syncUI.button.performClick(nil)
+    let settings = owner.panel.settings
+    precondition(owner.visiblePanel == .settings && settings.sync.expanded)
+    let detail = settings.popover.contentViewController as! SettingsDetail
+    let body = detail.body as! SyncSettings
+    precondition(!body.toggle.isEnabled && !body.download.isEnabled)
+    try owner.syncUI.authorize(endpoint)
+    precondition(body.toggle.isEnabled && body.download.isEnabled && body.toggle.title == "동기화 재개")
+    // Pause again before yielding the main actor to the worker.
+    precondition(body.toggle.sendAction(body.toggle.action, to: body.toggle.target))
+    precondition(!owner.syncUI.paused && body.toggle.title == "동기화 일시 정지")
+    owner.toggleSync(nil)
+    precondition(owner.syncUI.paused && body.toggle.title == "동기화 재개")
+    settings.explorer.performClick(nil)
+    precondition(!settings.sync.expanded && settings.explorer.expanded)
+    owner.configureSync(nil)
+    precondition(settings.sync.expanded && !settings.explorer.expanded)
+    owner.syncUI.stop()
+    precondition(!((settings.popover.contentViewController as! SettingsDetail).body as! SyncSettings).toggle.isEnabled)
+}

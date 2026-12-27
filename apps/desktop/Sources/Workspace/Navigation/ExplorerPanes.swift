@@ -220,6 +220,10 @@ final class ExplorerPanes: NSView {
         if preview.isHidden { preview.isHidden = false }
     }
 
+    func setPinsFirst(_ first: Bool) {
+        if pinHeader.isFirst != first { swap() }
+    }
+
     private func swap() {
         preview.isHidden = true
         pinHeader.isFirst.toggle()

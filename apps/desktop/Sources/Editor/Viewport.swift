@@ -7,7 +7,19 @@ extension OutlineEditor {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = self
+        NotificationCenter.default.addObserver(self, selector: #selector(updatePaper),
+                                               name: AppSettings.changed, object: nil)
+        updatePaper()
         return scroll
+    }
+
+    @objc private func updatePaper() {
+        // The night writing surface keeps its green tint even when macOS is already dark.
+        let paper = AppSettings.nightTheme
+            ? NSColor(srgbRed: 25 / 255, green: 33 / 255, blue: 29 / 255, alpha: 1)
+            : NSColor.textBackgroundColor
+        backgroundColor = paper
+        enclosingScrollView?.backgroundColor = paper
     }
 
     // At a soft wrap one UTF-16 position can belong to either visual line.

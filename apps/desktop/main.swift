@@ -46,6 +46,7 @@ do {
     NSAlert(error: error).runModal()
     exit(EXIT_FAILURE)
 }
+AppSettings.applyAppearance()
 let session = AuthSession()
 let documents = AuthDocumentController(session: session)
 let workspaceApp = WorkspaceApplication(session: session, documents: documents)
@@ -65,6 +66,9 @@ func menu(_ title: String) -> NSMenu {
 let appName = AppChannel.current.name
 let application = menu(appName)
 application.command("\(appName)에 관하여", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+application.command("설정…", #selector(WorkspaceWindow.showSettings(_:)), ",")
+application.addItem(withTitle: "로그아웃…", action: #selector(WorkspaceApplication.logout(_:)),
+                    keyEquivalent: "").target = workspaceApp
 #if R6_RELEASE
 if AppChannel.current != .dev {
     AppUpdates.shared.addMenuItems(to: application)
@@ -76,9 +80,6 @@ application.command("다른 항목 가리기", #selector(NSApplication.hideOther
 application.command("모두 보기", #selector(NSApplication.unhideAllApplications(_:)))
 application.addItem(.separator())
 application.command("\(appName) 종료", #selector(NSApplication.terminate(_:)), "q")
-
-application.insertItem(withTitle: "로그아웃…", action: #selector(WorkspaceApplication.logout(_:)),
-                       keyEquivalent: "", at: 1).target = workspaceApp
 
 let file = menu("파일")
 file.addItem(withTitle: "열기…", action: #selector(WorkspaceApplication.chooseFile(_:)), keyEquivalent: "o").target = workspaceApp
