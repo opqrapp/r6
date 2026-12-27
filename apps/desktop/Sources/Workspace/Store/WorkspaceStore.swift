@@ -170,14 +170,22 @@ final class WorkspaceStore {
         !name.contains("/") && !name.contains("\\") && name.rangeOfCharacter(from: .controlCharacters) == nil
     }
 
+    static func validateName(_ name: String, parent: String?, excluding id: String? = nil,
+                             in entries: [WorkspaceEntry]) throws {
+        guard validName(name), !name.hasWorkspaceSeparator else {
+            throw WorkspaceIssue("이름에 /, \\ 또는 제어 문자를 쓸 수 없으며 빈 이름, . 과 .. 은 사용할 수 없습니다.")
+        }
+        let key = name.workspaceNameKey
+        if entries.contains(where: { $0.id != id && $0.parent == parent && $0.name.workspaceNameKey == key }) {
+            throw WorkspaceIssue("같은 위치에 이 이름을 쓰는 항목이 있습니다.")
+        }
+    }
+
     private func validate(_ id: String?, name: String, parent: String?) throws {
         let all = try entries()
-        let key = name.workspaceNameKey
-        guard Self.validName(name), !name.hasWorkspaceSeparator,
-              id == nil || all.contains(where: { $0.id == id }),
-              !all.contains(where: { $0.id != id && $0.parent == parent && $0.name.workspaceNameKey == key }) else {
-            throw WorkspaceStoreError.invalidEntry
-        }
+        do { try Self.validateName(name, parent: parent, excluding: id, in: all) }
+        catch { throw WorkspaceStoreError.invalidEntry }
+        guard id == nil || all.contains(where: { $0.id == id }) else { throw WorkspaceStoreError.invalidEntry }
         let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
         var next = parent
         while let current = next {
