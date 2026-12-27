@@ -21,9 +21,12 @@ func checkPaneWindowTransfers() async throws {
     let original = owner.paneLayout.activeTab!.id
     try owner.openPaneTab(second.id)
     let left = owner.paneLayout.activePane!
-    owner.performPaneAction(.split(left, .right))
+    let tab = owner.paneLayout.activeTab!.id
+    owner.performPaneAction(.splitTab(tab, left, .right))
     let right = owner.paneLayout.activePane!
+    precondition(right != left && owner.paneLayout.group(left)?.active == original)
     owner.performPaneAction(.zoom(right))
+    precondition(owner.paneLayout.zoomed == right)
     let moved = owner.paneLayout.activeTab!
     let editor = owner.editor!
     let insertion = NSRange(location: NSNotFound, length: 0)
@@ -34,6 +37,10 @@ func checkPaneWindowTransfers() async throws {
     precondition(child.editor === editor && editor.string == "한글" && !editor.hasMarkedText())
     precondition(editor.window === child.window && child.window?.firstResponder === editor)
     precondition(owner.paneLayout.activeTab?.id == original && owner.editor?.window === window)
+    precondition(owner.paneLayout.groups.count == 1 && owner.paneLayout.zoomed == nil)
+    precondition(child.paneLayout.groups.count == 1 && child.paneLayout.zoomed == nil)
+    try owner.openPaneTab(second.id)
+    precondition(child.editor === editor && owner.paneLayout.tabIDs == [original])
     precondition(child.detachTab(moved.id, at: drop) === child && owner.paneWindows.count == 2)
     precondition(!child.transferTab(moved.id, to: owner, at: 2))
     owner.importing = true
@@ -50,10 +57,35 @@ func checkPaneWindowTransfers() async throws {
     precondition(child.transferTab(moved.id, to: owner, at: 0))
     precondition(owner.paneLayout.tabs.first == moved && owner.editor === editor)
     precondition(editor.window === window && editor.selectedRange() == selection && owner.currentID == second.id)
-    precondition(owner.paneWindows.count == 1 && owner.panes.contents.count == 3)
+    precondition(owner.paneWindows.count == 1 && owner.panes.contents.count == 2)
+    try checkSplitCreationAndTransfer(owner, pane: left, tab: moved.id, point: drop)
     try await checkTransferDuringSave(owner, tab: original, point: drop)
     try checkDetachedWorkspaceChange(owner, tab: original, point: drop, directory: directory)
-    print("분할·확대 탭과 한글 조합, 잘못된 이동 거절, 재시작 복원과 공간 전환 통과")
+    print("확대한 패널에서 탭 분리, 문서당 한 탭과 한글 조합, 잘못된 이동 거절, 재시작 복원과 공간 전환 통과")
+}
+
+@MainActor
+private func checkSplitCreationAndTransfer(_ owner: WorkspaceWindow, pane: UUID, tab: UUID, point: CGPoint) throws {
+    let initial = owner.paneLayout
+    let target = PaneSplit(pane: pane, direction: .right)
+    owner.editEntryName(.document(nil), split: target)
+    owner.sidebar.editing!.cancel()
+    precondition(owner.paneLayout == initial)
+    owner.editEntryName(.document(nil), split: target)
+    let draft = owner.sidebar.editing!
+    draft.field.stringValue = "새 비교 문서"
+    draft.submit()
+    let right = owner.paneLayout.activePane!
+    let created = owner.paneLayout.activeTab!.id
+    precondition(right != pane && owner.paneLayout.group(pane)?.active == tab)
+    let detached = owner.detachTab(tab, at: point)!
+    let editor = detached.editor!
+    precondition(!detached.transferTab(tab, to: owner, at: 0, in: UUID()))
+    precondition(detached.transferTab(tab, to: owner, at: 0, in: pane))
+    precondition(owner.editor === editor && owner.paneLayout.activePane == pane)
+    precondition(owner.paneLayout.group(right)?.active == created)
+    owner.performPaneAction(.close(right))
+    precondition(owner.paneLayout == initial && owner.panes.contents[created] == nil)
 }
 
 @MainActor

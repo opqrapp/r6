@@ -21,6 +21,7 @@ func checkPanePerformance() throws {
 
     let first = try create("회의록")
     let second = try create("후속 작업")
+    let extra = try create("일정")
     let owner = WorkspaceWindow(store: store)
     guard let window = owner.window, let root = window.contentView else { preconditionFailure("창 준비 실패") }
     defer { window.close() }
@@ -43,7 +44,7 @@ func checkPanePerformance() throws {
     }
 
     func checkVisible(_ id: UUID, _ editor: OutlineEditor) {
-        guard let content = owner.panes.contents[id] else { preconditionFailure("열린 패널이 사라졌습니다.") }
+        guard let tab = owner.paneLayout.group(id)?.active, let content = owner.panes.contents[tab] else { preconditionFailure("열린 패널이 사라졌습니다.") }
         precondition(content.editor === editor && content.scroll.documentView === editor)
         precondition(editor.window === window && !editor.isHiddenOrHasHiddenAncestor && !editor.visibleRect.isEmpty)
     }
@@ -86,7 +87,7 @@ func checkPanePerformance() throws {
         autoreleasepool {
             let zoomed = i.isMultiple(of: 2)
             run(.zoom(b), "확대와 복귀", measured: i >= 4)
-            precondition(owner.paneLayout.activeTab?.zoomed == (zoomed ? b : nil))
+            precondition(owner.paneLayout.zoomed == (zoomed ? b : nil))
             checkVisible(b, right)
             if !zoomed { checkVisible(a, left) }
         }
@@ -94,9 +95,9 @@ func checkPanePerformance() throws {
 
     for i in 0..<34 {
         autoreleasepool {
-            run(.split(b, .down), "같은 문서 분할", measured: i >= 4)
+            run(.document(extra.id, b, .down), "다른 문서 분할", measured: i >= 4)
             guard let c = owner.paneLayout.activePane, let third = owner.editor else { preconditionFailure() }
-            precondition(c != a && c != b && third !== right && owner.panes.sessions.count == 2)
+            precondition(c != a && c != b && third !== right && owner.panes.sessions.count == 3)
             checkVisible(c, third)
             run(.move(c, a, .up), "다른 패널 위로 이동", measured: i >= 4)
             checkVisible(a, left)
@@ -104,7 +105,7 @@ func checkPanePerformance() throws {
             checkVisible(c, third)
             precondition(owner.paneView.tiles[c]!.frame.maxY <= owner.paneView.tiles[a]!.frame.minY)
             run(.close(c), "닫고 합치기", measured: i >= 4)
-            precondition(owner.panes.contents.count == 2 && owner.panes.contents[c] == nil)
+            precondition(owner.panes.contents.count == 2 && owner.panes.session(for: extra.id) == nil)
             checkVisible(a, left)
             checkVisible(b, right)
         }
@@ -117,6 +118,6 @@ func checkPanePerformance() throws {
         let sorted = samples[label]!.sorted()
         let percentile = Int(ceil(Double(sorted.count) * 0.95)) - 1
         let p95 = String(format: "%.2f", sorted[percentile])
-        print("1만 행 문서 2개 · \(label) \(sorted.count)회 p95 \(p95) ms (\(timing))")
+        print("1만 행 문서 3개 · \(label) \(sorted.count)회 p95 \(p95) ms (\(timing))")
     }
 }
