@@ -14,6 +14,11 @@ if !isWorktreeCheck {
     SidebarLayoutModel().save()
 }
 checkAppBrand(bundled: isWorktreeCheck)
+if !isWorktreeCheck, CommandLine.arguments.contains(where: { $0.hasPrefix("--workspace-seed") }),
+   !Set(CommandLine.arguments).isDisjoint(with: ["--history-memory", "--explorer-benchmark", "--panes"]) {
+    FileHandle.standardError.write(Data("--workspace-seed는 단독 검사 옵션과 함께 쓸 수 없습니다.\n".utf8))
+    exit(2)
+}
 if !isWorktreeCheck, CommandLine.arguments.contains("--history-memory") {
     try benchmarkRetainedHistory()
     exit(EXIT_SUCCESS)
@@ -52,6 +57,7 @@ if isWorktreeCheck {
     }
     RunLoop.main.run()
 }
+checkSeededWorkspace()
 try checkCore()
 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 480),
                       styleMask: .titled, backing: .buffered, defer: false)
