@@ -21,7 +21,7 @@ import (
 
 const (
 	betaProxy   = "https://r6-beta-email.int.exe.xyz"
-	openApp     = "r6-beta://invitations"
+	openApp     = "r6://beta/invitations"
 	downloads   = "https://github.com/opqrapp/r6/releases"
 	maxResponse = 64 << 10
 )
@@ -34,7 +34,7 @@ type Client struct {
 }
 
 // New returns nil without error when mail is disabled. Only the beta proxy
-// authenticates requests and the invitation links open that same channel.
+// authenticates requests and the invitation links identify that same server.
 func New(endpoint, accountID string) (*Client, error) {
 	if endpoint == "" && accountID == "" {
 		return nil, nil
@@ -66,21 +66,21 @@ func invitation(i catalog.Invitation) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	textIntro := fmt.Sprintf("%s님이 r6 Beta의 ‘%s’ 조직에 초대했습니다.", inviter, organization)
+	textIntro := fmt.Sprintf("%s님이 r6 베타 서버의 ‘%s’ 조직에 초대했습니다.", inviter, organization)
 	htmlIntro := "<p>" + html.EscapeString(textIntro) + "</p>"
 	if message != "" {
 		textIntro += "\n\n> " + strings.ReplaceAll(message, "\n", "\n> ")
 		htmlIntro += "<blockquote>" + strings.ReplaceAll(html.EscapeString(message), "\n", "<br>") + "</blockquote>"
 	}
-	steps := fmt.Sprintf("Mac에서 r6 Beta를 열고 Google 계정 %s로 로그인하세요. 오른쪽 ‘조직 관리’에서 ‘참여’를 누르세요.", to)
-	const install = "처음 사용하시면 최신 r6 Beta의 .pkg 파일을 받아 설치하세요."
+	steps := fmt.Sprintf("Mac에서 r6를 열고 베타 서버에서 Google 계정 %s로 로그인하세요. 서버를 전환했다면 앱이 다시 열린 뒤 링크를 한 번 더 여세요. ‘조직 관리’에서 ‘참여’를 누르세요.", to)
+	const install = "처음 사용하시면 r6의 최신 .pkg 파일을 받아 설치하세요."
 	return json.Marshal(map[string]string{
 		"from":    "invite@r6.opqr.app",
 		"to":      to,
-		"subject": "[r6 Beta] ‘" + organization + "’ 조직 초대",
+		"subject": "[r6 · 베타 서버] ‘" + organization + "’ 조직 초대",
 		"text":    textIntro + "\n\n" + steps + "\n" + openApp + "\n\n" + install + "\n" + downloads,
 		"html": htmlIntro + "<p>" + html.EscapeString(steps) +
-			`</p><p><a href="` + openApp + `">r6 Beta 열기</a></p><p>` + install +
+			`</p><p><a href="` + openApp + `">r6에서 받은 초대 열기</a></p><p>` + install +
 			` <a href="` + downloads + `">설치 파일 받기</a></p>`,
 	})
 }

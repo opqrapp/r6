@@ -69,13 +69,16 @@ func TestInvitation(t *testing.T) {
 			msg["to"] != to || msg["from"] != "invite@r6.opqr.app" || !strings.Contains(msg["subject"], name) {
 			t.Error("unexpected invitation", msg, err)
 		}
-		for _, s := range []string{inviter, to, "r6 Beta", "Google", "조직 관리", "참여", "r6-beta://invitations", ".pkg", "https://github.com/opqrapp/r6/releases"} {
+		for _, s := range []string{inviter, to, "베타 서버", "Google", "조직 관리", "참여", "r6://beta/invitations", ".pkg", "https://github.com/opqrapp/r6/releases"} {
 			if !strings.Contains(msg["text"], s) || !strings.Contains(msg["html"], s) {
 				t.Error("missing invitation detail", s)
 			}
 		}
+		if !strings.Contains(msg["subject"], "베타 서버") || strings.Contains(msg["text"]+msg["html"], "r6-beta://") {
+			t.Error("invitation should use the unified app and name the beta server")
+		}
 		if !strings.Contains(msg["text"], name) || !strings.Contains(msg["html"], "연구 &lt;팀&gt; &amp; 기획") ||
-			strings.Contains(msg["html"], name) || !strings.Contains(msg["html"], `href="r6-beta://invitations"`) {
+			strings.Contains(msg["html"], name) || !strings.Contains(msg["html"], `href="r6://beta/invitations"`) {
 			t.Error("unexpected rendering")
 		}
 		if !strings.Contains(msg["text"], "\n\n> 다음 주 워크숍\n> \n> <자료> & 일정\n\n") ||

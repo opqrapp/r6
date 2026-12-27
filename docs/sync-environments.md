@@ -56,7 +56,7 @@ R6_EMAIL_ENDPOINT=https://r6-beta-email.int.exe.xyz
 R6_EMAIL_ACCOUNT_ID=<계정 ID>
 ```
 
-서버는 `invite@r6.opqr.app`에서 개인별 안내를 보냅니다. 프록시가 Cloudflare 인증을 처리합니다. GitHub와 VM에는 Cloudflare API 토큰을 배포하지 않습니다. 발송이 제한된 주소나 설정이 없는 서버에서도 앱의 초대 목록과 참여·거절은 사용할 수 있습니다. 운영 VM에는 이 베타 설정을 적용하지 않습니다.
+베타 서버는 `invite@r6.opqr.app`에서 통합 r6 앱의 [조직 초대 링크](collaboration.md#조직-초대-링크) `r6://beta/invitations`를 보냅니다. 프록시가 Cloudflare 인증을 처리합니다. GitHub와 VM에는 Cloudflare API 토큰을 배포하지 않습니다. 발송이 제한된 주소나 설정이 없는 서버에서도 앱의 초대 목록과 참여·거절은 사용할 수 있습니다. 운영 VM에는 이 베타 설정을 적용하지 않습니다.
 
 ### 서버 접속 확인
 
