@@ -106,7 +106,7 @@ final class ReceivedInvitation: NSView {
 
     private func respond(_ change: OrganizationChange) {
         guard let sidebar, sidebar.received.contains(self), sidebar.create.isEnabled,
-              sidebar.panel?.controller?.visiblePanel == .organizations,
+              sidebar.panel?.controller?.isPanelVisible(.organizations) == true,
               let library = sidebar.panel?.explorerLibrary, !library.offline,
               library.invitations.contains(invitation) else { return }
         sidebar.panel?.onExplorerAction?(.manage(change))

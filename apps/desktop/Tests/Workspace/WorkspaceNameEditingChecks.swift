@@ -18,9 +18,12 @@ func checkEntryNameEditing(_ directory: URL) async throws {
     let initial = try store.entries()
     window.makeFirstResponder(editor)
     owner.sidebarItem?.isCollapsed = true
+    precondition(owner.visiblePanel == nil)
     owner.newWorkspaceDocument(nil)
+    precondition(sidebar.editing != nil)
     sidebar.editing?.cancel()
-    precondition(owner.visiblePanel == nil && window.firstResponder === editor)
+    precondition(owner.visiblePanel == nil)
+    precondition(window.firstResponder === editor)
     owner.newWorkspaceDocument(nil)
     guard let empty = sidebar.editing, let input = empty.field.currentEditor() as? NSTextView else {
         throw WorkspaceIssue("새 문서 이름 입력란에 포커스가 없습니다.")
@@ -95,6 +98,7 @@ func checkEntryNameEditing(_ directory: URL) async throws {
     }
     moved.cancel()
     try checkLinkInput(owner)
+    checkInlinePanelRestore(owner)
     print("인라인 문서·폴더·사본 생성, 이름 변경, 대상 고정과 링크 입력 통과")
 }
 
@@ -162,4 +166,23 @@ private func checkLinkInput(_ owner: WorkspaceWindow) throws {
     draft.submit()
     complete?(nil)
     precondition(find.linkEditor == nil && find.search.stringValue == "기존 검색")
+}
+
+@MainActor
+private func checkInlinePanelRestore(_ owner: WorkspaceWindow) {
+    let key = SidebarLayoutModel.defaultsKey
+    let saved = UserDefaults.standard.object(forKey: key)
+    defer { UserDefaults.standard.set(saved, forKey: key) }
+    owner.panel.endSearch()
+    owner.movePanel(.settings, to: .full(.left))
+    owner.hidePanel(.pins)
+    owner.editEntryName(.document(nil))
+    precondition(owner.isPanelVisible(.settings) && owner.isPanelVisible(.pins))
+    owner.sidebar.editing?.cancel()
+    precondition(owner.isPanelVisible(.settings) && !owner.isPanelVisible(.pins))
+    owner.editDocumentLink { _, _ in preconditionFailure("취소한 링크를 열었습니다.") }
+    precondition(owner.isPanelVisible(.settings) && owner.panel.isSearching)
+    owner.panel.find.linkEditor?.cancel()
+    precondition(owner.isPanelVisible(.settings) && !owner.panel.isSearching)
+    precondition(owner.sidebarLayout.visible(.right).isEmpty)
 }

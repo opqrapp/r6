@@ -1,6 +1,34 @@
 import AppKit
 
 @MainActor
+func checkOrganizationHeader(_ owner: WorkspaceWindow) throws {
+    let view = owner.panel.organizations
+    owner.window?.contentView?.layoutSubtreeIfNeeded()
+    guard let header = view.create.superview as? SidebarPanelHeader,
+          header.superview === owner.panelHost(.organizations) else { throw SyncFailure.invalid }
+    let originalSize = header.frame.size
+    defer { header.setFrameSize(originalSize) }
+    header.setFrameSize(NSSize(width: SidebarColumn.minimumWidth, height: SidebarColumn.headerHeight))
+    header.layoutSubtreeIfNeeded()
+    guard view.sidebarActions.allSatisfy({ $0.superview === header && header.bounds.contains($0.frame) }),
+          let slot = view.refresh.superview, slot.superview === header,
+          let progress = slot.subviews.compactMap({ $0 as? NSProgressIndicator }).first,
+          header.grip.frame.maxX <= slot.frame.minX, slot.frame.maxX <= view.create.frame.minX,
+          !view.refresh.isHiddenOrHasHiddenAncestor,
+          !view.subviews.contains(where: { $0 is ExplorerHeader }) else {
+        throw WorkspaceIssue("새로 고침과 새 조직 버튼이 조직 관리 제목 줄에 함께 표시되지 않습니다.")
+    }
+    let frame = view.create.frame
+    view.setSaving(true)
+    defer { view.setSaving(false) }
+    header.layoutSubtreeIfNeeded()
+    guard view.refresh.isHidden, !view.create.isEnabled, view.create.frame == frame,
+          !progress.isHiddenOrHasHiddenAncestor, slot.bounds.contains(progress.frame) else {
+        throw WorkspaceIssue("조직 저장 중 새로 고침 자리에 진행 표시가 나타나지 않습니다.")
+    }
+}
+
+@MainActor
 func checkOrganizationTree(_ owner: WorkspaceWindow, library: WorkspaceLibrary,
                            teams: [AccountOrganization]) async throws {
     let view = owner.panel.organizations
@@ -49,14 +77,10 @@ func checkOrganizationTree(_ owner: WorkspaceWindow, library: WorkspaceLibrary,
         }
     }
     try checkOrganizationLabels(view)
-    guard let heading = view.subviews.compactMap({ $0 as? ExplorerHeader }).first else { throw SyncFailure.invalid }
-    heading.performClick(nil)
-    view.layoutSubtreeIfNeeded()
-    guard tree.isHiddenOrHasHiddenAncestor else { throw WorkspaceIssue("제목을 눌러도 조직 명단이 접히지 않습니다.") }
-    heading.performClick(nil)
-    view.layoutSubtreeIfNeeded()
-    guard !tree.isHiddenOrHasHiddenAncestor, tree.isItemExpanded(home) else {
-        throw WorkspaceIssue("조직 관리를 다시 펼치자 개인 조직의 명단이 사라졌습니다.")
+    try checkOrganizationHeader(owner)
+    guard !tree.isHiddenOrHasHiddenAncestor, tree.isItemExpanded(home), view.create.isEnabled,
+          !view.refresh.isHidden else {
+        throw WorkspaceIssue("조직 저장 후 개인 조직의 명단이나 헤더 버튼이 사라졌습니다.")
     }
 
     // Both teams have the same account. Revoking one roster must not affect its other occurrence.

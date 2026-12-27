@@ -66,15 +66,13 @@ enum EntryNameEdit {
 extension WorkspaceWindow {
     func showEntryEditor() {
         editor?.finishComposition()
-        temporarilyRevealed = false
-        sidebarItem?.isCollapsed = false
-        panel.show(.pins)
-        panel.explorer.setOpen(panel.explorer.treeHeader, true)
+        showPanel(.pins)
         window?.contentView?.layoutSubtreeIfNeeded()
     }
 
     func editEntryName(_ edit: EntryNameEdit, in choice: WorkspaceChoice? = nil) {
-        let previous = visiblePanel
+        let restore = panelRestorer(for: .pins)
+        let previousFocus = window?.firstResponder as? NSView
         let previousDocument = currentID
         let original = choice ?? sidebar.active.choice
         let localID = store.id
@@ -101,13 +99,19 @@ extension WorkspaceWindow {
             } catch { draft.showSubmissionError(error) }
         }
         sidebar.editEntry(in: choice, parent: edit.parent, replacing: edit.replacing, editor: draft)
-        guard previous != .pins, sidebar.editing === draft, let cancel = draft.onCancel else { return }
-        draft.onCancel = { [weak self, weak draft] in
+        guard sidebar.editing === draft, let cancel = draft.onCancel else { return }
+        draft.onCancel = { [weak self, weak draft, weak previousFocus] in
+            guard let draft else { return }
             cancel()
-            guard let self, let draft, !draft.cancellingOnBlur, visiblePanel == .pins,
+            guard let self, !draft.cancellingOnBlur, isPanelVisible(.pins),
                   currentID == previousDocument, store.id == localID else { return }
-            if let previous { selectPanel(previous) }
-            else { toggleNavigation(nil) }
+            restore()
+            guard !isPanelVisible(.pins) else { return }
+            if let previousFocus, previousFocus.window === window, !previousFocus.isHiddenOrHasHiddenAncestor {
+                window?.makeFirstResponder(previousFocus)
+            } else {
+                window?.makeFirstResponder(editor)
+            }
         }
     }
 

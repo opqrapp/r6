@@ -20,9 +20,9 @@ extension OrganizationSidebar {
 
     func startInvitation(in group: AccountOrganization) {
         guard composing == nil, canManage(group), canChange(group), let library = panel?.explorerLibrary,
-              panel?.controller?.visiblePanel == .organizations, let window, window.attachedSheet == nil,
+              panel?.controller?.isPanelVisible(.organizations) == true, let window, window.attachedSheet == nil,
               let branch = branch(for: group) else { return }
-        expandList()
+        layoutSubtreeIfNeeded()
         tree.expandItem(branch)
         let start = InvitationStart(group)
         invitationLibrary = library
@@ -50,7 +50,7 @@ extension OrganizationSidebar {
 
     private func sendInvitation(_ email: String, message: String, to group: AccountOrganization,
                                 from popover: InvitationPopover) {
-        guard let panel, panel.controller?.visiblePanel == .organizations,
+        guard let panel, panel.controller?.isPanelVisible(.organizations) == true,
               let library = invitationLibrary, library === panel.explorerLibrary,
               canManage(group), canChange(group), let branch = branch(for: group) else {
             popover.showError("조직과 권한을 확인할 수 없습니다. 목록을 새로 고쳐 주세요.")

@@ -1,5 +1,11 @@
 import AppKit
 
+extension CommentComposer {
+    var mentionChoices: [NSButton] {
+        subviews.compactMap { $0 as? NSButton }.filter { $0.imagePosition == .imageLeading }
+    }
+}
+
 @MainActor
 func checkMemberSelection(_ composer: CommentComposer) {
     let me = UUID().uuidString
@@ -19,8 +25,7 @@ func checkMemberSelection(_ composer: CommentComposer) {
     }
 
     start()
-    let buttons = composer.subviews.compactMap { $0 as? NSStackView }
-        .flatMap { $0.arrangedSubviews.compactMap { $0 as? NSButton } }
+    let buttons = composer.mentionChoices
     precondition(buttons.map(\.title) == [a.email + " · 123456AB", b.email + " · 123456AC"])
     show([b, c, a])
     _ = buttons[1].sendAction(buttons[1].action, to: buttons[1].target)

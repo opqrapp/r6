@@ -7,6 +7,12 @@ enum SidebarLayout {
     static let rowHeight: CGFloat = 22
     static let iconSize: CGFloat = 15
     static let labelOffset: CGFloat = 20
+
+    @MainActor static func popoverEdge(for anchor: NSView) -> NSRectEdge {
+        guard let root = anchor.window?.contentView else { return .minX }
+        let frame = anchor.convert(anchor.bounds, to: root)
+        return frame.midX < root.bounds.midX ? .maxX : .minX
+    }
 }
 
 final class SidebarRowView: NSTableRowView {

@@ -4,12 +4,8 @@ extension WorkspaceWindow {
     /// Keep the current search, options, and result list separate from the pasted URL.
     func editDocumentLink(open: @escaping (DocumentLink, @escaping (Error?) -> Void) -> Void) {
         let find = panel.find
-        let previous = visiblePanel
+        let wasSearching = panel.isSearching
         editor?.finishComposition()
-        if sidebarItem?.isCollapsed == true {
-            temporarilyRevealed = true
-            sidebarItem?.isCollapsed = false
-        }
         panel.beginSearch()
         if let draft = find.linkEditor {
             window?.contentView?.layoutSubtreeIfNeeded()
@@ -23,10 +19,10 @@ extension WorkspaceWindow {
             guard let self, let draft, panel.find.linkEditor === draft else { return }
             panel.find.linkEditor = nil
             guard !draft.cancellingOnBlur, panel.isSearching else { return }
-            if previous == .search {
+            if wasSearching {
                 window?.makeFirstResponder(panel.search)
             } else {
-                panel.show(previous ?? .pins)
+                panel.endSearch()
                 window?.makeFirstResponder(editor)
             }
         }
@@ -43,8 +39,8 @@ extension WorkspaceWindow {
                     draft.showError(error.localizedDescription)
                 } else {
                     panel.find.linkEditor = nil
-                    if previous != .search && panel.isSearching && panel.search.currentEditor() == nil {
-                        panel.show(previous ?? .pins)
+                    if !wasSearching && panel.isSearching && panel.search.currentEditor() == nil {
+                        panel.endSearch()
                     }
                 }
             }

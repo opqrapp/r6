@@ -53,7 +53,7 @@ final class InvitationPopover: NSPopover, NSPopoverDelegate, NSTextFieldDelegate
         clearError()
         delegate = self
         contentSize = card.preferredSize()
-        show(relativeTo: rect, of: view, preferredEdge: .minX)
+        show(relativeTo: rect, of: view, preferredEdge: SidebarLayout.popoverEdge(for: view))
         card.scrollToTop()
         focus(emailField)
     }

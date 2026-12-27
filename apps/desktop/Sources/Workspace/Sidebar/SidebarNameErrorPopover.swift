@@ -41,7 +41,7 @@ final class SidebarNameErrorPopover: NSPopover, NSPopoverDelegate {
                   (editor.field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
             perform()
         }
-        show(relativeTo: anchor, of: editor, preferredEdge: .minX)
+        show(relativeTo: anchor, of: editor, preferredEdge: SidebarLayout.popoverEdge(for: editor))
     }
 
     @objc private func performAction() {
