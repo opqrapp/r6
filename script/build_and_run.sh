@@ -41,14 +41,14 @@ fi
 
 source ./script/stop_app.sh
 
-name="r6 Dev"
+name="파도파도 Dev"
 identifier="com.opqrapp.r6.dev"
 bundle="$PWD/dist/dev/$name.app"
-sync_bundle="$PWD/dist/dev-sync/r6 Dev Sync.app"
+sync_bundle="$PWD/dist/dev-sync/$name Sync.app"
 if [[ $mode == --stop ]]; then
   stop_app "$bundle"
   stop_app "$sync_bundle"
-  stop_app "$PWD/dist/demo/r6 Collaboration Demo.app"
+  stop_app "$PWD/dist/demo/파도파도 Collaboration Demo.app"
   if [[ -f "$dev_git_dir/r6-demo-id" ]]; then
     printf '보존한 데모 데이터 위치\n%s\n' "$HOME/Library/Application Support/$identifier.$(worktree_dev_id demo).sync"
   fi
@@ -96,6 +96,7 @@ scheme=r6-dev
 if [[ $linked_dev == true ]]; then scheme="r6-$(echo "$identifier" | tr '[:upper:]' '[:lower:]')"; fi
 plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes -json "[\"$scheme\"]" "$info"
 plutil -replace CFBundleName -string "$name" "$info"
+plutil -replace CFBundleDisplayName -string "$name" "$info"
 for type in 0 1; do
   plutil -replace "CFBundleDocumentTypes.$type.LSHandlerRank" -string Alternate "$info"
 done
@@ -107,6 +108,8 @@ if [[ $linked_dev == true ]]; then
   codesign --force --sign - "$helper"
 fi
 codesign --force --sign - "$bundle"
+# The reused bundle must advertise changes to its icon to Launch Services.
+touch "$bundle"
 case "$mode" in
   --build) exit ;;
   --debug) exec lldb -- "$binary" ;;

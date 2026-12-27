@@ -60,7 +60,7 @@ final class NavigationSidebar: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
+        NSColor.padoSidebar.setFill()
         dirtyRect.fill()
     }
 

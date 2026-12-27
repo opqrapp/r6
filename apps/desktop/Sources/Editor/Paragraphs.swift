@@ -68,7 +68,8 @@ extension OutlineEditor {
 
     private func attributes(for key: ParagraphKey) -> [NSAttributedString.Key: Any] {
         var result: [NSAttributedString.Key: Any] = [
-            .font: font(for: key.style), .foregroundColor: NSColor.textColor,
+            .font: font(for: key.style),
+            .foregroundColor: key.style == .code ? NSColor.textColor : NSColor.padoInk,
             .paragraphStyle: paragraphStyle(for: key)
         ]
         if key.style == .checked {

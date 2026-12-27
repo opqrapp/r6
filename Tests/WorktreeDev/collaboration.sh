@@ -7,7 +7,7 @@ if [[ $linked_dev != true ]]; then
   echo "추가 워크트리에서 실행하세요." >&2
   exit 1
 fi
-bundle="$PWD/dist/demo/r6 Collaboration Demo.app"
+bundle="$PWD/dist/demo/파도파도 Collaboration Demo.app"
 contents="$bundle/Contents"
 source ./script/stop_app.sh
 stop_app "$bundle"
@@ -29,7 +29,8 @@ cp apps/desktop/Info.plist "$info"
 plutil -replace CFBundleIdentifier -string "$identifier" "$info"
 scheme="r6-$(echo "$identifier" | tr '[:upper:]' '[:lower:]')"
 plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes -json "[\"$scheme\"]" "$info"
-plutil -replace CFBundleName -string "r6 협업 데모" "$info"
+plutil -replace CFBundleName -string "파도파도 협업 데모" "$info"
+plutil -replace CFBundleDisplayName -string "파도파도 협업 데모" "$info"
 plutil -remove CFBundleDocumentTypes "$info"
 plutil -remove UTExportedTypeDeclarations "$info"
 codesign --force --sign - "$contents/Helpers/r6-sync-server" "$contents/Helpers/r6-test-fixture"

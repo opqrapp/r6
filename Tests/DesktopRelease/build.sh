@@ -33,10 +33,10 @@ reject desktop-v1.2.3 1 invalid
 [[ ! -e dist ]]
 
 check_bundle() {
-  local channel=$1 name=r6
+  local channel=$1 name=파도파도
   local tag=desktop-v1.2.3
   if [[ $channel == beta ]]; then tag+=-beta.1; fi
-  rm -rf dist/release/r6.app
+  rm -rf "dist/release/$name.app"
   SPARKLE_PUBLIC_KEY="$key" python3 script/desktop/package.py build "$tag" 42
   local staged="dist/release/$name.staged"
   [[ -d "$staged" && ! -e "dist/release/$name.app" ]]
@@ -76,6 +76,10 @@ PY
   codesign --verify --strict --deep "$channel/$name.app"
   local info="$contents/Info.plist"
   [[ $(plutil -extract CFBundleName raw "$info") == "$name" ]]
+  [[ $(plutil -extract CFBundleDisplayName raw "$info") == "$name" ]]
+  [[ $(plutil -extract CFBundleIconFile raw "$info") == AppIcon.icns ]]
+  cmp apps/desktop/Resources/Brand/AppIcon.icns "$contents/Resources/AppIcon.icns"
+  [[ ! -e "$contents/Resources/Logo.png" ]]
   [[ $(plutil -extract CFBundleIdentifier raw "$info") == "com.opqrapp.r6.prod" ]]
   [[ $(plutil -extract R6ReleaseVersion raw "$info") == "${tag#desktop-v}" ]]
   [[ $(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes raw "$info") == 1 ]]

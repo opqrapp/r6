@@ -71,13 +71,13 @@ struct PaneTabFrame {
 
     func draw(active: Bool, hover: Bool, status: PaneTabStatus) {
         if active || hover {
-            (active ? NSColor.textBackgroundColor : NSColor.quaternaryLabelColor).setFill()
+            (active ? NSColor.padoPaper : NSColor.quaternaryLabelColor).setFill()
             var tab = bounds
             tab.size.height += 10
             NSBezierPath(roundedRect: tab, xRadius: 10, yRadius: 10).fill()
         }
         if !active {
-            NSColor.separatorColor.setFill()
+            NSColor.padoSeparator.setFill()
             CGRect(x: bounds.maxX - 1, y: bounds.midY - 9, width: 1, height: 17).fill()
         }
         switch status {

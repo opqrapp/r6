@@ -85,7 +85,7 @@ struct AppStorage: Sendable {
             relative.last?.lowercased().hasSuffix(".r6workspace") == true
         let inside = relative.count >= 3 && relative.dropFirst().first == area.rawValue
         guard owner == id.lowercased(), inside || legacy else {
-            throw WorkspaceIssue("이 파일은 해당 버전의 r6에서 열어 주세요.")
+            throw WorkspaceIssue("이 파일은 해당 버전의 \(AppChannel.productName)에서 열어 주세요.")
         }
         return true
     }

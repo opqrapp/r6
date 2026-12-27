@@ -34,7 +34,7 @@ class SidebarCell: NSTableCellView {
         more.image = Self.icon("ellipsis")
         more.isBordered = false
         more.imagePosition = .imageOnly
-        more.contentTintColor = .secondaryLabelColor
+        more.contentTintColor = .padoSecondary
         more.target = self
         more.action = #selector(showMenu)
         more.isHidden = true
@@ -76,10 +76,10 @@ class SidebarCell: NSTableCellView {
 
     func showLabel(_ title: String, symbol: String) {
         imageView?.image = Self.icon(symbol)
-        imageView?.contentTintColor = .secondaryLabelColor
+        imageView?.contentTintColor = .padoSecondary
         textField?.stringValue = title
         textField?.font = .r6Font(ofSize: 13)
-        textField?.textColor = .labelColor
+        textField?.textColor = .padoInk
         textField?.lineBreakMode = .byTruncatingMiddle
         toolTip = title
         setAccessibilityLabel(title)
@@ -91,7 +91,7 @@ class SidebarCell: NSTableCellView {
         let shared = access?.isDirectShare == true
         let symbol = shared ? "person.2" : (current ? "square.3.layers.3d.top.filled" : "square.3.layers.3d")
         imageView?.image = Self.icon(symbol)
-        imageView?.contentTintColor = current ? .controlAccentColor : .secondaryLabelColor
+        imageView?.contentTintColor = current ? .padoInk : .padoSecondary
         var details = [name]
         if shared, let access {
             details.append(access.documentID == nil ? "공유받은 워크스페이스" : "공유받은 문서")
@@ -106,7 +106,7 @@ class SidebarCell: NSTableCellView {
         textField?.stringValue = name
         textField?.lineBreakMode = .byTruncatingTail
         textField?.font = .r6Font(ofSize: 13)
-        textField?.textColor = .labelColor
+        textField?.textColor = .padoInk
         toolTip = details.joined(separator: " · ")
         setAccessibilityLabel(toolTip)
         needsLayout = true
@@ -116,7 +116,7 @@ class SidebarCell: NSTableCellView {
         imageView?.image = nil
         textField?.stringValue = notice.text
         textField?.lineBreakMode = .byTruncatingTail
-        textField?.textColor = notice.failed ? .systemRed : .secondaryLabelColor
+        textField?.textColor = notice.failed ? .systemRed : .padoSecondary
         textField?.font = .r6Font(ofSize: 12)
         toolTip = notice.text
         setAccessibilityLabel(notice.text)
@@ -124,7 +124,7 @@ class SidebarCell: NSTableCellView {
     }
 
     func show(_ entry: WorkspaceEntry, current: Bool) {
-        textField?.textColor = .labelColor
+        textField?.textColor = .padoInk
         needsLayout = true
         let symbol: String
         switch entry.kind {
@@ -137,7 +137,7 @@ class SidebarCell: NSTableCellView {
             else { symbol = "doc" }
         }
         imageView?.image = Self.icon(symbol)
-        imageView?.contentTintColor = current ? .controlAccentColor : .secondaryLabelColor
+        imageView?.contentTintColor = current ? .padoInk : .padoSecondary
         textField?.stringValue = entry.name
         textField?.lineBreakMode = .byTruncatingTail
         textField?.font = .r6Font(ofSize: 13, weight: current ? .semibold : .regular)

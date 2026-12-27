@@ -23,7 +23,7 @@ final class ExplorerDivider: ExplorerHandle {
     override func draw(_ dirtyRect: NSRect) {
         let active = hover || focused || origin != nil
         let height: CGFloat = active ? 3 : 1
-        (active ? NSColor.controlAccentColor : NSColor.separatorColor).setFill()
+        (active ? NSColor.controlAccentColor : NSColor.padoSeparator).setFill()
         bounds.insetBy(dx: 0, dy: (bounds.height - height) / 2).fill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: max(0, (bounds.width - 24) / 2), dy: (bounds.height - 3) / 2),
                      xRadius: 1.5, yRadius: 1.5).fill()

@@ -3,12 +3,14 @@ import Foundation
 enum AppChannel: String, CaseIterable, Sendable {
     case dev, beta, prod
 
+    static let productName = "파도파도"
+
     static let current: AppChannel = {
         // Command-line tests run outside an app bundle.
         guard let id = Bundle.main.bundleIdentifier else { return .dev }
         if WorktreeProfile.current != nil { return .dev }
         guard let channel = allCases.first(where: { $0.bundleIdentifier == id }) else {
-            preconditionFailure("알 수 없는 r6 앱 식별자입니다. \(id)")
+            preconditionFailure("알 수 없는 \(productName) 앱 식별자입니다. \(id)")
         }
         return channel
     }()
@@ -17,9 +19,9 @@ enum AppChannel: String, CaseIterable, Sendable {
 
     var name: String {
         switch self {
-        case .dev: WorktreeProfile.current?.name ?? "r6 Dev"
-        case .beta: "r6 Beta"
-        case .prod: "r6"
+        case .dev: WorktreeProfile.current?.name ?? (Self.productName + " Dev")
+        case .beta: Self.productName + " Beta"
+        case .prod: Self.productName
         }
     }
 

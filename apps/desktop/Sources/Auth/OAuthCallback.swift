@@ -118,7 +118,7 @@ final class OAuthCallback {
     private func reply(_ connection: NWConnection, result: Result<String, Error>?) {
         connections.removeValue(forKey: ObjectIdentifier(connection))
         let status = result == nil ? "400 Bad Request" : "200 OK"
-        let body = result == nil ? "로그인 요청을 확인할 수 없습니다." : "이 탭을 닫고 r6로 돌아가세요."
+        let body = result == nil ? "로그인 요청을 확인할 수 없습니다." : "이 탭을 닫고 \(AppChannel.productName)로 돌아가세요."
         let response = "HTTP/1.1 \(status)\r\nConnection: close\r\nCache-Control: no-store\r\n" +
             "Content-Type: text/plain; charset=utf-8\r\nReferrer-Policy: no-referrer\r\n" +
             "Content-Length: \(body.utf8.count)\r\n\r\n" + body

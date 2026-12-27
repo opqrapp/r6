@@ -115,10 +115,11 @@ final class ExplorerHeader: ExplorerHandle {
         label = NSTextField(labelWithString: title)
         super.init(frame: .zero)
         label.font = .r6Font(ofSize: 12, weight: .semibold)
+        label.textColor = .padoSecondary
         label.lineBreakMode = .byTruncatingTail
         label.setAccessibilityElement(false)
         disclosure.symbolConfiguration = .init(pointSize: 10, weight: .medium)
-        disclosure.contentTintColor = .secondaryLabelColor
+        disclosure.contentTintColor = .padoSecondary
         disclosure.setAccessibilityElement(false)
         move.target = self
         move.action = #selector(movePane)
@@ -139,7 +140,7 @@ final class ExplorerHeader: ExplorerHandle {
         button.isBordered = false
         button.imagePosition = .imageOnly
         button.symbolConfiguration = .init(pointSize: 11, weight: .medium)
-        button.contentTintColor = .secondaryLabelColor
+        button.contentTintColor = .padoSecondary
         button.refusesFirstResponder = true
         return button
     }
@@ -183,7 +184,7 @@ final class ExplorerHeader: ExplorerHandle {
 
     override func draw(_ dirtyRect: NSRect) {
         if hover {
-            NSColor.labelColor.withAlphaComponent(0.05).setFill()
+            NSColor.padoInk.withAlphaComponent(0.05).setFill()
             bounds.fill()
         }
         if focused {

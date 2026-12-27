@@ -5,7 +5,7 @@ final class AuthLoginWindow: NSObject, NSWindowDelegate {
     var action: (() -> Void)?
     var cancel: (() -> Void)?
     private let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 424, height: 314),
+        contentRect: NSRect(x: 0, y: 0, width: 424, height: 262),
         styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
     private let button = NSButton(title: "Google로 계속하기", target: nil, action: nil)
     private let server = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -30,11 +30,10 @@ final class AuthLoginWindow: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.delegate = self
-        let logo = NSTextField(labelWithString: "r6")
-        logo.font = .r6Font(ofSize: 42, weight: .bold)
-        logo.textColor = .controlAccentColor
+        window.backgroundColor = .padoChrome
         let title = NSTextField(labelWithString: "워크스페이스에 로그인")
         title.font = .r6Font(ofSize: 21, weight: .semibold)
+        title.textColor = .padoInk
         let subtitle = serverPicker(fallback: name)
         button.controlSize = .large
         button.bezelStyle = .push
@@ -45,13 +44,13 @@ final class AuthLoginWindow: NSObject, NSWindowDelegate {
         progress.style = .spinning
         progress.controlSize = .small
         progress.isDisplayedWhenStopped = false
-        status.textColor = .secondaryLabelColor
+        status.textColor = .padoSecondary
         status.alignment = .center
         status.maximumNumberOfLines = 3
         status.font = .r6Font(ofSize: 12)
         let feedback = NSStackView(views: [progress, status])
         feedback.spacing = 6
-        let body = NSStackView(views: [logo, title, subtitle, button, feedback])
+        let body = NSStackView(views: [title, subtitle, button, feedback])
         body.orientation = .vertical
         body.alignment = .centerX
         body.spacing = 7
@@ -62,7 +61,7 @@ final class AuthLoginWindow: NSObject, NSWindowDelegate {
             view.addSubview(body)
             NSLayoutConstraint.activate([
                 body.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                body.topAnchor.constraint(equalTo: view.topAnchor, constant: 37),
+                body.topAnchor.constraint(equalTo: view.topAnchor, constant: 44),
                 button.widthAnchor.constraint(equalToConstant: 188),
                 button.heightAnchor.constraint(equalToConstant: 44),
                 subtitle.widthAnchor.constraint(lessThanOrEqualToConstant: 355),
@@ -76,7 +75,7 @@ final class AuthLoginWindow: NSObject, NSWindowDelegate {
     private func serverPicker(fallback name: String) -> NSView {
         guard SyncServer.canChoose, let current = SyncServer.current else {
             let subtitle = NSTextField.r6Label(name)
-            subtitle.textColor = .secondaryLabelColor
+            subtitle.textColor = .padoSecondary
             subtitle.lineBreakMode = .byTruncatingMiddle
             subtitle.maximumNumberOfLines = 1
             return subtitle

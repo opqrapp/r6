@@ -101,7 +101,7 @@ def sign(tag, number):
                        input=key + "\n", text=True, check=True)
 
     channel, _, _ = parse_tag(tag)
-    app = RELEASE / "r6.app"
+    app = RELEASE / "파도파도.app"
     if PREVIOUS_PROD.exists():
         sparkle("sign_update", "--verify", PREVIOUS_PROD)
     # generate_appcast scans every package in its input. Keep the installer out of the feed.

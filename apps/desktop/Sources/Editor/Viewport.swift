@@ -17,7 +17,7 @@ extension OutlineEditor {
         // The night writing surface keeps its green tint even when macOS is already dark.
         let paper = AppSettings.nightTheme
             ? NSColor(srgbRed: 25 / 255, green: 33 / 255, blue: 29 / 255, alpha: 1)
-            : NSColor.textBackgroundColor
+            : NSColor.padoPaper
         backgroundColor = paper
         enclosingScrollView?.backgroundColor = paper
     }

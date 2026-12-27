@@ -11,7 +11,7 @@ struct WorktreeProfile: Sendable {
         if AppChannel.allCases.contains(where: { $0.bundleIdentifier == id }) { return nil }
         guard let mode = mode(for: id),
               let name = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String, !name.isEmpty else {
-            throw WorkspaceIssue("알 수 없는 r6 앱 식별자입니다. \(id)")
+            throw WorkspaceIssue("알 수 없는 \(AppChannel.productName) 앱 식별자입니다. \(id)")
         }
         return try WorktreeProfile(name: name, mode: mode, bundle: bundle.bundleURL)
     }

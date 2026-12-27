@@ -49,7 +49,7 @@ struct RowLayout {
     }
 
     func drawHover() {
-        NSColor.labelColor.withAlphaComponent(0.14).setFill()
+        NSColor.padoInk.withAlphaComponent(0.14).setFill()
         NSBezierPath(ovalIn: hoverCircle).fill()
         if parent && !focused { drawDisclosure(at: handle.midX - 15) }
     }
@@ -65,7 +65,7 @@ struct RowLayout {
         }
         sign.lineCapStyle = .round
         sign.lineWidth = 1.5
-        NSColor.secondaryLabelColor.setStroke()
+        NSColor.padoSecondary.setStroke()
         sign.stroke()
     }
 
@@ -88,7 +88,7 @@ struct RowLayout {
         path.lineCapStyle = .round
         path.lineJoinStyle = .round
         path.lineWidth = 1.4
-        NSColor.labelColor.setStroke()
+        NSColor.padoInk.setStroke()
         path.stroke()
     }
 
@@ -110,14 +110,14 @@ struct RowLayout {
             guides.move(to: CGPoint(x: x, y: y + 10))
             guides.line(to: CGPoint(x: x, y: bottom))
         }
-        NSColor.labelColor.withAlphaComponent(0.12).setStroke()
+        NSColor.padoSeparator.setStroke()
         guides.stroke()
 
         if focused {
             if parent { drawDisclosure(at: x) }
             if let backArrowCenter { drawBackArrow(at: backArrowCenter) }
         } else {
-            NSColor.labelColor.withAlphaComponent(collapsed ? 0.9 : 0.58).setFill()
+            (collapsed ? NSColor.padoInk : NSColor.padoSecondary).setFill()
             NSBezierPath(ovalIn: handle.insetBy(dx: 7.5, dy: 7.5)).fill()
         }
     }

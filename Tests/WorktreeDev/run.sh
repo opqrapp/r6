@@ -7,6 +7,7 @@ trap 'find "$fixture" -depth -delete' EXIT
 mkdir -p "$fixture"/{script,bin,apps/desktop,apps/server}
 cp script/{build_and_run,dev_worktree,server,stop_app,swift_sources}.sh "$fixture/script/"
 cp apps/desktop/Info.plist "$fixture/apps/desktop/"
+cp -R apps/desktop/Resources "$fixture/apps/desktop/"
 mkdir -p "$fixture/apps/desktop/Sources/Auth"
 cp apps/desktop/Sources/Auth/GoogleSignIn.png "$fixture/apps/desktop/Sources/Auth/"
 mkdir -p "$fixture/apps/desktop/Vendor"
@@ -67,14 +68,19 @@ value() {
 }
 
 build=./script/build_and_run.sh
-dev="$PWD/dist/dev/r6 Dev.app"
-sync="$PWD/dist/dev-sync/r6 Dev Sync.app"
+dev="$PWD/dist/dev/파도파도 Dev.app"
+sync="$PWD/dist/dev-sync/파도파도 Dev Sync.app"
 expect_rejection "$build" --build --with-sync
 expect_rejection "$build" --stop
 mkdir -p "$dev/Contents/Resources"
-touch "$dev/Contents/Resources/Prism.js" "$dev/Contents/Resources/Prism-LICENSE.txt"
+touch "$dev/Contents/Resources/Logo.png" "$dev/Contents/Resources/Prism.js" "$dev/Contents/Resources/Prism-LICENSE.txt"
 "$build" --build
 [[ $(value "$dev" CFBundleIdentifier) == com.opqrapp.r6.dev ]]
+[[ $(value "$dev" CFBundleName) == "파도파도 Dev" ]]
+[[ $(value "$dev" CFBundleDisplayName) == "파도파도 Dev" ]]
+[[ $(value "$dev" CFBundleIconFile) == AppIcon.icns ]]
+cmp apps/desktop/Resources/Brand/AppIcon.icns "$dev/Contents/Resources/AppIcon.icns"
+[[ ! -e "$dev/Contents/Resources/Logo.png" ]]
 [[ $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes) == 1 ]]
 [[ $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes.0) == r6-dev ]]
 for type in 0 1; do
@@ -110,14 +116,15 @@ expect_rejection "$build" --with-sync --stop
 "$build" --build
 id="com.opqrapp.r6.dev.$(cat first/r6-dev-id)"
 [[ $(value "$dev" CFBundleIdentifier) == "$id" ]]
-[[ $(value "$dev" CFBundleName) == "r6 Dev · ${PWD##*/}" ]]
+[[ $(value "$dev" CFBundleName) == "파도파도 Dev · ${PWD##*/}" ]]
 [[ -f "$dev/Contents/Helpers/r6-sync-server" ]]
 "$build" --with-sync --build
 [[ $(value "$sync" CFBundleIdentifier) == "$id.sync" ]]
 [[ $(value "$sync" CFBundleURLTypes.0.CFBundleURLSchemes.0) != $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes.0) ]]
-[[ $(value "$sync" CFBundleName) == "r6 Dev Sync · ${PWD##*/}" ]]
+[[ $(value "$sync" CFBundleName) == "파도파도 Dev Sync · ${PWD##*/}" ]]
 [[ $(tail -n 2 signed) == "$sync/Contents/Helpers/r6-sync-server"$'\n'"$sync" ]]
 for bundle in "$dev" "$sync"; do
+  [[ $(value "$bundle" CFBundleDisplayName) == "$(value "$bundle" CFBundleName)" ]]
   [[ $(value "$bundle" CFBundleURLTypes.0.CFBundleURLSchemes) == 1 ]]
   [[ $(value "$bundle" CFBundleURLTypes.0.CFBundleURLSchemes.0) != r6-dev ]]
   for type in 0 1; do
@@ -125,23 +132,29 @@ for bundle in "$dev" "$sync"; do
   done
 done
 
-# Mimic a running app in each bundle and a third one in another checkout.
+# Launch Services can decompose Hangul in both the checkout and the app name.
 cat > bin/ps <<'EOF'
 #!/bin/bash
-echo "  41 $PWD/other/dist/dev/r6 Dev.app/Contents/MacOS/r6"
+echo "  41 $PWD/other/dist/dev/파도파도 Dev.app/Contents/MacOS/r6"
 for app in dist/*/*.app; do
-  if [[ -f "$app/active" ]]; then echo "  42 $PWD/$app/Contents/MacOS/r6"; fi
+  [[ -f "$app/active" ]] || continue
+  echo "  42 $PWD/$app/Contents/MacOS/r6" | iconv -f UTF-8 -t UTF-8-MAC
+  echo "  43 $PWD/$app/Contents/Helpers/r6-sync-server" | iconv -f UTF-8 -t UTF-8-MAC
 done
 EOF
 chmod +x bin/ps
-demo="dist/demo/r6 Collaboration Demo.app"
-mkdir -p "$demo"
+demo="dist/demo/파도파도 Collaboration Demo.app"
+legacy="$PWD/dist/dev/r6 Dev.app"
+mkdir -p "$demo" "$legacy"
 source ./script/dev_worktree.sh
 demo_id="com.opqrapp.r6.dev.$(worktree_dev_id demo).sync"
 [[ "$demo_id" != "$id.sync" && "$demo_id" == "com.opqrapp.r6.dev.$(worktree_dev_id demo).sync" ]]
-touch "$dev/active" "$sync/active" "$demo/active"
+touch "$dev/active" "$legacy/active" "$sync/active" "$demo/active"
+source ./script/stop_app.sh
+[[ $(binary_pids "$dev/Contents/MacOS/r6") == 42 ]]
+[[ $(binary_pids "$dev/Contents/Helpers/r6-sync-server") == 43 ]]
 "$build" --stop > stopped
-[[ $(cat terminated) == "$dev"$'\n'"$sync"$'\n'"$demo" ]]
+[[ $(cat terminated) == "$dev"$'\n'"$legacy"$'\n'"$sync"$'\n'"$demo" ]]
 grep -Fxq "$HOME/Library/Application Support/$demo_id" stopped
 grep -Fxq "$HOME/Library/Application Support/$id" stopped
 grep -Fxq "$HOME/Library/Application Support/$id.sync" stopped

@@ -56,23 +56,22 @@ final class SidebarRowView: NSTableRowView {
         needsDisplay = true
     }
 
+    private var highlight: NSBezierPath {
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 1), xRadius: 5, yRadius: 5)
+    }
+
     override func drawBackground(in dirtyRect: NSRect) {
         super.drawBackground(in: dirtyRect)
-        if current {
-            NSColor.controlAccentColor.withAlphaComponent(0.14).setFill()
-            bounds.fill()
-            NSColor.controlAccentColor.setFill()
-            bounds.divided(atDistance: 2, from: .minXEdge).slice.fill()
-        } else if hovered {
-            NSColor.labelColor.withAlphaComponent(0.06).setFill()
-            bounds.fill()
+        if current || hovered {
+            (current ? NSColor.padoSelection : NSColor.padoInk.withAlphaComponent(0.06)).setFill()
+            highlight.fill()
         }
         guard let tree, tree.showsGuides, let cell = sidebarCell else { return }
         let start = SidebarLayout.disclosureX
         let step = SidebarLayout.indent
         let left = start + max(0, floor((dirtyRect.minX - start) / step)) * step
         let end = min(dirtyRect.maxX, cell.frame.minX - SidebarLayout.leading + start)
-        NSColor.separatorColor.setFill()
+        NSColor.padoSeparator.setFill()
         for x in stride(from: left, to: end, by: step) {
             NSRect(x: x, y: 0, width: 1, height: bounds.height).fill()
         }
@@ -83,6 +82,6 @@ final class SidebarRowView: NSTableRowView {
         let focus = tree?.hasFocus ?? isEmphasized
         guard focus || (tree != nil && !current) else { return }
         (focus ? NSColor.controlAccentColor : .tertiaryLabelColor).setStroke()
-        NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
+        highlight.stroke()
     }
 }

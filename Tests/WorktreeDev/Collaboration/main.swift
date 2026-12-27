@@ -74,7 +74,7 @@ final class CollaborationDemo: NSObject, NSApplicationDelegate {
     }
 
     private func start() async throws {
-        guard let profile = try WorktreeProfile.startup.get(), profile.name == "r6 협업 데모" else {
+        guard let profile = try WorktreeProfile.startup.get(), profile.name == "파도파도 협업 데모" else {
             throw AccountError.configuration
         }
         let owner = try await account("mina", profile: profile)
@@ -173,7 +173,7 @@ final class CollaborationDemo: NSObject, NSApplicationDelegate {
         }
         controllers.append(controller)
         guard let window = controller.window, let screen = NSScreen.main else { throw SyncFailure.invalid }
-        window.title = library.profile.email + "  ·  r6 협업 데모"
+        window.title = library.profile.email + "  ·  파도파도 협업 데모"
         let bounds = screen.visibleFrame.insetBy(dx: 8, dy: 24)
         let width = max(630, min(920, floor(bounds.width / 2) - 4))
         let height = min(700, bounds.height)
