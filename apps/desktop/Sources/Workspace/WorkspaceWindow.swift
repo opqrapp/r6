@@ -26,6 +26,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     var paneLayout = PaneLayout()
     let paneView = WorkspacePaneView()
     private(set) var paneNames = [String: String]()
+    private(set) var paneEntries = [String: WorkspaceEntry]()
     var importing = false
     var onRevokedImport: (() -> Void)?
     var current: DocumentSession? { paneLayout.activePane.flatMap { panes.contents[$0]?.session } }
@@ -144,8 +145,12 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     private func refreshChrome(selectID: String?) {
         let documents = entries.lazy.filter { $0.kind == .document }
         paneNames = Dictionary(uniqueKeysWithValues: documents.map { ($0.id, $0.name) })
+        paneEntries = Dictionary(uniqueKeysWithValues: entries.lazy.map { ($0.id, $0) })
         for session in panes.sessions { session.editor.refreshPageTitles(paneNames) }
-        if current != nil { paneView.render(in: self) }
+        if current != nil {
+            paneView.render(in: self)
+            updateStatus()
+        }
         if selectID != nil { panel.list.deselectAll(nil) }
         if !store.hasPendingWrite { updateNavigation() }
         findContentChanged()

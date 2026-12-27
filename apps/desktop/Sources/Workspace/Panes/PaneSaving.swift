@@ -4,9 +4,32 @@ import AppKit
 final class PaneSaves {
     var tasks = [String: Task<Void, Never>]()
     var failures = [String: Error]()
+    private(set) var delayed = Set<String>()
+    private var indicators = [String: Task<Void, Never>]()
+
+    // A pending write may outlive its original tab or be followed by another pending edit.
+    func watch(_ session: DocumentSession, in panes: WorkspacePanes) {
+        let id = session.id
+        guard indicators[id] == nil, !delayed.contains(id), failures[id] == nil else { return }
+        indicators[id] = Task { [weak self, weak panes, weak session] in
+            do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            indicators[id] = nil
+            guard let session, session.dirty, let primary = panes?.primary,
+                  panes?.session(for: id) === session else { return }
+            delayed.insert(id)
+            for owner in primary.paneWindows { owner.updateStatus() }
+        }
+    }
+
+    func clearDelay(_ id: String) {
+        indicators.removeValue(forKey: id)?.cancel()
+        delayed.remove(id)
+    }
 
     func cancel(_ id: String) {
         tasks.removeValue(forKey: id)?.cancel()
+        clearDelay(id)
     }
 }
 
@@ -14,6 +37,7 @@ extension WorkspaceWindow {
     func scheduleAutosave(_ session: DocumentSession) {
         let id = session.id
         guard saves.tasks[id] == nil else { return }
+        saves.watch(session, in: panes)
         for owner in paneWindows { owner.updateStatus() }
         let shared = collaboration.access != nil && !syncUI.paused
         // The scheduling window may be gone by the time the tab reaches its destination.
@@ -45,6 +69,7 @@ extension WorkspaceWindow {
     }
 
     private func recordFailure(_ error: Error, id: String) {
+        saves.clearDelay(id)
         saves.failures[id] = error
         for owner in paneWindows {
             owner.updateStatus()
@@ -82,6 +107,7 @@ extension WorkspaceWindow {
     }
 
     func didSave(_ session: DocumentSession) {
+        if !session.dirty { saves.clearDelay(session.id) }
         let recovered = saves.failures.removeValue(forKey: session.id) != nil
         for owner in paneWindows {
             owner.recordRevision(session)

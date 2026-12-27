@@ -41,7 +41,7 @@ extension WorkspaceRow {
     }
 }
 
-private extension Dictionary where Key == String, Value == WorkspaceEntry {
+extension Dictionary where Key == String, Value == WorkspaceEntry {
     func navigationPath(_ id: String?) -> String {
         var parts: [String] = []
         var parent = id
@@ -52,7 +52,7 @@ private extension Dictionary where Key == String, Value == WorkspaceEntry {
         return parts.reversed().joined(separator: "  ›  ")
     }
 
-    func document(_ id: String) -> SidebarDestination? {
+    fileprivate func document(_ id: String) -> SidebarDestination? {
         guard let entry = self[id], entry.kind == .document else { return nil }
         return SidebarDestination(target: .document(id), documentID: id, title: entry.name,
                                   path: navigationPath(entry.parent))
