@@ -48,7 +48,7 @@ func checkPaneBreadcrumbs() throws {
     precondition(path.star.toolTip == "둘째 날 가지를 즐겨찾기에 추가")
     path.star.performClick(nil)
     precondition(owner.navigation.pins == [.document(doc.id), .branch(rows[3].id)])
-    precondition(owner.panel.explorer.star.toolTip == "즐겨찾기에서 제거")
+    precondition(owner.panel.favorites.toggle.toolTip == "즐겨찾기에서 제거")
     owner.performPaneAction(.split(a, .right))
     let b = owner.paneLayout.activePane!
     let right = owner.editor!

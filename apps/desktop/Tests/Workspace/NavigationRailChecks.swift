@@ -5,21 +5,19 @@ func checkNavigationRail(_ controller: WorkspaceWindow) {
     let window = controller.window!
     let rail = controller.rail
     let panel = controller.panel
-    let buttons = [rail.explorer, rail.search, rail.organizations, rail.comments, rail.settings]
-    precondition(rail.subviews.filter { $0 is NSButton }.count == buttons.count)
+    let buttons = [rail.explorer, rail.favorites, rail.search, rail.organizations, rail.comments, rail.settings]
+    precondition(rail.left.buttons.isEmpty && rail.right.buttons == buttons)
     precondition(rail.organizations.image != nil && !rail.organizations.isEnabled)
     precondition(rail.settings.image != nil && rail.settings.isEnabled)
     precondition(rail.comments.image != nil && rail.comments.isEnabled)
-    let highlight = rail.subviews.compactMap { $0 as? NSBox }.first { $0.boxType == .custom }!
     let selection = controller.editor!.selectedRange()
-    func checkActive(_ active: NSButton?) {
+    func checkActive(_ active: SidebarButton?) {
         window.contentView?.layoutSubtreeIfNeeded()
         precondition(controller.sidebarItem?.isCollapsed == (active == nil))
-        precondition(highlight.isHidden == (active == nil))
-        if let active { precondition(highlight.frame == active.frame) }
-        precondition(rail.comments.frame.minY > rail.organizations.frame.maxY)
-        precondition(rail.settings.frame.minY > rail.comments.frame.maxY)
-        precondition(rail.settings.frame.maxY == rail.bounds.maxY - 6)
+        precondition(controller.sidebarModes(.left).isEmpty)
+        precondition(controller.sidebarModes(.right) == active.map { [$0.mode] } ?? [])
+        precondition(rail.right.iconBounds.width == CGFloat(buttons.count) * 30)
+        precondition(rail.right.bounds.height == 28)
         for button in buttons {
             precondition(button.state == (button === active ? .on : .off))
             precondition(!button.isHiddenOrHasHiddenAncestor && !button.visibleRect.isEmpty)
@@ -28,14 +26,28 @@ func checkNavigationRail(_ controller: WorkspaceWindow) {
 
     checkActive(rail.explorer)
     let frames = buttons.map { $0.convert($0.bounds, to: nil) }
-    precondition(frames[0].minY >= frames[1].maxY && frames[1].minY >= frames[2].maxY)
-    precondition(panel.convert(panel.bounds, to: nil).maxX <= rail.convert(rail.bounds, to: nil).minX)
+    for (before, after) in zip(frames, frames.dropFirst()) {
+        precondition(before.maxX <= after.minX && before.minY == after.minY)
+    }
+    precondition(panel.convert(panel.bounds, to: nil).minY >= frames[0].maxY)
+    func checkContent(_ view: NSView) {
+        let body = panel.bounds.divided(atDistance: SidebarColumn.headerHeight, from: .minYEdge).remainder
+        precondition(view.superview === panel && view.frame == body)
+    }
     let width = controller.detail.bounds.width
+    rail.favorites.performClick(nil)
+    checkActive(rail.favorites)
+    checkContent(panel.favorites)
+    precondition(panel.tree.isHidden && !panel.favorites.isHidden)
+    rail.explorer.performClick(nil)
+    checkActive(rail.explorer)
+    checkContent(panel.tree)
+    precondition(panel.favorites.isHidden && !panel.tree.isHidden)
     rail.comments.performClick(nil)
     checkActive(rail.comments)
     let comments = controller.commentUI.panel
-    precondition(comments.superview === panel && comments.frame == panel.bounds)
-    precondition(panel.explorer.isHidden && panel.find.isHidden && panel.organizations.isHidden && panel.settings.isHidden)
+    checkContent(comments)
+    precondition(panel.tree.isHidden && panel.find.isHidden && panel.organizations.isHidden && panel.settings.isHidden)
     precondition(controller.detail.bounds.width == width && !comments.isHidden)
     controller.quickMove(nil)
     checkActive(rail.search)
@@ -54,7 +66,7 @@ func checkNavigationRail(_ controller: WorkspaceWindow) {
     precondition(comments.isHidden)
     rail.explorer.performClick(nil)
     checkActive(rail.explorer)
-    precondition(comments.isHidden && !panel.explorer.isHidden)
+    precondition(comments.isHidden && !panel.tree.isHidden)
     rail.explorer.performClick(nil)
     checkActive(nil)
     precondition(controller.detail.bounds.width > width)
@@ -70,11 +82,12 @@ func checkNavigationRail(_ controller: WorkspaceWindow) {
     checkActive(rail.search)
     rail.explorer.performClick(nil)
     checkActive(rail.explorer)
-    precondition(panel.mode == .pins && panel.search.isHidden && !controller.temporarilyRevealed)
+    precondition(controller.isPanelVisible(.pins) && panel.search.isHidden && !controller.temporarilyRevealed)
     rail.settings.performClick(nil)
     checkActive(rail.settings)
-    precondition(!panel.settings.isHidden && panel.settings.frame == panel.bounds)
-    precondition(panel.explorer.isHidden && panel.find.isHidden && panel.organizations.isHidden)
+    precondition(!panel.settings.isHidden)
+    checkContent(panel.settings)
+    precondition(panel.tree.isHidden && panel.find.isHidden && panel.organizations.isHidden)
     precondition(window.firstResponder === controller.editor)
     let size = window.contentView!.bounds.size
     window.setContentSize(NSSize(width: size.width, height: size.height + 100))
@@ -93,6 +106,138 @@ func checkNavigationRail(_ controller: WorkspaceWindow) {
     checkActive(rail.settings)
     rail.explorer.performClick(nil)
     checkActive(rail.explorer)
-    precondition(panel.settings.isHidden && !panel.explorer.isHidden)
+    precondition(panel.settings.isHidden && !panel.tree.isHidden)
     precondition(!panel.tree.isHidden && controller.editor?.selectedRange() == selection)
+}
+
+@MainActor
+func checkSidebarStrips() throws {
+    checkSidebarIconTint()
+    let key = SidebarLayoutModel.defaultsKey
+    let saved = UserDefaults.standard.object(forKey: key)
+    defer { UserDefaults.standard.set(saved, forKey: key) }
+    SidebarLayoutModel().save()
+    let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try WorkspaceStore(url: directory, create: true)
+    defer { clearNavigationHistory(store) }
+    _ = try store.create(.document, name: "사이드바 아이콘", parent: nil)
+    let owner = WorkspaceWindow(store: store)
+    try owner.start()
+    let window = owner.window!
+    defer { window.close() }
+    window.setContentSize(NSSize(width: 630, height: 740))
+    let root = window.contentView!
+    let rail = owner.rail
+    let right = rail.right
+    let left = rail.left
+    window.subtitle = String(repeating: "문서 저장 상태 ", count: 20)
+    let glyph = owner.detail.status.symbolConfiguration
+    precondition(glyph != nil && owner.syncUI.button.symbolConfiguration == glyph)
+    func checkSpace(_ strip: SidebarIconStrip, icons: Int) {
+        root.layoutSubtreeIfNeeded()
+        precondition(strip.buttons.count == icons && strip.bounds.height == 28)
+        precondition(strip.subviews.compactMap { $0 as? NSButton }.count == icons)
+        let area = strip.iconBounds
+        let line = strip.innerDivider
+        precondition(area.width == CGFloat(icons * 30))
+        let frame = strip.convert(strip.bounds, to: root)
+        precondition(frame.isEmpty || root.bounds.contains(frame))
+        for other in [owner.detail.status, owner.syncUI.button, owner.detail.notice] where !other.isHidden {
+            precondition(!frame.intersects(other.convert(other.bounds, to: root)))
+        }
+        if icons == 0 {
+            precondition(line == .zero)
+            return
+        }
+        precondition(!line.isEmpty && strip.bounds.contains(line) && strip.bounds.contains(area))
+        precondition(strip === left ? line.minX >= area.maxX : line.maxX <= area.minX)
+        for (i, button) in strip.buttons.enumerated() {
+            precondition(button.owner === owner && button.superview === strip)
+            precondition(button.symbolConfiguration == glyph)
+            precondition(button.frame == CGRect(x: area.minX + CGFloat(i * 30), y: 0, width: 30, height: 28))
+            precondition(area.contains(button.frame) && button.visibleRect.contains(button.bounds))
+            let inset = button.frame.insetBy(dx: 1, dy: 1)
+            precondition(button.hitTest(inset.origin) === button)
+            precondition(button.hitTest(CGPoint(x: inset.maxX, y: inset.maxY)) === button)
+        }
+    }
+
+    checkSpace(left, icons: 0)
+    checkSpace(right, icons: 6)
+    let initial = right.buttons
+    let frames = initial.map { $0.convert($0.bounds, to: root) }
+    let background = stripBackground(right)
+    func checkSplit(_ active: [SidebarMode]) {
+        checkSpace(right, icons: initial.count)
+        precondition(right.buttons == initial && stripBackground(right) == background)
+        precondition(owner.sidebarModes(.right) == active)
+        for (icon, frame) in zip(right.buttons, frames) {
+            precondition(icon.convert(icon.bounds, to: root) == frame)
+            precondition(icon.state == (active.contains(icon.mode) ? .on : .off))
+        }
+    }
+
+    // A split changes the two active icons, even when other icons lie between them.
+    owner.movePanel(.comments, to: .split(.pins, above: false))
+    checkSplit([.pins, .comments])
+    rail.favorites.performClick(nil)
+    checkSplit([.favorites])
+    rail.comments.performClick(nil)
+    checkSplit([.pins, .comments])
+    owner.movePanel(.comments, to: .split(.pins, above: true))
+    checkSplit([.comments, .pins])
+    rail.explorer.performClick(nil)
+    checkSplit([])
+
+    for (index, button) in initial.enumerated() {
+        owner.movePanel(button.mode, to: .icons(.left, index: index))
+        checkSpace(left, icons: index + 1)
+        checkSpace(right, icons: initial.count - index - 1)
+        precondition(left.buttons == Array(initial.prefix(index + 1)))
+    }
+    print("사이드바 분할 전후 아이콘 위치와 활성 상태, 최소 창 너비에서 양쪽 구분선과 배치 통과")
+}
+
+@MainActor
+private func stripBackground(_ strip: SidebarIconStrip) -> Data {
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(strip.bounds.width),
+                                  pixelsHigh: Int(strip.bounds.height), bitsPerSample: 8, samplesPerPixel: 4,
+                                  hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                  bytesPerRow: Int(strip.bounds.width) * 4, bitsPerPixel: 32)!
+    NSGraphicsContext.saveGraphicsState()
+    defer { NSGraphicsContext.restoreGraphicsState() }
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)!
+    NSGraphicsContext.current!.cgContext.clear(strip.bounds)
+    strip.draw(strip.bounds)
+    return Data(bytes: bitmap.bitmapData!, count: bitmap.bytesPerPlane)
+}
+
+@MainActor
+private func checkSidebarIconTint() {
+    guard !NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast else { return }
+    let icon = SidebarButton(.pins)
+    icon.showSelection(false)
+    func opacity() -> CGFloat {
+        let image = icon.bitmapImageRepForCachingDisplay(in: icon.bounds)!
+        icon.cacheDisplay(in: icon.bounds, to: image)
+        var peak: CGFloat = 0
+        for y in 0..<image.pixelsHigh {
+            for x in 0..<image.pixelsWide {
+                peak = max(peak, image.colorAt(x: x, y: y)!.alphaComponent)
+            }
+        }
+        return peak
+    }
+
+    func event(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                               context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
+    }
+    // AppKit can ignore a button's configured tint when drawing a template symbol.
+    let idle = opacity()
+    icon.mouseEntered(with: event(.mouseEntered))
+    let hovered = opacity()
+    icon.mouseExited(with: event(.mouseExited))
+    precondition(idle > 0 && idle < hovered && opacity() == idle && icon.state == .off)
 }
