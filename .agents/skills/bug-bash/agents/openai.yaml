@@ -1,0 +1,4 @@
+interface:
+  display_name: "Bug Bash"
+  short_description: "시드별 버그 탐색·수정 후 연속 2회 무결함이면 자동 종료"
+  default_prompt: "$bug-bash 현재 프로젝트에서 버그를 찾고 수정한 뒤 같은 시드로 검증해 줘."
