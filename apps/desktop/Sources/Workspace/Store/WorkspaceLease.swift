@@ -13,7 +13,7 @@ final class WorkspaceLease {
             let code = errno
             close(fd)
             if code == EWOULDBLOCK {
-                throw WorkspaceIssue("다른 r6 앱에서 이 워크스페이스를 열고 있습니다. 해당 창을 닫고 다시 열어 주세요.")
+                throw WorkspaceIssue("다른 \(AppChannel.productName) 앱에서 이 워크스페이스를 열고 있습니다. 해당 창을 닫고 다시 열어 주세요.")
             }
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }

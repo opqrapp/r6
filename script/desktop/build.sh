@@ -9,7 +9,7 @@ usage() {
 
 [[ $# == 3 && $2 =~ ^[1-9][0-9]*$ ]] || usage
 python3 -c 'import sys; from script.desktop.verify import parse_tag; parse_tag(sys.argv[1])' "$1" || usage
-name=r6
+name=파도파도
 release=${1#desktop-v}
 version=${release%-beta.*}
 build=$2
@@ -44,6 +44,7 @@ plutil -replace CFBundleIdentifier -string "com.opqrapp.r6.prod" "$info"
 # Replacing array element 0 with plutil can leave r6-dev as a second scheme.
 plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes -json '["r6"]' "$info"
 plutil -replace CFBundleName -string "$name" "$info"
+plutil -replace CFBundleDisplayName -string "$name" "$info"
 plutil -replace CFBundleShortVersionString -string "$version" "$info"
 plutil -replace CFBundleVersion -string "$build" "$info"
 plutil -insert R6ReleaseVersion -string "$release" "$info"

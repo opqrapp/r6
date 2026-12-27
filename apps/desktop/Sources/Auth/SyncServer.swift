@@ -29,7 +29,7 @@ enum SyncServer: String, CaseIterable, Sendable {
     func confirmSwitch(from source: SyncServer, forLink: Bool, discardingInvitations: Bool) -> Bool {
         let alert = NSAlert()
         alert.messageText = "\(source.title) 서버에서 \(title) 서버로 전환할까요?"
-        alert.informativeText = "문서를 저장하고 r6를 다시 엽니다. 서버마다 계정과 워크스페이스가 따로 관리됩니다. "
+        alert.informativeText = "문서를 저장하고 \(AppChannel.productName)를 다시 엽니다. 서버마다 계정과 워크스페이스가 따로 관리됩니다. "
             + "미전송 변경은 이 Mac에 남고 \(source.title) 서버의 해당 공간을 다시 열면 이어서 전송됩니다."
         if discardingInvitations { alert.informativeText += "\n\n아직 보내지 않은 조직 초대 초안은 사라집니다." }
         if forLink { alert.informativeText += "\n\n다시 실행한 뒤 링크를 다시 열어 주세요." }
@@ -42,7 +42,7 @@ enum SyncServer: String, CaseIterable, Sendable {
         defaults.set(rawValue, forKey: Self.key)
         // Another process will read the preference immediately.
         guard defaults.synchronize(), Self.load(for: .prod, in: defaults) == self else {
-            throw WorkspaceIssue("서버 선택을 저장할 수 없습니다. r6를 다시 열어 설정을 확인하세요.")
+            throw WorkspaceIssue("서버 선택을 저장할 수 없습니다. \(AppChannel.productName)를 다시 열어 설정을 확인하세요.")
         }
     }
 
@@ -62,7 +62,7 @@ enum SyncServer: String, CaseIterable, Sendable {
             Task { @MainActor in
                 if let error {
                     let alert = NSAlert(error: error)
-                    alert.informativeText += "\n\nr6를 직접 다시 열어 서버 설정을 확인하세요."
+                    alert.informativeText += "\n\n\(AppChannel.productName)를 직접 다시 열어 서버 설정을 확인하세요."
                     alert.runModal()
                 }
                 NSApp.terminate(nil)

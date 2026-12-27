@@ -182,7 +182,7 @@ class Publish(unittest.TestCase):
 
         def run(command, **kwargs):
             if command[0] == "ditto":
-                self.assertEqual(command[-2], package.RELEASE / "r6.app")
+                self.assertEqual(command[-2], package.RELEASE / "파도파도.app")
                 command[-1].write_bytes(b"zip")
             elif command[0].name == "generate_appcast":
                 self.assertEqual(command[3:5], ["--channel", "beta"])
@@ -203,7 +203,7 @@ class Publish(unittest.TestCase):
         def run(command, **kwargs):
             self.assertTrue(kwargs["check"])
             if command[:3] == ["xcrun", "stapler", "validate"]:
-                self.assertEqual(command[-1].name, "r6.app")
+                self.assertEqual(command[-1].name, "파도파도.app")
                 raise subprocess.CalledProcessError(1, command)
 
         self.run_command.side_effect = run

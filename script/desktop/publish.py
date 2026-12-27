@@ -124,7 +124,7 @@ def prepare(tag, number, releases):
     if build != number or (ASSETS / "SHA256SUMS").read_text(encoding="ascii") != manifest:
         raise SystemExit("릴리스의 빌드 번호 또는 ZIP, PKG 체크섬이 다릅니다.")
 
-    # Never change the legacy beta feed. Both opt-in and stable now install r6.app.
+    # Never change the legacy beta feed. Both opt-in and stable now install 파도파도.app.
     feeds = {"preview": data}
     if not beta:
         feeds["prod"] = data

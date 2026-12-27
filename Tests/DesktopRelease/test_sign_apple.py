@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 import unittest
 from xml.etree import ElementTree
 
@@ -74,9 +75,10 @@ class AppleSigning(unittest.TestCase):
 
     def sign(self, beta=True, build="42", staged=True, version=None, **env):
         release = "1.2.3" + ("-beta.2" if beta else "")
-        contents = self.assets.parent / "r6.staged/Contents"
+        contents = self.assets.parent / "파도파도.staged/Contents"
         contents.mkdir(parents=True, exist_ok=True)
         info = dict(R6StagedBuild=staged, CFBundleIdentifier="com.opqrapp.r6.prod",
+                    CFBundleName="파도파도", CFBundleDisplayName="파도파도",
                     R6ReleaseVersion=version or release,
                     CFBundleShortVersionString="1.2.3", CFBundleVersion="42", CFBundlePackageType="APPL")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
@@ -87,7 +89,7 @@ class AppleSigning(unittest.TestCase):
         return result
 
     def test_both_channels_sign_inside_out_and_package_only_the_stapled_app(self):
-        name = "r6.app"
+        name = "파도파도.app"
         for channel, suffix in [("beta", "-beta.2"), ("prod", "")]:
             with self.subTest(channel=channel):
                 self.calls.write_text("")
@@ -114,7 +116,7 @@ class AppleSigning(unittest.TestCase):
                 for rule in ["bundle-version", "strict-identifier", "upgrade-bundle"]:
                     self.assertEqual(info.find(f"{rule}/bundle").get("id"), "com.opqrapp.r6.prod")
                 payload = expanded / "Payload"
-                self.assertEqual(list(payload.iterdir()), [payload / name])
+                self.assertEqual([unicodedata.normalize("NFC", app.name) for app in payload.iterdir()], [name])
                 self.assertTrue((payload / name / "Contents/ticket").is_file())
                 for parent in (payload, self.assets.parent):
                     plist = plistlib.loads((parent / name / "Contents/Info.plist").read_bytes())

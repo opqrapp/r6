@@ -1,6 +1,9 @@
 # Compare literal paths, including spaces and regular-expression characters.
 binary_pids() {
-  ps -axww -o pid=,comm= | R6_BINARY="$1" awk '
+  # Finder can launch a decomposed path even when the build used composed Hangul.
+  local binary
+  binary=$(printf '%s' "$1" | iconv -f UTF-8 -t UTF-8-MAC)
+  LC_ALL=en_US.UTF-8 ps -axww -o pid=,comm= | iconv -f UTF-8 -t UTF-8-MAC | R6_BINARY="$binary" awk '
     { pid=$1; sub(/^ *[0-9]+ +/, ""); if ($0 == ENVIRON["R6_BINARY"]) print pid }
   '
 }
@@ -17,7 +20,7 @@ wait_for_exit() {
 }
 
 # Ask AppKit to finish pending input and save changes before replacing this build.
-stop_app() {
+stop_app_at_path() {
   local app_binary="$1/Contents/MacOS/r6" pids
   pids=$(binary_pids "$app_binary")
   if [[ -n "$pids" ]]; then
@@ -27,4 +30,12 @@ stop_app() {
     wait_for_exit "$app_binary"
   fi
   if [[ $linked_dev == true ]]; then wait_for_exit "$1/Contents/Helpers/r6-sync-server"; fi
+}
+
+# Previous builds share the same worktree data and helper server.
+stop_app() {
+  local name="${1##*/}" legacy
+  legacy="${1%/*}/r6${name#파도파도}"
+  stop_app_at_path "$1"
+  if [[ -d "$legacy" ]]; then stop_app_at_path "$legacy"; fi
 }

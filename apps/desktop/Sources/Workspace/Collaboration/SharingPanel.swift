@@ -77,7 +77,7 @@ final class SharingPanel: NSObject, NSTextFieldDelegate {
         if canShare {
             email.font = .r6Font()
             email.delegate = self
-            email.placeholderString = "r6에 로그인한 계정의 이메일"
+            email.placeholderString = "\(AppChannel.productName)에 로그인한 계정의 이메일"
             email.setAccessibilityLabel("초대할 이메일")
             email.bezelStyle = .roundedBezel
             place(email, 20, 270, 286, 25)
@@ -276,7 +276,7 @@ final class SharingPanel: NSObject, NSTextFieldDelegate {
                 roster.show(members, current: api.userID, document: sharedDocument)
                 if success != nil { email.stringValue = "" }
                 if canShare {
-                    status.stringValue = success ?? "초대하면 상대방의 r6에 표시됩니다. 이메일은 발송되지 않습니다."
+                    status.stringValue = success ?? "초대하면 상대방의 \(AppChannel.productName)에 표시됩니다. 이메일은 발송되지 않습니다."
                 } else if access.inherited == true {
                     status.stringValue = "조직 멤버로 이 워크스페이스를 편집할 수 있습니다."
                 } else {

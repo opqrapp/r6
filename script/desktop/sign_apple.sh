@@ -12,7 +12,7 @@ fail() {
 tag=$1
 build=$2
 python3 -c 'import sys; from script.desktop.verify import parse_tag; parse_tag(sys.argv[1])' "$tag"
-name=r6
+name=파도파도
 release=${tag#desktop-v}
 version=${release%-beta.*}
 identifier="com.opqrapp.r6.prod"
@@ -23,6 +23,8 @@ assets="dist/release/assets"
 
 [[ -d $assets && ! -e $assets/$installer ]] || fail "설치 패키지의 출력 경로를 확인하세요."
 [[ $(plutil -extract R6StagedBuild raw "$info") == true &&
+   $(plutil -extract CFBundleName raw "$info") == "$name" &&
+   $(plutil -extract CFBundleDisplayName raw "$info") == "$name" &&
    $(plutil -extract CFBundleIdentifier raw "$info") == "$identifier" &&
    $(plutil -extract R6ReleaseVersion raw "$info") == "$release" &&
    $(plutil -extract CFBundleShortVersionString raw "$info") == "$version" &&
@@ -76,12 +78,14 @@ ditto -c -k --sequesterRsrc --keepParent "$app" "$stage/app.zip"
 notarize "$stage/app.zip" "$app"
 spctl --assess --type execute --verbose=4 "$app"
 
-# Install only r6.app. Preserve any existing r6 Beta.app. Never follow another copy outside /Applications.
+# Install only 파도파도.app. Preserve any existing r6 Beta.app. Never follow another copy outside /Applications.
 mkdir "$stage/payload"
-ditto "$app" "$stage/payload/$name.app"
+# pkgbuild looks up Korean parent directories in decomposed form when writing its BOM.
+payload_app=$(printf '%s.app' "$name" | iconv -f UTF-8 -t UTF-8-MAC)
+ditto "$app" "$stage/payload/$payload_app"
 cat > "$stage/components.plist" <<PLIST
 <plist version="1.0"><array><dict>
-  <key>RootRelativeBundlePath</key><string>$name.app</string>
+  <key>RootRelativeBundlePath</key><string>$payload_app</string>
   <key>BundleIsRelocatable</key><false/>
   <key>BundleIsVersionChecked</key><true/>
   <key>BundleHasStrictIdentifier</key><true/>

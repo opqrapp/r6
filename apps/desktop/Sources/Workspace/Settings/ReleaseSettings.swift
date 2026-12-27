@@ -26,7 +26,7 @@ final class ReleaseSettings: NSView {
 
         installed.font = .r6Font(ofSize: 13, weight: .semibold)
         installed.stringValue = version.map { "현재 버전  " + $0 + ($0.contains("-beta.") ? "" : " 정식") }
-            ?? "r6 개발 버전"
+            ?? "\(AppChannel.productName) 개발 버전"
         installed.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 19)
         installed.lineBreakMode = .byTruncatingMiddle
         installed.toolTip = installed.stringValue
