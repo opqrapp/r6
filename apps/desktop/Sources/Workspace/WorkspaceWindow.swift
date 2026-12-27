@@ -56,16 +56,17 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     private var lastDocumentKey: String { "r6.document." + store.id }
     var activeEntry: WorkspaceEntry? { entries.first { $0.id == currentID } }
 
-    init(store: WorkspaceStore, sharing source: WorkspaceWindow? = nil) {
+    init(store: WorkspaceStore, sharing source: WorkspaceWindow? = nil, window suppliedWindow: NSWindow? = nil) {
         assert(source == nil || source?.store === store)
         self.store = store
         panes = source?.panes ?? WorkspacePanes()
         displayName = store.name
         navigation = source?.navigation ?? WorkspaceNavigation(store: store)
         panel = NavigationSidebar(name: store.name)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 690),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                              backing: .buffered, defer: false)
+        let window = suppliedWindow ?? NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 690),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
         super.init(window: window)
         if let source {
             lease = source.lease

@@ -294,9 +294,10 @@ private func checkInlineCommentFocus(in directory: URL) throws {
     let comments = WorkspaceComments()
     comments.open(store)
     let id = try comments.add(documentID: document.id, anchor: anchor, body: "어떻게 생각하세요?")
-    let owner = WorkspaceWindow(store: store)
+    let window = CaretWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 600),
+                             styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    let owner = WorkspaceWindow(store: store, window: window)
     try owner.start()
-    let window = owner.window!
     defer { window.close() }
     window.alphaValue = 0
     window.ignoresMouseEvents = true
@@ -318,16 +319,19 @@ private func checkInlineCommentFocus(in directory: URL) throws {
                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
         }
+        precondition(view.commentHighlights.thread(at: point, in: view)?.id == id)
         let down = event(.leftMouseDown)
-        window.postEvent(event(.leftMouseUp), atStart: true)
+        window.pendingMouseUp = event(.leftMouseUp)
         view.mouseDown(with: down)
-        precondition(owner.commentUI.screen == .thread(id) && owner.commentUI.isPopupOpen)
+        precondition(window.pendingMouseUp == nil)
+        precondition(view.selectedRange() == NSRange(location: offset, length: 0))
+        precondition(owner.commentUI.screen == .thread(id))
+        precondition(owner.commentUI.isPopupOpen)
         precondition(!owner.commentUI.isSidebarOpen && owner.detail.body.frame.width == width)
         let sentence = view.commentRect(for: view.textRange(0...0))!
         let line = owner.detail.convert(sentence, from: view)
         precondition(owner.commentUI.panel.frame.minX > line.maxX)
         precondition(window.firstResponder === view)
-        precondition(view.selectedRange() == NSRange(location: offset, length: 0))
     }
     click(4)
     let input = owner.commentUI.panel.composer.input
