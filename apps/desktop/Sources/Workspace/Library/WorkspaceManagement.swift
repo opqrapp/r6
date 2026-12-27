@@ -98,12 +98,12 @@ extension NavigationSidebar {
             guard let self, let editor, tree.editing === editor else { return }
             guard let library, explorerLibrary === library, !library.offline,
                   library.profile.managedOrganization(id) == group else {
-                editor.showError("연결 상태와 조직 관리 권한을 확인해 주세요.")
+                editor.showSubmissionError(WorkspaceIssue("연결 상태와 조직 관리 권한을 확인해 주세요."))
                 return
             }
             if let remote {
                 guard remote.canManage == true, remote.revision != nil, library.available.contains(remote) else {
-                    editor.showError("워크스페이스가 변경되었습니다. 목록을 새로 고쳐 주세요.")
+                    editor.showSubmissionError(SidebarNameFailure.unavailable("워크스페이스가 변경되었습니다. 목록을 새로 고쳐 주세요."))
                     return
                 }
                 if title == remote.name { tree.finishEditing(editor); return }
@@ -116,7 +116,7 @@ extension NavigationSidebar {
             let action = remote.map { WorkspaceExplorerAction.rename($0, title) } ?? .create(title, id)
             submitInline(action) { [weak self, weak editor] error in
                 guard let self, let editor, tree.editing === editor else { return }
-                if let error { editor.showError(error.localizedDescription) }
+                if let error { editor.showSubmissionError(error) }
                 else { tree.finishEditing(editor) }
             }
         }
@@ -132,7 +132,7 @@ extension NavigationSidebar {
             $0.organizationID == organization && $0.name.workspaceNameKey == key && (id == nil || $0.remote?.id != id)
         }
         if duplicate || library.trash.contains(where: { $0.organizationID == organization && $0.name.workspaceNameKey == key }) {
-            return "휴지통을 포함해 같은 이름이 있습니다."
+            return "워크스페이스 목록이나 휴지통에 같은 이름이 있습니다. 다른 이름을 입력해 주세요."
         }
         return nil
     }

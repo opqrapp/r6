@@ -4,12 +4,12 @@ extension WorkspaceApplication {
     func commitPreviewEdit(_ edit: EntryNameEdit, name: String, in choice: WorkspaceChoice,
                            from owner: WorkspaceWindow, draft: InlineNameEditor) {
         guard let source = current, owner.panel.explorerLibrary === source else {
-            draft.showError("워크스페이스를 다시 열어 주세요.")
+            draft.showSubmissionError(SidebarNameFailure.unavailable("워크스페이스를 다시 열어 주세요."))
             return
         }
         draft.isBusy = true
         runOperation(completion: { [weak draft] error in
-            if let error { draft?.showError(error.localizedDescription) }
+            if let error { draft?.showSubmissionError(error) }
         }) { [weak self, weak owner, weak draft] library in
             guard let self, let owner, let draft, library === source, owner.sidebar.editing === draft,
                   windows.contains(where: { $0 === owner }), owner.window?.isExcludedFromWindowsMenu == false else {

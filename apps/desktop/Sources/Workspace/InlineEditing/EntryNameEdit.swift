@@ -47,7 +47,7 @@ enum EntryNameEdit {
 
     func validate(_ name: String, in store: WorkspaceStore) throws {
         let entries = try store.entries()
-        let stale = WorkspaceIssue("대상이나 위치가 변경되었습니다. 탐색기에서 위치를 다시 확인해 주세요.")
+        let stale = SidebarNameFailure.unavailable("대상이나 위치가 바뀌었습니다. 입력을 취소한 뒤 탐색기에서 위치를 다시 선택해 주세요.")
         if let parent, !entries.contains(where: { $0.id == parent && $0.kind == .folder }) { throw stale }
         switch self {
         case .rename(let entry), .copy(let entry):
@@ -58,7 +58,8 @@ enum EntryNameEdit {
             if let entry, entry.kind == .folder,
                !entries.contains(where: { $0.id == entry.id && $0.parent == entry.parent }) { throw stale }
         }
-        try WorkspaceStore.validateName(name, parent: parent, excluding: replacing?.id, in: entries)
+        do { try WorkspaceStore.validateName(name, parent: parent, excluding: replacing?.id, in: entries) }
+        catch let issue as WorkspaceIssue { throw SidebarNameFailure.invalidName(issue.localizedDescription) }
     }
 }
 
@@ -89,7 +90,7 @@ extension WorkspaceWindow {
             guard let self, let draft, sidebar.editing === draft else { return }
             if choice != nil || store.id != localID {
                 guard let app = finding.application, let original else {
-                    draft.showError("원래 워크스페이스에서 다시 시도해 주세요.")
+                    draft.showSubmissionError(SidebarNameFailure.unavailable("원래 워크스페이스에서 다시 시도해 주세요."))
                     return
                 }
                 app.commitPreviewEdit(edit, name: name, in: original, from: self, draft: draft)
@@ -97,7 +98,7 @@ extension WorkspaceWindow {
             }
             do {
                 try commitName(edit, name: name) { self.sidebar.finishEditing(draft) }
-            } catch { draft.showError(error.localizedDescription) }
+            } catch { draft.showSubmissionError(error) }
         }
         sidebar.editEntry(in: choice, parent: edit.parent, replacing: edit.replacing, editor: draft)
         guard previous != .pins, sidebar.editing === draft, let cancel = draft.onCancel else { return }
@@ -122,9 +123,9 @@ extension WorkspaceWindow {
             openTab = true
         }
         try edit.validate(name, in: store)
-        if edit.replacing == nil { try saveCurrent() }
+        if edit.replacing == nil, let current { try saveBeforeCreating(current) }
         if case .copy(let entry) = edit, let source = panes.session(for: entry.id), source !== current {
-            try saveSession(source)
+            try saveBeforeCreating(source)
         }
         switch edit {
         case .rename(let entry):
@@ -145,5 +146,10 @@ extension WorkspaceWindow {
             else if case .copy = edit { try openDocument(selected) }
             else { window?.makeFirstResponder(sidebar.tree) }
         } catch { showError(error) }
+    }
+
+    private func saveBeforeCreating(_ session: DocumentSession) throws {
+        do { try saveSession(session) }
+        catch { throw SidebarNameFailure.save(self, session, error) }
     }
 }

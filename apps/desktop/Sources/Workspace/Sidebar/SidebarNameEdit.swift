@@ -98,10 +98,7 @@ extension WorkspaceSidebar {
                 window?.makeFirstResponder(tree)
             }
         }
-        editor.onHeightChange = { [weak self, weak edit] in
-            guard let self, let edit, nameEdit === edit else { return }
-            updateEditorHeight()
-        }
+        editor.errorPopover = SidebarNameErrorPopover()
         reloadTree(selectID: nil)
         reveal(edit)
     }

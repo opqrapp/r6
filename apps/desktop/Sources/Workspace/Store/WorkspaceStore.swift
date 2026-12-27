@@ -177,7 +177,7 @@ final class WorkspaceStore {
         }
         let key = name.workspaceNameKey
         if entries.contains(where: { $0.id != id && $0.parent == parent && $0.name.workspaceNameKey == key }) {
-            throw WorkspaceIssue("같은 위치에 이 이름을 쓰는 항목이 있습니다.")
+            throw WorkspaceIssue("같은 위치에 이 이름을 쓰는 항목이 있습니다. 다른 이름을 입력해 주세요.")
         }
     }
 
