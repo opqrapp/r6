@@ -21,13 +21,39 @@ func checkPaneViews() throws {
     precondition(first.superview === original && original.header.isHidden)
     precondition(first.frame == original.bounds && first.frame.width > 525)
     precondition(host.tabs.values.first?.toolTip == title)
+    let strip = host.tabBar
+    let tab = owner.paneLayout.activeTab!.id
+    precondition(window.styleMask.contains(.fullSizeContentView) && window.titleVisibility == .hidden)
+    precondition(strip.frame.maxY == window.contentView!.bounds.maxY && strip.frame.height == 40)
+    precondition(strip.convert(strip.bounds, to: nil).minY == first.convert(first.bounds, to: nil).maxY)
+    precondition(owner.detail.status.convert(owner.detail.status.bounds, to: nil).maxY <= 22)
+    precondition(owner.detail.status.window === window && owner.syncUI.button.window === window)
+    let syncFrame = owner.syncUI.button.convert(owner.syncUI.button.bounds, to: nil)
+    precondition(syncFrame.maxX >= window.frame.width - 12 && syncFrame.maxY <= 22)
+    precondition(owner.detail.status.image != nil && owner.detail.status.imagePosition == .imageOnly)
+    window.subtitle = "편집 알림"
+    precondition(owner.detail.notice.stringValue == window.subtitle)
+    window.subtitle = ""
+    precondition(owner.detail.notice.stringValue.isEmpty)
+    try owner.openPaneTab(doc.id)
+    let other = owner.paneLayout.activePane!
+    precondition(other != a && host.tiles[other]!.header.isHidden)
+    precondition(owner.paneScroll(other)!.frame == host.paneBounds)
+    precondition(host.moreMenu().item(withTitle: "다른 탭으로 이동")?.submenu?.numberOfItems == 1)
+    owner.performPaneAction(.selectTab(tab))
+    precondition(original.header.isHidden && first.frame == host.paneBounds)
+    let more = host.moreMenu()
+    precondition(more.item(withTitle: "바로가기에 추가")?.target === owner)
+    precondition(more.item(withTitle: "파일 첨부…")?.action == #selector(owner.attachFile(_:)))
+    precondition(host.tabMenu().items.filter { !$0.isSeparatorItem }.count == 2)
 
     let menu = NSMenu()
     menu.installPaneCommands()
     precondition(menu.item(withTitle: "오른쪽으로 분할")?.keyEquivalent == "d")
     precondition(menu.item(withTitle: "아래로 분할")?.keyEquivalent == "")
-    let split = host.subviews.compactMap { $0 as? PaneButton }.first { $0.toolTip == "오른쪽으로 분할 (⌘D)" }
-    split?.performClick(nil)
+    let split = more.indexOfItem(withTitle: "오른쪽으로 분할")
+    precondition(split >= 0)
+    more.performActionForItem(at: split)
     let b = owner.paneLayout.activePane!
     precondition(a != b && !original.header.isHidden && first.superview === original)
     precondition(window.firstResponder === owner.editor && host.tiles[b]?.isHidden == false)
@@ -46,7 +72,7 @@ func checkPaneViews() throws {
     header.mouseDown(with: event(.leftMouseDown, start))
     header.mouseDragged(with: event(.leftMouseDragged, center))
     precondition(host.preview.drop?.frames.count == 2)
-    header.mouseUp(with: event(.leftMouseUp, CGPoint(x: -1, y: -1)))
+    header.mouseUp(with: event(.leftMouseUp, CGPoint(x: -1, y: -strip.bounds.height - 1)))
     precondition(owner.paneLayout == state && host.preview.isHidden && first.superview === original)
     header.mouseDown(with: event(.leftMouseDown, start))
     header.mouseDragged(with: event(.leftMouseDragged, center))
