@@ -38,7 +38,7 @@ func checkSidebarSpaces() {
     var command: (String, WorkspaceAction, WorkspaceEntry?)?
     view.onExpand = { requested.append($0.id) }
     view.onCollapse = { cancelled.append($0.id) }
-    view.onSpaceAction = { command = ($0.id, $1, $2) }
+    view.onSpaceAction = { space, action, item, _ in command = (space.id, action, item) }
     view.onAction = { _, _ in preconditionFailure("비활성 문서에 현재 공간의 동작을 적용했습니다.") }
     view.onWorkspaceMenu = { choice in
         let menu = NSMenu()

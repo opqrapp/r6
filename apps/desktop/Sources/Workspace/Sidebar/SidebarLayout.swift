@@ -1,43 +1,88 @@
 import AppKit
 
 enum SidebarLayout {
-    static let leading: CGFloat = 16
-    static let indent: CGFloat = 13
-    static let rowHeight: CGFloat = 26
-    static let iconSize: CGFloat = 18
-    static let labelOffset: CGFloat = 24
-    static let shortcutsGap: CGFloat = 12
-    static let organizationGap: CGFloat = 8
-
-    static func dividerFrame(width: CGFloat, top: CGFloat, gap: CGFloat) -> NSRect {
-        NSRect(x: leading, y: top + gap / 2, width: max(0, width - 2 * leading), height: 1)
-    }
+    static let disclosureX: CGFloat = 13
+    static let leading: CGFloat = 25
+    static let indent: CGFloat = 10
+    static let rowHeight: CGFloat = 22
+    static let iconSize: CGFloat = 15
+    static let labelOffset: CGFloat = 20
 }
 
-// Full-width tables avoid AppKit's automatic padding above and below each list.
-// Keep the inset selection around the content, leaving the divider outside it.
 final class SidebarRowView: NSTableRowView {
-    private var divider: NSBox?
-
-    func addOrganizationDivider() {
-        let line = NSBox()
-        line.boxType = .separator
-        line.setAccessibilityElement(false)
-        addSubview(line)
-        divider = line
+    static let key = NSUserInterfaceItemIdentifier("SidebarRowView")
+    weak var tree: SidebarTree?
+    private var hovered = false
+    var current = false {
+        didSet { if current != oldValue { needsDisplay = true } }
     }
 
-    override func layout() {
-        super.layout()
-        divider?.frame = SidebarLayout.dividerFrame(width: bounds.width, top: 0, gap: SidebarLayout.organizationGap)
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.inVisibleRect, .mouseEnteredAndExited,
+                                                             .activeInKeyWindow], owner: self, userInfo: nil))
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        hovered = false
+        current = false
+    }
+
+    override var isSelected: Bool {
+        didSet { if isSelected != oldValue { updateHighlight() } }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        updateHighlight()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovered = false
+        updateHighlight()
+    }
+
+    // AppKit sets selection before installing the cell. didAdd refreshes it once attached.
+    var sidebarCell: SidebarCell? { numberOfColumns > 0 ? view(atColumn: 0) as? SidebarCell : nil }
+
+    func updateHighlight() {
+        let focused = isSelected && tree?.hasFocus == true
+        sidebarCell?.showActions(hovered || focused)
+        needsDisplay = true
+    }
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        super.drawBackground(in: dirtyRect)
+        if current {
+            NSColor.controlAccentColor.withAlphaComponent(0.14).setFill()
+            bounds.fill()
+            NSColor.controlAccentColor.setFill()
+            bounds.divided(atDistance: 2, from: .minXEdge).slice.fill()
+        } else if hovered {
+            NSColor.labelColor.withAlphaComponent(0.06).setFill()
+            bounds.fill()
+        }
+        guard let tree, tree.showsGuides, let cell = sidebarCell else { return }
+        let start = SidebarLayout.disclosureX
+        let step = SidebarLayout.indent
+        let left = start + max(0, floor((dirtyRect.minX - start) / step)) * step
+        let end = min(dirtyRect.maxX, cell.frame.minX - SidebarLayout.leading + start)
+        NSColor.separatorColor.setFill()
+        for x in stride(from: left, to: end, by: step) {
+            NSRect(x: x, y: 0, width: 1, height: bounds.height).fill()
+        }
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
-        let gap = divider == nil ? 0 : SidebarLayout.organizationGap
-        let content = bounds.divided(atDistance: gap, from: .minYEdge).remainder
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSBezierPath(roundedRect: content.insetBy(dx: 10, dy: 0), xRadius: 8, yRadius: 8).addClip()
-        super.drawSelection(in: dirtyRect)
+        // The open document keeps the sole solid background. Selection is the keyboard target.
+        let focus = tree?.hasFocus ?? isEmphasized
+        guard focus || (tree != nil && !current) else { return }
+        (focus ? NSColor.controlAccentColor : .tertiaryLabelColor).setStroke()
+        NSBezierPath(rect: bounds.insetBy(dx: 0.5, dy: 0.5)).stroke()
     }
 }

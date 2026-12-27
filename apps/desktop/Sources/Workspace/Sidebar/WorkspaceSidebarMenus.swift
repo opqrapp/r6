@@ -1,6 +1,13 @@
 import AppKit
 
 extension WorkspaceSidebar {
+    func hasMenu(_ node: Any) -> Bool {
+        if let organization = node as? SidebarOrganization { return organization.canManage && onOrganizationMenu != nil }
+        if let space = node as? SidebarSpace { return canOrganize(space) || onWorkspaceMenu != nil }
+        guard let item = node as? SidebarItem, let space = item.space else { return false }
+        return item.entry.kind != .folder || canOrganize(space)
+    }
+
     func contextMenu(row: Int) -> NSMenu {
         let node = node(at: row)
         if let organization = node as? SidebarOrganization {
@@ -92,7 +99,7 @@ extension WorkspaceSidebar {
         if space === active {
             onAction?(action, command.item?.entry)
         } else if let choice = space.choice, tree.row(forItem: space) >= 0 {
-            onSpaceAction?(choice, action, command.item?.entry)
+            onSpaceAction?(choice, action, command.item?.entry, false)
         }
     }
 }

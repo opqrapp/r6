@@ -20,6 +20,7 @@ final class SidebarOrganization: NSObject {
     let id: String
     var title = ""
     var personal = false
+    var canManage = false
     var spaces: [SidebarSpace] = []
     var expandedSpaces: Set<String> = []
     let notice = SidebarNotice()

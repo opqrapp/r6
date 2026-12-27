@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkWorkspaceSidebar() throws {
     checkSidebarSpaces()
+    checkSidebarKeyboard()
     checkExplorerMenuTargets()
     let view = WorkspaceSidebar(name: "회의")
     let window = NSWindow(contentRect: view.frame, styleMask: .titled, backing: .buffered, defer: false)
@@ -43,10 +44,11 @@ func checkWorkspaceSidebar() throws {
     precondition(view.contextMenu(row: 0).item(withTitle: "바로가기에 추가") == nil)
     precondition(view.contextMenu(row: 3).item(withTitle: "바로가기에 추가") == nil)
     checkSidebarDrops(view, tree: tree, folder: folder, inner: inner, doc: doc, file: file)
-    precondition(tree.frameOfCell(atColumn: 0, row: 0).minX == 16)
-    precondition(tree.frameOfCell(atColumn: 0, row: 1).minX == 29)
-    precondition(tree.frameOfCell(atColumn: 0, row: 2).minX == 42)
-    precondition(tree.frameOfCell(atColumn: 0, row: 3).minX == 16)
+    precondition(tree.rowHeight == 22 && tree.indentationPerLevel == 10)
+    precondition(tree.frameOfCell(atColumn: 0, row: 0).minX == 25)
+    precondition(tree.frameOfCell(atColumn: 0, row: 1).minX == 35)
+    precondition(tree.frameOfCell(atColumn: 0, row: 2).minX == 45)
+    precondition(tree.frameOfCell(atColumn: 0, row: 3).minX == 25)
     precondition(tree.frameOfOutlineCell(atRow: 2).isEmpty && tree.frameOfOutlineCell(atRow: 3).isEmpty)
     checkFolderKeys(tree, window: window)
     folderDisclosure(tree, row: 0).performClick(nil)
@@ -153,7 +155,7 @@ func checkExplorerMenuTargets() {
     func menu(_ item: Any) -> NSMenu { view.contextMenu(row: tree.row(forItem: item)) }
     let create = menu(space)
     var routed = false
-    view.onSpaceAction = { choice, action, entry in
+    view.onSpaceAction = { choice, action, entry, _ in
         precondition(choice.id == remote.id && action == .newDocument && entry == nil)
         routed = true
     }
@@ -183,8 +185,8 @@ private func folderDisclosure(_ tree: NSOutlineView, row: Int) -> NSButton {
           let cell = rowView.view(atColumn: 0) as? SidebarCell else { preconditionFailure("폴더 펼침 버튼 누락") }
     let frame = button.convert(button.bounds, to: tree)
     precondition(frame == tree.frameOfOutlineCell(atRow: row))
-    precondition(abs(tree.visibleRect.maxX - frame.midX - SidebarTree.disclosureInset) <= 0.5)
-    precondition(cell.convert(cell.bounds, to: tree).maxX <= frame.minX)
+    precondition(abs(frame.midX - 13 - 10 * CGFloat(tree.level(forRow: row))) <= 0.5)
+    precondition(cell.convert(cell.bounds, to: tree).minX >= frame.maxX)
     let point = tree.convert(NSPoint(x: frame.midX, y: frame.midY), to: tree.superview)
     precondition(tree.hitTest(point) === button)
     return button

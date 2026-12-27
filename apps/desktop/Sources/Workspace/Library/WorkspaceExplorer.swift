@@ -9,9 +9,9 @@ extension WorkspaceApplication {
             owner.previews.expand(choice, library: library, sidebar: owner.sidebar, opened: store)
         }
         owner.sidebar.onCollapse = { [weak owner] choice in owner?.previews.collapse(choice) }
-        owner.sidebar.onSpaceAction = { [weak self, weak owner] choice, action, entry in
+        owner.sidebar.onSpaceAction = { [weak self, weak owner] choice, action, entry, keepFocus in
             guard let self, let owner else { return }
-            performExplorerAction(.open(choice), from: owner, itemAction: action, entry: entry)
+            performExplorerAction(.open(choice), from: owner, itemAction: action, entry: entry, keepFocus: keepFocus)
         }
         owner.panel.onExplorerAction = { [weak self, weak owner] action in
             guard let self, let owner else { return }
@@ -100,7 +100,8 @@ extension WorkspaceApplication {
     }
 
     private func performExplorerAction(_ action: WorkspaceExplorerAction, from owner: WorkspaceWindow,
-                                       itemAction: WorkspaceAction = .open, entry: WorkspaceEntry? = nil) {
+                                       itemAction: WorkspaceAction = .open, entry: WorkspaceEntry? = nil,
+                                       keepFocus: Bool = false) {
         guard let library = current, windows.contains(where: { $0 === owner }),
               owner.window?.isExcludedFromWindowsMenu == false else { return }
         if case .organization(let id) = action {
@@ -122,6 +123,7 @@ extension WorkspaceApplication {
                target.window?.isExcludedFromWindowsMenu == false {
                 target.performPreviewAction(itemAction, in: choice, entry: entry)
                 if itemAction == .open, let id = target.currentID { target.revealDocument(id) }
+                if keepFocus { target.window?.makeFirstResponder(target.sidebar.tree) }
             }
             return
         }
@@ -134,7 +136,9 @@ extension WorkspaceApplication {
             switch action {
             case .open(let choice):
                 let opened = try await library.openChoice(choice)
+                let refocus = keepFocus && owner.window?.firstResponder === owner.sidebar.tree
                 try replace(owner, with: opened, entry: itemAction == .open ? entry : nil, library: library)
+                if refocus { owner.window?.makeFirstResponder(owner.sidebar.tree) }
                 if itemAction != .open { owner.performPreviewAction(itemAction, in: choice, entry: entry) }
                 if choice.remote == nil { refreshExplorer(library) }
             case .create(let name, let organization):

@@ -4,8 +4,19 @@ import UniformTypeIdentifiers
 final class SidebarCell: NSTableCellView {
     static let key = NSUserInterfaceItemIdentifier("WorkspaceSidebarCell")
 
+    // All rows use the same small set of symbols, configured once for their shared size.
+    private static var icons: [String: NSImage] = [:]
+
+    private static func icon(_ symbol: String) -> NSImage? {
+        if let existing = icons[symbol] { return existing }
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .regular))
+        icons[symbol] = image
+        return image
+    }
+
     private let more = WorkspaceButton()
-    var onMenu: ((NSButton) -> Void)?
+    private var onMenu: ((NSButton) -> Void)?
 
     init() {
         super.init(frame: NSRect(x: 0, y: 0, width: 180, height: SidebarLayout.rowHeight))
@@ -20,7 +31,7 @@ final class SidebarCell: NSTableCellView {
         addSubview(icon)
         addSubview(label)
         more.title = ""
-        more.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
+        more.image = Self.icon("ellipsis")
         more.isBordered = false
         more.imagePosition = .imageOnly
         more.contentTintColor = .secondaryLabelColor
@@ -42,21 +53,30 @@ final class SidebarCell: NSTableCellView {
         textField?.frame = NSRect(x: left, y: bounds.midY - 9, width: max(0, end - left - 2), height: 18)
     }
 
+    func setMenu(_ action: ((NSButton) -> Void)?) {
+        onMenu = action
+        more.toolTip = action == nil ? nil : (textField?.stringValue ?? "") + " 작업"
+        more.setAccessibilityLabel(more.toolTip)
+        showActions(false)
+    }
+
+    func showActions(_ visible: Bool) {
+        let hidden = onMenu == nil || (!visible && !NSWorkspace.shared.isVoiceOverEnabled)
+        guard hidden != more.isHidden else { return }
+        more.isHidden = hidden
+        needsLayout = true
+    }
+
     @objc private func showMenu() { onMenu?(more) }
 
     func showOrganization(_ organization: SidebarOrganization) {
-        showHeader(organization.title, symbol: organization.personal ? "person" : "building.2")
+        let symbol = organization.personal ? "person" : "building.2"
         toolTip = organization.title
         setAccessibilityLabel(organization.title + ", 조직")
-    }
-
-    func showHeader(_ title: String, symbol: String) {
-        more.isHidden = true
-        onMenu = nil
-        imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        imageView?.image = Self.icon(symbol)
         imageView?.contentTintColor = .secondaryLabelColor
-        textField?.stringValue = title
-        textField?.font = .systemFont(ofSize: 13, weight: .semibold)
+        textField?.stringValue = organization.title
+        textField?.font = .systemFont(ofSize: 13)
         textField?.textColor = .labelColor
         textField?.lineBreakMode = .byTruncatingMiddle
         needsLayout = true
@@ -66,7 +86,7 @@ final class SidebarCell: NSTableCellView {
         let access = space.choice?.remote?.access ?? space.choice?.copy?.access
         let shared = access?.isDirectShare == true
         let symbol = shared ? "person.2" : (current ? "square.3.layers.3d.top.filled" : "square.3.layers.3d")
-        imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        imageView?.image = Self.icon(symbol)
         imageView?.contentTintColor = current ? .controlAccentColor : .secondaryLabelColor
         var details = [name]
         if shared, let access {
@@ -81,19 +101,14 @@ final class SidebarCell: NSTableCellView {
         if offline { details.append("오프라인") }
         textField?.stringValue = name
         textField?.lineBreakMode = .byTruncatingTail
-        textField?.font = .systemFont(ofSize: 13, weight: current ? .bold : .semibold)
+        textField?.font = .systemFont(ofSize: 13)
         textField?.textColor = .labelColor
         toolTip = details.joined(separator: " · ")
         setAccessibilityLabel(toolTip)
-        more.isHidden = false
-        more.toolTip = name + " 작업"
-        more.setAccessibilityLabel(more.toolTip)
         needsLayout = true
     }
 
     func showNotice(_ notice: SidebarNotice) {
-        more.isHidden = true
-        onMenu = nil
         imageView?.image = nil
         textField?.stringValue = notice.text
         textField?.lineBreakMode = .byTruncatingTail
@@ -105,8 +120,6 @@ final class SidebarCell: NSTableCellView {
     }
 
     func show(_ entry: WorkspaceEntry, current: Bool) {
-        more.isHidden = true
-        onMenu = nil
         textField?.textColor = .labelColor
         needsLayout = true
         let symbol: String
@@ -119,8 +132,8 @@ final class SidebarCell: NSTableCellView {
             else if type?.conforms(to: .audio) == true { symbol = "waveform" }
             else { symbol = "doc" }
         }
-        imageView?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        imageView?.contentTintColor = current || entry.kind == .folder ? .controlAccentColor : .secondaryLabelColor
+        imageView?.image = Self.icon(symbol)
+        imageView?.contentTintColor = current ? .controlAccentColor : .secondaryLabelColor
         textField?.stringValue = entry.name
         textField?.lineBreakMode = .byTruncatingTail
         textField?.font = .systemFont(ofSize: 13, weight: current ? .semibold : .regular)
