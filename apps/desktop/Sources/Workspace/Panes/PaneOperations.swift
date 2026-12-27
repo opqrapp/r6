@@ -49,8 +49,6 @@ extension WorkspaceWindow {
             else { changed = layout.detach(id) }
         case .reorder(let id, let index): changed = layout.reorder(id, to: index)
         case .zoom(let id): changed = layout.toggleZoom(id)
-        case .toggleFloat(let id): changed = layout.toggleFloat(id, in: bounds)
-        case .minimize(let id): changed = layout.minimize(id)
         case .balance: changed = layout.balance()
         case .focus(let direction), .shift(let direction):
             guard let active = layout.activePane,

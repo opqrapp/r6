@@ -57,8 +57,6 @@ extension NSMenu {
         active("왼쪽으로 분할") { .split($0, .left) }
         active("위로 분할") { .split($0, .up) }
         active("패널 확대 또는 복귀") { .zoom($0) }
-        active("패널 띄우기 또는 다시 붙이기") { .toggleFloat($0) }
-        active("패널 최소화") { .minimize($0) }
         paneCommand("균등 배치") { $0.performPaneAction(.balance) }
         paneCommand("패널 이동 및 교환…") { $0.paneView.showMoveMenu() }
         addItem(.separator())
@@ -71,9 +69,7 @@ extension NSMenu {
         let move = NSMenu()
         addItem(withTitle: "패널 위치 및 크기", action: nil, keyEquivalent: "").submenu = move
         for (label, direction) in directions {
-            move.paneCommand("\(label)로 패널 이동") { owner in
-                if !owner.paneView.moveFloating(direction) { owner.performPaneAction(.shift(direction)) }
-            }
+            move.paneCommand("\(label)로 패널 이동") { $0.performPaneAction(.shift(direction)) }
         }
         move.addItem(.separator())
         for (label, direction) in directions {
@@ -105,7 +101,6 @@ extension WorkspacePaneView {
                 if owner.saves.failures[session.id] != nil { title += "저장 실패 · " }
                 else if session.dirty { title += "저장 대기 · " }
                 title += owner.panePath(id)
-                if tab.minimized.contains(id) { title += " · 최소화" }
                 add(menu, title, .activate(id), selected: id == owner.paneLayout.activePane)
             }
         }
@@ -159,7 +154,7 @@ extension WorkspacePaneView {
         guard let owner, let tab = owner.paneLayout.activeTab else { return menu }
         if tab.panes.count > 1 { add(menu, "새 탭으로 이동", .send(id, nil)) }
         addDestinations(menu, for: id, in: owner)
-        for (index, target) in tab.panes.enumerated() where target != id && !tab.minimized.contains(target) {
+        for (index, target) in tab.panes.enumerated() where target != id {
             let title = "\(index + 1)번 패널 · \(owner.paneTitle(target))"
             let sub = NSMenu()
             menu.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = sub
@@ -174,8 +169,6 @@ extension WorkspacePaneView {
         add(menu, "아래로 분할", .split(id, .down))
         if tab.panes.count > 1 {
             add(menu, tab.zoomed == id ? "확대 해제" : "확대", .zoom(id))
-            add(menu, tab.floating[id] != nil ? "다시 붙이기" : "띄우기", .toggleFloat(id))
-            if tab.floating[id] != nil { add(menu, "최소화", .minimize(id)) }
         }
         add(menu, "닫기", .close(id))
         return menu

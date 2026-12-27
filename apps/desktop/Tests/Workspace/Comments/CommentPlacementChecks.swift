@@ -127,6 +127,7 @@ private func checkCommentTracking() throws {
 
     window.setContentSize(NSSize(width: 630, height: 340))
     editor.setSelectedRange(selected)
+    layout()
     editor.scrollRangeToVisible(selected)
     layout()
     let mark = editor.commentRects(for: anchor, near: nil)!.target

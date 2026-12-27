@@ -91,12 +91,10 @@ final class WorkspaceTabBar: NSView {
             guard let document = owner.panes.contents[id]?.session.id else { return false }
             return owner.saves.failures[document] != nil
         }
-        let count = owner.paneLayout.activeTab?.minimized.count ?? 0
-        let summary = failed ? " · 저장 실패" : (count > 0 ? " · 최소화된 패널 \(count)개" : "")
-        let title = "탭 및 패널 목록" + summary
+        let title = failed ? "탭 및 패널 목록 · 저장 실패" : "탭 및 패널 목록"
         guard list.toolTip != title else { return }
         list.show(failed ? "exclamationmark.triangle" : "chevron.down", title)
-        list.contentTintColor = failed ? .systemRed : (count > 0 ? .controlAccentColor : .secondaryLabelColor)
+        list.contentTintColor = failed ? .systemRed : .secondaryLabelColor
     }
 
     override func layout() {

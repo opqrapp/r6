@@ -61,13 +61,12 @@ func checkWorkspacePanes() async throws {
     let c = owner.paneLayout.activePane!
     let thirdView = owner.editor!
     precondition(c != b && owner.panes.contents.count == 3)
-    owner.performPaneAction(.toggleFloat(c))
-    precondition(owner.paneLayout.activeTab!.floating[c] != nil)
-    owner.performPaneAction(.minimize(c))
-    precondition(owner.paneLayout.activePane != c)
+    let split = owner.paneLayout
+    owner.performPaneAction(.zoom(b))
+    precondition(owner.editor === other && owner.paneView.tiles[c]?.isHidden == true)
     owner.performPaneAction(.activate(c))
-    owner.performPaneAction(.toggleFloat(c))
-    precondition(owner.paneLayout.activeTab!.floating.isEmpty)
+    precondition(owner.paneLayout == split && owner.paneView.tiles[c]?.isHidden == false)
+    precondition(owner.editor === thirdView && window.firstResponder === thirdView)
     owner.performPaneAction(.zoom(c))
     try owner.openPaneTab(first.id)
     let tab = owner.paneLayout.activeTab!.id

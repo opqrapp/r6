@@ -127,7 +127,11 @@ struct PaneLayout: Equatable, Codable {
 
     @discardableResult
     mutating func toggleZoom(_ pane: UUID) -> Bool {
-        guard focus(pane), let index = index(of: pane) else { return false }
+        guard let index = index(of: pane), tabs[index].zoomed != nil || tabs[index].panes.count > 1 else {
+            return false
+        }
+        tabs[index].activate(pane)
+        selection = tabs[index].id
         tabs[index].zoomed = tabs[index].zoomed == nil ? pane : nil
         assert(isValid)
         return true
@@ -146,42 +150,6 @@ struct PaneLayout: Equatable, Codable {
         guard point.x.isFinite, point.y.isFinite, let index = tabs.firstIndex(where: { $0.id == selection }),
               let line = geometry(in: bounds).dividers.first(where: { $0.id == divider }) else { return false }
         tabs[index].tree = tabs[index].tree.resizing(divider, to: line.ratio(at: point))
-        assert(isValid)
-        return true
-    }
-
-    @discardableResult
-    mutating func toggleFloat(_ pane: UUID, in bounds: CGRect) -> Bool {
-        guard let index = index(of: pane), !bounds.isEmpty else { return false }
-        var tab = tabs[index]
-        guard tab.toggleFloat(pane, in: bounds) else {
-            // The original slot may no longer fit after a resize. Try another axis
-            // alongside a visible neighbor, and keep the editor in a new tab as a last resort.
-            guard tabs[index].floating[pane] != nil else { return false }
-            let visible = tabs[index].tiled
-            let neighbor = visible.contains(tab.active) ? tab.active : visible.leaves[0]
-            return move(pane, beside: neighbor, toward: .right, in: bounds)
-                || move(pane, beside: neighbor, toward: .down, in: bounds)
-                || detach(pane)
-        }
-        tabs[index] = tab
-        selection = tab.id
-        assert(isValid)
-        return true
-    }
-
-    @discardableResult
-    mutating func setFloatingFrame(_ pane: UUID, frame: CGRect, in bounds: CGRect) -> Bool {
-        guard let index = index(of: pane), tabs[index].setFloatingFrame(pane, frame: frame, in: bounds) else {
-            return false
-        }
-        assert(isValid)
-        return true
-    }
-
-    @discardableResult
-    mutating func minimize(_ pane: UUID) -> Bool {
-        guard let index = index(of: pane), tabs[index].minimize(pane) else { return false }
         assert(isValid)
         return true
     }
@@ -213,16 +181,7 @@ struct PaneLayout: Equatable, Codable {
         if old.panes.count == 1 { return restoreTab(old.id, from: previous) }
         guard let index = tabs.firstIndex(where: { $0.id == old.id }) else { return newTab(pane) }
         var tab = tabs[index]
-        var afterClose = old
-        afterClose.remove(pane)
-        if tab == afterClose && old.tiled.fits(in: bounds) {
-            // Closing the last docked pane automatically docks a floating sibling.
-            // Undo that side effect too, unless the user has since rearranged the tab.
-            tab = old
-            tab.activate(pane)
-        } else if !tab.restore(pane, from: old, in: bounds) {
-            return newTab(pane)
-        }
+        guard tab.restore(pane, from: old, in: bounds) else { return newTab(pane) }
         var candidate = self
         candidate.tabs[index] = tab
         candidate.selection = tab.id
