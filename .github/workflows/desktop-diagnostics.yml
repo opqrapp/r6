@@ -1,0 +1,68 @@
+name: Desktop diagnostics
+
+on:
+  push:
+    branches: [fix/beta-checks-67ed7e4]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      NSUnbufferedIO: "YES"
+    steps:
+      - name: 검사할 커밋 준비
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: macOS 26.5 SDK와 Blood 0.0.22 준비
+        working-directory: ${{ runner.temp }}
+        run: |
+          [[ $(xcrun --sdk macosx --show-sdk-version) == 26.5 ]]
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+          archive=blood-0.0.22-macos-arm64.tar.gz
+          curl --fail --location --silent --show-error --proto '=https' --retry 3 --max-time 120 \
+            "https://github.com/anomalyco/blood/releases/download/v0.0.22/$archive" -o "$archive"
+          sha256=c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
+          echo "$sha256  $archive" | shasum -a 256 -c -
+          mkdir blood
+          tar -xzf "$archive" -C blood
+          chmod +x blood/blood
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/server/go.mod
+          cache: false
+      - name: 데스크톱과 릴리스 절차 검사
+        run: |
+          git branch main refs/remotes/origin/main
+          python3 -m unittest discover -s Tests/DesktopRelease
+          ./script/test.sh --no-motion
+      - name: 검사 프로세스의 충돌 지점 확인
+        if: failure()
+        run: |
+          sleep 5
+          python3 - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+
+          reports = Path.home() / 'Library/Logs/DiagnosticReports'
+          for path in sorted(reports.glob('checks-*.ips'))[-2:]:
+              report = json.loads(path.read_text().split('\n', 1)[1])
+              for thread in report['threads']:
+                  if not thread.get('triggered'):
+                      continue
+                  for frame in thread['frames'][:15]:
+                      image = report['usedImages'][frame['imageIndex']]
+                      print(image.get('name'), frame.get('symbol'), frame.get('symbolLocation'), flush=True)
+                      if image.get('name') == 'checks':
+                          base = image['base']
+                          subprocess.run(['xcrun', 'atos', '-o', '.build/checks', '-arch', 'arm64',
+                                          '-l', hex(base), hex(base + frame['imageOffset'])], check=False)
+          PY

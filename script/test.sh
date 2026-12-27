@@ -14,7 +14,7 @@ fi
 source ./script/swift_sources.sh
 build_swift_highlight
 collect_swift_sources checks
-xcrun swiftc -O -j 8 -swift-version 6 -target arm64-apple-macos15.0 \
+xcrun swiftc -O -assert-config Debug -gline-tables-only -j 8 -swift-version 6 -target arm64-apple-macos15.0 \
   "${highlight_flags[@]}" -import-objc-header .build/checks-core/outline.h \
   "${sources[@]}" .build/checks-core/liboutline.a -o .build/checks
 ./script/desktop/sign_checks.sh
