@@ -2,6 +2,8 @@ import AppKit
 
 enum PaneAction {
     case activate(UUID)
+    case ancestor(UUID, SidebarTarget)
+    case favorite(UUID, SidebarTarget)
     case newTab
     case selectTab(UUID)
     case nextTab(Bool)

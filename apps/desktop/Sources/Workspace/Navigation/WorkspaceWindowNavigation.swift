@@ -63,7 +63,7 @@ extension WorkspaceWindow {
     func updateNavigation() {
         do {
             panel.update(try navigation.destinations(entries: entries))
-            paneView.refreshFocusedTitles()
+            paneView.refreshNavigation()
             panel.render()
         } catch {
             window?.subtitle = "탐색 목록을 갱신할 수 없습니다. " + error.localizedDescription

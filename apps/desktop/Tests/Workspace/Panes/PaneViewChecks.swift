@@ -183,7 +183,8 @@ private func checkPaneButtons(in tile: PaneTile, single: Bool = false, zoomed: B
     let scroll = tile.subviews.compactMap { $0 as? NSScrollView }.first!
     precondition(tile.header.frame == top && scroll.frame == body && scroll.scrollerInsets.top == 0)
     let buttons = tile.header.subviews.compactMap { $0 as? PaneButton }
-    precondition(buttons.count == 4 && tile.header.title.isHidden == single)
+    precondition(buttons.count == 4 && !tile.header.title.isHiddenOrHasHiddenAncestor)
+    precondition(tile.header.singlePane == single && tile.header.breadcrumb?.isHidden == false)
     func visible(_ name: String) -> PaneButton {
         let matches = buttons.filter { !$0.isHiddenOrHasHiddenAncestor && $0.toolTip == name }
         precondition(matches.count == 1, "\(name) 버튼은 패널마다 하나만 보여야 합니다.")
