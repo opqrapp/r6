@@ -17,6 +17,8 @@ func checkPaneWindowSync() throws {
     // Stop before yielding the main actor. Only exercise the local queue and window callbacks.
     let owner = WorkspaceWindow(store: store)
     try owner.start()
+    owner.updateName("공유 작업실")
+    precondition(owner.syncUI.button.accessibilityLabel()?.contains("공유 작업실") == true)
     try owner.syncUI.authorize(endpoint)
     defer { owner.syncUI.stop() }
     try owner.openPaneTab(note.id)
@@ -27,12 +29,20 @@ func checkPaneWindowSync() throws {
     precondition(owner.syncUI.comments === detached.syncUI.comments)
     precondition(owner.syncUI.binding == detached.syncUI.binding)
     precondition(owner.syncUI.button !== detached.syncUI.button)
-    store.onSyncQueued?()
+    owner.editor!.insertText("입력", replacementRange: NSRange(location: NSNotFound, length: 0))
+    try owner.saveCurrent()
     precondition(owner.syncUI.button.title == "동기화 대기")
     precondition(detached.syncUI.button.title == owner.syncUI.button.title)
+    for button in [owner.syncUI.button, detached.syncUI.button] {
+        precondition(button.layer?.animation(forKey: "activity") == nil)
+        precondition(button.image != nil && button.imagePosition == .imageOnly)
+        precondition(button.accessibilityLabel()?.contains("동기화 대기") == true)
+        precondition(button.toolTip?.contains(owner.displayName) == true)
+    }
     detached.syncUI.pause()
     precondition(store.onSyncQueued == nil && owner.syncUI.paused && detached.syncUI.paused)
     precondition(detached.syncUI.button.title == "일시 정지" && owner.syncUI.button.title == "일시 정지")
+    precondition(detached.syncUI.button.accessibilityHelp()?.contains("재개") == true)
     detached.syncUI.retry()
     precondition(store.onSyncQueued != nil && !owner.syncUI.paused && !detached.syncUI.paused)
 
@@ -47,7 +57,30 @@ func checkPaneWindowSync() throws {
     precondition(store.onSyncQueued != nil)
     detached.syncUI.stop()
     precondition(store.onSyncQueued == nil)
+    checkStatusPulse()
     print("분리한 창의 동기화 상태·댓글 공유, 일시 정지와 원래 창 종료 후 연결 유지 통과")
+}
+
+@MainActor
+private func checkStatusPulse() {
+    let button = WorkspaceStatusButton()
+    let subject = NSObject()
+    button.show("동기화됨", symbol: "icloud", for: subject, name: "기록", help: "동기화 설정")
+    let start = ContinuousClock.now
+    button.pulse(at: start)
+    let motion = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    precondition((button.layer?.animation(forKey: "activity") != nil) == motion)
+    button.layer?.removeAnimation(forKey: "activity")
+    for second in 1...3 {
+        button.pulse(at: start + .seconds(second))
+        precondition(button.layer?.animation(forKey: "activity") == nil)
+    }
+    button.pulse(at: start + .seconds(5))
+    precondition((button.layer?.animation(forKey: "activity") != nil) == motion)
+    button.show("동기화 충돌", symbol: "exclamationmark.icloud", for: subject, name: "기록",
+                help: "서버판과 비교", warning: .systemOrange)
+    precondition(button.imagePosition == .imageLeading && button.contentTintColor == .systemOrange)
+    precondition(button.layer?.animation(forKey: "activity") == nil)
 }
 
 @MainActor

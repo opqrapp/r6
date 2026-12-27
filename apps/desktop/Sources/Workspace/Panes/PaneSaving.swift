@@ -4,9 +4,32 @@ import AppKit
 final class PaneSaves {
     var tasks = [String: Task<Void, Never>]()
     var failures = [String: Error]()
+    private(set) var delayed = Set<String>()
+    private var indicators = [String: Task<Void, Never>]()
+
+    // A pending write may outlive its original tab or be followed by another pending edit.
+    func watch(_ session: DocumentSession, in panes: WorkspacePanes) {
+        let id = session.id
+        guard indicators[id] == nil, !delayed.contains(id), failures[id] == nil else { return }
+        indicators[id] = Task { [weak self, weak panes, weak session] in
+            do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            indicators[id] = nil
+            guard let session, session.dirty, let primary = panes?.primary,
+                  panes?.session(for: id) === session else { return }
+            delayed.insert(id)
+            for owner in primary.paneWindows { owner.updateStatus() }
+        }
+    }
+
+    func clearDelay(_ id: String) {
+        indicators.removeValue(forKey: id)?.cancel()
+        delayed.remove(id)
+    }
 
     func cancel(_ id: String) {
         tasks.removeValue(forKey: id)?.cancel()
+        clearDelay(id)
     }
 }
 
@@ -14,6 +37,7 @@ extension WorkspaceWindow {
     func scheduleAutosave(_ session: DocumentSession) {
         let id = session.id
         guard saves.tasks[id] == nil else { return }
+        saves.watch(session, in: panes)
         for owner in paneWindows { owner.updateStatus() }
         let shared = collaboration.access != nil && !syncUI.paused
         // The scheduling window may be gone by the time the tab reaches its destination.
@@ -36,15 +60,27 @@ extension WorkspaceWindow {
 
     func updateStatus() {
         let status = detail.status
-        let error = currentID.flatMap { saves.failures[$0] }
         window?.isDocumentEdited = paneLayout.panes.contains { panes.contents[$0]?.session.dirty == true }
+        paneView.updateTabStatus()
         status.isHidden = current == nil
-        status.title = error != nil ? "저장 실패 · 다시 시도" : (current?.dirty == true ? "저장 대기 중" : (canEdit ? "저장됨" : "보기 전용"))
-        status.contentTintColor = error == nil ? .secondaryLabelColor : .systemRed
-        status.toolTip = error?.localizedDescription ?? "지금 저장"
+        guard let current else { return }
+        let name = paneNames[current.id] ?? "제목 없음"
+        if let error = saves.failures[current.id] {
+            status.show("저장 실패 · 다시 시도", symbol: "exclamationmark.circle", for: current, name: name,
+                        help: error.localizedDescription, warning: .systemRed)
+        } else if current.dirty {
+            let symbol = saves.delayed.contains(current.id) ? "clock" : "internaldrive"
+            status.show("저장 대기 중", symbol: symbol, for: current, name: name, help: "지금 저장 (⌘S)")
+        } else if canEdit {
+            status.show("이 Mac에 저장됨", symbol: "internaldrive", for: current, name: name, help: "지금 저장 (⌘S)")
+        } else {
+            status.show("보기 전용", symbol: "lock", for: current, name: name,
+                        help: "이 문서에 편집 권한이 없습니다.", enabled: false)
+        }
     }
 
     private func recordFailure(_ error: Error, id: String) {
+        saves.clearDelay(id)
         saves.failures[id] = error
         for owner in paneWindows {
             owner.updateStatus()
@@ -82,12 +118,16 @@ extension WorkspaceWindow {
     }
 
     func didSave(_ session: DocumentSession) {
+        if !session.dirty { saves.clearDelay(session.id) }
         let recovered = saves.failures.removeValue(forKey: session.id) != nil
         for owner in paneWindows {
             owner.recordRevision(session)
             if recovered { owner.paneView.render(in: owner) }
             owner.updateStatus()
-            if owner.current === session { owner.detail.presence.committed() }
+            if owner.current === session {
+                if !session.dirty { owner.detail.status.pulse() }
+                owner.detail.presence.committed()
+            }
             if !store.hasPendingWrite { owner.updateNavigation() }
         }
     }

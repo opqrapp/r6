@@ -33,6 +33,9 @@ final class PaneHeader: NSView {
     let title = NSTextField(labelWithString: "")
     private var active = false
     private var hover = false
+    private var tabDescription = ""
+    private var tabStatus = PaneTabStatus.normal
+    private var panelCount = 1
     var canFloat = true
     private var floating = false
     private var buttons: [PaneButton] = []
@@ -62,6 +65,7 @@ final class PaneHeader: NSView {
             addSubview(view)
         }
         if tab {
+            clipsToBounds = true
             button("xmark", "탭 닫기", .closeTab(id))
         } else {
             button("xmark", "패널 닫기", .close(id))
@@ -75,6 +79,30 @@ final class PaneHeader: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    func showTab(_ tab: PaneTab, in owner: WorkspaceWindow, duplicates: Set<String> = []) {
+        assert(isTab && tab.id == id)
+        let label = PaneTabLabel(tab.active, in: owner, duplicates: duplicates)
+        panelCount = tab.panes.count
+        tabDescription = label.path + (panelCount > 1 ? " · 패널 \(panelCount)개" : "")
+        title.lineBreakMode = label.lineBreak
+        show(label.title, active: owner.paneLayout.activeTab?.id == id)
+        updateTabStatus(tab, in: owner)
+    }
+
+    func updateTabStatus(_ tab: PaneTab, in owner: WorkspaceWindow) {
+        assert(isTab && tab.id == id)
+        let status = PaneTabStatus.status(tab, in: owner)
+        let description = status == .normal ? tabDescription : tabDescription + " · " + status.rawValue
+        if toolTip != description {
+            toolTip = description
+            setAccessibilityLabel("탭 " + description)
+        }
+        if tabStatus != status {
+            tabStatus = status
+            needsDisplay = true
+        }
+    }
+
     func show(_ name: String, active: Bool, floating: Bool = false, zoomed: Bool = false) {
         self.active = active
         self.floating = floating && !zoomed
@@ -83,12 +111,12 @@ final class PaneHeader: NSView {
             else { buttons[1].show("arrow.up.left.and.arrow.down.right", "확대") }
             if floating { buttons[2].show("rectangle.inset.filled", "다시 붙이기") }
             else { buttons[2].show("macwindow.on.rectangle", "패널 띄우기") }
+            toolTip = name
+            setAccessibilityLabel("패널 " + name)
         }
         title.stringValue = name
         title.textColor = active ? .labelColor : .secondaryLabelColor
-        title.font = .systemFont(ofSize: isTab ? 12 : 11.5, weight: active ? .semibold : .medium)
-        toolTip = name
-        setAccessibilityLabel((isTab ? "탭 " : "패널 ") + name)
+        title.font = .systemFont(ofSize: isTab ? 13 : 11.5, weight: active ? .semibold : (isTab ? .regular : .medium))
         setAccessibilitySelected(active)
         needsDisplay = true
         needsLayout = true
@@ -97,6 +125,13 @@ final class PaneHeader: NSView {
     override func layout() {
         super.layout()
         guard !isHidden, bounds.height > 2 else { return }
+        if isTab {
+            let frame = PaneTabFrame(bounds: bounds, count: panelCount)
+            buttons[0].isHidden = !(active || hover) || bounds.width < 85
+            buttons[0].frame = frame.close
+            title.frame = frame.title
+            return
+        }
         var right = bounds.width - 4
         for (index, button) in buttons.enumerated() {
             let available = (index != 5 || floating) && (index != 2 || canFloat)
@@ -109,13 +144,13 @@ final class PaneHeader: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if isTab {
+            PaneTabFrame(bounds: bounds, count: panelCount).draw(active: active, hover: hover, status: tabStatus)
+            return
+        }
         if active || hover {
             (active ? NSColor.controlBackgroundColor : NSColor.quaternaryLabelColor).setFill()
             bounds.fill()
-        }
-        if isTab {
-            NSColor.separatorColor.setFill()
-            CGRect(x: bounds.width - 1, y: 6, width: 1, height: bounds.height - 12).fill()
         }
         let thickness: CGFloat = active ? 2 : 1
         (active ? NSColor.controlAccentColor : NSColor.separatorColor).setFill()
@@ -143,7 +178,13 @@ final class PaneHeader: NSView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        isTab ? nil : host?.moveMenu(id)
+        guard isTab else { return host?.moveMenu(id) }
+        guard let host, let owner = host.owner,
+              let tab = owner.paneLayout.tabs.first(where: { $0.id == id }),
+              tab.panes.count == 1 else { return nil }
+        if owner.paneLayout.activeTab?.id != id { owner.performPaneAction(.selectTab(id)) }
+        guard owner.paneLayout.activePane == tab.active else { return nil }
+        return host.moveMenu(tab.active)
     }
 
     override func magnify(with event: NSEvent) {
@@ -206,8 +247,7 @@ final class PaneHeader: NSView {
         } else if floating, let originalFrame {
             host.setFloating(id, originalFrame.offsetBy(dx: dx, dy: dy))
         } else {
-            host.preview.frame = host.bounds
-            host.preview.drop = host.headerDrop(self, at: event.locationInWindow)
+            host.previewHeaderDrop(self, at: event.locationInWindow)
         }
     }
 
@@ -219,6 +259,7 @@ final class PaneHeader: NSView {
         tabDrag?.clear()
         tabDrag = nil
         host?.preview.drop = nil
+        host?.tabBar.preview.drop = nil
         alphaValue = 1
         NSCursor.arrow.set()
     }

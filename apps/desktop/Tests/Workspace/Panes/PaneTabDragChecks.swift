@@ -21,6 +21,7 @@ func checkPaneTabDragging() throws {
     try owner.openPaneTab(doc.id)
     let second = owner.paneLayout.activeTab!.id
     let host = owner.paneView
+    let bar = host.tabBar
     let moving = host.tabs[second]!
 
     func start(_ tab: PaneHeader) {
@@ -38,12 +39,27 @@ func checkPaneTabDragging() throws {
         header.window!.convertPoint(toScreen: header.convert(CGPoint(x: 4, y: 16), to: nil))
     }
 
-    let before = leftEdge(host.tabs[first]!)
+    let fixed = host.tabs[first]!
+    let before = leftEdge(fixed)
+    func barPoint(_ x: CGFloat) -> CGPoint {
+        window.convertPoint(toScreen: bar.convert(CGPoint(x: x, y: bar.bounds.midY), to: nil))
+    }
+    let editor = window.convertPoint(toScreen: host.convert(CGPoint(x: 30, y: 4), to: nil))
+    for point in [barPoint(5), barPoint(bar.bounds.maxX - 5), editor] {
+        start(fixed)
+        fixed.mouseDragged(with: mouse(.leftMouseDragged, fixed, at: point))
+        precondition(bar.preview.isHidden && host.preview.isHidden)
+        fixed.mouseUp(with: mouse(.leftMouseUp, fixed, at: point))
+        precondition(owner.paneLayout.tabs.map(\.id) == [first, second])
+    }
     start(moving)
+    let margin = window.convertPoint(toScreen: bar.convert(CGPoint(x: fixed.frame.minX + 4, y: 2), to: nil))
+    moving.mouseDragged(with: mouse(.leftMouseDragged, moving, at: margin))
+    precondition(!bar.preview.isHidden && host.preview.isHidden)
     moving.mouseDragged(with: mouse(.leftMouseDragged, moving, at: before))
-    precondition(!host.preview.isHidden)
+    precondition(!bar.preview.isHidden && host.preview.isHidden)
     moving.mouseUp(with: mouse(.leftMouseUp, moving, at: before))
-    precondition(owner.paneLayout.tabs.map(\.id) == [second, first] && host.preview.isHidden)
+    precondition(owner.paneLayout.tabs.map(\.id) == [second, first] && bar.preview.isHidden)
 
     let outside = CGPoint(x: window.frame.midX, y: window.frame.minY - 15)
     start(moving)
@@ -64,13 +80,15 @@ func checkPaneTabDragging() throws {
 
     start(tab)
     tab.mouseDragged(with: mouse(.leftMouseDragged, tab, at: target))
-    precondition(!host.preview.isHidden && host.preview.drop?.frames.first?.minX == 0)
+    let line = bar.preview.drop!.frames[0]
+    precondition(!bar.preview.isHidden && bar.dropBounds.contains(line))
+    precondition(abs(line.midX - host.tabs[first]!.frame.minX) <= 2)
     let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                   windowNumber: other.windowNumber, context: nil, characters: "\u{1b}",
                                   charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
     NSApp.sendEvent(escape)
     tab.mouseUp(with: mouse(.leftMouseUp, tab, at: target))
-    precondition(host.preview.isHidden && owner.paneLayout.tabs.count == 1 && other.isVisible)
+    precondition(bar.preview.isHidden && owner.paneLayout.tabs.count == 1 && other.isVisible)
 
     // A different workspace covering the original tab bar must block drops through to it.
     let foreign = try WorkspaceStore(url: directory.appending(component: "다른 공간"), create: true)
@@ -92,9 +110,40 @@ func checkPaneTabDragging() throws {
 
     start(tab)
     tab.mouseDragged(with: mouse(.leftMouseDragged, tab, at: target))
-    precondition(!host.preview.isHidden)
+    precondition(!bar.preview.isHidden)
     tab.mouseUp(with: mouse(.leftMouseUp, tab, at: target))
-    precondition(host.preview.isHidden && owner.paneLayout.tabs.map(\.id) == [second, first])
+    precondition(bar.preview.isHidden && owner.paneLayout.tabs.map(\.id) == [second, first])
     precondition(owner.paneLayout.activeTab?.id == second && !other.isVisible)
-    print("탭 드래그 순서 변경·창 분리·겹친 창·Esc 취소·원래 탭 줄에 합치기 통과")
+
+    // Cross from the editor to the sibling title bar, then back before committing.
+    window.setContentSize(CGSize(width: 790, height: 560))
+    window.contentView?.layoutSubtreeIfNeeded()
+    let top = owner.paneLayout.activePane!
+    owner.performPaneAction(.split(top, .down))
+    let bottom = owner.paneLayout.activePane!
+    let pane = host.tiles[bottom]!.header
+    let upper = host.tiles[top]!
+    precondition(bottom != top && !pane.isHidden)
+    let local = CGPoint(x: upper.bounds.midX, y: upper.bounds.midY)
+    let center = window.convertPoint(toScreen: upper.convert(local, to: nil))
+    let destination = host.tabs[first]!
+    let send = leftEdge(destination)
+    let plus = host.newTabAnchor!
+    let anchor = CGPoint(x: plus.bounds.midX, y: plus.bounds.midY)
+    let create = window.convertPoint(toScreen: plus.convert(anchor, to: nil))
+    start(pane)
+    pane.mouseDragged(with: mouse(.leftMouseDragged, pane, at: create))
+    precondition(host.preview.isHidden && bar.preview.drop?.frames == [plus.frame])
+    pane.mouseDragged(with: mouse(.leftMouseDragged, pane, at: barPoint(5)))
+    precondition(host.preview.isHidden && bar.preview.isHidden)
+    pane.mouseDragged(with: mouse(.leftMouseDragged, pane, at: send))
+    precondition(host.preview.isHidden && bar.preview.drop?.frames == [destination.frame])
+    pane.mouseDragged(with: mouse(.leftMouseDragged, pane, at: center))
+    precondition(bar.preview.isHidden && host.preview.drop?.frames.count == 2)
+    pane.mouseDragged(with: mouse(.leftMouseDragged, pane, at: send))
+    pane.mouseUp(with: mouse(.leftMouseUp, pane, at: send))
+    precondition(host.preview.isHidden && bar.preview.isHidden)
+    precondition(owner.paneLayout.tabs.first?.panes == [top])
+    precondition(owner.paneLayout.tabs.last?.panes.contains(bottom) == true)
+    print("탭 드래그 순서 변경·창 분리·겹친 창·Esc 취소·탭 합치기·패널 이동 통과")
 }

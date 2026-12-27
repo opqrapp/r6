@@ -76,7 +76,7 @@
 | 현재 제약 | 제안 |
 | --- | --- |
 | [WorkspaceWindow](../apps/desktop/Sources/Workspace/WorkspaceWindow.swift)에서 `sessions.last`가 현재 문서다. `openDocument`와 `show`는 저장, 목록 읽기, 본문 전체 분리, 화면 갱신을 묶는다. [탐색](../apps/desktop/Sources/Workspace/Navigation/WorkspaceWindowNavigation.swift)은 문서 열기에서 `goHome`도 호출한다. | 이미 열린 패널의 활성화, 자리 이동, 문서 교체, 특정 행으로 이동을 구별한다. 탭 복귀로 가지 집중을 풀지 않는다. 기존 8개 캐시 한도는 닫힌 깨끗한 세션에만 적용하고 열린 보기와 쓰기 중인 세션은 제외한다. |
-| [WorkspaceDetail](../apps/desktop/Sources/Workspace/WorkspaceDetail.swift)의 레일, 탐색기, 헤더, 댓글은 창에 하나씩 있다. [탐색기 검사](../apps/desktop/Tests/Workspace/WorkspaceExplorerChecks.swift)는 네이티브 창 탭을 사용하지 않는다고 확인한다. | 본문 안에 탭 줄 하나와 활성 탭의 패널만 표시한다. 공유 헤더·댓글은 활성 패널을 따라간다. 댓글 팝업 기준 좌표는 해당 패널 안에서 구한다. |
+| [WorkspaceDetail](../apps/desktop/Sources/Workspace/WorkspaceDetail.swift)의 레일, 탐색기, 탭 줄, 댓글은 창에 하나씩 있다. [탐색기 검사](../apps/desktop/Tests/Workspace/WorkspaceExplorerChecks.swift)는 네이티브 창 탭을 사용하지 않는다고 확인한다. | 창 맨 위의 탭 줄 아래에 활성 탭의 패널만 표시한다. 공유 버튼과 댓글은 활성 패널을 따라간다. 댓글 팝업 기준 좌표는 해당 패널 안에서 구한다. |
 | [DocumentSession](../apps/desktop/Sources/Workspace/DocumentSession.swift)이 편집기·스크롤·실행 취소·판 번호·미저장분을 함께 가진다. [Outline](../packages/outline-swift/Sources/Outline.swift)은 내용 변경과 구조 변경에서 객체를 다르게 다룬다. | 문서마다 본문 모델, 변경 기록, 판 번호, 자동 저장, 실행 취소를 하나만 둔다. 각 보기는 편집기와 스크롤, [집중·접기](../apps/desktop/Sources/Editor/BranchVisibility.swift), 선택·조합 상태를 소유한다. 기존 편집기 두 개에 같은 참조만 넘기면 구조 변경 뒤 다른 보기의 행 목록이 낡는다. |
 | [포인터 처리](../apps/desktop/Sources/Editor/Pointer.swift)는 체크박스와 행 드래그를 기본 클릭 처리보다 먼저 실행한다. [공유 실행 취소](../apps/desktop/Sources/Editor/SharedUndo.swift)는 창의 실행 취소 관리자를 사용한다. | 입력을 발생시킨 보기와 문서를 명시한다. 클릭 시 이전 조합과 입력 묶음을 마친 뒤 해당 보기로 전환하고 명령을 실행한다. ⌘Z는 해당 문서의 최근 편집에 적용한다. 같은 문서의 다른 보기에서 편집한 내용도 포함한다. |
 | [저장소](../apps/desktop/Sources/Workspace/Store/WorkspaceStore.swift)의 동기 읽기는 대기 중인 쓰기를 기다린다. 현재 자동 저장은 지연 뒤 창의 현재 문서를 다시 읽는다. | 저장 예약 시 문서와 저장소를 고정하고 [기존 직렬 쓰기 큐](../apps/desktop/Sources/Workspace/Store/WorkspaceWriter.swift)를 유지한다. 활성화 경로에서 DB 조회와 전체 탐색기 갱신을 빼고 캐시된 제목과 표시만 바꾼다. 저장 실패는 해당 탭에 남긴다. |
@@ -87,7 +87,7 @@
 - 같은 워크스페이스 안에서 탭마다 분할 트리, 마지막 활성 패널 ID, 선택적 확대 ID를 가진다. 분기에는 축·비율·두 자식, 끝에는 패널 ID가 있다. 패널 ID와 문서 ID는 다르다. 서로 다른 두 패널이 같은 문서를 가리킬 수 있다.
 - 이동은 후보 트리에서 원본을 빼고 빈 부모를 줄인 뒤 목표 ID를 다시 찾아 끼운다. 교환은 두 자리의 패널 ID만 바꾼다. 모든 패널은 정확히 한 곳에 있고, 포커스와 확대는 살아 있는 패널을 가리키며, 자식 크기는 최소 크기를 만족해야 한다. 검증을 마친 후보만 한 번에 적용한다.
 - 같은 문서의 두 보기 사이에서는 **확정된 편집**만 한 번 전달한다. 행 ID와 본문 내 위치로 각 보기의 선택·스크롤을 보정한다. 대상 행이 없어지면 살아 있는 가까운 행으로 이동한다. 한글 조합 중간 문자열을 다른 보기에 저장하거나 반영하지 않는다. 닫힌 뷰를 Undo 대상에 붙잡아 두지 않는다.
-- [창 전환과 닫기](../apps/desktop/Sources/Workspace/WorkspaceActions.swift)에서는 미저장 문서 전체를 확인한다. 같은 문서 보기 하나만 닫으면 남은 보기가 저장을 이어 간다. 창의 수정 표시는 모든 문서의 합, 상단의 저장 상태는 활성 문서 기준이다.
+- [창 전환과 닫기](../apps/desktop/Sources/Workspace/WorkspaceActions.swift)에서는 미저장 문서 전체를 확인한다. 같은 문서 보기 하나만 닫으면 남은 보기가 저장을 이어 간다. 탭마다 그 안의 모든 문서의 저장 지연과 실패를 표시한다. 하단에서는 활성 문서의 저장 상태와 워크스페이스 전체의 동기화 상태를 구분한다.
 - 레이아웃은 기기와 로컬 워크스페이스별 UI 상태로 둔다. 처음에는 실행 중에만 기억하고 재실행 복원은 별도로 검증한다. 권한이 사라진 자료와 삭제된 행은 복원하지 않는다. 계정·공간을 섞어 연 탭과 서버 간 배치 동기화는 첫 범위에서 제외한다.
 
 ## 구현 순서와 중단 기준

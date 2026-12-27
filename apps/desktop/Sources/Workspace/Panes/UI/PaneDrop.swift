@@ -83,10 +83,23 @@ extension WorkspacePaneView {
 
     func headerDrop(_ header: PaneHeader, at location: CGPoint) -> PaneDrop? {
         guard !header.isTab, let owner, header.host === self else { return nil }
+        if let point = tabBar.dropPoint(location) { return tabDrop(header, point, owner.paneLayout) }
         let point = convert(location, from: nil)
         guard bounds.contains(point) else { return nil }
-        if point.y < paneBounds.minY { return tabDrop(header, point, owner.paneLayout) }
         return tileDrop(at: point, pane: header.id)
+    }
+
+    func previewHeaderDrop(_ header: PaneHeader, at location: CGPoint) {
+        let drop = headerDrop(header, at: location)
+        if case .send = drop?.action {
+            preview.drop = nil
+            tabBar.preview.frame = tabBar.bounds
+            tabBar.preview.drop = drop
+        } else {
+            tabBar.preview.drop = nil
+            preview.frame = bounds
+            preview.drop = drop
+        }
     }
 
     private func tabDrop(_ source: PaneHeader, _ point: CGPoint, _ current: PaneLayout) -> PaneDrop? {

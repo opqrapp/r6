@@ -12,6 +12,7 @@ final class WorkspaceSync {
     var canApply: ((Set<String>) -> Bool)?
     var willApply: ((SyncOperation, Set<String>) throws -> Void)?
     var onApplied: ((Set<String>, String?) -> Void)?
+    var onTransfer: (() -> Void)?
     var canPush = true
 
     private var task: Task<Void, Never>?
@@ -132,6 +133,7 @@ final class WorkspaceSync {
 
     private func transfer(wait: Bool) async throws {
         var longPoll = wait
+        var received = false
         var receipt: Int64?
         var rejected: (cursor: Int64, payload: String)?
         while true {
@@ -144,6 +146,7 @@ final class WorkspaceSync {
             guard try store.syncCursor() == cursor else { continue }
 
             for event in page.events { try await apply(event) }
+            if !page.events.isEmpty { received = true }
             if page.hasMore { continue }
             let through = try store.syncCursor()
             if let receipt, through < receipt { throw SyncFailure.invalid }
@@ -156,6 +159,8 @@ final class WorkspaceSync {
                 // An empty log cannot be a successfully downloaded workspace.
                 guard through > 0 else { throw WorkspaceStoreError.conflict }
                 onStatus?(.synced)
+                // A nonempty pull acknowledges our own writes as well as remote edits.
+                if received { onTransfer?() }
                 return
             }
             guard canPush else {

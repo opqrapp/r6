@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkStructuralAutosave() async throws {
     try checkOutlineChanges()
+    try await checkSaveIndicators()
     let files = FileManager.default
     let url = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = try WorkspaceStore(url: url, create: true)
@@ -115,4 +116,64 @@ func checkStructuralAutosave() async throws {
     let external = try store.load(doc.id)
     precondition(external.rows == rows && session.dirty && session.revision == retried.revision)
     print("구조 자동 저장 중 한글 조합·입력, 실행 취소, 취소·명시 저장, 실패·재시도와 충돌 보호 통과")
+}
+
+@MainActor
+func checkSaveIndicators() async throws {
+    let files = FileManager.default
+    let url = files.temporaryDirectory.appending(component: UUID().uuidString)
+    defer { try? files.removeItem(at: url) }
+    let store = try WorkspaceStore(url: url, create: true)
+    defer { clearNavigationHistory(store) }
+    let note = try store.create(.document, name: "초안", parent: nil)
+    let owner = WorkspaceWindow(store: store)
+    try owner.start()
+    defer { owner.close() }
+    precondition(owner.detail.status.accessibilityLabel()?.contains("초안") == true)
+    try owner.openPaneTab(note.id)
+    let status = owner.detail.status
+    let tabs = owner.paneView.tabs.values
+    precondition(tabs.count == 2 && status.imagePosition == .imageOnly && status.image != nil)
+    precondition(!owner.syncUI.button.isEnabled && owner.syncUI.button.image != nil)
+
+    let gate = CommitGate()
+    store.beforeAutosaveCommit = { gate.pause() }
+    defer {
+        gate.resume()
+        store.beforeAutosaveCommit = nil
+    }
+    let here = NSRange(location: NSNotFound, length: 0)
+    owner.editor!.insertText("입력", replacementRange: here)
+    let task = owner.saves.tasks[note.id]!
+    precondition(owner.saves.delayed.isEmpty && owner.window?.isDocumentEdited == true)
+    precondition(status.accessibilityLabel()?.contains("초안 · 저장 대기 중") == true)
+    await gate.waitForWriter()
+    for _ in 0..<100 {
+        if owner.saves.delayed.contains(note.id) { break }
+        try await Task.sleep(for: .milliseconds(25))
+    }
+    precondition(tabs.allSatisfy { $0.toolTip?.contains("저장 대기 중") == true })
+    gate.resume()
+    await task.value
+    store.beforeAutosaveCommit = nil
+    precondition(owner.saves.delayed.isEmpty && !owner.current!.dirty)
+    precondition(tabs.allSatisfy { $0.toolTip?.contains("저장 대기 중") == false })
+
+    try store.enableSync(server: AppChannel.dev.server, workspace: store.id, publish: true)
+    try store.db.execute("""
+        CREATE TRIGGER reject_save BEFORE INSERT ON sync_outbox
+        BEGIN SELECT RAISE(ABORT,'중단'); END;
+        """)
+    owner.editor!.insertText("실패", replacementRange: here)
+    do {
+        try owner.saveCurrent()
+        preconditionFailure("저장 실패가 누락됨")
+    } catch WorkspaceStoreError.sqlite {}
+    precondition(status.imagePosition == .imageLeading && status.title.contains("다시 시도"))
+    precondition(tabs.allSatisfy { $0.toolTip?.contains("저장 실패") == true })
+    try store.db.execute("DROP TRIGGER reject_save")
+    status.performClick(nil)
+    precondition(owner.saves.failures.isEmpty && status.imagePosition == .imageOnly)
+    precondition(!owner.current!.dirty && tabs.allSatisfy { $0.toolTip?.contains("저장 실패") == false })
+    print("문서별 지연 표시, 공유 탭의 저장 실패와 하단 재시도 통과")
 }

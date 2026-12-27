@@ -106,7 +106,12 @@ func checkWorkspacePresence() throws {
         window.setContentSize(window.contentMinSize)
         view.layoutSubtreeIfNeeded()
         let frame = view.convert(ui.share.bounds, from: ui.share)
-        precondition(view.bounds.contains(frame) && frame.width >= 60 && ui.avatars.bounds.width >= 45)
+        let bar = host.paneView.tabBar
+        let tools = view.convert(bar.dropBounds, from: bar)
+        precondition(ui.share.image != nil && ui.share.imagePosition == .imageOnly)
+        precondition(view.bounds.contains(frame) && frame.width >= 26 && frame.height >= 26)
+        precondition(ui.avatars.bounds.width >= 45 && frame.minX >= tools.maxX)
+        precondition(view.hitTest(CGPoint(x: frame.midX, y: frame.midY)) === ui.share)
         window.setContentSize(previous)
         view.layoutSubtreeIfNeeded()
     }

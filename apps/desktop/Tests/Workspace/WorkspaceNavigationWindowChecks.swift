@@ -163,7 +163,7 @@ private func checkPinHeader(_ controller: WorkspaceWindow) {
     let panel = controller.panel
     let header = panel.subviews.compactMap { $0 as? NSButton }.first { $0.title == "바로가기" }!
     let arrow = panel.subviews.compactMap { $0 as? NSImageView }.first!
-    let hint = panel.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue.contains("별표") }!
+    let hint = panel.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue.contains("⋯에서 추가") }!
     let frame = header.frame
     let point = NSPoint(x: arrow.frame.midX, y: arrow.frame.midY)
     let selected = panel.tree.selection

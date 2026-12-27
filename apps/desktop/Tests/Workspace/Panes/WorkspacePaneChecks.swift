@@ -4,6 +4,7 @@ import AppKit
 func checkWorkspacePanes() async throws {
     checkPaneLayout()
     try checkPaneViews()
+    try checkPaneTabLabels()
     try checkPaneTabDragging()
     try await checkPaneWindowTransfers()
     try checkPaneWindowSync()

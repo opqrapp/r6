@@ -21,13 +21,13 @@ final class PaneTabDrag {
         guard let source = header.host?.owner else { clear(); return }
         switch target(header, from: source, at: location) {
         case .bar(let owner, let index, let line):
-            let host = owner.paneView
-            if preview !== host.preview {
+            let bar = owner.paneView.tabBar
+            if preview !== bar.preview {
                 clear()
-                preview = host.preview
+                preview = bar.preview
             }
-            host.preview.frame = host.bounds
-            host.preview.drop = PaneDrop(action: .reorder(header.id, index), frames: [line], title: "")
+            bar.preview.frame = bar.bounds
+            bar.preview.drop = PaneDrop(action: .reorder(header.id, index), frames: [line], title: "")
         case .outside(let point):
             preview?.drop = nil
             preview = nil
@@ -59,7 +59,7 @@ final class PaneTabDrag {
             $0.isVisible && !$0.isMiniaturized && !$0.ignoresMouseEvents && $0.isOnActiveSpace && $0.frame.contains(screen)
         } : window
         guard let front, let owner = front.windowController as? WorkspaceWindow,
-              let point = owner.paneView.tabBarPoint(front.convertPoint(fromScreen: screen)) else {
+              let point = owner.paneView.tabBar.dropPoint(front.convertPoint(fromScreen: screen)) else {
             return outside ? .outside(screen) : nil
         }
         guard owner === source || source.canTransferTab(to: owner) else { return nil }
@@ -77,7 +77,9 @@ final class PaneTabDrag {
             if index > from { index = tabs.index(before: index) }
             guard index != from else { return nil }
         }
-        let line = CGRect(x: max(0, x - 2), y: 1, width: 4, height: 30)
+        let strip = host.tabBar.dropBounds
+        let line = CGRect(x: max(strip.minX, x - 2), y: strip.minY + 1,
+                          width: 4, height: max(0, strip.height - 2))
         return .bar(owner, index: index, line: line)
     }
 
@@ -111,10 +113,11 @@ final class PaneTabDrag {
     }
 }
 
-private extension WorkspacePaneView {
-    func tabBarPoint(_ location: CGPoint) -> CGPoint? {
+extension WorkspaceTabBar {
+    func dropPoint(_ location: CGPoint) -> CGPoint? {
         let point = convert(location, from: nil)
-        guard !isHiddenOrHasHiddenAncestor, visibleRect.contains(point), point.y < paneBounds.minY else { return nil }
-        return point
+        guard !isHiddenOrHasHiddenAncestor, visibleRect.contains(point), dropBounds.contains(point) else { return nil }
+        // Include the narrow margin above each rounded tab in its drop target.
+        return CGPoint(x: point.x, y: dropBounds.midY)
     }
 }

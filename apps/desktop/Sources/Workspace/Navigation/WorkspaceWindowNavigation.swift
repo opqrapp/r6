@@ -60,18 +60,11 @@ extension WorkspaceWindow {
         return parts.reversed().joined(separator: "  ›  ")
     }
 
-    func updateLocation() {
-        var location = activeEntry.map(path)
-        if let row = editor?.focusedWorkspaceRow { location?.append("  ›  " + row.navigationTitle) }
-        let pinned = currentTarget.map(navigation.pins.contains) == true
-        detail.show(path: location, pinned: pinned)
-        panel.render()
-    }
-
     func updateNavigation() {
         do {
             panel.update(try navigation.destinations(entries: entries))
-            updateLocation()
+            paneView.refreshFocusedTitles()
+            panel.render()
         } catch {
             window?.subtitle = "탐색 목록을 갱신할 수 없습니다. " + error.localizedDescription
         }
