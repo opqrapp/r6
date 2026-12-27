@@ -82,7 +82,9 @@ class OutlineEditor: NSTextView {
         didSet { oldValue?.stop() }
     }
     var allowsMotion = true
-    var motionEnabled: Bool { allowsMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    var motionEnabled: Bool {
+        allowsMotion && AppSettings.editorMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
     var protectedKey: UInt16?
 
     override convenience init(frame: NSRect) {

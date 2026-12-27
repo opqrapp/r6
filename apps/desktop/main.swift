@@ -46,6 +46,7 @@ do {
     NSAlert(error: error).runModal()
     exit(EXIT_FAILURE)
 }
+AppSettings.applyAppearance()
 let session = AuthSession()
 let documents = AuthDocumentController(session: session)
 let workspaceApp = WorkspaceApplication(session: session, documents: documents)
