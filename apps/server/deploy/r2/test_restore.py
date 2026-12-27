@@ -184,6 +184,30 @@ class Recovery(unittest.TestCase):
             self.assertEqual(db.execute("SELECT * FROM organization_agents").fetchall(), [agent])
             self.assertIsNone(db.execute("SELECT 1 FROM sessions").fetchone())
 
+    def test_v6_discards_pending_invitations(self):
+        self.check_discarded_invitation(6)
+
+    def test_v7_discards_invitations_and_messages(self):
+        self.check_discarded_invitation(7)
+
+    def check_discarded_invitation(self, version):
+        folder = HERE.parents[1] / "internal/catalog"
+        with closing(sqlite3.connect(self.catalog)) as db, db:
+            for migration in ("workspace_metadata", "sharing", "organizations", "agents", "invitations"):
+                db.executescript((folder / (migration + ".sql")).read_text())
+            db.execute("INSERT INTO organizations VALUES(?, 'team', NULL)", (DOC,))
+            db.execute("INSERT INTO memberships VALUES(?, ?, 'admin')", (USER, DOC))
+            db.execute("""INSERT INTO organization_invitations
+                          VALUES(?,?,?,NULL,'test@example.invalid',1,8888888888,'failed')""", (NEW, DOC, USER))
+            if version == 7:
+                db.executescript((folder / "invitation_message.sql").read_text())
+                db.execute("UPDATE organization_invitations SET message='함께해요'")
+        self.assertEqual(self.recover(), (3, 1))
+        with closing(sqlite3.connect(self.target / "v2/catalog.sqlite")) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM organization_invitations").fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM sessions").fetchone())
+            self.assertEqual(db.execute("SELECT count(*) FROM memberships").fetchone(), (2,))
+
     def test_v5_missing_agents_cannot_publish(self):
         folder = HERE.parents[1] / "internal/catalog"
         with closing(sqlite3.connect(self.catalog)) as db, db:
@@ -275,7 +299,7 @@ class Recovery(unittest.TestCase):
                              [("failed", ""), ("failed", ""), *original[2:]])
 
     def test_unknown_catalog_version_cannot_publish(self):
-        for version in (0, 6):
+        for version in (0, 8):
             with closing(sqlite3.connect(self.catalog)) as db:
                 db.execute(f"PRAGMA user_version={version}")
             self.rejected()

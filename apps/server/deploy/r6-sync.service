@@ -9,6 +9,7 @@ User=r6-sync
 Group=r6-sync
 EnvironmentFile=/etc/r6-sync.env
 EnvironmentFile=-/etc/r6-agent.env
+EnvironmentFile=-/etc/r6-email.env
 LoadCredential=google-oauth.json:/etc/r6-google-oauth.json
 StateDirectory=r6-sync
 StateDirectoryMode=0700
