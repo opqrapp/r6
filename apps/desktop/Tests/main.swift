@@ -301,6 +301,7 @@ try checkWorkspaceRankMigration()
 try checkSyncEndpoint()
 Task { @MainActor in
     do {
+        try await checkBackgroundAssetImport()
         try await checkWorkspacePanes()
         if CommandLine.arguments.contains("--benchmark") { try checkPanePerformance() }
         try await checkWorkspaceNavigationWindow()

@@ -1,5 +1,30 @@
 import Foundation
 
+@MainActor
+func checkBackgroundAssetImport() async throws {
+    let fixture = try SyncServerFixture()
+    defer { fixture.cleanUp() }
+    let store = try fixture.store("첨부 가져오기")
+    let source = fixture.directory.appending(component: "원본.txt")
+    let contents = Data("original".utf8)
+    try contents.write(to: source)
+    let first = try await store.importAssetInBackground(source)
+    let stored = try store.assetURL(first)
+    let duplicate = try await store.importAssetInBackground(source)
+    let files = try FileManager.default.contentsOfDirectory(atPath: stored.deletingLastPathComponent().path)
+    precondition(duplicate == first && files == [first])
+
+    // Size alone cannot establish that an existing copy is still intact.
+    try Data("modified".utf8).write(to: stored)
+    do {
+        _ = try await store.importAssetInBackground(source)
+        preconditionFailure("내용이 바뀐 첨부 사본을 재사용했습니다.")
+    } catch WorkspaceStoreError.missingAsset {}
+    let original = try Data(contentsOf: source)
+    precondition(original == contents)
+    print("첨부 백그라운드 복사, 중복 제거, 같은 크기의 손상된 사본 거부 통과")
+}
+
 @MainActor func checkWorkspaceStore() throws {
     try checkWorkspaceRowJSON()
     func reject(_ action: () throws -> Void, line: UInt = #line) {

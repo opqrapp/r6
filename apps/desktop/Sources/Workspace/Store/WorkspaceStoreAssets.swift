@@ -101,14 +101,18 @@ extension WorkspaceStore {
     @MainActor func importAssetInBackground(_ source: URL) async throws -> String {
         let id = UUID().uuidString
         let location = try assetPath(id)
-        let copy = try await Task.detached(priority: .userInitiated) {
-            try Self.prepare(source, id: id, location: location)
-        }.value
+        // Keep the store and its SQLite connection out of both file workers.
+        let preparation = Task.detached(priority: .userInitiated) { @Sendable in
+            try WorkspaceStore.prepare(source, id: id, location: location)
+        }
+        let copy = try await preparation.value
         let stored = try publish(copy)
         if stored != id {
             let original = try assetURL(stored)
-            let digest = try await Task.detached(priority: .userInitiated) { try Self.digest(original) }.value
-            guard digest.hash == copy.hash else { throw WorkspaceStoreError.missingAsset }
+            let verification = Task.detached(priority: .userInitiated) { @Sendable in
+                try WorkspaceStore.digest(original).hash
+            }
+            guard try await verification.value == copy.hash else { throw WorkspaceStoreError.missingAsset }
         }
         return stored
     }
