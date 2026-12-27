@@ -13,12 +13,12 @@ macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
 | 로그인 필수 | 세션이 없으면 ‘Google로 계속하기’만 제공한다. 단독 `.r6`, 최근 항목, Finder, 창 복원도 로그인 후에 열 수 있다. |
 | 모든 Google 계정에 가입 허용 | 초대, 관리자 승인, 이메일 도메인 제한 없이 첫 로그인으로 가입한다. |
 | 사용자당 개인 조직 한 개 | 첫 로그인 때 사용자와 개인 조직, 본인의 `admin` 멤버십을 함께 만든다. 다른 기기에서는 같은 조직을 사용한다. |
-| 사용자와 조직은 다대다 | 조직을 만든 사람은 `admin`, 관리자가 이메일로 추가한 사람은 `member`다. 단일 문서나 공간을 직접 공유받은 `guest`는 멤버십이 없다. |
+| 사용자와 조직은 다대다 | 조직을 만든 사람은 `admin`, 관리자가 보낸 초대를 수락한 사람은 `member`다. 단일 문서나 공간을 직접 공유받은 `guest`는 멤버십이 없다. |
 | 워크스페이스당 조직 한 개 | 관리자가 조직을 선택해 공간을 만든다. 서버는 등록·이름 변경·휴지통 이동·복원 때 해당 조직의 관리자 권한을 검사한다. |
 
 로그인하면 개인 조직의 기본 공간을 바로 열고 신규 사용자에게는 빈 문서에 입력할 수 있도록 커서를 둔다. 탐색기에서는 여러 조직과 워크스페이스를 한 트리에서 함께 펼쳐 볼 수 있다. 기존 로컬 파일은 직접 선택하고 확인한 뒤에만 서버에 올린다.
 
-[조직 관리](../apps/desktop/README.md#조직과-멤버-관리)에서 관리자는 사람을 추가하거나 내보낼 수 있다. 일반 멤버는 명단을 조회하고 조직에서 나갈 수 있다. 관리자는 휴지통 밖에 공간이 없는 조직만 삭제할 수 있다. 개인 조직의 멤버십 변경과 조직 삭제는 허용하지 않는다. 조직 간 워크스페이스 이동과 소유권 양도는 지원하지 않는다.
+[조직 관리](../apps/desktop/README.md#조직과-멤버-관리)에서 관리자는 이메일로 초대하거나 멤버를 내보낼 수 있다. 초대받은 계정은 메일 발송 결과와 관계없이 앱에서 참여하거나 거절할 수 있다. 일반 멤버는 명단을 조회하고 조직에서 나갈 수 있다. 관리자는 휴지통 밖에 공간이 없는 조직만 삭제할 수 있다. 개인 조직의 멤버십 변경과 조직 삭제는 허용하지 않는다. 조직 간 워크스페이스 이동과 소유권 양도는 지원하지 않는다.
 
 일반 멤버는 해당 조직의 모든 게시 공간을 편집한다. [공유하기](collaboration.md)로 문서나 공간 하나만 공유할 수도 있다. 멤버십을 부여하면 그 조직의 개별 공유 권한이 사라지고 탈퇴하거나 내보내도 복구되지 않는다. 보기 전용 계정은 대화를 읽을 수 있고 편집 권한이 있으면 [선택 댓글](../apps/desktop/README.md#함께-댓글-주고받기)도 작성할 수 있다.
 
@@ -46,6 +46,7 @@ macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
 | `users` | 내부 `id`, `google_sub UNIQUE NOT NULL`, 표시용 이메일. 검증된 Google 발급자의 `sub`로 같은 계정을 찾는다. |
 | `organizations` | `id`, `name`, `personal_for_user_id UNIQUE`. 일반 조직은 이 값이 비어 있다. 개인 조직의 기본 선택과 멤버십 변경·삭제 제한에 쓴다. |
 | `memberships` | `(user_id, organization_id)` 복합 기본 키. 카탈로그 버전 4부터 `role`은 `admin`과 `member`를 허용한다. |
+| `organization_invitations` | 카탈로그 버전 6부터 조직, 초대한 관리자, 이메일, 확인된 수신자, 기한과 메일 발송 상태를 저장한다. 버전 7부터 선택 메시지를 함께 저장한다. |
 | `organization_agents` | 카탈로그 버전 5부터 조직별 에이전트의 이름과 설정, 변경할 때마다 교체하는 `revision`, 암호화한 API 토큰을 저장한다. |
 | `workspaces` | 서버 발급 `id`, `organization_id NOT NULL`, `name`, 등록자와 요청 ID의 유일 조합. 등록자는 재시도와 최초 게시 확인에 쓴다. |
 | `legacy_bindings` | 이관 도구가 확인한 기존 서버·원격 UUID, 대상 공간과 기존 사용자 ID. 이전 Mac 사본을 연결할 때만 사용한다. |
@@ -61,7 +62,8 @@ macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
 | `POST /v1/auth/google/finish` | `attemptID, code, verifier`를 검증하고 `userID, sessionToken, expiresAt`을 돌려준다. |
 | `GET /v1/me?sharing=1` | `X-R6-Organization-Roles: 1` 헤더로 현재 계정과 개인 조직 ID, 빈 조직을 포함한 조직별 ID·이름·역할을 받는다. 예전 앱에는 [기존 역할만 반환](../apps/server/README.md#http-계약)한다. |
 | `POST /v1/organizations`, `DELETE /v1/organizations/{id}` | 조직 생성과 삭제. [조직 관리 API](../apps/server/README.md#조직-관리)에서 권한, 오류와 한도를 확인한다. |
-| `GET·PUT /v1/organizations/{id}/members`, `DELETE …/members/{userID}` | 명단을 조회하고, 검증된 계정 이메일로 추가하고, 고정 계정 ID로 내보내거나 탈퇴한다. |
+| `GET /v1/organizations/{id}/members`, `DELETE …/members/{userID}` | 명단을 조회하고 고정 계정 ID로 내보내거나 탈퇴한다. |
+| `/v1/organizations/{id}/invitations`, `/v1/invitations` | 관리자의 초대와 수신자의 [참여·거절](../apps/server/README.md#조직-관리)을 처리한다. |
 | `/v1/workspaces/{workspace}/members`, `…/comments` | 멘션할 참여자와 [선택 댓글](../apps/server/README.md#선택-댓글과-답글)을 조회한다. 댓글 작성자와 작성 시각은 서버가 결정한다. |
 | `DELETE /v1/session` | 현재 세션을 폐기한다. 다른 기기는 유지한다. |
 | `POST /v1/workspaces/default` | 요청 본문 없이 개인 조직의 기본 공간을 반환한다. 이미 기본 공간이 있으면 그대로 사용하고, 없으면 등록순으로 첫 게시 공간을 찾는다. 게시된 공간도 없을 때만 새 기본 공간과 빈 문서를 만든다. |
