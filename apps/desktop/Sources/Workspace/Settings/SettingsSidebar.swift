@@ -11,6 +11,8 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     let explorer = SettingsDetailButton("사이드바 배치", symbol: "rectangle.split.3x1")
     let sync = SettingsDetailButton("동기화", symbol: "arrow.triangle.2.circlepath")
     private let app = ExplorerHeader(title: "앱")
+    let replacements = SettingsDetailButton("입력 치환", symbol: "character.cursor.ibeam")
+    private var replacementDraft: InputReplacementSettings.Draft?
     let release = SettingsDetailButton("업데이트 및 서버", symbol: "arrow.down.circle")
     private var sections: [(ExplorerHeader, [NSButton])] = []
     private weak var anchor: SettingsDetailButton?
@@ -32,9 +34,10 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
         editorFont.action = #selector(showEditorFont)
         explorer.action = #selector(showExplorer)
         sync.action = #selector(showSync)
+        replacements.action = #selector(showReplacements)
         release.action = #selector(showRelease)
         sections = [(display, [night, motion, systemScrollbars, editorFont]),
-                    (workspace, [explorer, sync]), (app, [release])]
+                    (workspace, [explorer, sync]), (app, [replacements, release])]
         for (header, buttons) in sections {
             header.onToggle = { [weak self, weak header] in
                 guard let self, let header else { return }
@@ -87,10 +90,10 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     override func layout() {
         super.layout()
         let width = bounds.width
-        // Seven rows with the usual gaps end at 277 pt. A split settings panel can be 246 pt tall.
-        let compact = bounds.height < 277
-        let sectionGap: CGFloat = compact ? 3 : 7
-        let rowHeight: CGFloat = compact ? 23 : 27
+        // All eight rows must fit the shortest split panel (246 pt).
+        let compact = bounds.height < 304
+        let sectionGap: CGFloat = compact ? 2 : 7
+        let rowHeight: CGFloat = compact ? 21 : 27
         var y: CGFloat = 5
         for (header, buttons) in sections {
             header.frame = NSRect(x: 0, y: y, width: width, height: SidebarLayout.rowHeight)
@@ -147,6 +150,12 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
         show(body, for: editorFont, focus: body.family)
     }
 
+    @objc private func showReplacements() {
+        let body = InputReplacementSettings(draft: replacementDraft)
+        body.onClose = { [weak self] in self?.dismissPopover() }
+        show(body, for: replacements, focus: body.toggle)
+    }
+
     @objc private func showRelease() {
         let body = ReleaseSettings()
         body.onChangeServer = { [weak self] target in
@@ -197,6 +206,9 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     }
 
     func popoverDidClose(_ notification: Notification) {
+        if let body = (popover.contentViewController as? SettingsDetail)?.body as? InputReplacementSettings {
+            replacementDraft = body.draft
+        }
         anchor?.expanded = false
         anchor = nil
         popover.contentViewController = nil

@@ -32,6 +32,7 @@ func checkSettingsSidebar(in directory: URL) throws {
     precondition(!settings.night.isHidden && !settings.motion.isHidden && !settings.editorFont.isHidden)
     precondition(!settings.systemScrollbars.isHidden)
     checkEditorFontSettings(settings)
+    checkInputReplacementSettings(settings)
 
     func openExplorer(on side: SidebarSide = .right) {
         settings.explorer.performClick(nil)
