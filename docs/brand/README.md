@@ -65,7 +65,7 @@
 | 구분선 | `#E3DDD0` | `#554D49` | `padoSeparator` |
 
 - **읽기와 접근성이 우선이다.** macOS의 대비 증가를 켜면 시스템 색상을 사용한다. 포커스, 텍스트 선택, 경고와 협업 표시 등 의미를 가진 색은 유지한다. 사용자가 선택한 야간 집필 테마의 짙은 녹색 편집 면도 유지한다.
-- **본문과 메뉴**는 [앱 글꼴 설정](../../apps/desktop/Sources/AppFonts.swift)을 따른다. 한글은 [나눔스퀘어 네오](../../apps/desktop/Vendor/NanumSquareNeo/LICENSE)의 Regular·Bold·ExtraBold, 라틴 문자와 숫자는 시스템 산세리프, 코드는 고정폭 글꼴을 쓴다. 로고 글자를 본문에 반복하지 않는다.
+- **본문과 메뉴**의 [기본 글꼴](../../apps/desktop/Sources/AppFonts.swift)은 한글에 [나눔스퀘어 네오](../../apps/desktop/Vendor/NanumSquareNeo/LICENSE)의 Regular·Bold·ExtraBold, 라틴 문자와 숫자에 시스템 산세리프를 쓴다. **설정 → 화면 → 편집기 폰트**에서 서체와 크기를 바꾸면 본문과 제목에만 반영된다. 코드는 고정폭 글꼴을 유지한다. 로고 글자를 본문에 반복하지 않는다.
 
 ## 앱에 반영하고 확인하기
 
