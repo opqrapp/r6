@@ -151,8 +151,13 @@ extension OutlineEditor {
     func protect(_ range: NSRange) -> Bool {
         let first = line(at: range.location), last = line(at: NSMaxRange(range))
         guard first < last else { return false }
-        if hidesCompletedRows, protectCompletedRows(in: lines[first].row...(branch(lines[last].row).upperBound - 1)) {
-            return true
+        if hidesCompletedRows {
+            let rows = lines[first].row...lines[last].row
+            // A text replacement keeps the first row, but can remove any later parent.
+            let next = outline.rows.index(after: rows.lowerBound)
+            if protectCompletedRows(in: rows) || protectCompletedDescendants(of: next...rows.upperBound) {
+                return true
+            }
         }
         if protectFoldedChildren(in: range) { return true }
         if outline.rows[lines[first].row].id == focusID {

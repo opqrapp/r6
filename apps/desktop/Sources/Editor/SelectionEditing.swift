@@ -107,6 +107,13 @@ extension OutlineEditor {
         do {
             let base = source ?? outline
             guard let (edited, id) = try base.replacing(edits, pasting: parts.count > 1, suffix: suffix) else { return }
+            if hidesCompletedRows, outline.rows.hasChecked, parts.count > 1, edits[0].rows.count > 1 {
+                // A new sibling can take over the first row's hidden children.
+                let next = edited.rows.index(after: first.row)
+                let sibling = edited.rows.boundary(from: next, depth: edited.rows[first.row].depth)
+                if edited.rows.distance(from: first.row, to: sibling) < parts.count,
+                   protectCompletedDescendants(of: edits[0].rows) { return }
+            }
             let tree = styles.count == parts.count
                 ? try applyingPasteStyles(styles, to: edited, at: primary) : edited
             var offset = primary.location - first.start + (parts.last?.utf16.count ?? 0)
