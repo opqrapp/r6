@@ -136,6 +136,13 @@ func checkSaveIndicators() async throws {
     try owner.openPaneTab(other.id)
     let otherTab = owner.paneLayout.activeTab!.id
     try owner.openPaneTab(note.id)
+    owner.window?.setContentSize(NSSize(width: 1_200, height: 800))
+    owner.window?.contentView?.layoutSubtreeIfNeeded()
+    owner.performPaneAction(.split(owner.paneLayout.activePane!, .right))
+    let copy = owner.paneLayout.activeTab!.id
+    let detached = owner.detachTab(copy, at: CGPoint(x: 250, y: 450))!
+    defer { detached.close() }
+    precondition(detached.current === owner.current && copy != original)
     let status = owner.detail.status
     let tabs = owner.paneView.tabs
     precondition(owner.paneLayout.activeTab?.id == original && tabs.count == 2)
@@ -152,6 +159,7 @@ func checkSaveIndicators() async throws {
     owner.editor!.insertText("입력", replacementRange: here)
     let task = owner.saves.tasks[note.id]!
     precondition(owner.saves.delayed.isEmpty && owner.window?.isDocumentEdited == true)
+    precondition(detached.window?.isDocumentEdited == true)
     precondition(status.accessibilityLabel()?.contains("초안 · 저장 대기 중") == true)
     await gate.waitForWriter()
     for _ in 0..<100 {
@@ -159,10 +167,13 @@ func checkSaveIndicators() async throws {
         try await Task.sleep(for: .milliseconds(25))
     }
     precondition(tabs[original]?.toolTip?.contains("저장 대기 중") == true)
+    precondition(detached.paneView.tabs[copy]?.toolTip?.contains("저장 대기 중") == true)
     precondition(tabs[otherTab]?.toolTip?.contains("저장 대기 중") == false)
     gate.resume()
     await task.value
     store.beforeAutosaveCommit = nil
+    precondition(detached.window?.isDocumentEdited == false)
+    precondition(detached.paneView.tabs[copy]?.toolTip?.contains("저장 대기 중") == false)
     precondition(owner.saves.delayed.isEmpty && !owner.current!.dirty)
     precondition(tabs.values.allSatisfy { $0.toolTip?.contains("저장 대기 중") == false })
 
@@ -183,5 +194,5 @@ func checkSaveIndicators() async throws {
     status.performClick(nil)
     precondition(owner.saves.failures.isEmpty && status.imagePosition == .imageOnly)
     precondition(!owner.current!.dirty && tabs.values.allSatisfy { $0.toolTip?.contains("저장 실패") == false })
-    print("문서별 지연·실패 표시와 하단 재시도 통과")
+    print("공유 문서의 두 창에 저장 지연 표시, 문서별 실패 표시와 하단 재시도 통과")
 }
