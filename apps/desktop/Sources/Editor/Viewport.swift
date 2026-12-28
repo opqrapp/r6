@@ -174,6 +174,7 @@ extension OutlineEditor {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        cancelImageResize()
         presence?.interact()
         keepCaretOnLiveResize = false
         stopMotion()
@@ -182,6 +183,7 @@ extension OutlineEditor {
     }
 
     override func viewWillStartLiveResize() {
+        cancelImageResize()
         stopMotion()
         keepCaretOnLiveResize = caretVisible(inHeight: visibleRect.height)
         super.viewWillStartLiveResize()

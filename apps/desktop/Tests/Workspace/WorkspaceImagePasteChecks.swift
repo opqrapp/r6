@@ -62,7 +62,9 @@ func checkWorkspaceImagePaste() async throws {
     editor.redo(nil)
     let redone = try editor.workspaceRows()
     precondition(redone == saved)
+    try checkPastedImageMenu(owner, image: image, png: png, board: board)
 
+    board.clearContents()
     precondition(board.setData(png, forType: .png))
     editor.setSelectedRange(NSRange(location: 1, length: 1))
     try await start().value
@@ -115,4 +117,72 @@ func checkWorkspaceImagePaste() async throws {
     editor.insertText("한", replacementRange: here)
     precondition(editor.string == "한" + before)
     print("이미지 붙여넣기, 원본 저장, 개요·실행 취소, 조합·선택 이동과 권한 변경 중 취소 통과")
+}
+
+@MainActor
+private func checkPastedImageMenu(_ owner: WorkspaceWindow, image: WorkspacePart, png: Data,
+                                  board: NSPasteboard) throws {
+    let editor = owner.editor!
+    let window = owner.window!
+    let command = NSMenuItem(title: "", action: #selector(OutlineEditor.editSelectedImage(_:)), keyEquivalent: "")
+    let previous = NSRange(location: 0, length: 1)
+    editor.setSelectedRange(previous)
+    let selected = NSRange(location: 1, length: 1)
+    precondition(!editor.validateUserInterfaceItem(command))
+    editor.setSelectedRange(selected)
+    precondition(editor.validateUserInterfaceItem(command))
+    editor.editSelectedImage(command)
+    guard let settings = editor.inlinePanel?.form as? AttachmentDisplayEditor else {
+        throw WorkspaceIssue("선택 이미지의 표시 설정이 열리지 않았습니다.")
+    }
+    precondition(settings.name.currentEditor() === window.firstResponder)
+    (settings.name.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    precondition(editor.inlinePanel == nil && editor.selectedRange() == selected && window.firstResponder === editor)
+
+    editor.setSelectedRange(previous)
+    editor.editImageCaption(at: 1, part: image)
+    guard let captionForm = editor.inlinePanel?.form as? AttachmentDisplayEditor else {
+        throw WorkspaceIssue("이미지 설명을 편집할 수 없습니다.")
+    }
+    precondition(captionForm.caption.currentEditor() === window.firstResponder)
+    captionForm.caption.stringValue = "미리보기"
+    captionForm.submit()
+    let described = try editor.workspaceRows()
+    precondition(described[0].content[1].caption == "미리보기" && editor.selectedRange() == previous)
+    editor.undo(nil)
+
+    let menu = editor.imageMenu(at: 1, part: image)
+    precondition(menu.item(withTitle: "자동 너비")?.state == .on)
+    menu.performActionForItem(at: menu.indexOfItem(withTitle: "너비 조절…"))
+    guard let widthForm = editor.inlinePanel?.form as? AttachmentDisplayEditor else {
+        throw WorkspaceIssue("이미지 너비를 편집할 수 없습니다.")
+    }
+    precondition(widthForm.width.currentEditor() === window.firstResponder)
+    widthForm.width.stringValue = "320"
+    widthForm.submit()
+    let resized = try editor.workspaceRows()[0].content[1]
+    precondition(resized.width == 320 && resized.assetID == image.assetID)
+    let reset = editor.imageMenu(at: 1, part: resized)
+    precondition(reset.item(withTitle: "자동 너비")?.state == .off)
+
+    editor.isEditable = false
+    editor.setSelectedRange(selected)
+    let readOnly = editor.imageMenu(at: 1, part: resized)
+    precondition(!editor.validateUserInterfaceItem(command))
+    precondition(readOnly.item(withTitle: "이미지 복사")?.isEnabled == true)
+    precondition(readOnly.item(withTitle: "사본 저장…")?.isEnabled == true)
+    precondition(readOnly.item(withTitle: "너비 조절…") == nil && readOnly.item(withTitle: "자동 너비") == nil)
+    reset.performActionForItem(at: reset.indexOfItem(withTitle: "자동 너비"))
+    let unchanged = try editor.workspaceRows()
+    precondition(unchanged[0].content[1] == resized)
+    try owner.copyImage(resized, to: board)
+    precondition(board.data(forType: .png) == png && board.string(forType: .string) == nil)
+
+    editor.isEditable = true
+    precondition(window.makeFirstResponder(editor))
+    editor.setSelectedRange(previous)
+    let current = editor.imageMenu(at: 1, part: resized)
+    current.performActionForItem(at: current.indexOfItem(withTitle: "자동 너비"))
+    let restored = try editor.workspaceRows()
+    precondition(restored[0].content[1] == image && editor.selectedRange() == previous)
 }

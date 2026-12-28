@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import Quartz
 import UniformTypeIdentifiers
 
@@ -54,9 +55,40 @@ extension WorkspaceWindow {
         _ = try files.replaceItemAt(target, withItemAt: temporary)
     }
 
+    func copyImage(_ part: WorkspacePart, to board: NSPasteboard) throws {
+        guard part.type == .image else { throw WorkspaceStoreError.missingAsset }
+        let source = try attachmentURL(part)
+        guard let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size <= SyncAsset.maxSize else { throw WorkspaceIssue("128 MiB가 넘는 이미지는 사본으로 저장해 주세요.") }
+        let data = try Data(contentsOf: source, options: .mappedIfSafe)
+        // The display name is editable and the stored file has no extension.
+        guard data.count == size, let image = CGImageSourceCreateWithData(data as CFData, nil),
+              let identifier = CGImageSourceGetType(image) as String?,
+              UTType(identifier)?.conforms(to: .image) == true else {
+            throw WorkspaceIssue("이미지를 읽을 수 없습니다.")
+        }
+        board.clearContents()
+        guard board.setData(data, forType: .init(identifier)) else {
+            throw WorkspaceIssue("이미지를 클립보드에 복사할 수 없습니다.")
+        }
+    }
+
+    func exportAttachment(_ part: WorkspacePart, isCurrent: () -> Bool) throws {
+        let source = try attachmentURL(part)
+        let mime = try store.assetFormat(source.lastPathComponent)
+        let save = NSSavePanel()
+        save.nameFieldStringValue = Self.attachmentFilename(part.name, mime: mime)
+        guard save.runModal() == .OK, let url = save.url else { return }
+        guard isCurrent(), try attachmentURL(part) == source else {
+            throw WorkspaceIssue("원래 첨부가 바뀌었습니다. 다시 선택해 주세요.")
+        }
+        try saveAttachmentCopy(source, to: url)
+    }
+
     func openAttachment(_ part: WorkspacePart) {
         do {
             let original = try attachmentURL(part)
+            let sourceStore = store
             // Quick Look needs a filename extension. Keep external tools away from the shared original.
             let files = FileManager.default
             let root = try WorktreeProfile.applicationDirectory()
@@ -70,18 +102,22 @@ extension WorkspaceWindow {
             try files.copyItem(at: original, to: temp)
             let preview = NSAlert()
             preview.messageText = part.name ?? name
-            if let view = QLPreviewView(frame: NSRect(x: 0, y: 0, width: 550, height: 390), style: .normal) {
+            var frame = NSRect(x: 0, y: 0, width: 550, height: 390)
+            if part.type == .image, let screen = window?.screen?.visibleFrame {
+                frame.size = NSSize(width: min(1080, screen.width * 0.8), height: min(960, screen.height * 0.7))
+            }
+            if let view = QLPreviewView(frame: frame, style: .normal) {
                 view.previewItem = temp as NSURL
                 preview.accessoryView = view
             }
-            preview.addButton(withTitle: "닫기")
+            let close = preview.addButton(withTitle: "닫기")
+            if part.type == .image { close.keyEquivalent = "\u{1b}" }
             preview.addButton(withTitle: "사본 저장…")
             if preview.runModal() == .alertSecondButtonReturn {
-                let save = NSSavePanel()
-                save.nameFieldStringValue = name
-                if save.runModal() == .OK, let url = save.url {
-                    try saveAttachmentCopy(original, to: url)
+                guard store === sourceStore, try attachmentURL(part) == original else {
+                    throw WorkspaceIssue("원래 첨부가 바뀌었습니다. 다시 선택해 주세요.")
                 }
+                try exportAttachment(part) { store === sourceStore }
             }
         } catch { showError(error) }
     }

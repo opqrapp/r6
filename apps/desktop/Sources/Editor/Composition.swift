@@ -114,6 +114,7 @@ extension OutlineEditor {
 
     // AppKit can send nested input callbacks. Commit only after the outer change returns.
     private func withInput(_ change: () -> Void) {
+        clearImageControls()
         cancelImagePaste("새 입력으로 이미지 붙여넣기를 취소했습니다.")
         composition.depth += 1
         change()

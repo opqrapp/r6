@@ -19,7 +19,8 @@ extension RowLayout {
 
 extension OutlineEditor {
     var canFollow: Bool {
-        !restoringTree && composition.depth == 0 && composition.pending == nil && !hasMarkedText() && rowDrag == nil
+        !restoringTree && composition.depth == 0 && composition.pending == nil && !hasMarkedText()
+            && rowDrag == nil && imageResize == nil
     }
 
     func location(clientID: String, documentID: String, activity: PresenceActivity,

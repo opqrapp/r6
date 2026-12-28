@@ -19,34 +19,43 @@ extension OutlineEditor {
 
     // NSTextView sets the I-beam both on entry and on subsequent moves within a cursor rect.
     @discardableResult
-    private func updateHover(at location: NSPoint) -> Bool {
+    private func updateHover(at location: NSPoint) -> NSCursor? {
         let point = convert(location, from: nil)
+        if imageResize != nil { return .resizeLeftRight }
+        let hit = visibleRect.contains(point) && rowDrag == nil ? attachment(at: point) : nil
+        updateImageControls(hover: hit, pointer: point)
+        if imageControls?.grip.contains(point) == true { return .resizeLeftRight }
+        if hit?.1.type == .image || imageControls?.toolbar.contains(point) == true {
+            setHoveredRow(nil)
+            return .pointingHand
+        }
         // Code headers can extend above the fragment, including into the top inset.
         if rowDrag == nil, visibleRect.contains(point), codeCursorRects.contains(where: { $0.contains(point) }) {
             setHoveredRow(nil)
-            return true
+            return .pointingHand
         }
         let position = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
         guard rowDrag == nil, visibleRect.contains(point),
               let fragment = textLayoutManager?.textLayoutFragment(for: position) as? OutlineFragment else {
             setHoveredRow(nil)
-            return false
+            return nil
         }
         let rows = rows(in: fragment)
         setHoveredRow(rows.first { $0.grip(at: point) != nil })
-        if NSEvent.modifierFlags.contains(.command), webLink(at: point) != nil { return true }
-        if let (_, part) = attachment(at: point), workspace?.pageTitle(for: part) != nil { return true }
-        return hoveredRow != nil || (isEditable && rows.contains { $0.taskButton?.contains(point) == true })
+        if NSEvent.modifierFlags.contains(.command), webLink(at: point) != nil { return .pointingHand }
+        if let (_, part) = hit, workspace?.pageTitle(for: part) != nil { return .pointingHand }
+        let isTask = isEditable && rows.contains { $0.taskButton?.contains(point) == true }
+        return hoveredRow != nil || isTask ? .pointingHand : nil
     }
 
     override func cursorUpdate(with event: NSEvent) {
         guard rowDrag == nil else { return }
-        if updateHover(at: event.locationInWindow) { NSCursor.pointingHand.set() }
+        if let cursor = updateHover(at: event.locationInWindow) { cursor.set() }
         else { super.cursorUpdate(with: event) }
     }
 
     override func mouseMoved(with event: NSEvent) {
-        if updateHover(at: event.locationInWindow) { NSCursor.pointingHand.set() }
+        if let cursor = updateHover(at: event.locationInWindow) { cursor.set() }
         else { super.mouseMoved(with: event) }
     }
 
@@ -58,6 +67,7 @@ extension OutlineEditor {
     override func mouseExited(with event: NSEvent) {
         if event.trackingArea !== hoverArea { return super.mouseExited(with: event) }
         setHoveredRow(nil)
+        updateImageControls()
     }
 
     func attachment(at point: NSPoint) -> (Int, WorkspacePart)? {
@@ -98,6 +108,7 @@ extension OutlineEditor {
         }
         guard let index = finishComposition(mapping: NSRange(location: hit, length: 1))?.location,
               let storage = textStorage, workspace?.part(in: storage, at: index) == part else { return nil }
+        if part.type == .image { return imageMenu(at: index, part: part) }
         let menu = NSMenu.r6Menu()
         let page = workspace?.pageTitle(for: part) != nil
         var actions = [(page ? "페이지 열기" : "첨부 열기", #selector(openPart(_:)))]
@@ -125,10 +136,11 @@ extension OutlineEditor {
         guard super.becomeFirstResponder() else { return false }
         onPaneActivate?()
         selectionTools?.schedule()
+        imageSelectionChanged()
         return true
     }
 
-    private func activateClickedPane() {
+    func activateClickedPane() {
         // Checkboxes and row grips can act before NSTextView requests first responder.
         guard let onPaneActivate else { return }
         onPaneActivate()
@@ -136,6 +148,7 @@ extension OutlineEditor {
     }
 
     override func mouseDown(with event: NSEvent) {
+        cancelImageResize()
         activateClickedPane()
         onFindInteraction?()
         presence?.interact()
@@ -147,12 +160,18 @@ extension OutlineEditor {
             return
         }
         let singleClick = event.clickCount == 1 && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
-        if event.clickCount == 2 || singleClick, let (_, part) = attachment(at: point),
-           event.clickCount == 2 || workspace?.pageTitle(for: part) != nil {
-            finishComposition()
-            onOpenPart?(part)
-            return
+        if event.clickCount == 2 || singleClick, let (index, part) = attachment(at: point) {
+            if part.type == .image {
+                clickImage(at: index, part: part, event: event)
+                return
+            }
+            if event.clickCount == 2 || workspace?.pageTitle(for: part) != nil {
+                finishComposition()
+                onOpenPart?(part)
+                return
+            }
         }
+        if imageControls != nil { imageControls = nil }
         for row in visibleRows() {
             if isEditable, let button = row.languageButton, button.contains(point) {
                 finishComposition()
@@ -217,6 +236,10 @@ extension OutlineEditor {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if imageResize != nil {
+            dragImage(to: event.locationInWindow.x)
+            return
+        }
         guard let drag = rowDrag else { return super.mouseDragged(with: event) }
         guard drag.track(event.locationInWindow) else { return }
         drag.modifiers = event.modifierFlags
@@ -256,6 +279,11 @@ extension OutlineEditor {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if imageResize != nil {
+            finishImageResize(at: event.locationInWindow.x)
+            updateHover(at: event.locationInWindow)
+            return
+        }
         guard let drag = rowDrag else { return super.mouseUp(with: event) }
         rowDrag = nil
         defer { updateHover(at: event.locationInWindow) }

@@ -295,6 +295,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
             let editor = content.editor
             let canEdit = content.space.access?.canEdit ?? true
             if editor.isEditable != canEdit {
+                editor.clearImageControls()
                 if !canEdit {
                     editor.cancelImagePaste("편집 권한이 없어 이미지 붙여넣기를 취소했습니다.")
                     editor.finishComposition()
