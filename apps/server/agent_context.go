@@ -21,6 +21,7 @@ type agentTask struct {
 	run                     comments.Run
 	cursor, version, guests string
 	links                   map[string]string // exact prompt link to a section or a verified asset digest
+	fileVersions            []byte            // JSON object of linked file IDs and versions, at most 24
 }
 
 type agentLink struct {
@@ -41,10 +42,17 @@ type agentQuery interface {
 // audience changed in flight. Document versions matter only for tool reads.
 func (a *agentTask) scope(ctx context.Context, q agentQuery) (string, string, error) {
 	var version, guests string
+	var changed bool
+	// Replacing a linked file does not advance the document version.
 	err := q.QueryRowContext(ctx, `SELECT e.version,
-		coalesce((SELECT group_concat(id,',' ORDER BY id) FROM projections WHERE document=e.id),'')
+		coalesce((SELECT group_concat(id,',' ORDER BY id) FROM projections WHERE document=e.id),''),
+		EXISTS(SELECT 1 FROM json_each(CAST(? AS TEXT)) f LEFT JOIN entries x ON x.id=f.key WHERE x.version IS NOT f.value)
 		FROM entries e JOIN agent_runs j ON j.document=e.id
-		WHERE e.id=? AND e.kind='document' AND j.id=? AND j.status='running'`, a.run.Document, a.run.ID).Scan(&version, &guests)
+		WHERE e.id=? AND e.kind='document' AND j.id=? AND j.status='running'`,
+		a.fileVersions, a.run.Document, a.run.ID).Scan(&version, &guests, &changed)
+	if err == nil && changed {
+		err = comments.ErrConflict
+	}
 	return version, guests, err
 }
 
@@ -97,7 +105,8 @@ func (a *agentTask) resources(ctx context.Context, tx *sql.Tx) ([]agentLink, err
 	// A document-only invitation grants inline attachments, but not the
 	// targets of workspace file links. Never follow a link to another document.
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT CASE WHEN p.value->>'type'='link' THEN f.asset ELSE p.value->>'asset_id' END AS digest,
-		substr(CASE WHEN p.value->>'type'='link' THEN f.name ELSE coalesce(p.value->>'name','file') END,1,120)
+		substr(CASE WHEN p.value->>'type'='link' THEN f.name ELSE coalesce(p.value->>'name','file') END,1,120),
+		coalesce(f.id,''),coalesce(f.version,'')
 		FROM rows r JOIN json_each(r.content) p LEFT JOIN entries f
 		ON f.id=p.value->>'file_id' AND f.kind='file' AND ?2
 		WHERE r.document=?1 AND (p.value->>'type'='file' OR (p.value->>'type'='link' AND f.id IS NOT NULL))
@@ -106,17 +115,25 @@ func (a *agentTask) resources(ctx context.Context, tx *sql.Tx) ([]agentLink, err
 		return nil, err
 	}
 	defer rows.Close()
+	versions := make(map[string]string)
 	for rows.Next() {
-		var digest, label string
-		if err = rows.Scan(&digest, &label); err != nil {
+		var digest, label, id, version string
+		if err = rows.Scan(&digest, &label, &id, &version); err != nil {
 			return nil, err
 		}
 		if !hash.MatchString(digest) {
 			return nil, errInvalid
 		}
+		if id != "" {
+			versions[id] = version
+		}
 		add("Text file: "+label, digest)
 	}
-	return list, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	a.fileVersions, err = json.Marshal(versions)
+	return list, err
 }
 
 func (a *agentTask) read(ctx context.Context, link string) (string, error) {
@@ -146,6 +163,15 @@ func (a *agentTask) read(ctx context.Context, link string) (string, error) {
 
 const readBytes = 32 << 10
 
+func truncatedRead(body string) string {
+	const marker = "\n[truncated]"
+	end := readBytes - len(marker)
+	for !utf8.RuneStart(body[end]) {
+		end--
+	}
+	return body[:end] + marker
+}
+
 func readTextAsset(path string) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -167,7 +193,7 @@ func readTextAsset(path string) (string, error) {
 		return "Not a UTF-8 text file.", nil
 	}
 	if more {
-		return string(raw) + "\n[truncated]", nil
+		return truncatedRead(string(raw)), nil
 	}
 	return string(raw), nil
 }
@@ -177,21 +203,23 @@ const nearRows = `WITH cursor AS (SELECT parent,rank FROM rows WHERE document=?1
 	later AS (SELECT r.id,r.rank FROM rows r,cursor c WHERE r.document=?1 AND r.parent IS c.parent AND r.rank>=c.rank ORDER BY r.rank LIMIT 13),
 	outline AS (SELECT id,rank,0 AS depth FROM earlier UNION ALL SELECT id,rank,0 FROM later)`
 
-const branchRows = `WITH RECURSIVE outline(id,rank,depth) AS (
+// Number the bounded depth-first traversal before the join can reorder it.
+const branchRows = `WITH RECURSIVE branch(id,rank,depth) AS (
 	SELECT id,rank,0 FROM rows WHERE document=?1 AND ((?2='' AND parent IS NULL) OR id=?2)
-	UNION ALL SELECT r.id,r.rank,o.depth+1 FROM rows r JOIN outline o ON r.parent=o.id
-	WHERE r.document=?1 AND o.depth<16 ORDER BY 3 DESC,2 LIMIT 96)`
+	UNION ALL SELECT r.id,r.rank,o.depth+1 FROM rows r JOIN branch o ON r.parent=o.id
+	WHERE r.document=?1 AND o.depth<16 ORDER BY 3 DESC,2 LIMIT 96),
+	outline AS (SELECT id,depth,row_number() OVER () AS rank FROM branch)`
 
 // Only text parts are readable. Do not pass storage IDs, styling or raw links.
 const outlineText = ` SELECT o.depth,substr(coalesce((SELECT group_concat(p.value->>'text','')
 	FROM json_each(r.content) p WHERE p.value->>'type'='text'),''),1,32769)
-	FROM outline o JOIN rows r ON o.id=r.id AND r.document=?1`
+	FROM outline o JOIN rows r ON o.id=r.id AND r.document=?1 ORDER BY o.rank`
 
 func (a *agentTask) readRows(ctx context.Context, tx *sql.Tx, resource string) (string, error) {
 	query, cursor := branchRows+outlineText, a.cursor
 	switch resource {
 	case "near":
-		query = nearRows + outlineText + " ORDER BY o.rank"
+		query = nearRows + outlineText
 	case "start":
 		cursor = ""
 	case "branch":
@@ -217,12 +245,7 @@ func (a *agentTask) readRows(ctx context.Context, tx *sql.Tx, resource string) (
 		out.WriteString(text)
 		out.WriteByte('\n')
 		if out.Len() > readBytes {
-			body := out.String()
-			end := readBytes
-			for !utf8.RuneStart(body[end]) {
-				end--
-			}
-			return body[:end] + "\n[truncated]", nil
+			return truncatedRead(out.String()), nil
 		}
 	}
 	return out.String(), rows.Err()
