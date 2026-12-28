@@ -10,6 +10,8 @@ extension OutlineEditor {
         let breaks: Int
         let isSeparator: Bool
         let isEmpty: Bool
+        let runs: [InlineRun]
+        let length: Int
 
         init() {
             isSeparator = true
@@ -19,6 +21,8 @@ extension OutlineEditor {
             sourceDepth = 0
             depth = 0
             breaks = 0
+            runs = []
+            length = 0
         }
 
         init(_ row: Row, base: Int) {
@@ -28,6 +32,8 @@ extension OutlineEditor {
             language = row.language
             sourceDepth = row.depth
             depth = row.depth - base
+            runs = row.runs
+            length = row.text.utf16.count
             breaks = row.style == .code ? row.text.unicodeScalars.count(where: { $0 == "\u{2028}" }) : 0
         }
     }
@@ -36,11 +42,13 @@ extension OutlineEditor {
         let style: RowStyle
         let language: String?
         let literal: String?
+        var runs: [InlineRun] = []
 
         @MainActor func apply(to tree: Outline, at index: Int) throws {
             try tree.setStyle(style, at: index)
             if style == .code { try tree.setLanguage(language, at: index) }
             if let literal { try tree.setText(literal, at: index) }
+            try tree.setRuns(runs, at: index)
         }
     }
 
@@ -88,7 +96,10 @@ extension OutlineEditor {
                 literal = nil
                 hierarchy.append(String(line))
             }
-            rows.append(PastedRow(style: row.style, language: row.language, literal: literal))
+            // Cross-workspace attachment labels may have changed the offsets.
+            let length = literal?.utf16.count ?? body.utf16.count
+            rows.append(PastedRow(style: row.style, language: row.language, literal: literal,
+                                  runs: row.length == length ? row.runs : []))
             remaining.removeFirst(row.breaks + 1)
         }
         guard remaining.isEmpty else { return plain }

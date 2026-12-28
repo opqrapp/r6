@@ -297,6 +297,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
             if editor.isEditable != canEdit {
                 if !canEdit { editor.finishComposition() }
                 editor.isEditable = canEdit
+                editor.selectionTools?.schedule()
             }
             configurePageCommand(in: editor, space: content.space)
         }

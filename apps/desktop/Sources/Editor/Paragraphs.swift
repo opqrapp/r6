@@ -86,7 +86,8 @@ extension OutlineEditor {
         if paragraph?.firstLineHeadIndent != indent(for: key.depth) + key.marker
             || paragraph?.paragraphSpacing != key.spacing
             || current[.font] as? NSFont != font(for: key.style)
-            || (current[.strikethroughStyle] != nil) != (key.style == .checked) {
+            || (current[.strikethroughStyle] != nil) != (key.style == .checked)
+            || current[.obliqueness] != nil || current[.toolTip] != nil || current[.backgroundColor] != nil {
             typingAttributes = attributes(for: key)
         }
     }
@@ -118,7 +119,7 @@ extension OutlineEditor {
                 }
                 let old = oldRows[before.row], row = rows[after.row]
                 return old.id == row.id && old.depth == row.depth && old.language == row.language
-                    && sameUTF8(old.text, row.text)
+                    && old.runs == row.runs && sameUTF8(old.text, row.text)
             }
             // The last paragraph can gain or lose its newline. The row before the edit
             // can gain a child or change spacing when the next paragraph becomes code.
@@ -159,6 +160,16 @@ extension OutlineEditor {
             run = ""
         }
         func append(_ row: Row, key next: ParagraphKey, newline: Bool) {
+            if !row.runs.isEmpty, row.style != .code {
+                appendRun()
+                key = nil
+                let start = body.length
+                let attrs = styles[next] ?? attributes(for: next)
+                styles[next] = attrs
+                body.append(NSAttributedString(string: row.text + (newline ? "\n" : ""), attributes: attrs))
+                decorateInline(row, in: body, at: start)
+                return
+            }
             if next != key {
                 appendRun()
                 key = next

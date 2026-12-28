@@ -198,7 +198,8 @@ extension OutlineEditor {
               NSMaxRange(range) == last.start + outline.rows[last.row].text.utf16.count,
               styles.count <= tree.rows.count - first.row else { return tree }
         var updated = tree
-        for (i, row) in styles.enumerated() where row.literal != nil || tree.rows[first.row + i].style != row.style {
+        for (i, row) in styles.enumerated() where row.literal != nil || tree.rows[first.row + i].style != row.style
+            || tree.rows[first.row + i].runs != row.runs {
             // Identical text can still replace a row's style. Keep the original tree for undo.
             if updated === outline { updated = try outline.copying() }
             try row.apply(to: updated, at: first.row + i)

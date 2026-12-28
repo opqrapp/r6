@@ -44,5 +44,6 @@ struct Row {
     var text: String
     var style: RowStyle = .normal
     var language: String?
+    var runs: [InlineRun] = []
     var storedText: String { style == .code ? text.plainLines : text }
 }

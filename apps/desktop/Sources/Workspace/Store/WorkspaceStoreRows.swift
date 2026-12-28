@@ -37,7 +37,8 @@ extension WorkspaceStore {
         mutating func collect(_ parts: [WorkspacePart]) throws {
             var style = RowStyle.normal
             for (index, part) in parts.enumerated() {
-                guard (part.width ?? 1) > 0, part.type == .style || (part.style == nil && part.language == nil) else {
+                guard part.validInlineStyle, (part.width ?? 1) > 0,
+                      part.type == .style || (part.style == nil && part.language == nil) else {
                     throw WorkspaceStoreError.invalidRows
                 }
                 switch part.type {

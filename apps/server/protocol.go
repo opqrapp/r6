@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -47,6 +49,8 @@ type part struct {
 	Style    *int64  `json:"style"`
 	Language *string `json:"language"`
 	Text     *string `json:"text"`
+	Marks    *int64  `json:"marks"`
+	Href     *string `json:"href"`
 	Asset    *string `json:"asset_id"`
 	File     *string `json:"file_id"`
 	Name     *string `json:"name"`
@@ -123,6 +127,29 @@ func validText(text string, code bool) bool {
 	return true
 }
 
+func validInlineLink(raw string) bool {
+	if len(raw) > 2048 || strings.ContainsRune(raw, '\\') || strings.IndexFunc(raw, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) >= 0 {
+		return false
+	}
+	// Parse permits unescaped percent signs in a query. The desktop URL
+	// validator requires complete escapes in every component.
+	if _, err := url.PathUnescape(raw); err != nil {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.User != nil || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		value, err := strconv.ParseUint(port, 10, 16)
+		return err == nil && value != 0
+	}
+	return true
+}
+
 func (p part) valid(index int, code bool, assets map[string]bool, files map[string]bool) bool {
 	if p.Type == "style" {
 		// Matches RowStyle in outline-swift. Normal rows omit this part.
@@ -132,6 +159,13 @@ func (p part) valid(index int, code bool, assets map[string]bool, files map[stri
 	}
 	if p.Style != nil || p.Language != nil || (p.Width != nil && *p.Width <= 0) {
 		return false
+	}
+	if p.Marks != nil || p.Href != nil {
+		if p.Type != "text" || p.Text == nil || *p.Text == "" ||
+			(p.Marks != nil && (*p.Marks < 1 || *p.Marks > 15)) ||
+			(p.Href != nil && !validInlineLink(*p.Href)) {
+			return false
+		}
 	}
 	switch p.Type {
 	case "text":

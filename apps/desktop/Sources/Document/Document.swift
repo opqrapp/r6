@@ -5,6 +5,7 @@ final class OutlineDocument: NSDocument, NSWindowDelegate {
     private static let initialFrame = NSRect(x: 0, y: 0, width: 760, height: 640)
     let editor = OutlineEditor(frame: initialFrame)
     private let scroll: NSScrollView
+    private let selectionTools = SelectionFormatController()
 
     override init() {
         scroll = editor.makeScrollView()
@@ -113,7 +114,11 @@ final class OutlineDocument: NSDocument, NSWindowDelegate {
         window.delegate = self
         if AppChannel.current != .prod { window.subtitle = AppChannel.current.name + " · 전용 사본" }
         window.contentMinSize = NSSize(width: 360, height: 220)
-        window.contentView = scroll
+        let body = NSView(frame: Self.initialFrame)
+        window.contentView = body
+        scroll.autoresizingMask = [.width, .height]
+        body.addSubview(scroll)
+        selectionTools.observe(editor, in: body)
         window.initialFirstResponder = editor
         window.center()
         addWindowController(NSWindowController(window: window))

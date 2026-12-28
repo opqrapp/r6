@@ -61,6 +61,12 @@ struct SyncRowBoundary {
             insertedScalars = second.unicodeScalars.count - (joined.unicodeScalars.count - first.unicodeScalars.count)
             assert(insertedScalars > 0)
         }
+        // Normalizing a split must never overwrite a formatting change
+        // saved together with the line break.
+        if whole.hasInlineFormatting || head.hasInlineFormatting || tail.hasInlineFormatting {
+            guard let parts = Self.textParts(head, tail, skipping: insertedScalars),
+                  parts.inlineRuns == whole.content.inlineRuns else { return nil }
+        }
         self.split = split
         self.whole = whole
         self.head = head
@@ -120,15 +126,18 @@ struct SyncRowBoundary {
         guard value.sameLocation(as: whole), value.lineStyle == whole.lineStyle,
               let text = value.simpleText else { return nil }
         let length = SyncTextPositions(row: value).index(for: cut)
-        let scalars = text.unicodeScalars
-        let boundary = scalars.index(scalars.startIndex, offsetBy: length)
+        let suffix = text.unicodeScalars.count - length
+        var body = CRDTBody(value.content)
+        var first: [WorkspacePart] = []
+        var second: [WorkspacePart] = []
+        try body.take(length, retain: true, into: &first)
+        try body.take(suffix, retain: true, into: &second)
         var keys = SpanCursor(value)
         var left: [CRDTSpan] = []
         var right: [CRDTSpan] = []
         try keys.take(length, into: &left)
-        try keys.take(scalars.count - length, into: &right)
-        return [head.withText(String(scalars[..<boundary]), spans: left),
-                tail.withText(String(scalars[boundary...]), spans: right)]
+        try keys.take(suffix, into: &right)
+        return [head.withBody(first, spans: left), tail.withBody(second, spans: right)]
     }
 
     // Both rows can start with exactly the same IDs. Namespace the halves
@@ -139,8 +148,22 @@ struct SyncRowBoundary {
         return Self.joined(first, second)
     }
 
+    private static func textParts(_ first: SyncRow, _ second: SyncRow, skipping added: Int = 0) -> [WorkspacePart]? {
+        var head = CRDTBody(first.content)
+        var tail = CRDTBody(second.content)
+        var result: [WorkspacePart] = []
+        let count = CRDTBody.count(second.content)
+        guard added <= count else { return nil }
+        do {
+            try head.take(CRDTBody.count(first.content), retain: true, into: &result)
+            try tail.take(added, retain: false, into: &result)
+            try tail.take(count - added, retain: true, into: &result)
+            return result
+        } catch { return nil }
+    }
+
     private static func joined(_ first: SyncRow, _ second: SyncRow) -> SyncRow? {
-        guard let a = first.simpleText, let b = second.simpleText else { return nil }
+        guard first.simpleText != nil, second.simpleText != nil, let parts = textParts(first, second) else { return nil }
         var spans: [CRDTSpan] = []
         for (prefix, row) in [("4", first), ("c", second)] {
             for run in row.spans {
@@ -150,7 +173,7 @@ struct SyncRowBoundary {
                 spans.append(CRDTSpan(prefix: prefix + run.prefix, start: run.start, count: run.count))
             }
         }
-        return first.withText(a + b, spans: spans)
+        return first.withBody(parts, spans: spans)
     }
 
     func namespace(_ id: String) -> String { id == head.id ? "4" : "c" }
@@ -225,9 +248,15 @@ private extension SyncRow {
     var lineStyle: WorkspacePart? { content.first?.type == .style ? content.first : nil }
 
     var simpleText: String? {
-        guard content.count == (lineStyle == nil ? 1 : 2), let last = content.last,
-              let text = last.text, last == WorkspacePart(type: .text, text: text) else { return nil }
-        return text
+        let parts = content.dropFirst(lineStyle == nil ? 0 : 1)
+        guard !parts.isEmpty else { return nil }
+        var result = ""
+        for part in parts {
+            guard let text = part.text,
+                  part == WorkspacePart(type: .text, text: text, marks: part.marks, href: part.href) else { return nil }
+            result += text
+        }
+        return result
     }
 
     func sameLocation(as other: SyncRow) -> Bool {
@@ -238,9 +267,9 @@ private extension SyncRow {
         SyncRow(id: id, parent: parent, rank: value, content: content, crdt: crdt)
     }
 
-    func withText(_ text: String, spans: [CRDTSpan]) -> SyncRow {
-        var parts = content
-        parts[parts.count - 1].text = text
+    func withBody(_ body: [WorkspacePart], spans: [CRDTSpan]) -> SyncRow {
+        var parts = body.isEmpty ? [WorkspacePart(type: .text, text: "")] : body
+        if let lineStyle { parts.insert(lineStyle, at: 0) }
         return SyncRow(id: id, parent: parent, rank: rank, content: parts, crdt: spans)
     }
 }

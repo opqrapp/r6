@@ -12,16 +12,14 @@ final class Outline {
     private var replacedText: IndexSet?
 
     init(data: Data? = nil) throws {
-        let buffer = try OutlineBuffer(data: data)
-        rows = try OutlineRows(buffer.rows())
-        nextID = try buffer.nextID()
+        (rows, nextID) = try OutlineFileFormatting.decode(data)
     }
 
     init(preorder: [Row]) throws {
         guard !preorder.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         var limit = 0
         for (index, row) in preorder.enumerated() {
-            guard row.id == UInt64(index + 1), (0...limit).contains(row.depth),
+            guard row.id == UInt64(index + 1), (0...limit).contains(row.depth), row.hasValidRuns,
                   try OutlineBuffer.validate(text: row.text, style: row.style, language: row.language)
             else { throw CocoaError(.fileReadCorruptFile) }
             limit = row.depth + 1
@@ -86,18 +84,30 @@ final class Outline {
 
     // The scratch tree owns only the affected rows and their boundary context.
     // Publish a new root only after the entire Blood command has succeeded.
-    private func perform(_ op: Edit, _ range: ClosedRange<Int>, _ text: String) throws -> UInt64 {
+    private func perform(_ op: Edit, _ range: ClosedRange<Int>, _ text: String,
+                         replacing selection: NSRange?, suffix: String) throws -> UInt64 {
         let window = rows.window(op, range, text)
         let before = rows.materialize(window)
         let buffer = try OutlineBuffer(before, nextID: nextID)
         let local = (range.lowerBound - window.lowerBound)...(range.upperBound - window.lowerBound)
         let focus = try buffer.apply(op, local, text)
         guard focus != 0 else { return 0 }
-        let after = try buffer.rows()
+        var after = try buffer.rows()
+        if !suffix.isEmpty {
+            guard op == .paste, let target = after.firstIndex(where: { $0.id == focus }) else {
+                throw CocoaError(.coderInvalidValue)
+            }
+            after[target].text += suffix
+            let row = after[target]
+            guard try OutlineBuffer.validate(text: row.text, style: row.style, language: row.language) else {
+                throw CocoaError(.fileWriteInapplicableStringEncoding)
+            }
+        }
+        Row.restoreRuns(from: before, into: &after, editing: local, op: op, replacing: selection)
         let allocator = try buffer.nextID()
         guard allocator >= nextID else { throw CocoaError(.coderInvalidValue) }
         func same(_ a: Row, _ b: Row) -> Bool {
-            a.id == b.id && a.depth == b.depth && a.style == b.style && a.language == b.language
+            a.id == b.id && a.depth == b.depth && a.style == b.style && a.language == b.language && a.runs == b.runs
                 && a.text.utf8.elementsEqual(b.text.utf8)
         }
         nextID = allocator
@@ -127,7 +137,8 @@ final class Outline {
         return focus
     }
 
-    private func apply(_ op: Edit, _ range: ClosedRange<Int>, _ text: String) throws -> UInt64 {
+    private func apply(_ op: Edit, _ range: ClosedRange<Int>, _ text: String,
+                       replacing selection: NSRange? = nil, suffix: String = "") throws -> UInt64 {
         guard range.lowerBound >= 0, range.upperBound < rows.count else { return 0 }
         if op == .up || op == .down {
             guard let (first, middle, last) = rows.siblingSwap(op, range) else { return 0 }
@@ -140,19 +151,29 @@ final class Outline {
             var row = rows[index]
             guard !row.text.utf8.elementsEqual(text.utf8),
                   try OutlineBuffer.validate(text: text, style: row.style, language: row.language) else { return 0 }
+            row.runs = row.remappedRuns(to: text, replacing: selection)
             row.text = text
             replace(index..<(index + 1), with: [row])
             return row.id
         }
-        return try perform(op, range, text)
+        return try perform(op, range, text, replacing: selection, suffix: suffix)
     }
 
-    func setText(_ text: String, at index: Int) throws {
+    func setText(_ text: String, at index: Int, replacing range: NSRange? = nil) throws {
         guard rows.indices.contains(index) else { throw CocoaError(.coderInvalidValue) }
         guard !rows[index].text.utf8.elementsEqual(text.utf8) else { return }
-        guard !text.utf8.contains(10), try apply(.replace, index...index, text) != 0 else {
+        guard !text.utf8.contains(10), try apply(.replace, index...index, text, replacing: range) != 0 else {
             throw CocoaError(.fileWriteInapplicableStringEncoding)
         }
+    }
+
+    func setRuns(_ runs: [InlineRun], at index: Int) throws {
+        guard rows.indices.contains(index) else { throw CocoaError(.coderInvalidValue) }
+        var row = rows[index]
+        guard row.runs != runs else { return }
+        row.runs = runs
+        guard row.hasValidRuns else { throw CocoaError(.coderInvalidValue) }
+        replace(index..<rows.index(after: index), with: [row])
     }
 
     func setStyle(_ style: RowStyle, at index: Int) throws {
@@ -178,9 +199,10 @@ final class Outline {
 
     func copying() throws -> Outline { Outline(sharing: self) }
 
-    func editing(_ op: Edit, _ range: ClosedRange<Int>, _ text: String = "") throws -> (Outline, UInt64)? {
+    func editing(_ op: Edit, _ range: ClosedRange<Int>, _ text: String = "",
+                 replacing selection: NSRange? = nil) throws -> (Outline, UInt64)? {
         let next = Outline(sharing: self)
-        let focus = try next.apply(op, range, text)
+        let focus = try next.apply(op, range, text, replacing: selection)
         return focus == 0 ? nil : (next, focus)
     }
 
@@ -199,10 +221,13 @@ final class Outline {
             else { next.rotate(source, branch.upperBound, at) }
             return (next, rows[source].id)
         }
-        let buffer = try OutlineBuffer(rows.materialize(branch), nextID: nextID)
+        let original = rows.materialize(branch)
+        let buffer = try OutlineBuffer(original, nextID: nextID)
         guard let at = try buffer.relocate(source: source, target: target, targetEnd: end, targetDepth: depth,
                                            placement: placement, copy: copy) else { return nil }
-        let moved = try buffer.rows()
+        var moved = try buffer.rows()
+        assert(moved.count == original.count)
+        for i in moved.indices { moved[i].runs = original[i].runs }
         let next = Outline(sharing: self)
         next.nextID = try buffer.nextID()
         if copy { next.replace(at..<at, with: moved) }
@@ -242,7 +267,7 @@ final class Outline {
             guard edit.rows.lowerBound >= 0, edit.rows.upperBound < limit else { return nil }
             limit = edit.rows.lowerBound
             let op: Edit = pasting && index == 0 ? .paste : .replace
-            focus = try next.apply(op, edit.rows, edit.text)
+            focus = try next.apply(op, edit.rows, edit.text, suffix: op == .paste ? suffix : "")
             if focus == 0 {
                 guard op == .replace else { return nil }
                 let original = rows[edit.rows].map(\.text).joined(separator: "\n")
@@ -257,14 +282,10 @@ final class Outline {
         if !pasting, edits.count > 1, edits.allSatisfy({ $0.rows.count == 1 && !$0.text.utf8.contains(10) }) {
             next.replacedText = IndexSet(edits.map { $0.rows.lowerBound })
         }
-        if !suffix.isEmpty {
-            guard let index = next.rows.index(ofID: focus) else { return nil }
-            try next.setText(next.rows[index].text + suffix, at: index)
-        }
         // A normalized match consumes the selection without registering an empty undo step.
         if pasting, edits.count == 1, rows.count == next.rows.count, let range = edits.first?.rows,
            rows[range].elementsEqual(next.rows[range], by: {
-               $0.depth == $1.depth && $0.text.utf8.elementsEqual($1.text.utf8)
+               $0.depth == $1.depth && $0.runs == $1.runs && $0.text.utf8.elementsEqual($1.text.utf8)
            }) {
             return (self, focus)
         }
@@ -272,6 +293,6 @@ final class Outline {
     }
 
     func data() throws -> Data {
-        try OutlineBuffer(rows, nextID: nextID).data(count: rows.count)
+        try OutlineFileFormatting.encode(rows, nextID: nextID)
     }
 }
