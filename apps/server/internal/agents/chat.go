@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -21,12 +22,14 @@ const (
 	maxInput    = (128 + 16) << 10
 	maxToolText = 128 << 10
 	maxCalls    = 3
-	readTool    = `[{"type":"function","function":{
+	readTool    = `{"type":"function","function":{
 		"name":"read",
 		"description":"Read a linked section or text file using an exact link from resources.",
 		"parameters":{"type":"object","properties":{"link":{"type":"string"}},"required":["link"],"additionalProperties":false}
-	}}]`
+	}}`
 )
+
+var errRejectedRequest = errors.New("model rejected request")
 
 type call struct {
 	ID       string `json:"id"`
@@ -45,15 +48,33 @@ type message struct {
 }
 
 type conversation struct {
-	Model    string         `json:"model"`
-	Messages []message      `json:"messages"`
-	Tools    jsontext.Value `json:"tools,omitempty"`
+	Model    string           `json:"model"`
+	Messages []message        `json:"messages"`
+	Tools    []jsontext.Value `json:"tools,omitempty"`
 }
 
-// Each request carries just the model configuration and the selected context.
-// The read callback, when present, is scoped to the authorized source document.
+type Tools struct {
+	Read    func(string) (string, error)
+	Propose func([]Edit) error
+}
+
+func newConversation(a catalog.Agent, input string, editing bool) conversation {
+	chat := conversation{Model: a.Model}
+	prompt := a.Prompt
+	if editing {
+		prompt = strings.TrimSpace(prompt + "\n\n" + editPrompt)
+	}
+	if prompt != "" {
+		chat.Messages = append(chat.Messages, message{Role: "system", Content: prompt})
+	}
+	chat.Messages = append(chat.Messages, message{Role: "user", Content: input})
+	return chat
+}
+
+// The optional callbacks are scoped to this request. A proposal terminates
+// the conversation without sending a preview or an approval to the model.
 func (c *Client) Reply(ctx context.Context, org string, a catalog.Agent, sealed []byte, input string,
-	read func(string) (string, error), check func() error) (string, error) {
+	tools Tools, check func() error) (string, error) {
 	if len(input) > maxInput || a.BaseURL == "" || BaseURL(a.BaseURL) != a.BaseURL {
 		return "", ErrModel
 	}
@@ -63,21 +84,30 @@ func (c *Client) Reply(ctx context.Context, org string, a catalog.Agent, sealed 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	chat := conversation{Model: a.Model}
-	if a.Prompt != "" {
-		chat.Messages = append(chat.Messages, message{Role: "system", Content: a.Prompt})
-	}
-	chat.Messages = append(chat.Messages, message{Role: "user", Content: input})
+	chat := newConversation(a, input, tools.Propose != nil)
 	seen := make(map[string]bool)
 	for turn := 0; turn <= maxCalls; turn++ {
 		chat.Tools = nil
-		if read != nil && len(seen) < maxCalls {
-			chat.Tools = jsontext.Value(readTool)
+		if tools.Read != nil && len(seen) < maxCalls {
+			chat.Tools = append(chat.Tools, jsontext.Value(readTool))
+		}
+		if tools.Propose != nil {
+			chat.Tools = append(chat.Tools, jsontext.Value(editTool))
 		}
 		if err := check(); err != nil {
 			return "", err
 		}
 		m, err := c.request(ctx, a.BaseURL, token, chat)
+		if errors.Is(err, errRejectedRequest) {
+			// Older selection-only providers may not support function calls.
+			// Never repeat a successful, timed-out or ambiguous request.
+			if turn == 0 && tools.Propose != nil && tools.Read == nil {
+				tools.Propose = nil
+				chat = newConversation(a, input, false)
+				continue
+			}
+			return "", ErrModel
+		}
 		if err != nil {
 			return "", err
 		}
@@ -88,7 +118,19 @@ func (c *Client) Reply(ctx context.Context, org string, a catalog.Agent, sealed 
 			}
 			return text, nil
 		}
-		if err := chat.read(ctx, m, seen, read); err != nil {
+		for _, item := range m.Calls {
+			if item.Function.Name == "propose_edits" {
+				if tools.Propose == nil || ctx.Err() != nil {
+					return "", ErrModel
+				}
+				edits, err := proposal(m, seen, token)
+				if err != nil {
+					return "", err
+				}
+				return "", tools.Propose(edits)
+			}
+		}
+		if err := chat.read(ctx, m, seen, tools.Read); err != nil {
 			return "", err
 		}
 	}
@@ -140,6 +182,9 @@ func (c *Client) request(ctx context.Context, base, token string, chat conversat
 		return message{}, ErrModel
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusUnprocessableEntity {
+		return message{}, errRejectedRequest
+	}
 	if response.StatusCode != http.StatusOK {
 		return message{}, ErrModel
 	}

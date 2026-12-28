@@ -81,7 +81,7 @@ func TestAgentReadByteLimit(t *testing.T) {
 		if size > readBytes {
 			want = prefix + marker
 		}
-		if got, err := readTextAsset(path); err != nil || got != want {
+		if got, complete, err := readTextAsset(path); err != nil || got != want || complete != (size == readBytes) {
 			t.Errorf("file %d bytes: got %d, want %d, err %v", size, len(got), len(want), err)
 		}
 		if got, err := task.readRows(t.Context(), tx, "start"); err != nil || got != want {

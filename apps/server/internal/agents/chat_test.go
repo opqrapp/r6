@@ -66,7 +66,7 @@ func TestReadToolMultipleCalls(t *testing.T) {
 		return `{"role":"assistant","content":"Done."}`
 	})
 	read := func(link string) (string, error) { return "read " + link, nil }
-	text, err := c.Reply(t.Context(), "org", a, sealed, "question", read, func() error { checks++; return nil })
+	text, err := c.Reply(t.Context(), "org", a, sealed, "question", Tools{Read: read}, func() error { checks++; return nil })
 	if err != nil || text != "Done." || turn != 2 || checks != 2 {
 		t.Fatal("expected two authorized requests", err, turn, checks)
 	}
@@ -80,7 +80,7 @@ func TestReadToolBoundAndErrors(t *testing.T) {
 	})
 	check := func() error { return nil }
 	read := func(link string) (string, error) { reads++; return "ok", nil }
-	_, err := c.Reply(t.Context(), "org", a, sealed, "question", read, check)
+	_, err := c.Reply(t.Context(), "org", a, sealed, "question", Tools{Read: read}, check)
 	if !errors.Is(err, ErrModel) || turn != maxCalls+1 || reads != maxCalls {
 		t.Fatal("unbounded loop", err, turn, reads)
 	}
@@ -96,7 +96,7 @@ func TestReadToolBoundAndErrors(t *testing.T) {
 			}
 			return reply
 		})
-		if text, err := c.Reply(t.Context(), "org", a, sealed, "question", nil, check); !errors.Is(err, ErrModel) || text != "" {
+		if text, err := c.Reply(t.Context(), "org", a, sealed, "question", Tools{}, check); !errors.Is(err, ErrModel) || text != "" {
 			t.Fatal("provider output was not rejected")
 		}
 	}

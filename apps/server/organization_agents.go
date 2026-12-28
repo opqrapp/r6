@@ -188,9 +188,12 @@ func (s *server) completeAgent(ctx context.Context, actor, org, id, revision, in
 	if err != nil {
 		return "", err
 	}
-	var read func(string) (string, error)
+	var tools agents.Tools
 	if task != nil && task.links != nil {
-		read = func(link string) (string, error) { return task.read(ctx, link) }
+		tools.Read = func(link string) (string, error) { return task.read(ctx, link) }
+	}
+	if task != nil && task.targets != nil {
+		tools.Propose = task.captureEdits
 	}
 	check := func() error {
 		if task != nil {
@@ -203,7 +206,7 @@ func (s *server) completeAgent(ctx context.Context, actor, org, id, revision, in
 		_, _, err := load()
 		return err
 	}
-	text, replyErr := s.agentModels.Reply(ctx, org, a, sealed, input, read, check)
+	text, replyErr := s.agentModels.Reply(ctx, org, a, sealed, input, tools, check)
 	// A revoked request must stay cancelled even when the model also failed.
 	if replyErr != nil && task == nil {
 		return "", replyErr
