@@ -1,0 +1,4 @@
+interface:
+  display_name: "Challenge each other's ideas"
+  short_description: "하위 에이전트와 반론을 주고받고 결론과 근거를 요약"
+  default_prompt: "$challenge-each-others-ideas 이 주제를 하위 에이전트들과 치열하게 논의하고 결과를 정리해 줘. UI나 인터랙션이 논의에 포함되면 시안도 보여 줘."
