@@ -53,6 +53,13 @@ func checkMixedPaneSaving() async throws {
     precondition(results.filter { $0.id.workspaceID == a.id }.map(\.text) == ["일정"])
     precondition(results.filter { $0.id.workspaceID == b.id }.map(\.text) == ["예산"])
 
+    let layoutBeforeFind = owner.paneLayout
+    let budget = FindMatcher.search(results, query: "예산", options: FindOptions(), limit: 1).hits[0]
+    owner.previewFindHit(budget)
+    precondition(owner.paneLayout.activeTab?.id == secondTab && owner.current === second)
+    precondition(second.editor.findRanges == [NSRange(location: 0, length: 2)] && second.dirty)
+    owner.previewFindHit(nil)
+    precondition(owner.current === first && owner.paneLayout == layoutBeforeFind && second.dirty)
     try owner.saveAll()
     precondition(owner.current === first && !second.dirty && other.saves.failures.isEmpty)
     precondition(owner.paneView.toolbar.list.toolTip?.contains("저장 실패") == false)

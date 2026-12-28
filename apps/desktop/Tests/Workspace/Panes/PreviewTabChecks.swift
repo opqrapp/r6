@@ -30,6 +30,18 @@ func checkPreviewTabs() throws {
     owner.performAction(.open, b)
     let preview = owner.paneLayout.activeTab!
     precondition(owner.paneLayout.tabs.count == 2 && owner.paneLayout.previewTabID == preview.id)
+    let beforeFind = owner.paneLayout
+    var snapshot = FindSnapshot()
+    snapshot.append(rows[0], in: store.id, document: c.id, path: c.name)
+    let match = FindMatcher.search(snapshot.items, query: "회의", options: FindOptions(), limit: 1).hits[0]
+    owner.quickMove(nil)
+    owner.previewFindHit(match)
+    let temporary = owner.paneLayout.activeTab!.id
+    precondition(owner.currentID == c.id && owner.finding.tabs?.temporary == temporary)
+    precondition(owner.paneLayout.previewTabID == preview.id && owner.panes.contents[preview.id] != nil)
+    owner.panel.cancel()
+    precondition(owner.paneLayout == beforeFind && owner.panes.contents[temporary] == nil)
+    precondition(owner.currentID == b.id && owner.panes.session(for: c.id) == nil)
     owner.performAction(.open, a)
     precondition(owner.editor === original && owner.paneLayout.previewTabID == preview.id)
     owner.performAction(.open, c)

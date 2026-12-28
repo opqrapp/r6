@@ -58,12 +58,54 @@ func checkSeededFind(_ seed: UInt64) throws {
         }
     }
     let initials = FindMatcher.search(snapshot.items, query: "ㅎㅇ", options: FindOptions(), limit: 3)
-    guard initials.hits.map(\.occurrence) == [0, 1, 2], !initials.more,
-          let last = initials.hits.last, try owner.revealFindHit(last), let editor = child.editor,
+    guard initials.hits.map(\.occurrence) == [0, 1, 2], !initials.more, let last = initials.hits.last else {
+        throw WorkspaceIssue("시드 \(seed) 초성 검색의 반복 결과 누락")
+    }
+    try child.openPaneTab(other.id)
+    try checkWindowExcerpt(last, owner: owner, child: child, tab: tab, next: rows[1])
+    guard try owner.revealFindHit(last), let editor = child.editor,
           let match = editor.findRanges.first, editor.selectedRange().location == match.location,
           match == (editor.string as NSString).range(of: meeting, options: .backwards),
           (editor.string as NSString).substring(with: match).utf8.elementsEqual(meeting.utf8) else {
         throw WorkspaceIssue("시드 \(seed) 같은 행의 세 번째 초성 검색 결과 이동 실패")
     }
-    print("시드 \(seed) 분리 창의 검색 결과·즐겨찾기 이동 24단계와 반복 초성 이동 통과")
+    print("시드 \(seed) 분리 창의 검색 결과·즐겨찾기 이동 24단계와 반복 초성 미리보기·이동 통과")
+}
+
+@MainActor
+private func checkWindowExcerpt(_ hit: FindHit, owner: WorkspaceWindow, child: WorkspaceWindow,
+                                tab: UUID, next: WorkspaceRow) throws {
+    owner.quickMove(nil)
+    defer { owner.panel.cancel() }
+    let input = owner.panel.search.input
+    let source = child.panes.contents[tab]!.editor
+    let selection = source.selectedRange()
+    let scroll = source.visibleRect.origin
+    let original = owner.paneLayout
+    let detached = child.paneLayout
+    owner.previewFindHit(hit)
+    guard let excerpt = owner.finding.excerpt, excerpt.superview === owner.detail.body,
+          excerpt.source === child, excerpt.tab == tab, owner.paneLayout == original,
+          child.paneLayout == detached, owner.window?.firstResponder === input,
+          source.selectedRange() == selection, source.visibleRect.origin == scroll else {
+        throw WorkspaceIssue("다른 창의 검색 미리보기가 탭이나 편집 위치를 변경했습니다.")
+    }
+    let labels = excerpt.subviews.compactMap { $0 as? NSTextField }
+    guard labels.contains(where: { $0.stringValue == "회의 · 다른 창 ↗" }),
+          labels.contains(where: { $0.stringValue == next.navigationTitle }),
+          let passage = labels.first(where: { $0.stringValue == hit.item.text }),
+          !passage.isEditable, !passage.isSelectable, let range = hit.ranges.first else {
+        throw WorkspaceIssue("다른 창의 원문과 다음 행을 읽기 전용으로 표시하지 못했습니다.")
+    }
+    var marked = NSRange()
+    let color = passage.attributedStringValue.attribute(.backgroundColor, at: range.location, effectiveRange: &marked)
+    precondition(color != nil && marked == range)
+    owner.previewFindHit(nil)
+    precondition(excerpt.superview == nil && owner.finding.excerpt == nil)
+
+    let old = FindItem(id: hit.item.id, path: hit.item.path, text: hit.item.text + " 이전")
+    let stale = FindHit(item: old, occurrence: hit.occurrence, ranges: hit.ranges)
+    precondition(FindWindowExcerpt(hit: stale, owner: owner, source: child, tab: tab) == nil)
+    let revealed = try owner.revealFindHit(stale)
+    precondition(!revealed && child.paneLayout == detached && owner.paneLayout == original)
 }

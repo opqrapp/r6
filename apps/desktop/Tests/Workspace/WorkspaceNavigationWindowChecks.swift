@@ -241,13 +241,20 @@ private func checkQuickMove(_ controller: WorkspaceWindow) async throws {
     precondition(list.items.contains { $0.item.path.hasSuffix("회의 › 회의록") })
     precondition(list.items.contains { $0.item.path.hasSuffix("후속 작업") })
     let active = controller.currentID
+    let layout = controller.paneLayout
+    let selection = controller.editor?.selectedRange()
+    precondition(list.selectedRow == 0 && list.selected?.item.id.documentID == active)
     input.doCommand(by: #selector(NSResponder.moveDown(_:)))
-    precondition(list.selectedRow == 1 && controller.currentID == active)
+    precondition(list.selectedRow == 1 && controller.currentID != active)
+    precondition(controller.currentID == list.selected?.item.id.documentID && controller.paneLayout.tabIDs == layout.tabIDs)
+    precondition(controller.editor?.findRanges == [NSRange(location: 0, length: 2)])
     precondition(controller.window?.firstResponder === input)
     input.doCommand(by: #selector(NSResponder.moveUp(_:)))
     precondition(list.selectedRow == 0 && controller.currentID == active)
     precondition(controller.window?.firstResponder === input)
+    input.doCommand(by: #selector(NSResponder.moveDown(_:)))
     input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    precondition(controller.paneLayout == layout && controller.editor?.selectedRange() == selection)
     precondition(!panel.isSearching && controller.sidebarItem?.isCollapsed == true)
     precondition(controller.window?.firstResponder === controller.editor)
 }

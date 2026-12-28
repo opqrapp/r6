@@ -225,8 +225,20 @@ private func checkPaneDocuments() async throws {
     let hit = FindMatcher.search(results, query: "결정", options: FindOptions(), limit: 1).hits[0]
     let tab = owner.paneLayout.group(a)!.active
     let prior = left.selectedRange()
+    owner.performPaneAction(.zoom(b))
+    let zoomed = owner.paneLayout
+    let selection = NSRange(location: 0, length: 2)
+    right.setSelectedRange(selection)
+    owner.quickMove(nil)
     owner.previewFindHit(hit)
-    precondition(owner.paneLayout.activePane == b && left.selectedRange() == prior && left.findRanges.isEmpty)
+    precondition(owner.paneLayout.activePane == a && owner.paneLayout.activeTab?.id == tab)
+    precondition(owner.paneLayout.zoomed == nil && owner.editor === left && left.selectedRange() == prior)
+    precondition(left.findRanges == [NSRange(location: 0, length: 2)])
+    precondition(window.firstResponder === owner.panel.search.input)
+    owner.panel.cancel()
+    precondition(owner.paneLayout == zoomed && owner.editor === right && right.selectedRange() == selection)
+    precondition(window.firstResponder === right && left.findRanges.isEmpty)
+    owner.performPaneAction(.zoom(b))
     let found = try owner.revealFindHit(hit)
     precondition(found && owner.paneLayout.activePane == a && owner.editor === left)
     precondition(!left.findRanges.isEmpty && owner.paneLayout.tabs.count == 2)

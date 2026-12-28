@@ -90,12 +90,27 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     precondition(second.rail.comments.image != nil && second.currentID == elsewhere.id)
     let badge = second.rail.comments.subviews.first { $0 is CommentBadge }
     precondition(badge?.isHidden == false)
+    let layout = second.paneLayout
+    let original = second.editor
     second.quickMove(nil)
-    second.panel.search.input.insertText("검토 부탁드립니다", replacementRange: here)
-    try await waitForFind { second.panel.find.list.selected?.item.id.target == .comment(thread: id, message: id) }
-    guard second.visiblePanel == .search, second.currentID == elsewhere.id, second.commentUI.panel.isHidden,
+    let search = second.panel.search.input
+    let results = second.panel.find.list
+    search.insertText("검토 부탁드립니다", replacementRange: here)
+    try await waitForFind { results.items.first?.item.id.target == .comment(thread: id, message: id) }
+    guard results.selected == nil, second.editor === original, second.commentUI.panel.isHidden,
           badge?.isHidden == false, try to.threads().first?.unread == true else {
         throw WorkspaceIssue("댓글을 검색하는 동안 원문으로 이동했거나 읽음으로 표시했습니다.")
+    }
+    search.doCommand(by: #selector(NSResponder.moveDown(_:)))
+    guard second.visiblePanel == .search, second.currentID == doc.id, second.editor?.findRanges == [selection],
+          second.window?.firstResponder === search, second.commentUI.panel.isHidden,
+          badge?.isHidden == false, try to.threads().first?.unread == true else {
+        throw WorkspaceIssue("댓글 원문을 미리 볼 때 강조를 놓치거나 대화를 읽음으로 표시했습니다.")
+    }
+    search.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    guard second.paneLayout == layout, second.editor === original, second.window?.firstResponder === original,
+          try to.threads().first?.unread == true else {
+        throw WorkspaceIssue("댓글 미리보기 취소 후 원래 탭이나 읽지 않은 상태를 잃었습니다.")
     }
     second.toggleInbox(nil)
     let inbox = second.commentUI.inbox

@@ -25,6 +25,10 @@ func checkFindPanel(_ directory: URL) async throws {
     let window = owner.window!
     defer { window.close() }
     try owner.start()
+    try owner.openDocument(entries[0].id, preview: true)
+    let initialTab = owner.paneLayout.activeTab!.id
+    owner.keepTab(initialTab)
+    window.setContentSize(NSSize(width: 900, height: 600))
     let split = (window.contentViewController!.children[0] as! NSSplitViewController).splitView
     split.setPosition(250, ofDividerAt: 0)
     owner.quickMove(nil)
@@ -93,12 +97,19 @@ func checkFindPanel(_ directory: URL) async throws {
     input.setSelectedRange(NSRange(location: 1, length: 0))
     let initial = owner.currentID
     func checkSelection() {
-        precondition(owner.currentID == initial && owner.paneLayout.tabs.count == 1)
+        precondition(list.items.first?.item.id.documentID == initial)
+        precondition(owner.currentID == list.selected?.item.id.documentID)
+        precondition(owner.paneLayout.tabIDs.contains(initialTab) && owner.paneLayout.tabs.count <= 2)
+        if owner.currentID == initial {
+            precondition(owner.paneLayout.activeTab?.id == initialTab)
+        } else {
+            precondition(owner.paneLayout.previewTabID == owner.paneLayout.activeTab?.id)
+        }
         precondition(window.firstResponder === input && input.string == "발표")
         precondition(input.selectedRange() == NSRange(location: 1, length: 0))
-        let matches = initial == list.selected?.item.id.documentID
-        precondition(owner.editor?.findRanges == (matches ? [NSRange(location: 0, length: 2)] : []))
+        precondition(owner.editor?.findRanges == [NSRange(location: 0, length: 2)])
     }
+    checkSelection()
     input.doCommand(by: #selector(NSResponder.moveDown(_:)))
     precondition(list.selectedRow == 1)
     checkSelection()
@@ -132,8 +143,13 @@ func checkFindPanel(_ directory: URL) async throws {
     precondition(input.selectedRange() == NSRange(location: 0, length: 2))
     type("발표 5")
     try await waitForFind { list.items.first?.item.text == "발표 5" }
-    precondition(list.selectedRow == 0 && owner.currentID == initial)
+    precondition(list.selectedRow == -1 && owner.currentID == initial)
+    precondition(count.stringValue == "1건" && next.isEnabled && !previous.isEnabled)
     precondition(owner.editor?.findRanges.isEmpty == true)
+    precondition(window.firstResponder === input && input.selectedRange() == NSRange(location: 4, length: 0))
+    input.doCommand(by: #selector(NSResponder.moveDown(_:)))
+    precondition(list.selectedRow == 0 && owner.currentID == entries[4].id)
+    precondition(owner.editor?.findRanges == [NSRange(location: 0, length: 4)])
     precondition(window.firstResponder === input && input.selectedRange() == NSRange(location: 4, length: 0))
     type("발표 2")
     type("발표 3")
@@ -148,8 +164,7 @@ func checkFindPanel(_ directory: URL) async throws {
     find.header.wholeWord.performClick(nil)
     precondition(!find.header.options.wholeWord)
     find.restorePin(at: 0)
-    // Explicitly restoring a saved search opens its saved result. Subsequent arrow
-    // navigation only previews matches in that document until Return.
+    // Restoring a pin commits its saved result without changing the search's starting document.
     let restoredDocument = selected.item.documentID
     try await waitForFind { list.selected?.id == selected && owner.currentID == restoredDocument }
     precondition(find.header.options.wholeWord && find.search.stringValue == "발표")
@@ -165,28 +180,64 @@ func checkFindPanel(_ directory: URL) async throws {
     let added = try store.create(.document, name: "문서 0", parent: nil, rows: [row])
     try owner.refreshRemote([added.id])
     try await waitForFind { list.items.count == 41 }
-    precondition(list.selected?.id == selected)
+    precondition(list.selected?.id == selected && list.items.first?.item.id.documentID == initial)
 
-    // Losing the selected result during sync must not redirect Return to a different document.
+    // Neither a new occurrence with the same ID nor a removed hit may redirect Return.
     owner.quickMove(nil)
     let removed = entries[1].id
-    list.select(list.items.firstIndex { $0.item.id.documentID == removed }!)
-    precondition(owner.currentID == restoredDocument)
-    let document = try store.load(removed)
-    var rows = document.rows
-    rows[0].content = [.init(type: .text, text: "기록")]
-    _ = try store.save(removed, revision: document.revision, rows: rows)
-    try owner.refreshRemote([removed])
-    try await waitForFind { list.items.count == 40 && list.selectedRow == -1 }
-    input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-    precondition(owner.panel.isSearching && owner.currentID == restoredDocument)
+    for (text, expected) in [("발표 발표", 42), ("기록", 40)] {
+        list.select(list.items.firstIndex { $0.item.id.documentID == removed }!)
+        precondition(owner.currentID == removed)
+        let document = try store.load(removed)
+        var rows = document.rows
+        rows[0].content = [.init(type: .text, text: text)]
+        _ = try store.save(removed, revision: document.revision, rows: rows)
+        try owner.refreshRemote([removed])
+        try await waitForFind { list.items.count == expected && list.selectedRow == -1 }
+        input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        precondition(owner.panel.isSearching && owner.currentID == restoredDocument)
+        precondition(list.selectedRow == -1 && !message.isHidden)
+    }
     input.doCommand(by: #selector(NSResponder.moveDown(_:)))
-    precondition(owner.currentID == restoredDocument && list.selected?.item.id.documentID == added.id)
+    precondition(owner.currentID == initial && list.selected?.item.id.documentID == initial)
     input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-    try await waitForFind { owner.currentID == added.id }
-    precondition(owner.panel.isSearching)
+    precondition(owner.panel.isSearching && owner.paneLayout.activeTab?.id == initialTab)
     owner.panel.cancel()
+    precondition(owner.currentID == initial)
+
+    owner.quickMove(nil)
+    type("발표 5")
+    try await waitForFind { list.items.first?.item.id.documentID == entries[4].id }
+    precondition(list.selected == nil && owner.currentID == initial)
+    input.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    precondition(owner.currentID == entries[4].id && owner.paneLayout.previewTabID == nil)
+    owner.panel.cancel()
+    precondition(owner.currentID == entries[4].id && window.firstResponder === owner.editor)
+    checkSingleLineFindResults()
     checkGroupedFindPanel(owner)
+}
+
+@MainActor
+private func checkSingleLineFindResults() {
+    let list = FindList()
+    let hits = ["개인", "팀"].map { space in
+        let id = FindItem.ID(workspaceID: space, documentID: "문서", target: .row(id: "행", offset: 0))
+        let text = "매우 긴 앞 문맥과 👩‍💻 예산\n확정"
+        let item = FindItem(id: id, path: "\(space) › 자료 › 회의록", text: text)
+        return FindHit(item: item, occurrence: 0, ranges: [(text as NSString).range(of: "예산")])
+    }
+    list.show(hits, keeping: nil)
+    for (i, hit) in hits.enumerated() {
+        let cell = list.tableView(list, viewFor: list.tableColumns[0], row: i)!
+        cell.setFrameSize(NSSize(width: SidebarColumn.minimumWidth - 20, height: list.rowHeight))
+        cell.layoutSubtreeIfNeeded()
+        let fields = cell.subviews.compactMap { $0 as? NSTextField }.sorted { $0.frame.minX < $1.frame.minX }
+        precondition(fields.count == 2 && fields.allSatisfy { $0.maximumNumberOfLines == 1 })
+        precondition(fields[0].frame.maxX < fields[1].frame.minX && fields[0].frame.intersects(cell.bounds))
+        precondition(fields[0].stringValue == "예산↵확정" && fields[1].stringValue == hit.item.path)
+        precondition(fields[0].attributedStringValue.attribute(.backgroundColor, at: 0, effectiveRange: nil) != nil)
+        precondition(cell.toolTip?.contains(hit.item.path) == true)
+    }
 }
 
 @MainActor
