@@ -1,6 +1,6 @@
 import AppKit
 
-/// S4 모래와 먹빛. 대비 증가 설정에서는 시스템 색상을 따른다.
+/// 편집 화면의 모래와 먹빛. 대비 증가 설정에서는 시스템 색상을 따른다.
 extension NSColor {
     static let padoInk = pado(light: 0x342F30, dark: 0xEEE9DD, contrast: .labelColor)
     static let padoPaper = pado(light: 0xFFFEFB, dark: 0x242122, contrast: .textBackgroundColor)

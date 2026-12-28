@@ -1,22 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128" role="img">
+  <title>파도파도 Dev</title>
   <defs>
-    <linearGradient id="dev-field" x1="0" x2="0" y1="0" y2="1">
-      <stop offset="0.8125" stop-color="#342F30"/>
-      <stop offset="0.8125" stop-color="#EEE9DD"/>
+    <path id="wave" d="M16 48 C56 6 72 90 112 48"/>
+    <linearGradient id="background" x1="0" x2="0" y1="0" y2="1">
+      <stop offset=".8125" stop-color="#111D39"/>
+      <stop offset=".8125" stop-color="#86C4FF"/>
     </linearGradient>
   </defs>
-  <path fill-rule="evenodd" fill="url(#dev-field)" d="M64 0 C95 0 108 0 118 10 C128 20 128 33 128 64 C128 95 128 108 118 118 C108 128 95 128 64 128 C33 128 20 128 10 118 C0 108 0 95 0 64 C0 33 0 20 10 10 C20 0 33 0 64 0Z"/>
-  <g transform="translate(23 15) scale(0.82)">
-    <path fill="#EEE9DD" d="M2 87.5V50A48 48 0 1 1 50 98H47A10.5 10.5 0 0 1 47 77H50A27 27 0 1 0 23 50V87.5A10.5 10.5 0 0 1 2 87.5Z"/>
-    <circle fill="#EEE9DD" cx="50" cy="50" r="13.5"/>
+  <rect width="128" height="128" rx="30.08" fill="url(#background)"/>
+  <g transform="translate(64 52) scale(0.87428575) translate(-64 -64)" fill="none" stroke="#86C4FF" stroke-width="16" stroke-linecap="round">
+    <use xlink:href="#wave"/>
+    <use xlink:href="#wave" y="32"/>
   </g>
   <g transform="translate(43.05 109)">
-    <path fill="#342F30" fill-rule="evenodd" d="M0 0H5.6C10 0 12.8 2.58 12.8 7S10 14 5.6 14H0ZM3.7 3.1V10.9H5.4C7.65 10.9 9 9.7 9 7S7.65 3.1 5.4 3.1Z"/>
+    <path fill="#111D39" fill-rule="evenodd" d="M0 0H5.6C10 0 12.8 2.58 12.8 7S10 14 5.6 14H0ZM3.7 3.1V10.9H5.4C7.65 10.9 9 9.7 9 7S7.65 3.1 5.4 3.1Z"/>
     <g transform="translate(14.9 0)">
-      <path fill="#342F30" fill-rule="evenodd" d="M0 0H10.4V3.05H3.65V5.5H9.85V8.4H3.65V10.95H10.5V14H0Z"/>
+      <path fill="#111D39" fill-rule="evenodd" d="M0 0H10.4V3.05H3.65V5.5H9.85V8.4H3.65V10.95H10.5V14H0Z"/>
     </g>
     <g transform="translate(27.5 0)">
-      <path fill="#342F30" fill-rule="evenodd" d="M0 0H4.1L7.2 10.25L10.3 0H14.4L9.45 14H4.95Z"/>
+      <path fill="#111D39" fill-rule="evenodd" d="M0 0H4.1L7.2 10.25L10.3 0H14.4L9.45 14H4.95Z"/>
     </g>
   </g>
 </svg>
