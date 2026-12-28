@@ -6,6 +6,7 @@ enum AppSettings {
     static let editorFontChanged = Notification.Name("r6.editorFontChanged")
     private static let nightKey = "r6.nightTheme"
     private static let motionKey = "r6.editor.motion"
+    private static let systemScrollbarsKey = "r6.useSystemScrollbars"
     private static let fontKey = "r6.editor.font"
 
     private(set) static var paragraphFonts = ParagraphFonts(
@@ -38,6 +39,14 @@ enum AppSettings {
     static var editorMotion = UserDefaults.standard.object(forKey: motionKey) as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(editorMotion, forKey: motionKey)
+            NotificationCenter.default.post(name: changed, object: nil)
+        }
+    }
+
+    static var useSystemScrollbars = UserDefaults.standard.bool(forKey: systemScrollbarsKey) {
+        didSet {
+            guard useSystemScrollbars != oldValue else { return }
+            UserDefaults.standard.set(useSystemScrollbars, forKey: systemScrollbarsKey)
             NotificationCenter.default.post(name: changed, object: nil)
         }
     }
