@@ -5,7 +5,7 @@ final class FavoritesPanel: NSView {
     let list = NavigationList()
     let toggle = ExplorerHeader.makeButton()
     let hint = NSTextField(labelWithString: "＋로 현재 항목을 추가하세요")
-    private let scroll = NSScrollView()
+    private let scroll = AppScrollView()
 
     override var isFlipped: Bool { true }
 

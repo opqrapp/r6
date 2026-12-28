@@ -10,11 +10,10 @@ final class AgentSettingsPopover: NSPopover, NSPopoverDelegate {
         behavior = .transient
         animates = false
         delegate = self
-        let scroll = NSScrollView()
+        let scroll = AppScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
         scroll.automaticallyAdjustsContentInsets = false
         scroll.documentView = form
         let controller = NSViewController()

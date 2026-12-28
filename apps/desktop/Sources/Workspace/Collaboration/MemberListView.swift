@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-final class MemberListView: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
+final class MemberListView: AppScrollView, NSTableViewDataSource, NSTableViewDelegate {
     private let table = NSTableView()
     private var current = ""
     private var parentScope = ""

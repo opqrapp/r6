@@ -23,7 +23,7 @@ final class OrganizationSidebar: NSView {
     let refresh = ExplorerHeader.makeButton()
     var sidebarActions: [NSView] { [refreshSlot, create] }
     let tree = OrganizationTree()
-    private let scroll = NSScrollView()
+    private let scroll = AppScrollView()
 
     var creatingGroup: Bool { source != nil && draft != nil && draft?.target == nil }
     var groups: [AccountOrganization] { branches.map(\.group) }

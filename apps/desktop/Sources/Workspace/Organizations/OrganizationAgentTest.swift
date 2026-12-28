@@ -72,7 +72,7 @@ final class OrganizationAgentTest: NSObject {
 
 @MainActor
 func agentTextBox(_ view: NSTextView, label: String, width: CGFloat? = nil, height: CGFloat) -> NSScrollView {
-    let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width ?? 180, height: height))
+    let scroll = AppScrollView(frame: NSRect(x: 0, y: 0, width: width ?? 180, height: height))
     scroll.borderType = .bezelBorder
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true

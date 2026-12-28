@@ -50,21 +50,19 @@ final class ReceivedInvitation: NSView {
 
     // Keep the permissions and action buttons within reach even for a note with many line breaks.
     private static func makeNote(_ message: String) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
+        let text = NSTextView()
+        text.isEditable = false
+        let scroll = agentTextBox(text, label: "초대 메시지", height: 100)
         scroll.borderType = .noBorder
-        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.wantsLayer = true
         scroll.layer?.cornerRadius = 6
         scroll.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
-        let text = scroll.documentView as! NSTextView
+        text.minSize = .zero
         text.drawsBackground = false
-        text.isEditable = false
-        text.isRichText = false
         text.font = .r6Font(ofSize: 12)
         text.textContainerInset = NSSize(width: 3, height: 6)
         text.string = message
-        text.setAccessibilityLabel("초대 메시지")
         return scroll
     }
 

@@ -18,7 +18,7 @@ extension OutlineEditor {
 
     // Clip before loading so TextKit lays out the viewport instead of the whole document.
     func makeScrollView() -> NSScrollView {
-        let scroll = NSScrollView(frame: frame)
+        let scroll = AppScrollView(frame: frame)
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = self

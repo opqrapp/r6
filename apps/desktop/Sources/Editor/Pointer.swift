@@ -292,9 +292,9 @@ extension OutlineEditor {
             guard let self, let drag, self.rowDrag === drag else { return }
             drag.scrolling = false
             if drag.pointer == pointer {
-                var origin = self.visibleRect.origin
-                origin.y += delta / 2
-                self.scroll(origin)
+                let origin = self.visibleRect.origin
+                self.scroll(NSPoint(x: origin.x, y: origin.y + delta / 2))
+                (self.enclosingScrollView as? AppScrollView)?.revealScrollbars(from: origin)
             }
             self.updateRowDrag()
         }

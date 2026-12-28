@@ -31,7 +31,7 @@ final class FindPanel: NSView {
             needsLayout = true
         }
     }
-    private let scroll = NSScrollView()
+    private let scroll = AppScrollView()
     private let message = NSTextField(wrappingLabelWithString: "")
     private var state = SavedSearch()
     private(set) var pins: [SavedSearch] = []

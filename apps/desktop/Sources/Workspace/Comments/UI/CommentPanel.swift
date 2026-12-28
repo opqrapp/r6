@@ -27,7 +27,7 @@ final class CommentPanel: NSView {
     var showsResolved = false
     private var listing = false
     private let heading = NSTextField(labelWithString: "")
-    private let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: CommentPanel.width, height: 1))
+    private let scroll = AppScrollView(frame: NSRect(x: 0, y: 0, width: CommentPanel.width, height: 1))
     private let list = CommentStack()
     private let warning = NSTextField(labelWithString: "")
     private let divider = NSBox()

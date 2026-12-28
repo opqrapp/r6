@@ -8,7 +8,7 @@ final class CommentInbox: NSView {
     }
 
     let list = CommentInboxList()
-    private let scroll = NSScrollView()
+    private let scroll = AppScrollView()
     private let status = NSTextField(wrappingLabelWithString: "")
     private var threads = [CommentThread]()
     override var isFlipped: Bool { true }
