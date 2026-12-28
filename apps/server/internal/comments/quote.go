@@ -60,8 +60,7 @@ type quoteSearch struct {
 }
 
 // Keep the original context's starting position while comparing in NFC.
-// The recipient indexes the current, unmodified row in UTF-16.
-func (s Segment) projectedStart(body, normalized string) int64 {
+func (s Segment) search(body, normalized string) quoteSearch {
 	suffixBytes := len(s.Suffix)
 	contextStart := *s.Start - utf16Units(s.Prefix)
 	start := contextStart
@@ -75,12 +74,32 @@ func (s Segment) projectedStart(body, normalized string) int64 {
 	}
 	start += utf16Units(s.Prefix)
 	s.Start = &start
-	search := quoteSearch{s, body, normalized, suffixBytes, contextStart}
+	return quoteSearch{s, body, normalized, suffixBytes, contextStart}
+}
+
+// The recipient indexes the current, unmodified row in UTF-16.
+func (s Segment) projectedStart(body, normalized string) int64 {
+	search := s.search(body, normalized)
 	at := search.originalIndex(search.snapshotIndex())
 	if at < 0 {
 		return -1
 	}
 	return utf16Units(body[:at])
+}
+
+// ByteRange uses the same conservative match as a new document invitation.
+// Return both original byte offsets because NFC can shorten the quote itself.
+func (s Segment) ByteRange(body string) (int, int, bool) {
+	if s.Start == nil || *s.Start < 0 || *s.Start > 64<<20 || s.Quote == "" {
+		return 0, 0, false
+	}
+	search := s.search(body, canonical.NFC(body))
+	at := search.snapshotIndex()
+	if at < 0 {
+		return 0, 0, false
+	}
+	start, end := search.originalIndex(at), search.originalIndex(at+len(search.Quote))
+	return start, end, start >= 0 && end > start && end <= len(body) && canonical.NFC(body[start:end]) == search.Quote
 }
 
 func (s quoteSearch) originalIndex(at int) int {
