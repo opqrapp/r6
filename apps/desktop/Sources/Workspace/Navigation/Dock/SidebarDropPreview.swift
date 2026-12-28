@@ -66,7 +66,7 @@ final class SidebarDropPreview: NSView {
             let frame = owner.sidebarFrame(side)
             guard !frame.isEmpty else { continue }
             let outside: CGRectEdge = side == .left ? .minXEdge : .maxXEdge
-            let (edge, inner) = frame.divided(atDistance: 22, from: outside)
+            let (edge, inner) = frame.divided(atDistance: 36, from: outside)
             zones.append(SidebarDropZone(.full(side), edge))
             for other in owner.sidebarModes(side) where other != mode {
                 let panel = owner.panelFrame(other).intersection(inner)
