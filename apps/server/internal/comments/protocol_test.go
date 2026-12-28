@@ -88,6 +88,30 @@ func TestMentionRangeBounds(t *testing.T) {
 	}
 }
 
+func TestAgentMentionLimit(t *testing.T) {
+	id := func(n int) string { return fmt.Sprintf("A0000000-0000-4000-8000-%012d", n) }
+	p := Post{ID: id(1), ThreadID: id(2), DocumentID: id(3), AgentRevisions: map[string]string{}}
+	for i := range 16 {
+		p.MentionRanges = append(p.MentionRanges, [3]int{len(p.Body), 2, i})
+		p.Body += "@a "
+		p.Mentions = append(p.Mentions, id(100+i))
+		p.AgentRevisions[id(100+i)] = id(200 + i)
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	p.AgentRevisions[id(116)] = id(216)
+	if !errors.Is(p.Validate(), ErrInvalid) {
+		t.Fatal("accepted an agent outside the recipient list")
+	}
+	p.Mentions = append(p.Mentions, id(116))
+	p.MentionRanges = append(p.MentionRanges, [3]int{len(p.Body), 2, 16})
+	p.Body += "@a"
+	if !errors.Is(p.Validate(), ErrTooLarge) {
+		t.Fatal("expected the same limit for agents and other recipients")
+	}
+}
+
 func TestLegacyCommentEncoding(t *testing.T) {
 	// Commit compares the exact stored bytes, including field order.
 	const old = `{"id":"A0000000-0000-4000-8000-000000000001","threadID":"A0000000-0000-4000-8000-000000000002","documentID":"A0000000-0000-4000-8000-000000000003","body":"@min","mentions":["A0000000-0000-4000-8000-000000000004"]}`

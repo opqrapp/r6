@@ -16,7 +16,10 @@ import (
 
 const (
 	maxResponse = 256 << 10
-	maxInput    = 128 << 10
+	// Escaping can double 64 KiB of selection, history and request text.
+	// Allow 16 KiB more for JSON fields, author names and segment separators.
+	maxInput    = (128 + 16) << 10
+	maxToolText = 128 << 10
 	maxCalls    = 3
 	readTool    = `[{"type":"function","function":{
 		"name":"read",
@@ -113,7 +116,7 @@ func (chat *conversation) read(ctx context.Context, m message, seen map[string]b
 		}
 		seen[item.ID] = true
 		text, err := read(args.Link)
-		if err != nil || len(text) > maxInput {
+		if err != nil || len(text) > maxToolText {
 			return ErrModel
 		}
 		chat.Messages = append(chat.Messages, message{Role: "tool", ForCall: item.ID, Content: text})
