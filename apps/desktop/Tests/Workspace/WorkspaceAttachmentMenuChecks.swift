@@ -40,8 +40,18 @@ func checkWorkspaceAttachmentMenu(_ editor: OutlineEditor, window: NSWindow) thr
         precondition(opened == image)
     }
 
-    // A short PDF badge occupies only the bottom of a tall image's line.
     try editor.loadWorkspace([media])
+    let missing = editor.imageMenu(at: 0, part: image)
+    precondition(missing.item(withTitle: "이미지 복사")?.isEnabled == false)
+    precondition(missing.item(withTitle: "사본 저장…")?.isEnabled == false)
+    // Reusing the index and image bytes in another document must invalidate the original menu.
+    try editor.loadWorkspace([media])
+    opened = nil
+    missing.performActionForItem(at: missing.indexOfItem(withTitle: "첨부 열기"))
+    missing.performActionForItem(at: missing.indexOfItem(withTitle: "너비 조절…"))
+    precondition(opened == nil && editor.inlinePanel == nil)
+
+    // A short PDF badge occupies only the bottom of a tall image's line.
     let storage = editor.textStorage!
     let photo = NSTextAttachment()
     photo.image = (storage.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment)?.image

@@ -13,6 +13,9 @@ func checkWorkspaceContent() throws {
     window.contentView = editor
     window.makeFirstResponder(editor)
     try checkWorkspaceAttachmentMenu(editor, window: window)
+    checkImageControlLayout()
+    checkImageAttachmentLayout()
+    try checkImageResize(editor, window: window)
     try checkPageLinks(editor, window: window)
     let file = WorkspacePart(type: .file, assetID: "one", name: "견적서.pdf")
     let image = WorkspacePart(type: .image, assetID: "two", name: "시안.png", width: 96, caption: "1안")
