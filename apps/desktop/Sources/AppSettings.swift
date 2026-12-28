@@ -9,6 +9,24 @@ enum AppSettings {
     private static let systemScrollbarsKey = "r6.useSystemScrollbars"
     private static let fontKey = "r6.editor.font"
 
+    private static let replacementsKey = "r6.editor.inputReplacements"
+    private static var replacements = InputReplacements.load(UserDefaults.standard.data(forKey: replacementsKey))
+
+    static var inputReplacements: InputReplacements {
+        get { replacements }
+        set {
+            guard newValue != replacements, newValue.validationError == nil,
+                  let data = try? JSONEncoder().encode(newValue) else { return }
+            replacements = newValue
+            if newValue == InputReplacements() {
+                UserDefaults.standard.removeObject(forKey: replacementsKey)
+            } else {
+                UserDefaults.standard.set(data, forKey: replacementsKey)
+            }
+            NotificationCenter.default.post(name: changed, object: nil)
+        }
+    }
+
     private(set) static var paragraphFonts = ParagraphFonts(
         EditorFont(stored: UserDefaults.standard.dictionary(forKey: fontKey))
     )

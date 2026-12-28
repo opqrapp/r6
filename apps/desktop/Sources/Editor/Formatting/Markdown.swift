@@ -11,17 +11,6 @@ extension RowStyle {
 }
 
 extension OutlineEditor {
-    func markdownTrigger(in input: Any, replacing range: NSRange) -> Int? {
-        let value = (input as? String) ?? (input as? NSAttributedString)?.string
-        guard value == " " || value == "`",
-              composition.depth == 0, composition.pending == nil, !hasMarkedText(),
-              isEditable, !isOutlineMode, selectedRanges.count == 1 else { return nil }
-        let caret = selectedRange()
-        guard caret.length == 0, range.location == NSNotFound || range == caret,
-              lines[line(at: caret.location)].controls.style != .code else { return nil }
-        return caret.location
-    }
-
     func applyMarkdown(at trigger: Int) {
         let caret = selectedRange()
         guard composition.pending == nil, !hasMarkedText(), caret.length == 0,

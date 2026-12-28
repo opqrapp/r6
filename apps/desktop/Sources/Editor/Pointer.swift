@@ -165,6 +165,7 @@ extension OutlineEditor {
     }
 
     override func mouseDown(with event: NSEvent) {
+        pendingReplacement = nil
         cancelImageResize()
         activateClickedPane()
         onFindInteraction?()

@@ -6,7 +6,10 @@ class OutlineEditor: NSTextView {
 
     // Update the outline, line offsets and workspace IDs together here.
     private(set) var outline = try! Outline() {
-        willSet { clearImageControls() }
+        willSet {
+            pendingReplacement = nil
+            clearImageControls()
+        }
         didSet { cancelImagePaste("본문이 바뀌어 이미지 붙여넣기를 취소했습니다.") }
     }
     private(set) var workspace: WorkspaceContent?
@@ -61,6 +64,7 @@ class OutlineEditor: NSTextView {
             pageCommand = nil
             selectingUp = nil
             typingEnd = nil
+            pendingReplacement = nil
             selectionHistory.removeAll()
             insertionPointColor = isOutlineMode ? .clear : .systemOrange
             selectedTextAttributes[.backgroundColor] = isOutlineMode ? NSColor.clear : NSColor.selectedTextBackgroundColor
@@ -70,6 +74,7 @@ class OutlineEditor: NSTextView {
     }
 
     var composition = Composition()
+    var pendingReplacement: (original: Row, end: Int, range: NSRange)?
     var imagePasteTask: Task<Void, Never>?
     var imageResize: ImageResize?
     var imageControls: ImageControls? {

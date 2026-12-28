@@ -219,6 +219,7 @@ extension OutlineEditor {
     }
 
     override func deleteBackward(_ sender: Any?) {
+        if restoreInputReplacement() { return }
         if deleteSelectedRanges() { return }
         if selectedRanges.count > 1 {
             super.deleteBackward(sender)

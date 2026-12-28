@@ -114,6 +114,7 @@ extension OutlineEditor {
 
     // AppKit can send nested input callbacks. Commit only after the outer change returns.
     private func withInput(_ change: () -> Void) {
+        pendingReplacement = nil
         clearImageControls()
         cancelImagePaste("새 입력으로 이미지 붙여넣기를 취소했습니다.")
         composition.depth += 1
@@ -132,13 +133,13 @@ extension OutlineEditor {
     }
 
     override func insertText(_ string: Any, replacementRange: NSRange) {
-        let trigger = markdownTrigger(in: string, replacing: replacementRange)
+        let shortcut = inputShortcut(in: string, replacing: replacementRange)
         let slash = pageCommandStart(in: string, replacing: replacementRange)
         guard let replacementRange = replacementRangeForInput(replacementRange) else { return }
         withInput { super.insertText(string, replacementRange: replacementRange) }
         if let slash { updatePageCommand(at: slash) }
         // Commit the literal trigger first so Undo can restore the entire shortcut.
-        if let trigger { applyMarkdown(at: trigger) }
+        if let shortcut { applyShortcut(shortcut) }
     }
 
     override func unmarkText() {
@@ -147,6 +148,7 @@ extension OutlineEditor {
     }
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting flag: Bool) {
+        if pendingReplacement != nil, ranges != selectedRanges { pendingReplacement = nil }
         if isPreparingImagePaste, ranges != selectedRanges {
             cancelImagePaste("선택이 바뀌어 이미지 붙여넣기를 취소했습니다.")
         }

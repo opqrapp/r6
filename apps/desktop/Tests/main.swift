@@ -282,6 +282,8 @@ try check("앞\n부모\n끝")
 precondition(storage.attribute(tag, at: 5, effectiveRange: nil) as? Int == 2)
 
 try checkMarkdownRows()
+try checkInputReplacementRules()
+try checkEditorInputReplacements()
 checkWebLinkDetection()
 try checkEditorWebLinks()
 checkSelectionFormatPlacement()
