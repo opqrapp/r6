@@ -9,6 +9,11 @@ func checkSelectionFormatPlacement() {
     precondition(above.above && above.bar.width == 330 && opened.base == above.bar)
     precondition(opened.base.minY == first.maxY + 13 && opened.extra.minY == opened.base.maxY + 8)
     precondition(opened.extra.width == 274 && opened.extra.height == 124)
+    var scrolled = pane
+    scrolled.size.width -= 17
+    let shifted = first.offsetBy(dx: 80, dy: -10)
+    let pinned = Placement(area: scrolled, target: shifted, selection: shifted, canComment: true, pinned: above)!
+    precondition(pinned.bar == above.bar && pinned.frames(extra: Placement.menuHeight, gap: 8).extra == opened.extra)
     let standalone = Placement(area: pane, target: first, selection: first, canComment: false, pinned: above)!
     precondition(standalone.bar.width == 258 && !standalone.controls.compact)
     precondition(standalone.controls.toggle == above.controls.toggle)

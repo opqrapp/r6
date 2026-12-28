@@ -86,16 +86,16 @@ extension OutlineEditor {
         return buttonGeometry(at: point, in: current)
     }
 
-    // Kerning moves TextKit's insertion point past the button. Leave the model range
-    // intact and move the caret only if that gap is actually on this visual line.
+    // TextKit places the insertion point halfway through the kern or at its end.
+    // Probe inside the button in both cases, without crossing a soft wrap.
     func webLinkCaret(_ rect: NSRect, at position: Int) -> NSRect {
         guard let storage = textStorage, position > 0, position <= storage.length,
               let width = storage.attribute(.kern, at: position.advanced(by: -1), effectiveRange: nil) as? CGFloat,
               width > 0, composition.pending == nil, !hasMarkedText() else { return rect }
-        let point = NSPoint(x: rect.minX - width / 2, y: rect.midY)
+        let point = NSPoint(x: rect.minX - width / 4, y: rect.midY)
         guard let button = buttonGeometry(at: point, in: nil),
-              abs(button.frame.maxX - rect.minX) <= 2 else { return rect }
-        return rect.offsetBy(dx: -width, dy: 0)
+              rect.minX <= button.frame.maxX + 2 else { return rect }
+        return rect.offsetBy(dx: button.frame.minX - rect.minX, dy: 0)
     }
 
     private func buttonGeometry(at point: NSPoint, in current: NSTextLayoutFragment?) -> WebLinkButton? {

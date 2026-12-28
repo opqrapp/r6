@@ -55,9 +55,16 @@ func checkEditorWebLinks() throws {
     let textPoint = NSPoint(x: first.midX, y: first.midY)
     precondition(editor.webLinkButton(at: textPoint) == nil && editor.webLink(at: textPoint)?.absoluteString == url)
     let punctuation = editor.commentRect(for: NSRange(location: end, length: 1))!
-    precondition(button.frame.maxX <= punctuation.minX + 2)
-    let caret = editor.webLinkCaret(editor.presenceCaret(at: end)!, at: end)
-    precondition(abs(caret.minX - button.frame.minX) <= 2)
+    // TextKit can include half of the preceding kern in the punctuation's selection rect.
+    let font = storage.attribute(.font, at: end, effectiveRange: nil) as! NSFont
+    let glyphWidth = (")" as NSString).size(withAttributes: [.font: font]).width
+    precondition(abs(button.frame.maxX - (punctuation.maxX - glyphWidth)) <= 2)
+    let rawCaret = editor.presenceCaret(at: end)!
+    for x in [rawCaret.minX, button.frame.midX, button.frame.maxX] {
+        let rect = rawCaret.offsetBy(dx: x - rawCaret.minX, dy: 0)
+        let caret = editor.webLinkCaret(rect, at: end)
+        precondition(abs(caret.minX - button.frame.minX) <= 2)
+    }
     editor.moveRight(nil)
     precondition(editor.selectedRange().location == end.advanced(by: 1))
     editor.setSelectedRange(NSRange(location: end, length: 0))

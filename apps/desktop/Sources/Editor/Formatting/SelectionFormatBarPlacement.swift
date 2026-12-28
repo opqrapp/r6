@@ -60,7 +60,8 @@ struct SelectionFormatPlacement {
         let height = Self.height
         controls = SelectionFormatLayout(available: area.width - 12, canComment: canComment)
         let width = controls.width
-        if let pinned, pinned.area == area, pinned.bar.width == width {
+        // A heading can make the vertical scroller appear while the menu is open.
+        if let pinned, pinned.bar.width == width, area.insetBy(dx: 6, dy: 0).contains(pinned.bar) {
             bar = pinned.bar
             above = pinned.above
             return

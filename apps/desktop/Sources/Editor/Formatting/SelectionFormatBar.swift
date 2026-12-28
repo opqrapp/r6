@@ -29,6 +29,7 @@ final class SelectionFormatBar: NSView {
     private var placement: SelectionFormatPlacement?
     private var expanded = false
     private var href: String?
+    private var canUnlink = false
     private var linkDraft: String?
     private(set) var editingLink = false
     var rowsOpen: Bool { expanded && !editingLink }
@@ -82,6 +83,8 @@ final class SelectionFormatBar: NSView {
     func update(row: RowStyle?, states: [Action: NSControl.StateValue], disabled: [Action: String],
                 link: String?, canComment: Bool) {
         href = link
+        // AppKit can cycle the button's mixed state before dispatching its action.
+        canUnlink = link != nil || states[.link] == .mixed
         rows.update(row: row, disabled: disabled)
         for (action, button) in tools {
             button.isEnabled = disabled[action] == nil
@@ -153,7 +156,7 @@ final class SelectionFormatBar: NSView {
         errorLabel.stringValue = ""
         arrange()
         if expanded { onRowsChange?(false) }
-        linkEditor.begin(linkDraft ?? href, canUnlink: href != nil || button.state == .mixed, detected: detectLink?())
+        linkEditor.begin(linkDraft ?? href, canUnlink: canUnlink, detected: detectLink?())
     }
 
     // The owner calls reset() when the selection changes, including a pane switch.
