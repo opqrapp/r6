@@ -34,6 +34,7 @@ class OutlineEditor: NSTextView {
     private(set) var lines = VisibleLines([
         Line(row: 0, start: 0, controls: .init(parent: false, collapsed: false, focused: false, style: .normal, number: 0))
     ])
+    var paragraphFonts = AppSettings.paragraphFonts
     var styledWidth: CGFloat = 0
     var keepCaretOnLiveResize = false
     private(set) var deepestLevel = 0
@@ -116,6 +117,8 @@ class OutlineEditor: NSTextView {
         addTrackingArea(hoverArea)
         setAccessibilityHelp("왼쪽 점을 클릭하거나 Option Command 오른쪽 화살표로 해당 행에 집중합니다. Option Command 왼쪽 화살표로 한 단계 돌아갑니다. 점을 끌거나 Control Command 위아래 화살표로 가지를 옮깁니다. Escape로 행을 선택하고 Shift 위아래 화살표로 선택을 늘립니다. Command 9로 접고 Command 0으로 펼칩니다.")
         useTypingStyle(of: lines[0])
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshFonts),
+                                               name: AppSettings.editorFontChanged, object: nil)
     }
 
     override func viewDidMoveToWindow() {

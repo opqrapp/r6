@@ -181,6 +181,9 @@ extension OutlineEditor {
     }
 
     private func commitInput() {
+        defer {
+            if paragraphFonts !== AppSettings.paragraphFonts { refreshFonts() }
+        }
         guard composition.depth == 0, !hasMarkedText(), let (line, lastRow, suffix, before, typing, affected) = composition.pending,
               let storage = textStorage else { return }
         // The unchanged suffix bounds the edit even when the input method commits multiple lines.

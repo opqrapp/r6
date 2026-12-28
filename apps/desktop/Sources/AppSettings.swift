@@ -3,8 +3,28 @@ import AppKit
 @MainActor
 enum AppSettings {
     static let changed = Notification.Name("r6.appSettingsChanged")
+    static let editorFontChanged = Notification.Name("r6.editorFontChanged")
     private static let nightKey = "r6.nightTheme"
     private static let motionKey = "r6.editor.motion"
+    private static let fontKey = "r6.editor.font"
+
+    private(set) static var paragraphFonts = ParagraphFonts(
+        EditorFont(stored: UserDefaults.standard.dictionary(forKey: fontKey))
+    )
+
+    static var editorFont: EditorFont {
+        get { paragraphFonts.setting }
+        set {
+            guard newValue != editorFont else { return }
+            paragraphFonts = ParagraphFonts(newValue)
+            if newValue == EditorFont() {
+                UserDefaults.standard.removeObject(forKey: fontKey)
+            } else {
+                UserDefaults.standard.set(newValue.stored, forKey: fontKey)
+            }
+            NotificationCenter.default.post(name: editorFontChanged, object: nil)
+        }
+    }
 
     static var nightTheme = UserDefaults.standard.bool(forKey: nightKey) {
         didSet {

@@ -14,7 +14,7 @@ extension OutlineEditor {
                 attrs[.font] = NSFont.monospacedSystemFont(ofSize: base.pointSize * 0.9, weight: bold ? .bold : .regular)
                 attrs[.backgroundColor] = NSColor.secondaryLabelColor.withAlphaComponent(0.13)
             } else if bold {
-                attrs[.font] = NSFont.r6Font(ofSize: base.pointSize, weight: .bold)
+                attrs[.font] = NSFont.r6Font(ofSize: base.pointSize, weight: .bold, family: paragraphFonts.setting.family)
             }
             // The Hangul fallback has no italic face.
             if marks & InlineStyle.italic != 0 { attrs[.obliqueness] = 0.21 }
