@@ -96,4 +96,28 @@ func checkMixedPaneSaving() async throws {
     precondition(team.rows.first?.content.first?.text == "팀 예산")
     precondition(!first.dirty && !second.dirty)
     print("워크스페이스 간 같은 문서 ID의 저장·실패 표시·재시도 분리와 같은 문서 분할 복원 통과")
+
+    // A remains active while the detached window recovers B's draft as a new document.
+    let detached = owner.detachTab(copy, at: CGPoint(x: 250, y: 450))!
+    defer { detached.close() }
+    precondition(owner.current === first && detached.current === second)
+    detached.editor!.insertText("초안 ", replacementRange: NSRange(location: 0, length: 0))
+    var external = team.rows
+    external[0].content = [.init(type: .text, text: "외부 변경")]
+    _ = try b.save(note.id, revision: team.revision, rows: external)
+    do {
+        try detached.saveCurrent()
+        throw WorkspaceIssue("다른 창의 저장 충돌을 감지하지 못했습니다.")
+    } catch WorkspaceStoreError.conflict {}
+    precondition(owner.window!.isDocumentEdited && detached.window!.isDocumentEdited)
+    try detached.saveCopy(named: "팀 초안")
+    precondition(owner.current === first && owner.panes.contents[secondTab]?.session === detached.current)
+    let recovered = try b.load(detached.currentID!)
+    let unchanged = try b.load(note.id)
+    precondition(recovered.rows[0].content.first?.text == "초안 팀 예산")
+    precondition(unchanged.rows == external)
+    guard !owner.window!.isDocumentEdited && !detached.window!.isDocumentEdited else {
+        throw WorkspaceIssue("분리 창에서 사본을 저장해도 미저장 표시가 남았습니다. 원래 창 \(owner.window!.isDocumentEdited), 분리 창 \(detached.window!.isDocumentEdited)")
+    }
+    print("다른 워크스페이스가 활성인 창에서도 분리 창의 충돌 사본 저장 후 미저장 표시 해제 통과")
 }

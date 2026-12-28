@@ -33,6 +33,7 @@ extension WorkspaceWindow {
                 owner.applyLayout(owner.paneLayout, focusEditor: focused.contains(owner), replacing: true)
             } else {
                 owner.paneView.render(in: owner)
+                owner.updateStatus()
             }
         }
         if let active, let replacement = replacements[active] { next.activate(replacement.editor) }

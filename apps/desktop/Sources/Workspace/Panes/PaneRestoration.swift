@@ -3,6 +3,8 @@ import AppKit
 /// Keep only local navigation data. Row IDs are portable across reloads, outline indices are not.
 struct PaneLocation: Codable {
     let document: String
+    // Older archives have a layout but no revision to verify the saved position.
+    let revision: Int64?
     let row: String?
     let column: Int
     let focus: String?
@@ -13,6 +15,7 @@ struct PaneLocation: Codable {
     @MainActor init(_ content: PaneContent) {
         let editor = content.editor
         document = content.session.id
+        revision = content.session.revision
         row = editor.workspaceRowID
         column = editor.selection().start
         let state = editor.branchState
@@ -161,7 +164,9 @@ extension WorkspaceWindow {
             }
             assert(Set(layout.tabIDs) == Set(staged.keys))
             for (id, content) in staged {
-                if !single { locations[id]?.restore(content) }
+                if !single, let location = locations[id], location.revision == content.session.revision {
+                    location.restore(content)
+                }
                 attach(content, at: id)
             }
             applyLayout(layout, replacing: true)
