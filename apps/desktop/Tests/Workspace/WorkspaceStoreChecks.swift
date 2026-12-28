@@ -175,6 +175,7 @@ func checkBackgroundAssetImport() async throws {
     try check(Array(moved.rows.suffix(2)) == Array(edited.prefix(2)))
     try check(try store.db.one("SELECT count(*) FROM row_assets") { try $0.number(0) } == 3)
     try checkSiblingPositions(store)
+    try checkTabDocumentCreation(store, asset: asset)
 
     let assetLocation = try store.assetURL(asset)
     try files.removeItem(at: assetLocation)
