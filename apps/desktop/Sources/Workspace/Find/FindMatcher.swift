@@ -72,7 +72,6 @@ enum FindMatcher {
     }
 
     private struct Literal {
-        static let initials = Array("ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ".utf16)
         let term: String
         let letters: [String]
         let initialQuery: Bool
@@ -83,7 +82,7 @@ enum FindMatcher {
             let normalized = query.precomposedStringWithCanonicalMapping
             term = options.matchCase ? normalized : normalized.lowercased()
             letters = options.wholeWord ? [] : term.unicodeScalars.map(String.init)
-            initialQuery = !options.wholeWord && term.utf16.allSatisfy(Self.initials.contains)
+            initialQuery = !options.wholeWord && term.utf16.allSatisfy(FindField.initials.contains)
             // Case conversion cannot create or remove a Hangul syllable or initial.
             foldCase = !options.matchCase && !initialQuery && !term.utf16.allSatisfy { (0xAC00...0xD7A3).contains($0) }
             wholeWord = options.wholeWord
@@ -104,19 +103,16 @@ enum FindMatcher {
         }
 
         func candidate(_ item: FindItem) -> Candidate? {
-            let field = FindField(item.text, matchCase: !foldCase)
+            let field = FindField(item.text, matchCase: !foldCase, matchInitials: initialQuery)
             let match = first(in: field, from: 0)
             let title = field.title
-            let key = initialQuery ? initials(in: field.key.substring(with: title)) : field.key
-            let exact = initialQuery ? key.range(of: term, options: .literal) : match
-            if let exact, exact.location != NSNotFound, exact.upperBound <= title.length {
-                let tier = exact == title ? 0 : exact.location == 0 ? 1 : 2
-                let start = field.startsWord(at: exact.location) ? -1 : 0
-                return Candidate(item: item, field: field, first: match,
-                                 highlights: match == nil ? [field.highlight(exact)] : [],
-                                 score: (tier, 0, start, 0, exact.location, title.length))
+            if let match, match.upperBound <= title.length {
+                let tier = match == title ? 0 : match.location == 0 ? 1 : 2
+                let start = field.startsWord(at: match.location) ? -1 : 0
+                return Candidate(item: item, field: field, first: match, highlights: [],
+                                 score: (tier, 0, start, 0, match.location, title.length))
             }
-            if letters.count > 1, let fuzzy = subsequence(in: key, field: field) {
+            if letters.count > 1, let fuzzy = subsequence(in: field) {
                 return Candidate(item: item, field: field, first: match, highlights: fuzzy.ranges,
                                  score: (3, fuzzy.gap, -fuzzy.starts, -fuzzy.adjacent, fuzzy.offset, title.length))
             }
@@ -127,16 +123,9 @@ enum FindMatcher {
                              score: (tier, 0, start, 0, match.location, title.length))
         }
 
-        private func initials(in title: String) -> NSString {
-            let units = title.utf16.map { unit in
-                guard (0xAC00...0xD7A3).contains(unit) else { return unit }
-                return Self.initials[Int((unit - 0xAC00) / 588)]
-            }
-            return String(decoding: units, as: UTF16.self) as NSString
-        }
-
-        private func subsequence(in key: NSString, field: FindField)
+        private func subsequence(in field: FindField)
             -> (ranges: [NSRange], gap: Int, starts: Int, adjacent: Int, offset: Int)? {
+            let key = field.key
             let length = field.title.length
             guard term.utf16.count <= length else { return nil }
             var ranges: [NSRange] = []

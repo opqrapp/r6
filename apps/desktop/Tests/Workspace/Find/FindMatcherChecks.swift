@@ -48,6 +48,11 @@ func checkFindMatcher() throws {
     precondition(search(["e\u{301}b \u{344}"], "b").hits.first?.ranges == [NSRange(2..<3)])
     precondition(search(unicode, "💻").hits.first?.ranges == [NSRange(0..<5)])
     precondition(search(["회의 안건"], "ㅎㄱ").hits.first?.ranges == [NSRange(0..<1), NSRange(4..<5)])
+    let repeated = ["회의 회의\n회의 ㅎㅇ"]
+    let first = search(repeated, "ㅎㅇ", limit: 1)
+    precondition(first.more && first.hits.first?.ranges == [NSRange(0..<2)])
+    let matches = search(repeated, "ㅎㅇ").hits.map(\.ranges)
+    precondition(matches == [[NSRange(0..<2)], [NSRange(3..<5)], [NSRange(9..<11)]])
     precondition(search(["메모\n회의 안건"], "ㅎㅇ").hits.isEmpty)
     precondition(search(["메모\n회의 안건"], "회건").hits.isEmpty)
     precondition(search(["메모\n회의 안건"], "회의").hits.first?.ranges == [NSRange(3..<5)])
