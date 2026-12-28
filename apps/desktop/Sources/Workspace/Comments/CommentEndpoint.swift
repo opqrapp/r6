@@ -5,15 +5,41 @@ struct CommentPage: Decodable, Sendable {
     let hasMore: Bool
     let supportsMentionRanges: Bool?
     let supportsAgents: Bool?
+    var supportsAgentEdits: Bool?
 
     func submission(_ operation: CommentOperation) throws -> CommentOperation {
         var outgoing = operation
+        if outgoing.anchor?.emptyRow == true, supportsAgents != true || supportsAgentEdits != true {
+            throw WorkspaceStoreError.conflict
+        }
         if supportsMentionRanges != true { outgoing.mentionRanges = nil }
         if supportsAgents != true {
             guard outgoing.agentRevisions == nil else { throw WorkspaceStoreError.conflict }
             outgoing.anchor?.withoutSelection = nil
         }
         return outgoing
+    }
+}
+
+// Capabilities are negotiated at send time, outside the durable comment and its receipt.
+struct CommentSubmission: Encodable {
+    private enum CodingKeys: CodingKey { case agentEdits }
+    private let operation: CommentOperation
+    private let agentEdits: Bool
+
+    init(_ operation: CommentOperation, on page: CommentPage?) throws {
+        guard page != nil || operation.anchor?.emptyRow != true else { throw WorkspaceStoreError.conflict }
+        self.operation = try page?.submission(operation) ?? operation
+        try self.operation.validate()
+        agentEdits = page?.supportsAgentEdits == true && operation.targetID == nil && operation.agentRevisions != nil
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try operation.encode(to: encoder)
+        if agentEdits {
+            var fields = encoder.container(keyedBy: CodingKeys.self)
+            try fields.encode(true, forKey: .agentEdits)
+        }
     }
 }
 
@@ -66,32 +92,28 @@ extension SyncEndpoint {
         return page
     }
 
-    func submitComment(_ operation: CommentOperation) async throws -> Int64 {
+    func submitComment(_ operation: CommentOperation, on page: CommentPage? = nil) async throws -> Int64 {
         struct Receipt: Decodable { let seq: Int64 }
-        try operation.validate()
+        let submission = try CommentSubmission(operation, on: page)
         var post = try request("POST", "comments")
         post.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        post.httpBody = try JSONEncoder().encode(operation)
+        post.httpBody = try JSONEncoder().encode(submission)
         guard let bytes = post.httpBody?.count, bytes <= 128 << 10 else { throw SyncFailure.size }
         let receipt = try await commentResponse(post, Receipt.self, maximum: 4096)
         guard receipt.seq > 0 else { throw SyncFailure.invalid }
         return receipt.seq
     }
 
-    func agentRuns(document: String, thread: String) async throws -> [CommentAgentRun] {
-        struct Page: Decodable { let runs: [CommentAgentRun] }
+    func agentRuns(document: String, thread: String) async throws -> CommentAgentPage {
         let query = [URLQueryItem(name: "document", value: document), URLQueryItem(name: "thread", value: thread)]
-        let response = try await commentResponse(request("GET", "agent-runs", query: query), Page.self,
-                                                 maximum: 128 << 10)
-        let runs = response.runs
-        guard runs.count <= 64, runs.allSatisfy(\.isValid),
-              Set(runs.map(\.id)).count == runs.count else { throw SyncFailure.invalid }
-        return runs
+        let page = try await commentResponse(request("GET", "agent-runs", query: query), CommentAgentPage.self)
+        try page.validate()
+        return page
     }
 
-    func retryAgentRun(_ id: String) async throws {
+    func performAgentAction(_ action: CommentAgentAction, id: String) async throws {
         guard UUID(uuidString: id)?.uuidString == id else { throw SyncFailure.invalid }
-        let url = try await download(request("POST", "agent-runs/\(id)/retry"), maximum: 4096)
+        let url = try await download(request("POST", "agent-runs/\(id)/\(action.rawValue)"), maximum: 4096)
         try? FileManager.default.removeItem(at: url)
     }
 }

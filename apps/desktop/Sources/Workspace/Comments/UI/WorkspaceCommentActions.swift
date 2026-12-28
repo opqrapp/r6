@@ -3,6 +3,29 @@ import AppKit
 extension WorkspaceWindow {
     var canComment: Bool { canEdit && syncUI.comments.canPost }
 
+    func checkAgentProposal(_ proposal: CommentAgentProposal, thread id: String, document: String,
+                            applying: Bool) throws {
+        let comments = syncUI.comments
+        guard canComment, canOrganize, space.access?.isDirectShare != true,
+              currentID == document, commentUI.screen == .thread(id), !commentUI.isComposing,
+              !store.hasPendingWrite else {
+            throw WorkspaceIssue("편집을 마치고 문서의 권한과 동기화 상태를 확인하세요.")
+        }
+        guard let thread = try comments.threads(documentID: document, threadID: id).first,
+              let message = thread.messages.first(where: { $0.id == proposal.messageID }),
+              message.authorID == comments.userID,
+              proposal.matches(message, in: thread, members: comments.members(for: document)) else {
+            throw WorkspaceIssue("댓글이나 에이전트 설정이 바뀌었습니다. 대화를 다시 여세요.")
+        }
+        guard applying else { return }
+        guard space.sync.status == .synced, canApplyRemote([document]) else {
+            throw WorkspaceIssue("문서 편집과 동기화가 끝난 뒤 적용하세요.")
+        }
+        guard try store.syncVersion(document) == proposal.base else {
+            throw WorkspaceIssue("문서가 바뀌었습니다. 이 제안을 거절하고 새 답글에서 다시 요청하세요.")
+        }
+    }
+
     @objc func toggleInbox(_ sender: Any?) { selectPanel(.comments) }
     @objc func toggleComments(_ sender: Any?) { commentUI.toggleDocument() }
     @objc func addComment(_ sender: Any?) { commentUI.compose() }
@@ -30,6 +53,9 @@ extension WorkspaceWindow {
         let comments = syncUI.comments
         let body = draft.body.trimmingCharacters(in: .whitespacesAndNewlines)
         let agents = try draft.selectedAgents()
+        if agents != nil, editor?.hasMarkedText() == true {
+            throw WorkspaceIssue("본문의 입력을 마친 뒤 다시 보내세요.")
+        }
         let id: String
         switch screen {
         case .list: throw WorkspaceIssue("댓글을 선택하세요.")
@@ -41,6 +67,7 @@ extension WorkspaceWindow {
             id = try comments.add(documentID: document, anchor: anchor, body: body,
                                   mentions: draft.mentions, mentionRanges: draft.submittedRanges, agentRevisions: agents)
         case .thread(let thread):
+            if agents != nil { try saveCurrent(commitInput: false) }
             try comments.reply(to: thread, body: body, mentions: draft.mentions,
                                mentionRanges: draft.submittedRanges, agentRevisions: agents)
             id = thread

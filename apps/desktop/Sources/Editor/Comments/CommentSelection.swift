@@ -14,6 +14,11 @@ extension OutlineEditor {
     var currentRowCommentAnchor: CommentAnchor? {
         guard canAnchorComment, selectedRange().length == 0 || isOutlineMode,
               selectedLines.count == 1 else { return nil }
+        if outline.rows.count == 1, let row = outline.rows.first, row.text.isEmpty,
+           let id = workspace?.ids[row.id] {
+            let blank = CommentAnchor.blank(rowID: id)
+            return blank.isValid ? blank : nil
+        }
         var anchor = commentAnchor(for: textRange(selectedLines))
         anchor?.withoutSelection = true
         return anchor

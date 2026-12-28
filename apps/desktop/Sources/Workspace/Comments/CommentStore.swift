@@ -104,6 +104,12 @@ struct CommentStore {
             try ensureCurrent()
             if let anchor = operation.anchor {
                 for segment in anchor.segments {
+                    if anchor.emptyRow == true {
+                        guard let target = try store.branchHeader(segment.rowID), target.documentID == operation.documentID,
+                              target.row.content.allSatisfy({ $0.type == .style || ($0.type == .text && $0.text == "") })
+                        else { throw WorkspaceIssue("빈 행이 바뀌었습니다. 본문에서 다시 선택하세요.") }
+                        continue
+                    }
                     let rows = try db.one("SELECT count(*) FROM rows WHERE id=? AND document_id=?",
                                           [segment.rowID, operation.documentID]) { try $0.number(0) }
                     guard rows == 1 else { throw WorkspaceIssue("선택한 행이 바뀌었습니다. 문장을 다시 선택하세요.") }
@@ -154,11 +160,15 @@ struct CommentStore {
     func pending(readyOnly: Bool = false) throws -> CommentOperation? {
         try ensureCurrent()
         guard !isLocal, let account = binding?.account, try installed() else { return nil }
-        // A new anchor and its replies must wait for their rows. A pending document
-        // must not block unrelated conversations or replies to confirmed threads.
+        // An agent may read the document even on a reply. Keep later messages in its
+        // thread behind it while allowing other conversations to proceed.
         let ready = readyOnly ? """
             AND (NOT EXISTS(SELECT 1 FROM sync_pending WHERE entry=c.document)
-                OR EXISTS(SELECT 1 FROM comment_log root WHERE root.scope=c.scope AND root.id=c.thread AND root.seq>0))
+                OR (EXISTS(SELECT 1 FROM comment_log root WHERE root.scope=c.scope AND root.id=c.thread AND root.seq>0)
+                    AND NOT EXISTS(SELECT 1 FROM comment_log prior
+                        WHERE prior.scope=c.scope AND prior.thread=c.thread AND prior.rowid<=c.rowid
+                        AND prior.delivery='pending' AND json_type(prior.event,'$.agentRevisions')='object'
+                        AND json_type(prior.event,'$.targetID') IS NULL)))
             """ : ""
         return try db.query("""
             SELECT id,event FROM comment_log c WHERE scope=? AND delivery='pending'

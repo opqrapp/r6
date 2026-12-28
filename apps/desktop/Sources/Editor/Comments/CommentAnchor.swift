@@ -8,11 +8,25 @@ struct CommentAnchor: Codable, Equatable, Sendable {
     let segments: [CommentSegment]
     // A caret-only comment still anchors to the current row for highlighting.
     var withoutSelection: Bool?
+    // Keep a nonempty label for readers that predate empty anchors. It is never source text.
+    var emptyRow: Bool?
+    private static let emptyLabel = "빈 행"
+
+    static func blank(rowID: String) -> Self {
+        let segment = CommentSegment(rowID: rowID, start: 0, quote: emptyLabel, prefix: "", suffix: "")
+        return Self(segments: [segment], withoutSelection: true, emptyRow: true)
+    }
 
     var quote: String { segments.map(\.quote).joined(separator: "\n") }
 
     var isValid: Bool {
         guard (1...Self.maxSegments).contains(segments.count) else { return false }
+        if emptyRow == true {
+            let first = segments[0]
+            guard withoutSelection == true, segments.count == 1, first.start == 0,
+                  first.prefix.isEmpty, first.suffix.isEmpty,
+                  first.quote.utf8.elementsEqual(Self.emptyLabel.utf8) else { return false }
+        }
         var remaining = Self.maxBytes
         var seen = Set<String>()
         for part in segments {
