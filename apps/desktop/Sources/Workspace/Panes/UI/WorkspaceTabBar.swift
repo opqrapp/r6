@@ -94,12 +94,13 @@ final class WorkspaceTabBar: NSView {
         let selected = group.tabs.firstIndex { $0.id == group.active } ?? 0
         let start = max(0, min(selected - count / 2, group.tabs.count - count))
         let width = min(166, floor(space / CGFloat(max(1, count))))
+        let top = PaneTabFrame.topInset
         var x = inset
         for (index, tab) in group.tabs.enumerated() {
             guard let header = tabs[tab.id] else { continue }
             header.isHidden = !(start..<(start + count)).contains(index)
             guard !header.isHidden else { continue }
-            header.frame = CGRect(x: x, y: 3, width: width, height: max(0, bounds.height - 3))
+            header.frame = CGRect(x: x, y: top, width: width, height: max(0, bounds.height - top))
             x += width
         }
         // Keep the tab insertion marker and ⌘T menu next to the last visible tab.

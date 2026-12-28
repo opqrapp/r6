@@ -1,7 +1,25 @@
 import AppKit
 
 @MainActor
+private func checkTabGeometry() {
+    for height: CGFloat in [34, 40] {
+        for width: CGFloat in [85, 166] {
+            let bounds = CGRect(x: 0, y: 0, width: width, height: height - PaneTabFrame.topInset)
+            let tab = PaneTabFrame(bounds: bounds)
+            let background = tab.background
+            precondition(background.height == 28 && background.midY + PaneTabFrame.topInset == height / 2)
+            precondition(background.minX == 2 && background.maxX == width - 2)
+            precondition(tab.close.size == CGSize(width: 23, height: 23))
+            precondition(tab.close.midY == background.midY && tab.title.midY == background.midY)
+            precondition(background.contains(tab.close) && background.contains(tab.title))
+            precondition(tab.title.maxX < tab.close.minX)
+        }
+    }
+}
+
+@MainActor
 func checkPaneTabLabels() throws {
+    checkTabGeometry()
     try checkMixedTabPaths()
     let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -67,6 +85,23 @@ func checkPaneTabLabels() throws {
     precondition(header.title.stringValue.hasPrefix(product.name))
     precondition(header.title.lineBreakMode == .byTruncatingMiddle)
     precondition(other.title.stringValue.hasPrefix(sales.name))
+    window.contentView?.layoutSubtreeIfNeeded()
+    let close = header.subviews.compactMap { $0 as? PaneButton }.first!
+    func trackingEvent(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                               trackingNumber: 0, userData: nil)!
+    }
+    header.mouseExited(with: trackingEvent(.mouseExited))
+    header.layoutSubtreeIfNeeded()
+    let idleTitle = header.title.frame
+    precondition(close.isHidden)
+    header.mouseEntered(with: trackingEvent(.mouseEntered))
+    header.layoutSubtreeIfNeeded()
+    let hoveredClose = close.frame
+    precondition(!close.isHidden && header.title.frame == idleTitle)
+    header.mouseExited(with: trackingEvent(.mouseExited))
+
     let click = NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
                                    clickCount: 1, pressure: 1)!
@@ -77,6 +112,7 @@ func checkPaneTabLabels() throws {
     window.contentView?.layoutSubtreeIfNeeded()
     let singleTitle = header.title.stringValue
     let singleFrame = header.title.frame
+    precondition(!close.isHidden && close.frame == hoveredClose && singleFrame == idleTitle)
 
     let firstPane = owner.paneLayout.activePane!
     try owner.openInPane(b.id, at: firstPane, direction: .right)

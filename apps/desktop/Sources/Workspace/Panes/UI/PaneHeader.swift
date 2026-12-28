@@ -1,7 +1,7 @@
 import AppKit
 
-final class PaneButton: WorkspaceButton {
-    var onPress: (@MainActor () -> Void)?
+class PaneButton: WorkspaceButton {
+    final var onPress: (@MainActor () -> Void)?
 
     init(_ symbol: String, _ label: String, action: @escaping @MainActor () -> Void) {
         super.init(frame: .zero)
@@ -38,7 +38,7 @@ final class PaneHeader: NSView {
     private var hover = false
     private var tabDescription = ""
     private var tabStatus = PaneTabStatus.normal
-    private let tabClose: PaneButton?
+    private let tabClose: PaneTabCloseButton?
     private var origin: CGPoint?
     private var cancelMonitor: Any?
     private var tabDrag: PaneTabDrag?
@@ -50,7 +50,7 @@ final class PaneHeader: NSView {
         self.host = host
         isTab = tab
         breadcrumb = tab ? nil : PaneBreadcrumb(id, in: host, current: title)
-        tabClose = tab ? PaneButton("xmark", "탭 닫기") { [weak host] in
+        tabClose = tab ? PaneTabCloseButton { [weak host] in
             host?.owner?.performPaneAction(.closeTab(id))
         } : nil
         super.init(frame: .zero)
@@ -257,6 +257,7 @@ final class PaneHeader: NSView {
 
     override func viewDidHide() {
         cancelMove()
+        if hover { setHover(false) }
         super.viewDidHide()
     }
 

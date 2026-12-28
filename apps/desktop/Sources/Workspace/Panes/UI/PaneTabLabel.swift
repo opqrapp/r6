@@ -82,27 +82,30 @@ enum PaneTabStatus: String {
 // The title ends at the same point before and after a save, or when hovering the close button.
 @MainActor
 struct PaneTabFrame {
+    // Leave the top strip available for window drags, but center the content in the entire bar.
+    static let topInset: CGFloat = 3
     let bounds: CGRect
+    private var centerY: CGFloat { bounds.midY - Self.topInset / 2 }
 
-    var close: CGRect { CGRect(x: bounds.maxX - 27, y: bounds.midY - 11.5, width: 23, height: 23) }
-    private var mark: CGRect { CGRect(x: close.minX - 16, y: bounds.midY - 6.5, width: 13, height: 13) }
+    var background: CGRect {
+        CGRect(x: bounds.minX + 2, y: centerY - 14, width: max(0, bounds.width - 4), height: 28)
+    }
+    var close: CGRect { CGRect(x: bounds.maxX - 27, y: centerY - 11.5, width: 23, height: 23) }
+    private var mark: CGRect { CGRect(x: close.minX - 16, y: centerY - 6.5, width: 13, height: 13) }
     var title: CGRect {
-        let left: CGFloat = bounds.width < 130 ? 6 : 10
+        let left: CGFloat = bounds.width < 130 ? 6 : 11
         let end = mark.minX - 2
-        return CGRect(x: left, y: bounds.midY - 9, width: max(0, end - left), height: 18)
+        return CGRect(x: left, y: centerY - 9, width: max(0, end - left), height: 18)
     }
 
     func draw(selected: Bool, activePane: Bool, hover: Bool, status: PaneTabStatus) {
-        if selected || hover {
-            let selection: NSColor = activePane ? .padoPaper : .padoSelection
-            (selected ? selection : .quaternaryLabelColor).setFill()
-            var tab = bounds
-            tab.size.height += 10
-            NSBezierPath(roundedRect: tab, xRadius: 10, yRadius: 10).fill()
-        }
-        if !selected {
-            NSColor.padoSeparator.setFill()
-            CGRect(x: bounds.maxX - 1, y: bounds.midY - 9, width: 1, height: 17).fill()
+        if selected {
+            (activePane ? NSColor.padoTabSelected : .padoTabInactive).setFill()
+            NSBezierPath(roundedRect: background, xRadius: 6, yRadius: 6).fill()
+        } else if hover {
+            NSColor.padoTabOutline.setStroke()
+            let edge = background.insetBy(dx: 0.5, dy: 0.5)
+            NSBezierPath(roundedRect: edge, xRadius: 5.5, yRadius: 5.5).stroke()
         }
         switch status {
         case .normal: break
