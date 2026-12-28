@@ -37,9 +37,14 @@ func TestAgentRunningWhileThreadChanges(t *testing.T) {
 }
 
 func TestAgentRemovalDuringReplyDoesNotReviveOnRejoin(t *testing.T) {
-	for _, tc := range []struct{ name, reply string }{
-		{"completed", modelReply},
-		{"failed", ""},
+	for _, tc := range []struct {
+		name, reply  string
+		editDocument bool
+	}{
+		{"completed", modelReply, false},
+		{"failed", "", false},
+		{"completed after edit", modelReply, true},
+		{"failed after edit", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, a := mentionFixture(t)
@@ -48,8 +53,12 @@ func TestAgentRemovalDuringReplyDoesNotReviveOnRejoin(t *testing.T) {
 			if err := fixtureDB(t, h).QueryRow("SELECT organization_id FROM workspaces WHERE id=?", ws).Scan(&org); err != nil {
 				t.Fatal(err)
 			}
-			expect(t, requestAs(h, otherToken, "POST", commentsPath, agentQuestion(a, false)), 200)
+			expect(t, requestAs(h, otherToken, "POST", commentsPath, agentQuestion(a, tc.editDocument)), 200)
 			h.agentModels.HTTP.Transport = replyModel(func(string) string {
+				if tc.editDocument {
+					edit := op(2, document(10, 1, line(20, 0, "선택 새 문장")))
+					expect(t, call(h, "POST", changes, edit), 200)
+				}
 				expect(t, call(h, "DELETE", organizationsPath+"/"+org+"/members/"+member.UserID, ""), 200)
 				return tc.reply
 			})

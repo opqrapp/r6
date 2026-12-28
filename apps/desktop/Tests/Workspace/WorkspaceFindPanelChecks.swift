@@ -58,6 +58,19 @@ func checkFindPanel(_ directory: URL) async throws {
     checkIdle()
     find.header.regex.performClick(nil)
     checkIdle()
+    let pattern = "^발표 1$"
+    type(pattern)
+    try await waitForFind { list.items.count == 1 && !owner.finding.isLoading && find.searchTask == nil }
+    find.header.pin.performClick(nil)
+    precondition(find.pinIndex == 0)
+    type(pattern.decomposedStringWithCanonicalMapping)
+    try await checkNoMatches()
+    precondition(find.pinIndex == nil)
+    type(pattern)
+    try await waitForFind { list.items.count == 1 && find.pinIndex == 0 }
+    find.header.pin.performClick(nil)
+    type("")
+    checkIdle()
     find.header.regex.performClick(nil)
     type("문서")
     try await checkNoMatches()

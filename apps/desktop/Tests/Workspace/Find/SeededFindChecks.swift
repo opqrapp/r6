@@ -8,8 +8,10 @@ func checkSeededFind(_ seed: UInt64) throws {
     defer { clearNavigationHistory(store) }
     var random = EditRandom(state: seed)
     let title = random.pick(["검토", "📚 안건", "한글"])
+    let meeting = seed.isMultiple(of: 2) ? "회의" : "회의"
     let rows = (0..<6).map { index in
-        WorkspaceRow(depth: 0, content: [.init(type: .text, text: "\(title) \(index) 결론")])
+        let suffix = index == 0 ? " \(meeting) ㅎㅇ \(meeting)" : ""
+        return WorkspaceRow(depth: 0, content: [.init(type: .text, text: "\(title) \(index) 결론\(suffix)")])
     }
     let home = try store.create(.document, name: "기준", parent: nil)
     let target = try store.create(.document, name: "회의", parent: nil, rows: rows)
@@ -55,5 +57,13 @@ func checkSeededFind(_ seed: UInt64) throws {
             throw WorkspaceIssue(context + " 원래 창의 편집기 또는 대상 탭 변경")
         }
     }
-    print("시드 \(seed) 분리 창의 검색 결과·즐겨찾기 이동 24단계 통과")
+    let initials = FindMatcher.search(snapshot.items, query: "ㅎㅇ", options: FindOptions(), limit: 3)
+    guard initials.hits.map(\.occurrence) == [0, 1, 2], !initials.more,
+          let last = initials.hits.last, try owner.revealFindHit(last), let editor = child.editor,
+          let match = editor.findRanges.first, editor.selectedRange().location == match.location,
+          match == (editor.string as NSString).range(of: meeting, options: .backwards),
+          (editor.string as NSString).substring(with: match).utf8.elementsEqual(meeting.utf8) else {
+        throw WorkspaceIssue("시드 \(seed) 같은 행의 세 번째 초성 검색 결과 이동 실패")
+    }
+    print("시드 \(seed) 분리 창의 검색 결과·즐겨찾기 이동 24단계와 반복 초성 이동 통과")
 }
