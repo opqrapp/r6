@@ -36,7 +36,7 @@ func checkPaneWindowSync() throws {
     precondition(owner.syncUI.button.title == "동기화 대기")
     precondition(detached.syncUI.button.title == owner.syncUI.button.title)
     for button in [owner.syncUI.button, detached.syncUI.button] {
-        precondition(button.layer?.animation(forKey: "activity") == nil)
+        precondition(button.contentTintColor == .secondaryLabelColor)
         precondition(button.image != nil && button.imagePosition == .imageOnly)
         precondition(button.accessibilityLabel()?.contains("동기화 대기") == true)
         precondition(button.toolTip?.contains(owner.displayName) == true)
@@ -66,38 +66,34 @@ func checkPaneWindowSync() throws {
 @MainActor
 private func checkStatusPulse() {
     let button = WorkspaceStatusButton(.sync)
+    button.wantsLayer = true
     let subject = NSObject()
     button.show("동기화됨", symbol: "icloud", for: subject, name: "기록", help: "동기화 설정")
     let start = ContinuousClock.now
     button.pulse(at: start)
-    let motion = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    let blink = button.layer?.animation(forKey: "activity") as? CABasicAnimation
-    precondition((blink != nil) == motion)
-    if motion {
-        precondition(button.contentTintColor == .systemBlue)
-        precondition(blink?.keyPath == "opacity" && blink?.autoreverses == true)
-    }
+    precondition(button.contentTintColor == .systemBlue)
+    precondition(button.layer?.opacity == 1 && button.layer?.animation(forKey: "activity") == nil)
     button.show("일시 정지", symbol: "pause.circle", for: subject, name: "기록", help: "재개")
     precondition(button.contentTintColor == .secondaryLabelColor)
-    precondition(button.layer?.animation(forKey: "activity") == nil)
     button.show("동기화됨", symbol: "icloud", for: subject, name: "기록", help: "동기화 설정")
     for second in 1...3 {
         button.pulse(at: start + .seconds(second))
-        precondition(button.layer?.animation(forKey: "activity") == nil)
+        precondition(button.contentTintColor == .secondaryLabelColor)
     }
     button.pulse(at: start + .seconds(5))
-    precondition((button.layer?.animation(forKey: "activity") != nil) == motion)
+    precondition(button.contentTintColor == .systemBlue)
     button.show("동기화 충돌", symbol: "exclamationmark.icloud", for: subject, name: "기록",
                 help: "서버판과 비교", warning: .systemOrange)
     precondition(button.imagePosition == .imageLeading && button.contentTintColor == .systemOrange)
-    precondition(button.layer?.animation(forKey: "activity") == nil)
 
     let save = WorkspaceStatusButton(.save)
+    save.wantsLayer = true
     save.show("이 Mac에 저장됨", symbol: "internaldrive", for: subject, name: "기록", help: "저장")
+    let background = save.layer?.backgroundColor
     save.pulse()
     save.show("저장 대기 중", symbol: "internaldrive", for: subject, name: "기록", help: "저장")
-    let flash = save.layer?.animation(forKey: "activity") as? CABasicAnimation
-    precondition((flash?.keyPath == "backgroundColor") == motion)
+    precondition(save.contentTintColor == .controlAccentColor)
+    precondition(save.layer?.backgroundColor == background && save.layer?.animation(forKey: "activity") == nil)
 }
 
 @MainActor

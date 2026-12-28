@@ -17,13 +17,11 @@ final class WorkspaceStatusButton: WorkspaceButton {
         symbolConfiguration = Self.iconConfiguration
         font = .r6Font(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         lineBreakMode = .byTruncatingTail
-        wantsLayer = true
-        layer?.cornerRadius = 4
     }
 
     required init?(coder: NSCoder) { nil }
 
-    // Keep the pulse layer inside the footer even when the symbol has optical insets.
+    // Keep the button inside the footer even when the symbol has optical insets.
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
 
     override var intrinsicContentSize: NSSize {
@@ -38,7 +36,6 @@ final class WorkspaceStatusButton: WorkspaceButton {
         if reset || (activity == .sync && title != text) {
             resetTint?.cancel()
             resetTint = nil
-            layer?.removeAnimation(forKey: "activity")
         }
         self.subject = subject
         title = text
@@ -54,36 +51,17 @@ final class WorkspaceStatusButton: WorkspaceButton {
     }
 
     func pulse(at now: ContinuousClock.Instant = .now) {
-        guard isEnabled, imagePosition == .imageOnly, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
-            return
-        }
+        guard isEnabled, imagePosition == .imageOnly else { return }
         // Keep extending the quiet interval while a burst of changes is still arriving.
         let previous = lastEvent
         lastEvent = now
         if let previous, now - previous < .milliseconds(1500) { return }
 
-        let flash: CABasicAnimation
-        let duration = 0.32
-        switch activity {
-        case .save:
-            contentTintColor = .controlAccentColor
-            flash = CABasicAnimation(keyPath: "backgroundColor")
-            flash.fromValue = NSColor.controlAccentColor.withAlphaComponent(0.22).cgColor
-            flash.toValue = NSColor.clear.cgColor
-            flash.duration = duration
-        case .sync:
-            contentTintColor = .systemBlue
-            flash = CABasicAnimation(keyPath: "opacity")
-            flash.fromValue = 0.5
-            flash.toValue = 1
-            flash.duration = duration / 2
-            flash.autoreverses = true
-            flash.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        }
-        layer?.add(flash, forKey: "activity")
+        contentTintColor = activity == .save ? .controlAccentColor : .systemBlue
         resetTint?.cancel()
         resetTint = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(duration)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
+            guard !Task.isCancelled else { return }
             self?.contentTintColor = .secondaryLabelColor
             self?.resetTint = nil
         }
