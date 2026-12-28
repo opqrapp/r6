@@ -99,7 +99,10 @@ class OutlineEditor: NSTextView {
 
     override convenience init(frame: NSRect) {
         self.init(usingTextLayoutManager: true)
-        textLayoutManager?.delegate = self
+        if let manager = textLayoutManager {
+            manager.delegate = self
+            manager.textSelectionNavigation = OutlineSelectionNavigation(manager)
+        }
         self.frame = frame
         isRichText = false
         importsGraphics = false

@@ -9,7 +9,16 @@ extension OutlineEditor {
         }
     }
 
-    func animateCaret(_ indicator: NSView, layer: CALayer, from old: CGPoint) {
+    func finishCaretClick() {
+        // TextKit can skip the insertion point update when the click leaves the caret in place.
+        defer { placingCaretByClick = false }
+        guard placingCaretByClick,
+              let indicator = subviews.first(where: { $0 is NSTextInsertionIndicator && !$0.isHidden }),
+              let layer = indicator.layer else { return }
+        animateCaret(indicator, layer: layer, from: layer.position, finishingClick: true)
+    }
+
+    func animateCaret(_ indicator: NSView, layer: CALayer, from old: CGPoint, finishingClick: Bool = false) {
         let typing = composition.depth > 0
         let prefix = "r6.caret."
         let keys = layer.animationKeys() ?? []
@@ -32,7 +41,7 @@ extension OutlineEditor {
             for key in active { layer.removeAnimation(forKey: key) }
             return
         }
-        if placingCaretByClick, target != old, !typing, layer.bounds.height > 0 {
+        if placingCaretByClick, target != old || finishingClick, !typing, layer.bounds.height > 0 {
             placingCaretByClick = false
             for key in active { layer.removeAnimation(forKey: key) }
             layer.add(clickStretch(height: layer.bounds.height, anchorY: layer.anchorPoint.y), forKey: clickKey)
