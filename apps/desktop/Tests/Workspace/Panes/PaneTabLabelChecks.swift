@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkPaneTabLabels() throws {
+    try checkMixedTabPaths()
     let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let store = try WorkspaceStore(url: directory, create: true)
@@ -114,4 +115,115 @@ func checkPaneTabLabels() throws {
     precondition(attach >= 0)
     rejoin.performActionForItem(at: attach)
     precondition(owner.detachedWindows.isEmpty && owner.paneLayout.activeTab == layout.activeTab)
+}
+
+@MainActor
+private func checkMixedTabPaths() throws {
+    let files = FileManager.default
+    let directory = files.temporaryDirectory.appending(component: UUID().uuidString)
+    try files.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: directory) }
+    let first = try WorkspaceStore(url: directory.appending(component: "기획"), create: true)
+    let second = try WorkspaceStore(url: directory.appending(component: "개발"), create: true)
+    defer {
+        clearNavigationHistory(first)
+        clearNavigationHistory(second)
+    }
+    let row = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "안건")])
+    let note = try first.create(.document, name: "회의록", parent: nil, rows: [row])
+    try second.localWrite { edits in edits.append(try second.insert(note, rows: nil)) }
+    let other = try second.create(.document, name: "일정", parent: nil)
+    let owner = WorkspaceWindow(store: first)
+    defer { owner.close() }
+    try owner.start()
+    owner.window?.setContentSize(CGSize(width: 1_200, height: 760))
+    owner.window?.contentView?.layoutSubtreeIfNeeded()
+    try owner.openDocument(note.id)
+    owner.toggleCurrentPin(nil)
+    owner.editor?.setSelectedRange(NSRange(location: 1, length: 0))
+    let left = owner.paneLayout.activePane!
+    let a = owner.paneLayout.activeTab!.id
+    let space = PaneWorkspace(store: second)
+    try owner.openDocument(note.id, in: space, preview: true)
+    let b = owner.paneLayout.activeTab!.id
+    let tabs = owner.paneView.tabs
+    precondition(tabs[a]?.title.stringValue == "기획  ›  회의록")
+    precondition(tabs[b]?.title.stringValue == "개발  ›  회의록")
+    precondition(tabs[b]?.toolTip == "개발  ›  회의록 · 임시 탭")
+    owner.performPaneAction(.splitTab(b, left, .right))
+    let right = owner.paneLayout.activePane!
+    precondition(left != right)
+    let tiles = owner.paneView.tiles
+    precondition(tiles[left]?.header.breadcrumb?.star.toolTip == "회의록 문서를 즐겨찾기에서 제거")
+    precondition(tiles[right]?.header.breadcrumb?.star.toolTip == "회의록 문서를 즐겨찾기에 추가")
+
+    owner.activateTab(a)
+    try owner.openDocument(other.id, in: space, preview: true)
+    let preview = owner.paneLayout.previewTabID!
+    owner.activateTab(a)
+    let menu = owner.paneView.tabMenu()
+    precondition(menu.items.contains { $0.title.hasSuffix("개발  ›  일정") })
+    owner.performPaneAction(.closeTab(b))
+    precondition(owner.store === first && owner.paneLayout.groups.count == 1)
+    try owner.reopenPanes()
+    precondition(owner.store === second && owner.paneLayout.activeTab?.id == b)
+    precondition(owner.paneLayout.group(left)?.previewTabID == preview)
+
+    // Each archive keeps only its own tabs, including panes mixed before shutdown.
+    try owner.saveForClose()
+    let planning = WorkspaceWindow(store: first)
+    let development = WorkspaceWindow(store: second)
+    defer {
+        planning.close()
+        development.close()
+    }
+    try planning.start()
+    try development.start()
+    precondition(planning.paneLayout.tabIDs == [a] && planning.paneLayout.groups.count == 1)
+    precondition(planning.editor?.selectedRange() == NSRange(location: 1, length: 0))
+    precondition(development.paneLayout.tabIDs == [preview, b])
+    precondition(development.paneLayout.group(left)?.previewTabID == preview)
+    precondition(development.paneLayout.group(right)?.active == b)
+    precondition(development.paneView.tabs[b]?.title.stringValue == note.name)
+    try checkMixedWindowPin(owner, first: a, second: b)
+    checkMatchingWorkspaceNames(owner, first: a, second: b)
+    print("다른 공간의 동명 탭 경로·즐겨찾기·닫은 탭과 공간별 분할 배치 복원 통과")
+}
+
+@MainActor
+private func checkMixedWindowPin(_ owner: WorkspaceWindow, first: UUID, second: UUID) throws {
+    owner.activateTab(first)
+    let destination = owner.panel.pins.first!
+    let next = try owner.store.create(.document, name: "요약", parent: nil)
+    try owner.openDocument(next.id)
+    let tab = owner.paneLayout.activeTab!.id
+    let detached = owner.detachTab(tab, at: CGPoint(x: 400, y: 450))!
+    defer { detached.close() }
+    owner.activateTab(second)
+    precondition(owner.space !== detached.space)
+    try detached.openDestination(destination)
+    precondition(owner.space === detached.space && owner.paneLayout.activeTab?.id == first)
+    precondition(detached.paneLayout.tabIDs == [tab])
+}
+
+@MainActor
+private func checkMatchingWorkspaceNames(_ owner: WorkspaceWindow, first: UUID, second: UUID) {
+    let home = AccountOrganization(id: "home", name: "개인", role: "admin")
+    let team = AccountOrganization(id: "team", name: "개발팀", role: "admin")
+    let profile = AccountProfile(userID: "u", email: "u@example.invalid", personalOrganizationID: home.id,
+                                 organizations: [home, team])
+    let a = owner.panes.contents[first]!.space
+    let b = owner.panes.contents[second]!.space
+    a.name = "업무"
+    b.name = a.name
+    precondition(owner.panePath(first) != owner.panePath(second))
+    a.remoteID = "a"
+    b.remoteID = "b"
+    let choices = [
+        WorkspaceChoice(id: "a", name: a.name, organizationID: home.id, remote: nil, copy: nil, isDefault: true),
+        WorkspaceChoice(id: "b", name: b.name, organizationID: team.id, remote: nil, copy: nil, isDefault: false)
+    ]
+    owner.sidebar.configure(profile: profile, choices: choices, currentID: "a", offline: true)
+    precondition(owner.panePath(first) == "개인  ›  업무  ›  회의록")
+    precondition(owner.panePath(second) == "개발팀  ›  업무  ›  회의록")
 }
