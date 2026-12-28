@@ -39,6 +39,25 @@ extension OutlineEditor {
         return visible
     }
 
+    // A selection ending on a child can still remove or move its parent.
+    // Include descendants of the shallowest selected level, not just the last row.
+    func protectCompletedDescendants(of range: ClosedRange<Int>, outdenting: Bool = false) -> Bool {
+        guard hidesCompletedRows, outline.rows.hasChecked else { return false }
+        let rows = outline.rows
+        let depth = rows[range].reduce(Int.max) { min($0, $1.depth) }
+        let start = rows.index(after: range.upperBound)
+        var end = rows.boundary(from: start, depth: depth)
+        if start < end, protectCompletedRows(in: start...rows.index(before: end)) { return true }
+
+        // A text outdent also makes the remaining siblings children of the lifted row.
+        guard outdenting, depth > 0 else { return false }
+        while end < rows.count, rows[end].depth == depth {
+            if rows[end].style == .checked { return protectCompletedRows(in: end...end) }
+            end = branch(end).upperBound
+        }
+        return false
+    }
+
     func protectCompletedRowDeletion(_ groups: [ClosedRange<Int>]) -> Bool {
         guard hidesCompletedRows, outline.rows.hasChecked else { return false }
         for selection in selectedLineGroups {
@@ -48,7 +67,7 @@ extension OutlineEditor {
         }
         // Removing a visible parent can promote descendants beyond the selection.
         return groups.contains {
-            protectCompletedRows(in: $0.lowerBound...(branch($0.upperBound).upperBound - 1))
+            protectCompletedRows(in: $0) || protectCompletedDescendants(of: $0)
         }
     }
 }

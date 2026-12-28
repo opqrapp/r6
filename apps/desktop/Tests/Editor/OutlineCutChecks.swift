@@ -157,4 +157,45 @@ private func checkCompletedEditProtection() throws {
     editor.moveRowDown(nil)
     let retainedParent = try editor.workspaceRows()
     precondition(retainedParent == nextBranch)
+    try checkHiddenChildParents()
+}
+
+@MainActor
+private func checkHiddenChildParents() throws {
+    let editor = OutlineEditor(frame: NSRect(x: 0, y: 0, width: 420, height: 300))
+    let source = [
+        WorkspaceRow(depth: 0, content: [.init(type: .text, text: "앞")]),
+        WorkspaceRow(depth: 0, content: [.init(type: .text, text: "부모")]),
+        WorkspaceRow(depth: 1, content: [.init(type: .text, text: "자식")]),
+        WorkspaceRow(depth: 1, content: [.init(type: .style, style: .checked), .init(type: .text, text: "완료")])
+    ]
+    try editor.loadWorkspace(source)
+    editor.setHidesCompletedRows(true)
+
+    func verify(_ lines: ClosedRange<Int>, _ edit: () -> Void, line: UInt = #line) throws {
+        let range = editor.textRange(lines)
+        editor.setSelectedRange(range)
+        edit()
+        let result = try editor.workspaceRows()
+        precondition(result == source && editor.selectedRange() == range, "line \(line)")
+    }
+    try verify(1...1) { editor.duplicateRows(nil) }
+    try verify(2...2) { editor.outdentRow(nil) }
+    try verify(1...2) { editor.deleteRows(nil) }
+    try verify(1...2) { editor.groupRows(nil) }
+    try verify(1...2) { editor.indentRow(nil) }
+    try verify(1...2) { editor.moveRowUp(nil) }
+    try verify(0...2) { editor.replace(editor.selectedRange(), with: "합침") }
+    try verify(1...2) { editor.editSelections([editor.selectedRange()], pasting: "첫째\n둘째") }
+
+    editor.editSelections([editor.textRange(1...2)], pasting: "첫째\n\t둘째")
+    let indented = try editor.workspaceRows()
+    precondition(indented.map(\.id) == source.map(\.id) && indented.map(\.depth) == source.map(\.depth))
+    precondition(editor.string == "앞\n첫째\n둘째" && indented.last == source[3])
+
+    // Joining the child into its own parent preserves the hidden sibling's parent.
+    editor.replace(editor.textRange(1...2), with: "합침")
+    let joined = try editor.workspaceRows()
+    precondition(joined.map(\.id) == [source[0].id, source[1].id, source[3].id])
+    precondition(joined.last == source[3])
 }

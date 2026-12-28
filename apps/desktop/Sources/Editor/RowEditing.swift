@@ -180,7 +180,7 @@ extension OutlineEditor {
     }
 
     private func protectCompletedRowMove(_ op: Edit, rows: ClosedRange<Int>) -> Bool {
-        guard hidesCompletedRows, outline.rows.hasChecked, op != .deleteRows, op != .duplicate else { return false }
+        guard hidesCompletedRows, outline.rows.hasChecked, op != .deleteRows else { return false }
         if op == .up || op == .down, let swap = outline.rows.siblingSwap(op, rows) {
             let neighbor = op == .up ? swap.0 : swap.1
             return protectCompletedRows(in: neighbor...neighbor)
@@ -189,9 +189,7 @@ extension OutlineEditor {
             let previous = rows.lowerBound - 1
             if protectCompletedRows(in: previous...previous) { return true }
         }
-        let end = branch(rows.upperBound).upperBound - 1
-        // Text-mode structural commands may leave an unselected child under a different parent.
-        return !isOutlineMode && end > rows.upperBound && protectCompletedRows(in: (rows.upperBound + 1)...end)
+        return !isOutlineMode && protectCompletedDescendants(of: rows, outdenting: op == .outdentRows)
     }
 
     override func insertTab(_ sender: Any?) {

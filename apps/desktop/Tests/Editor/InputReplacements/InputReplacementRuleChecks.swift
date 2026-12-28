@@ -19,6 +19,18 @@ func checkInputReplacementRules() throws {
     let match = settings.match(in: "앞⭐️!뒤", endingAt: 4, typed: "!")
     precondition(match?.0 == NSRange(location: 1, length: 3) && match?.1 == "👩‍💻")
     precondition(settings.match(in: "->́", endingAt: 2, typed: ">") == nil)
+
+    let canonical = InputReplacements(rules: [
+        .init(from: "곡@".decomposedStringWithCanonicalMapping, to: "★"),
+        .init(from: "~곡@", to: "☆"),
+        .init(from: "o\u{301}!", to: "→")
+    ])
+    let hangul = "a~곡@b".decomposedStringWithCanonicalMapping
+    let longest = canonical.match(in: hangul, endingAt: 6, typed: "@")
+    precondition(longest?.0 == NSRange(location: 1, length: 5) && longest?.1 == "☆")
+    let accent = canonical.match(in: "앞ó!뒤", endingAt: 3, typed: "!")
+    precondition(accent?.0 == NSRange(location: 1, length: 2) && accent?.1 == "→")
+
     let data = try JSONEncoder().encode(settings)
     precondition(InputReplacements.load(data) == settings)
     precondition(InputReplacements.load(Data("{}".utf8)) == InputReplacements())
