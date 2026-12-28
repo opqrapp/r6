@@ -69,8 +69,10 @@ final class FindHeader: NSView {
     }
 
     func render(hasQuery: Bool, position: Int, total: Int, more: Bool, canPin: Bool, pinned: Bool, hasPins: Bool) {
+        assert((0...total).contains(position))
         count.isHidden = !hasQuery
-        count.stringValue = "\(position)/\(total)" + (more ? "+" : "")
+        let amount = "\(total)" + (more ? "+" : "")
+        count.stringValue = position == 0 && total > 0 ? "\(amount)건" : "\(position)/\(amount)"
         count.toolTip = count.stringValue
         count.setAccessibilityLabel("검색 결과 \(count.stringValue)")
         previous.isEnabled = position > 1

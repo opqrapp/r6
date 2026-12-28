@@ -5,6 +5,7 @@ final class FindList: NSTableView, NSTableViewDataSource, NSTableViewDelegate {
     weak var find: FindPanel?
     private(set) var items: [FindHit] = []
     var selected: FindHit? { items.indices.contains(selectedRow) ? items[selectedRow] : nil }
+    private var labels = [String: String]()
 
     init() {
         super.init(frame: .zero)
@@ -14,7 +15,7 @@ final class FindList: NSTableView, NSTableViewDataSource, NSTableViewDelegate {
         addTableColumn(column)
         headerView = nil
         style = .inset
-        rowHeight = 45
+        rowHeight = 27
         backgroundColor = .clear
         intercellSpacing = .zero
         allowsEmptySelection = true
@@ -29,9 +30,9 @@ final class FindList: NSTableView, NSTableViewDataSource, NSTableViewDelegate {
 
     func show(_ hits: [FindHit], keeping id: FindHit.ID?) {
         items = hits
+        labels = Self.pathLabels(hits)
         reloadData()
-        let row = id.flatMap { key in hits.firstIndex { $0.id == key } } ?? (id == nil ? 0 : -1)
-        if items.indices.contains(row) {
+        if let id, let row = hits.firstIndex(where: { $0.id == id }) {
             selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         } else {
             deselectAll(nil)
@@ -39,11 +40,30 @@ final class FindList: NSTableView, NSTableViewDataSource, NSTableViewDelegate {
         window?.invalidateCursorRects(for: self)
     }
 
-    func select(_ row: Int) {
+    /// Neighbors in reversed path order give the longest shared suffix on either side.
+    private static func pathLabels(_ hits: [FindHit]) -> [String: String] {
+        let paths = Set(hits.lazy.map { $0.item.path })
+        let ordered = paths.map { path in
+            (path: path, parts: Array(path.components(separatedBy: " › ").reversed()))
+        }.sorted { $0.parts.lexicographicallyPrecedes($1.parts) }
+        var labels = [String: String]()
+        var previous = 0
+        for (index, item) in ordered.enumerated() {
+            let next = ordered.index(after: index)
+            let shared = next == ordered.endIndex ? 0 :
+                zip(item.parts, ordered[next].parts).prefix { $0.0 == $0.1 }.count
+            let depth = max(previous, shared) + 1
+            labels[item.path] = item.parts.prefix(depth).reversed().joined(separator: " › ")
+            previous = shared
+        }
+        return labels
+    }
+
+    func select(_ row: Int, preview: Bool = true) {
         guard items.indices.contains(row) else { return }
         selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         scrollRowToVisible(row)
-        find?.followSelection()
+        if preview { find?.followSelection() }
     }
 
     func activate() { find?.activate() }
@@ -80,7 +100,8 @@ final class FindList: NSTableView, NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard items.indices.contains(row) else { return nil }
         let cell = makeView(withIdentifier: FindCell.key, owner: self) as? FindCell ?? FindCell()
-        cell.show(items[row])
+        let hit = items[row]
+        cell.show(hit, label: labels[hit.item.path] ?? hit.item.path)
         return cell
     }
 }
@@ -90,6 +111,8 @@ private final class FindCell: NSTableCellView {
     private let icon = NSImageView()
     private let passage = NSTextField(labelWithString: "")
     private let path = NSTextField(labelWithString: "")
+    private var full = NSAttributedString(string: "")
+    private var compact = NSAttributedString(string: "")
 
     init() {
         super.init(frame: .zero)
@@ -100,6 +123,7 @@ private final class FindCell: NSTableCellView {
             addSubview(label)
         }
         path.lineBreakMode = .byTruncatingMiddle
+        path.alignment = .right
         path.font = .r6Font(ofSize: 11)
         path.textColor = .secondaryLabelColor
         icon.symbolConfiguration = .init(pointSize: 12, weight: .medium)
@@ -109,7 +133,7 @@ private final class FindCell: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
-    func show(_ hit: FindHit) {
+    func show(_ hit: FindHit, label: String) {
         let symbol: String
         let type: String
         switch hit.item.id.target {
@@ -118,30 +142,41 @@ private final class FindCell: NSTableCellView {
         case .comment: (symbol, type) = ("bubble.left", "댓글")
         }
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        passage.attributedStringValue = Self.snippet(hit)
-        path.stringValue = hit.item.path
-        toolTip = [type, passage.stringValue, path.stringValue].joined(separator: " · ")
+        full = hit.snippet(leading: 6, limit: 150)
+        compact = hit.snippet(leading: 0, limit: 150)
+        path.stringValue = label
+        toolTip = [type, full.string, hit.item.path].joined(separator: " · ")
         setAccessibilityLabel(toolTip)
+        needsLayout = true
     }
 
     override func layout() {
         super.layout()
         let width = max(0, bounds.width - 24)
-        icon.frame = NSRect(x: 0, y: 23, width: 16, height: 17)
-        passage.frame = NSRect(x: 21, y: 21, width: width, height: 19)
-        path.frame = NSRect(x: 21, y: 5, width: width, height: 16)
+        let labelWidth = min(ceil(path.intrinsicContentSize.width), floor(width * 0.38))
+        let available = max(0, width - labelWidth - 6)
+        let snippet = available < 130 ? compact : full
+        if !passage.attributedStringValue.isEqual(to: snippet) { passage.attributedStringValue = snippet }
+        icon.frame = NSRect(x: 0, y: floor(bounds.midY - 8), width: 16, height: 17)
+        passage.frame = NSRect(x: 21, y: floor(bounds.midY - 9), width: available, height: 19)
+        path.frame = NSRect(x: bounds.width - 3 - labelWidth, y: floor(bounds.midY - 8), width: labelWidth, height: 16)
     }
+}
 
+extension FindHit {
     /// Start near the first hit so a narrow sidebar cannot hide it behind a long prefix.
-    private static func snippet(_ hit: FindHit) -> NSAttributedString {
-        let text = hit.item.text as NSString
-        let first = hit.ranges.first?.location ?? 0
-        let start = first > 8 ? first - 6 : 0
-        let section = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: min(150, text.length - start)))
+    @MainActor
+    func snippet(leading: Int, limit: Int) -> NSAttributedString {
+        assert(leading >= 0 && limit > leading)
+        let text = item.text as NSString
+        let first = ranges.first?.location ?? 0
+        let start = max(0, first - leading)
+        let length = min(limit, text.length - start)
+        let section = text.rangeOfComposedCharacterSequences(for: NSRange(location: start, length: length))
         let body = text.substring(with: section).components(separatedBy: .newlines).joined(separator: "↵")
-        let prefix = section.location > 0 ? "…" : ""
+        let prefix = section.location > 0 && leading > 0 ? "…" : ""
         let result = NSMutableAttributedString(string: prefix + body, attributes: [.font: NSFont.r6Font()])
-        for range in hit.ranges {
+        for range in ranges {
             let marked = NSIntersectionRange(range, section)
             guard marked.length > 0 else { continue }
             let local = NSRange(location: marked.location - section.location + prefix.utf16.count, length: marked.length)
