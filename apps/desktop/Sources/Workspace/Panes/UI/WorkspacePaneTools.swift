@@ -9,11 +9,6 @@ final class WorkspacePaneTools: NSView {
         self?.owner?.paneView.showList()
     }
     private lazy var more = PaneButton("ellipsis", "더 보기") { [weak self] in self?.showMore() }
-    private(set) lazy var star = PaneButton("star", "즐겨찾기에 추가") { [weak self] in
-        guard let owner = self?.owner, !owner.importing, owner.window?.attachedSheet == nil,
-              !owner.panes.switching else { return }
-        owner.toggleCurrentPin(nil)
-    }
     override var isFlipped: Bool { true }
 
     init() {
@@ -38,15 +33,11 @@ final class WorkspacePaneTools: NSView {
         self.owner = owner
         emptyBar.owner = owner
         let presence = owner.detail.presence
-        func separator() -> NSBox {
-            let line = NSBox()
-            line.boxType = .separator
-            line.heightAnchor.constraint(equalToConstant: 15).isActive = true
-            return line
-        }
-        star.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.heightAnchor.constraint(equalToConstant: 15).isActive = true
         tools.spacing = 4
-        for view in [list, separator(), presence.avatars, presence.share, more, separator(), star] {
+        for view in [list, separator, presence.avatars, presence.share, more] {
             if let button = view as? NSButton {
                 button.widthAnchor.constraint(equalToConstant: 26).isActive = true
                 button.heightAnchor.constraint(equalToConstant: 26).isActive = true
@@ -69,27 +60,6 @@ final class WorkspacePaneTools: NSView {
         more.isEnabled = !empty
         list.isEnabled = !empty
         updateList(in: owner)
-        updateStar(in: owner)
-    }
-
-    func updateStar(in owner: WorkspaceWindow) {
-        let target = owner.currentTarget
-        star.isEnabled = target != nil
-        let pinned = target.map(owner.navigation.pins.contains) == true
-        let action = pinned ? "즐겨찾기에서 제거" : "즐겨찾기에 추가"
-        let help: String
-        switch target {
-        case .document(let id):
-            help = (owner.paneNames[id] ?? "제목 없음") + " 문서를 " + action
-        case .branch:
-            let name = owner.editor?.focusedWorkspaceRow?.navigationTitle ?? "빈 행"
-            help = String(name.prefix(120)) + " 가지를 " + action
-        case nil:
-            help = action
-        }
-        guard star.toolTip != help else { return }
-        star.show(pinned ? "star.fill" : "star", help)
-        star.contentTintColor = pinned ? .controlAccentColor : .secondaryLabelColor
     }
 
     func updateList(in owner: WorkspaceWindow) {
