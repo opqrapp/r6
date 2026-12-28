@@ -97,7 +97,8 @@ extension OutlineEditor {
             || paragraph?.paragraphSpacing != key.spacing
             || current[.font] as? NSFont != font(for: key.style)
             || (current[.strikethroughStyle] != nil) != (key.style == .checked)
-            || current[.obliqueness] != nil || current[.toolTip] != nil || current[.backgroundColor] != nil {
+            || current[.obliqueness] != nil || current[.toolTip] != nil || current[.backgroundColor] != nil
+            || current[.webLink] != nil || current[.kern] != nil {
             typingAttributes = attributes(for: key)
         }
     }
@@ -170,7 +171,7 @@ extension OutlineEditor {
             run = ""
         }
         func append(_ row: Row, key next: ParagraphKey, newline: Bool) {
-            if !row.runs.isEmpty, row.style != .code {
+            if row.needsInlineStyle {
                 appendRun()
                 key = nil
                 let start = body.length

@@ -1,11 +1,17 @@
 import AppKit
 
-extension OutlineEditor {
-    private static let webLink = NSAttributedString.Key("com.opqrapp.r6.web-link")
+extension Row {
+    var needsInlineStyle: Bool {
+        style != .code && (!runs.isEmpty || DetectedWebLink.mayContainLink(text))
+    }
+}
 
+extension OutlineEditor {
     func decorateInline(_ row: Row, in body: NSMutableAttributedString, at start: Int) {
-        guard row.style != .code, !row.runs.isEmpty else { return }
+        guard row.style != .code else { return }
         let base = font(for: row.style)
+        let automatic = DetectedWebLink.detect(in: row.text, excluding: row.runs)
+        var hasLinks = !automatic.isEmpty
         for run in row.runs {
             let marks = run.style.marks
             let bold = marks & InlineStyle.bold != 0
@@ -20,13 +26,18 @@ extension OutlineEditor {
             if marks & InlineStyle.italic != 0 { attrs[.obliqueness] = 0.21 }
             if marks & InlineStyle.strike != 0 { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if let href = run.style.href {
-                attrs[Self.webLink] = href
-                attrs[.toolTip] = "⌘클릭으로 열기  " + href
-                attrs[.foregroundColor] = NSColor.linkColor
-                attrs[.underlineStyle] = NSUnderlineStyle.single.rawValue
+                attrs[.webLink] = href
+                hasLinks = true
             }
-            body.addAttributes(attrs, range: NSRange(location: start + run.range.location, length: run.range.length))
+            body.addAttributes(attrs, range: NSRange(location: start.advanced(by: run.range.location),
+                                                     length: run.range.length))
         }
+        guard hasLinks else { return }
+        for link in automatic {
+            let range = NSRange(location: start.advanced(by: link.range.location), length: link.range.length)
+            body.addAttribute(.webLink, value: link.href, range: range)
+        }
+        body.decorateWebLinks(in: NSRange(location: start, length: row.text.utf16.count))
     }
 
     // After TextKit commits input, repaint only the affected attributes. The text,
@@ -38,7 +49,8 @@ extension OutlineEditor {
         let range = textRange(i...i)
         guard range.length > 0, NSMaxRange(range) <= storage.length else { return }
         storage.beginEditing()
-        for key: NSAttributedString.Key in [.obliqueness, .underlineStyle, .backgroundColor, .toolTip, Self.webLink] {
+        for key: NSAttributedString.Key in [.obliqueness, .underlineStyle, .backgroundColor, .toolTip,
+                                            .webLink, .webLinkEnd, .kern] {
             storage.removeAttribute(key, range: range)
         }
         storage.addAttributes([.font: font(for: row.style),
@@ -57,9 +69,10 @@ extension OutlineEditor {
     func webLink(at point: NSPoint) -> URL? {
         guard canFollow, let storage = textStorage else { return nil }
         let index = characterIndexForInsertion(at: point)
-        for i in [index, index - 1] where (0..<storage.length).contains(i) {
+        guard index != NSNotFound else { return nil }
+        for i in [index, index.advanced(by: -1)] where (0..<storage.length).contains(i) {
             var range = NSRange()
-            guard let href = storage.attribute(Self.webLink, at: i, effectiveRange: &range) as? String,
+            guard let href = storage.attribute(.webLink, at: i, effectiveRange: &range) as? String,
                   InlineStyle(href: href).isValid else { continue }
             var hit = false
             enumerateCommentRects(for: range) { rect in
