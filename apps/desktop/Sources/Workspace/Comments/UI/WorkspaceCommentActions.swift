@@ -14,12 +14,14 @@ extension WorkspaceWindow {
             guard let current = try syncUI.comments.threads(threadID: thread).first,
                   current.inboxItem?.message.id == message, paneNames[current.documentID] != nil else { return }
             let document = current.documentID
-            let target = panes.owner(of: document, preferring: self)?.window ?? self
+            let target = space.owner(of: document, preferring: self)?.window ?? self
             guard !target.importing, target.window?.attachedSheet == nil,
                   !target.commentUI.isComposing, target.editor?.hasMarkedText() != true else { return }
             if target !== self { target.window?.makeKeyAndOrderFront(nil) }
-            if target.currentID != document { try target.openDocument(document, preview: true) }
-            guard target.currentID == document else { return }
+            if target.space !== space || target.currentID != document {
+                try target.openDocument(document, in: space, preview: true)
+            }
+            guard target.space === space, target.currentID == document else { return }
             target.commentUI.open(thread, inboxMessage: message)
         } catch { showError(error) }
     }

@@ -2,15 +2,23 @@ import AppKit
 
 @MainActor
 final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
-    private(set) var store: WorkspaceStore
-    var lease: WorkspaceLease?
+    var space: PaneWorkspace
+    var hostedSpaces = [String: PaneWorkspace]()
+    var store: WorkspaceStore { space.store }
+    var lease: WorkspaceLease? {
+        get { space.lease }
+        set { space.lease = newValue }
+    }
     let finding = FindSession()
     let previews = WorkspacePreviews()
-    var remoteID: String?
-    private(set) var displayName: String
-    let syncUI = WorkspaceSyncUI()
+    var remoteID: String? {
+        get { space.remoteID }
+        set { space.remoteID = newValue }
+    }
+    var displayName: String { space.name }
+    lazy var syncUI = WorkspaceSyncUI(owner: self)
     let collaboration = WorkspaceCollaboration()
-    private(set) var navigation: WorkspaceNavigation
+    var navigation: WorkspaceNavigation { space.navigation }
     let rail = NavigationRail()
     let panel: NavigationSidebar
     let detail = WorkspaceDetail()
@@ -20,15 +28,15 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     private(set) var sidebarItem: NSSplitViewItem?
     lazy var dock = SidebarDock(owner: self)
     private(set) var panes: WorkspacePanes
-    var saves: PaneSaves { panes.saves }
+    var saves: PaneSaves { space.saves }
     var detachedWindows: [WorkspaceWindow] = []
     var paneHistory = PaneHistory()
     private(set) var preservingPaneArchive = false
     var closedPanes: [ClosedPanes] = []
     var paneLayout = PaneLayout()
     let paneView = WorkspacePaneView()
-    private(set) var paneNames = [String: String]()
-    private(set) var paneEntries = [String: WorkspaceEntry]()
+    var paneNames: [String: String] { space.names }
+    var paneEntries: [String: WorkspaceEntry] { space.byID }
     var importing = false
     var onRevokedImport: (() -> Void)?
     var current: DocumentSession? { paneLayout.activeTab.flatMap { panes.contents[$0.id]?.session } }
@@ -39,20 +47,15 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     func textEditHint(at row: Int) -> CRDTEditHint? { current?.textEditHint(at: row) }
 
     var onClose: (() -> Void)?
-    private(set) var entries: [WorkspaceEntry] = []
-
-    func recordRevision(_ session: DocumentSession) {
-        if let index = entries.firstIndex(where: { $0.id == session.id }) {
-            entries[index].revision = session.revision
-        }
-    }
+    var entries: [WorkspaceEntry] { space.entries }
 
     func pageRenamed(_ session: DocumentSession, to title: String) {
-        guard panes.session(for: session.id) === session,
-              let index = entries.firstIndex(where: { $0.id == session.id }) else { return }
-        entries[index].name = title
-        publishEntries(entries)
-        refreshChrome(selectID: nil)
+        let target = workspace(for: session)
+        var list = target.entries
+        guard let index = list.firstIndex(where: { $0.id == session.id }) else { return }
+        list[index].name = title
+        target.publish(list)
+        for owner in target.windows { owner.refreshPaneChrome() }
     }
 
     private var lastDocumentKey: String { "r6.document." + store.id }
@@ -60,23 +63,19 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     init(store: WorkspaceStore, sharing source: WorkspaceWindow? = nil) {
         assert(source == nil || source?.store === store)
-        self.store = store
+        space = source?.space ?? PaneWorkspace(store: store)
         panes = source?.panes ?? WorkspacePanes()
-        displayName = store.name
-        navigation = source?.navigation ?? WorkspaceNavigation(store: store)
         panel = NavigationSidebar(name: store.name)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 690),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
         super.init(window: window)
         if let source {
-            lease = source.lease
-            remoteID = source.remoteID
-            entries = source.entries
             panel.organizationID = source.panel.organizationID
         } else {
             panes.primary = self
         }
+        reconcileSpaces()
         window.delegate = self
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
@@ -99,7 +98,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     func updateName(_ name: String) {
-        displayName = name
+        space.name = name
         window?.title = AppChannel.current == .prod ? name : "\(AppChannel.current.name) · \(name)"
         paneView.toolbar.updateName(name)
         panel.updateName(name)
@@ -107,7 +106,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     func start() throws {
-        entries = try store.entries()
+        space.publish(try store.entries())
         syncUI.start(in: self)
         if restorePaneArchive() { return }
         let preferred = UserDefaults.standard.string(forKey: lastDocumentKey)
@@ -149,20 +148,16 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func publishEntries(_ list: [WorkspaceEntry]) {
-        entries = list
-        for other in paneWindows where other !== self {
-            other.entries = list
-            other.refreshPaneChrome()
+        space.publish(list)
+        for other in space.windows where other !== self {
+            if other.space === space { other.refreshPaneChrome() }
+            else { other.paneView.render(in: other) }
         }
     }
 
     func refreshPaneChrome() { refreshChrome(selectID: currentID) }
 
     private func refreshChrome(selectID: String?) {
-        let documents = entries.lazy.filter { $0.kind == .document }
-        paneNames = Dictionary(uniqueKeysWithValues: documents.map { ($0.id, $0.name) })
-        paneEntries = Dictionary(uniqueKeysWithValues: entries.lazy.map { ($0.id, $0) })
-        for session in panes.sessions { session.editor.refreshPageTitles(paneNames) }
         if current != nil {
             paneView.render(in: self)
             updateStatus()
@@ -173,16 +168,19 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         sidebar.reload(entries, currentID: currentID, selectID: selectID)
     }
 
-    func openDocument(_ id: String, reload: Bool = false, reveal: Bool = true, preview: Bool = false) throws {
-        if reload || currentID != id { try saveCurrent() }
-        if !reload, focusDocument(id, keep: !preview) {
-            UserDefaults.standard.set(id, forKey: lastDocumentKey)
+    func openDocument(_ id: String, in destination: PaneWorkspace? = nil, reload: Bool = false,
+                      reveal: Bool = true, preview: Bool = false) throws {
+        let target = destination ?? space
+        if target !== space || reload || currentID != id { try saveCurrent() }
+        if !reload, focusDocument(id, in: target, keep: !preview) {
+            UserDefaults.standard.set(id, forKey: "r6.document." + target.store.id)
             return
         }
-        if reload, let session = panes.session(for: id), session !== current { try saveSession(session) }
-        let list = try store.entries()
-        let next = try document(id, in: store, entries: list, reload: reload)
-        try show(next, entries: list, reveal: reveal, preview: preview)
+        if reload, let session = panes.session(for: id, in: target), session !== current { try saveSession(session) }
+        let list = try target.store.entries()
+        let next = try document(id, in: target.store, entries: list, reload: reload)
+        try target.sync.prepare()
+        try show(next, entries: list, reveal: reveal, preview: preview, in: target)
     }
 
     func document(_ id: String, in store: WorkspaceStore, entries: [WorkspaceEntry],
@@ -190,7 +188,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         guard let entry = entries.first(where: { $0.id == id && $0.kind == .document }) else {
             throw WorkspaceIssue("문서를 찾을 수 없습니다.")
         }
-        if !reload, self.store === store, let open = panes.session(for: id) { return open }
+        if !reload, self.store === store, let open = panes.session(for: id, in: space) { return open }
         let cached = reload ? nil : panes.cached(id, in: store)
         if let cached, cached.revision == entry.revision {
             cached.editor.resolveAsset = { [weak store] id in try? store?.assetURL(id) }
@@ -202,11 +200,13 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func show(_ next: DocumentSession, entries list: [WorkspaceEntry], reveal: Bool,
-                      preview: Bool = false) throws {
-        publishEntries(list)
-        if let (_, tab) = panes.owner(of: next.id, preferring: self) {
-            try replaceViews(with: next, resetting: tab)
-            focusDocument(next.id, keep: !preview)
+                      preview: Bool = false, in destination: PaneWorkspace? = nil) throws {
+        let target = destination ?? space
+        if target === space { publishEntries(list) }
+        else { target.publish(list) }
+        if let (_, tab) = target.owner(of: next.id, preferring: self) {
+            try replaceViews(with: next, resetting: tab, in: target)
+            focusDocument(next.id, in: target, keep: !preview)
         } else {
             editor?.finishComposition()
             var layout = paneLayout
@@ -214,7 +214,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
                   let id = layout.activeTab?.id else {
                 throw WorkspaceIssue("탭을 닫은 뒤 문서를 다시 열어 주세요.")
             }
-            try showContent(next, at: id, layout: layout)
+            try showContent(next, at: id, layout: layout, in: target)
         }
         UserDefaults.standard.set(next.id, forKey: lastDocumentKey)
         refreshChrome(selectID: reveal ? currentID : nil)
@@ -237,7 +237,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         let selected = documents.first { $0.id == preferred } ?? documents.first
         let next = try selected.map { try document($0.id, in: destination, entries: list) }
         try saveForClose()
-        if paneWindows.count == 1 { try leaving() }
+        if space.windows.count == 1 { try leaving() }
         window?.makeFirstResponder(nil)
         if leavePaneWindows() {
             panes = WorkspacePanes()
@@ -249,13 +249,11 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         closedPanes.removeAll()
         paneLayout = PaneLayout()
         paneView.render(in: self)
-        saves.failures.removeAll()
         sidebar.shortcutDocument = nil
-        navigation = WorkspaceNavigation(store: destination)
-        store = destination
-        lease = opened.lease
-        remoteID = opened.binding.workspace
-        entries = list
+        collaboration.reset()
+        space = PaneWorkspace(opened, name: name)
+        reconcileSpaces()
+        space.publish(list)
         updateName(name)
         window?.subtitle = ""
         syncUI.start(in: self)
@@ -293,12 +291,15 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     func setEditingAccess() {
-        for editor in paneLayout.tabIDs.compactMap({ panes.contents[$0]?.editor }) {
+        for id in paneLayout.tabIDs {
+            guard let content = panes.contents[id] else { continue }
+            let editor = content.editor
+            let canEdit = content.space.access?.canEdit ?? true
             if editor.isEditable != canEdit {
                 if !canEdit { editor.finishComposition() }
                 editor.isEditable = canEdit
             }
-            configurePageCommand(in: editor)
+            configurePageCommand(in: editor, space: content.space)
         }
         if detail.canEdit != canEdit { commentUI.editingAccessChanged() }
         detail.canEdit = canEdit

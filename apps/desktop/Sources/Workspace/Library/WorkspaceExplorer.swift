@@ -5,7 +5,7 @@ extension WorkspaceApplication {
         owner.finding.application = self
         owner.sidebar.onExpand = { [weak self, weak owner] choice in
             guard let self, let owner, let library = current, owner.remoteID != choice.id else { return }
-            let store = windows.first { $0.store.url.path == choice.copy?.path }?.store
+            let store = openSpaces.first { $0.store.url.path == choice.copy?.path }?.store
             owner.previews.expand(choice, library: library, sidebar: owner.sidebar, opened: store)
         }
         owner.sidebar.onCollapse = { [weak owner] choice in owner?.previews.collapse(choice) }
@@ -31,7 +31,7 @@ extension WorkspaceApplication {
         configure(owner, library: library)
     }
 
-    private func configure(_ owner: WorkspaceWindow, library: WorkspaceLibrary, reload: Bool = false) {
+    func configure(_ owner: WorkspaceWindow, library: WorkspaceLibrary, reload: Bool = false) {
         guard let id = owner.remoteID else { return }
         let name = library.displayName(for: owner.store.url) ?? owner.store.name
         if owner.displayName != name { owner.updateName(name) }
@@ -95,15 +95,22 @@ extension WorkspaceApplication {
         let removed = Set(library.trash.map(\.id))
         let organizations = library.profile.organizationsByID
         let visible = Set(library.available.map(\.id))
-        for window in windows where window.window?.isExcludedFromWindowsMenu == false {
-            guard let binding = try WorkspaceStore.readBinding(window.store.db),
+        for space in openSpaces {
+            guard let binding = try WorkspaceStore.readBinding(space.store.db),
                   let account = binding.account else { continue }
             let group = organizations[account.organizationID]
-            let access = window.collaboration.access
+            let access = space.access
             let missing = access.map { $0.role != .owner } == true && !visible.contains(binding.workspace)
             if removed.contains(binding.workspace) || group == nil ||
                 (library.offline ? group?.allowsWorkspace(access) != true : missing) {
-                revoke(window)
+                revoke(space)
+            } else {
+                if let name = library.displayName(for: space.store.url), name != space.name {
+                    space.name = name
+                    for owner in space.selectedWindows { owner.updateName(name) }
+                    for host in space.windows { host.paneView.render(in: host) }
+                }
+                if space.sync.binding != nil { space.updateAccess(library.access(for: binding, at: space.store.url)) }
             }
         }
         try requireCurrent(library)
@@ -189,8 +196,8 @@ extension WorkspaceApplication {
                  library: WorkspaceLibrary) throws {
         try requireCurrent(library)
         guard windows.contains(where: { $0 === owner }), owner.window?.isExcludedFromWindowsMenu == false,
-              let previousID = owner.remoteID else { throw CancellationError() }
-        guard !windows.contains(where: { $0.store.id == opened.store.id }) else {
+              owner.remoteID != nil else { throw CancellationError() }
+        guard !windows.contains(where: { $0 !== owner && $0.hostedSpaces[opened.store.id] != nil }) else {
             throw WorkspaceIssue("같은 워크스페이스의 다른 사본이 열려 있습니다. 먼저 해당 창을 닫아 주세요.")
         }
         if let binding = try opened.store.syncBinding() {
@@ -199,15 +206,7 @@ extension WorkspaceApplication {
         }
         let name = library.displayName(for: opened.store.url) ?? opened.store.name
         try owner.changeWorkspace(to: opened, entry: entry, name: name) {
-            try outgoing.leave(owner) { [weak self, weak library] failure in
-                guard let self, let library, current === library else { return }
-                if case .authentication = failure {
-                    library.api.onUnauthorized?(library.api)
-                } else {
-                    library.revoke(previousID)
-                    updateExplorers(library)
-                }
-            }
+            if owner.store !== opened.store { try finishUploads(owner.space, library: library) }
         } configure: {
             owner.panel.organizationID = opened.binding.account?.organizationID
             configure(owner, library: library)

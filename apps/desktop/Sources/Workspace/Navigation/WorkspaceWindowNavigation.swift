@@ -1,29 +1,33 @@
 import AppKit
 
 extension WorkspaceWindow {
-    private var caretKey: String { "r6.caret." + store.id }
+    private func caretKey(_ store: WorkspaceStore) -> String { "r6.caret." + store.id }
 
     func saveForClose() throws {
         // Save conflicts must be resolved in a window that actually contains the document.
-        var saved = Set<String>()
+        var saved = Set<ObjectIdentifier>()
         for id in paneLayout.tabIDs {
             guard let session = panes.contents[id]?.session else { throw WorkspaceIssue("열린 문서를 찾을 수 없습니다.") }
-            if saved.insert(session.id).inserted { try saveSession(session) }
+            if saved.insert(ObjectIdentifier(session)).inserted { try saveSession(session) }
         }
         guard !preservingPaneArchive else { return }
         savePaneArchive()
-        guard let editor, let currentID, let currentRevision, let row = editor.workspaceRowID else { return }
+    }
+
+    func savePaneCaret(_ content: PaneContent) {
+        let editor = content.editor
+        guard !content.session.dirty, let row = editor.workspaceRowID else { return }
         // A new window should never reopen with text or a whole branch selected for deletion.
         let caret: [String: Any] = [
-            "document": currentID, "revision": currentRevision, "row": row,
+            "document": content.session.id, "revision": content.session.revision, "row": row,
             "index": editor.lines[editor.selectedLines.lowerBound].row, "column": editor.selection().start
         ]
-        UserDefaults.standard.set(caret, forKey: caretKey)
+        UserDefaults.standard.set(caret, forKey: caretKey(content.space.store))
     }
 
     func restoreSavedCaret() {
         guard let editor, let currentID, let currentRevision,
-              let caret = UserDefaults.standard.dictionary(forKey: caretKey),
+              let caret = UserDefaults.standard.dictionary(forKey: caretKey(store)),
               caret["document"] as? String == currentID, caret["revision"] as? Int64 == currentRevision,
               let index = caret["index"] as? Int, editor.outline.rows.indices.contains(index),
               let id = caret["row"] as? String, let column = caret["column"] as? Int else { return }
@@ -78,7 +82,10 @@ extension WorkspaceWindow {
             // A newly typed branch might not exist in the store until this save.
             if adding, case .branch = target { try saveCurrent() }
             navigation.toggle(target)
-            for owner in paneWindows { owner.updateNavigation() }
+            for owner in space.windows {
+                if owner.space === space { owner.updateNavigation() }
+                else { owner.paneView.refreshNavigation() }
+            }
             if adding { panel.revealPin(target) }
         } catch { showError(error) }
     }
@@ -95,7 +102,12 @@ extension WorkspaceWindow {
 
     func openDestination(_ destination: SidebarDestination, keepOpen: Bool = false) throws {
         guard let id = destination.documentID else { throw WorkspaceIssue("즐겨찾기에 추가한 항목을 찾을 수 없습니다.") }
-        if let (target, _) = panes.owner(of: id, preferring: self), target !== self {
+        if let (target, tab) = space.owner(of: id, preferring: self), target !== self {
+            if target.space !== space {
+                try target.saveCurrent()
+                target.activateTab(tab)
+                guard target.space === space else { throw SyncFailure.busy }
+            }
             try target.openDestination(destination, keepOpen: keepOpen)
             target.window?.makeKeyAndOrderFront(nil)
             return

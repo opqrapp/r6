@@ -10,10 +10,10 @@ extension WorkspaceWindow {
         finding.stop()
     }
 
-    func findContentChanged() {
+    func findContentChanged(in source: PaneWorkspace? = nil) {
         let windows = finding.application?.windows ?? paneWindows
         for window in windows where window.finding.active {
-            window.finding.refreshLocal(self)
+            window.finding.refreshLocal(source ?? space)
         }
     }
 }
@@ -44,11 +44,16 @@ extension FindSource {
 
     @MainActor
     init(owner: WorkspaceWindow) throws {
-        let binding = try WorkspaceStore.readBinding(owner.store.db)
-        id = owner.remoteID ?? owner.store.id
-        title = owner.displayName
+        try self.init(space: owner.space)
+    }
+
+    @MainActor
+    init(space: PaneWorkspace) throws {
+        let binding = try WorkspaceStore.readBinding(space.store.db)
+        id = space.remoteID ?? space.store.id
+        title = space.name
         documentID = binding?.account?.documentID
-        copy = Copy(url: owner.store.url, localID: owner.store.id, binding: binding)
+        copy = Copy(url: space.store.url, localID: space.store.id, binding: binding)
         endpoint = nil
     }
 }
@@ -105,8 +110,10 @@ final class FindSession {
                 catch { failed = true }
             }
         } else if application == nil {
-            do { next = [try FindSource(owner: owner)] }
-            catch { failed = true }
+            for space in owner.openSpaces {
+                do { next.append(try FindSource(space: space)) }
+                catch { failed = true }
+            }
         }
         let disconnected = library?.offline == true
         guard force || offline != disconnected || !sources.elementsEqual(next, by: { a, b in
@@ -131,8 +138,8 @@ final class FindSession {
             let copies = next.filter { $0.copy != nil }
             for source in copies {
                 guard !Task.isCancelled else { return }
-                let editor = (application?.windows ?? [owner]).first { $0.store.url.path == source.copy?.url.path }
-                await read(source, window: editor)
+                let space = (application?.openSpaces ?? owner.openSpaces).first { $0.store.url.path == source.copy?.url.path }
+                await read(source, space: space)
                 if !Task.isCancelled && source.id == copies.first?.id && copies.count > 1 { publish() }
             }
             guard !Task.isCancelled else { return }
@@ -144,10 +151,10 @@ final class FindSession {
         }
     }
 
-    private func read(_ source: FindSource, window: WorkspaceWindow?) async {
+    private func read(_ source: FindSource, space: PaneWorkspace?) async {
         var editing = [String: FindSource.Editing]()
-        if let window, window.store.url.path == source.copy?.url.path, window.store.id == source.copy?.localID {
-            for session in window.panes.sessions where session.dirty {
+        if let space, space.store.url.path == source.copy?.url.path, space.store.id == source.copy?.localID {
+            for session in space.sessions where session.dirty {
                 guard source.documentID == nil || source.documentID == session.id,
                       let content = session.editor.workspace?.export else { continue }
                 editing[session.id] = .init(content: content, rows: session.editor.outline.rows)
@@ -163,13 +170,13 @@ final class FindSession {
         }
     }
 
-    func refreshLocal(_ window: WorkspaceWindow) {
-        guard let source = sources.first(where: { $0.copy?.url.path == window.store.url.path }) else { return }
+    func refreshLocal(_ space: PaneWorkspace) {
+        guard let source = sources.first(where: { $0.copy?.url.path == space.store.url.path }) else { return }
         refreshing[source.id]?.cancel()
-        refreshing[source.id] = Task { [weak self, weak window] in
+        refreshing[source.id] = Task { [weak self, weak space] in
             do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
             guard let self else { return }
-            await read(source, window: window)
+            await read(source, space: space)
             guard !Task.isCancelled else { return }
             refreshing[source.id] = nil
             publish()
@@ -221,7 +228,7 @@ final class FindSession {
                 do { _ = try await library.verifiedWorkspace(source.id, restoreAccess: false) }
                 catch AccountError.notFound {
                     guard !Task.isCancelled else { return }
-                    if let open = application?.windows.first(where: { $0.remoteID == source.id }) {
+                    if let open = application?.openSpaces.first(where: { $0.remoteID == source.id }) {
                         application?.revoke(open)
                     } else { application?.updateExplorers(library) }
                 } catch { return }

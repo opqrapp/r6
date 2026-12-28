@@ -1,19 +1,19 @@
 import AppKit
 
-extension WorkspaceWindow {
+extension PaneWorkspace {
     func canApplyRemote(_ targets: Set<String>, saving: Bool = false) -> Bool {
         guard NSApp.modalWindow == nil else { return false }
-        for owner in paneWindows {
+        for owner in windows {
             guard !owner.importing, owner.window?.attachedSheet == nil else { return false }
-            guard let document = owner.currentID, targets.contains(document) else { continue }
+            guard owner.space === self, let document = owner.currentID, targets.contains(document) else { continue }
             if owner.commentUI.isComposing || (owner.panel.isSearching && owner.panel.search.input.hasMarkedText()) {
                 return false
             }
         }
-        for session in panes.sessions where targets.contains(session.id) {
+        for session in sessions where targets.contains(session.id) {
             guard session.editors.allSatisfy({ $0.canFollow }) else { return false }
             if saving && session.dirty {
-                do { try saveSession(session, commitInput: false) } catch { return false }
+                do { try owner(of: session.id)?.window.saveSession(session, commitInput: false) } catch { return false }
             }
             if session.dirty { return false }
         }
@@ -22,23 +22,31 @@ extension WorkspaceWindow {
 
     func refreshRemote(_ targets: Set<String>, transitions: [String: RemoteEdit] = [:]) throws {
         guard canApplyRemote(targets) else { throw SyncFailure.busy }
-        let searching = paneWindows.filter { $0.panel.search.currentEditor() != nil }
+        let searching = windows.filter { $0.panel.search.currentEditor() != nil }
         defer {
             for owner in searching where owner.panel.isSearching { owner.window?.makeFirstResponder(owner.panel.search) }
         }
-        let editingComment = paneWindows.filter { $0.window?.firstResponder === $0.commentUI.panel.composer.input }
-        try refresh()
-        if panes.contents.isEmpty {
+        let editingComment = windows.filter { $0.window?.firstResponder === $0.commentUI.panel.composer.input }
+        publish(try store.entries())
+        for peer in windows {
+            if peer.space === self { peer.refreshPaneChrome() }
+            else {
+                peer.paneView.render(in: peer)
+                if let remoteID { peer.sidebar.setPreview(entries, for: remoteID) }
+            }
+        }
+        if selectedWindows.isEmpty { windows.first?.findContentChanged(in: self) }
+        if let peer = selectedWindows.first, peer.panes.contents.isEmpty {
             if let first = entries.first(where: { $0.kind == .document && targets.contains($0.id) }) {
-                try openDocument(first.id, preview: true)
+                try peer.openDocument(first.id, preview: true)
             }
             return
         }
-        for session in panes.sessions where targets.contains(session.id) {
+        for session in sessions where targets.contains(session.id) {
             guard let revision = entries.first(where: { $0.id == session.id })?.revision,
                   revision != session.revision else { continue }
             if let edit = transitions[session.id] {
-                let active = paneWindows.filter { $0.current === session }
+                let active = windows.filter { $0.current === session }
                 for owner in active { owner.clearFindHighlight() }
                 let previous = session.editor.workspace
                 try session.receive(edit, from: store, revision: revision)
@@ -49,14 +57,25 @@ extension WorkspaceWindow {
                 }
             } else {
                 // A transfer invalidates undo targets in every view of the old document.
-                try replaceViews(with: document(session.id, in: store, entries: entries, reload: true))
+                guard let (window, _) = owner(of: session.id) else { continue }
+                let next = try window.document(session.id, in: store, entries: entries, reload: true)
+                try window.replaceViews(with: next, in: self)
             }
         }
-        findContentChanged()
-        for owner in paneWindows { owner.updateNavigation() }
+        for owner in selectedWindows { owner.updateNavigation() }
         for owner in editingComment where !owner.commentUI.panel.composer.isHiddenOrHasHiddenAncestor {
             owner.window?.makeFirstResponder(owner.commentUI.panel.composer.input)
         }
+    }
+}
+
+extension WorkspaceWindow {
+    func canApplyRemote(_ targets: Set<String>, saving: Bool = false) -> Bool {
+        space.canApplyRemote(targets, saving: saving)
+    }
+
+    func refreshRemote(_ targets: Set<String>, transitions: [String: RemoteEdit] = [:]) throws {
+        try space.refreshRemote(targets, transitions: transitions)
     }
 
     func restorePosition(from editor: OutlineEditor, in replacement: OutlineEditor) {

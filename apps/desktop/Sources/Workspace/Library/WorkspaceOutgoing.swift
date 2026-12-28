@@ -16,17 +16,17 @@ final class WorkspaceOutgoing {
     }
     private var uploads: [Upload] = []
 
-    func leave(_ owner: WorkspaceWindow, onFailure: @escaping (SyncFailure) -> Void) throws {
-        let log = try CommentStore(owner.store)
-        let hasComments = try owner.canComment && log.pending() != nil
-        guard try hasComments || owner.store.pendingSync() != nil, let lease = owner.lease,
-              let worker = owner.syncUI.detachPendingWorker() else {
-            owner.syncUI.stop()
+    func leave(_ space: PaneWorkspace, onFailure: @escaping (SyncFailure) -> Void) throws {
+        let log = try CommentStore(space.store)
+        let hasComments = try space.access?.canEdit != false && space.sync.comments.canPost && log.pending() != nil
+        guard try hasComments || space.store.pendingSync() != nil, let lease = space.lease,
+              let worker = space.sync.detachPendingWorker() else {
+            space.sync.stop()
             return
         }
         if uploads.count >= 4 { uploads.removeFirst().cancel() }
         uploads.append(Upload(worker: worker, lease: lease))
-        let published = owner.syncUI.onFirstSync
+        let published = space.sync.onFirstSync
         worker.onAccessFailure = onFailure
         worker.onStatus = { [weak self, weak worker] status in
             switch status {
@@ -77,5 +77,20 @@ final class WorkspaceOutgoing {
     func cancelAll() {
         for item in uploads { item.cancel() }
         uploads.removeAll()
+    }
+}
+
+extension WorkspaceApplication {
+    func finishUploads(_ space: PaneWorkspace, library: WorkspaceLibrary) throws {
+        guard let id = space.remoteID else { return }
+        try outgoing.leave(space) { [weak self, weak library] failure in
+            guard let self, let library, current === library else { return }
+            if case .authentication = failure {
+                library.api.onUnauthorized?(library.api)
+            } else {
+                library.revoke(id)
+                updateExplorers(library)
+            }
+        }
     }
 }

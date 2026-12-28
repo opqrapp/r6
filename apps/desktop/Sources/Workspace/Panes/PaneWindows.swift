@@ -28,7 +28,7 @@ extension WorkspaceWindow {
     var movesWindowOnTabDrag: Bool { panes.primary !== self && paneLayout.tabs.count == 1 }
 
     func canTransferTab(to target: WorkspaceWindow) -> Bool {
-        self !== target && panes === target.panes && store === target.store &&
+        self !== target && panes === target.panes &&
             target.paneLayout.tabs.count < PaneLayout.tabLimit && canMoveTab && target.canMoveTab
     }
 
@@ -88,9 +88,7 @@ extension WorkspaceWindow {
         let closingSource = source.tabs.isEmpty && !creatingWindow
         // A draft stays with this window while another tab still shows the document.
         let stays = source.tabIDs.contains { panes.contents[$0]?.session === content.session }
-        let moving: Set<String> = stays ? [] : [content.session.id]
-        let documents = closingSource ? nil : moving
-        guard commentUI.transferDrafts(to: target.commentUI, documents: documents) else {
+        guard stays || commentUI.transferDrafts(to: target.commentUI, moving: closingSource ? nil : content) else {
             window?.subtitle = "두 창에 같은 댓글의 초안이 있습니다. 한쪽 초안을 정리한 뒤 다시 옮겨 주세요."
             return false
         }
@@ -102,6 +100,7 @@ extension WorkspaceWindow {
             editor?.endTypingGroup()
             window?.makeFirstResponder(nil)
         }
+        content.space.join(target)
         if source.tabs.isEmpty {
             paneLayout = source
             paneView.render(in: self)
@@ -154,10 +153,8 @@ extension WorkspaceWindow {
             remaining.detachedWindows = detachedWindows
             detachedWindows.removeAll()
             panes.primary = remaining
-            syncUI.handoff(to: remaining.syncUI)
         } else {
             primary.detachedWindows.removeAll { $0 === self }
-            syncUI.stop()
         }
         for id in paneLayout.tabIDs { panes.release(id) }
         paneLayout = PaneLayout()

@@ -83,10 +83,10 @@ extension WorkspaceWindow {
             }
             try await Task.sleep(for: .milliseconds(150))
         }
-        let target = panes.owner(of: link.document, preferring: self)?.window ?? self
+        let target = space.owner(of: link.document, preferring: self)?.window ?? self
         guard target.window?.isExcludedFromWindowsMenu == false, !target.importing,
               target.window?.attachedSheet == nil, target.editor?.canFollow != false else { throw SyncFailure.busy }
-        try target.openDocument(link.document, reveal: false)
+        try target.openDocument(link.document, in: space, reveal: false)
         target.window?.makeKeyAndOrderFront(nil)
         target.detail.presence.interact()
         if let row = link.row, !target.jumpToSharedRow(row) {

@@ -1,5 +1,13 @@
 import AppKit
 
+private extension PaneWorkspace {
+    func host(of session: DocumentSession) -> WorkspaceWindow? {
+        guard let (window, tab) = owner(of: session.id),
+              window.panes.contents[tab]?.session === session else { return nil }
+        return window
+    }
+}
+
 @MainActor
 final class PaneSaves {
     var tasks = [String: Task<Void, Never>]()
@@ -8,17 +16,16 @@ final class PaneSaves {
     private var indicators = [String: Task<Void, Never>]()
 
     // A pending write may outlive its original tab or be followed by another pending edit.
-    func watch(_ session: DocumentSession, in panes: WorkspacePanes) {
+    func watch(_ session: DocumentSession, in space: PaneWorkspace) {
         let id = session.id
         guard indicators[id] == nil, !delayed.contains(id), failures[id] == nil else { return }
-        indicators[id] = Task { [weak self, weak panes, weak session] in
+        indicators[id] = Task { [weak self, weak space, weak session] in
             do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
             guard let self, !Task.isCancelled else { return }
             indicators[id] = nil
-            guard let session, session.dirty, let primary = panes?.primary,
-                  panes?.session(for: id) === session else { return }
+            guard let session, session.dirty, let owner = space?.host(of: session) else { return }
             delayed.insert(id)
-            for owner in primary.paneWindows { owner.updateStatus() }
+            owner.updateStatus()
         }
     }
 
@@ -36,25 +43,32 @@ final class PaneSaves {
 extension WorkspaceWindow {
     func scheduleAutosave(_ session: DocumentSession) {
         let id = session.id
+        let space = workspace(for: session)
+        let saves = space.saves
         guard saves.tasks[id] == nil else { return }
-        saves.watch(session, in: panes)
-        for owner in paneWindows { owner.updateStatus() }
-        let shared = collaboration.access != nil && !syncUI.paused
-        // The scheduling window may be gone by the time the tab reaches its destination.
-        saves.tasks[id] = Task { [weak panes, weak session, weak store] in
-            do {
-                try await Task.sleep(for: shared ? .milliseconds(250) : .seconds(1))
-                guard let session, let store, panes?.primary?.store === store else { return }
-                try await session.autosave(to: store)
-                guard let owner = panes?.primary, !Task.isCancelled, owner.store === store else { return }
-                owner.saves.tasks[id] = nil
-                owner.didSave(session)
-                if session.dirty { owner.scheduleAutosave(session) }
-            } catch {
-                guard let owner = panes?.primary, !Task.isCancelled, owner.store === store else { return }
-                owner.saves.tasks[id] = nil
-                owner.recordFailure(error, id: id)
+        saves.watch(session, in: space)
+        updateStatus()
+        let shared = space.access != nil && !space.sync.paused
+        // The scheduling window can change workspaces or close before the write completes.
+        saves.tasks[id] = Task { [weak session, weak space] in
+            do { try await Task.sleep(for: shared ? .milliseconds(250) : .seconds(1)) } catch { return }
+            guard !Task.isCancelled, let space else { return }
+            guard let session, space.host(of: session) != nil else {
+                space.saves.tasks[id] = nil
+                return
             }
+            var failure: Error?
+            do { try await session.autosave(to: space.store) }
+            catch { failure = error }
+            guard !Task.isCancelled else { return }
+            space.saves.tasks[id] = nil
+            guard let owner = space.host(of: session) else { return }
+            if let failure {
+                owner.recordFailure(failure, id: id, in: space)
+                return
+            }
+            owner.didSave(session)
+            if session.dirty { owner.scheduleAutosave(session) }
         }
     }
 
@@ -79,10 +93,10 @@ extension WorkspaceWindow {
         }
     }
 
-    private func recordFailure(_ error: Error, id: String) {
-        saves.clearDelay(id)
-        saves.failures[id] = error
-        for owner in paneWindows {
+    private func recordFailure(_ error: Error, id: String, in space: PaneWorkspace) {
+        space.saves.clearDelay(id)
+        space.saves.failures[id] = error
+        for owner in space.windows {
             owner.updateStatus()
             owner.paneView.render(in: owner)
         }
@@ -94,18 +108,19 @@ extension WorkspaceWindow {
 
     func saveSession(_ session: DocumentSession, commitInput: Bool = true) throws {
         if commitInput { session.editor.finishComposition() }
-        saves.cancel(session.id)
+        let space = workspace(for: session)
+        space.saves.cancel(session.id)
         guard session.dirty else { return }
         do {
-            try session.save(to: store)
+            try session.save(to: space.store)
             didSave(session)
         } catch {
-            recordFailure(error, id: session.id)
+            recordFailure(error, id: session.id, in: space)
             if current !== session {
-                if let (owner, tab) = panes.owner(of: session.id, preferring: self), owner === self {
+                if let (owner, tab) = space.owner(of: session.id, preferring: self), owner === self {
                     activateTab(tab)
                 } else if case WorkspaceStoreError.conflict = error {
-                    let title = paneNames[session.id] ?? "문서"
+                    let title = space.names[session.id] ?? "문서"
                     throw WorkspaceIssue("다른 창의 ‘\(title)’에 저장 충돌이 있습니다. 해당 창에서 다시 저장해 주세요.")
                 }
             }
@@ -118,17 +133,19 @@ extension WorkspaceWindow {
     }
 
     func didSave(_ session: DocumentSession) {
+        let space = workspace(for: session)
+        space.recordRevision(session)
+        let saves = space.saves
         if !session.dirty { saves.clearDelay(session.id) }
         let recovered = saves.failures.removeValue(forKey: session.id) != nil
-        for owner in paneWindows {
-            owner.recordRevision(session)
+        for owner in space.windows {
             if recovered { owner.paneView.render(in: owner) }
             owner.updateStatus()
             if owner.current === session {
                 if !session.dirty { owner.detail.status.pulse() }
                 owner.detail.presence.committed()
             }
-            if !store.hasPendingWrite { owner.updateNavigation() }
+            if owner.space === space && !space.store.hasPendingWrite { owner.updateNavigation() }
         }
     }
 }

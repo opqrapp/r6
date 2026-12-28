@@ -128,7 +128,7 @@ extension WorkspaceWindow {
         }
         try edit.validate(name, in: store)
         if edit.replacing == nil, let current { try saveBeforeCreating(current) }
-        if case .copy(let entry) = edit, let source = panes.session(for: entry.id), source !== current {
+        if case .copy(let entry) = edit, let source = panes.session(for: entry.id, in: space), source !== current {
             try saveBeforeCreating(source)
         }
         switch edit {

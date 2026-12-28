@@ -107,6 +107,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
             }
             library.onAccessChange = { [weak self, weak library] id, grant in
                 guard let self, let library, current === library else { return }
+                for space in openSpaces where space.remoteID == id { space.updateAccess(grant) }
                 for owner in windows where owner.remoteID == id && owner.collaboration.access != grant {
                     guard let binding = owner.syncUI.binding, owner.window?.isExcludedFromWindowsMenu == false else { continue }
                     owner.collaboration.configure(in: owner, library: library, binding: binding)
@@ -197,7 +198,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     func present(_ opened: OpenWorkspace, library: WorkspaceLibrary) throws {
         try requireCurrent(library)
         let store = opened.store
-        guard !windows.contains(where: { $0.store.id == store.id }) else {
+        guard !openSpaces.contains(where: { $0.store.id == store.id }) else {
             throw WorkspaceIssue("같은 워크스페이스의 다른 사본이 열려 있습니다. 먼저 해당 창을 닫아 주세요.")
         }
         let controller = WorkspaceWindow(store: store)
@@ -220,47 +221,35 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         windows.append(controller)
     }
 
-    func authorize(_ window: WorkspaceWindow, library: WorkspaceLibrary) throws {
-        let primary = window.panes.primary === window
-        guard let binding = try primary ? window.store.syncBinding() : window.syncUI.binding else { return }
-        let api = library.api
-        window.collaboration.configure(in: window, library: library, binding: binding)
-        if primary, try window.store.syncCursor() == 0 {
-            // The catalog omits new spaces until the first upload has committed.
-            window.syncUI.onFirstSync = { [weak self, weak library] in
-                guard let self, let library, current === library,
-                      !library.available.contains(where: { $0.id == binding.workspace }) else { return }
-                refreshExplorer(library)
-            }
-        }
-        window.syncUI.onAccessFailure = { [weak self, weak window] failure in
-            guard let self, let window, session.api == api else { return }
-            if case .authentication = failure { session.expire(api) }
-            else { revoke(window) }
-        }
-        try window.syncUI.authorize(SyncEndpoint(api: api, binding: binding, accessChecks: library.workspaceChecks))
+    func revoke(_ controller: WorkspaceWindow) {
+        revoke(controller.space)
     }
 
-    func revoke(_ controller: WorkspaceWindow) {
-        guard let id = controller.remoteID else { return }
+    func revoke(_ space: PaneWorkspace) {
+        guard let id = space.remoteID else { return }
         current?.revoke(id)
         closeRevokedSpaces([id])
     }
 
     private func closeRevokedSpaces(_ ids: Set<String>) {
         for id in ids { outgoing.cancel(remoteID: id) }
-        for target in windows {
-            guard let id = target.remoteID, ids.contains(id) else { continue }
+        for space in openSpaces where space.remoteID.map(ids.contains) == true { space.sync.stop() }
+        for target in windows where target.containsWorkspace(in: ids) {
             target.panel.endSearch()
-            target.syncUI.stop()
+            if target.removeWorkspaceTabs(ids) { continue }
             target.previews.cancelAll()
             target.panel.organizations.clear()
             hideEditor(target.window)
             // Retain the package lease while an attachment is copying, then discard the insertion.
             if target.importing {
-                target.onRevokedImport = { [weak self, weak target] in
+                target.onRevokedImport = { [weak self, weak target, weak library = current] in
                     guard let self, let target, target.window?.isExcludedFromWindowsMenu == true else { return }
-                    revoke(target)
+                    closeRevokedSpaces(ids)
+                    guard let library, current === library, windows.contains(where: { $0 === target }),
+                          !target.containsWorkspace(in: ids) else { return }
+                    target.window?.isExcludedFromWindowsMenu = false
+                    configure(target, library: library, reload: true)
+                    target.showWindow(nil)
                 }
                 continue
             }
@@ -281,20 +270,6 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         }
     }
 
-    func unlock(_ window: WorkspaceWindow, library: WorkspaceLibrary) async throws {
-        guard let binding = try WorkspaceStore.readBinding(window.store.db),
-              binding.account?.userID == library.api.userID else { throw AccountError.notFound }
-        let remote = try await library.verifiedWorkspace(binding.workspace)
-        try requireCurrent(library)
-        guard windows.contains(where: { $0 === window }) else { return }
-        guard try library.binding(for: remote) == binding else { throw AccountError.notFound }
-        try authorize(window, library: library)
-        window.window?.isExcludedFromWindowsMenu = false
-        connectExplorer(window, library: library)
-        window.showWindow(nil)
-        refreshExplorer(library)
-    }
-
     private func hideEditor(_ window: NSWindow?) {
         window?.isExcludedFromWindowsMenu = true
         window?.orderOut(nil)
@@ -303,9 +278,9 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     private func lock() {
         cancelPending()
         library = nil
+        for space in openSpaces { space.sync.stop() }
         for window in windows {
             window.panel.endSearch()
-            window.syncUI.stop()
             hideEditor(window.window)
         }
         for doc in documents.documents {

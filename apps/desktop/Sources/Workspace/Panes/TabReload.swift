@@ -3,14 +3,15 @@ import AppKit
 extension WorkspaceWindow {
     // Stage every view before retiring the old session, including tabs in detached windows.
     func replaceViews(with next: DocumentSession, replacing session: DocumentSession? = nil,
-                      resetting target: UUID? = nil) throws {
-        guard let previous = session ?? panes.session(for: next.id), previous !== next else { return }
+                      resetting target: UUID? = nil, in source: PaneWorkspace? = nil) throws {
+        let source = source ?? space
+        guard let previous = session ?? panes.session(for: next.id, in: source), previous !== next else { return }
         let originals = panes.contents.filter { $0.value.session === previous }
         guard !originals.isEmpty else { return }
         let active = originals.first { $0.value.editor === previous.editor }?.key
         var replacements = [UUID: PaneContent]()
         for tab in originals.keys {
-            replacements[tab] = try PaneContent(next, copying: replacements.values.first)
+            replacements[tab] = try PaneContent(next, space: source, copying: replacements.values.first)
         }
         for (tab, original) in originals where tab != target {
             if let replacement = replacements[tab] {
