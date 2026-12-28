@@ -117,6 +117,7 @@ extension OutlineEditor {
         let centered = centeredCaret(beforeResizeFrom: oldSize)
         super.resize(withOldSuperviewSize: oldSize)
         if !restoringTree, composition.depth == 0, styledWidth != bounds.width { refreshIndents() }
+        if let clip = enclosingScrollView?.contentView, oldSize.height != clip.bounds.height { needsLayout = true }
         if keepCaret { revealCaretAfterResize() }
         if let centered {
             textLayoutManager?.textViewportLayoutController.layoutViewport()
@@ -135,6 +136,7 @@ extension OutlineEditor {
         if composition.depth == 0, composition.pending == nil, lines.last?.start == textStorage?.length {
             repairTrailingBlank()
         }
+        updateScrollHeight()
         // When the first scrollbar appears, the nested resize sees the caret before rewrapping.
         if bounds.width < previous.width, previous.height <= visibleRect.height {
             scrollRangeToVisible(selectedRange())
@@ -155,7 +157,7 @@ extension OutlineEditor {
               let manager = textLayoutManager,
               let newline = manager.location(manager.documentRange.endLocation, offsetBy: -1),
               manager.textViewportLayoutController.viewportRange?.contains(newline) == true ||
-                visibleRect.maxY >= bounds.maxY - textContainerInset.height - paragraphFonts.bodyRowHeight else { return }
+                visibleRect.maxY >= textBottom - paragraphFonts.bodyRowHeight else { return }
         let range = NSTextRange(location: newline)
         manager.ensureLayout(for: range)
         guard let parts = manager.textLayoutFragment(for: newline)?.textLineFragments,
@@ -224,13 +226,15 @@ extension OutlineEditor {
             if textContainerInset.height != inset { textContainerInset.height = inset }
         }
         layoutSubtreeIfNeeded()
+        repairTrailingBlank()
+        updateScrollHeight()
         // A scrollbar can narrow the text and wrap it again after the indents change.
         if styledWidth != bounds.width {
             refreshIndents()
             layoutSubtreeIfNeeded()
+            repairTrailingBlank()
+            updateScrollHeight()
         }
-        // Restoring paragraph spacing can move the caret below the visible bottom edge.
-        repairTrailingBlank()
         // Dropping far from the caret should leave the viewport at the destination.
         if scrollToCaret { scrollRangeToVisible(selectedRange()) }
         if let manager = textLayoutManager,
