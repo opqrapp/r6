@@ -47,6 +47,9 @@ func checkPaneEditing() throws {
     window.makeFirstResponder(right)
     precondition(session.editor === right && left.string == right.string && changes == 1)
     precondition(right.selectedRange().location == 3 && right.string.hasPrefix("값회의"))
+
+    try checkUnchangedSelection(window: window, left: left, right: right)
+
     right.focus(on: 2)
     right.insertText("후속 ", replacementRange: here)
     precondition(left.string == "값회의\n결정\n후속 다음" && right.string == "후속 다음")
@@ -91,6 +94,43 @@ func checkPaneEditing() throws {
     try session.save(to: store)
     try checkPaneRemote(session, store: store)
     print("패널별 위치와 접기, 한글 조합 확정, 문서별 저장·실행 취소와 원격 변경 반영 통과")
+}
+
+@MainActor
+private func checkUnchangedSelection(window: NSWindow, left: OutlineEditor, right: OutlineEditor) throws {
+    window.makeFirstResponder(left)
+    let selected = NSRange(location: 0, length: "값회의\n결정".utf16.count)
+    left.setSelectedRange(selected)
+    window.makeFirstResponder(right)
+    right.setSelectedRange(NSRange(location: right.string.utf16.count, length: 0))
+    right.insertNewline(nil)
+    precondition(left.string == "값회의\n결정\n다음\n")
+    guard left.selectedRange() == selected else {
+        throw WorkspaceIssue("다른 패널 마지막 행 줄바꿈 후 첫 두 행 선택 기대 \(selected), 실제 \(left.selectedRange())")
+    }
+    right.undo(nil)
+    precondition(left.string == "값회의\n결정\n다음" && left.selectedRange() == selected)
+
+    right.setSelectedRange(NSRange(location: 0, length: 0))
+    right.insertNewline(nil)
+    precondition(left.string == "\n값회의\n결정\n다음")
+    precondition(left.selectedRange() == NSRange(location: 1, length: selected.length))
+    right.undo(nil)
+    precondition(left.selectedRange() == selected)
+
+    right.setSelectedRange(NSRange(location: "값회의".utf16.count, length: 0))
+    right.insertNewline(nil)
+    precondition(left.string == "값회의\n\n결정\n다음" && left.selectedRange().length == 0)
+    right.undo(nil)
+
+    let parts = [0, 2].map { NSValue(range: NSRange(location: $0, length: 1)) }
+    left.setSelectedRanges(parts, affinity: .downstream, stillSelecting: false)
+    let removed = [1, 2].map { NSValue(range: NSRange(location: right.lines[$0].start, length: 1)) }
+    right.setSelectedRanges(removed, affinity: .downstream, stillSelecting: false)
+    right.deleteBackward(nil)
+    precondition(left.string == "값회의\n정\n음" && left.selectedRanges == parts)
+    right.undo(nil)
+    precondition(left.string == "값회의\n결정\n다음" && left.selectedRanges == parts)
 }
 
 @MainActor
