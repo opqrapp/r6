@@ -16,6 +16,7 @@ func checkPaneLayoutRestore() {
     precondition(!layout.restoreTab(c, from: saved, in: area) && layout == saved)
     precondition(layout.closeTab(a) && layout.restoreTab(a, from: saved, in: area))
     precondition(layout.tabIDs == saved.tabIDs && layout.activeTab?.id == a && layout.zoomed == nil)
+    precondition(layout.group(left)?.lastOpened == a)
     precondition(layout.closeTab(c) && layout.restoreTab(c, from: saved, in: .zero))
     precondition(layout.groups.count == 1 && layout.tabIDs == [a, b, c])
 
@@ -27,8 +28,38 @@ func checkPaneLayoutRestore() {
     let combined = destination
     precondition(!destination.appendWindow(saved) && destination == combined)
     checkArchiveValidation(combined, a: a, b: b)
+    checkOpenOrderArchive()
     checkLegacyPaneLayout()
     checkLegacyOverflow()
+}
+
+private func checkOpenOrderArchive() {
+    let a = UUID(), b = UUID(), c = UUID()
+    var layout = PaneLayout()
+    precondition(layout.newTab(a) && layout.newTab(b) && layout.newTab(c))
+    let pane = layout.activePane!
+    precondition(layout.moveTab(b, to: pane, at: 2) && layout.selectTab(a))
+    precondition(layout.tabIDs == [a, c, b] && layout.activeGroup?.lastOpened == c)
+    guard let data = try? PropertyListEncoder().encode(layout),
+          var saved = try? PropertyListDecoder().decode(PaneLayout.self, from: data),
+          var plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+          var groups = plist["groups"] as? [[String: Any]] else { preconditionFailure("탭 순서 저장 실패") }
+    precondition(saved == layout)
+    precondition(saved.closeTab(c) && saved.activeGroup?.lastOpened == b)
+    precondition(saved.closeTab(b) && saved.activeGroup?.lastOpened == a)
+
+    func restored(with order: [UUID]?) -> PaneLayout? {
+        groups[0]["openOrder"] = order?.map(\.uuidString)
+        plist["groups"] = groups
+        guard let bytes = try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+        else { preconditionFailure("탭 순서 검사 데이터 생성 실패") }
+        return try? PropertyListDecoder().decode(PaneLayout.self, from: bytes)
+    }
+    precondition(restored(with: [a, b, b]) == nil && restored(with: [a, b, UUID()]) == nil)
+    precondition(restored(with: [a, b]) == nil)
+    guard var old = restored(with: nil) else { preconditionFailure("이전 탭 순서 복원 실패") }
+    precondition(old.activeGroup?.lastOpened == a)
+    precondition(old.selectTab(b) && old.activeGroup?.lastOpened == a)
 }
 
 private func checkArchiveValidation(_ saved: PaneLayout, a: UUID, b: UUID) {
@@ -76,6 +107,7 @@ private func checkLegacyPaneLayout() {
           let legacy = try? PropertyListDecoder().decode(LegacyPaneLayout.self, from: data),
           let layout = legacy.migrate(documents: docs) else { preconditionFailure("기존 배치 변환 실패") }
     precondition(layout.activeTab?.id == c && layout.zoomed == layout.activePane)
+    precondition(layout.activeGroup?.lastOpened == c)
     precondition(layout.tabIDs == [b, c, e] && layout.previewTabID == e)
     precondition(layout.tree?.id == column.id && layout.groups.count == 2 && layout.isValid)
     precondition(legacy.migrate(documents: [a: "A"]) == nil)

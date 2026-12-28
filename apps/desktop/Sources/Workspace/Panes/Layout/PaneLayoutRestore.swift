@@ -73,7 +73,6 @@ struct LegacyPaneLayout: Decodable {
         var seen: Set = [selected]
         var tree = current.tree
         var groups = [PaneGroup]()
-        var panes = [UUID: UUID]()
         for tab in current.tree.leaves {
             guard let document = documents[tab] else { return nil }
             if tab != current.active && !seen.insert(document).inserted {
@@ -83,12 +82,11 @@ struct LegacyPaneLayout: Decodable {
             }
             let group = PaneGroup(tab: tab, preview: previewTabID == selection && current.tree.leaves.count == 1)
             groups.append(group)
-            panes[tab] = group.id
             tree = tree.replacing(tab, with: .leaf(group.id))
         }
-        guard let active = panes[current.active] else { return nil }
+        guard let index = groups.firstIndex(where: { $0.active == current.active }) else { return nil }
+        let active = groups[index].id
         let zoom = current.zoomed != nil && groups.count > 1 ? active : nil
-        guard var layout = PaneLayout(tree: tree, groups: groups, activePane: active, zoomed: zoom) else { return nil }
         // Old tabs could each hold many documents. Keep the active split
         // intact and fill only the remaining slots in original tab order.
         for old in tabs where old.id != selection {
@@ -96,10 +94,11 @@ struct LegacyPaneLayout: Decodable {
                 if seen.count == PaneLayout.tabLimit { break }
                 guard let document = documents[tab], seen.insert(document).inserted else { continue }
                 let preview = old.id == previewTabID && old.tree.leaves.count == 1
-                guard layout.newTab(tab, preview: preview) else { return nil }
+                groups[index].insert(tab, preview: preview, at: groups[index].tabs.count)
             }
         }
-        layout.selectTab(current.active)
-        return layout
+        groups[index].select(current.active)
+        groups[index].restoreLegacyOpenOrder()
+        return PaneLayout(tree: tree, groups: groups, activePane: active, zoomed: zoom)
     }
 }
