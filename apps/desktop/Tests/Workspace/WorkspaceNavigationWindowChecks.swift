@@ -27,6 +27,7 @@ func checkWorkspaceNavigationWindow() async throws {
     defer { try? FileManager.default.removeItem(at: directory) }
     try await checkEntryNameEditing(directory)
     try await checkFindPanel(directory)
+    try await checkDetachedFindPanel(directory)
     let url = directory.appendingPathComponent("출시.r6workspace")
     let store = try WorkspaceStore(url: url, create: true)
     defer { clearNavigationHistory(store) }
