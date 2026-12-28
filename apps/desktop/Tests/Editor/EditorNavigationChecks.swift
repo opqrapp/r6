@@ -70,6 +70,7 @@ func checkEditorNavigation() throws {
     try checkAncestorNavigation(in: editor)
     try checkCenteredRow()
     try checkScrollPastEnd()
+    try checkPointerWhileScrolling()
     print("워크스페이스 가지 집중, 접힘 복원, 조합과 실행 취소 통과")
 }
 

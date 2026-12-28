@@ -101,11 +101,34 @@ func checkScrollPastEnd() throws {
     // The first jump can replace estimated paragraph heights with measured ones.
     scrollToBottom()
     checkLastLineAtTop("긴 문서")
+    checkUserScrolling(editor, in: scroll)
 
     try editor.loadWorkspace([WorkspaceRow(depth: 0, content: [])])
     layout()
     scrollToBottom()
     precondition(scroll.contentView.bounds.minY == 0 && editor.frame.height == scroll.contentView.bounds.height)
+}
+
+@MainActor
+private func checkUserScrolling(_ editor: OutlineEditor, in scroll: NSScrollView) {
+    if NSTextView.isCompatibleWithResponsiveScrolling {
+        precondition(OutlineEditor.isCompatibleWithResponsiveScrolling)
+    }
+    let center = NotificationCenter.default
+    let start = NSScrollView.willStartLiveScrollNotification
+    let moved = NSScrollView.didLiveScrollNotification
+    let selection = editor.selectedRanges
+    editor.keepCaretOnLiveResize = true
+    editor.scroll(NSPoint(x: 0, y: 30))
+    center.post(name: moved, object: NSScrollView())
+    precondition(editor.keepCaretOnLiveResize, "프로그램 이동이나 다른 패널의 스크롤에 반응함")
+
+    // A wheel with no gesture phases still interrupts caret following.
+    center.post(name: moved, object: scroll)
+    precondition(!editor.keepCaretOnLiveResize, "휠 이동 후에도 커서를 따라감")
+    editor.keepCaretOnLiveResize = true
+    center.post(name: start, object: scroll)
+    precondition(!editor.keepCaretOnLiveResize && editor.selectedRanges == selection)
 }
 
 @MainActor
