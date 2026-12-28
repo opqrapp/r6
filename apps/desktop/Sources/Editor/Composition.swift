@@ -114,6 +114,7 @@ extension OutlineEditor {
 
     // AppKit can send nested input callbacks. Commit only after the outer change returns.
     private func withInput(_ change: () -> Void) {
+        cancelImagePaste("새 입력으로 이미지 붙여넣기를 취소했습니다.")
         composition.depth += 1
         change()
         composition.depth -= 1
@@ -145,6 +146,9 @@ extension OutlineEditor {
     }
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting flag: Bool) {
+        if isPreparingImagePaste, ranges != selectedRanges {
+            cancelImagePaste("선택이 바뀌어 이미지 붙여넣기를 취소했습니다.")
+        }
         if pageCommand != nil, composition.depth == 0, composition.pending == nil, ranges != selectedRanges {
             pageCommand = nil
         }

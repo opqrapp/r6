@@ -5,7 +5,9 @@ class OutlineEditor: NSTextView {
     static let horizontalInset: CGFloat = 20
 
     // Update the outline, line offsets and workspace IDs together here.
-    private(set) var outline = try! Outline()
+    private(set) var outline = try! Outline() {
+        didSet { cancelImagePaste("본문이 바뀌어 이미지 붙여넣기를 취소했습니다.") }
+    }
     private(set) var workspace: WorkspaceContent?
     var trackSharedEdits = false
     private(set) var sharedUndo = SharedUndo()
@@ -50,6 +52,7 @@ class OutlineEditor: NSTextView {
     var isOutlineMode = false {
         didSet {
             guard isOutlineMode != oldValue else { return }
+            cancelImagePaste("선택이 바뀌어 이미지 붙여넣기를 취소했습니다.")
             selectionTools?.schedule()
             pageCommand = nil
             selectingUp = nil
@@ -63,6 +66,7 @@ class OutlineEditor: NSTextView {
     }
 
     var composition = Composition()
+    var imagePasteTask: Task<Void, Never>?
     var pendingCut: CutRestoration?
     let highlighting = CodeHighlighting()
     let commentHighlights = CommentHighlights()
@@ -122,6 +126,7 @@ class OutlineEditor: NSTextView {
     }
 
     override func viewDidMoveToWindow() {
+        cancelImagePaste()
         pageCommand = nil
         setHoveredRow(nil)
         rowDrag = nil

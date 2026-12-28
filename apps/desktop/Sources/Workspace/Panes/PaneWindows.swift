@@ -14,6 +14,7 @@ extension WorkspaceWindow {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        editor?.cancelImagePaste("창이 바뀌어 이미지 붙여넣기를 취소했습니다.")
         guard paneWindows.count > 1 else { return }
         editor?.finishComposition()
         editor?.endTypingGroup()

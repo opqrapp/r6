@@ -152,7 +152,7 @@ extension OutlineEditor {
     }
 
     @objc func undo(_ sender: Any?) {
-        guard isEditable else { return }
+        guard isEditable, !cancelImagePaste() else { return }
         finishComposition()
         editingUndoManager?.undo()
     }
