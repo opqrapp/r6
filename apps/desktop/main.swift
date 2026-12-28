@@ -168,6 +168,13 @@ outline.command("다른 문서로 가지 복사…", #selector(WorkspaceWindow.c
 
 let view = menu("보기")
 view.command("찾기…", #selector(WorkspaceWindow.quickMove(_:)), "k")
+view.command("현재 문서에서 찾기…", #selector(WorkspaceWindow.findInCurrentDocument(_:)), "f")
+#if !R6_RELEASE
+if WorktreeProfile.current?.isSync == false {
+    view.addItem(withTitle: "검색 예시 열기", action: #selector(WorkspaceApplication.openFindExample(_:)),
+                 keyEquivalent: "").target = workspaceApp
+}
+#endif
 view.command("사이드바 가리기", #selector(WorkspaceWindow.toggleNavigation(_:)), "s", [.control, .command])
 view.command("탐색기에서 보기", #selector(WorkspaceWindow.revealCurrentDocument(_:)))
 view.command("문서 댓글 보기", #selector(WorkspaceWindow.toggleComments(_:)))

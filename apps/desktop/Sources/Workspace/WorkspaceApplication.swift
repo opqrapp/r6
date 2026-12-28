@@ -6,6 +6,12 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     private let documents: AuthDocumentController
     private var library: WorkspaceLibrary?
     private(set) var windows: [WorkspaceWindow] = []
+    #if !R6_RELEASE
+    var findExampleWindows: [WorkspaceWindow] = []
+    private var editorWindows: [WorkspaceWindow] { windows + findExampleWindows }
+    #else
+    private var editorWindows: [WorkspaceWindow] { windows }
+    #endif
     private var queued: [URL] = []
     private var reopenRequested = false
     private var openingLink = false
@@ -24,7 +30,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         self.documents = documents
         super.init()
         session.hasOpenEditors = { [weak self] in
-            self?.windows.isEmpty == false || !NSDocumentController.shared.documents.isEmpty
+            self?.editorWindows.isEmpty == false || !NSDocumentController.shared.documents.isEmpty
         }
         session.onLogin = { [weak self] in self?.signedIn() }
         session.onCancel = { [weak self] in self?.cancelPending() }
@@ -82,7 +88,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
     private func cancelPending() {
         catalogRefresh?.cancel()
         outgoing.cancelAll()
-        for owner in windows {
+        for owner in editorWindows {
             owner.previews.cancelAll()
             owner.panel.find.linkEditor = nil
             if let draft = owner.sidebar.editing { owner.sidebar.finishEditing(draft) }
@@ -120,6 +126,12 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
                 for controller in doc.windowControllers { controller.window?.isExcludedFromWindowsMenu = false }
                 doc.showWindows()
             }
+            #if !R6_RELEASE
+            for owner in findExampleWindows {
+                owner.window?.isExcludedFromWindowsMenu = false
+                owner.showWindow(nil)
+            }
+            #endif
             let opening = documents.resumePending()
             if !queued.isEmpty && windows.isEmpty { processOpenRequests(); return }
             if opening && windows.isEmpty { return }
@@ -279,7 +291,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         cancelPending()
         library = nil
         for space in openSpaces { space.sync.stop() }
-        for window in windows {
+        for window in editorWindows {
             window.panel.endSearch()
             hideEditor(window.window)
         }
@@ -321,7 +333,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
             report(WorkspaceIssue("열린 문서를 저장하려면 먼저 현재 서버의 같은 계정으로 다시 로그인하세요."))
             return false
         }
-        if let issue = windows.lazy.compactMap(\.serverSwitchIssue).first {
+        if let issue = editorWindows.lazy.compactMap(\.serverSwitchIssue).first {
             report(issue)
             return false
         }
@@ -342,7 +354,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         guard closed, let transition = closing, transition.library === current,
               documents.documents.isEmpty, transition.server == nil || readyToSwitchServer(),
               prepareToQuit() else { return }
-        for window in windows { window.closePreservingPaneArchive() }
+        for window in editorWindows { window.closePreservingPaneArchive() }
         lock()
         if let server = transition.server {
             session.prepareForRestart()
@@ -358,7 +370,7 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         func rank(_ owner: WorkspaceWindow) -> Int {
             order.firstIndex { $0 === owner.window } ?? Int.max
         }
-        return windows.sorted { rank($0) > rank($1) }.allSatisfy { $0.prepareToClose() }
+        return editorWindows.sorted { rank($0) > rank($1) }.allSatisfy { $0.prepareToClose() }
     }
 
     func report(_ error: Error) { NSAlert(error: error).runModal() }

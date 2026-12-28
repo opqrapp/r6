@@ -45,6 +45,11 @@ extension WorkspaceWindow {
         let target = WorkspaceWindow(store: store, sharing: self)
         primary.detachedWindows.append(target)
         target.syncUI.start(in: target)
+        #if !R6_RELEASE
+        if store.findExampleTitles != nil {
+            (NSApp.delegate as? WorkspaceApplication)?.registerFindExample(target)
+        }
+        #endif
         do {
             if let app = finding.application {
                 guard let library = app.current else { throw CancellationError() }
