@@ -14,7 +14,10 @@ extension WorkspaceWindow {
         let local = finding.application == nil ? openSpaces : [space]
         if let destination = local.first(where: { ($0.remoteID ?? $0.store.id) == workspace }) {
             do {
-                if try revealFindHit(hit, in: destination, commit: commit) { return }
+                if try revealFindHit(hit, in: destination, commit: commit) {
+                    if commit { didOpenFindHit() }
+                    return
+                }
             } catch {
                 failFindHit(hit, message: error.localizedDescription)
                 return
@@ -33,7 +36,7 @@ extension WorkspaceWindow {
                 guard let self, finding.opening == request else { return }
                 finding.opening = nil
                 guard app?.current === library, panel.isSearching, !panel.search.input.hasMarkedText(),
-                      let selected = panel.find.list.selected, selected.id == hit.id else { return }
+                      let selected = panel.find.list.selected, hit.isSameOccurrence(as: selected) else { return }
                 navigateFindHit(selected, commit: commit)
             }
             return
@@ -59,10 +62,11 @@ extension WorkspaceWindow {
         for attempt in 0...30 {
             try app.requireOpen(self, library: library)
             guard finding.opening == request, panel.isSearching, !panel.search.input.hasMarkedText(),
-                  panel.find.list.selected?.id == hit.id, destination.lease != nil,
+                  hit.isSameOccurrence(as: panel.find.list.selected), destination.lease != nil,
                   destination.remoteID == hit.item.id.workspaceID else { return }
             if try revealFindHit(hit, in: destination, commit: commit) {
                 if space === destination { try app.authorize(self, library: library) }
+                if commit { didOpenFindHit() }
                 return
             }
             if finding.opening != request { return }
@@ -76,6 +80,12 @@ extension WorkspaceWindow {
         throw WorkspaceIssue("검색 결과가 바뀌었거나 아직 동기화되지 않았습니다. 다시 찾아 주세요.")
     }
 
+    private func didOpenFindHit() {
+        // The editor now owns the caret. Keep the sidebar and any matched comment in place.
+        editor?.findRanges = []
+        panel.find.recordOpen()
+    }
+
     @discardableResult
     func revealFindHit(_ hit: FindHit, in target: PaneWorkspace? = nil, commit: Bool = true) throws -> Bool {
         let destination = target ?? space
@@ -85,14 +95,21 @@ extension WorkspaceWindow {
         let id = hit.item.id.documentID
         let existing = destination.owner(of: id, preferring: self)
         let sameTab = existing?.window === self && existing?.tab == paneLayout.activeTab?.id
-        // Consecutive finds share one Escape destination. Do not bounce through it on every arrow.
+        // Keep the preview viewport on success. A stale match must still restore the original viewport.
+        let origin = sameTab && commit ? finding.preview : nil
+        var opened = false
+        defer { if !opened { origin?.restore() } }
         if !sameTab || commit { finding.preview?.restore(scroll: !sameTab) }
         clearFindHighlight(keepPreview: sameTab && !commit)
+        var source: PaneContent?
         if let (owner, tab) = existing, owner !== self {
-            restoreFindTabs()
-            if commit {
-                guard let content = owner.panes.contents[tab], content.editor.canFollow,
-                      !owner.panel.search.input.hasMarkedText() else { return false }
+            guard owner.window?.isExcludedFromWindowsMenu == false, !owner.panes.switching,
+                  let content = owner.panes.contents[tab], content.editor.canFollow,
+                  content.session.editor.canFollow, !owner.panel.search.input.hasMarkedText() else { return false }
+            // A click can commit without previewing first. Keep that result beside its search panel.
+            let fromPanel = panel.isSearching && hit.isSameOccurrence(as: panel.find.list.selected)
+            if commit && !fromPanel {
+                restoreFindTabs()
                 switch hit.item.id.target {
                 case .comment:
                     guard try destination.sync.comments.matchingComment(hit) != nil else { return false }
@@ -105,23 +122,23 @@ extension WorkspaceWindow {
                 revealed = try owner.revealFindHit(hit, in: destination)
                 return revealed
             }
-            finding.excerpt = FindWindowExcerpt(hit: hit, owner: self, source: owner, tab: tab)
-            return finding.excerpt != nil
+            source = content
         }
         guard destination.byID[id]?.kind == .document else { return false }
-        let selection = panel.search.currentEditor() == nil ? nil : panel.search.input.selectedRange()
+        let selection = commit || panel.search.currentEditor() == nil ? nil : panel.search.input.selectedRange()
         defer {
             if let selection, panel.isSearching, panel.search.currentEditor() == nil,
                window?.makeFirstResponder(panel.search) == true, NSMaxRange(selection) <= panel.search.input.string.utf16.count {
                 panel.search.input.setSelectedRange(selection)
             }
         }
-        if let tab = existing?.tab {
+        let localTab = existing?.window === self ? existing?.tab : nil
+        if let tab = localTab {
             guard let content = panes.contents[tab], content.editor.canFollow,
                   content.session.editor.canFollow else { return false }
         }
         let request = finding.opening
-        try showFindTab(id, in: destination, existing: existing?.tab)
+        try showFindTab(id, in: destination, existing: localTab, copying: source)
         guard request == finding.opening, try highlightFindHit(hit, commit: commit) else { return false }
         if commit {
             detail.presence.interact()
@@ -129,6 +146,7 @@ extension WorkspaceWindow {
             window?.makeFirstResponder(editor)
         }
         editor?.revealFindMatch()
+        opened = true
         return true
     }
 }
@@ -142,7 +160,7 @@ extension WorkspaceApplication {
         func checkRequest() throws {
             try requireOpen(owner, library: library)
             guard owner.finding.opening == request, !owner.panel.search.input.hasMarkedText(),
-                  owner.panel.isSearching, owner.panel.find.list.selected?.id == hit.id else { throw CancellationError() }
+                  owner.panel.isSearching, hit.isSameOccurrence(as: owner.panel.find.list.selected) else { throw CancellationError() }
             _ = try library.currentChoice(choice)
         }
         try checkRequest()
