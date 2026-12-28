@@ -77,8 +77,13 @@ struct RowLayout {
         controls.style == .code ? last.maxY + 8 : last.midY + max(bodyRowHeight, last.height) / 2
     }
 
-    func drawControls() {
+    func drawControls(showLinks: Bool = true) {
         if controls.style == .code { drawCodeBlock() }
+        else if showLinks, let fragment {
+            for line in fragment.textLineFragments {
+                line.enumerateWebLinkButtons(at: origin) { $0.draw() }
+            }
+        }
         drawMarker()
         let x = handle.midX, y = handle.midY
         let guides = NSBezierPath()

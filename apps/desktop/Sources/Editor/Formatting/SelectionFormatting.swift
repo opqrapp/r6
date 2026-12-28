@@ -82,6 +82,20 @@ struct SelectionFormatting {
         disabled[.link] = blockReason
     }
 
+    // Scan the row so a selected URL prefix never looks like a complete address.
+    func automaticLink(in editor: OutlineEditor) -> String? {
+        guard disabled[.link] == nil, spans.count == 1, let span = spans.first,
+              span.range.length == range.length else { return nil }
+        let row = editor.outline.rows[span.row]
+        let runs = states[.link] == .off ? row.runs : row.styling(span.range) { InlineStyle(marks: $0.marks) }
+        let links = DetectedWebLink.detect(in: row.text, excluding: runs)
+        // Removing a manual link on part of a URL can restore the whole URL.
+        if states[.link] == .on {
+            return links.first { NSIntersectionRange($0.range, span.range) == span.range }?.href
+        }
+        return links.first { $0.range == span.range }?.href
+    }
+
     // Publish once for all rows. A repeated choice leaves both undo stacks intact.
     func applying(_ action: Action, to editor: OutlineEditor, href: String? = nil) throws {
         guard disabled[action] == nil, action != .comment else { return }

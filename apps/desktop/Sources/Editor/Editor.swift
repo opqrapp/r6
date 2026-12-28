@@ -123,6 +123,7 @@ class OutlineEditor: NSTextView {
         font = rowFont
         insertionPointColor = .systemOrange
         isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticLinkDetectionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
         setAccessibilityLabel("개요 편집기")
@@ -153,6 +154,10 @@ class OutlineEditor: NSTextView {
         let indicator = subviews.first { $0 is NSTextInsertionIndicator && !$0.isHidden }
         let old = indicator?.layer?.position
         super.updateInsertionPointStateAndRestartTimer(restart)
+        if let indicator, !indicator.isHidden, selectedRange().length == 0 {
+            let caret = webLinkCaret(indicator.frame, at: selectedRange().location)
+            if caret != indicator.frame { indicator.setFrameOrigin(caret.origin) }
+        }
         if rowMotion != nil, old != indicator?.layer?.position || indicator?.isHidden != false || selectedRange().length > 0 {
             stopMotion()
         }
@@ -221,12 +226,6 @@ class OutlineEditor: NSTextView {
     }
 
     var editingPasteboard: NSPasteboard { .general }
-
-    func drawControls(for rows: [RowLayout], at point: CGPoint) {
-        guard let first = rows.first, let context = NSGraphicsContext.current?.cgContext else { return }
-        context.translateBy(x: point.x - first.origin.x, y: point.y - first.origin.y)
-        for row in rows { row.drawControls() }
-    }
 
     func stopMotion() {
         rowMotion?.stop()
@@ -359,7 +358,11 @@ class OutlineEditor: NSTextView {
         guard isEditable else { return }
         let prior = outline.rows[row]
         let old = prior.text
-        guard !old.utf8.elementsEqual(text.utf8) else { return }
+        guard !old.utf8.elementsEqual(text.utf8) else {
+            // A cancelled composition can restore the characters without their attributes.
+            if prior.needsInlineStyle { refreshInlineStyle(at: row) }
+            return
+        }
         let history = trackSharedEdits ? SharedUndo.Frame(self) : nil
         do {
             // Keep the old rope root intact until sibling views have mapped their selections.
@@ -381,7 +384,7 @@ class OutlineEditor: NSTextView {
                 present(outline, at: caret, reuse: .except(row: row))
             } else {
                 lines.textChanged(in: outline.rows, at: row, by: delta)
-                if !prior.runs.isEmpty { refreshInlineStyle(at: row) }
+                if prior.needsInlineStyle || outline.rows[row].needsInlineStyle { refreshInlineStyle(at: row) }
             }
             let hint = range.flatMap {
                 CRDTEditHint(replacing: $0, before: old.utf16.count, after: text.utf16.count)

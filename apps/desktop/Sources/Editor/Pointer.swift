@@ -38,10 +38,11 @@ extension OutlineEditor {
         guard rowDrag == nil, visibleRect.contains(point),
               let fragment = textLayoutManager?.textLayoutFragment(for: position) as? OutlineFragment else {
             setHoveredRow(nil)
-            return nil
+            return visibleRect.contains(point) && webLinkButton(at: point) != nil ? .pointingHand : nil
         }
         let rows = rows(in: fragment)
         setHoveredRow(rows.first { $0.grip(at: point) != nil })
+        if webLinkButton(at: point, in: fragment) != nil { return .pointingHand }
         if NSEvent.modifierFlags.contains(.command), webLink(at: point) != nil { return .pointingHand }
         if let (_, part) = hit, workspace?.pageTitle(for: part) != nil { return .pointingHand }
         let isTask = isEditable && rows.contains { $0.taskButton?.contains(point) == true }
@@ -155,11 +156,16 @@ extension OutlineEditor {
         setHoveredRow(nil)
         rowDrag = nil
         let point = convert(event.locationInWindow, from: nil)
+        let singleClick = event.clickCount == 1 && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+        if singleClick || event.modifierFlags.contains(.command), let button = webLinkButton(at: point),
+           InlineStyle(href: button.href).isValid, let url = URL(string: button.href) {
+            NSWorkspace.shared.open(url)
+            return
+        }
         if event.modifierFlags.contains(.command), let url = webLink(at: point) {
             NSWorkspace.shared.open(url)
             return
         }
-        let singleClick = event.clickCount == 1 && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
         if event.clickCount == 2 || singleClick, let (index, part) = attachment(at: point) {
             if part.type == .image {
                 clickImage(at: index, part: part, event: event)

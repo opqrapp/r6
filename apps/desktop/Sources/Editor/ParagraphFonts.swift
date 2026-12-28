@@ -106,7 +106,7 @@ extension OutlineEditor {
                 apply(until: line.start)
                 current = next
             }
-            if !row.runs.isEmpty {
+            if row.needsInlineStyle {
                 // Flush the base font first so it cannot overwrite bold and inline code.
                 apply(until: line.start.advanced(by: row.text.utf16.count))
                 decorateInline(row, in: storage, at: line.start)

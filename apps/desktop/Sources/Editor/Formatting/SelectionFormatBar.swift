@@ -7,6 +7,7 @@ final class SelectionFormatBar: NSView {
     }
 
     var onAction: ((Action) -> Void)?
+    var detectLink: (() -> String?)?
     var onLink: ((String?) -> String?)?
     var onRowsChange: ((Bool) -> Void)?
     var onReturnFocus: (() -> Void)?
@@ -152,7 +153,7 @@ final class SelectionFormatBar: NSView {
         errorLabel.stringValue = ""
         arrange()
         if expanded { onRowsChange?(false) }
-        linkEditor.begin(linkDraft ?? href, canUnlink: href != nil || button.state == .mixed)
+        linkEditor.begin(linkDraft ?? href, canUnlink: href != nil || button.state == .mixed, detected: detectLink?())
     }
 
     // The owner calls reset() when the selection changes, including a pane switch.

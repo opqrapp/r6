@@ -36,7 +36,8 @@ extension OutlineEditor {
                                       options: options) { _, rect, _, _ in
             let local = rect.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
             guard self.visibleRect.contains(NSPoint(x: local.midX, y: local.midY)) else { return false }
-            result = window.convertToScreen(self.convert(local, to: nil))
+            let caret = self.webLinkCaret(local, at: range.location)
+            result = window.convertToScreen(self.convert(caret, to: nil))
             return false
         }
         return result
