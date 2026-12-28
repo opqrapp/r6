@@ -109,6 +109,7 @@ extension OutlineEditor {
     override func cancelOperation(_ sender: Any?) {
         if rowDrag != nil { rowDrag = nil }
         else if hasMarkedText() { super.cancelOperation(sender) }
+        else if selectionTools?.bar.closeRows() == true { return }
         else if pageCommand != nil { pageCommand = nil }
         else if presence?.interact() == true { return }
         else { toggleOutlineMode(sender) }
@@ -168,6 +169,7 @@ extension OutlineEditor {
     override func keyDown(with event: NSEvent) {
         if event.isARepeat && protectedKey == event.keyCode { return }
         protectedKey = nil
+        if canFollow, selectionTools?.bar.handle(event) == true { return }
         let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
         if event.keyCode == 53, flags.isEmpty, !hasMarkedText() {
             if !event.isARepeat { cancelOperation(nil) }

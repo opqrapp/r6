@@ -119,16 +119,17 @@ final class SharedUndo {
 }
 
 extension OutlineEditor {
-    func recordInput(_ old: String, at row: Int, selection: Selection, replacing range: NSRange?,
+    func recordInput(_ old: Row, at row: Int, selection: Selection, replacing range: NSRange?,
                      ticket: SharedUndo.Ticket?) {
         record("입력") { editor in
             if let ticket, ticket.performIfNeeded(in: editor, named: "입력") { return }
             // Typing may continue after the first keystroke registers this group.
             let inverse = range.flatMap { range -> NSRange? in
-                let length = editor.outline.rows[row].text.utf16.count - old.utf16.count + range.length
+                let length = editor.outline.rows[row].text.utf16.count - old.text.utf16.count + range.length
                 return length >= 0 ? NSRange(location: range.location, length: length) : nil
             }
-            editor.changeText(old, at: row, before: editor.selection(), restore: selection, replacing: inverse)
+            editor.changeText(old.text, at: row, before: editor.selection(), restore: selection, replacing: inverse,
+                              restoringRuns: old.runs)
         }
     }
 

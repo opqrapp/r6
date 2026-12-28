@@ -53,6 +53,7 @@ extension OutlineEditor {
     override func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
         pageCommand = nil
+        selectionTools?.schedule()
         return true
     }
 }

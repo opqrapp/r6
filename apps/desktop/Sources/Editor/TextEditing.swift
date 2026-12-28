@@ -51,7 +51,8 @@ extension OutlineEditor {
         let split = newline && a.row == b.row && !inCode
         let child = start > 0 && a.controls.parent && !a.controls.collapsed
         let op: Edit = split ? (child ? .splitChild : .split) : .replace
-        perform(op, range: a.row...b.row, text: String(text), offset: offset)
+        perform(op, range: a.row...b.row, text: String(text), offset: offset,
+                replacing: NSRange(location: start, length: range.length))
     }
 
     // Keep the separator, the next row's identity and its entire subtree.
@@ -80,7 +81,8 @@ extension OutlineEditor {
         }
     }
 
-    private func perform(_ op: Edit, range: ClosedRange<Int>, text: String = "", offset: Int) {
+    private func perform(_ op: Edit, range: ClosedRange<Int>, text: String = "", offset: Int,
+                         replacing selection: NSRange? = nil) {
         guard isEditable else { return }
         if focusID != nil, range.lowerBound == lines[0].row,
            op != .firstChild, op != .splitChild, !(op == .replace && !text.contains("\n")) {
@@ -88,7 +90,7 @@ extension OutlineEditor {
             return
         }
         do {
-            guard let (tree, id) = try outline.editing(op, range, text) else { return }
+            guard let (tree, id) = try outline.editing(op, range, text, replacing: selection) else { return }
             if (op == .replace || op == .backspace) && protectRemovedParent(at: range.upperBound, in: tree) { return }
             let source = outline.rows[range.lowerBound]
             // A split at column zero keeps the original ID on the following text.

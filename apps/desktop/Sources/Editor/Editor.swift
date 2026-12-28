@@ -27,6 +27,7 @@ class OutlineEditor: NSTextView {
     }
     var onOpenPart: ((WorkspacePart) -> Void)?
     var onOpenComment: ((String, CommentPosition) -> Void)?
+    weak var selectionTools: SelectionFormatController?
     var resolveAsset: ((String) -> URL?)?
     var workspaceRowID: String? { workspace?.ids[outline.rows[lines[selectedLines.lowerBound].row].id] }
 
@@ -48,6 +49,7 @@ class OutlineEditor: NSTextView {
     var isOutlineMode = false {
         didSet {
             guard isOutlineMode != oldValue else { return }
+            selectionTools?.schedule()
             pageCommand = nil
             selectingUp = nil
             typingEnd = nil
@@ -261,6 +263,7 @@ class OutlineEditor: NSTextView {
         restoringTree = true
         defer {
             restoringTree = false
+            selectionTools?.schedule()
             invalidatePeerOverlays()
             if previousFocus != focusID { onFocusChange?() }
         }
@@ -332,15 +335,18 @@ class OutlineEditor: NSTextView {
     }
 
     func changeText(_ text: String, at row: Int, before: Selection, typing: Bool = false,
-                    restore caret: Selection? = nil, replacing range: NSRange? = nil) {
+                    restore caret: Selection? = nil, replacing range: NSRange? = nil,
+                    restoringRuns: [InlineRun]? = nil) {
         guard isEditable else { return }
-        let old = outline.rows[row].text
+        let prior = outline.rows[row]
+        let old = prior.text
         guard !old.utf8.elementsEqual(text.utf8) else { return }
         let history = trackSharedEdits ? SharedUndo.Frame(self) : nil
         do {
             // Keep the old rope root intact until sibling views have mapped their selections.
             let next = try documentSession?.hasMultipleViews == true ? outline.copying() : outline
-            try next.setText(text, at: row)
+            try next.setText(text, at: row, replacing: range)
+            if let restoringRuns { try next.setRuns(restoringRuns, at: row) }
             outline = next
             pendingCut = nil
             let delta = text.utf16.count - old.utf16.count
@@ -349,13 +355,14 @@ class OutlineEditor: NSTextView {
                 && now - (typingEnd?.time ?? 0) < 1
             if !continues {
                 let ticket = history.flatMap { sharedUndo.save($0, at: before, in: self, row: row, replacing: range) }
-                recordInput(old, at: row, selection: before, replacing: range, ticket: ticket)
+                recordInput(prior, at: row, selection: before, replacing: range, ticket: ticket)
             }
             typingEnd = typing ? (row, before.start + delta, now) : nil
             if let caret {
                 present(outline, at: caret, reuse: .except(row: row))
             } else {
                 lines.textChanged(in: outline.rows, at: row, by: delta)
+                if !prior.runs.isEmpty { refreshInlineStyle(at: row) }
             }
             let hint = range.flatMap {
                 CRDTEditHint(replacing: $0, before: old.utf16.count, after: text.utf16.count)

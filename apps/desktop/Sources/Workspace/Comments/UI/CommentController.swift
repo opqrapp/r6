@@ -16,7 +16,7 @@ final class CommentController: NSObject {
     private let activity = CommentAgentActivity()
     var screen: CommentScreen { drafts.screen }
     let panel = CommentPanel()
-    let shortcut: CommentShortcut
+    let shortcut: SelectionFormatController
     private let popup: CommentPopup
     var isDocumentOpen: Bool { panes.current != nil }
     var isPopupOpen: Bool { !panel.isHidden && panel.isPopup }
@@ -29,7 +29,7 @@ final class CommentController: NSObject {
 
     init(owner: WorkspaceWindow) {
         self.owner = owner
-        shortcut = CommentShortcut(owner: owner)
+        shortcut = SelectionFormatController(owner: owner)
         popup = CommentPopup(owner: owner, panel: panel)
         super.init()
         popup.onDismiss = { [weak self] in self?.close() }
@@ -182,7 +182,7 @@ final class CommentController: NSObject {
             panel.startAtTop()
         }
         panel.isHidden = false
-        shortcut.isHidden = true
+        shortcut.dismiss()
         // Move the same input between hosts to keep selection, undo and unsent mentions.
         if panel.isPopup {
             panel.autoresizingMask = []

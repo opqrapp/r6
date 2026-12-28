@@ -34,6 +34,7 @@ extension OutlineEditor {
         }
         let rows = rows(in: fragment)
         setHoveredRow(rows.first { $0.grip(at: point) != nil })
+        if NSEvent.modifierFlags.contains(.command), webLink(at: point) != nil { return true }
         if let (_, part) = attachment(at: point), workspace?.pageTitle(for: part) != nil { return true }
         return hoveredRow != nil || (isEditable && rows.contains { $0.taskButton?.contains(point) == true })
     }
@@ -123,6 +124,7 @@ extension OutlineEditor {
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
         onPaneActivate?()
+        selectionTools?.schedule()
         return true
     }
 
@@ -140,6 +142,10 @@ extension OutlineEditor {
         setHoveredRow(nil)
         rowDrag = nil
         let point = convert(event.locationInWindow, from: nil)
+        if event.modifierFlags.contains(.command), let url = webLink(at: point) {
+            NSWorkspace.shared.open(url)
+            return
+        }
         let singleClick = event.clickCount == 1 && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
         if event.clickCount == 2 || singleClick, let (_, part) = attachment(at: point),
            event.clickCount == 2 || workspace?.pageTitle(for: part) != nil {
@@ -176,7 +182,10 @@ extension OutlineEditor {
         isOutlineMode = false
         stopMotion()
         placingCaretByClick = placeCaret
+        selectionTools?.trackingSelection = true
         super.mouseDown(with: event)
+        selectionTools?.trackingSelection = false
+        selectionTools?.schedule()
         placingCaretByClick = false
         // Let TextKit finish a drag or word selection before interpreting a click.
         if let onOpenComment, singleClick, selectedRanges.count == 1, selectedRange().length == 0,

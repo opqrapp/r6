@@ -61,6 +61,14 @@ extension OutlineEditor {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
+        if selectionTools?.previewsRows == true, canFollow, !isOutlineMode, selectedRange().length > 0 {
+            let group = selectedLines
+            NSColor.systemOrange.withAlphaComponent(0.10).setFill()
+            for row in visibleRows() where group.contains(row.index) {
+                NSRect(x: row.contentLeft, y: row.top, width: max(0, textRight - row.contentLeft),
+                       height: row.bottom - row.top).intersection(rect).fill()
+            }
+        }
         drawFindMatches(in: rect)
         drawPeerSelections(in: rect)
         commentHighlights.drawUnderlines(in: rect, editor: self)
