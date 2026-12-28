@@ -194,11 +194,11 @@ func (s *server) completeAgent(ctx context.Context, actor, org, id, revision, in
 	}
 	check := func() error {
 		if task != nil {
-			if err := task.current(ctx, task.db); err != nil {
+			// Revocation cancels the run even if a document edit would allow a retry.
+			if _, err := s.checkAgent(ctx, task.source, task.run); err != nil {
 				return err
 			}
-			_, err := s.checkAgent(ctx, task.source, task.run)
-			return err
+			return task.current(ctx, task.db)
 		}
 		_, _, err := load()
 		return err
