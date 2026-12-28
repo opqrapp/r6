@@ -131,6 +131,19 @@ private func checkUnchangedSelection(window: NSWindow, left: OutlineEditor, righ
     precondition(left.string == "값회의\n정\n음" && left.selectedRanges == parts)
     right.undo(nil)
     precondition(left.string == "값회의\n결정\n다음" && left.selectedRanges == parts)
+
+    // A newline between disjoint selections moves only the later range.
+    let separated = [0, left.lines[2].start].map { NSValue(range: NSRange(location: $0, length: 1)) }
+    left.setSelectedRanges(separated, affinity: .downstream, stillSelecting: false)
+    right.setSelectedRange(NSRange(location: "값회의\n결".utf16.count, length: 0))
+    right.insertNewline(nil)
+    precondition(left.string == "값회의\n결\n정\n다음")
+    let shifted = [0, left.lines[3].start].map { NSValue(range: NSRange(location: $0, length: 1)) }
+    guard left.selectedRanges == shifted else {
+        throw WorkspaceIssue("다른 패널에서 두 선택 사이를 줄바꿈한 뒤 기대 \(shifted), 실제 \(left.selectedRanges)")
+    }
+    right.undo(nil)
+    precondition(left.string == "값회의\n결정\n다음" && left.selectedRanges == separated)
 }
 
 @MainActor

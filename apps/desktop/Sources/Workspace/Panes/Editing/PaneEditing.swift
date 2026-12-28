@@ -61,33 +61,48 @@ extension OutlineEditor {
             switch change {
             case .replace(let start, let removed, _):
                 let end = outline.rows.index(start, offsetBy: removed.count)
-                if end <= previous || selectedRowGroups.allSatisfy({ $0.upperBound < start }) { return point }
+                // Adjacent selections can have an unselected insertion point between them.
+                let untouched = selectedRanges.allSatisfy { value in
+                    let range = lineRange(value.rangeValue)
+                    return end <= lines[range.lowerBound].row || start > lines[range.upperBound].row
+                }
+                if untouched { return point }
             case .contentRows(let indices):
                 if !selectedRowGroups.contains(where: { indices.intersects(integersIn: Range($0)) }) { return point }
-            case .content, .all: break
+            case .content(let changed, let hint):
+                let edited = rows[changed]
+                let edges = PaneTextChange(before: outline.rows[changed].text, after: edited.text, hint: hint?.range)
+                // A cut acts on every range. Keep the selection only if all parts survived.
+                if var primary = edges.preserving(point, in: edited) {
+                    let others = point.additional.compactMap { edges.preserving($0, in: edited) }
+                    if others.count == point.additional.count {
+                        primary.additional = others
+                        return primary
+                    }
+                }
+                let caret = changed == previous ? row.collaborationColumn(edges.column(point.start)) : point.start
+                return Selection(row.id, caret)
+            case .all: break
             }
         }
         if sameIDs && single && point.end <= original.utf16.count && sameUTF8(original, row.text) { return point }
         let edges = PaneTextChange(before: original, after: row.text, hint: sameIDs ? change.replacedRange : nil)
+        if sameIDs, single, let kept = edges.preserving(point, in: row) { return kept }
         let from = row.collaborationColumn(edges.column(point.start, preferNext: single && point.end > point.start))
-        let end = row.collaborationColumn(edges.column(point.end))
-        guard single, sameIDs, end > from, end - from == point.end - point.start,
-              point.end <= original.utf16.count,
-              point.end <= edges.start || point.start >= edges.limit else {
-            return Selection(row.id, from)
-        }
-        return Selection(row.id, from, end: end, reversed: point.reversed)
+        return Selection(row.id, from)
     }
 }
 
 /// A TextKit replacement, or the changed middle of a row for edits without an input range.
 private struct PaneTextChange {
-    let start: Int
-    let limit: Int
-    let delta: Int
+    private let start: Int
+    private let limit: Int
+    private let delta: Int
+    private let originalLength: Int
 
     init(before: String, after: String, hint: NSRange?) {
         let old = before.utf16, new = after.utf16
+        originalLength = old.count
         delta = new.count - old.count
         if let hint, hint.location <= old.count, hint.length <= old.count - hint.location,
            hint.length + delta >= 0 {
@@ -112,5 +127,15 @@ private struct PaneTextChange {
     func column(_ value: Int, preferNext: Bool = false) -> Int {
         if value < start || (value == start && !preferNext) { return value }
         return value >= limit ? value + delta : start
+    }
+
+    func preserving(_ part: OutlineEditor.Selection, in row: Row) -> OutlineEditor.Selection? {
+        guard part.first == part.last else { return nil }
+        guard part.first == row.id else { return part }
+        guard part.end <= originalLength, part.end <= start || part.start >= limit else { return nil }
+        let from = row.collaborationColumn(column(part.start, preferNext: part.end > part.start))
+        let end = row.collaborationColumn(column(part.end))
+        guard end - from == part.end - part.start else { return nil }
+        return .init(row.id, from, end: end, reversed: part.reversed)
     }
 }
