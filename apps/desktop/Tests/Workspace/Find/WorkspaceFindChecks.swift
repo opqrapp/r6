@@ -4,6 +4,7 @@ import AppKit
 func checkWorkspaceFind() async throws {
     let fixture = try SyncServerFixture()
     defer { fixture.cleanUp() }
+    try await checkFindScrolling(in: fixture)
     let store = try fixture.store("찾기 통합")
     defer { clearNavigationHistory(store) }
     let file = fixture.directory.appending(component: "예시.txt")
@@ -87,6 +88,12 @@ func checkWorkspaceFind() async throws {
         precondition(panel.isHidden && panel.findHit == nil && editor.selectedRange() == caret)
         precondition(editor.findRanges == [NSRange(location: 0, length: 2)])
     }
+    checkPreview()
+    // A refresh may clear absolute ranges even when the selected occurrence still exists.
+    let selected = list.selected!
+    owner.invalidateFindPreview()
+    precondition(editor.findRanges.isEmpty && owner.finding.tabs == nil)
+    owner.refreshFindPreview(selected)
     checkPreview()
     input.doCommand(by: #selector(NSResponder.moveDown(_:)))
     checkPreview()
