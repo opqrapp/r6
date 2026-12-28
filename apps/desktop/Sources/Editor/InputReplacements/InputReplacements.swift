@@ -57,16 +57,15 @@ struct InputReplacements: Codable, Equatable {
 
     // Match only complete graphemes in this row. The longest matching suffix wins.
     func match(in text: String, endingAt end: Int, typed last: Character) -> (NSRange, String)? {
-        guard enabled, end > 0, end <= text.utf16.count else { return nil }
+        guard enabled, end > 0, end <= text.utf16.count,
+              let boundary = String.Index(utf16Offset: end, in: text).samePosition(in: text) else { return nil }
         var best: (NSRange, String)?
         for rule in rules where rule.enabled && rule.from.last == last {
-            let length = rule.from.utf16.count
-            guard length <= end, length > (best?.0.length ?? 0) else { continue }
-            let range = NSRange(location: end - length, length: length)
-            guard let indices = Range(range, in: text), text[indices] == rule.from,
-                  indices.lowerBound.samePosition(in: text) != nil,
-                  indices.upperBound.samePosition(in: text) != nil else { continue }
-            best = (range, rule.to)
+            // Equivalent graphemes in the row and the rule can have different UTF-16 lengths.
+            guard let start = text.index(boundary, offsetBy: -rule.from.count, limitedBy: text.startIndex),
+                  text[start..<boundary] == rule.from else { continue }
+            let range = NSRange(start..<boundary, in: text)
+            if range.length > (best?.0.length ?? 0) { best = (range, rule.to) }
         }
         return best
     }
