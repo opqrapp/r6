@@ -1,0 +1,118 @@
+import AppKit
+import UniformTypeIdentifiers
+
+@MainActor
+func checkWorkspaceImagePaste() async throws {
+    let fixture = try SyncServerFixture()
+    defer { fixture.cleanUp() }
+    let store = try fixture.store("이미지 붙여넣기")
+    defer { clearNavigationHistory(store) }
+    let original = [
+        WorkspaceRow(depth: 0, content: [.init(type: .text, text: "앞기존안뒤")]),
+        WorkspaceRow(depth: 1, content: [.init(type: .text, text: "자식")]),
+        WorkspaceStore.blankRow()
+    ]
+    let document = try store.create(.document, name: "시안", parent: nil, rows: original)
+    let owner = WorkspaceWindow(store: store)
+    try owner.start()
+    let window = owner.window!
+    defer { window.close() }
+    let editor = owner.editor!
+    editor.allowsMotion = false
+    precondition(window.makeFirstResponder(editor))
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let png = clipboardImageData(.png)
+    let selected = NSRange(location: 1, length: 3)
+    editor.setSelectedRange(selected)
+
+    func start() throws -> Task<Void, Never> {
+        precondition(editor.canPasteImage)
+        editor.readClipboardImage(from: board)
+        guard let task = editor.imagePasteTask else { throw WorkspaceIssue("이미지 준비를 시작하지 못했습니다.") }
+        return task
+    }
+
+    board.clearContents()
+    precondition(board.setData(Data([0]), forType: .png))
+    try await start().value
+    precondition(editor.selectedRange() == selected && !editor.isPreparingImagePaste)
+    precondition(!window.subtitle.isEmpty && !owner.current!.dirty)
+
+    // An explicit image paste ignores the URL. Changing the board afterward cannot redirect the paste.
+    board.clearContents()
+    let mixed = NSPasteboardItem()
+    precondition(mixed.setData(png, forType: .png))
+    precondition(mixed.setString("https://example.org/a.png", forType: .string))
+    precondition(board.writeObjects([mixed]))
+    let paste = try start()
+    board.clearContents()
+    await paste.value
+    precondition(!editor.isPreparingImagePaste && editor.string.hasPrefix("앞\u{fffc}뒤\n"))
+    precondition(editor.selectedRange() == NSRange(location: 2, length: 0) && window.firstResponder === editor)
+    try owner.saveCurrent()
+    let saved = try store.load(document.id).rows
+    precondition(saved[0].content.map(\.type) == [.text, .image, .text] && saved[0].id == original[0].id)
+    let image = saved[0].content[1]
+    let bytes = try Data(contentsOf: owner.attachmentURL(image))
+    precondition(bytes == png && saved.dropFirst() == original.dropFirst())
+    editor.undo(nil)
+    let restored = try editor.workspaceRows()
+    precondition(restored == original && editor.selectedRange() == selected)
+    editor.redo(nil)
+    let redone = try editor.workspaceRows()
+    precondition(redone == saved)
+
+    precondition(board.setData(png, forType: .png))
+    editor.setSelectedRange(NSRange(location: 1, length: 1))
+    try await start().value
+    precondition(editor.selectedRange() == NSRange(location: 2, length: 0))
+    let repeated = try editor.workspaceRows()
+    precondition(repeated == saved)
+    editor.setSelectedRange(NSRange(location: editor.lines[2].start, length: 0))
+    try await start().value
+    let filled = try editor.workspaceRows()
+    precondition(filled.count == 3 && filled[2].id == original[2].id && filled[2].content == [image])
+    editor.undo(nil)
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    editor.toggleOutlineMode(nil)
+    try await start().value
+    let branch = try editor.workspaceRows()
+    precondition(branch[0].content == [image] && branch[0].depth == 0 && branch.dropFirst().elementsEqual(saved))
+    precondition(editor.isOutlineMode && editor.workspaceRowID == branch[0].id)
+    editor.undo(nil)
+    precondition(editor.isOutlineMode && editor.workspaceRowID == saved[0].id)
+    editor.toggleOutlineMode(nil)
+
+    // Cancel synchronously before any worker can run, then drain it to detect late insertion.
+    let before = editor.string
+    let caret = editor.selectedRange()
+    let escape = try start()
+    editor.cancelOperation(nil)
+    await escape.value
+    precondition(!editor.isOutlineMode && editor.selectedRange() == caret && editor.string == before)
+    let undo = try start()
+    editor.undo(nil)
+    await undo.value
+    precondition(editor.selectedRange() == caret && editor.string == before)
+    let move = try start()
+    editor.setSelectedRange(NSRange(location: 1, length: 0))
+    editor.setSelectedRange(caret)
+    await move.value
+    precondition(editor.selectedRange() == caret && editor.string == before)
+    let revoked = try start()
+    editor.isEditable = false
+    await revoked.value
+    precondition(!editor.canPasteImage && editor.string == before)
+    editor.isEditable = true
+    precondition(window.makeFirstResponder(editor))
+    editor.setSelectedRange(caret)
+    let typing = try start()
+    let here = NSRange(location: NSNotFound, length: 0)
+    editor.setMarkedText("ㅎ", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
+    await typing.value
+    precondition(editor.hasMarkedText() && !editor.isPreparingImagePaste)
+    editor.insertText("한", replacementRange: here)
+    precondition(editor.string == "한" + before)
+    print("이미지 붙여넣기, 원본 저장, 개요·실행 취소, 조합·선택 이동과 권한 변경 중 취소 통과")
+}

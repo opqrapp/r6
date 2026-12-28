@@ -296,6 +296,7 @@ if CommandLine.arguments.contains("--benchmark") { try benchmark() }
 
 try checkWorkspaceStore()
 try checkWorkspaceContent()
+try checkClipboardImage()
 try checkEditorNavigation()
 try checkWorkspaceNavigation()
 try checkWorkspaceSidebar()
@@ -318,6 +319,8 @@ try checkSyncEndpoint()
 Task { @MainActor in
     do {
         try await checkBackgroundAssetImport()
+        try await checkClipboardImageStore()
+        try await checkWorkspaceImagePaste()
         try await checkWorkspacePanes()
         if CommandLine.arguments.contains("--benchmark") { try checkPanePerformance() }
         try await checkWorkspaceNavigationWindow()
