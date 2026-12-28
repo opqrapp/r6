@@ -69,6 +69,7 @@ func checkLocalComments() throws {
     reject { try comments.reply(to: id, body: "숨겨진 대화") }
     let privateID = try comments.add(documentID: doc.id, anchor: selection, body: "이 Mac에서만")
     try checkCommentChanges(comments, document: doc.id, anchor: selection, first: privateID)
+    try checkEmptyRowComments(store, document: other.id)
 
     // Publishing a copy must not send its old private notes to the new organization.
     let account = WorkspaceAccount(userID: UUID().uuidString, organizationID: UUID().uuidString, localOnly: false)
@@ -78,6 +79,7 @@ func checkLocalComments() throws {
     guard !comments.isLocal, try comments.threads().isEmpty, try CommentStore(store).pending() == nil else {
         throw WorkspaceIssue("다른 계정으로 로컬 댓글이 노출됐습니다.")
     }
+    try checkCommentAgentProposals(store, document: doc.id, anchor: selection)
     print("선택 댓글, 로컬 재열기, 해결·다시 열기, 잘못된 본문 거부와 계정 격리 통과")
 }
 

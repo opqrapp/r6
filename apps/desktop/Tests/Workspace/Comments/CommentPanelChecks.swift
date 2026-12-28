@@ -29,7 +29,7 @@ func checkCommentPanel() throws {
     let log = owner.syncUI.comments
     let command = NSMenuItem(title: "댓글 추가", action: #selector(owner.addComment(_:)), keyEquivalent: "m")
     window.makeFirstResponder(editor)
-    precondition(ui.panel.isHidden && !owner.validateMenuItem(command))
+    precondition(ui.panel.isHidden && owner.validateMenuItem(command))
     editor.insertText(text, replacementRange: here)
     editor.setSelectedRange(selection)
     window.displayIfNeeded()
@@ -71,6 +71,11 @@ func checkCommentPanel() throws {
     input.insertText("아직 쓰는 답글", replacementRange: here)
     try owner.openDocument(other.id)
     precondition(ui.screen == .list && panel.isHidden && !ui.isPopupOpen && !ui.isDocumentOpen)
+    guard let blank = ui.anchor, blank.emptyRow == true else { throw SyncFailure.invalid }
+    ui.compose()
+    precondition(ui.screen == .new(blank) && ui.isDocumentOpen && !ui.isPopupOpen && window.firstResponder === input)
+    input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    panel.close.performClick(nil)
     try owner.openDocument(document.id)
     precondition(panel.isHidden)
     ui.open(thread.id, fromText: true)
