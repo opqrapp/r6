@@ -23,17 +23,9 @@ extension OutlineEditor {
                     + indent(for: item.depth - base) + controls.markerWidth
                 end = start
             }
-            var backArrowCenter: CGPoint?
-            // Multiline marked text can map several paragraphs to the focused row.
-            if controls.focused && offset == 0 {
-                let baseline = start.minY + a.glyphOrigin.y
-                // The arrowhead puts more ink above the diagonal's midpoint.
-                let y = baseline - font(for: item.style).capHeight / 2 + 0.5
-                backArrowCenter = CGPoint(x: start.maxX + 13, y: y)
-            }
             return RowLayout(index: i, id: item.id, depth: item.depth - base,
                 first: start, last: end, origin: origin, fragment: extra ? nil : fragment,
-                controls: controls, language: item.language, backArrowCenter: backArrowCenter, right: textRight)
+                controls: controls, language: item.language, right: textRight)
         }
         guard parts.count > 1, last.characterRange.length == 0 else { return [row(index, first, last)] }
         let tail = displayLine(at: textStorage?.length ?? offset)

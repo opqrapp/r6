@@ -141,7 +141,7 @@ extension OutlineEditor {
         guard first < line(at: NSMaxRange(range)) else { return false }
         if protectFoldedChildren(in: range) { return true }
         if outline.rows[lines[first].row].id == focusID {
-            warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")
+            warnMoveOutsideFocus()
             return true
         }
         return false

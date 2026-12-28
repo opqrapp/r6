@@ -19,7 +19,6 @@ struct RowLayout {
     let fragment: OutlineFragment?
     let controls: Controls
     let language: String?
-    let backArrowCenter: CGPoint?
     let right: CGFloat
 
     var parent: Bool { controls.parent }
@@ -37,13 +36,13 @@ struct RowLayout {
     private var hoverCircle: CGRect { handle.insetBy(dx: 2, dy: 2) }
 
     var gripRect: CGRect? {
-        if focused { return parent ? handle : nil }
+        if focused && !parent { return nil }
         return parent ? handle.union(handle.offsetBy(dx: -10, dy: 0)) : handle
     }
 
     func grip(at point: CGPoint) -> Grip? {
         guard gripRect?.contains(point) == true else { return nil }
-        // The disclosure sign owns the gap up to the bullet's hover circle.
+        // Clicking the focused parent's bullet also toggles its children.
         if parent && (focused || point.x < hoverCircle.minX) { return .disclosure }
         return .bullet
     }
@@ -51,7 +50,7 @@ struct RowLayout {
     func drawHover() {
         NSColor.padoInk.withAlphaComponent(0.14).setFill()
         NSBezierPath(ovalIn: hoverCircle).fill()
-        if parent && !focused { drawDisclosure(at: handle.midX - 15) }
+        if parent { drawDisclosure(at: handle.midX - 15) }
     }
 
     private func drawDisclosure(at x: CGFloat) {
@@ -67,29 +66,6 @@ struct RowLayout {
         sign.lineWidth = 1.5
         NSColor.padoSecondary.setStroke()
         sign.stroke()
-    }
-
-    var backButton: CGRect? {
-        guard let center = backArrowCenter else { return nil }
-        // Keep clicks on the next wrapped line in the text view.
-        let bottom = min(center.y + 11, first.maxY)
-        return CGRect(x: center.x - 11, y: bottom - 22, width: 22, height: 22)
-    }
-
-    private func drawBackArrow(at center: CGPoint) {
-        let x = center.x, y = center.y
-        let tip = CGPoint(x: x - 4, y: y - 4)
-        let path = NSBezierPath()
-        path.move(to: CGPoint(x: x + 4, y: y + 4))
-        path.line(to: tip)
-        path.move(to: CGPoint(x: x + 2, y: tip.y))
-        path.line(to: tip)
-        path.line(to: CGPoint(x: tip.x, y: y + 2))
-        path.lineCapStyle = .round
-        path.lineJoinStyle = .round
-        path.lineWidth = 1.4
-        NSColor.padoInk.setStroke()
-        path.stroke()
     }
 
     static let lineHeight: CGFloat = 30
@@ -113,13 +89,8 @@ struct RowLayout {
         NSColor.padoSeparator.setStroke()
         guides.stroke()
 
-        if focused {
-            if parent { drawDisclosure(at: x) }
-            if let backArrowCenter { drawBackArrow(at: backArrowCenter) }
-        } else {
-            (collapsed ? NSColor.padoInk : NSColor.padoSecondary).setFill()
-            NSBezierPath(ovalIn: handle.insetBy(dx: 7.5, dy: 7.5)).fill()
-        }
+        (collapsed ? NSColor.padoInk : NSColor.padoSecondary).setFill()
+        NSBezierPath(ovalIn: handle.insetBy(dx: 7.5, dy: 7.5)).fill()
     }
 }
 
@@ -133,7 +104,7 @@ extension OutlineEditor: NSTextLayoutManagerDelegate {
 final class OutlineFragment: NSTextLayoutFragment {
     override var renderingSurfaceBounds: CGRect {
         let frame = layoutFragmentFrame
-        // Include the gutter, guides and back button, even for a deeper trailing blank.
+        // Include the gutter and guides, even for a deeper trailing blank.
         let width = max(frame.maxX + 48, textLayoutManager?.textContainer?.size.width ?? 0)
         let controls = CGRect(x: -frame.minX, y: -RowLayout.codeHeaderHeight, width: width,
                               height: frame.height + RowLayout.codeHeaderHeight + 10)

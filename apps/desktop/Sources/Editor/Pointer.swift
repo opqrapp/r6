@@ -9,7 +9,6 @@ extension OutlineEditor {
             if let task = row.taskButton, isEditable { addCursorRect(task, cursor: .pointingHand) }
             if isEditable, let button = row.languageButton { codeCursorRects.append(button) }
             if let button = row.codeCopyButton { codeCursorRects.append(button) }
-            if let back = row.backButton { addCursorRect(back, cursor: .pointingHand) }
         }
         for rect in codeCursorRects { addCursorRect(rect, cursor: .pointingHand) }
         // A scroll or reflow can move handles under a stationary pointer.
@@ -36,10 +35,7 @@ extension OutlineEditor {
         let rows = rows(in: fragment)
         setHoveredRow(rows.first { $0.grip(at: point) != nil })
         if let (_, part) = attachment(at: point), workspace?.pageTitle(for: part) != nil { return true }
-        return hoveredRow != nil || rows.contains {
-            $0.backButton?.contains(point) == true
-                || (isEditable && $0.taskButton?.contains(point) == true)
-        }
+        return hoveredRow != nil || (isEditable && rows.contains { $0.taskButton?.contains(point) == true })
     }
 
     override func cursorUpdate(with event: NSEvent) {
@@ -165,10 +161,6 @@ extension OutlineEditor {
             if isEditable, row.taskButton?.contains(point) == true {
                 finishComposition()
                 if let index = outline.rows.index(ofID: row.id) { toggleTask(at: index) }
-                return
-            }
-            if row.backButton?.contains(point) == true {
-                focusOutRow(nil)
                 return
             }
             guard let grip = row.grip(at: point) else { continue }

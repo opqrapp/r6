@@ -10,6 +10,10 @@ extension OutlineEditor {
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
+    func warnMoveOutsideFocus() {
+        warn("집중한 가지 밖으로 옮기려면 먼저 한 단계 위로 이동하세요(⌥⌘←).")
+    }
+
     func replace(_ range: NSRange, with value: String, newline: Bool = false) {
         guard !protect(range) else { return }
         let a = lines[line(at: range.location)]
@@ -80,7 +84,7 @@ extension OutlineEditor {
         guard isEditable else { return }
         if focusID != nil, range.lowerBound == lines[0].row,
            op != .firstChild, op != .splitChild, !(op == .replace && !text.contains("\n")) {
-            warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")
+            warnMoveOutsideFocus()
             return
         }
         do {
