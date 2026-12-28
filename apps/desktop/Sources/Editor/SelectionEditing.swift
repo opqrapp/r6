@@ -53,7 +53,7 @@ extension OutlineEditor {
         let parts = literal ? [input.codeLines[...]] : input.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         let inserted = parts.joined(separator: "\n")
         if parts.count > 1 && outline.rows[first.row].id == focusID {
-            warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")
+            warnMoveOutsideFocus()
             return
         }
         var edits: [(rows: ClosedRange<Int>, text: String)] = []

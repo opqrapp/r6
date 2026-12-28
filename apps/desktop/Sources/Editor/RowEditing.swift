@@ -104,7 +104,7 @@ extension OutlineEditor {
                 let outdent = op == .outdent || op == .outdentRows
                 let leaves = outdent && outline.rows[rows].contains { $0.depth <= outline.rows[root].depth + 1 }
                 if first == root || leaves || (op == .upRows && first == root + 1) {
-                    warn("집중한 가지 밖으로 옮기려면 ↖로 먼저 돌아가세요.")
+                    warnMoveOutsideFocus()
                     return
                 }
             }

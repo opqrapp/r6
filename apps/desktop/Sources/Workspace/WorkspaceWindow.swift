@@ -100,7 +100,6 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     func updateName(_ name: String) {
         space.name = name
         window?.title = AppChannel.current == .prod ? name : "\(AppChannel.current.name) · \(name)"
-        paneView.toolbar.updateName(name)
         panel.updateName(name)
         syncUI.refreshName()
     }

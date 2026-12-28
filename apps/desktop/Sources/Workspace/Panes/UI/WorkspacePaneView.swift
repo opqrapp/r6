@@ -36,11 +36,12 @@ final class WorkspacePaneView: NSView {
     // A saved edit can rename another view's ancestors. Pins also affect document roots.
     func refreshNavigation() {
         guard let owner else { return }
+        toolbar.updateStar(in: owner)
         let focused = owner.paneLayout.tabs.filter { owner.panes.contents[$0.id]?.editor.focusID != nil }
         if !focused.isEmpty {
-            let duplicates = owner.ambiguousTabNames()
+            let duplicates = owner.duplicateTabTitles()
             let headers = tabs
-            for tab in focused { headers[tab.id]?.showTab(tab, in: owner, duplicates: duplicates) }
+            for tab in focused { headers[tab.id]?.showTab(tab, in: owner, duplicateTitle: duplicates[tab.id]) }
         }
         for tile in tiles.values { tile.refreshPath(in: owner) }
     }
@@ -52,11 +53,12 @@ final class WorkspacePaneView: NSView {
             let group = model.group(id)
             tile.detachUnlessShowing(group.flatMap { owner.paneScroll($0.active) })
             guard group == nil else { continue }
+            tile.tabBar.removeFromSuperview()
             tile.removeFromSuperview()
             tiles[id] = nil
         }
         toolbar.render(in: owner)
-        let duplicates = owner.ambiguousTabNames()
+        let duplicates = owner.duplicateTabTitles()
         for group in model.groups {
             guard let scroll = owner.paneScroll(group.active) else { continue }
             let tile = tiles[group.id] ?? PaneTile(group.id, in: self)
@@ -79,7 +81,15 @@ final class WorkspacePaneView: NSView {
     func positionPanes() {
         guard let owner else { return }
         let geometry = owner.paneLayout.geometry(in: paneBounds)
+        let strips = titlebarFrames(for: geometry)
         for (id, tile) in tiles {
+            let bar = tile.tabBar
+            if let strip = strips[id] {
+                if bar.superview !== toolbar { toolbar.addSubview(bar) }
+                bar.place(in: strip)
+            } else if bar.superview !== tile {
+                tile.addSubview(bar)
+            }
             guard let frame = geometry.frames[id] else {
                 tile.isHidden = true
                 continue
@@ -102,9 +112,27 @@ final class WorkspacePaneView: NSView {
             line.show(divider)
         }
     }
+
+    // Keep the top row aligned. If any strip would lose its selected tab or window
+    // drag area, all strips stay in their tiles until the window is wide enough.
+    private func titlebarFrames(for geometry: PaneGeometry) -> [UUID: CGRect] {
+        let area = toolbar.tabArea
+        guard !area.isEmpty, let window, toolbar.window === window else { return [:] }
+        var strips = [UUID: CGRect]()
+        for (id, frame) in geometry.frames where frame.minY == paneBounds.minY {
+            let x = convert(frame.origin, to: toolbar).x
+            let column = CGRect(x: x, y: area.minY, width: frame.width, height: area.height)
+            let strip = area.intersection(column)
+            guard strip.width >= WorkspaceTabBar.minimumTitlebarWidth else { return [:] }
+            strips[id] = strip
+        }
+        return strips
+    }
 }
 
 final class PaneTile: NSView {
+    private static let tabHeight: CGFloat = 34
+    private static let pathHeight: CGFloat = 28
     let tabBar: WorkspaceTabBar
     let header: PaneHeader
     let commentButton = WorkspaceButton()
@@ -194,12 +222,10 @@ final class PaneTile: NSView {
     }
 
     func placeContent() {
-        let (strip, rest) = bounds.divided(atDistance: 34, from: .minYEdge)
-        if tabBar.frame != strip {
-            tabBar.frame = strip
-            tabBar.positionTabs()
-        }
-        let (top, body) = rest.divided(atDistance: 28, from: .minYEdge)
+        let local = tabBar.superview === self
+        let (strip, rest) = bounds.divided(atDistance: local ? Self.tabHeight : 0, from: .minYEdge)
+        if local { tabBar.place(in: strip) }
+        let (top, body) = rest.divided(atDistance: Self.pathHeight, from: .minYEdge)
         header.frame = top
         guard !body.isEmpty else { return }
         let editor: CGRect
@@ -220,8 +246,9 @@ final class PaneTile: NSView {
 
     private func placeComments(in body: CGRect) -> CGRect {
         let beside = body.width >= 680
-        // A short split can fit only the conversation. Keep the hidden editor's viewport intact.
-        if !beside && body.height < 224 {
+        // Moving tabs between the title bar and the pane must not toggle editor visibility.
+        let minimumHeight = Self.tabHeight + Self.pathHeight + 224
+        if !beside && bounds.height < minimumHeight {
             commentHost.frame = body
             divider.isHidden = true
             return body

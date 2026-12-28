@@ -39,7 +39,6 @@ extension OutlineEditor {
     private struct PeerLabels {
         let line: NSRect
         let caret: NSRect?
-        let left: CGFloat
         var peers: [PresencePeer] = []
     }
 
@@ -101,8 +100,7 @@ extension OutlineEditor {
             if let target = location.viewport.flatMap(presence.rowIndex) ?? last,
                let index = peerLabelLine(for: target), let row = rows.first(where: { $0.index == index }) {
                 let line = row.presenceLine(at: anchor)
-                let left = max(line.maxX, row.backButton?.maxX ?? 0) + 7
-                let group = PeerLabels(line: line, caret: anchor, left: left)
+                let group = PeerLabels(line: line, caret: anchor)
                 tags[line.midY, default: group].peers.append(peer)
             }
             if location.activity != .idle, let pointer = location.pointerRowID, let offset = location.pointerOffset,
@@ -187,7 +185,7 @@ extension OutlineEditor {
                 return
             }
         }
-        var left = group.left
+        var left = group.line.maxX + 7
         let right = visibleRect.maxX - 8
         let width = right - left
         guard width >= 18 else {

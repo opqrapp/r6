@@ -1,6 +1,8 @@
 import AppKit
 
 extension OutlineEditor {
+    static let workspaceVerticalInset: CGFloat = 6
+
     // Clip before loading so TextKit lays out the viewport instead of the whole document.
     func makeScrollView() -> NSScrollView {
         let scroll = NSScrollView(frame: frame)
@@ -200,6 +202,12 @@ extension OutlineEditor {
            let previousEnd = manager.textViewportLayoutController.viewportRange?.endLocation,
            previousEnd.compare(manager.documentRange.endLocation) == .orderedDescending {
             manager.ensureLayout(for: NSTextRange(location: manager.documentRange.endLocation))
+        }
+        if documentSession != nil {
+            // The first row has no preceding paragraph to reserve its code toolbar.
+            let toolbar = lines[0].controls.style == .code ? RowLayout.codeHeaderHeight : 0
+            let inset = Self.workspaceVerticalInset + toolbar
+            if textContainerInset.height != inset { textContainerInset.height = inset }
         }
         layoutSubtreeIfNeeded()
         // A scrollbar can narrow the text and wrap it again after the indents change.

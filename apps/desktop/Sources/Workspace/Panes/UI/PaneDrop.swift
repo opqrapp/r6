@@ -70,14 +70,12 @@ extension WorkspacePaneView {
 
     private func proposedDrop(_ info: NSDraggingInfo) -> PaneDrop? {
         guard let owner, info.draggingSourceOperationMask.contains(.move) else { return nil }
-        let point = convert(info.draggingLocation, from: nil)
-        guard bounds.contains(point) else { return nil }
         let sidebar = owner.sidebar
         guard info.draggingSource as? NSOutlineView === sidebar.tree, sidebar.activeSpaceVisible,
               let key = info.draggingPasteboard.propertyList(forType: WorkspaceSidebar.dragType) as? [String],
               key.count == 2, key[0] == (sidebar.activeSpaceID ?? ""),
               sidebar.active.items[key[1]]?.entry.kind == .document else { return nil }
-        return tileDrop(at: point, document: key[1])
+        return tileDrop(at: convert(info.draggingLocation, from: nil), document: key[1])
     }
 
     func headerDrop(_ header: PaneHeader, at location: CGPoint) -> PaneDrop? {
@@ -91,8 +89,16 @@ extension WorkspacePaneView {
     }
 
     func tileDrop(at point: CGPoint, pane: UUID? = nil, document: String? = nil, tab: UUID? = nil) -> PaneDrop? {
-        guard let owner, let tile = tiles.values.first(where: { !$0.isHidden && $0.frame.contains(point) }),
-              tile.header.id != pane else { return nil }
+        guard let owner else { return nil }
+        // A strip in the window title bar is outside its tile, but still belongs to that pane.
+        let target: PaneTile?
+        if bounds.contains(point) {
+            target = tiles.values.first { $0.frame.contains(point) && !$0.isHidden }
+        } else {
+            guard let id = dropBar(at: convert(point, to: nil))?.0.pane else { return nil }
+            target = tiles[id]
+        }
+        guard let tile = target, !tile.isHidden, tile.header.id != pane else { return nil }
         let id = tile.header.id
         let rect = tile.frame
         var layout = owner.paneLayout
@@ -133,6 +139,21 @@ extension WorkspacePaneView {
         guard let destination = layout.activePane,
               let next = layout.geometry(in: paneBounds).frames[destination] else { return nil }
         return PaneDrop(action: action, frames: [next], title: "나란히 열기")
+    }
+}
+
+extension WorkspaceTabBar {
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        owner?.paneView.draggingUpdated(sender) ?? []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { owner?.paneView.draggingExited(sender) }
+    override func draggingEnded(_ sender: NSDraggingInfo) { owner?.paneView.draggingEnded(sender) }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        owner?.paneView.performDragOperation(sender) ?? false
     }
 }
 

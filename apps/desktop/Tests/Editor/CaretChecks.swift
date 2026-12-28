@@ -94,7 +94,7 @@ func checkCaret() throws {
     precondition(anchor() == typed)
     try view.load(original)
     checkCaretClicks(in: view, window: window, layer: layer)
-    try checkBackArrow(in: view)
+    try checkWrappedFocus(in: view)
     try checkRowMotion(in: view, caret: layer)
     try checkEmptyRows(in: view)
     try checkRowDrag(in: view)
@@ -104,32 +104,27 @@ func checkCaret() throws {
 }
 
 @MainActor
-private func checkBackArrow(in view: OutlineEditor) throws {
+private func checkWrappedFocus(in view: OutlineEditor) throws {
     try view.load(Outline().data())
     view.insertText(String(repeating: "견적 검토 ", count: 12), replacementRange: here)
     view.focusInRow(nil)
     view.window?.displayIfNeeded()
-    guard let row = view.visibleRows().first, let line = row.fragment?.textLineFragments.first,
-          let center = row.backArrowCenter, let button = row.backButton else {
-        preconditionFailure("여러 줄 제목에 복귀 화살표가 없음")
-    }
-    let baseline = row.first.minY + line.glyphOrigin.y
-    precondition(abs(center.y - (baseline - view.rowFont.capHeight / 2)) <= 0.5)
-    precondition(row.first.midY < row.last.midY && button.maxY <= row.first.maxY)
-    precondition(button.contains(center) && button.minX > row.first.maxX)
+    let row = view.visibleRows().first!
+    precondition(row.focused && row.first.midY < row.last.midY)
 
     view.setMarkedText("ㄱ", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
     view.setMarkedText("가\n끝", selectedRange: NSRange(location: 3, length: 0), replacementRange: here)
     view.textLayoutManager?.textViewportLayoutController.layoutViewport()
     let rows = view.visibleRows()
-    precondition(view.hasMarkedText() && rows.count > 1 && rows.first?.backButton != nil)
-    precondition(rows.dropFirst().allSatisfy { $0.backButton == nil })
+    precondition(view.hasMarkedText() && rows.count > 1 && view.focusID == row.id)
+    precondition(rows.allSatisfy { $0.id == row.id })
     view.unmarkText()
 }
 
 @MainActor
 private func checkEmptyRows(in view: OutlineEditor) throws {
     func checkBullets(_ depths: [Int]) {
+        view.stopMotion()
         view.window?.displayIfNeeded()
         let rows = view.visibleRows()
         precondition(rows.map(\.depth) == depths)
@@ -138,8 +133,16 @@ private func checkEmptyRows(in view: OutlineEditor) throws {
             let rect = row.handle.integral
             let image = view.bitmapImageRepForCachingDisplay(in: rect)!
             view.cacheDisplay(in: rect, to: image)
-            let center = image.colorAt(x: image.pixelsWide / 2, y: image.pixelsHigh / 2)
-            precondition(center != image.colorAt(x: 1, y: 1), "행 \(row.index) 글머리표 누락")
+            let x = image.pixelsWide / 2, y = image.pixelsHigh / 2
+            let background = image.colorAt(x: 1, y: 1)
+            precondition(image.colorAt(x: x, y: y) != background, "행 \(row.index) 글머리표 누락")
+            // The center of a plus or minus is painted too. Sample inside the circle off both axes.
+            let offset = Int(1.5 * CGFloat(image.pixelsWide) / rect.width)
+            precondition(image.colorAt(x: x + offset, y: y + offset) != background)
+            if row.focused && row.parent {
+                let sign = CGPoint(x: row.handle.midX - 15, y: row.handle.midY)
+                precondition(row.grip(at: sign) == .disclosure)
+            }
         }
     }
     try view.load(Outline().data())
@@ -151,6 +154,11 @@ private func checkEmptyRows(in view: OutlineEditor) throws {
     checkBullets([0, 1])
     view.insertNewline(nil)
     checkBullets([0, 1, 1])
+    view.insertText("오전", replacementRange: here)
+    view.focus(on: 0)
+    checkBullets([0, 1, 1])
+    view.focus(on: 2)
+    checkBullets([0])
 }
 
 @MainActor

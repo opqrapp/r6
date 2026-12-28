@@ -112,7 +112,7 @@ final class PaneTabDrag {
 }
 
 extension WorkspacePaneView {
-    fileprivate func dropBar(at location: CGPoint) -> (WorkspaceTabBar, CGPoint)? {
+    func dropBar(at location: CGPoint) -> (WorkspaceTabBar, CGPoint)? {
         let bars = tiles.isEmpty ? [toolbar.emptyBar] : tiles.values.map(\.tabBar)
         for bar in bars where !bar.isHiddenOrHasHiddenAncestor {
             let point = bar.convert(location, from: nil)

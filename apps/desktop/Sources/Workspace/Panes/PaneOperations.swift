@@ -6,15 +6,10 @@ extension WorkspaceWindow {
         finding.opening = nil
         do {
             switch action {
-            case .ancestor(let id, let destination), .favorite(let id, let destination):
+            case .ancestor(let id, let destination):
                 guard paneView.tiles[id]?.isHidden == false else { return }
                 activatePane(id)
                 guard paneLayout.activePane == id, let editor else { return }
-                if case .favorite = action {
-                    editor.finishComposition()
-                    if currentTarget == destination { togglePin(destination) }
-                    return
-                }
                 clearFindHighlight()
                 switch destination {
                 case .document(let document):

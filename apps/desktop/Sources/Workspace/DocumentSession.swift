@@ -247,7 +247,6 @@ final class DocumentSession {
         self.id = id
         revision = snapshot.revision
         let editor = OutlineEditor(frame: NSRect(x: 0, y: 0, width: 680, height: 540))
-        editor.textContainerInset.height = 14
         active = View(editor: editor, scroll: editor.makeScrollView())
         views = [active]
         undo.groupsByEvent = false

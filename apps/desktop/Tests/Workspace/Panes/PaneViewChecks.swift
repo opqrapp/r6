@@ -25,9 +25,12 @@ func checkPaneViews() throws {
     editor.allowsMotion = false
     editor.focus(on: 0)
     editor.textLayoutManager?.textViewportLayoutController.layoutViewport()
-    let back = original.convert(editor.visibleRows().first!.backButton!, from: editor)
-    precondition(back.minY >= original.header.frame.maxY)
-    editor.focusOutRow(nil)
+    let handle = original.convert(editor.visibleRows().first!.handle, from: editor)
+    precondition(handle.minY >= original.header.frame.maxY)
+    let root = original.header.breadcrumb!.root
+    precondition(!root.isHiddenOrHasHiddenAncestor && editor.focusID != nil)
+    root.performClick(nil)
+    precondition(root.isHidden && editor.focusID == nil)
     precondition(host.tabs.values.first?.toolTip == title + " · 임시 탭")
     let strip = host.toolbar
     let tab = owner.paneLayout.activeTab!.id
@@ -35,8 +38,8 @@ func checkPaneViews() throws {
     precondition(window.styleMask.contains(.fullSizeContentView) && window.titleVisibility == .hidden)
     precondition(strip.frame.maxY == window.contentView!.bounds.maxY && strip.frame.height == 40)
     precondition(strip.convert(strip.bounds, to: nil).minY == original.convert(original.bounds, to: nil).maxY)
-    let grip = strip.convert(CGPoint(x: 98, y: strip.bounds.midY), to: strip.superview)
-    precondition(strip.hitTest(grip) === strip)
+    let grip = original.tabBar.convert(original.tabBar.newTabAnchor, to: strip.superview)
+    precondition(strip.hitTest(CGPoint(x: grip.midX, y: grip.midY)) === original.tabBar)
     precondition(owner.detail.status.convert(owner.detail.status.bounds, to: nil).maxY <= 28)
     precondition(owner.detail.status.window === window && owner.syncUI.button.window === window)
     let syncFrame = owner.syncUI.button.convert(owner.syncUI.button.bounds, to: nil)
@@ -107,7 +110,7 @@ func checkPaneViews() throws {
     }
     try owner.openInPane(next.id, at: a, direction: .right)
     let b = owner.paneLayout.activePane!
-    precondition(a != b && !original.header.title.isHidden && first.superview === original)
+    precondition(a != b && !original.header.isHidden && first.superview === original)
     precondition(window.firstResponder === owner.editor && host.tiles[b]?.isHidden == false)
     let rightTile = host.tiles[b]!
     let existing = owner.editor
@@ -128,7 +131,7 @@ func checkPaneViews() throws {
     owner.performPaneAction(.nextTab(true))
     precondition(owner.editor === existing && owner.paneLayout.activePane == b)
     precondition(editor.window === window && first.superview === original)
-    precondition(rightTile.header.title.stringValue == next.name)
+    precondition(rightTile.header.title.stringValue.isEmpty && rightTile.header.toolTip == next.name)
     owner.performPaneAction(.closeTab(thirdTab))
     precondition(owner.editor === existing && owner.paneLayout.groups.count == 2)
     let line = host.subviews.compactMap { $0 as? PaneDividerView }.first!
@@ -188,6 +191,8 @@ func checkPaneViews() throws {
     precondition(host.tiles[c] == nil && owner.paneLayout.group(c) == nil)
     checkPaneComments(owner, a, b)
     try checkDocumentCommentPanes()
+    try checkTitlebarDrops()
+    try checkTitlebarResizing()
 }
 
 @MainActor
@@ -229,37 +234,20 @@ private func checkPaneComments(_ owner: WorkspaceWindow, _ a: UUID, _ b: UUID) {
 }
 
 @MainActor
-private func checkExplorerPosition(_ owner: WorkspaceWindow, tab: UUID) {
-    let root = owner.window!.contentView!
-    let strip = owner.paneView.tabBar
-    let tabFrame = strip.tabs[tab]!.frame
-    let dropBounds = strip.dropBounds
-    precondition(dropBounds.contains(tabFrame) && tabFrame.minX == 4)
-    precondition(strip.superview === owner.paneView.tiles[owner.paneLayout.activePane!])
-    let rail = root.convert(owner.rail.right.bounds, from: owner.rail.right)
-    let panel = root.convert(owner.panel.bounds, from: owner.panel)
-    let detail = root.convert(owner.detail.bounds, from: owner.detail)
-    precondition(detail.minX == root.bounds.minX && detail.maxX <= panel.minX)
-    precondition(panel.width >= 180 && panel.maxX == root.bounds.maxX && rail.maxY <= panel.minY)
-    for collapsed in [true, false] {
-        owner.sidebarItem!.isCollapsed = collapsed
-        root.layoutSubtreeIfNeeded()
-        let area = root.convert(owner.detail.bounds, from: owner.detail)
-        precondition(area.minX == detail.minX && (area.width > detail.width) == collapsed)
-        precondition(root.convert(owner.rail.right.bounds, from: owner.rail.right) == rail)
-        precondition(strip.dropBounds.width == area.width && strip.tabs[tab]!.frame == tabFrame)
-        precondition((strip.dropBounds.width > dropBounds.width) == collapsed)
-    }
-}
-
-@MainActor
 @discardableResult
 private func checkPaneButtons(in tile: PaneTile, single: Bool = false) -> PaneButton {
     let root = tile.window!.contentView!
     root.layoutSubtreeIfNeeded()
-    let (strip, rest) = tile.bounds.divided(atDistance: 34, from: .minYEdge)
+    let atTop = tile.frame.minY == 0
+    let (strip, rest) = tile.bounds.divided(atDistance: atTop ? 0 : 34, from: .minYEdge)
     let (top, body) = rest.divided(atDistance: 28, from: .minYEdge)
-    precondition(tile.tabBar.frame == strip && tile.tabBar.tabs.count == 1)
+    if atTop {
+        let toolbar = tile.header.host!.toolbar
+        precondition(tile.tabBar.superview === toolbar && toolbar.tabArea.contains(tile.tabBar.frame))
+    } else {
+        precondition(tile.tabBar.superview === tile && tile.tabBar.frame == strip)
+    }
+    precondition(tile.tabBar.tabs.count == 1)
     let scroll = tile.subviews.compactMap { $0 as? NSScrollView }.first!
     let (footer, editor) = body.divided(atDistance: 26, from: .maxYEdge)
     precondition(tile.header.frame == top && scroll.frame == editor && scroll.scrollerInsets.top == 0)
@@ -270,7 +258,7 @@ private func checkPaneButtons(in tile: PaneTile, single: Bool = false) -> PaneBu
     precondition(root.hitTest(point) === comments)
     checkTabBarButtons(tile.tabBar)
     precondition(!tile.header.subviews.contains { $0 is NSButton })
-    precondition(!tile.header.title.isHiddenOrHasHiddenAncestor)
+    precondition(tile.header.breadcrumb?.root.isHidden == true)
     precondition(tile.header.singlePane == single && tile.header.breadcrumb?.isHidden == false)
     let tab = tile.tabBar.tabs.values.first!
     let buttons = tab.subviews.compactMap { $0 as? PaneButton }

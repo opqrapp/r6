@@ -113,7 +113,7 @@ extension OutlineEditor {
         let padded = label.insetBy(dx: -4, dy: -1)
         guard visibleRect.contains(padded), !occupied.contains(where: { $0.intersects(padded) }) else { return nil }
         for row in rows where row.top < padded.maxY && row.bottom > padded.minY {
-            if row.controls.style == .code || row.backButton?.intersects(padded) == true { return nil }
+            if row.controls.style == .code { return nil }
             guard row.first.minY < padded.maxY, row.last.maxY > padded.minY else { continue }
             if row.last.minY > padded.minY || row.last.maxX > padded.minX { return nil }
         }

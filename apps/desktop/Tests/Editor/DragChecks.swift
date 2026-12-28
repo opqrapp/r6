@@ -39,7 +39,6 @@ func checkRowDrag(in view: OutlineEditor) throws {
         view.cursorUpdate(with: entry)
     }
     func checkTextEnd(_ target: RowLayout) {
-        precondition(target.backButton == nil)
         let point = NSPoint(x: target.first.maxX + 13, y: target.first.midY)
         NSCursor.pointingHand.set()
         updateCursor(at: point)
@@ -66,14 +65,6 @@ func checkRowDrag(in view: OutlineEditor) throws {
         NSCursor.iBeam.set()
         view.mouseMoved(with: event(.mouseMoved, point))
         precondition(NSCursor.current === NSCursor.pointingHand, "이동 시 손 모양 커서가 아님 \(point)")
-    }
-    func clickBack(_ target: RowLayout) {
-        guard let button = target.backButton else { preconditionFailure("집중한 행에 복귀 버튼이 없음") }
-        precondition(target.index == 0 && button.minX > target.first.maxX)
-        let point = NSPoint(x: button.midX, y: button.midY)
-        checkHand(at: point)
-        precondition(view.hoveredRow == nil)
-        click(point)
     }
     func drag(_ id: UInt64, to point: NSPoint, flags: NSEvent.ModifierFlags = [], cancel: Bool = false,
               marker: NSPoint? = nil, whileHeld: () -> Void = {}) {
@@ -224,21 +215,26 @@ func checkRowDrag(in view: OutlineEditor) throws {
     try unchanged("A\nB\nE")
     click(bulletEdge, releaseAt: symbol)
     try unchanged("B\nC\nD")
+    precondition(view.focusID == 2)
+    checkTextEnd(row(2))
     checkTextEnd(row(3))
     click(handle(2))
     try unchanged("B")
-    precondition(row(2).backButton != nil)
+    precondition(row(2).focused && row(2).collapsed)
     click(handle(2))
     try unchanged("B\nC\nD")
     click(handle(3))
     try unchanged("C")
     view.mouseMoved(with: event(.mouseMoved, handle(3)))
     precondition(view.hoveredRow == nil)
-    clickBack(row(3))
+    precondition(view.focusID == 3)
+    checkTextEnd(row(3))
+    view.focusOutRow(nil)
     try unchanged("B\nC\nD")
-    clickBack(row(2))
+    precondition(view.focusID == 2)
+    view.focusOutRow(nil)
     try unchanged("A\nB\nE")
-    precondition(row(2).backButton == nil)
+    precondition(view.focusID == nil && row(2).collapsed)
 
     // Once a drag begins, returning to the bullet must not turn it back into a click.
     view.mouseDown(with: event(.leftMouseDown, parent))
