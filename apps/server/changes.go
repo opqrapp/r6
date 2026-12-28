@@ -85,9 +85,13 @@ func (s *server) push(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int64{"seq": seq})
 }
 
-func eventFor(body []byte) event {
+func contentHash(body []byte) string {
 	sum := sha256.Sum256(body)
-	return event{Payload: string(body), Digest: hex.EncodeToString(sum[:])}
+	return hex.EncodeToString(sum[:])
+}
+
+func eventFor(body []byte) event {
+	return event{Payload: string(body), Digest: contentHash(body)}
 }
 
 func (s *server) appendChange(r *http.Request, ws catalog.Workspace, op operation, body []byte) (int64, error) {
@@ -115,14 +119,18 @@ func (s *server) appendChange(r *http.Request, ws catalog.Workspace, op operatio
 		release(size)
 	}
 	if err == nil && added {
-		s.notify(dir)
-		for _, c := range op.Changes {
-			if c.Kind == "document" {
-				s.notify(documentWatch(dir, c.ID))
-			}
-		}
+		s.notifyChange(dir, op)
 	}
 	return seq, err
+}
+
+func (s *server) notifyChange(dir string, op operation) {
+	s.notify(dir)
+	for _, c := range op.Changes {
+		if c.Kind == "document" {
+			s.notify(documentWatch(dir, c.ID))
+		}
+	}
 }
 
 func (s *server) reserve(w http.ResponseWriter, r *http.Request) bool {

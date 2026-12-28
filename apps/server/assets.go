@@ -77,17 +77,16 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Only a completely written, verified file becomes visible at its hash.
-func (s *server) storeAsset(w http.ResponseWriter, r *http.Request, ws catalog.Workspace, path string, src io.Reader) (int64, error) {
+// Stage the complete, verified file before making it visible at its hash.
+func stageAsset(path string, src io.Reader) (string, int64, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return 0, err
+		return "", 0, err
 	}
 	f, err := os.CreateTemp(dir, ".upload-")
 	if err != nil {
-		return 0, err
+		return "", 0, err
 	}
-	defer os.Remove(f.Name())
 	h := sha256.New()
 	size, err := io.Copy(io.MultiWriter(f, h), src)
 	if err == nil && hex.EncodeToString(h.Sum(nil)) != filepath.Base(path) {
@@ -98,24 +97,42 @@ func (s *server) storeAsset(w http.ResponseWriter, r *http.Request, ws catalog.W
 	}
 	closeErr := f.Close()
 	if err != nil || closeErr != nil {
-		return 0, errors.Join(err, closeErr)
+		os.Remove(f.Name())
+		return "", 0, errors.Join(err, closeErr)
 	}
+	return f.Name(), size, nil
+}
+
+// Concurrent uploads of the same content count only once.
+func linkAsset(temp, path string, size int64) (int64, error) {
+	if err := os.Link(temp, path); err != nil {
+		if !errors.Is(err, os.ErrExist) {
+			return 0, err
+		}
+		return 0, checkAssetFile(path, size)
+	}
+	return size, nil
+}
+
+func (s *server) storeAsset(w http.ResponseWriter, r *http.Request, ws catalog.Workspace, path string, src io.Reader) (int64, error) {
+	temp, size, err := stageAsset(path, src)
+	if err != nil {
+		return 0, err
+	}
+	defer os.Remove(temp)
 	s.workspaceWrites.RLock()
 	defer s.workspaceWrites.RUnlock()
 	if !s.recheck(w, r) {
 		return 0, errResponded
 	}
-	// Concurrent uploads of the same content count only once.
-	if err := os.Link(f.Name(), path); err != nil {
-		if !errors.Is(err, os.ErrExist) {
-			return 0, err
-		}
-		size = 0
+	size, err = linkAsset(temp, path, size)
+	if err != nil {
+		return 0, err
 	}
 	if ws.DocumentID != "" {
 		// A verified upload proves the guest already has the bytes, including
 		// when the source workspace has deduplicated this file before.
-		db, err := existingDB(r.Context(), filepath.Dir(dir))
+		db, err := existingDB(r.Context(), filepath.Join(s.root, ws.SourceID))
 		if err != nil {
 			return size, err
 		}
