@@ -195,13 +195,25 @@ extension OutlineEditor {
         }
     }
 
-    override func scrollWheel(with event: NSEvent) {
+    // Leave scrollWheel to AppKit so the editor remains eligible for responsive scrolling.
+    func observeLiveScroll() {
+        let center = NotificationCenter.default
+        let scroll = enclosingScrollView
+        for name in [NSScrollView.willStartLiveScrollNotification, NSScrollView.didLiveScrollNotification] {
+            center.removeObserver(self, name: name, object: nil)
+            if let scroll {
+                center.addObserver(self, selector: #selector(userScrolled(_:)), name: name, object: scroll)
+            }
+        }
+    }
+
+    @objc private func userScrolled(_ notification: Notification) {
+        // A conventional mouse wheel can send didLiveScroll without a start notification.
         cancelImageResize()
         presence?.interact()
         keepCaretOnLiveResize = false
         stopMotion()
-        super.scrollWheel(with: event)
-        updateRowDrag()
+        if notification.name == NSScrollView.didLiveScrollNotification { updateRowDrag() }
     }
 
     override func viewWillStartLiveResize() {
