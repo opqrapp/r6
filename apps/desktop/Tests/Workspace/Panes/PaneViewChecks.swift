@@ -124,7 +124,9 @@ func checkPaneViews() throws {
     precondition(original.tabBar.tabs[tab]?.isAccessibilitySelected() == true)
     checkTabBarButtons(rightTile.tabBar)
     let normalSize = rightTile.tabBar.frame.size
-    rightTile.tabBar.setFrameSize(CGSize(width: PaneLayout.minimumSize.width, height: normalSize.height))
+    let minimum = rightTile.tabBar.superview === host.toolbar
+        ? rightTile.tabBar.minimumTitlebarWidth : PaneLayout.minimumSize.width
+    rightTile.tabBar.setFrameSize(CGSize(width: minimum, height: normalSize.height))
     rightTile.tabBar.positionTabs()
     checkTabBarButtons(rightTile.tabBar)
     let narrowTabs = rightTile.tabBar.tabs.values.sorted { $0.frame.minX < $1.frame.minX }
@@ -269,7 +271,7 @@ private func checkPaneButtons(in tile: PaneTile, single: Bool = false) -> PaneBu
 private func checkTabBarButtons(_ bar: WorkspaceTabBar) {
     let root = bar.window!.contentView!
     let buttons = bar.subviews.compactMap { $0 as? PaneButton }
-    precondition(buttons.count == 2)
+    precondition(buttons.count == 3)
     func frame(_ label: String) -> CGRect {
         guard let button = buttons.first(where: { $0.toolTip == label }) else {
             preconditionFailure("탭 줄에 ‘\(label)’ 버튼이 없습니다.")
@@ -283,8 +285,9 @@ private func checkTabBarButtons(_ bar: WorkspaceTabBar) {
     }
     let right = frame("오른쪽으로 분할")
     let down = frame("아래로 분할")
+    let add = frame(bar.addDocument.toolTip!)
     let visible = bar.tabs.values.filter { !$0.isHidden }
     guard let end = visible.map({ $0.frame.maxX }).max() else { preconditionFailure("표시된 탭이 없습니다.") }
-    precondition(right.maxX == down.minX && down.maxX == bar.bounds.maxX - 4)
+    precondition(right.maxX == down.minX && down.maxX == add.minX && add.maxX == bar.bounds.maxX - 4)
     precondition(right.minX >= end + 4 && bar.newTabAnchor.minX == end + 4)
 }

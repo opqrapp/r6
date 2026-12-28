@@ -31,8 +31,8 @@ extension WorkspaceWindow {
         PaneTabLabel(id, in: self).path
     }
 
-    fileprivate func pathPrefix(for space: PaneWorkspace) -> String {
-        guard hostedSpaces.count > 1 else { return "" }
+    func pathPrefix(for space: PaneWorkspace, includeSingle: Bool = false) -> String {
+        guard includeSingle || hostedSpaces.count > 1 else { return "" }
         let prefix = space.name + "  ›  "
         guard hostedSpaces.values.contains(where: { $0 !== space && $0.name == space.name }) else { return prefix }
         if let id = space.remoteID, let organization = sidebar.spaces[id]?.choice?.organizationID,

@@ -112,8 +112,7 @@ final class WorkspacePaneView: NSView {
         }
     }
 
-    // Keep the top row aligned. If any strip would lose its selected tab or window
-    // drag area, all strips stay in their tiles until the window is wide enough.
+    // Keep the top row aligned, with room for two tabs when present and a window drag area.
     private func titlebarFrames(for geometry: PaneGeometry) -> [UUID: CGRect] {
         let area = toolbar.tabArea
         guard !area.isEmpty, let window, toolbar.window === window else { return [:] }
@@ -122,7 +121,7 @@ final class WorkspacePaneView: NSView {
             let x = convert(frame.origin, to: toolbar).x
             let column = CGRect(x: x, y: area.minY, width: frame.width, height: area.height)
             let strip = area.intersection(column)
-            guard strip.width >= WorkspaceTabBar.minimumTitlebarWidth else { return [:] }
+            guard let bar = tiles[id]?.tabBar, strip.width >= bar.minimumTitlebarWidth else { return [:] }
             strips[id] = strip
         }
         return strips

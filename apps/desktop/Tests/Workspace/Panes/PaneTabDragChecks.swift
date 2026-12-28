@@ -274,7 +274,7 @@ func checkPaneTabDragging() throws {
     try owner.openPaneTab(extra.id)
     let hidden = owner.paneLayout.activeTab!.id
     owner.performPaneAction(.selectTab(left))
-    bar.setFrameSize(CGSize(width: PaneLayout.minimumSize.width, height: bar.bounds.height))
+    bar.setFrameSize(CGSize(width: bar.minimumTitlebarWidth, height: bar.bounds.height))
     bar.positionTabs()
     precondition(bar.tabs[hidden]!.isHidden && !bar.tabs[right]!.isHidden)
     let trailingEdge = bar.tabs[right]!.frame.maxX

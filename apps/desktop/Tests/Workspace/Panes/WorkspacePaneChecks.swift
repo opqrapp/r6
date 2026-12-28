@@ -5,6 +5,7 @@ func checkWorkspacePanes() async throws {
     checkPaneLayout()
     try checkSameDocumentSplit()
     try checkPreviewTabs()
+    try checkTabDocumentGestures()
     try checkPaneViews()
     try checkPaneBreadcrumbs()
     try checkPaneTabLabels()
