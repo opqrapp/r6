@@ -136,19 +136,6 @@ class OutlineEditor: NSTextView {
                                                name: NSTextView.didChangeSelectionNotification, object: self)
     }
 
-    override func viewDidMoveToWindow() {
-        clearImageControls()
-        cancelImagePaste()
-        pageCommand = nil
-        setHoveredRow(nil)
-        rowDrag = nil
-        stopMotion()
-        super.viewDidMoveToWindow()
-        guard documentSession == nil, let manager = window?.undoManager else { return }
-        manager.groupsByEvent = false
-        manager.levelsOfUndo = 100
-    }
-
     override func updateInsertionPointStateAndRestartTimer(_ restart: Bool) {
         // Let TextKit place the real caret and IME anchor immediately. Animate only its visual offset.
         let indicator = subviews.first { $0 is NSTextInsertionIndicator && !$0.isHidden }
@@ -226,6 +213,12 @@ class OutlineEditor: NSTextView {
     }
 
     var editingPasteboard: NSPasteboard { .general }
+
+    func drawControls(for rows: [RowLayout], at point: CGPoint) {
+        guard let first = rows.first, let context = NSGraphicsContext.current?.cgContext else { return }
+        context.translateBy(x: point.x - first.origin.x, y: point.y - first.origin.y)
+        for row in rows { row.drawControls(showLinks: composition.pending?.line.row != lines[row.index].row) }
+    }
 
     func stopMotion() {
         rowMotion?.stop()

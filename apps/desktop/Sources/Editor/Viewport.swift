@@ -3,6 +3,19 @@ import AppKit
 extension OutlineEditor {
     static let workspaceVerticalInset: CGFloat = 6
 
+    override func viewDidMoveToWindow() {
+        clearImageControls()
+        cancelImagePaste()
+        pageCommand = nil
+        setHoveredRow(nil)
+        rowDrag = nil
+        stopMotion()
+        super.viewDidMoveToWindow()
+        guard documentSession == nil, let manager = window?.undoManager else { return }
+        manager.groupsByEvent = false
+        manager.levelsOfUndo = 100
+    }
+
     // Clip before loading so TextKit lays out the viewport instead of the whole document.
     func makeScrollView() -> NSScrollView {
         let scroll = NSScrollView(frame: frame)
