@@ -83,6 +83,12 @@ struct CommentThread: Equatable, Sendable {
         self.userID = userID
     }
 
+    func hasAgentReply(id: String, authorID: String) -> Bool {
+        guard let index = positions[id] else { return false }
+        let reply = messages[index]
+        return reply.isAgent && reply.authorID == authorID && reply.delivery == .sent
+    }
+
     var lastVisibleMessage: CommentMessage? { messages.last { !$0.deleted } }
     var received: Bool { inboxItem != nil }
     var unread: Bool { inboxItem?.unread == true }

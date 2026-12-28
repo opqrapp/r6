@@ -253,14 +253,16 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         let term = String(input.string[range].dropFirst())
         let opening = query == nil
         query = next
-        let selected = matches.indices.contains(index) ? matches[index].member.userID : nil
+        let selected = matches.indices.contains(index) ? matches[index].member : nil
         matches = people.filter {
             term.isEmpty || $0.member.email.localizedCaseInsensitiveContains(term)
                 || ($0.member.isAgent && $0.token.localizedCaseInsensitiveContains(term))
         }
-        // A refresh can remove the highlighted account just before Return or Tab.
+        // The same agent ID can point to a different model after a refresh.
         let lostSelection = !opening && !typing && (selected != nil || index < 0)
-        index = matches.firstIndex(where: { $0.member.userID == selected }) ?? (lostSelection ? -1 : 0)
+        index = matches.firstIndex {
+            $0.member.userID == selected?.userID && $0.member.agentRevision == selected?.agentRevision
+        } ?? (lostSelection ? -1 : 0)
         if opening { onMention?() }
         showSuggestions()
     }

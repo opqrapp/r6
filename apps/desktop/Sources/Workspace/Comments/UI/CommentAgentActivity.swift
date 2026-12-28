@@ -23,6 +23,14 @@ struct CommentAgentRun: Decodable, Equatable, Sendable {
         case .failed: "\(name) · 답변 실패"
         }
     }
+
+    func matches(_ message: CommentMessage, in thread: CommentThread, members: [CommentMember]) -> Bool {
+        guard messageID == message.id, let revision = message.agentRevisions?[agentID] else { return false }
+        // The reply uses the run ID and can arrive before the next status poll.
+        guard !thread.hasAgentReply(id: id, authorID: agentID) else { return false }
+        // Polling stops after failure. A directory refresh can invalidate a cached retry.
+        return members.isEmpty || members.contains { $0.userID == agentID && $0.agentRevision == revision }
+    }
 }
 
 /// Runs are private to the requester. Only poll while a submitted request in this conversation is active.
@@ -101,11 +109,11 @@ final class CommentAgentActivity: NSObject {
         }
     }
 
-    func rows(for message: CommentMessage) -> [NSView] {
+    func rows(for message: CommentMessage, in thread: CommentThread, members: [CommentMember]) -> [NSView] {
         guard error == nil, message.authorID == comments?.userID,
               message.delivery == .sent, !message.edited, !message.deleted else { return [] }
         return runs.compactMap { run in
-            guard run.messageID == message.id, message.agentRevisions?[run.agentID] != nil else { return nil }
+            guard run.matches(message, in: thread, members: members) else { return nil }
             let text = retrying == run.id ? "\(run.name) · 다시 요청 중" : run.title
             return row(text, failed: run.status == .failed, id: run.id)
         }

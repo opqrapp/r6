@@ -20,6 +20,7 @@ func checkSeededComments(seed: UInt64) throws {
     let here = NSRange(location: NSNotFound, length: 0)
     let workspace = UUID().uuidString
     try checkSeededInbox(seed: seed)
+    try checkAgentSuggestionRefresh(composer, seed: seed)
     for trial in 1...48 {
         let document = UUID().uuidString
         let thread = UUID().uuidString
