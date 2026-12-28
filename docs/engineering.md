@@ -44,6 +44,7 @@
 ## 검증 순서
 
 - 검사 규칙을 바꾸면 `Tests/Structure/run.sh`로 줄 수 경계값, 기존 초과 파일의 처리, 빌드 대상별 소스 목록을 확인한다.
-- 개발 중 `./script/test.sh`를 실행한다. 편집기와 화면 표시를 바꾸면 `apps/desktop/Tests/EditingAudit/run.sh`도 실행한다.
-- `./script/build_and_run.sh --verify`로 앱과 전용 서버의 시작·종료를 확인한다. 주 에이전트와 하위 에이전트는 모든 UI 검사를 [전용 VM](ui-vm.md)에서 실행한다. 사용자가 요청한 로컬 수동 실행은 `./script/build_and_run.sh`를 사용한다. 실제 한글 입력기 확인 항목은 [저장소 안내](../README.md#검증)에 있다.
-- `devdone`에서는 커밋 전에 구조 검사만 다시 실행한다.
+- 일반 개발 중에는 UI가 필요 없는 회귀 검사를 실행한다. `./script/test.sh --no-ui`는 구조 검사와 UI가 필요 없는 테스트를 실행하고 검사 프로그램을 컴파일한다. `devdone`에서는 커밋 전에 구조 검사만 다시 실행한다.
+- 주 에이전트와 하위 에이전트는 사용자가 직접 `uidone`을 지시하거나 [맥앱 배포](../AGENTS.md#맥앱-배포-전-로컬-검증)를 요청한 경우에만 [UI 검증 규칙](../AGENTS.md#ui-검증과-사용자-화면-보호)에 따라 로컬 Mac에서 `./script/test.sh`를 실행한다. 편집기와 화면 표시를 바꾸면 `apps/desktop/Tests/EditingAudit/run.sh`도 실행한다. 검사 창이 열리고 포커스가 잠시 바뀔 수 있다.
+- `./script/build_and_run.sh --verify`로 임시 앱과 전용 서버의 시작·종료를 확인한다. 동기화 앱은 `--verify --with-sync`로 확인한다. 같은 빌드를 다시 검사하는 방법과 실제 한글 입력기 확인 항목은 [저장소 안내](../README.md#검증)에 있다.
+- [UI 검증용 VM](ui-vm.md)은 사용자가 별도로 요청할 때만 `./script/ui-vm`으로 실행한다. 사용자가 직접 볼 개발 앱을 열어 달라고 요청하면 `./script/build_and_run.sh`를 사용한다.

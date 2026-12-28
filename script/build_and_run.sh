@@ -60,7 +60,6 @@ if [[ $mode == --stop ]]; then
 fi
 profile_id=
 if [[ $mode == --verify ]]; then
-  ./script/ui-vm start
   profile_id=$(uuidgen)
 elif [[ $linked_dev == true ]]; then
   profile_id=$(worktree_dev_id)
@@ -107,14 +106,21 @@ copy_desktop_resources "$bundle/Contents/Resources" dev
 info="$bundle/Contents/Info.plist"
 cp apps/desktop/Info.plist "$info"
 plutil -replace CFBundleIdentifier -string "$identifier" "$info"
-scheme=r6-dev
-if [[ -n $profile_id ]]; then scheme="r6-$(echo "$identifier" | tr '[:upper:]' '[:lower:]')"; fi
-plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes -json "[\"$scheme\"]" "$info"
 plutil -replace CFBundleName -string "$name" "$info"
 plutil -replace CFBundleDisplayName -string "$name" "$info"
-for type in 0 1; do
-  plutil -replace "CFBundleDocumentTypes.$type.LSHandlerRank" -string Alternate "$info"
-done
+if [[ $mode == --verify ]]; then
+  # A disposable app must not register as a document or URL handler.
+  for key in CFBundleDocumentTypes UTExportedTypeDeclarations CFBundleURLTypes; do
+    plutil -remove "$key" "$info"
+  done
+else
+  scheme=r6-dev
+  if [[ -n $profile_id ]]; then scheme="r6-$(echo "$identifier" | tr '[:upper:]' '[:lower:]')"; fi
+  plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes -json "[\"$scheme\"]" "$info"
+  for type in 0 1; do
+    plutil -replace "CFBundleDocumentTypes.$type.LSHandlerRank" -string Alternate "$info"
+  done
+fi
 cp .build/r6 "$binary"
 if [[ -n $profile_id ]]; then
   helper="$bundle/Contents/Helpers/r6-sync-server"
@@ -127,7 +133,7 @@ codesign --force --sign - "$bundle"
 touch "$bundle"
 case "$mode" in
   --build) exit ;;
-  --verify) ./script/ui-vm app "$bundle"; exit ;;
+  --verify) ./script/ui-native app "$bundle"; exit ;;
   --debug) exec lldb -- "$binary" ;;
 esac
 /usr/bin/open -n "$bundle"

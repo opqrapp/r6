@@ -5,6 +5,7 @@ mkdir -p .build
 fixture=$(mktemp -d "$PWD/.build/VM 검사.XXXXXXXX")
 trap 'find "$fixture" -depth -delete' EXIT
 mkdir -p "$fixture"/{.build,checks,audit,app,Tests/WorktreeDev,script/ui_vm,apps/desktop}
+cp script/ui-native "$fixture/script/"
 cp script/ui_vm/{payload,run}.sh "$fixture/script/ui_vm/"
 cp Tests/WorktreeDev/profiles.sh "$fixture/Tests/WorktreeDev/"
 cp script/swift_sources.sh "$fixture/script/"
@@ -106,7 +107,18 @@ ln -s r6-sync-server .build/replaced
 mv .build/replaced .build/checks
 if /bin/bash "$payload" checks "$fixture/empty" 2>error; then exit 1; fi
 
-# Exercise the two entry points with fake builds and VM calls, even on CI.
+# Test the native runner on a fake checkout without a VM command.
+git init -q .
+: > "$calls"
+./script/ui-native checks --panes "한 인수" >native.log
+[[ $(head -1 "$calls") == 'checks [--panes] [한 인수]' ]]
+: > "$calls"
+status=0
+fail_at=editing-audit ./script/ui-native audit --trial 1 3 >>native.log || status=$?
+[[ $status == 37 && $(cat "$calls") == 'editing-audit [--trial] [1] [3]' ]]
+if ./script/ui-native app "$bundle" >>native.log 2>error; then exit 1; fi
+
+# Exercise the build drivers with fake tools and verify argument and exit status propagation.
 export PATH="$PWD/bin:$PATH"
 for path in bin/{go,python3,xcrun} script/{check_structure,desktop/sign_checks}.sh \
             Tests/WorktreeDev/{run,sign_checks}.sh Tests/UIVM/payload.sh; do
@@ -117,28 +129,26 @@ cat > script/swift_sources.sh <<'MOCK'
 build_swift_highlight() { highlight_flags=(fake); }
 collect_swift_sources() { sources=(fake); }
 MOCK
-cat > script/ui-vm <<'MOCK'
+cat > script/ui-native <<'MOCK'
 #!/bin/bash
-echo "$*" >> "$calls"
-if [[ $1 == start ]]; then exit "${start_status:-0}"; fi
+echo "native $*" >> "$calls"
 exit 41
 MOCK
-echo 'echo "CI $*" >> "$calls"' > script/ui_vm/run.sh
 printf '#!/bin/bash\necho build >> "$calls"\n' > script/build_core.sh
-chmod +x script/ui-vm script/build_core.sh
+chmod +x script/ui-native script/build_core.sh
 for mode in checks audit; do
   driver=script/checks-driver.sh
   if [[ $mode == audit ]]; then driver=apps/desktop/Tests/EditingAudit/run.sh; fi
-  : > "$calls"
-  status=0
-  CI=true GITHUB_ACTIONS=false /bin/bash "$driver" --no-motion || status=$?
-  [[ $status == 41 && $(cat "$calls") == $'start\nbuild\n'"$mode --no-motion" ]]
-  : > "$calls"
-  status=0
-  GITHUB_ACTIONS=false start_status=42 /bin/bash "$driver" || status=$?
-  [[ $status == 42 && $(cat "$calls") == start ]]
-  : > "$calls"
-  GITHUB_ACTIONS=true /bin/bash "$driver" --no-motion
-  [[ $(cat "$calls") == $'build\n'"CI $mode --no-motion" ]]
+  for actions in false true; do
+    : > "$calls"
+    status=0
+    GITHUB_ACTIONS=$actions /bin/bash "$driver" --no-motion || status=$?
+    [[ $status == 41 && $(cat "$calls") == $'build\n'"native $mode --no-motion" ]]
+  done
 done
-echo 'UI 검사 파일 범위와 임시 홈, 인수 전달, VM 실패와 CI 분기 처리 검사 통과'
+: > "$calls"
+GITHUB_ACTIONS=true /bin/bash script/checks-driver.sh --no-ui >build.log
+[[ $(cat "$calls") == build ]]
+if /bin/bash script/checks-driver.sh --no-motion --no-ui 2>error; then exit 1; fi
+[[ $(cat "$calls") == build ]]
+echo 'UI 검사 파일 범위와 임시 홈, 인수 전달, 네이티브 검사와 배포 시 UI 생략 확인'

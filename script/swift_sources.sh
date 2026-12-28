@@ -43,7 +43,8 @@ build_swift_highlight() {
         trap 'rm -rf "$stage"' EXIT
         xcrun swiftc "${flags[@]}" "${files[@]}" -emit-module-path "$stage/SwiftHighlight.swiftmodule" \
             -o "$stage/libSwiftHighlight.a"
-        mv "$stage"/* "$cache/"
+        # A concurrent build may already be linking this cache entry.
+        mv -n "$stage"/* "$cache/"
     )
 }
 

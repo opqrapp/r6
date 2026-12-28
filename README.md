@@ -66,7 +66,9 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으�
 
 ## 검증
 
-최초 한 번 `./script/ui-vm setup`으로 [UI 검증용 macOS VM](docs/ui-vm.md)을 준비하세요. 로컬에서 빌드하는 동안 2코어·4GiB VM이 부팅됩니다. 아래 명령은 UI 검사를 VM에서 실행하고 사용자의 Mac에 창을 띄우지 않습니다. 여러 워크트리의 검사 요청은 차례로 실행하며 마지막 사용 후 10분이 지나면 VM을 종료합니다.
+아래 명령은 로컬 Mac에서 직접 빌드하고 검사합니다. **검사 창이 열리고 포커스가 잠시 바뀔 수 있습니다.** 같은 저장소의 여러 워크트리에서 요청한 UI 검사는 차례로 실행합니다. [UI 검증용 Tart VM](docs/ui-vm.md)은 별도로 선택할 때만 사용합니다.
+
+에이전트는 사용자가 직접 `uidone`을 지시하거나 [맥앱 배포](docs/desktop-release.md#발행)를 요청했을 때만 로컬 UI 검사를 실행합니다. 일반 개발과 `devdone`에서는 UI 검사를 생략합니다. 창을 열지 않고 구조 검사, UI가 필요 없는 테스트와 검사 프로그램 컴파일까지 진행하려면 `./script/test.sh --no-ui`를 사용하세요.
 
 ```sh
 ./script/test.sh
@@ -74,13 +76,21 @@ Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으�
 apps/desktop/Tests/EditingAudit/run.sh
 apps/desktop/Tests/EditingAudit/run.sh --stress
 ./script/test.sh --benchmark
-./script/ui-vm checks --history-memory
 ./script/build_and_run.sh --verify
+./script/build_and_run.sh --verify --with-sync
 ```
 
-`--verify`는 게스트에서 개발 앱의 전면 창과 전용 서버를 확인한 다음 둘 다 종료합니다. `--verify --with-sync`는 동기화용 앱의 로그인 창까지 확인합니다. 실행 중인 로컬 앱은 그대로 둡니다.
+`--verify`는 일회용 식별자로 임시 앱을 만들어 전면 창과 전용 서버를 확인하고 둘 다 종료합니다. 실행 중인 개발 앱과 기존 서버는 그대로 둡니다. `--verify --with-sync`는 실제 Google 로그인 없이 동기화 앱의 로그인 창을 확인합니다.
 
-첫 명령은 [파일 길이 검사](script/check_structure.sh) 후 Blood 테스트와 Swift 연동, 조합·편집, 파일 저장·재열기, [워크트리별 앱 격리 검사](Tests/WorktreeDev)를 실행합니다. 워크스페이스에서는 문서 전환, 첨부와 링크, 저장 충돌과 문서 간 가지 이동도 검사합니다. Blood 0.0.22 테스트 링커가 macOS 27 SDK의 일부 타깃을 읽지 못해, 설치되어 있으면 Command Line Tools의 26.5 SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
+같은 워크트리에서 빌드한 검사 파일을 다시 사용할 때는 아래처럼 실행하세요. 소스를 바꿨다면 위의 해당 검사 스크립트로 다시 빌드하세요.
+
+```sh
+./script/ui-native checks --panes
+./script/ui-native checks --history-memory
+./script/ui-native audit --no-motion
+```
+
+`./script/test.sh`는 [파일 길이 검사](script/check_structure.sh) 후 Blood 테스트와 Swift 연동, 조합·편집, 파일 저장·재열기, [워크트리별 앱 격리 검사](Tests/WorktreeDev)를 실행합니다. 워크스페이스에서는 문서 전환, 첨부와 링크, 저장 충돌과 문서 간 가지 이동도 검사합니다. Blood 0.0.22 테스트 링커가 macOS 27 SDK의 일부 타깃을 읽지 못해, 설치되어 있으면 Command Line Tools의 26.5 SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
 
 로컬에서 `./script/test.sh`는 유효한 Apple Development 인증서로 `.build/checks`를 자동 서명하고 검증한 뒤 실행합니다. 인증서가 여러 개면 `security find-identity -v -p codesigning`에서 사용할 인증서의 SHA-1 지문을 찾아 `R6_CHECKS_SIGN_IDENTITY`에 지정하세요. 유효한 개발 인증서가 없는 환경과 CI에서는 기존 임시 서명을 유지합니다. 지정한 지문이 일치하지 않거나 서명·검증에 실패하면 실행을 중단합니다.
 
@@ -90,7 +100,7 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 
 키체인 연동을 검사하려면 `./script/test.sh --sync --sync-keychain --no-motion`을 실행합니다. 임시 계정의 세션과 조직 정보를 키체인에 저장하고 다시 읽은 뒤 해당 시험 항목을 삭제합니다. 탐색기와 검색에서 다른 조직의 문서를 열 때 탭과 분할 배치가 유지되는지, 각 공간에 편집 내용이 저장되는지, 실행 취소와 이름 변경, 휴지통 이동·복원이 올바르게 동작하는지도 확인합니다.
 
-탭과 패널 배치, 창 사이 이동과 저장, 검색·즐겨찾기, 사이드바, 댓글·인박스와 조직 초안은 기본 시드 `812001`로 검사합니다. `./script/test.sh --sync --workspace-seed 812002`처럼 시드를 바꿔 조작 순서와 입력을 달리할 수 있습니다. 같은 빌드로 다시 검사할 때는 `./script/ui-vm checks --sync --workspace-seed 812002`를 실행하세요.
+탭과 패널 배치, 창 사이 이동과 저장, 검색·즐겨찾기, 사이드바, 댓글·인박스와 조직 초안은 기본 시드 `812001`로 검사합니다. `./script/test.sh --sync --workspace-seed 812002`처럼 시드를 바꿔 조작 순서와 입력을 달리할 수 있습니다. 같은 빌드로 다시 검사할 때는 `./script/ui-native checks --sync --workspace-seed 812002`를 실행하세요.
 
 [편집 회귀 검사](apps/desktop/Tests/EditingAudit/README.md)는 한글 조합과 저장, 실행 취소, 빈 행 들여쓰기, 작은 창에서의 커서 위치와 자동 줄바꿈 후 행 왼쪽 점의 정렬을 확인합니다. `--stress`는 같은 순서로 5,000번 편집해 화면과 저장값, 커서와 입력 기준점, 마지막으로 그린 점과 현재 행의 위치를 비교합니다. 두 검사 스크립트에 `--no-motion`을 붙이면 시스템 설정을 바꾸지 않고 이동 효과를 끌 수 있습니다.
 

@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Serialize host UI runs across worktrees without starting a virtual machine."""
+import fcntl
+from pathlib import Path
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def run(*command, cwd=ROOT):
+    subprocess.run(command, cwd=cwd, check=True)
+
+
+def verify_app(path):
+    bundle = Path(path).resolve(strict=True)
+    stage = bundle.parent
+    if (bundle.name != "Dev.app" or not stage.name.startswith("verify.")
+            or stage.parent != ROOT / ".build"):
+        sys.exit("현재 워크트리의 임시 검증 앱을 지정하세요.")
+    run("codesign", "--verify", "--deep", "--strict", bundle)
+    verifier = stage / "verify"
+    run("xcrun", "swiftc", "-swift-version", "6", "-target", "arm64-apple-macos15.0",
+        "script/ui_vm/verify.swift", "-o", verifier)
+    run(verifier, "app", cwd=stage)
+
+
+def main(mode, *args):
+    common = subprocess.check_output(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=ROOT, text=True
+    ).strip()
+    with (Path(common) / "r6-ui-native.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        print(f"네이티브 UI 검사 · {mode}", flush=True)
+        if mode == "app":
+            verify_app(args[0])
+        else:
+            run("/bin/bash", "script/ui_vm/run.sh", mode, *args)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2 or (sys.argv[1] not in ("checks", "audit")
+                             and not (sys.argv[1] == "app" and len(sys.argv) == 3)):
+        sys.exit("usage: script/ui-native checks|audit [options] | app /path/to/Dev.app")
+    try:
+        main(*sys.argv[1:])
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode if error.returncode > 0 else 1)
+    except OSError as error:
+        sys.exit(f"네이티브 UI 검사 실패 · {error}")

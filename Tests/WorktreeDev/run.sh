@@ -23,27 +23,26 @@ done
 
 # Exercise packaging without starting an app, building the products or reading credentials.
 export PATH="$PWD/bin:$PATH"
-printf '#!/bin/bash\necho build >> vm-order\n' > script/build_core.sh
+printf '#!/bin/bash\necho build >> verify-order\n' > script/build_core.sh
 # A regression in --verify must fail the fixture without asking Launch Services to open an app.
 sed -i '' 's|/usr/bin/open |./bin/unexpected-open |g' script/build_and_run.sh
-printf '#!/bin/bash\necho open >> vm-order\nexit 1\n' > bin/unexpected-open
-cat > script/ui-vm <<'EOF'
+printf '#!/bin/bash\necho open >> verify-order\nexit 1\n' > bin/unexpected-open
+cat > script/ui-native <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-echo "$1" >> vm-order
-case "$1" in
-  start) [[ $# == 1 ]] ;;
-  app)
-    [[ $# == 2 && $2 == "$PWD/.build/verify."*/Dev.app ]]
-    [[ -f "$2/Contents/MacOS/r6" && -f "$2/Contents/Helpers/r6-sync-server" ]]
-    [[ $(tail -2 signed) == "$2/Contents/Helpers/r6-sync-server"$'\n'"$2" ]]
-    plutil -extract CFBundleIdentifier raw "$2/Contents/Info.plist" > vm-id
-    echo "$2" > vm-bundle ;;
-  *) exit 1 ;;
-esac
-if [[ ${FAIL_VM:-} == "$1" ]]; then exit 17; fi
+[[ $# == 2 && $1 == app && $2 == "$PWD/.build/verify."*/Dev.app ]]
+echo "$1" >> verify-order
+[[ -f "$2/Contents/MacOS/r6" && -f "$2/Contents/Helpers/r6-sync-server" ]]
+[[ $(tail -2 signed) == "$2/Contents/Helpers/r6-sync-server"$'\n'"$2" ]]
+info="$2/Contents/Info.plist"
+for key in CFBundleDocumentTypes UTExportedTypeDeclarations CFBundleURLTypes; do
+  if plutil -extract "$key" xml1 -o - "$info" >/dev/null 2>&1; then exit 1; fi
+done
+plutil -extract CFBundleIdentifier raw "$info" > verify-id
+echo "$2" > verify-bundle
+if [[ ${FAIL_VERIFY:-} == true ]]; then exit 17; fi
 EOF
-chmod +x script/ui-vm bin/unexpected-open
+chmod +x script/ui-native bin/unexpected-open
 cat > bin/tool <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -60,6 +59,9 @@ case "${0##*/}" in
       echo module > "$2"
       [[ $3 == -o ]]
       echo library > "$4"
+      if [[ ${PUBLISH_FIRST:-} == true ]]; then
+        echo concurrent > "$(dirname "$(dirname "$4")")/libSwiftHighlight.a"
+      fi
     elif [[ $1 == swiftc ]]; then
       while [[ $1 != -I ]]; do shift; done
       [[ -s "$2/SwiftHighlight.swiftmodule" && $3 == "$2/libSwiftHighlight.a" && -s "$3" ]]
@@ -129,8 +131,10 @@ cmp apps/desktop/Vendor/NanumSquareNeo/LICENSE "$dev/Contents/Resources/NanumSqu
 "$build" --channel dev --build
 [[ $(wc -l < highlights) -eq 1 ]]
 echo '// changed' >> apps/desktop/Vendor/SwiftHighlight/Sources/SwiftHighlight/Core/Scope.swift
-"$build" --build
+PUBLISH_FIRST=true "$build" --build
 [[ $(wc -l < highlights) -eq 2 ]]
+build_swift_highlight
+[[ $(cat "${highlight_flags[2]}") == concurrent ]]
 
 for channel in beta prod; do
   expect_rejection "$build" --channel "$channel" --build
@@ -186,25 +190,24 @@ source ./script/stop_app.sh
 [[ $(binary_pids "$dev/Contents/MacOS/r6") == 42 ]]
 [[ $(binary_pids "$dev/Contents/Helpers/r6-sync-server") == 43 ]]
 
-# Guest verification must leave both local apps running, even on failure.
+# Native verification must leave both local apps running, even on failure.
 for tree in first repository; do
-  : > vm-order
+  : > verify-order
   GIT_DIR="$PWD/$tree" "$build" --verify
-  [[ $(cat vm-order) == $'start\nbuild\napp' && ! -e $(cat vm-bundle) ]]
-  guest_id=$(cat vm-id)
-  [[ $guest_id =~ ^com\.opqrapp\.r6\.dev\.[0-9A-F-]{36}$ && $guest_id != "$id" ]]
-  : > vm-order
+  [[ $(cat verify-order) == $'build\napp' && ! -e $(cat verify-bundle) ]]
+  verify_id=$(cat verify-id)
+  [[ $verify_id =~ ^com\.opqrapp\.r6\.dev\.[0-9A-F-]{36}$ && $verify_id != "$id" ]]
+  : > verify-order
   GIT_DIR="$PWD/$tree" "$build" --verify --with-sync
-  [[ $(cat vm-order) == $'start\nbuild\napp' && ! -e $(cat vm-bundle) ]]
-  [[ $(cat vm-id) =~ ^com\.opqrapp\.r6\.dev\.[0-9A-F-]{36}\.sync$ && $(cat vm-id) != "$id.sync" ]]
+  [[ $(cat verify-order) == $'build\napp' && ! -e $(cat verify-bundle) ]]
+  sync_id=$(cat verify-id)
+  [[ $sync_id =~ ^com\.opqrapp\.r6\.dev\.[0-9A-F-]{36}\.sync$ && $sync_id != "$id.sync" ]]
+  [[ $sync_id != "$verify_id.sync" ]]
 done
-for step in start app; do
-  : > vm-order
-  status=0
-  FAIL_VM=$step "$build" --verify || status=$?
-  [[ $status == 17 && ! -e $(cat vm-bundle) ]]
-  if [[ $step == start ]]; then [[ $(cat vm-order) == start ]]; fi
-done
+: > verify-order
+status=0
+FAIL_VERIFY=true "$build" --verify || status=$?
+[[ $status == 17 && $(cat verify-order) == $'build\napp' && ! -e $(cat verify-bundle) ]]
 [[ ! -e terminated && ! -e repository/r6-dev-id ]]
 [[ $(value "$dev" CFBundleIdentifier) == "$id" && $(value "$sync" CFBundleIdentifier) == "$id.sync" ]]
 "$build" --stop > stopped
