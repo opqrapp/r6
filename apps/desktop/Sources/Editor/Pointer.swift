@@ -3,42 +3,58 @@ import AppKit
 extension OutlineEditor {
     override func resetCursorRects() {
         super.resetCursorRects()
-        codeCursorRects.removeAll(keepingCapacity: true)
-        for row in visibleRows() {
-            if let grip = row.gripRect { addCursorRect(grip, cursor: .pointingHand) }
-            if let task = row.taskButton, isEditable { addCursorRect(task, cursor: .pointingHand) }
-            if isEditable, let button = row.languageButton { codeCursorRects.append(button) }
-            if let button = row.codeCopyButton { codeCursorRects.append(button) }
-        }
-        for rect in codeCursorRects { addCursorRect(rect, cursor: .pointingHand) }
-        // A scroll or reflow can move handles under a stationary pointer.
-        if let window, window.isKeyWindow {
-            updateHover(at: window.mouseLocationOutsideOfEventStream)
-        }
+        guard let window, window.isKeyWindow else { return }
+        // Scrolling can change the control under the pointer without entering a new tracking area.
+        let location = window.mouseLocationOutsideOfEventStream
+        let cursor = updateHover(at: location) ?? NSCursor.iBeam
+        guard rowDrag == nil, cursor !== NSCursor.current, visibleRect.contains(convert(location, from: nil)),
+              let root = window.contentView, let parent = root.superview,
+              root.hitTest(parent.convert(location, from: nil)) === self else { return }
+        cursor.set()
     }
 
-    // NSTextView sets the I-beam both on entry and on subsequent moves within a cursor rect.
+    // The header is above the code fragment, in the previous paragraph's gap or the top inset.
+    private func hitsCodeButton(at point: NSPoint, position: NSPoint) -> Bool {
+        guard outline.rows.hasCode, let manager = textLayoutManager else { return false }
+        // The header is taller than one code line. Probe each half into that first line.
+        let height = RowLayout.codeHeaderHeight
+        for offset in [height / 2, height] {
+            let probe = NSPoint(x: position.x, y: position.y + offset)
+            guard let fragment = manager.textLayoutFragment(for: probe) as? OutlineFragment else { continue }
+            for row in rows(in: fragment) where row.controls.style == .code {
+                guard row.top <= point.y, point.y < row.first.minY else { continue }
+                if row.codeCopyButton?.contains(point) == true { return true }
+                if isEditable, row.languageButton?.contains(point) == true { return true }
+            }
+        }
+        return false
+    }
+
+    // Use the editor's single tracking area for both entry and movement between controls.
     @discardableResult
     private func updateHover(at location: NSPoint) -> NSCursor? {
         let point = convert(location, from: nil)
         if imageResize != nil { return .resizeLeftRight }
-        let hit = visibleRect.contains(point) && rowDrag == nil ? attachment(at: point) : nil
+        let inside = rowDrag == nil && visibleRect.contains(point)
+        let hit = inside ? attachment(at: point) : nil
         updateImageControls(hover: hit, pointer: point)
+        guard inside else {
+            setHoveredRow(nil)
+            return nil
+        }
         if imageControls?.grip.contains(point) == true { return .resizeLeftRight }
         if hit?.1.type == .image || imageControls?.toolbar.contains(point) == true {
             setHoveredRow(nil)
             return .pointingHand
         }
-        // Code headers can extend above the fragment, including into the top inset.
-        if rowDrag == nil, visibleRect.contains(point), codeCursorRects.contains(where: { $0.contains(point) }) {
+        let position = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
+        if hitsCodeButton(at: point, position: position) {
             setHoveredRow(nil)
             return .pointingHand
         }
-        let position = NSPoint(x: point.x - textContainerOrigin.x, y: point.y - textContainerOrigin.y)
-        guard rowDrag == nil, visibleRect.contains(point),
-              let fragment = textLayoutManager?.textLayoutFragment(for: position) as? OutlineFragment else {
+        guard let fragment = textLayoutManager?.textLayoutFragment(for: position) as? OutlineFragment else {
             setHoveredRow(nil)
-            return visibleRect.contains(point) && webLinkButton(at: point) != nil ? .pointingHand : nil
+            return webLinkButton(at: point) != nil ? .pointingHand : nil
         }
         let rows = rows(in: fragment)
         setHoveredRow(rows.first { $0.grip(at: point) != nil })

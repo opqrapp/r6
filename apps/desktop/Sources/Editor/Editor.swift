@@ -79,10 +79,9 @@ class OutlineEditor: NSTextView {
     private(set) var restoringTree = false
     private var rowMotion: RowMotion?
     private(set) lazy var hoverArea = NSTrackingArea(rect: .zero, options: [
-        .inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited
+        .inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate
     ], owner: self, userInfo: nil)
     private(set) var hoveredRow: RowLayout?
-    var codeCursorRects: [CGRect] = []
 
     func setHoveredRow(_ row: RowLayout?) {
         let oldValue = hoveredRow

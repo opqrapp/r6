@@ -14,6 +14,7 @@ extension OutlineEditor {
 
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
+        observeLiveScroll()
         guard superview is NSClipView else { return }
         // TextKit lays out the text. Only the editor sizes the scrollable surface,
         // so typing cannot shrink it to the text height between two layout passes.
