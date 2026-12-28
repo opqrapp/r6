@@ -88,10 +88,11 @@ extension OutlineEditor {
         paragraphFonts = AppSettings.paragraphFonts
 
         // Update runs of equal styles without replacing text, attachments or selections.
+        let textLength = storage.length
         var start = 0
         var current = font(for: lines[0].controls.style)
         func apply(until end: Int) {
-            assert(start <= end && end <= storage.length)
+            assert(start <= end && end <= textLength)
             if start < end {
                 storage.addAttribute(.font, value: current, range: NSRange(location: start, length: end - start))
             }
@@ -112,7 +113,7 @@ extension OutlineEditor {
                 decorateInline(row, in: storage, at: line.start)
             }
         }
-        apply(until: storage.length)
+        apply(until: textLength)
         storage.endEditing()
         // A trailing blank has no stored attributes, even when the caret is in another row.
         if let last = lines.last, last.start == storage.length {
