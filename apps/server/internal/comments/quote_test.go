@@ -199,3 +199,19 @@ func TestProjectedQuoteAfterControlCharacter(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentSelectionByteRange(t *testing.T) {
+	start := int64(4)
+	segment := Segment{Quote: "한", Start: &start, Prefix: "🪴 앞", Suffix: " 뒤"}
+	for _, body := range []string{"🪴 앞한 뒤", "추가 🪴 앞한 뒤", "🪴 앞한 뒤 🪴 앞한 뒤"} {
+		from, end, ok := segment.ByteRange(body)
+		if !ok || norm.NFC.String(body[from:end]) != "한" || !strings.HasSuffix(body[:from], "🪴 앞") {
+			t.Errorf("did not match %q, got %d %d %v", body, from, end, ok)
+		}
+	}
+	for _, body := range []string{"🪴 앞 뒤", "🪴 앞 뒤 한", "추가 🪴 앞한 뒤 🪴 앞한 뒤"} {
+		if _, _, ok := segment.ByteRange(body); ok {
+			t.Errorf("matched stale or ambiguous selection in %q", body)
+		}
+	}
+}

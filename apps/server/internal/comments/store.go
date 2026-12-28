@@ -65,9 +65,11 @@ func (p Post) checkTarget(ctx context.Context, tx *sql.Tx, user string) error {
 	if p.Anchor != nil {
 		for _, segment := range p.Anchor.Segments {
 			var found bool
-			if err := tx.QueryRowContext(ctx,
-				"SELECT EXISTS(SELECT 1 FROM rows WHERE id=? AND document=?)",
-				segment.RowID, p.DocumentID).Scan(&found); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rows r
+				WHERE r.id=? AND r.document=? AND (NOT ? OR NOT EXISTS (
+					SELECT 1 FROM json_each(r.content) p WHERE p.value->>'type'<>'style'
+					AND (p.value->>'type'<>'text' OR p.value->>'text'<>'')
+				)))`, segment.RowID, p.DocumentID, p.Anchor.EmptyRow).Scan(&found); err != nil {
 				return err
 			}
 			if !found {
@@ -115,12 +117,22 @@ func (p Post) Commit(ctx context.Context, db *sql.DB, payload, user, email, proj
 		return 0, false, err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, schema); err != nil {
+	seq, added, err := p.Append(ctx, tx, payload, user, email, projection, limit, agents)
+	if err != nil || !added {
+		return seq, false, err
+	}
+	err = tx.Commit()
+	return seq, err == nil, err
+}
+
+// Append also lets an approved edit and its reply share one transaction.
+func (p Post) Append(ctx context.Context, tx *sql.Tx, payload, user, email, projection string, limit error, agents map[string]string) (int64, bool, error) {
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return 0, false, err
 	}
 	var seq int64
 	var author, previous string
-	err = tx.QueryRowContext(ctx, "SELECT seq,author,payload FROM comment_events WHERE id=?", p.ID).
+	err := tx.QueryRowContext(ctx, "SELECT seq,author,payload FROM comment_events WHERE id=?", p.ID).
 		Scan(&seq, &author, &previous)
 	if err == nil {
 		if author != user || previous != payload {
@@ -164,8 +176,7 @@ func (p Post) Commit(ctx context.Context, db *sql.DB, payload, user, email, proj
 	if err != nil {
 		return 0, false, err
 	}
-	err = tx.Commit()
-	return seq, err == nil, err
+	return seq, true, nil
 }
 
 func receipt(ctx context.Context, tx *sql.Tx, projection string, seq int64) (int64, error) {

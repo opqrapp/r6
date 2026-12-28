@@ -22,6 +22,8 @@ final class CommentPopup: NSObject {
     }
 
     func attach(to anchor: CommentAnchor, near position: CommentPosition? = nil) {
+        // There is no text rectangle for the popover. Use the same composer in the document panel.
+        if anchor.emptyRow == true { detach(); return }
         source = (anchor, position ?? owner.editor?.commentPosition(for: anchor))
         guard !panel.isPopup else { return }
         panel.isPopup = true

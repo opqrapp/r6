@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"r6/server/internal/agents"
 	"r6/server/internal/comments"
 )
 
@@ -20,18 +21,28 @@ type agentTask struct {
 	source                  string
 	run                     comments.Run
 	cursor, version, guests string
-	links                   map[string]string // exact prompt link to a section or a verified asset digest
-	fileVersions            []byte            // JSON object of linked file IDs and versions, at most 24
+	links                   map[string]agentResource
+	fileVersions            []byte // JSON object of linked file IDs and versions, at most 24
+	targets                 map[string]comments.Segment
+	editableFiles           map[string]string // link to file ID, only after reading the entire file
+	edits                   []agents.Edit
+}
+
+type agentResource struct {
+	source string // section or verified asset digest
+	fileID string // direct workspace file links only
 }
 
 type agentLink struct {
-	Label string `json:"label"`
-	Link  string `json:"link"`
+	Label    string `json:"label"`
+	Link     string `json:"link"`
+	Editable bool   `json:"editable,omitzero"`
 }
 
 type agentInput struct {
 	comments.Discussion
-	Resources []agentLink `json:"resources,omitempty"`
+	Resources    []agentLink      `json:"resources,omitempty"`
+	SelectedRows []agentSelection `json:"selectedRows,omitempty"`
 }
 
 type agentQuery interface {
@@ -39,7 +50,7 @@ type agentQuery interface {
 }
 
 // A new invitation may hide the original quote. Discard the answer if the
-// audience changed in flight. Document versions matter only for tool reads.
+// audience changed in flight. Reads and proposed edits pin the document version.
 func (a *agentTask) scope(ctx context.Context, q agentQuery) (string, string, error) {
 	var version, guests string
 	var changed bool
@@ -61,7 +72,7 @@ func (a *agentTask) current(ctx context.Context, q agentQuery) error {
 	if err != nil {
 		return err
 	}
-	if g != a.guests || a.links != nil && v != a.version {
+	if g != a.guests || (a.links != nil || len(a.edits) != 0) && v != a.version {
 		return comments.ErrConflict
 	}
 	return nil
@@ -81,6 +92,9 @@ func (a *agentTask) input(ctx context.Context) (string, error) {
 	if input.Discussion, err = a.run.Discussion(ctx, tx); err != nil {
 		return "", err
 	}
+	if input.AgentEdits {
+		a.prepareEdits(&input)
+	}
 	if input.Cursor != "" {
 		a.cursor = input.Cursor
 		if input.Resources, err = a.resources(ctx, tx); err != nil {
@@ -93,15 +107,15 @@ func (a *agentTask) input(ctx context.Context) (string, error) {
 
 func (a *agentTask) resources(ctx context.Context, tx *sql.Tx) ([]agentLink, error) {
 	var list []agentLink
-	a.links = make(map[string]string)
-	add := func(label, resource string) {
+	a.links = make(map[string]agentResource)
+	add := func(label, resource, fileID string) {
 		link := fmt.Sprintf("r6://document/%s/%d", a.run.Document, len(list)+1)
-		a.links[link] = resource
-		list = append(list, agentLink{label, link})
+		a.links[link] = agentResource{resource, fileID}
+		list = append(list, agentLink{label, link, a.targets != nil && fileID != ""})
 	}
-	add("Rows near the comment", "near")
-	add("Comment row and its descendants", "branch")
-	add("Beginning of document", "start")
+	add("Rows near the comment", "near", "")
+	add("Comment row and its descendants", "branch", "")
+	add("Beginning of document", "start", "")
 	// A document-only invitation grants inline attachments, but not the
 	// targets of workspace file links. Never follow a link to another document.
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT CASE WHEN p.value->>'type'='link' THEN f.asset ELSE p.value->>'asset_id' END AS digest,
@@ -127,7 +141,7 @@ func (a *agentTask) resources(ctx context.Context, tx *sql.Tx) ([]agentLink, err
 		if id != "" {
 			versions[id] = version
 		}
-		add("Text file: "+label, digest)
+		add("Text file: "+label, digest, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -155,10 +169,14 @@ func (a *agentTask) read(ctx context.Context, link string) (string, error) {
 	if err = a.current(ctx, tx); err != nil {
 		return "", err
 	}
-	if hash.MatchString(resource) {
-		return readTextAsset(filepath.Join(s.root, a.source, "assets", resource))
+	if hash.MatchString(resource.source) {
+		text, complete, err := readTextAsset(filepath.Join(s.root, a.source, "assets", resource.source))
+		if err == nil && complete && a.targets != nil && resource.fileID != "" && a.guests == "" {
+			a.editableFiles[link] = resource.fileID
+		}
+		return text, err
 	}
-	return a.readRows(ctx, tx, resource)
+	return a.readRows(ctx, tx, resource.source)
 }
 
 const readBytes = 32 << 10
@@ -172,15 +190,15 @@ func truncatedRead(body string) string {
 	return body[:end] + marker
 }
 
-func readTextAsset(path string) (string, error) {
+func readTextAsset(path string) (text string, complete bool, err error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	defer file.Close()
 	raw, err := io.ReadAll(io.LimitReader(file, readBytes+1))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	more := len(raw) > readBytes
 	if more {
@@ -190,12 +208,12 @@ func readTextAsset(path string) (string, error) {
 		}
 	}
 	if !utf8.Valid(raw) || strings.ContainsRune(string(raw), 0) {
-		return "Not a UTF-8 text file.", nil
+		return "Not a UTF-8 text file.", false, nil
 	}
 	if more {
-		return truncatedRead(string(raw)), nil
+		return truncatedRead(string(raw)), false, nil
 	}
-	return string(raw), nil
+	return string(raw), true, nil
 }
 
 const nearRows = `WITH cursor AS (SELECT parent,rank FROM rows WHERE document=?1 AND id=?2),
@@ -211,7 +229,7 @@ const branchRows = `WITH RECURSIVE branch(id,rank,depth) AS (
 	outline AS (SELECT id,depth,row_number() OVER () AS rank FROM branch)`
 
 // Only text parts are readable. Do not pass storage IDs, styling or raw links.
-const outlineText = ` SELECT o.depth,substr(coalesce((SELECT group_concat(p.value->>'text','')
+const outlineText = ` SELECT o.id,o.depth,substr(coalesce((SELECT group_concat(p.value->>'text','')
 	FROM json_each(r.content) p WHERE p.value->>'type'='text'),''),1,32769)
 	FROM outline o JOIN rows r ON o.id=r.id AND r.document=?1 ORDER BY o.rank`
 
@@ -234,12 +252,18 @@ func (a *agentTask) readRows(ctx context.Context, tx *sql.Tx, resource string) (
 	var out strings.Builder
 	for rows.Next() {
 		var depth int
-		var text string
-		if err := rows.Scan(&depth, &text); err != nil {
+		var id, text string
+		if err := rows.Scan(&id, &depth, &text); err != nil {
 			return "", err
 		}
 		if depth < 0 || depth > 16 {
 			return "", errInvalid
+		}
+		if a.targets != nil {
+			if more, err := a.writeRow(&out, id, depth, text); err != nil || !more {
+				return out.String(), err
+			}
+			continue
 		}
 		out.WriteString(strings.Repeat("  ", depth))
 		out.WriteString(text)

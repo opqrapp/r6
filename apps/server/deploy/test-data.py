@@ -111,6 +111,8 @@ class Migration(unittest.TestCase):
         db = sqlite3.connect(self.destination / "workspace.sqlite")
         with db:
             db.executescript("""CREATE TABLE agent_runs(status,worker);
+                CREATE TABLE agent_proposals(run);
+                INSERT INTO agent_proposals VALUES('unreviewed');
                 INSERT INTO agent_runs VALUES('queued',''),('running','old'),('succeeded','');""")
         db.close()
         self.backup()
@@ -120,8 +122,11 @@ class Migration(unittest.TestCase):
         try:
             self.assertEqual(db.execute("SELECT * FROM agent_runs ORDER BY rowid").fetchall(),
                              [("failed", ""), ("failed", ""), ("succeeded", "")])
+            self.assertEqual(db.execute("SELECT * FROM agent_proposals").fetchall(), [])
         finally:
             db.close()
+        with closing(sqlite3.connect(self.destination / "workspace.sqlite")) as source:
+            self.assertEqual(source.execute("SELECT * FROM agent_proposals").fetchall(), [("unreviewed",)])
 
     def test_restore_refuses_missing_document_snapshot(self):
         self.tool(*self.mapping, "--apply")

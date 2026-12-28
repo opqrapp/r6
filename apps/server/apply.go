@@ -16,18 +16,15 @@ const (
 	maxRows    = 250_000
 )
 
-func (op operation) apply(ctx context.Context, tx *sql.Tx, dir string) error {
+func (op operation) apply(ctx context.Context, tx *sql.Tx, dir string, generated map[string]string) error {
 	assets := make(map[string]bool)
 	for _, a := range op.Assets {
-		info, err := os.Lstat(filepath.Join(dir, "assets", a.Hash))
-		if errors.Is(err, os.ErrNotExist) {
-			return errMissing
-		}
-		if err != nil {
+		if text, ok := generated[a.Hash]; ok {
+			if int64(len(text)) != *a.Size || contentHash([]byte(text)) != a.Hash {
+				return errInvalid
+			}
+		} else if err := checkAssetFile(filepath.Join(dir, "assets", a.Hash), *a.Size); err != nil {
 			return err
-		}
-		if !info.Mode().IsRegular() || info.Size() != *a.Size {
-			return errMissing
 		}
 		if _, err := tx.ExecContext(ctx, "INSERT INTO assets(hash,size,format) VALUES(?,?,?) ON CONFLICT(hash) DO NOTHING",
 			a.Hash, *a.Size, a.Format); err != nil {
@@ -59,6 +56,20 @@ func (op operation) apply(ctx context.Context, tx *sql.Tx, dir string) error {
 		if !referenced {
 			return errInvalid
 		}
+	}
+	return nil
+}
+
+func checkAssetFile(path string, size int64) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return errMissing
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != size {
+		return errMissing
 	}
 	return nil
 }

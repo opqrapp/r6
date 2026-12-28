@@ -289,6 +289,7 @@ final class CommentPanel: NSView {
         warning.stringValue = error ?? ""
         warning.toolTip = error
         let previous = scroll.contentView.bounds.origin
+        let proposal = scrollToEnd ? CommentRows.newProposal(in: content, replacing: list.arrangedSubviews) : nil
         scroll.isHidden = content.isEmpty
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for row in content {
@@ -301,6 +302,10 @@ final class CommentPanel: NSView {
         if let readingDistance {
             scrollMessages(to: max(0, list.bounds.height - readingDistance))
             self.readingDistance = nil
+        } else if let proposal {
+            // Start a new review at its heading, even if only the buttons would fit at the end.
+            let top = list.convert(proposal.bounds, from: proposal).minY
+            scrollMessages(to: max(0, top - listInsets.top))
         } else {
             scrollMessages(to: scrollToEnd ? nil : previous.y)
         }

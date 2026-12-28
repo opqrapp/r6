@@ -148,10 +148,20 @@ func commit(ctx context.Context, dir string, op operation, e event, guest *submi
 	}
 	defer tx.Rollback()
 
+	seq, added, err := appendEvent(ctx, tx, dir, op, e, guest, limit, nil)
+	if err != nil || !added {
+		return seq, false, err
+	}
+	err = tx.Commit()
+	return seq, err == nil, err
+}
+
+// Generated assets are staged in memory until the entire edit and reply validate.
+func appendEvent(ctx context.Context, tx *sql.Tx, dir string, op operation, e event, guest *submission, limit error, generated map[string]string) (int64, bool, error) {
 	// Lost replies must be replayed before comparing versions or applying a move.
 	var seq int64
 	var digest string
-	err = tx.QueryRowContext(ctx, "SELECT seq,digest FROM events WHERE operation=?", op.ID).Scan(&seq, &digest)
+	err := tx.QueryRowContext(ctx, "SELECT seq,digest FROM events WHERE operation=?", op.ID).Scan(&seq, &digest)
 	if err == nil {
 		if guest != nil {
 			receipt, err := guest.receipt(ctx, tx, seq)
@@ -179,7 +189,7 @@ func commit(ctx context.Context, dir string, op operation, e event, guest *submi
 			return 0, false, err
 		}
 	}
-	if err := op.apply(ctx, tx, dir); err != nil {
+	if err := op.apply(ctx, tx, dir, generated); err != nil {
 		return 0, false, err
 	}
 	seq++
@@ -197,8 +207,7 @@ func commit(ctx context.Context, dir string, op operation, e event, guest *submi
 			return 0, false, err
 		}
 	}
-	err = tx.Commit()
-	return seq, err == nil, err
+	return seq, true, nil
 }
 
 func existingDB(ctx context.Context, dir string) (*sql.DB, error) {

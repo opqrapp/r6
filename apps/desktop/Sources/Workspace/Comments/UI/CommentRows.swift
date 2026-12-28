@@ -96,6 +96,31 @@ struct CommentRows {
         column([text(title, size: 14, weight: .semibold), text(explanation, color: .secondaryLabelColor)])
     }
 
+    private static let proposalPrefix = "comment-proposal-"
+
+    static func newProposal(in rows: [NSView], replacing previous: [NSView]) -> NSView? {
+        let shown = Set(previous.compactMap(\.identifier))
+        return rows.first { row in
+            guard let id = row.identifier else { return false }
+            return id.rawValue.hasPrefix(proposalPrefix) && !shown.contains(id)
+        }
+    }
+
+    func proposal(_ proposal: CommentAgentProposal, controls: NSView, issue: String?) -> NSView {
+        let title = text("AI · \(proposal.name)의 변경 제안", weight: .semibold)
+        let preview = text(proposal.preview)
+        preview.isSelectable = true
+        let impact = proposal.destructive ? "행 삭제 또는 파일 교체가 포함됩니다. 대상과 내용을 확인하세요."
+                                          : "적용하면 기존 공유 범위에 따라 동기화됩니다."
+        let caption = text(impact, size: 12, color: proposal.destructive ? .systemRed : .secondaryLabelColor)
+        var content: [NSView] = [title, preview, caption]
+        if let issue { content.append(text(issue, size: 12, color: .systemOrange)) }
+        content.append(controls)
+        let stack = column(content)
+        stack.identifier = NSUserInterfaceItemIdentifier(Self.proposalPrefix + proposal.id)
+        return stack
+    }
+
     func unsentDraft(_ body: String, editing: Bool = false) -> NSView {
         let title = editing ? "삭제된 댓글의 수정 초안" : "삭제된 대화의 초안"
         let draft = text(body, size: 14)

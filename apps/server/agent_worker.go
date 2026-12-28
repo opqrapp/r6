@@ -149,6 +149,9 @@ func (s *server) answer(ctx context.Context, db *sql.DB, source string, r commen
 	if err != nil {
 		return err
 	}
+	if len(task.edits) > 0 {
+		return task.saveProposal(ctx)
+	}
 	return task.publish(ctx, text)
 }
 
@@ -168,23 +171,31 @@ func (a *agentTask) publish(ctx context.Context, text string) error {
 	if err != nil {
 		return err
 	}
-	if err := a.current(ctx, a.db); err != nil {
-		return err
-	}
 	size := int64(len(raw))
 	release, err := s.reserveBytes(ctx, org, size)
 	if err != nil {
 		return err
 	}
-	_, added, err := p.Commit(ctx, a.db, string(raw), r.AgentID, r.Name, "", nil, nil)
-	if !added {
-		size = 0
+	var written int64
+	defer func() { release(written) }()
+	// Keep the read dependencies stable until the reply is recorded.
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	release(size)
-	if added {
-		dir := filepath.Join(s.root, a.source)
-		s.notify(filepath.Join(dir, "comments"))
-		s.notify(filepath.Join(documentWatch(dir, r.Document), "comments"))
+	defer tx.Rollback()
+	if err := a.current(ctx, tx); err != nil {
+		return err
 	}
-	return err
+	if _, added, err := p.Append(ctx, tx, string(raw), r.AgentID, r.Name, "", nil, nil); err != nil || !added {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	written = size
+	dir := filepath.Join(s.root, a.source)
+	s.notify(filepath.Join(dir, "comments"))
+	s.notify(filepath.Join(documentWatch(dir, r.Document), "comments"))
+	return nil
 }

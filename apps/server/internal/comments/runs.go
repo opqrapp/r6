@@ -30,7 +30,7 @@ type Run struct {
 	MessageID string `json:"messageID"`
 	AgentID   string `json:"agentID"`
 	Name      string `json:"name"`
-	Status    string `json:"status"`
+	Status    string `json:"status,omitempty"`
 	Revision  string `json:"-"`
 	Thread    string `json:"-"`
 	Document  string `json:"-"`
@@ -60,7 +60,10 @@ func (p Post) recordRuns(ctx context.Context, tx *sql.Tx, user string, agents ma
 					(status='running' AND (SELECT seq FROM comment_events WHERE id=?3) <
 						(SELECT seq FROM comment_events WHERE id=agent_runs.message)))`,
 				p.ThreadID, p.Resolved != nil, p.TargetID)
-			return err
+			if err != nil {
+				return err
+			}
+			return p.withdrawProposals(ctx, tx)
 		}
 		return nil
 	}
@@ -108,7 +111,7 @@ func updateRun(ctx context.Context, db runWriter, query string, args ...any) err
 // Filter before LIMIT so retired revisions cannot hide active requests.
 const currentRevision = "(agent,revision) IN (SELECT key,value FROM json_each(?))"
 
-func ListRuns(ctx context.Context, db *sql.DB, actor, doc, thread, revisions string) ([]Run, error) {
+func listRuns(ctx context.Context, db *sql.Tx, actor, doc, thread, revisions string) ([]Run, error) {
 	if ok, err := runsAvailable(ctx, db); !ok || err != nil {
 		return nil, err
 	}

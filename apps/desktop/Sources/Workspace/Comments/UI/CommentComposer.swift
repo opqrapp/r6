@@ -198,7 +198,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     private func updateButtons(suggestionCountChanged: Bool = false) {
         let body = input.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let tooLarge = body.utf8.count > 16 << 10
-        let editingAgentMention = editing && !tooLarge && chosen.contains { $0.member.isAgent }
+        let mentionsAgent = !tooLarge && chosen.contains { $0.member.isAgent }
             && draft.recipients.contains { $0.member.isAgent }
         // A partially typed name isn't a mention until a member has been chosen.
         send.isEnabled = !body.isEmpty && !tooLarge && query == nil
@@ -209,10 +209,11 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         else if hasSuggestions && index < 0 { hint.stringValue = "멤버가 바뀌었습니다. ↑↓로 다시 선택" }
         else if hasSuggestions { hint.stringValue = "↑↓ 선택 \(index + 1)/\(matches.count) · Return 확정" }
         else if query != nil { hint.stringValue = people.isEmpty ? "다른 멤버 없음 · Esc 닫기" : "일치하는 멤버 없음 · Esc 닫기" }
-        else if editingAgentMention { hint.stringValue = "AI 호출은 새 답글에서만 가능합니다" }
+        else if editing && mentionsAgent { hint.stringValue = "AI 호출은 새 답글에서만 가능합니다" }
+        else if mentionsAgent { hint.stringValue = "AI 변경 제안은 확인 후 적용" }
         else { hint.stringValue = local ? "이 Mac에만 저장" : "⇧Return 줄바꿈" }
         // Even a query with zero matches needs space for its explanation.
-        needsHint = tooLarge || query != nil || editingAgentMention
+        needsHint = tooLarge || query != nil || mentionsAgent
         if suggestionCountChanged || hint.stringValue != previousHint {
             superview?.needsLayout = true
             needsLayout = true
@@ -339,7 +340,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         if let storage = input.textStorage {
             CommentDraft.mark(range, for: person.member.userID, revision: person.member.agentRevision, in: storage)
             // insertText notifies the delegate before the picked mention has its attributes.
-            if editing && person.member.isAgent { updateButtons() }
+            if person.member.isAgent { updateButtons() }
         }
         dismissSuggestions()
     }

@@ -59,21 +59,22 @@ func (s *server) agentRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer db.Close()
-	var runs []comments.Run
+	var activity comments.Activity
 	s.workspaceWrites.RLock()
 	revisions, err := s.runRevisions(r, ws.OrganizationID)
 	if err == nil {
-		runs, err = comments.ListRuns(r.Context(), db, current(r), doc, thread, revisions)
+		activity, err = comments.ListActivity(r.Context(), db, current(r), doc, thread, revisions)
 	}
 	s.workspaceWrites.RUnlock()
 	if err != nil {
 		readFault(w, r, err)
 		return
 	}
+	if s.session(w, r) != current(r) {
+		return
+	}
 	if _, ok := s.runWorkspace(w, r); ok {
-		writeJSON(w, 200, struct {
-			Runs []comments.Run `json:"runs"`
-		}{runs})
+		writeJSON(w, 200, activity)
 	}
 }
 

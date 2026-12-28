@@ -21,7 +21,7 @@ final class CommentHighlights {
         self.anchors = anchors
         byRow.removeAll(keepingCapacity: true)
         self.active = active
-        for (thread, anchor) in anchors where anchor.isValid {
+        for (thread, anchor) in anchors where anchor.isValid && anchor.emptyRow != true {
             for part in anchor.segments {
                 byRow[part.rowID, default: []].append((thread, part))
             }
@@ -62,6 +62,10 @@ final class CommentHighlights {
             } else {
                 // A resolved thread can be opened from history without a visible marker.
                 index = rows.firstIndex { workspace.ids[$0.id] == part.rowID }
+            }
+            if anchor.emptyRow == true {
+                guard let index, rows[index].text.isEmpty else { return nil }
+                return (index, NSRange(location: 0, length: 0))
             }
             guard let index, let range = part.range(in: workspace.commentText(rows[index])) else {
                 if requireAll { return nil }

@@ -36,6 +36,8 @@ type Segment struct {
 type Anchor struct {
 	Segments         []Segment `json:"segments"`
 	WithoutSelection bool      `json:"withoutSelection,omitzero"`
+	// Keep the display label nonempty so older readers can decode this event.
+	EmptyRow bool `json:"emptyRow,omitzero"`
 }
 
 // The first message's ID is the thread ID. Every reply or status change
@@ -53,6 +55,8 @@ type Post struct {
 	// Each picked occurrence is [UTF-16 start, UTF-16 length, index in Mentions].
 	MentionRanges  [][3]int          `json:"mentionRanges,omitempty"`
 	AgentRevisions map[string]string `json:"agentRevisions,omitempty"`
+	// Only clients that can review an exact proposal opt in to editing tools.
+	AgentEdits bool `json:"agentEdits,omitzero"`
 	// Set by the server only for generated replies.
 	IsAgent bool `json:"isAgent,omitzero"`
 }
@@ -69,6 +73,7 @@ type Page struct {
 	Events                []Event `json:"events"`
 	HasMore               bool    `json:"hasMore"`
 	SupportsAgents        bool    `json:"supportsAgents"`
+	SupportsAgentEdits    bool    `json:"supportsAgentEdits"`
 	SupportsMentionRanges bool    `json:"supportsMentionRanges"`
 }
 
@@ -101,6 +106,9 @@ func (p Post) Validate() error {
 	}
 	if len(p.Mentions) > 16 {
 		return ErrTooLarge
+	}
+	if p.AgentEdits && (p.IsAgent || p.TargetID != nil || len(p.AgentRevisions) == 0) {
+		return ErrInvalid
 	}
 	if len(p.AgentRevisions) > len(p.Mentions) ||
 		(len(p.AgentRevisions) > 0 && len(p.MentionRanges) == 0 && p.TargetID == nil) {
@@ -170,6 +178,13 @@ func (a Anchor) validate() error {
 	}
 	if len(a.Segments) > 64 {
 		return ErrTooLarge
+	}
+	if a.EmptyRow {
+		first := a.Segments[0]
+		if !a.WithoutSelection || len(a.Segments) != 1 || first.Start == nil || *first.Start != 0 ||
+			first.Quote != "빈 행" || first.Prefix != "" || first.Suffix != "" {
+			return ErrInvalid
+		}
 	}
 	remaining := maxText
 	seen := make(map[string]bool)

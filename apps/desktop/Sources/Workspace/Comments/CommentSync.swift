@@ -151,7 +151,7 @@ final class CommentSync {
                 return
             }
             do {
-                let seq = try await endpoint.submitComment(page.submission(operation))
+                let seq = try await endpoint.submitComment(operation, on: page)
                 guard seq > through else { throw SyncFailure.invalid }
                 receipt = seq
             } catch SyncFailure.rejected(403) {

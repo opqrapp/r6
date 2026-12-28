@@ -67,7 +67,8 @@ extension OutlineEditor {
     }
 
     private func visibleCommentPieces(for anchor: CommentAnchor, _ visit: (CommentPiece, RowLayout) -> Bool) {
-        guard let workspace, !restoringTree, composition.pending == nil, !hasMarkedText(), anchor.isValid else { return }
+        guard let workspace, !restoringTree, composition.pending == nil, !hasMarkedText(),
+              anchor.isValid, anchor.emptyRow != true else { return }
         let clip = visibleRect
         for row in visibleRows() where row.bottom > clip.minY && row.top < clip.maxY {
             guard let id = workspace.ids[row.id], let part = anchor.segments.first(where: { $0.rowID == id }) else {

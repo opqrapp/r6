@@ -115,6 +115,10 @@ extension WorkspaceWindow {
                 editor.findRanges = []
                 return true
             }
+            if target.range.length == 0 {
+                editor.findRanges = []
+                return true
+            }
             position = .init(row: target.row, ranges: [target.range])
         case .row, .attachment:
             if commit {

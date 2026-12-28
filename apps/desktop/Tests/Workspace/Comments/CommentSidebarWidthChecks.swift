@@ -46,9 +46,9 @@ func checkCommentSidebarWidth() {
     resize(180)
     precondition(panel.atEnd, "사이드바를 좁혀 줄 수가 늘면 마지막 답글이 계속 보여야 합니다.")
     guard let hint = composer.subviews.compactMap({ $0 as? NSTextField }).first(where: {
-        $0.stringValue == "⇧Return 줄바꿈"
-    }) else { preconditionFailure("에이전트 멘션 후 기본 입력 안내가 바뀌었습니다.") }
-    precondition(composer.hintRowHeight(for: composer.bounds.width) == 0)
+        $0.stringValue == "AI 변경 제안은 확인 후 적용"
+    }) else { preconditionFailure("에이전트 멘션 후 제안 확인 안내가 없습니다.") }
+    precondition(composer.hintRowHeight(for: composer.bounds.width) > 0)
     composer.restore(draft, reply: true, editing: true)
     panel.layoutSubtreeIfNeeded()
     precondition(hint.stringValue == "AI 호출은 새 답글에서만 가능합니다")
@@ -56,6 +56,7 @@ func checkCommentSidebarWidth() {
     precondition(panel.bounds.contains(composer.frame) && composer.bounds.contains(composer.send.frame))
     resize(400)
     precondition(composer.input.string == "@helper " && hint.frame.maxX <= composer.send.frame.minX)
+    checkProposalScroll(panel, rows: rows, replies: replies)
 
     let peer = CommentMember(userID: UUID().uuidString, email: "other@example.invalid")
     composer.setMembers([member, peer], userID: "local", local: false)
@@ -68,6 +69,30 @@ func checkCommentSidebarWidth() {
     let choices = composer.mentionChoices
     precondition(!choices.isEmpty && choices.allSatisfy { $0.frame.height > 0 && $0.frame.maxY <= field.minY })
     precondition(composer.bounds.contains(composer.send.frame))
+}
+
+@MainActor
+private func checkProposalScroll(_ panel: CommentPanel, rows: CommentRows, replies: [NSView]) {
+    func show(_ id: String, follow: Bool) -> NSView {
+        let proposal = CommentAgentProposal(id: id, messageID: UUID().uuidString, agentID: rows.userID,
+                                            name: "helper", preview: String(repeating: "계획 추가\n", count: 40),
+                                            destructive: false, base: UUID().uuidString)
+        let review = rows.proposal(proposal, controls: WorkspaceButton(), issue: nil)
+        panel.show("댓글", resolved: false, canEdit: true, error: nil, content: replies + [review],
+                   scrollToEnd: follow)
+        return review
+    }
+    let id = UUID().uuidString
+    let review = show(id, follow: true)
+    guard let list = review.enclosingScrollView?.documentView else { preconditionFailure() }
+    let top = list.convert(review.bounds, from: review).minY
+    precondition(!panel.atEnd && abs(panel.readingPosition - top) <= 16, "새 제안의 제목을 건너뛰었습니다.")
+    panel.restorePosition(.greatestFiniteMagnitude)
+    _ = show(id, follow: panel.atEnd)
+    precondition(panel.atEnd, "같은 제안의 상태 갱신으로 제목까지 되돌아갔습니다.")
+    panel.restorePosition(10)
+    _ = show(UUID().uuidString, follow: panel.atEnd)
+    precondition(abs(panel.readingPosition - 10) < 1, "제안 도착으로 이전 댓글을 읽던 위치가 바뀌었습니다.")
 }
 
 @MainActor

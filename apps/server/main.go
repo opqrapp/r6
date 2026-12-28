@@ -192,6 +192,8 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s.mux.HandleFunc("GET "+prefix+"members", s.members)
 	s.mux.HandleFunc("GET "+prefix+"agent-runs", s.agentRuns)
 	s.mux.HandleFunc("POST "+prefix+"agent-runs/{run}/retry", s.retryAgent)
+	s.mux.HandleFunc("POST "+prefix+"agent-runs/{run}/apply", s.decideAgent)
+	s.mux.HandleFunc("POST "+prefix+"agent-runs/{run}/reject", s.decideAgent)
 	s.mux.HandleFunc("GET "+prefix+"comments", s.pullComments)
 	s.mux.HandleFunc("POST "+prefix+"comments", s.postComment)
 	s.mux.HandleFunc("HEAD "+prefix+"changes", s.head)

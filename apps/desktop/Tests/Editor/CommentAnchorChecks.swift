@@ -149,6 +149,18 @@ func checkCommentAnchors() throws {
     precondition(view.currentRowCommentAnchor == nil)
     view.setSelectedRange(NSRange(location: 0, length: 1))
     precondition(view.selectedCommentAnchor == nil)
+    var empty = row("")
+    try view.loadWorkspace([empty])
+    let placeholder = CommentAnchor.blank(rowID: empty.id)
+    precondition(view.currentRowCommentAnchor == placeholder && view.hasCommentTarget(placeholder, requireAll: true))
+    precondition(view.revealComment(placeholder) && view.commentPosition(for: placeholder) == nil)
+    try view.loadWorkspace([row("")])
+    precondition(!view.hasCommentTarget(placeholder))
+    empty.content = [.init(type: .text, text: "빈 행")]
+    try view.loadWorkspace([empty])
+    view.setCommentHighlights(["blank": placeholder])
+    precondition(!view.hasCommentTarget(placeholder) && marker(0) == nil)
+    precondition(view.currentRowCommentAnchor?.emptyRow == nil && view.currentRowCommentAnchor?.quote == "빈 행")
     print("댓글 선택·한글 조합·첨부·겹침·클릭·행 이동·접기·실행 취소 검사 통과")
 }
 

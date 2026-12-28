@@ -387,7 +387,7 @@ final class CommentController: NSObject {
         guard !panel.isHidden else { return }
         let here = threads.filter { $0.documentID == document }
         let selected = here.first { $0.id == screen.threadID }
-        activity.observe(owner.canComment ? selected : nil, in: comments)
+        activity.observe(owner.canComment ? selected : nil, in: owner)
         let content = CommentContent(owner: owner, panel: panel, drafts: drafts, activity: activity)
         content.show(here: here, readError: warning ?? readError, scrollToEnd: scrollToEnd)
         popup.reposition()

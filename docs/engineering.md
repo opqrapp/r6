@@ -19,6 +19,7 @@
 | 탐색기와 워크스페이스 저장 | [사이드바](../apps/desktop/Sources/Workspace/Sidebar), [저장소](../apps/desktop/Sources/Workspace/Store) | [워크스페이스 검사](../apps/desktop/Tests/Workspace) |
 | 조직 관리와 멤버 권한 | [조직 패널과 계정 API](../apps/desktop/Sources/Workspace/Organizations), [서버 멤버십](../apps/server/internal/catalog/membership.go) | [패널 검사](../apps/desktop/Tests/Workspace/Organizations), [조직 권한 검사](../apps/server/organization_access_test.go) |
 | 선택 댓글과 멘션 | [인용 위치와 강조](../apps/desktop/Sources/Editor/Comments), [댓글 패널과 동기화](../apps/desktop/Sources/Workspace/Comments), [서버 댓글 이력](../apps/server/internal/comments) | [인용 검사](../apps/desktop/Tests/Editor/CommentAnchorChecks.swift), [대화와 공유 검사](../apps/desktop/Tests/Workspace/Comments) |
+| 댓글로 아웃라인과 파일 편집 | [변경안 검토](../apps/desktop/Sources/Workspace/Comments/UI/CommentAgentActivity.swift), [모델 도구](../apps/server/internal/agents/edits.go), [변경안 생성](../apps/server/agent_plan.go), [승인과 저장](../apps/server/agent_decision.go) | [댓글 전송과 변경안](../apps/desktop/Tests/Workspace/Comments/CommentAgentProposalChecks.swift), [승인 후 동기화](../apps/server/agent_decision_test.go), [권한 변경과 충돌](../apps/server/agent_protection_test.go) |
 
 ## 파일을 나눌 때
 

@@ -15,10 +15,12 @@ type Message struct {
 }
 
 type Discussion struct {
-	Selection string    `json:"selection,omitempty"`
-	History   []Message `json:"history"`
-	Request   string    `json:"request"`
-	Cursor    string    `json:"-"`
+	Selection         string    `json:"selection,omitempty"`
+	History           []Message `json:"history"`
+	Request           string    `json:"request"`
+	Cursor            string    `json:"-"`
+	AgentEdits        bool      `json:"-"`
+	SelectionSegments []Segment `json:"-"`
 }
 
 // Read only the initiating message and live text in this thread. Never reveal
@@ -28,10 +30,11 @@ func (r Run) Discussion(ctx context.Context, tx *sql.Tx) (Discussion, error) {
 	var raw []byte
 	var hidden bool
 	err := tx.QueryRowContext(ctx, `SELECT root.payload,json_extract(m.payload,'$.body'),
+		coalesce(json_extract(m.payload,'$.agentEdits'),0),
 		EXISTS(SELECT 1 FROM projected_comments p WHERE p.source_seq=root.seq AND p.anchor_visible=0)
 		FROM agent_runs j JOIN comment_events m ON m.id=j.message
 		JOIN comment_events root ON root.id=j.thread
-		WHERE j.id=? AND j.status='running' AND root.document=j.document AND m.thread=root.id`, r.ID).Scan(&raw, &d.Request, &hidden)
+		WHERE j.id=? AND j.status='running' AND root.document=j.document AND m.thread=root.id`, r.ID).Scan(&raw, &d.Request, &d.AgentEdits, &hidden)
 	if err != nil {
 		return d, err
 	}
@@ -39,8 +42,11 @@ func (r Run) Discussion(ctx context.Context, tx *sql.Tx) (Discussion, error) {
 	if err := json.Unmarshal(raw, &root); err != nil || root.Anchor == nil || len(root.Anchor.Segments) == 0 {
 		return d, ErrInvalid
 	}
+	d.AgentEdits = d.AgentEdits && !hidden
 	if root.Anchor.WithoutSelection {
 		d.Cursor = root.Anchor.Segments[0].RowID
+	} else if d.AgentEdits {
+		d.SelectionSegments = root.Anchor.Segments
 	} else if !hidden {
 		var selections []string
 		for _, segment := range root.Anchor.Segments {
