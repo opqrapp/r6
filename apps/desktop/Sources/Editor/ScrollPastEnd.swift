@@ -1,6 +1,17 @@
 import AppKit
 
 extension OutlineEditor {
+    override func adjustScroll(_ newVisible: NSRect) -> NSRect {
+        var adjusted = super.adjustScroll(newVisible)
+        // On short documents TextKit can snap past the end and jump back on the next edit.
+        // Leave long jumps to TextKit while it replaces estimated paragraph heights.
+        let limit = max(bounds.minY, bounds.maxY - adjusted.height)
+        if adjusted.minY > limit, textBottom <= adjusted.height {
+            adjusted.origin.y = limit
+        }
+        return adjusted
+    }
+
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
         guard superview is NSClipView else { return }

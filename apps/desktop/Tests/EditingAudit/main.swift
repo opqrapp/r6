@@ -41,6 +41,8 @@ final class AuditEditor: OutlineEditor {
 
 let app = NSApplication.shared
 try registerEditorTestFonts()
+// A previous interrupted font-size test can leave this executable's defaults changed.
+AppSettings.editorFont = EditorFont()
 app.setActivationPolicy(.prohibited)
 let frame = NSRect(x: 0, y: 0, width: 760, height: 640)
 let window = AuditWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)

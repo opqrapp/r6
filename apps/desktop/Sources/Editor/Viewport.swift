@@ -167,7 +167,12 @@ extension OutlineEditor {
                                             effectiveRange: nil) as? NSParagraphStyle else { return }
         // The preceding line can be a tall heading or a code block with its own gap.
         let gap = extra.typographicBounds.minY - previous.typographicBounds.maxY
-        guard gap < style.paragraphSpacing - 0.5 else { return }
+        // After a font change the empty row can inherit the code block's fixed height
+        // even though the paragraph gap is already correct.
+        let afterCode = lines.count > 1 && lines[lines.count - 2].controls.style == .code
+        let expectedHeight = paragraphFonts.minimumLineHeight(for: lines[lines.count - 1].controls.style)
+        let wrongHeight = afterCode && abs(extra.typographicBounds.height - expectedHeight) > 0.5
+        guard gap < style.paragraphSpacing - 0.5 || wrongHeight else { return }
 
         // Only follow a caret that was fully visible before the paragraph gap was restored.
         let visible = visibleRect
