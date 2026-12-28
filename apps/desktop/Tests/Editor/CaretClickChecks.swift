@@ -12,11 +12,9 @@ func checkCaretClicks(in view: OutlineEditor, window: CaretWindow, layer: CALaye
                            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
     }
 
-    func clickEnd(of line: Int) {
-        window.displayIfNeeded()
-        let row = view.visibleRows().first { $0.index == line }!
-        let point = NSPoint(x: row.first.maxX + 13, y: row.first.midY)
-        let target = NSRange(location: NSMaxRange(view.textRange(line...line)), length: 0)
+    func click(at point: NSPoint, expecting index: Int) {
+        let target = NSRange(location: index, length: 0)
+        let previous = effect()
         let down = event(.leftMouseDown, at: point)
         window.pendingMouseUp = event(.leftMouseUp, at: point)
         view.mouseDown(with: down)
@@ -27,7 +25,29 @@ func checkCaretClicks(in view: OutlineEditor, window: CaretWindow, layer: CALaye
         let group = effect()
         precondition((group != nil) == view.motionEnabled)
         precondition(layer.animationKeys()?.contains { $0.hasPrefix("r6.caret.") } != true)
-        if let group { checkStretch(group) }
+        if let group {
+            precondition(group !== previous)
+            checkStretch(group)
+        }
+    }
+
+    func clickEnd(of line: Int) {
+        window.displayIfNeeded()
+        let row = view.visibleRows().first { $0.index == line }!
+        let point = NSPoint(x: row.first.maxX + 13, y: row.first.midY)
+        click(at: point, expecting: NSMaxRange(view.textRange(line...line)))
+    }
+
+    func clickBelowCenter(at index: Int) {
+        window.displayIfNeeded()
+        let rect = view.commentRect(for: NSRange(location: index, length: 1))!
+        let pixel = 1 / window.backingScaleFactor
+        let x = rect.minX + rect.width / 4
+        let point = NSPoint(x: x, y: rect.midY + pixel)
+        click(at: point, expecting: index)
+        click(at: point, expecting: index)
+        view.cancelCaretClick()
+        click(at: NSPoint(x: x, y: rect.maxY - pixel), expecting: index)
     }
 
     func checkStretch(_ group: CAAnimationGroup) {
@@ -50,9 +70,9 @@ func checkCaretClicks(in view: OutlineEditor, window: CaretWindow, layer: CALaye
     }
 
     clickEnd(of: 1)
-    let first = effect()
+    clickBelowCenter(at: 1)
+    clickBelowCenter(at: view.lines[1].start + 1)
     clickEnd(of: 0)
-    precondition(first == nil || effect() !== first)
     view.insertText("A", replacementRange: here)
     precondition(effect() == nil && view.string.contains("A\n"))
     clickEnd(of: 1)
@@ -73,4 +93,13 @@ func checkCaretClicks(in view: OutlineEditor, window: CaretWindow, layer: CALaye
     defer { view.allowsMotion = previous }
     view.allowsMotion = false
     clickEnd(of: 0)
+    clickEnd(of: 0)
+
+    view.selectAll(nil)
+    view.insertText(String(repeating: "가나다라마", count: 16), replacementRange: here)
+    window.displayIfNeeded()
+    let row = view.visibleRows()[0]
+    precondition(row.first.midY < row.last.midY)
+    let secondLine = row.fragment!.textLineFragments[1]
+    clickBelowCenter(at: secondLine.characterRange.location + 1)
 }
