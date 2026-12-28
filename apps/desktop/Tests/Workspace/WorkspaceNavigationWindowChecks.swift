@@ -26,8 +26,16 @@ func checkWorkspaceNavigationWindow() async throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
     try await checkEntryNameEditing(directory)
-    try await checkFindPanel(directory)
-    try await checkDetachedFindPanel(directory)
+    do {
+        let activation = NSApp.activationPolicy()
+        guard NSApp.setActivationPolicy(.accessory) else {
+            throw WorkspaceIssue("검색 클릭 검사용 앱을 활성화할 수 없습니다.")
+        }
+        defer { NSApp.setActivationPolicy(activation) }
+        NSApp.finishLaunching()
+        try await checkFindPanel(directory)
+        try await checkDetachedFindPanel(directory)
+    }
     let url = directory.appendingPathComponent("출시.r6workspace")
     let store = try WorkspaceStore(url: url, create: true)
     defer { clearNavigationHistory(store) }

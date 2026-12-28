@@ -2,8 +2,29 @@ import AppKit
 
 /// Exercise NSTableView's clickedRow and action. Opening runs on the next main-actor turn.
 @MainActor
-func clickFindResult(_ list: FindList, row: Int) throws {
+func clickFindResult(_ owner: WorkspaceWindow, row: Int) async throws {
+    let list = owner.panel.find.list
     guard let window = list.window, list.items.indices.contains(row) else { throw SyncFailure.invalid }
+    let document = list.items[row].item.id.documentID
+    let previous = NSWorkspace.shared.frontmostApplication
+    let process = ProcessInfo.processInfo.processIdentifier
+    defer {
+        if let previous, previous.processIdentifier != process,
+           NSWorkspace.shared.frontmostApplication?.processIdentifier == process {
+            previous.activate()
+        }
+    }
+    NSApp.activate(ignoringOtherApps: true)
+    window.makeKeyAndOrderFront(nil)
+    let deadline = Date(timeIntervalSinceNow: 2)
+    while Date() < deadline, !NSApp.isActive || !window.isKeyWindow {
+        guard let event = NSApp.nextEvent(matching: .appKitDefined, until: deadline, inMode: .default, dequeue: true)
+        else { break }
+        NSApp.sendEvent(event)
+    }
+    guard NSApp.isActive, window.isKeyWindow else {
+        throw WorkspaceIssue("검색 결과를 클릭할 검사 창이 활성화되지 않았습니다.")
+    }
     window.contentView?.layoutSubtreeIfNeeded()
     list.scrollRowToVisible(row)
     window.displayIfNeeded()
@@ -19,6 +40,10 @@ func clickFindResult(_ list: FindList, row: Int) throws {
     let down = event(.leftMouseDown)
     window.postEvent(event(.leftMouseUp), atStart: true)
     list.mouseDown(with: down)
+    guard list.selectedRow == row else {
+        throw WorkspaceIssue("검색 결과의 \(row + 1)번째 행을 클릭했지만 선택되지 않았습니다.")
+    }
+    try await waitForFind { owner.currentID == document && window.firstResponder === owner.editor }
 }
 
 @MainActor

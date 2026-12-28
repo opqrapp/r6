@@ -99,15 +99,15 @@ func checkFindPanel(_ directory: URL) async throws {
     precondition(owner.panel.isSearching && window.firstResponder === input)
     precondition(input.string.isEmpty && find.search.stringValue.isEmpty && clearButton.isHidden)
     precondition(find.header.currentOnly && find.header.targetType == .body && find.header.options.regex)
-    type("발표 5")
+    type("발표 40")
     try await checkNoMatches(.unfiltered)
     precondition(!clearButton.isHidden)
     recovery.performClick(nil)
     try await checkNoMatches(.everywhere)
-    precondition(find.header.currentOnly && input.string == "발표 5")
+    precondition(find.header.currentOnly && input.string == "발표 40")
     recovery.performClick(nil)
     try await waitForFind { list.items.count == 1 && !find.header.currentOnly }
-    precondition(list.selected?.item.id.documentID == entries[4].id && owner.currentID == entries[4].id)
+    precondition(list.selected?.item.id.documentID == entries[39].id && owner.currentID == entries[39].id)
     type("문서")
     try await checkNoMatches(.clear)
     type("발표")
@@ -216,8 +216,7 @@ func checkFindPanel(_ directory: URL) async throws {
 
     // Clicking a distant row must retain the original ranking and the scrolled list.
     let clicked = results.lastIndex { $0.item.id.documentID != entries[4].id }!
-    try clickFindResult(list, row: clicked)
-    try await waitForFind { owner.currentID == results[clicked].item.id.documentID && window.firstResponder === owner.editor }
+    try await clickFindResult(owner, row: clicked)
     precondition(list.visibleRect.minY > 0 && owner.paneLayout.previewTabID == nil)
     checkFindRefocus(owner, query: "발표", hits: results, row: clicked)
     precondition(find.header.options.wholeWord && find.recent.first?.options.wholeWord == true)

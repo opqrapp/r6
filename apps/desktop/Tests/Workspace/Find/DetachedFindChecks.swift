@@ -48,8 +48,7 @@ func checkDetachedFindPanel(_ directory: URL) async throws {
         throw WorkspaceIssue("목록 클릭 전에 다른 창의 문서가 열렸습니다.")
     }
 
-    try clickFindResult(list, row: 2)
-    try await waitForFind { owner.currentID == target.id && window.firstResponder === owner.editor }
+    try await clickFindResult(owner, row: 2)
     let layout = owner.paneLayout
     let caret = NSRange(location: (text as NSString).range(of: query, options: .backwards).location, length: 0)
     guard let editor = owner.editor, editor !== source, owner.current === session,

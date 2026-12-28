@@ -89,6 +89,7 @@ private func checkSplitSessionRestoration() throws {
     owner.window?.setContentSize(NSSize(width: 1_200, height: 800))
     owner.window?.contentView?.layoutSubtreeIfNeeded()
     try owner.openPaneTab(other.id)
+    let otherTab = owner.paneLayout.activeTab!.id
     try owner.openPaneTab(note.id)
     let left = owner.paneLayout.activeTab!.id
     owner.editor!.setSelectedRange(NSRange(location: 1, length: 0))
@@ -98,9 +99,18 @@ private func checkSplitSessionRestoration() throws {
     owner.editor!.focus(on: 1)
     owner.editor!.setSelectedRange(NSRange(location: 2, length: 0))
     let layout = owner.paneLayout
+    let originalGroup = layout.group(for: left)!
+    let originalIndex = originalGroup.tabs.firstIndex { $0.id == left }!
+    precondition(originalGroup.lastOpened == otherTab)
+
+    // Reopening restores the tab at its old position and makes it the last opened in its pane.
+    var reopenedLayout = layout
+    precondition(reopenedLayout.closeTab(left))
+    precondition(reopenedLayout.newTab(left, in: originalGroup.id, at: originalIndex))
+    precondition(reopenedLayout.selectTab(right))
 
     func checkPositions(in window: WorkspaceWindow) {
-        precondition(window.paneLayout == layout && window.panes.sessions.count == 2)
+        precondition(window.paneLayout == reopenedLayout && window.panes.sessions.count == 2)
         let first = window.panes.contents[left]!, second = window.panes.contents[right]!
         precondition(first.session === second.session && first.session.editors.count == 2)
         precondition(first.editor.string == "회의\n후속" && first.editor.selectedRange().location == 1)
@@ -113,6 +123,8 @@ private func checkSplitSessionRestoration() throws {
     precondition(owner.currentID == other.id && owner.panes.sessions.count == 1)
     try owner.reopenPanes()
     try owner.reopenPanes()
+    precondition(owner.paneLayout.tabIDs == layout.tabIDs)
+    precondition(owner.paneLayout.group(originalGroup.id)?.lastOpened == left)
     checkPositions(in: owner)
     try owner.saveForClose()
     owner.close()
