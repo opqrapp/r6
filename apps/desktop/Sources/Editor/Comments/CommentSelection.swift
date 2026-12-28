@@ -52,6 +52,7 @@ extension OutlineEditor {
     func revealComment(_ anchor: CommentAnchor) -> Bool {
         finishComposition()
         guard let target = commentHighlights.target(for: anchor, in: self) else { return false }
+        showCompletedTarget(at: target.row)
         let caret = Selection(outline.rows[target.row].id, target.range.location)
         stopMotion()
         if visibleIndex(ofID: caret.first) == nil {

@@ -3,7 +3,14 @@ import AppKit
 extension OutlineEditor {
     struct BranchVisibility {
         fileprivate(set) var folded: Set<UInt64> = []
+        var hidesCompletedRows = false
+        var completionScopeIsEmpty = false
         fileprivate var focusPath: [(id: UInt64, wasFolded: Bool)] = []
+
+        mutating func restoreBranches(from source: Self) {
+            folded = source.folded
+            focusPath = source.focusPath
+        }
 
         mutating func copyFold(from source: UInt64, to copy: UInt64) {
             if folded.contains(source) { folded.insert(copy) }
@@ -45,7 +52,8 @@ extension OutlineEditor {
     var focusID: UInt64? { visibility.focusPath.last?.id }
 
     var focusedWorkspaceRow: WorkspaceRow? {
-        focusID == nil ? nil : workspaceRow(at: lines[0].row)
+        guard let focusID, let index = outline.rows.index(ofID: focusID) else { return nil }
+        return workspaceRow(at: index)
     }
 
     var focusedPath: [WorkspaceRow] {
@@ -71,6 +79,7 @@ extension OutlineEditor {
         guard let workspace, let row = outline.rows.firstIndex(where: { workspace.ids[$0.id] == rowID }) else {
             throw WorkspaceIssue("이 문서에서 해당 행을 찾을 수 없습니다.")
         }
+        showCompletedTarget(at: row)
         visibility.leaveAllFocus()
         focus(on: row)
         assert(workspaceRowID == rowID)
@@ -99,6 +108,7 @@ extension OutlineEditor {
 
     func reveal(_ id: UInt64) {
         guard !visibility.folded.isEmpty, let index = outline.rows.index(ofID: id) else { return }
+        if hidesCompletedRows, completedBranch(containing: index) != nil { return }
         var depth = outline.rows[index].depth
         for row in outline.rows[..<index].reversed() {
             if depth == 0 { break }
@@ -130,15 +140,20 @@ extension OutlineEditor {
     // An explicit selection can still merge the titles of two branches.
     func protectRemovedParent(at row: Int, in tree: Outline) -> Bool {
         let id = outline.rows[row].id
-        guard visibility.folded.contains(id), selectedRanges.count == 1, selectedRange().length == 0,
-              tree.rows.index(ofID: id) == nil,
+        let folded = visibility.folded.contains(id)
+        guard hidesCompletedRows || folded, tree.rows.index(ofID: id) == nil else { return false }
+        if hidesCompletedRows && protectCompletedRows(in: row...(branch(row).upperBound - 1)) { return true }
+        guard folded, selectedRanges.count == 1, selectedRange().length == 0,
               let index = lines.index(ofRow: row) else { return false }
         return protectFoldedChildren(of: lines[index])
     }
 
     func protect(_ range: NSRange) -> Bool {
-        let first = line(at: range.location)
-        guard first < line(at: NSMaxRange(range)) else { return false }
+        let first = line(at: range.location), last = line(at: NSMaxRange(range))
+        guard first < last else { return false }
+        if hidesCompletedRows, protectCompletedRows(in: lines[first].row...(branch(lines[last].row).upperBound - 1)) {
+            return true
+        }
         if protectFoldedChildren(in: range) { return true }
         if outline.rows[lines[first].row].id == focusID {
             warnMoveOutsideFocus()
@@ -167,6 +182,7 @@ extension OutlineEditor {
 
     // The same document was reloaded. Only workspace IDs survive the new outline.
     func restoreAfterRefresh(from old: OutlineEditor, row: Int, selection: Selection) {
+        visibility.hidesCompletedRows = old.hidesCompletedRows
         let caret = restoreVisibility(old.branchState, at: row, selection: selection)
         present(outline, at: caret, scrollToCaret: false)
     }
@@ -182,11 +198,11 @@ extension OutlineEditor {
         previous.leaveAllFocus()
         return BranchState(folds: Set(previous.folded.compactMap { workspace?.ids[$0] }),
                            focus: focusID.flatMap { workspace?.ids[$0] },
-                           collapsed: lines.first?.controls.collapsed == true)
+                           collapsed: focusID.map(visibility.folded.contains) == true)
     }
 
     func restoreVisibility(_ previous: BranchState, at row: Int, selection: Selection) -> Selection {
-        visibility = BranchVisibility()
+        visibility.restoreBranches(from: BranchVisibility())
         guard let ids = workspace?.ids, previous.focus != nil || !previous.folds.isEmpty else {
             return selection
         }

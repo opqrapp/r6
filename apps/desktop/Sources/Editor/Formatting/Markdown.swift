@@ -52,7 +52,7 @@ extension OutlineEditor {
 
     func changeStyle(_ style: RowStyle, at row: Int, removing prefix: Range<String.Index>? = nil,
                      scrollToCaret: Bool = true) {
-        guard isEditable, composition.pending == nil, !hasMarkedText() else { return }
+        guard canEditVisibleRows, composition.pending == nil, !hasMarkedText() else { return }
         do {
             let tree = try outline.copying()
             let original = outline.rows[row]

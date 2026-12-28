@@ -12,6 +12,7 @@ private func checkRows(_ rows: OutlineRows, against model: [Row]) {
     precondition(rows.hasCode == !code.isEmpty && rows.codeIndices() == code)
     let numbered = model.indices.filter { model[$0].style == .numbered }
     precondition(rows.numberedCount == numbered.count && rows.numberedIndices() == numbered)
+    precondition(rows.hasChecked == model.contains { $0.style == .checked })
     precondition(rows.index(ofID: 0) == nil && rows.index(ofID: .max) == nil)
     precondition(rows.index(atUTF16: -1) == 0)
     for index in [0, model.count / 2, model.count] {
@@ -126,7 +127,7 @@ func checkOutlineRows() {
         return Row(id: UInt64(index + 1), depth: depth, text: "")
     }
     rows.replaceSubrange(0..<0, with: model)
-    for style in [RowStyle.code, .numbered, .normal] {
+    for style in [RowStyle.code, .numbered, .checked, .normal] {
         let text = style == .code ? "👩🏽‍💻\u{2028}끝" : ""
         model[64].style = style
         model[64].text = text

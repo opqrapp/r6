@@ -22,6 +22,8 @@ class OutlineEditor: NSTextView {
     }
     var onWorkspaceChange: ((WorkspaceChange) -> Void)?
     var onFocusChange: (() -> Void)?
+    var onCompletionVisibilityChange: (() -> Void)?
+    private var presentedFocusID: UInt64?
     var onCreatePage: ((NSRange) -> Void)? {
         didSet { if onCreatePage == nil { pageCommand = nil } }
     }
@@ -168,6 +170,7 @@ class OutlineEditor: NSTextView {
         sharedUndo = source.sharedUndo
         isEditable = source.isEditable
         visibility = source.visibility
+        presentedFocusID = source.presentedFocusID
         let range = source.selectedRange()
         let endpoint = source.selectingUp == true ? range.location : NSMaxRange(range)
         let line = source.lines[source.line(at: endpoint)]
@@ -251,8 +254,8 @@ class OutlineEditor: NSTextView {
         typingEnd = nil
         let previous = outline
         let oldLines = lines
-        // Explicit navigation already changed the path. Undo can still change it in scope().
-        let previousFocus = oldLines[0].controls.focused ? previous.rows[oldLines[0].row].id : nil
+        let previousFocus = presentedFocusID
+        let previousEmpty = completionScopeIsEmpty, previousInherited = focusHasCompletedAncestor
         let branches = content == nil ? nil : branchState
         outline = new
         var caret = selection
@@ -262,14 +265,10 @@ class OutlineEditor: NSTextView {
             caret = restoreVisibility(branches, at: row, selection: selection)
         }
         let range = scope(containing: caret)
-        let base = new.rows[range.lowerBound].depth
-        reveal(caret.first)
-        if caret.last != caret.first { reveal(caret.last) }
-        for part in caret.additional {
-            reveal(part.first)
-            if part.last != part.first { reveal(part.last) }
-        }
-        (lines, deepestLevel) = visibleLines(in: range, base: base)
+        (lines, deepestLevel) = projectLines(in: range, selection: caret)
+        caret = fitCompletionSelection(caret)
+        presentedFocusID = focusID
+        let base = new.rows[lines[0].row].depth
         let update = paragraphs(reusing: reuse, previous: previous, oldLines: oldLines, base: base)
         // AppKit briefly puts the insertion point at the end while replacing the document.
         styledWidth = bounds.width
@@ -278,6 +277,9 @@ class OutlineEditor: NSTextView {
             restoringTree = false
             selectionTools?.schedule()
             invalidatePeerOverlays()
+            if previousEmpty != completionScopeIsEmpty || previousInherited != focusHasCompletedAncestor {
+                onCompletionVisibilityChange?()
+            }
             if previousFocus != focusID { onFocusChange?() }
         }
         // TextKit lays out the final empty paragraph using typing attributes.

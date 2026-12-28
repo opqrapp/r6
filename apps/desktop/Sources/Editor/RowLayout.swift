@@ -8,6 +8,7 @@ struct RowLayout {
         let focused: Bool
         let style: RowStyle
         let number: Int
+        var inheritedCompletion = false
     }
 
     let index: Int
@@ -78,6 +79,13 @@ struct RowLayout {
     }
 
     func drawControls(showLinks: Bool = true) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.drawWithCompletionOpacity(controls.inheritedCompletion) {
+            drawRowControls(showLinks: showLinks)
+        }
+    }
+
+    private func drawRowControls(showLinks: Bool) {
         if controls.style == .code { drawCodeBlock() }
         else if showLinks, let fragment {
             for line in fragment.textLineFragments {
@@ -104,6 +112,19 @@ struct RowLayout {
     }
 }
 
+private extension CGContext {
+    func drawWithCompletionOpacity(_ inheritedCompletion: Bool, _ draw: () -> Void) {
+        guard inheritedCompletion else {
+            draw()
+            return
+        }
+        saveGState()
+        defer { restoreGState() }
+        setAlpha(0.72)
+        draw()
+    }
+}
+
 extension OutlineEditor: NSTextLayoutManagerDelegate {
     nonisolated func textLayoutManager(_ manager: NSTextLayoutManager, textLayoutFragmentFor location: any NSTextLocation,
                                        in element: NSTextElement) -> NSTextLayoutFragment {
@@ -121,24 +142,31 @@ final class OutlineFragment: NSTextLayoutFragment {
         return super.renderingSurfaceBounds.union(controls)
     }
 
-    func drawText(at point: CGPoint, in context: CGContext) {
-        super.draw(at: point, in: context)
+    func drawText(at point: CGPoint, in context: CGContext, inheritedCompletion: Bool = false) {
+        context.drawWithCompletionOpacity(inheritedCompletion) {
+            super.draw(at: point, in: context)
+        }
     }
 
     override func draw(at point: CGPoint, in context: CGContext) {
-        // Keep code backgrounds below the glyphs, including during selection.
-        defer { super.draw(at: point, in: context) }
-        guard Thread.isMainThread else { return }
+        guard Thread.isMainThread else {
+            drawText(at: point, in: context)
+            return
+        }
         context.saveGState()
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
         // AppKit's draw override is nonisolated. Only borrow this fragment synchronously on the main thread.
         nonisolated(unsafe) let fragment = self
-        MainActor.assumeIsolated {
-            guard let editor = fragment.textLayoutManager?.delegate as? OutlineEditor else { return }
-            editor.drawControls(for: editor.rows(in: fragment), at: point)
+        let inheritedCompletion = MainActor.assumeIsolated {
+            guard let editor = fragment.textLayoutManager?.delegate as? OutlineEditor else { return false }
+            let rows = editor.rows(in: fragment)
+            editor.drawControls(for: rows, at: point)
+            return rows.first?.controls.inheritedCompletion == true
         }
         NSGraphicsContext.restoreGraphicsState()
         context.restoreGState()
+        // Keep code backgrounds below the glyphs, including during selection.
+        drawText(at: point, in: context, inheritedCompletion: inheritedCompletion)
     }
 }

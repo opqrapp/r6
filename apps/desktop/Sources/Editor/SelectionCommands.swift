@@ -196,7 +196,7 @@ extension OutlineEditor {
 
     private func changeCase(_ transform: (String) -> String, _ action: () -> Void) {
         finishComposition()
-        guard isEditable, !isOutlineMode, let storage = textStorage else { return }
+        guard canEditVisibleRows, !isOutlineMode, let storage = textStorage else { return }
         var targets = selectedRanges.map(\.rangeValue)
         if targets.count == 1, let caret = targets.first, caret.length == 0 {
             guard let workspace else { return action() }
