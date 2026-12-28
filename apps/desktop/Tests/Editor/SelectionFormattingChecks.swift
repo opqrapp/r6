@@ -55,7 +55,8 @@ func checkSelectionFormatting() throws {
     try SelectionFormatting(editor)!.applying(.link, to: editor, href: "https://example.org/notes")
     let runs = editor.outline.rows[0].runs
     let attrs = editor.textStorage!.attributes(at: emoji.location, effectiveRange: nil)
-    precondition(attrs[.obliqueness] != nil && attrs[.backgroundColor] != nil && attrs[.underlineStyle] != nil)
+    precondition(attrs[.obliqueness] != nil && attrs[.backgroundColor] != nil)
+    precondition(attrs[.underlineStyle] == nil && attrs[.foregroundColor] as? NSColor == NSColor.linkColor)
     precondition(runs.count == 1 && editor.string == "앞 👩🏽‍💻 뒤")
     type("교체")
     precondition(editor.outline.rows[0].runs.isEmpty)
@@ -140,7 +141,56 @@ private func checkFormatBar() throws {
     click("apply")
     precondition(!bar.editingLink && bar.rowsOpen && view.selectedRange() == range)
     precondition(view.outline.rows[0].runs.first?.style.href == "https://example.org")
+    click("link")
+    let unlink = button("unlink", in: bar)!
+    precondition(unlink.toolTip == "링크 해제")
+    click("unlink")
+    precondition(view.outline.rows[0].runs.first?.style.href == nil && view.selectedRange() == range)
     view.setSelectedRange(NSRange(location: 0, length: 0))
     controller.reposition()
     precondition(controller.isHidden && !bar.rowsOpen)
+
+    let address = "https://example.org/notes"
+    let destination = "https://other.example.org"
+    let sentence = "📎 참조 (\(address))."
+    try view.loadWorkspace([WorkspaceRow(depth: 0, content: [.init(type: .text, text: sentence)])])
+    view.setSelectedRange((sentence as NSString).range(of: "https://example.org"))
+    view.textLayoutManager?.textViewportLayoutController.layoutViewport()
+    controller.reposition()
+    click("link")
+    precondition(bar.linkField.currentEditor()?.string == "" && unlink.isHidden)
+    bar.linkField.currentEditor()?.string = destination
+    click("apply")
+    click("link")
+    precondition(unlink.toolTip?.contains(address) == true)
+    click("unlink")
+
+    let entire = (sentence as NSString).range(of: address)
+    view.setSelectedRange(entire)
+    controller.reposition()
+    click("link")
+    let field = bar.linkField.currentEditor() as! NSTextView
+    precondition(field.string == address && unlink.isHidden)
+    field.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0),
+                        replacementRange: NSRange(location: address.utf16.count, length: 0))
+    precondition(field.hasMarkedText())
+    click("apply")
+    precondition(bar.editingLink && view.outline.rows[0].runs.isEmpty)
+    field.unmarkText()
+    field.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    precondition(!bar.editingLink && host.firstResponder === view && view.selectedRange() == entire)
+    precondition(view.outline.rows[0].runs.isEmpty && view.string == sentence)
+
+    click("link")
+    bar.linkField.currentEditor()?.string = destination
+    click("apply")
+    precondition(view.outline.rows[0].runs == [InlineRun(range: entire, style: InlineStyle(href: destination))])
+    click("link")
+    precondition(bar.linkField.currentEditor()?.string == destination && !unlink.isHidden)
+    precondition(unlink.toolTip?.contains(address) == true && unlink.accessibilityLabel() == unlink.toolTip)
+    click("unlink")
+    precondition(view.outline.rows[0].runs.isEmpty && view.selectedRange() == entire)
+    click("link")
+    precondition(bar.linkField.currentEditor()?.string == address && unlink.isHidden)
+    click("back")
 }

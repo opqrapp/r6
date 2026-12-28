@@ -1,0 +1,99 @@
+import AppKit
+
+@MainActor
+func checkEditorWebLinks() throws {
+    let storage = editor.textStorage!
+    let base = "https://example.com"
+    let url = base + "/docs"
+    func link(_ index: Int) -> String? {
+        storage.attribute(.webLink, at: index, effectiveRange: nil) as? String
+    }
+    func buttons() -> [WebLinkButton] {
+        editor.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        var result: [WebLinkButton] = []
+        for row in editor.visibleRows() {
+            guard let fragment = row.fragment else { continue }
+            for line in fragment.textLineFragments {
+                line.enumerateWebLinkButtons(at: row.origin) { result.append($0) }
+            }
+        }
+        return result
+    }
+    try editor.load(Outline().data())
+    type("https://e")
+    precondition(link(0) == nil)
+    type("xample.com")
+    precondition(link(0) == base && buttons().map(\.href) == [base])
+    type("/docs")
+    precondition(link(0) == url && editor.outline.rows[0].runs.isEmpty)
+    precondition(editor.selectedRange() == NSRange(location: url.utf16.count, length: 0))
+    editor.undo(nil)
+    precondition(editor.string == base && link(0) == base)
+    editor.redo(nil)
+    precondition(editor.string == url && link(0) == url)
+    let data = try editor.fileData()
+    let saved = try Outline(data: data)
+    precondition(saved.rows[0].text == url && saved.rows[0].runs.isEmpty)
+    try editor.load(data)
+    precondition(link(0) == url)
+    editor.selectAll(nil)
+    editor.copy(nil)
+    precondition(editor.editingPasteboard.string(forType: .string) == url)
+
+    try editor.load(Outline().data())
+    type("참조 ().")
+    let start = "참조 (".utf16.count
+    editor.setSelectedRange(NSRange(location: start, length: 0))
+    editor.paste(nil)
+    let end = start.advanced(by: url.utf16.count)
+    precondition(editor.string == "참조 (\(url))." && link(start) == url && link(end) == nil)
+    precondition(storage.attribute(.kern, at: end.advanced(by: -1), effectiveRange: nil) != nil)
+    let button = buttons().first!
+    let target = NSPoint(x: button.frame.midX, y: button.frame.midY)
+    precondition(editor.webLinkButton(at: target)?.href == url)
+    let first = editor.commentRect(for: NSRange(location: start, length: 1))!
+    let textPoint = NSPoint(x: first.midX, y: first.midY)
+    precondition(editor.webLinkButton(at: textPoint) == nil && editor.webLink(at: textPoint)?.absoluteString == url)
+    let punctuation = editor.commentRect(for: NSRange(location: end, length: 1))!
+    precondition(button.frame.maxX <= punctuation.minX + 2)
+    let caret = editor.webLinkCaret(editor.presenceCaret(at: end)!, at: end)
+    precondition(abs(caret.minX - button.frame.minX) <= 2)
+    editor.moveRight(nil)
+    precondition(editor.selectedRange().location == end.advanced(by: 1))
+    editor.setSelectedRange(NSRange(location: end, length: 0))
+    mark("ㅎ")
+    precondition(editor.hasMarkedText() && editor.webLinkButton(at: target) == nil)
+    type("한")
+    precondition(link(start) == URL(string: url + "한")?.absoluteString)
+    editor.setSelectedRange(NSRange(location: start, length: "https://".utf16.count))
+    type("ftp://")
+    precondition(link(start) == nil && buttons().isEmpty)
+
+    // Equal-width adjacent characters have different destinations. A style change
+    // inside a single destination must not add an extra button.
+    let parts: [WorkspacePart] = [
+        .init(type: .text, text: "첫", marks: InlineStyle.bold, href: base),
+        .init(type: .text, text: "가", href: base),
+        .init(type: .text, text: "가", href: url)
+    ]
+    try editor.loadWorkspace([WorkspaceRow(depth: 0, content: parts)])
+    precondition(buttons().map(\.href) == [base, url])
+
+    // Compare to TextKit's own final character rectangle, independent of our hit test.
+    let wrapped = base + String(repeating: "/notes", count: 22)
+    try editor.loadWorkspace([WorkspaceRow(depth: 0, content: [.init(type: .text, text: wrapped)])])
+    let last = buttons()
+    precondition(last.count == 1 && last[0].href == wrapped)
+    let glyph = editor.commentRect(for: NSRange(location: wrapped.utf16.count.advanced(by: -1), length: 1))!
+    precondition(abs(last[0].frame.minX - glyph.maxX) <= 2 && glyph.minY...glyph.maxY ~= last[0].frame.midY)
+    let rows = try editor.workspaceRows()
+    precondition(rows[0].content == [.init(type: .text, text: wrapped)])
+    editor.selectAll(nil)
+    try SelectionFormatting(editor)!.applying(.code, to: editor)
+    precondition(link(0) == nil && buttons().isEmpty)
+    editor.undo(nil)
+    precondition(link(0) == wrapped)
+    try SelectionFormatting(editor)!.applying(.row(.code), to: editor)
+    precondition(link(0) == nil && buttons().isEmpty)
+    try editor.load(Outline().data())
+}
