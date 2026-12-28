@@ -52,11 +52,13 @@ func (p Post) recordRuns(ctx context.Context, tx *sql.Tx, user string, agents ma
 		if ok, err := runsAvailable(ctx, tx); !ok || err != nil {
 			return err
 		}
-		// An edit never bills the organization for another completion. Pending
-		// answers should not publish content that the author has withdrawn.
+		// Cancel an in-flight answer if its history may contain withdrawn text.
+		// Discussion never includes replies posted after the request.
 		if p.TargetID != nil || *p.Resolved {
-			_, err := tx.ExecContext(ctx, `UPDATE agent_runs SET status='cancelled' WHERE thread=? AND
-				status IN ('queued','running','failed') AND (? OR message=? OR status='running')`,
+			_, err := tx.ExecContext(ctx, `UPDATE agent_runs SET status='cancelled' WHERE thread=?1 AND
+				status IN ('queued','running','failed') AND (?2 OR message=?3 OR
+					(status='running' AND (SELECT seq FROM comment_events WHERE id=?3) <
+						(SELECT seq FROM comment_events WHERE id=agent_runs.message)))`,
 				p.ThreadID, p.Resolved != nil, p.TargetID)
 			return err
 		}
@@ -103,13 +105,16 @@ func updateRun(ctx context.Context, db runWriter, query string, args ...any) err
 	return nil
 }
 
-func ListRuns(ctx context.Context, db *sql.DB, actor, doc, thread string) ([]Run, error) {
+// Filter before LIMIT so retired revisions cannot hide active requests.
+const currentRevision = "(agent,revision) IN (SELECT key,value FROM json_each(?))"
+
+func ListRuns(ctx context.Context, db *sql.DB, actor, doc, thread, revisions string) ([]Run, error) {
 	if ok, err := runsAvailable(ctx, db); !ok || err != nil {
 		return nil, err
 	}
 	rows, err := db.QueryContext(ctx, `SELECT id,message,agent,name,status FROM agent_runs
 		WHERE requester=? AND document=? AND (?='' OR thread=?) AND status IN ('queued','running','failed')
-		ORDER BY rowid DESC LIMIT 64`, actor, doc, thread, thread)
+		AND `+currentRevision+` ORDER BY rowid DESC LIMIT 64`, actor, doc, thread, thread, revisions)
 	if err != nil {
 		return nil, err
 	}
@@ -125,13 +130,14 @@ func ListRuns(ctx context.Context, db *sql.DB, actor, doc, thread string) ([]Run
 	return out, rows.Err()
 }
 
-func RetryRun(ctx context.Context, db *sql.DB, actor, id string) error {
+func RetryRun(ctx context.Context, db *sql.DB, actor, id, revisions string) error {
 	if ok, err := runsAvailable(ctx, db); err != nil {
 		return err
 	} else if !ok {
 		return sql.ErrNoRows
 	}
-	return updateRun(ctx, db, `UPDATE agent_runs SET status='queued' WHERE requester=? AND id=? AND status='failed'`, actor, id)
+	return updateRun(ctx, db, `UPDATE agent_runs SET status='queued'
+		WHERE requester=? AND id=? AND status='failed' AND `+currentRevision, actor, id, revisions)
 }
 
 // Only one server writes a workspace. Calls interrupted by a restart have an

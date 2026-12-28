@@ -173,8 +173,8 @@ R2 백업 목록의 `comments`에는 댓글이 있는 공간별로 마지막 댓
 | `GET /members?document={document}` | 해당 문서에 접근할 수 있는 사용자의 ID, 표시용 이메일과 권한을 반환합니다. 문서 ID를 생략하면 공간 참여자를 조회합니다. 문서 하나를 공유받은 경우에는 그 문서의 명단만 조회할 수 있습니다. 조직 멤버에게는 `agents` 배열에 멘션 가능한 에이전트의 `id`, `name`, `revision`이 포함됩니다. |
 | `POST /comments` | [댓글, 답글, 수정, 삭제, 해결 또는 재개](#선택-댓글과-답글) 한 건을 저장하고 `{"seq":1}` 형태로 댓글 순번을 반환합니다. |
 | `GET /comments?after=0&wait=0` | 댓글 순번 `after` 다음의 기록을 최대 16건씩 `events`와 `hasMore`로 반환합니다. 최대 20초 동안 새 기록을 기다릴 수 있습니다. |
-| `GET /agent-runs?document={document}` | 요청자가 이 문서에서 호출한 에이전트의 상태를 최근 64건까지 `runs` 배열로 반환합니다. `thread`를 지정해 한 대화만 조회할 수 있습니다. 각 항목에는 `id`, `messageID`, `agentID`, `name`, `status`(`queued`, `running`, `failed`)가 있습니다. |
-| `POST /agent-runs/{run}/retry` | 요청자가 실패한 작업을 다시 요청하면 204를 반환합니다. 이전 요청도 과금됐을 수 있습니다. |
+| `GET /agent-runs?document={document}` | 요청자가 이 문서에서 호출한 작업 중 에이전트의 현재 설정 버전과 일치하는 최근 64건을 `runs` 배열로 반환합니다. `thread`를 지정해 한 대화만 조회할 수 있습니다. 각 항목에는 `id`, `messageID`, `agentID`, `name`, `status`(`queued`, `running`, `failed`)가 있습니다. |
+| `POST /agent-runs/{run}/retry` | 요청자가 실패한 작업을 다시 요청하면 204를 반환합니다. 에이전트가 삭제되거나 설정 버전이 바뀌었으면 409를 반환합니다. 이전 요청도 과금됐을 수 있습니다. |
 | `HEAD /changes` | 인증 후 작업 본문을 읽지 않고 게시 여부를 확인합니다. 커밋된 작업이 하나라도 있으면 204, 없으면 404를 반환합니다. |
 | `POST /changes` | UTF-8 JSON 작업 하나를 적용하고 `{"seq":1}` 형태의 처리 순번을 반환합니다. |
 | `GET /changes?after=0&wait=0` | `after` 다음의 작업을 순서대로 돌려줍니다. 새 작업이 없으면 최대 `wait`초 동안 기다립니다. 0~20초를 지정할 수 있습니다. |
