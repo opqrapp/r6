@@ -48,17 +48,16 @@ final class SidebarDropOverlay: NSView {
             accent.withAlphaComponent(selected ? 1 : 0.58).setStroke()
             path.lineWidth = selected ? 2 : 1
             path.stroke()
-            let text: String
-            switch zone.placement {
-            case .full(let side): text = rect.width <= 22 ? "전\n체" : side.sidebarTitle + " 전체 높이"
-            case .split(let mode, let above): text = mode.sidebarTitle + (above ? " 위" : " 아래")
-            case .icons: text = "+"
-            }
-            drawLabel(text, in: rect, selected: selected)
+            drawLabel(zone.placement, in: rect, selected: selected)
         }
     }
 
-    private func drawLabel(_ text: String, in area: CGRect, selected: Bool) {
+    private func drawLabel(_ placement: SidebarPlacement, in area: CGRect, selected: Bool) {
+        let (text, padding): (String, CGFloat) = switch placement {
+        case .full: ("전체", 3)
+        case .split(let mode, let above): (mode.sidebarTitle + (above ? " 위" : " 아래"), 7)
+        case .icons: ("+", 7)
+        }
         let label = NSAttributedString(string: text, attributes: [
             .font: NSFont.r6Font(ofSize: 11, weight: .semibold),
             .foregroundColor: selected ? NSColor.white : NSColor.padoInk
@@ -66,9 +65,8 @@ final class SidebarDropOverlay: NSView {
         let size = label.boundingRect(with: area.size, options: .usesLineFragmentOrigin).integral.size
         let rect = CGRect(x: (area.midX - size.width / 2).rounded(), y: (area.midY - size.height / 2).rounded(),
                           width: size.width, height: size.height)
-        let padding: CGFloat = area.width <= 22 ? 2 : 7
         (selected ? NSColor.controlAccentColor : NSColor.padoPaper).setFill()
-        rect.insetBy(dx: -padding, dy: -3).fill()
+        NSBezierPath(roundedRect: rect.insetBy(dx: -padding, dy: -3), xRadius: 5, yRadius: 5).fill()
         label.draw(with: rect, options: .usesLineFragmentOrigin)
     }
 }

@@ -114,8 +114,9 @@ func checkSidebarPanelDragging() throws {
     drag(end, .icons(.right, index: 5))
     release(end)
     precondition(owner.sidebarLayout == original)
-    let edge = CGPoint(x: right.maxX - 6, y: right.minY + 50)
-    let lower = CGPoint(x: edge.x - 28, y: edge.y)
+    let fullWidth: CGFloat = 36
+    let edge = CGPoint(x: right.maxX - fullWidth + 1, y: right.minY + 50)
+    let lower = CGPoint(x: right.maxX - fullWidth - 1, y: edge.y)
     let upper = CGPoint(x: lower.x, y: right.maxY - 50)
     press(rail.comments)
     // All reachable destinations appear as soon as the pointer starts moving, even over the editor.
@@ -125,7 +126,7 @@ func checkSidebarPanelDragging() throws {
                                         .split(.pins, above: false), .icons(.left, index: 0), .icons(.right, index: 0)]
     for target in expected { precondition(destinations.contains { $0.placement == target }) }
     for zone in destinations {
-        if case .full = zone.placement { precondition(zone.frame.width == 22) }
+        if case .full = zone.placement { precondition(zone.frame.width == fullWidth) }
     }
     overlay().displayIfNeeded()
     let atEdge = drag(edge, .full(.right))
