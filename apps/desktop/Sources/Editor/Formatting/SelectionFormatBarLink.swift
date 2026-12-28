@@ -32,9 +32,12 @@ final class SelectionFormatLink: SelectionFormatSurface, NSTextFieldDelegate {
         field.frame = NSRect(x: 40, y: (bounds.height - height) / 2, width: max(0, right - 44), height: height)
     }
 
-    func begin(_ value: String?, canUnlink: Bool) {
+    func begin(_ value: String?, canUnlink: Bool, detected: String?) {
         unlink.isHidden = !canUnlink
-        field.stringValue = value ?? ""
+        let label = detected.map { "자동 감지 주소로 돌아가기  " + $0 } ?? "링크 해제"
+        unlink.toolTip = label
+        unlink.setAccessibilityLabel(label)
+        field.stringValue = value ?? (canUnlink ? nil : detected) ?? ""
         needsLayout = true
         layoutSubtreeIfNeeded()
         window?.makeFirstResponder(field)

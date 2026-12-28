@@ -22,6 +22,10 @@ final class SelectionFormatController: NSObject {
         super.init()
         bar.onAction = { [weak self] action in self?.perform(action) }
         bar.onRowsChange = { [weak self] _ in self?.editor?.needsDisplay = true }
+        bar.detectLink = { [weak self] in
+            guard let self, let editor, displayedTree === editor.outline, range == editor.selectedRange() else { return nil }
+            return SelectionFormatting(editor)?.automaticLink(in: editor)
+        }
         bar.onLink = { [weak self] href in
             guard let self else { return "문서를 다시 선택하세요." }
             return submit(href)
