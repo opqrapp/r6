@@ -108,9 +108,10 @@ private func checkSplitSessionRestoration() throws {
     precondition(reopenedLayout.closeTab(left))
     precondition(reopenedLayout.newTab(left, in: originalGroup.id, at: originalIndex))
     precondition(reopenedLayout.selectTab(right))
+    let expectedLayout = reopenedLayout
 
     func checkPositions(in window: WorkspaceWindow) {
-        precondition(window.paneLayout == reopenedLayout && window.panes.sessions.count == 2)
+        precondition(window.paneLayout == expectedLayout && window.panes.sessions.count == 2)
         let first = window.panes.contents[left]!, second = window.panes.contents[right]!
         precondition(first.session === second.session && first.session.editors.count == 2)
         precondition(first.editor.string == "회의\n후속" && first.editor.selectedRange().location == 1)
