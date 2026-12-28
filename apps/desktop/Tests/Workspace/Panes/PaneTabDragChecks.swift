@@ -149,7 +149,11 @@ func checkPaneTabDragging() throws {
     precondition(!released.isVisible && window.frame == frame && owner.paneLayout.activeTab?.id == second)
     precondition(child.transferTab(first, to: owner, at: 0))
     owner.performPaneAction(.selectTab(second))
-    precondition(owner.paneLayout == original && owner.detachedWindows.isEmpty)
+    // Reattaching restores the visible order, but the returned tab just entered this pane.
+    var rejoined = original
+    precondition(rejoined.closeTab(first) && rejoined.newTab(first, at: 0) && rejoined.selectTab(second))
+    precondition(owner.paneLayout == rejoined && owner.paneLayout.activeGroup?.lastOpened == first)
+    precondition(owner.detachedWindows.isEmpty)
 
     let restored = host.tabs[first]!
     let before = leftEdge(restored)
@@ -270,7 +274,7 @@ func checkPaneTabDragging() throws {
     try owner.openPaneTab(extra.id)
     let hidden = owner.paneLayout.activeTab!.id
     owner.performPaneAction(.selectTab(left))
-    bar.setFrameSize(CGSize(width: PaneLayout.minimumSize.width, height: bar.bounds.height))
+    bar.setFrameSize(CGSize(width: bar.minimumTitlebarWidth, height: bar.bounds.height))
     bar.positionTabs()
     precondition(bar.tabs[hidden]!.isHidden && !bar.tabs[right]!.isHidden)
     let trailingEdge = bar.tabs[right]!.frame.maxX

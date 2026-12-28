@@ -146,10 +146,11 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         refreshChrome(selectID: selectID)
     }
 
-    private func publishEntries(_ list: [WorkspaceEntry]) {
-        space.publish(list)
-        for other in space.windows where other !== self {
-            if other.space === space { other.refreshPaneChrome() }
+    private func publishEntries(_ list: [WorkspaceEntry], in destination: PaneWorkspace? = nil) {
+        let target = destination ?? space
+        target.publish(list)
+        for other in target.windows where other !== self {
+            if other.space === target { other.refreshPaneChrome() }
             else { other.paneView.render(in: other) }
         }
     }
@@ -168,7 +169,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     func openDocument(_ id: String, in destination: PaneWorkspace? = nil, reload: Bool = false,
-                      reveal: Bool = true, preview: Bool = false) throws {
+                      reveal: Bool = true, preview: Bool = false, inPane pane: UUID? = nil) throws {
         let target = destination ?? space
         if target !== space || reload || currentID != id { try saveCurrent() }
         if !reload, focusDocument(id, in: target, keep: !preview) {
@@ -179,7 +180,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         let list = try target.store.entries()
         let next = try document(id, in: target.store, entries: list, reload: reload)
         try target.sync.prepare()
-        try show(next, entries: list, reveal: reveal, preview: preview, in: target)
+        try show(next, entries: list, reveal: reveal, preview: preview, in: target, inPane: pane)
     }
 
     func document(_ id: String, in store: WorkspaceStore, entries: [WorkspaceEntry],
@@ -199,17 +200,16 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func show(_ next: DocumentSession, entries list: [WorkspaceEntry], reveal: Bool,
-                      preview: Bool = false, in destination: PaneWorkspace? = nil) throws {
+                      preview: Bool = false, in destination: PaneWorkspace? = nil, inPane pane: UUID? = nil) throws {
         let target = destination ?? space
-        if target === space { publishEntries(list) }
-        else { target.publish(list) }
+        publishEntries(list, in: target)
         if let (_, tab) = target.owner(of: next.id, preferring: self) {
             try replaceViews(with: next, resetting: tab, in: target)
             focusDocument(next.id, in: target, keep: !preview)
         } else {
             editor?.finishComposition()
             var layout = paneLayout
-            guard preview ? layout.selectPreview() : layout.newTab(UUID()),
+            guard preview ? layout.selectPreview() : layout.newTab(UUID(), in: pane),
                   let id = layout.activeTab?.id else {
                 throw WorkspaceIssue("탭을 닫은 뒤 문서를 다시 열어 주세요.")
             }
@@ -308,6 +308,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         if detail.canEdit != canEdit { commentUI.editingAccessChanged() }
         detail.canEdit = canEdit
         sidebar.canOrganize = canOrganize
+        for tile in paneView.tiles.values { tile.tabBar.updateDocumentLabel() }
         updateStatus()
     }
 }

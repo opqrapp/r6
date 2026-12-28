@@ -6,7 +6,11 @@ final class WorkspaceTabBar: NSView {
     private static let buttonSize: CGFloat = 26
     private static let gripWidth = buttonSize - inset
     private static let minimumTabWidth: CGFloat = 85
-    static let minimumTitlebarWidth = minimumTabWidth + 3 * inset + 2 * buttonSize + gripWidth
+    private static let toolsWidth = 3 * buttonSize
+    var minimumTitlebarWidth: CGFloat {
+        let titles = tabs.count > 1 ? 2 * Self.minimumTabWidth : Self.minimumTabWidth
+        return titles + 3 * Self.inset + Self.toolsWidth + Self.gripWidth
+    }
 
     weak var owner: WorkspaceWindow?
     let pane: UUID?
@@ -14,12 +18,18 @@ final class WorkspaceTabBar: NSView {
     let preview = PanePreview()
     var dropBounds: CGRect { bounds }
     private(set) var newTabAnchor = CGRect(x: 4, y: 6, width: 26, height: 26)
+    private var trailingSpace = CGRect.zero
+    private var firstSpaceClick: TimeInterval?
 
     private lazy var splitRight = PaneButton("rectangle.split.2x1", "오른쪽으로 분할") { [weak self] in
         self?.split(.right)
     }
     private lazy var splitDown = PaneButton("rectangle.split.1x2", "아래로 분할") { [weak self] in
         self?.split(.down)
+    }
+    private(set) lazy var addDocument = PaneButton("plus", "새 문서") { [weak self] in
+        guard let self, let pane else { return }
+        owner?.createTabDocument(in: pane)
     }
 
     override var isFlipped: Bool { true }
@@ -32,6 +42,7 @@ final class WorkspaceTabBar: NSView {
             registerForDraggedTypes([WorkspaceSidebar.dragType])
             addSubview(splitRight)
             addSubview(splitDown)
+            addSubview(addDocument)
         }
         addSubview(preview)
     }
@@ -50,9 +61,16 @@ final class WorkspaceTabBar: NSView {
         owner.performPaneAction(action)
     }
 
+    func updateDocumentLabel() {
+        guard let owner, let pane else { return }
+        let label = owner.tabDocumentLabel(in: pane)
+        if addDocument.toolTip != label { addDocument.show("plus", label) }
+    }
+
     func render(_ group: PaneGroup, in owner: WorkspaceWindow, duplicates: [UUID: String]) {
         assert(group.id == pane)
         self.owner = owner
+        updateDocumentLabel()
         let ids = Set(group.tabs.map(\.id))
         for (id, item) in tabs where !ids.contains(id) {
             item.removeFromSuperview()
@@ -84,9 +102,10 @@ final class WorkspaceTabBar: NSView {
         guard let pane, let group = owner?.paneLayout.group(pane), bounds.width > 0 else { return }
         let inset = Self.inset
         let size = Self.buttonSize
-        let right = bounds.maxX - inset - 2 * size
+        let right = bounds.maxX - inset - Self.toolsWidth
         splitRight.frame = CGRect(x: right, y: bounds.midY - size / 2, width: size, height: size)
         splitDown.frame = splitRight.frame.offsetBy(dx: size, dy: 0)
+        addDocument.frame = splitDown.frame.offsetBy(dx: size, dy: 0)
         let grip = superview is WorkspacePaneTools ? Self.gripWidth : 0
         let space = max(0, right - 2 * inset - grip)
         // Keep both tabs reachable at the minimum pane width, including their close buttons.
@@ -105,6 +124,8 @@ final class WorkspaceTabBar: NSView {
         }
         // Keep the tab insertion marker and ⌘T menu next to the last visible tab.
         newTabAnchor = CGRect(x: x + inset, y: splitRight.frame.minY, width: size, height: size)
+        let gap = right - x
+        trailingSpace = gap > inset ? CGRect(x: x, y: bounds.minY, width: gap, height: bounds.height) : .zero
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -116,6 +137,16 @@ final class WorkspaceTabBar: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        let inSpace = trailingSpace.contains(convert(event.locationInWindow, from: nil))
+        let previous = firstSpaceClick
+        firstSpaceClick = inSpace && event.clickCount == 1 ? event.timestamp : nil
+        if inSpace, event.clickCount == 2, let pane {
+            // Closing a tab can expose empty space under the second click.
+            if let previous, (0...NSEvent.doubleClickInterval).contains(event.timestamp - previous) {
+                owner?.createTabDocument(in: pane)
+            }
+            return
+        }
         if let toolbar = superview as? WorkspacePaneTools { toolbar.mouseDown(with: event) }
         else if let pane { owner?.performPaneAction(.activate(pane)) }
         else { super.mouseDown(with: event) }

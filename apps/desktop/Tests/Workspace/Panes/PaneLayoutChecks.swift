@@ -77,6 +77,7 @@ private func checkTabMovement() {
     precondition(!layout.splitTab(c, beside: right, toward: .down, in: .zero) && layout == before)
     precondition(layout.moveTab(a, to: right, at: 0))
     precondition(layout.group(right)?.tabs.map(\.id) == [a, b] && layout.activeTab?.id == a)
+    precondition(layout.group(right)?.lastOpened == a && layout.group(left)?.lastOpened == c)
     precondition(layout.group(left)?.active == c && layout.tree == before.tree)
     precondition(layout.moveTab(c, to: right))
     precondition(layout.groups.count == 1 && layout.activePane == right && layout.tabIDs == [a, b, c])
@@ -95,6 +96,7 @@ private func checkPreviewLayout() {
     precondition(!layout.newTab(c, preview: true) && !layout.keepTab(b))
     precondition(!layout.split(left, adding: c, toward: .right, in: .zero) && layout == saved)
     precondition(layout.reorder(a, to: 1) && layout.previewTabID == a)
+    precondition(layout.activeGroup?.lastOpened == b)
     precondition(layout.keepTab(a) && !layout.keepTab(a))
     precondition(layout.previewTabID == nil && layout.activeTab?.id == b)
 
@@ -106,7 +108,9 @@ private func checkPreviewLayout() {
     precondition(layout.focus(left) && layout.selectPreview())
     precondition(layout.tabIDs.count == 4 && !layout.tabIDs.contains(a) && layout.group(right)?.previewTabID == preview)
     precondition(layout.group(left)?.tabs.first?.id == layout.previewTabID)
+    precondition(layout.group(left)?.lastOpened == layout.previewTabID)
     precondition(layout.keepTab(preview) && layout.group(right)?.previewTabID == nil)
+    precondition(layout.closeTab(layout.previewTabID!) && layout.group(left)?.lastOpened == b)
 
     var full = PaneLayout()
     precondition(full.selectPreview())
