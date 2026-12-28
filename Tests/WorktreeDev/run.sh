@@ -89,6 +89,13 @@ value() {
   plutil -extract "$2" raw "$1/Contents/Info.plist"
 }
 
+check_english_name() {
+  local strings="$1/Contents/Resources/en.lproj/InfoPlist.strings"
+  [[ $(plutil -extract R6ProductName raw "$strings") == PadoPado ]]
+  [[ $(plutil -extract CFBundleName raw "$strings") == "$2" ]]
+  [[ $(plutil -extract CFBundleDisplayName raw "$strings") == "$2" ]]
+}
+
 check_dev_icon() {
   local resources="$1/Contents/Resources"
   test "$(value "$1" CFBundleIconFile)" = AppIcon.icns
@@ -112,6 +119,7 @@ touch "$dev/Contents/Resources/Logo.png" "$dev/Contents/Resources/Prism.js" "$de
 [[ $(value "$dev" CFBundleIdentifier) == com.opqrapp.r6.dev ]]
 [[ $(value "$dev" CFBundleName) == "파도파도 Dev" ]]
 [[ $(value "$dev" CFBundleDisplayName) == "파도파도 Dev" ]]
+check_english_name "$dev" "PadoPado Dev"
 check_dev_icon "$dev"
 [[ ! -e "$dev/Contents/Resources/Logo.png" ]]
 [[ $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes) == 1 ]]
@@ -157,6 +165,8 @@ id="com.opqrapp.r6.dev.$(cat first/r6-dev-id)"
 [[ $(value "$sync" CFBundleIdentifier) == "$id.sync" ]]
 [[ $(value "$sync" CFBundleURLTypes.0.CFBundleURLSchemes.0) != $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes.0) ]]
 [[ $(value "$sync" CFBundleName) == "파도파도 Dev Sync · ${PWD##*/}" ]]
+check_english_name "$dev" "PadoPado Dev · ${PWD##*/}"
+check_english_name "$sync" "PadoPado Dev Sync · ${PWD##*/}"
 [[ $(tail -n 2 signed) == "$sync/Contents/Helpers/r6-sync-server"$'\n'"$sync" ]]
 for bundle in "$dev" "$sync"; do
   check_dev_icon "$bundle"

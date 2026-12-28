@@ -75,6 +75,10 @@ PY
   local info="$contents/Info.plist"
   [[ $(plutil -extract CFBundleName raw "$info") == "$name" ]]
   [[ $(plutil -extract CFBundleDisplayName raw "$info") == "$name" ]]
+  local strings="$contents/Resources/en.lproj/InfoPlist.strings" name_key
+  for name_key in R6ProductName CFBundleName CFBundleDisplayName; do
+    [[ $(plutil -extract "$name_key" raw "$strings") == PadoPado ]]
+  done
   test "$(plutil -extract CFBundleIconFile raw "$info")" = AppIcon.icns
   test "$(find "$contents/Resources" -name 'AppIcon*.icns')" = "$contents/Resources/AppIcon.icns"
   cmp "apps/desktop/Resources/Brand/AppIcon.icns" "$contents/Resources/AppIcon.icns"

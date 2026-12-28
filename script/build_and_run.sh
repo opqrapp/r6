@@ -106,8 +106,7 @@ copy_desktop_resources "$bundle/Contents/Resources" dev
 info="$bundle/Contents/Info.plist"
 cp apps/desktop/Info.plist "$info"
 plutil -replace CFBundleIdentifier -string "$identifier" "$info"
-plutil -replace CFBundleName -string "$name" "$info"
-plutil -replace CFBundleDisplayName -string "$name" "$info"
+set_desktop_name "$bundle/Contents" "$name"
 if [[ $mode == --verify ]]; then
   # A disposable app must not register as a document or URL handler.
   for key in CFBundleDocumentTypes UTExportedTypeDeclarations CFBundleURLTypes; do
