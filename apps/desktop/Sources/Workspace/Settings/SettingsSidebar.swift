@@ -6,6 +6,7 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     private let workspace = ExplorerHeader(title: "워크스페이스")
     let night = WorkspaceButton(checkboxWithTitle: "야간 집필 테마", target: nil, action: nil)
     let motion = WorkspaceButton(checkboxWithTitle: "편집기 이동 효과", target: nil, action: nil)
+    let systemScrollbars = WorkspaceButton(checkboxWithTitle: "macOS 스크롤 막대", target: nil, action: nil)
     let editorFont = SettingsDetailButton("편집기 폰트", symbol: "textformat")
     let explorer = SettingsDetailButton("사이드바 배치", symbol: "rectangle.split.3x1")
     let sync = SettingsDetailButton("동기화", symbol: "arrow.triangle.2.circlepath")
@@ -23,13 +24,17 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
         setAccessibilityLabel("설정")
         night.toolTip = "끄면 macOS의 화면 모드를 따릅니다."
         motion.toolTip = "커서와 행을 부드럽게 이동합니다. macOS의 동작 줄이기가 우선합니다."
+        systemScrollbars.setAccessibilityLabel("스크롤 막대에 macOS 설정 사용")
+        systemScrollbars.toolTip = "켜면 앱 전체에서 macOS 설정을 따릅니다. 끄면 스크롤을 멈춘 뒤 막대가 사라집니다."
         night.action = #selector(changeCheckbox(_:))
         motion.action = #selector(changeCheckbox(_:))
+        systemScrollbars.action = #selector(changeCheckbox(_:))
         editorFont.action = #selector(showEditorFont)
         explorer.action = #selector(showExplorer)
         sync.action = #selector(showSync)
         release.action = #selector(showRelease)
-        sections = [(display, [night, motion, editorFont]), (workspace, [explorer, sync]), (app, [release])]
+        sections = [(display, [night, motion, systemScrollbars, editorFont]),
+                    (workspace, [explorer, sync]), (app, [release])]
         for (header, buttons) in sections {
             header.onToggle = { [weak self, weak header] in
                 guard let self, let header else { return }
@@ -59,6 +64,7 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     @objc func refresh() {
         night.state = AppSettings.nightTheme ? .on : .off
         motion.state = AppSettings.editorMotion ? .on : .off
+        systemScrollbars.state = AppSettings.useSystemScrollbars ? .on : .off
         for (header, buttons) in sections {
             for button in buttons { button.isHidden = !header.expanded }
         }
@@ -81,15 +87,17 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     override func layout() {
         super.layout()
         let width = bounds.width
-        // Six rows with the usual gaps end at 250 pt. A split settings panel can be 246 pt tall.
-        let sectionGap: CGFloat = bounds.height < 250 ? 3 : 7
+        // Seven rows with the usual gaps end at 277 pt. A split settings panel can be 246 pt tall.
+        let compact = bounds.height < 277
+        let sectionGap: CGFloat = compact ? 3 : 7
+        let rowHeight: CGFloat = compact ? 23 : 27
         var y: CGFloat = 5
         for (header, buttons) in sections {
             header.frame = NSRect(x: 0, y: y, width: width, height: SidebarLayout.rowHeight)
             y = header.frame.maxY + 1
             for button in buttons where !button.isHidden {
                 let leading = button is SettingsDetailButton ? 0 : SidebarLayout.leading - 2
-                button.frame = NSRect(x: leading, y: y, width: max(0, width - leading), height: 27)
+                button.frame = NSRect(x: leading, y: y, width: max(0, width - leading), height: rowHeight)
                 y = button.frame.maxY
             }
             y += sectionGap
@@ -131,6 +139,7 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
         let enabled = button.state == .on
         if button === night { AppSettings.nightTheme = enabled }
         if button === motion { AppSettings.editorMotion = enabled }
+        if button === systemScrollbars { AppSettings.useSystemScrollbars = enabled }
     }
 
     @objc private func showEditorFont() {

@@ -48,7 +48,7 @@ final class InvitationPopoverCard: NSView {
     let close = InvitationPopoverButton("닫기")
     private let clock = NSImageView()
     private let expiry = NSTextField.r6Label("7일간 유효")
-    private let scroll = NSScrollView()
+    private let scroll = AppScrollView()
 
     override var isFlipped: Bool { true }
 
@@ -58,7 +58,6 @@ final class InvitationPopoverCard: NSView {
         scroll.borderType = .noBorder
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
         scroll.automaticallyAdjustsContentInsets = false
         scroll.documentView = form
         clock.image = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)

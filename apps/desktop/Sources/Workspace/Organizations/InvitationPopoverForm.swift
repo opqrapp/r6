@@ -45,7 +45,6 @@ final class InvitationPopoverForm: NSView {
         email.font = .r6Font(ofSize: 14)
         messageBox.borderType = .noBorder
         messageBox.drawsBackground = false
-        messageBox.scrollerStyle = .overlay
         message.drawsBackground = false
         message.focusRingType = .none
         message.textContainerInset = NSSize(width: 4, height: 6)

@@ -27,9 +27,10 @@ func checkSettingsSidebar(in directory: URL) throws {
     let header = settings.subviews.compactMap { $0 as? ExplorerHeader }.first!
     header.performClick(nil)
     precondition(window.firstResponder === header && settings.night.isHidden && settings.motion.isHidden)
-    precondition(settings.editorFont.isHidden)
+    precondition(settings.systemScrollbars.isHidden && settings.editorFont.isHidden)
     header.performClick(nil)
     precondition(!settings.night.isHidden && !settings.motion.isHidden && !settings.editorFont.isHidden)
+    precondition(!settings.systemScrollbars.isHidden)
     checkEditorFontSettings(settings)
 
     func openExplorer(on side: SidebarSide = .right) {
@@ -105,15 +106,19 @@ private func checkDisplaySettings(_ settings: SettingsSidebar, editor: OutlineEd
     let defaults = UserDefaults.standard
     let night = AppSettings.nightTheme
     let motion = AppSettings.editorMotion
+    let systemScrollbars = AppSettings.useSystemScrollbars
     let original = NSApp.appearance
     let savedNight = defaults.object(forKey: "r6.nightTheme")
     let savedMotion = defaults.object(forKey: "r6.editor.motion")
+    let savedScrollbars = defaults.object(forKey: "r6.useSystemScrollbars")
     defer {
         AppSettings.nightTheme = night
         AppSettings.editorMotion = motion
+        AppSettings.useSystemScrollbars = systemScrollbars
         NSApp.appearance = original
         defaults.set(savedNight, forKey: "r6.nightTheme")
         defaults.set(savedMotion, forKey: "r6.editor.motion")
+        defaults.set(savedScrollbars, forKey: "r6.useSystemScrollbars")
     }
     let other = SettingsSidebar()
     let initial = editor.backgroundColor
@@ -130,6 +135,13 @@ private func checkDisplaySettings(_ settings: SettingsSidebar, editor: OutlineEd
         precondition(defaults.bool(forKey: "r6.editor.motion") == enabled)
         precondition(other.motion.state == settings.motion.state)
         precondition(editor.motionEnabled == (enabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
+    }
+    for enabled in [!systemScrollbars, systemScrollbars] {
+        settings.systemScrollbars.performClick(nil)
+        precondition(AppSettings.useSystemScrollbars == enabled)
+        precondition(defaults.bool(forKey: "r6.useSystemScrollbars") == enabled)
+        precondition(other.systemScrollbars.state == (enabled ? .on : .off))
+        precondition(editor.enclosingScrollView?.scrollerStyle == (enabled ? NSScroller.preferredScrollerStyle : .overlay))
     }
     precondition(!settings.popover.isShown)
 }

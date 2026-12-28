@@ -2,7 +2,7 @@ import AppKit
 
 final class CommentComposer: NSView, NSTextViewDelegate {
     let input = CommentInput(frame: .zero)
-    private let scroll = NSScrollView()
+    private let scroll = AppScrollView()
     private let placeholder = NSTextField(labelWithString: "")
     private let mention = WorkspaceButton()
     let send = WorkspaceButton()

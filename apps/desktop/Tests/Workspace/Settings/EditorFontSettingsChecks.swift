@@ -7,7 +7,9 @@ func checkEditorFontSettings(_ settings: SettingsSidebar) {
     compact.frame = NSRect(x: 0, y: 0, width: SidebarColumn.minimumWidth, height: height)
     compact.refresh()
     compact.layoutSubtreeIfNeeded()
-    precondition(compact.editorFont.frame.minY == compact.motion.frame.maxY)
+    precondition(compact.systemScrollbars.frame.minY == compact.motion.frame.maxY)
+    precondition(compact.systemScrollbars.fittingSize.width <= compact.systemScrollbars.frame.width)
+    precondition(compact.editorFont.frame.minY == compact.systemScrollbars.frame.maxY)
     precondition(compact.editorFont.frame.width == compact.bounds.width)
     precondition(!compact.sync.isHidden && compact.release.frame.maxY <= height)
 

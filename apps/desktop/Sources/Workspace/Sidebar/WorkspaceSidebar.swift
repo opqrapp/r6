@@ -24,7 +24,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     var name: String
     private var restoringSelection = false
-    private let scroll = NSScrollView()
+    private let scroll = AppScrollView()
     private var lastWidth: CGFloat = 0
     let tree = SidebarTree()
     private var currentID: String?
