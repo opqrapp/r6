@@ -82,7 +82,11 @@ func checkSeededDock(_ seed: UInt64) throws {
             precondition(owner.sidebarLayout.visible(side).count > 1, context)
         default:
             owner.selectPanel(mode)
-            precondition(owner.isPanelVisible(mode) != visible.contains(mode), context)
+            if mode == .search {
+                precondition(owner.isPanelVisible(mode) && window.firstResponder === owner.panel.search.input, context)
+            } else {
+                precondition(owner.isPanelVisible(mode) != visible.contains(mode), context)
+            }
         }
 
         window.contentView?.layoutSubtreeIfNeeded()

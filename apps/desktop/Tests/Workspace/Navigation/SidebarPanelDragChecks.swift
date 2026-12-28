@@ -183,7 +183,7 @@ func checkSidebarPanelDragging() throws {
     precondition(rail.comments.superview === rail.left && rail.comments.state == .on)
     precondition(owner.commentUI.inbox.superview === owner.dock.left)
 
-    // Only explicit splits create a group. Both status buttons recall or hide the same two panels.
+    // Only explicit splits create a group. Both status buttons recall the same two panels.
     func checkRight(_ modes: [SidebarMode]) {
         precondition(owner.sidebarModes(.right) == modes)
         precondition(owner.sidebarModes(.left) == [.comments] && rail.comments.state == .on)
@@ -239,9 +239,8 @@ func checkSidebarPanelDragging() throws {
     click(rail.search)
     checkRight(group)
     click(rail.search)
-    checkRight([])
-    click(rail.favorites)
     checkRight(group)
+    precondition(window.firstResponder === owner.panel.search.input)
     click(rail.explorer)
     checkRight([.pins])
 
