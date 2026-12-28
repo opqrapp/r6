@@ -76,8 +76,13 @@ func checkFindSync() async throws {
           results.filter({ $0.id.workspaceID == choice.id }).count == more.count + 1 else {
         throw WorkspaceIssue("미열람 공간의 찾기 결과를 끝까지 가져오지 못했습니다.")
     }
+    let ordered = results.filter { $0.id.workspaceID == choice.id && $0.id.documentID != document.id }
+    guard ordered.map(\.id.target) == more.map({ .row(id: $0.id, offset: 0) }) else {
+        throw WorkspaceIssue("서버 검색 페이지를 합친 뒤 문서의 행 순서가 달라졌습니다.")
+    }
     let invited = results.filter { $0.id.workspaceID == invitation.id }
     guard invited.count == 3, invited.allSatisfy({ $0.id.documentID == shared.id }),
+          invited.filter({ $0.anchor == FindItem.Anchor(row: sharedRow.id, offset: 0) }).count == 2,
           invited.contains(where: { $0.text == "공동 작업" && $0.id.target == .row(id: sharedRow.id, offset: 0) }),
           invited.contains(where: { $0.text == "공동 질문" && $0.id.target == .comment(thread: thread, message: thread) }),
           invited.contains(where: { $0.text == "공동 답글" && $0.id.target == .comment(thread: thread, message: reply) }),

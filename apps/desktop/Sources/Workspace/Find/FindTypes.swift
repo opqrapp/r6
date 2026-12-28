@@ -1,5 +1,10 @@
 import Foundation
 
+struct FindDocumentID: Hashable, Sendable {
+    let workspaceID: String
+    let documentID: String
+}
+
 struct FindItem: Equatable, Sendable {
     enum Target: Hashable, Sendable {
         // Text offsets are in the editor's UTF-16 string. Each attachment occupies one unit.
@@ -12,11 +17,21 @@ struct FindItem: Equatable, Sendable {
         let workspaceID: String
         let documentID: String
         let target: Target
+
+        var document: FindDocumentID {
+            FindDocumentID(workspaceID: workspaceID, documentID: documentID)
+        }
+    }
+
+    struct Anchor: Equatable, Sendable {
+        let row: String
+        let offset: Int
     }
 
     let id: ID
     let path: String
     let text: String
+    var anchor: Anchor?
 }
 
 struct FindOptions: Equatable, Hashable, Sendable {

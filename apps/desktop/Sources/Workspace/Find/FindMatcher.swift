@@ -7,42 +7,25 @@ enum FindMatcher {
         return options.regex ? query : trimmed
     }
 
-    static func search(_ items: [FindItem], query: String, options: FindOptions, limit: Int) -> FindResults {
+    static func search(_ items: [FindItem], query: String, options: FindOptions, limit: Int,
+                       preferred: FindDocumentID? = nil) -> FindResults {
         guard let term = searchTerm(query, options: options) else {
             return FindResults(hits: [], more: false)
         }
         let count = max(0, limit)
         if options.regex {
-            return pattern(items, query: term, options: options, limit: count, deadline: .now + .seconds(1))
+            return pattern(items, query: term, options: options, limit: count, deadline: .now + .seconds(1),
+                           preferred: preferred)
         }
 
         let literal = Literal(term, options: options)
-        // Each candidate yields at least one hit. One extra candidate is enough to tell if more exist.
-        let capacity = count < items.count ? count + 1 : items.count
-        var best: [Candidate] = []
-        for item in items {
+        let best = ranked(items, literal: literal, limit: count, preferred: preferred)
+        var page = MatchPage(limit: count)
+        for (_, candidate) in best {
             if Task.isCancelled { return FindResults(hits: [], more: false) }
-            guard let candidate = literal.candidate(item) else { continue }
-            if best.count == capacity, let last = best.last {
-                guard candidate.score < last.score else { continue }
-                best.removeLast()
-            }
-            var lower = 0
-            var upper = best.count
-            while lower < upper {
-                let middle = lower + (upper - lower) / 2
-                if candidate.score < best[middle].score { upper = middle }
-                else { lower = best.index(after: middle) }
-            }
-            best.insert(candidate, at: lower)
-        }
-
-        var hits: [FindHit] = []
-        for candidate in best {
-            if Task.isCancelled { return FindResults(hits: [], more: false) }
+            guard page.needs(candidate.item) else { break }
             guard var match = candidate.first else {
-                if hits.count == count { return FindResults(hits: hits, more: true) }
-                hits.append(FindHit(item: candidate.item, occurrence: 0, ranges: candidate.highlights))
+                page.append(FindHit(item: candidate.item, occurrence: 0, ranges: candidate.highlights))
                 continue
             }
             var occurrence = 0
@@ -50,8 +33,8 @@ enum FindMatcher {
             repeat {
                 let range = candidate.field.highlight(match)
                 if range.location >= previousEnd {
-                    if hits.count == count { return FindResults(hits: hits, more: true) }
-                    hits.append(FindHit(item: candidate.item, occurrence: occurrence, ranges: [range]))
+                    page.append(FindHit(item: candidate.item, occurrence: occurrence, ranges: [range]))
+                    if !page.needs(candidate.item) { break }
                     previousEnd = range.upperBound
                     occurrence += 1
                 }
@@ -59,16 +42,61 @@ enum FindMatcher {
                 match = next
             } while !Task.isCancelled
         }
-        return FindResults(hits: hits, more: false)
+        return page.result
     }
 
-    // The first line plays the role of a card title. Rank it ahead of body-only matches.
+    private typealias Score = (tier: Int, gap: Int, starts: Int, adjacent: Int, offset: Int, length: Int)
+    private struct DocumentRank {
+        let isPreferred: Bool
+        let score: Score
+
+        func precedes(_ other: DocumentRank) -> Bool {
+            if isPreferred != other.isPreferred { return isPreferred }
+            return score < other.score
+        }
+    }
+
+    // Rank whole documents by their best match, including rows beyond the requested page.
+    private static func ranked(_ items: [FindItem], literal: Literal, limit: Int,
+                               preferred: FindDocumentID?) -> [(DocumentRank, Candidate)] {
+        // Each item contributes at least one hit. One extra also covers a comment
+        // that precedes the first match in its containing text segment.
+        let capacity = limit < items.count ? items.index(after: limit) : items.count
+        var best: [(DocumentRank, Candidate)] = []
+        var rows: [Candidate] = []
+        for indices in documents(items, preferred: preferred) ?? [] {
+            rows.removeAll(keepingCapacity: true)
+            var score: Score?
+            for index in indices {
+                if Task.isCancelled { return [] }
+                guard let candidate = literal.candidate(items[index]) else { continue }
+                if rows.count < capacity { rows.append(candidate) }
+                if score.map({ candidate.score < $0 }) ?? true { score = candidate.score }
+                if rows.count == capacity, candidate.item.id.document == preferred { break }
+            }
+            guard let score, let first = rows.first else { continue }
+            let rank = DocumentRank(isPreferred: first.item.id.document == preferred, score: score)
+            if best.count == capacity, let last = best.last, !rank.precedes(last.0) { continue }
+            var lower = 0
+            var upper = best.count
+            while lower < upper {
+                let middle = lower + (upper - lower) / 2
+                if rank.precedes(best[middle].0) { upper = middle }
+                else { lower = best.index(after: middle) }
+            }
+            best.insert(contentsOf: rows.lazy.map { (rank, $0) }, at: lower)
+            if best.count > capacity { best.removeSubrange(capacity...) }
+            if rank.isPreferred && best.count == capacity { break }
+        }
+        return best
+    }
+
     private struct Candidate {
         let item: FindItem
         let field: FindField
         let first: NSRange?
         let highlights: [NSRange]
-        let score: (tier: Int, gap: Int, starts: Int, adjacent: Int, offset: Int, length: Int)
+        let score: Score
     }
 
     private struct Literal {

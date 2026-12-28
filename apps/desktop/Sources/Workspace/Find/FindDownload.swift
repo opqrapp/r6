@@ -11,6 +11,8 @@ private struct FindPage: Decodable {
     struct Row: Decodable {
         let id: String
         let documentID: String
+        let parent: String?
+        let previous: String?
         let content: [WorkspacePart]
     }
 
@@ -19,6 +21,8 @@ private struct FindPage: Decodable {
         let documentID: String
         let threadID: String
         let body: String
+        let rowID: String?
+        let start: Int?
     }
 
     let workspace: String
@@ -50,6 +54,7 @@ extension FindSource {
         var paths: [String: String]?
         var cursor: String?
         var rowIDs = Set<String>()
+        var order = FindRowOrder()
         var messages = Set<String>()
         var remaining = 256 << 20
         repeat {
@@ -88,16 +93,24 @@ extension FindSource {
                       rowIDs.insert(row.id).inserted else {
                     throw SyncFailure.invalid
                 }
+                guard messages.isEmpty else { throw SyncFailure.invalid }
                 result.append(WorkspaceRow(id: row.id, depth: 0, content: row.content), in: id,
                               document: row.documentID, path: path)
+                order.append(id: row.id, document: row.documentID, parent: row.parent,
+                             previous: row.previous, through: result.items.count)
             }
             for message in page.comments {
                 guard let path = paths?[message.documentID], UUID(uuidString: message.id) != nil,
                       UUID(uuidString: message.threadID) != nil, messages.insert(message.id).inserted else {
                     throw SyncFailure.invalid
                 }
+                var anchor: FindItem.Anchor?
+                if let row = message.rowID, let start = message.start,
+                   rowIDs.contains(row), (0...(64 << 20)).contains(start) {
+                    anchor = FindItem.Anchor(row: row, offset: start)
+                }
                 result.append(message.body, message: message.id, thread: message.threadID, in: id,
-                              document: message.documentID, path: path)
+                              document: message.documentID, path: path, anchor: anchor)
             }
             if let next = page.nextCursor {
                 guard next != cursor, (1...512).contains(next.utf8.count),
@@ -107,6 +120,7 @@ extension FindSource {
             }
             cursor = page.nextCursor
         } while cursor != nil
+        guard try order.apply(to: &result.items) else { throw SyncFailure.invalid }
         return result
     }
 }

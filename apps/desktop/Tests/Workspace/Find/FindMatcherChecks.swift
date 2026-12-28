@@ -4,7 +4,7 @@ func checkFindMatcher() throws {
     func search(_ texts: [String], _ query: String, _ options: FindOptions = FindOptions(),
                 limit: Int = 30) -> FindResults {
         let items = texts.enumerated().map { index, text in
-            let id = FindItem.ID(workspaceID: "공간", documentID: "문서", target: .row(id: String(index), offset: 0))
+            let id = FindItem.ID(workspaceID: "공간", documentID: String(index), target: .row(id: "첫째", offset: 0))
             return FindItem(id: id, path: "검색하지 않는 경로", text: text)
         }
         return FindMatcher.search(items, query: query, options: options, limit: limit)
@@ -86,5 +86,34 @@ func checkFindMatcher() throws {
     let deadline = FindMatcher.pattern(ordered.hits.map(\.item), query: ".*", options: regex,
                                        limit: 30, deadline: .now)
     precondition(deadline.error?.contains("시간") == true)
-    print("전체 찾기 순위·초성·구절별 위치·검색 옵션·페이지 검사 통과")
+    checkPreferredFindDocument()
+    try checkFindRowOrder()
+    print("전체 찾기 문서 순위·본문 순서·초성·구절별 위치·검색 옵션·페이지 검사 통과")
+}
+
+private func checkPreferredFindDocument() {
+    let start = FindDocumentID(workspaceID: "개인", documentID: "주간")
+    func row(_ space: String, _ document: String, _ id: String, _ text: String) -> FindItem {
+        let key = FindItem.ID(workspaceID: space, documentID: document, target: .row(id: id, offset: 0))
+        return FindItem(id: key, path: document, text: text)
+    }
+    let earlier = row("개인", "일정", "1", "회의록")
+    let later = row("개인", "계획", "1", "회의 전 준비")
+    let top = row("개인", "주간", "1", "주간 회의 회의")
+    let bottom = row("개인", "주간", "2", "회의")
+    // A perfect title after the first page can raise a document, but cannot precede its earlier rows.
+    let team = (1...31).map { row("팀", "주간", String($0), "오전 회의") }
+    let message = FindItem.ID(workspaceID: "팀", documentID: "주간", target: .comment(thread: "1", message: "1"))
+    let comment = FindItem(id: message, path: "주간", text: "회의")
+    let items = [earlier] + team + [top, bottom, later, comment]
+    for (term, options) in [("회의", FindOptions()), ("ㅎㅇ", FindOptions()), ("회의", FindOptions(regex: true))] {
+        let rest = options.regex ? [earlier] + team + [comment, later] : team + [comment, earlier, later]
+        let expected = [top, top, bottom] + rest
+        let page = FindMatcher.search(items, query: term, options: options, limit: 30, preferred: start)
+        precondition(page.more && page.hits.map(\.item).elementsEqual(expected.prefix(30)))
+        precondition(page.hits.prefix(3).map(\.occurrence) == [0, 1, 0])
+        let full = FindMatcher.search(items, query: term, options: options, limit: 60, preferred: start)
+        precondition(!full.more && full.hits.map(\.item) == expected)
+        precondition(full.hits.prefix(30).elementsEqual(page.hits))
+    }
 }
