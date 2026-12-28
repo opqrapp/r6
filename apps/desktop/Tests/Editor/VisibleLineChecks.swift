@@ -131,7 +131,10 @@ private func checkCompletedProjection() throws {
         (1, .normal, "접힌 메모")
     ]
     try editor.loadWorkspace(rows.map { depth, style, text in
-        WorkspaceRow(depth: depth, content: [.init(type: .style, style: style), .init(type: .text, text: text)])
+        var content: [WorkspacePart] = []
+        if style != .normal { content.append(.init(type: .style, style: style)) }
+        content.append(.init(type: .text, text: text))
+        return WorkspaceRow(depth: depth, content: content)
     })
     let outline = editor.outline.rows
     precondition(editor.lines.filter(\.controls.inheritedCompletion).map(\.row) == [2, 3, 4, 5])
