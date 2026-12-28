@@ -128,7 +128,11 @@ extension WorkspaceWindow {
                   panes.contents[id]?.editor === view else { return }
             activateTab(id, focusEditor: false)
         }
-        view.onFindInteraction = { [weak self] in self?.clearFindHighlight() }
+        view.onFindInteraction = { [weak self] in
+            guard let self else { return }
+            if finding.tabs != nil { commitFindTab() }
+            leaveFindPreview()
+        }
         view.onWorkspaceChange = { [weak self, weak session, weak view] change in
             guard let self, let session, let view, panes.contents[id]?.editor === view else { return }
             session.changed(change, from: view)
@@ -186,15 +190,18 @@ extension WorkspaceWindow {
     }
 
     /// No store reads or session reconstruction on this path. A switch must not wait for SQLite.
-    func applyLayout(_ layout: PaneLayout, focusEditor: Bool = true, replacing: Bool = false) {
+    func applyLayout(_ layout: PaneLayout, focusEditor: Bool = true, replacing: Bool = false,
+                     findPreview: Bool = false) {
         guard let id = layout.activeTab?.id, let content = panes.contents[id], !panes.switching else { return }
         panes.switching = true
         defer { panes.switching = false }
         // Moving the selected tab reattaches its text view even when its ID stays the same.
         let changed = replacing || id != paneLayout.activeTab?.id || layout.activePane != paneLayout.activePane
-        if changed { finding.opening = nil }
+        if !findPreview && layout != paneLayout {
+            finding.preview?.restore()
+            leaveFindPreview()
+        }
         if changed && !replacing {
-            previewFindHit(nil)
             editor?.finishComposition()
             editor?.endTypingGroup()
             if commentUI.isComposing { commentUI.panel.composer.input.unmarkText() }
@@ -211,7 +218,8 @@ extension WorkspaceWindow {
         paneLayout = layout
         if switched { selectWorkspace(content.space) }
         reconcileSpaces()
-        paneHistory.visit(id)
+        if !findPreview && finding.tabs == nil { paneHistory.visit(id) }
+        invalidateFindExcerpts()
         content.session.activate(content.editor)
         if paneView.superview == nil {
             detail.body.subviews.forEach { $0.removeFromSuperview() }

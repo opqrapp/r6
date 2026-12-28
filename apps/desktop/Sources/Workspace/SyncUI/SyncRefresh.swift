@@ -47,7 +47,7 @@ extension PaneWorkspace {
                   revision != session.revision else { continue }
             if let edit = transitions[session.id] {
                 let active = windows.filter { $0.current === session }
-                for owner in active { owner.clearFindHighlight() }
+                for owner in active { owner.invalidateFindPreview() }
                 let previous = session.editor.workspace
                 try session.receive(edit, from: store, revision: revision)
                 for owner in active {

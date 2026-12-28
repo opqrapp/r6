@@ -29,7 +29,9 @@ extension WorkspaceWindow {
         let removed = paneLayout.tabIDs.filter { id in
             panes.contents[id]?.space.remoteID.map(ids.contains) == true
         }
-        guard !removed.isEmpty, removed.count < paneLayout.tabs.count, !importing else { return false }
+        // Closing find may already have discarded the only tab of a revoked workspace.
+        if removed.isEmpty { return !containsWorkspace(in: ids) }
+        guard removed.count < paneLayout.tabs.count, !importing else { return false }
         var layout = paneLayout
         do {
             for id in removed {

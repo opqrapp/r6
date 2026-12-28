@@ -1,35 +1,32 @@
 import AppKit
 
 extension WorkspaceWindow {
-    func matchingComment(_ hit: FindHit) throws -> CommentThread? {
-        guard case .comment(let thread, let message) = hit.item.id.target,
-              let current = try syncUI.comments.threads(documentID: hit.item.id.documentID, threadID: thread).first,
-              current.messages.contains(where: {
-                  $0.id == message && !$0.deleted && !$0.detachedEdit && $0.body.utf8.elementsEqual(hit.item.text.utf8)
-              }) else { return nil }
-        return current
+    func openFindHit(_ hit: FindHit) {
+        navigateFindHit(hit, commit: true)
     }
 
-    func openFindHit(_ hit: FindHit) {
-        guard !importing, window?.attachedSheet == nil else { return }
+    func navigateFindHit(_ hit: FindHit, commit: Bool) {
+        guard !importing, window?.attachedSheet == nil, !panel.search.input.hasMarkedText(),
+              !panes.switching, window?.isExcludedFromWindowsMenu == false else { return }
         finding.opening = nil
-        previewFindHit(nil)
-        if hit.item.id.workspaceID == (remoteID ?? store.id) {
+        let workspace = hit.item.id.workspaceID
+        if workspace != (remoteID ?? store.id) { previewFindHit(nil) }
+        let local = finding.application == nil ? openSpaces : [space]
+        if let destination = local.first(where: { ($0.remoteID ?? $0.store.id) == workspace }) {
             do {
-                if try revealFindHit(hit) { return }
+                if try revealFindHit(hit, in: destination, commit: commit) { return }
             } catch {
-                showError(error)
+                failFindHit(hit, message: error.localizedDescription)
                 return
             }
         }
         guard let app = finding.application, let library = app.current else {
-            window?.subtitle = "검색 결과가 바뀌었습니다. 다시 찾아 주세요."
+            failFindHit(hit)
             return
         }
         let request = UUID()
         finding.opening = request
-        // Workspace operations are serialized. Only the most recent selection
-        // may resume after a previous open finishes.
+        // A queued step must not open a previous result after the user moves on.
         if let operation = app.operation {
             Task { [weak self, weak app] in
                 await operation.value
@@ -37,7 +34,7 @@ extension WorkspaceWindow {
                 finding.opening = nil
                 guard app?.current === library, panel.isSearching, !panel.search.input.hasMarkedText(),
                       let selected = panel.find.list.selected, selected.id == hit.id else { return }
-                openFindHit(selected)
+                navigateFindHit(selected, commit: commit)
             }
             return
         }
@@ -45,96 +42,112 @@ extension WorkspaceWindow {
             guard let self, let app, finding.opening == request else { return }
             defer { if finding.opening == request { finding.opening = nil } }
             do {
-                let target = try await app.openFoundDocument(hit, from: self, request: request,
-                                                             library: library)
-                try await revealAfterSync(hit, in: target, app: app, library: library, request: request)
+                let destination = try await app.findDestination(hit, from: self, request: request, library: library)
+                try await revealAfterSync(hit, in: destination, app: app, library: library, request: request,
+                                          commit: commit)
             } catch {
-                if finding.opening == request { throw error }
+                guard finding.opening == request else { return }
+                if case SyncFailure.authentication = error { throw error }
+                if !(error is CancellationError) { failFindHit(hit, message: error.localizedDescription) }
             }
         }
     }
 
-    // Sample the selection immediately before changing documents. The user
-    // can still move the caret while another workspace is loading.
-    fileprivate var findInputRange: NSRange? {
-        panel.search.currentEditor() == nil ? nil : panel.search.input.selectedRange()
-    }
-
-    fileprivate func restoreFindInput(_ selection: NSRange?) {
-        guard let selection, panel.isSearching, panel.search.currentEditor() == nil,
-              window?.makeFirstResponder(panel.search) == true,
-              NSMaxRange(selection) <= panel.search.input.string.utf16.count else { return }
-        panel.search.input.setSelectedRange(selection)
-    }
-
-    // Comments stream separately. Keep the search field active while the
-    // selected message or a new row catches up.
-    private func revealAfterSync(_ hit: FindHit, in target: WorkspaceWindow, app: WorkspaceApplication,
-                                 library: WorkspaceLibrary, request: UUID) async throws {
-        let pane = target.paneLayout.activePane
-        var original = target.currentID
-        target.syncUI.requestChanges()
+    // Comments stream separately. Retry only while this exact occurrence is still selected.
+    private func revealAfterSync(_ hit: FindHit, in destination: PaneWorkspace, app: WorkspaceApplication,
+                                 library: WorkspaceLibrary, request: UUID, commit: Bool) async throws {
         for attempt in 0...30 {
-            try app.requireCurrent(library)
-            guard finding.opening == request, target.currentID == original, target.paneLayout.activePane == pane,
-                  target.remoteID == hit.item.id.workspaceID, !panel.search.input.hasMarkedText(),
-                  target.window?.isExcludedFromWindowsMenu == false else { return }
-            if try target.revealFindHit(hit) { return }
-            original = target.currentID
-            if attempt == 30 || target.syncUI.paused || library.offline { break }
+            try app.requireOpen(self, library: library)
+            guard finding.opening == request, panel.isSearching, !panel.search.input.hasMarkedText(),
+                  panel.find.list.selected?.id == hit.id, destination.lease != nil,
+                  destination.remoteID == hit.item.id.workspaceID else { return }
+            if try revealFindHit(hit, in: destination, commit: commit) {
+                if space === destination { try app.authorize(self, library: library) }
+                return
+            }
+            if finding.opening != request { return }
+            if attempt == 30 || destination.sync.paused || library.offline { break }
+            if attempt == 0 {
+                try app.authorize(destination, library: library)
+                destination.sync.requestChanges()
+            }
             try await Task.sleep(for: .milliseconds(150))
         }
         throw WorkspaceIssue("검색 결과가 바뀌었거나 아직 동기화되지 않았습니다. 다시 찾아 주세요.")
     }
 
     @discardableResult
-    func revealFindHit(_ hit: FindHit) throws -> Bool {
-        guard (remoteID ?? store.id) == hit.item.id.workspaceID,
-              window?.isExcludedFromWindowsMenu == false, !importing,
+    func revealFindHit(_ hit: FindHit, in target: PaneWorkspace? = nil, commit: Bool = true) throws -> Bool {
+        let destination = target ?? space
+        guard (destination.remoteID ?? destination.store.id) == hit.item.id.workspaceID,
+              window?.isExcludedFromWindowsMenu == false, !importing, !panes.switching,
               window?.attachedSheet == nil, editor?.canFollow != false else { return false }
         let id = hit.item.id.documentID
-        if let (owner, tab) = space.owner(of: id, preferring: self), owner !== self {
-            owner.activateTab(tab)
-            return try owner.revealFindHit(hit)
+        let existing = destination.owner(of: id, preferring: self)
+        let sameTab = existing?.window === self && existing?.tab == paneLayout.activeTab?.id
+        // Consecutive finds share one Escape destination. Do not bounce through it on every arrow.
+        if !sameTab || commit { finding.preview?.restore(scroll: !sameTab) }
+        clearFindHighlight(keepPreview: sameTab && !commit)
+        if let (owner, tab) = existing, owner !== self {
+            restoreFindTabs()
+            if commit {
+                guard let content = owner.panes.contents[tab], content.editor.canFollow,
+                      !owner.panel.search.input.hasMarkedText() else { return false }
+                switch hit.item.id.target {
+                case .comment:
+                    guard try destination.sync.comments.matchingComment(hit) != nil else { return false }
+                case .row, .attachment:
+                    guard content.editor.matchingFindRow(hit) != nil else { return false }
+                }
+                owner.finding.opening = nil
+                var revealed = false
+                defer { if !revealed { owner.previewFindHit(nil) } }
+                revealed = try owner.revealFindHit(hit, in: destination)
+                return revealed
+            }
+            finding.excerpt = FindWindowExcerpt(hit: hit, owner: self, source: owner, tab: tab)
+            return finding.excerpt != nil
         }
-        let selection = findInputRange
-        defer { restoreFindInput(selection) }
-        if id != currentID {
-            guard entries.contains(where: { $0.id == id && $0.kind == .document }) else { return false }
-            try openDocument(id, reveal: false)
+        guard destination.byID[id]?.kind == .document else { return false }
+        let selection = panel.search.currentEditor() == nil ? nil : panel.search.input.selectedRange()
+        defer {
+            if let selection, panel.isSearching, panel.search.currentEditor() == nil,
+               window?.makeFirstResponder(panel.search) == true, NSMaxRange(selection) <= panel.search.input.string.utf16.count {
+                panel.search.input.setSelectedRange(selection)
+            }
         }
-        detail.presence.interact()
-        switch hit.item.id.target {
-        case .comment:
-            guard let current = try matchingComment(hit) else { return false }
-            commentUI.revealMatch(hit, thread: current.id)
-        case .row, .attachment:
-            guard showRowMatch(hit, commit: true) else { return false }
+        if let tab = existing?.tab {
+            guard let content = panes.contents[tab], content.editor.canFollow,
+                  content.session.editor.canFollow else { return false }
         }
-        if let tab = paneLayout.activeTab { keepTab(tab.id) }
-        window?.makeKeyAndOrderFront(nil)
-        window?.makeFirstResponder(editor)
+        let request = finding.opening
+        try showFindTab(id, in: destination, existing: existing?.tab)
+        guard request == finding.opening, try highlightFindHit(hit, commit: commit) else { return false }
+        if commit {
+            detail.presence.interact()
+            window?.makeKeyAndOrderFront(nil)
+            window?.makeFirstResponder(editor)
+        }
+        editor?.revealFindMatch()
         return true
     }
 }
 
 extension WorkspaceApplication {
-    fileprivate func openFoundDocument(_ hit: FindHit, from owner: WorkspaceWindow, request: UUID,
-                                       library: WorkspaceLibrary) async throws -> WorkspaceWindow {
+    fileprivate func findDestination(_ hit: FindHit, from owner: WorkspaceWindow, request: UUID,
+                                     library: WorkspaceLibrary) async throws -> PaneWorkspace {
         try requireCurrent(library)
         let id = hit.item.id.workspaceID
         guard let choice = library.choices.first(where: { $0.id == id }) else { throw AccountError.notFound }
         func checkRequest() throws {
-            try requireCurrent(library)
+            try requireOpen(owner, library: library)
             guard owner.finding.opening == request, !owner.panel.search.input.hasMarkedText(),
-                  windows.contains(where: { $0 === owner }),
-                  owner.window?.isExcludedFromWindowsMenu == false else { throw CancellationError() }
+                  owner.panel.isSearching, owner.panel.find.list.selected?.id == hit.id else { throw CancellationError() }
             _ = try library.currentChoice(choice)
         }
         try checkRequest()
         let destination = try await documentSpace(choice, library: library)
         try checkRequest()
-        let document = hit.item.id.documentID
         if destination !== owner.space && !destination.windows.isEmpty && !library.offline {
             do { _ = try await library.verifiedWorkspace(id) }
             catch AccountError.notFound {
@@ -143,15 +156,8 @@ extension WorkspaceApplication {
             }
             try checkRequest()
         }
-        try await ensureDocument(document, in: destination, library: library)
+        try await ensureDocument(hit.item.id.documentID, in: destination, library: library)
         try checkRequest()
-        let selection = owner.findInputRange
-        defer { owner.restoreFindInput(selection) }
-        let target = try openTab(document, in: destination, from: owner, preview: false, library: library)
-        // This switch belongs to the in-flight find request. Later user switches still cancel it.
-        if owner.panel.isSearching, owner.panel.find.list.selected?.id == hit.id {
-            owner.finding.opening = request
-        }
-        return target
+        return destination
     }
 }

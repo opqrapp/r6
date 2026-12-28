@@ -4,6 +4,7 @@ extension WorkspaceWindow {
     private func caretKey(_ store: WorkspaceStore) -> String { "r6.caret." + store.id }
 
     func saveForClose() throws {
+        if finding.tabs != nil { previewFindHit(nil) }
         // Save conflicts must be resolved in a window that actually contains the document.
         var saved = Set<ObjectIdentifier>()
         for id in paneLayout.tabIDs {

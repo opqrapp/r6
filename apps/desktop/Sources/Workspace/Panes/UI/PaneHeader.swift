@@ -75,7 +75,7 @@ final class PaneHeader: NSView {
         assert(isTab && tab.id == id)
         let label = PaneTabLabel(id, in: owner, duplicateTitle: duplicateTitle)
         let group = owner.paneLayout.group(for: id)
-        let preview = group?.previewTabID == id
+        let preview = group?.previewTabID == id || owner.finding.tabs?.temporary == id
         tabDescription = label.path
         if preview { tabDescription += " · 임시 탭" }
         title.lineBreakMode = label.lineBreak

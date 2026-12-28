@@ -121,9 +121,9 @@ extension OutlineEditor {
         return label
     }
 
-    // Following changes only the viewport. Keep the local insertion point and undo history intact.
-    func revealPeer(at row: Int, offset: Int, center: Bool) {
-        guard canFollow, outline.rows.indices.contains(row) else { return }
+    // Opening a branch changes line indices. Resolve the new line before measuring a target.
+    func revealLine(at row: Int) -> Int? {
+        guard canFollow, outline.rows.indices.contains(row) else { return nil }
         let id = outline.rows[row].id
         if visibleIndex(ofID: id) == nil {
             let local = selection()
@@ -131,7 +131,12 @@ extension OutlineEditor {
             reveal(id)
             present(outline, at: local, scrollToCaret: false, reuse: .matching)
         }
-        guard let index = visibleIndex(ofID: id), let target = presencePosition(line: index, offset: offset) else { return }
+        return visibleIndex(ofID: id)
+    }
+
+    // Following changes only the viewport. Keep the local insertion point and undo history intact.
+    func revealPeer(at row: Int, offset: Int, center: Bool) {
+        guard let index = revealLine(at: row), let target = presencePosition(line: index, offset: offset) else { return }
         scrollRangeToVisible(NSRange(location: target, length: 0))
         guard center else { return }
         layoutSubtreeIfNeeded()

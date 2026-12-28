@@ -22,7 +22,7 @@ extension WorkspaceWindow {
             owner.paneLayout.tabIDs.contains { originals[$0] != nil }
         }
         let focused = owners.filter { $0.current === previous && $0.window?.firstResponder === $0.editor }
-        for owner in owners where owner.current === previous { owner.clearFindHighlight() }
+        for owner in owners where owner.current === previous { owner.invalidateFindPreview() }
         for owner in focused { owner.window?.makeFirstResponder(nil) }
         for tab in originals.keys { panes.release(tab) }
         for owner in owners {

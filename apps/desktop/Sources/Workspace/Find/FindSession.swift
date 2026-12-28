@@ -75,6 +75,9 @@ final class FindSession {
     var active: Bool { update != nil }
     var isLoading: Bool { loading != nil }
     var preview: FindPreview?
+    var invalidatedPreview: FindHit.ID?
+    var tabs: FindTabPreview?
+    var excerpt: FindWindowExcerpt?
     var opening: UUID?
 
     func stop() {
@@ -133,14 +136,18 @@ final class FindSession {
             owner.previewFindHit(nil)
             update([], "검색 중…")
         }
+        let first = owner.panel.find.list.selected?.item.id.workspaceID ?? owner.remoteID ?? owner.store.id
         loading = Task { [weak self, weak owner] in
             guard let self, let owner else { return }
-            let copies = next.filter { $0.copy != nil }
+            var copies = next.filter { $0.copy != nil }
+            if let index = copies.firstIndex(where: { $0.id == first }), index != copies.startIndex {
+                copies.swapAt(copies.startIndex, index)
+            }
             for source in copies {
                 guard !Task.isCancelled else { return }
                 let space = (application?.openSpaces ?? owner.openSpaces).first { $0.store.url.path == source.copy?.url.path }
                 await read(source, space: space)
-                if !Task.isCancelled && source.id == copies.first?.id && copies.count > 1 { publish() }
+                if !Task.isCancelled, source.id == copies.first?.id, copies.count > 1, force || removed { publish() }
             }
             guard !Task.isCancelled else { return }
             publish()

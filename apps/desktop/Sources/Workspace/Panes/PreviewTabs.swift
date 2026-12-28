@@ -6,7 +6,11 @@ extension WorkspaceWindow {
     }
 
     func keepTab(_ id: UUID) {
-        if paneLayout.keepTab(id) { paneView.render(in: self) }
+        if finding.tabs != nil && paneLayout.activeTab?.id == id {
+            commitFindTab()
+        } else if paneLayout.keepTab(id) {
+            paneView.render(in: self)
+        }
     }
 
     func keepPreview(for document: String) {

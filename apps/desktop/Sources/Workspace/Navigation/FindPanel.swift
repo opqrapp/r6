@@ -37,8 +37,10 @@ final class FindPanel: NSView {
     private(set) var pins: [SavedSearch] = []
     var pinIndex: Int? { pins.firstIndex { $0.hasSameQuery(as: state) } }
     private var source: [FindItem] = []
+    private var preferred: FindDocumentID?
     private var progress: String?
     private var error: String?
+    private var selectionError: String?
     private var more = false
     private var followFirstResult = false
     private var restoring = false
@@ -91,7 +93,18 @@ final class FindPanel: NSView {
         if keepVisible { list.scrollRowToVisible(row) }
     }
 
+    private var currentDocument: FindDocumentID? {
+        guard let owner = panel?.controller, let id = owner.currentID else { return nil }
+        return FindDocumentID(workspaceID: owner.remoteID ?? owner.store.id, documentID: id)
+    }
+
     func start() {
+        // The visible panel owns the ranking, even if a new query follows a tab preview.
+        preferred = currentDocument
+        beginFinding()
+    }
+
+    private func beginFinding() {
         guard state.hasQuery else {
             render()
             return
@@ -102,6 +115,7 @@ final class FindPanel: NSView {
             progress = status
             if items.isEmpty {
                 // A revoked workspace must disappear immediately, even with a search in flight.
+                if list.selected != nil { clearSelection() }
                 list.show([], keeping: nil)
                 panel?.controller?.previewFindHit(nil)
             }
@@ -127,6 +141,7 @@ final class FindPanel: NSView {
     func queryChanged() {
         guard panel?.isSearching == true else { return }
         pendingEnter = false
+        pendingStep = false
         guard !search.input.hasMarkedText() else { return }
         let next = SavedSearch(query: search.stringValue, options: header.options)
         guard !next.hasSameQuery(as: state) else { return }
@@ -151,7 +166,7 @@ final class FindPanel: NSView {
         if panel?.controller?.finding.active == true {
             run()
         } else {
-            start()
+            beginFinding()
         }
     }
 
@@ -164,15 +179,17 @@ final class FindPanel: NSView {
         restoring = false
         more = false
         error = nil
+        selectionError = nil
     }
 
     private func run() {
         searchTask?.cancel()
         error = nil
-        searchTask = Task { [weak self, source, state] in
+        searchTask = Task { [weak self, source, state, preferred] in
             guard !Task.isCancelled else { return }
             let worker = Task.detached(priority: .userInitiated) {
-                FindMatcher.search(source, query: state.query, options: state.options, limit: state.limit)
+                FindMatcher.search(source, query: state.query, options: state.options,
+                                   limit: state.limit, preferred: preferred)
             }
             let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard let self, !Task.isCancelled else { return }
@@ -182,36 +199,60 @@ final class FindPanel: NSView {
     }
 
     private func apply(_ result: FindResults) {
-        let oldSelection = list.selected?.id
+        let previous = list.selected
+        let wasVisible = previous != nil && list.visibleRect.intersects(list.rect(ofRow: list.selectedRow))
         let origin = list.items.isEmpty ? state.scroll : scroll.documentVisibleRect.origin
         more = result.more
         error = result.error
+        let ready = !search.input.hasMarkedText() && error == nil
+        let initial = followFirstResult && !result.hits.isEmpty
+        if initial {
+            // Late arrivals may change order, but cannot select a row after the user saw none.
+            followFirstResult = false
+            if ready, !pendingStep, state.selection == nil, let first = result.hits.first,
+               first.item.id.document == preferred, preferred == currentDocument {
+                state.selection = first.id
+            }
+        }
         list.show(result.hits, keeping: state.selection)
-        if let selected = list.selected { state.selection = selected.id }
-        if oldSelection != nil && list.selected == nil { panel?.controller?.previewFindHit(nil) }
+        if let previous, previous.id == state.selection,
+           list.selected?.ranges != previous.ranges ||
+           list.selected?.item.text.utf8.elementsEqual(previous.item.text.utf8) != true {
+            panel?.controller?.previewFindHit(nil)
+            clearSelection()
+        } else if state.selection != nil, list.selected == nil, panel?.controller?.finding.isLoading != true {
+            clearSelection()
+        }
         searchTask = nil
         render()
         layoutSubtreeIfNeeded()
         list.scroll(origin)
-        guard !search.input.hasMarkedText(), error == nil else {
+        if (wasVisible || restoring), list.selected != nil { list.scrollRowToVisible(list.selectedRow) }
+        guard ready else {
             pendingEnter = false
+            pendingStep = false
             return
         }
-        if pendingStep {
+        if pendingStep, !list.items.isEmpty {
             pendingStep = false
             step(1)
-        }
-        if let selected = list.selected {
+        } else if pendingEnter, !list.items.isEmpty {
+            activate()
+        } else if let selected = list.selected {
             // A saved search restores the selected comment without opening its sidebar.
-            if case .comment = selected.item.id.target { restoring = false }
-            if pendingEnter || restoring {
-                activate()
-            } else if followFirstResult, search.currentEditor() != nil {
+            if restoring, case .comment = selected.item.id.target {
                 followSelection()
+            } else if restoring {
+                activate()
+            } else if initial, search.currentEditor() != nil {
+                followSelection()
+            } else if previous != nil {
+                panel?.controller?.refreshFindPreview(selected)
             }
         }
         if list.selected != nil || panel?.controller?.finding.isLoading != true {
             pendingEnter = false
+            if list.items.isEmpty { pendingStep = false }
             restoring = false
             followFirstResult = false
         }
@@ -222,11 +263,13 @@ final class FindPanel: NSView {
         let hasQuery = state.hasQuery
         let searching = searchTask != nil && list.items.isEmpty
         let empty = hasQuery && list.items.isEmpty ? "검색 결과가 없습니다." : ""
-        let status = error ?? progress ?? (searching ? "검색 중…" : empty)
+        let hint = list.items.isEmpty || list.selected != nil || state.selection != nil ? empty :
+            "↓ 첫 결과 보기 · ↵ 첫 결과 열기"
+        let status = error ?? selectionError ?? progress ?? (searching ? "검색 중…" : hint)
         message.stringValue = status
         message.toolTip = status
         message.isHidden = status.isEmpty
-        message.textColor = error == nil ? .secondaryLabelColor : .systemRed
+        message.textColor = error == nil && selectionError == nil ? .secondaryLabelColor : .systemRed
         header.render(hasQuery: hasQuery, position: list.selectedRow + 1, total: list.items.count, more: more,
                       canPin: hasQuery && error == nil && !searching,
                       pinned: pinIndex != nil, hasPins: !pins.isEmpty)
@@ -248,6 +291,12 @@ final class FindPanel: NSView {
     func step(_ delta: Int) {
         guard !search.input.hasMarkedText(), delta == 1 || delta == -1 else { return }
         if search.currentEditor() == nil { window?.makeFirstResponder(search) }
+        pendingEnter = false
+        if list.items.isEmpty {
+            pendingStep = delta == 1 && (searchTask != nil || panel?.controller?.finding.isLoading == true)
+            return
+        }
+        if list.selectedRow == -1, delta == -1 { return }
         let target = max(0, list.selectedRow + delta)
         pendingStep = target == list.items.count && more
         if pendingStep { nextPage() }
@@ -255,27 +304,46 @@ final class FindPanel: NSView {
     }
 
     func followSelection() {
-        guard let hit = list.selected else { return }
+        guard !search.input.hasMarkedText(), let hit = list.selected else { return }
         panel?.controller?.finding.opening = nil
-        state.selection = hit.id
-        followFirstResult = false
-        restoring = false
-        render()
+        rememberSelection(hit)
         panel?.controller?.previewFindHit(hit)
     }
 
     func activate() {
         guard !search.input.hasMarkedText(), error == nil, panel?.isSearching == true else { return }
+        if list.selected == nil {
+            guard state.selection == nil, selectionError == nil else { return }
+            list.select(0, preview: false)
+        }
         guard let hit = list.selected else {
-            pendingEnter = state.selection == nil && (searchTask != nil || panel?.controller?.finding.isLoading == true)
+            pendingStep = false
+            pendingEnter = searchTask != nil || panel?.controller?.finding.isLoading == true
             return
         }
-        state.selection = hit.id
+        rememberSelection(hit)
+        panel?.controller?.openFindHit(hit)
+    }
+
+    func previewFailed(_ hit: FindHit, message: String) {
+        guard list.selected?.id == hit.id else { return }
+        clearSelection(message)
+    }
+
+    private func clearSelection(_ message: String = "결과가 바뀌었습니다. 다시 선택하세요.") {
+        panel?.controller?.finding.opening = nil
+        list.deselectAll(nil)
+        rememberSelection(nil, error: message)
+    }
+
+    private func rememberSelection(_ hit: FindHit?, error: String? = nil) {
+        state.selection = hit?.id
+        selectionError = error
+        pendingStep = false
         pendingEnter = false
         restoring = false
         followFirstResult = false
         render()
-        panel?.controller?.openFindHit(hit)
     }
 
     private func remember() {

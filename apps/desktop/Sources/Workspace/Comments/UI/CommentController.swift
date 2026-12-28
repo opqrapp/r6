@@ -144,7 +144,8 @@ final class CommentController: NSObject {
     }
 
     @objc private func readIfVisible() {
-        guard isDocumentOpen || isPopupOpen, !panel.isHidden, owner.window?.isKeyWindow == true, panel.atEnd,
+        guard owner.finding.tabs == nil, owner.finding.excerpt == nil,
+              isDocumentOpen || isPopupOpen, !panel.isHidden, owner.window?.isKeyWindow == true, panel.atEnd,
               case .thread(let id) = screen, threads.contains(where: { $0.id == id && $0.unread }) else { return }
         do { try comments.markRead(id) }
         catch { readError = error.localizedDescription }

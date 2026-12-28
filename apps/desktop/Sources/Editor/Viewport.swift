@@ -138,7 +138,8 @@ extension OutlineEditor {
         }
         updateScrollHeight()
         // When the first scrollbar appears, the nested resize sees the caret before rewrapping.
-        if bounds.width < previous.width, previous.height <= visibleRect.height {
+        if bounds.width < previous.width, previous.height <= visibleRect.height,
+           findRanges.isEmpty || window?.firstResponder === self {
             scrollRangeToVisible(selectedRange())
             refreshViewportAndCaret()
         } else if bounds.height != previous.height, composition.depth == 0, composition.pending == nil,

@@ -115,6 +115,7 @@ extension WorkspaceWindow {
         var next = [String: PaneWorkspace]()
         if !closing {
             next[store.id] = space
+            if let origin = finding.tabs?.space { next[origin.store.id] = origin }
             for tab in paneLayout.tabIDs {
                 guard let content = panes.contents[tab] else { continue }
                 next[content.space.store.id] = content.space
