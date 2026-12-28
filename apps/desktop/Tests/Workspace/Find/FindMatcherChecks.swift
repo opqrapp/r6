@@ -87,6 +87,7 @@ func checkFindMatcher() throws {
                                        limit: 30, deadline: .now)
     precondition(deadline.error?.contains("시간") == true)
     checkPreferredFindDocument()
+    checkFindScope()
     try checkFindRowOrder()
     print("전체 찾기 문서 순위·본문 순서·초성·구절별 위치·검색 옵션·페이지 검사 통과")
 }

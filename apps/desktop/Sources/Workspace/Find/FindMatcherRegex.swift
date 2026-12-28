@@ -1,6 +1,8 @@
 import Foundation
 
 extension FindMatcher {
+    static let invalidPattern = "정규식을 확인해 주세요"
+
     static func pattern(_ items: [FindItem], query: String, options: FindOptions, limit: Int,
                         deadline: ContinuousClock.Instant, preferred: FindDocumentID? = nil) -> FindResults {
         let expression: NSRegularExpression
@@ -16,7 +18,7 @@ extension FindMatcher {
                 expression = original
             }
         } catch {
-            return FindResults(hits: [], more: false, error: "정규식이 올바르지 않습니다.")
+            return FindResults(hits: [], more: false, error: invalidPattern)
         }
 
         let timeout = FindResults(hits: [], more: false, error: "정규식 검색 시간이 초과되었습니다. 패턴을 더 구체적으로 입력하세요.")
