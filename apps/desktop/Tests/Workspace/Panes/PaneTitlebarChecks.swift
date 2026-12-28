@@ -130,16 +130,17 @@ func checkDocumentButtons(in tile: PaneTile, visibleCount: Int?) {
         return box
     }
     let star = frame(tile.star)
+    let completed = frame(tile.completedRows.toggle)
     let path = tile.header.breadcrumb!
-    precondition(tile.convert(path.bounds, from: path).maxX <= star.minX)
+    precondition(tile.convert(path.bounds, from: path).maxX <= star.minX && star.maxX <= completed.minX)
     let comments = tile.commentButton
     if let visibleCount {
         let bubble = frame(comments)
         precondition(tile.commentHost.isHidden && comments.title == String(visibleCount))
-        precondition(star.maxX <= bubble.minX && bubble.maxX >= header.maxX - 16)
+        precondition(completed.maxX <= bubble.minX && bubble.maxX >= header.maxX - 16)
         precondition(comments.accessibilityLabel()?.contains("댓글") == true)
     } else {
-        precondition(comments.isHidden && star.maxX >= header.maxX - 16)
+        precondition(comments.isHidden && completed.maxX >= header.maxX - 16)
     }
 }
 
