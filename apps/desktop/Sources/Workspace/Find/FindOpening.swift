@@ -132,34 +132,26 @@ extension WorkspaceApplication {
             _ = try library.currentChoice(choice)
         }
         try checkRequest()
-        if let copy = choice.copy {
-            outgoing.cancel(path: copy.path)
-            if let target = windows.first(where: { $0.store.url.path == copy.path }) {
-                if target.window?.isExcludedFromWindowsMenu == true {
-                    try await unlock(target, library: library)
-                } else if !library.offline && target !== owner {
-                    do { _ = try await library.verifiedWorkspace(id) }
-                    catch AccountError.notFound {
-                        revoke(target)
-                        throw AccountError.notFound
-                    }
-                }
-                try checkRequest()
-                target.clearFindHighlight()
-                return target
-            }
-        }
-        let opened = try await library.openChoice(choice)
+        let destination = try await documentSpace(choice, library: library)
         try checkRequest()
-        let entry = try opened.store.entries().first { $0.id == hit.item.id.documentID && $0.kind == .document }
+        let document = hit.item.id.documentID
+        if destination !== owner.space && !destination.windows.isEmpty && !library.offline {
+            do { _ = try await library.verifiedWorkspace(id) }
+            catch AccountError.notFound {
+                revoke(destination)
+                throw AccountError.notFound
+            }
+            try checkRequest()
+        }
+        try await ensureDocument(document, in: destination, library: library)
+        try checkRequest()
         let selection = owner.findInputRange
         defer { owner.restoreFindInput(selection) }
-        try replace(owner, with: opened, entry: entry, library: library)
-        // Restoring the destination tabs cancels pending navigation. This switch
-        // belongs to the selected result, which still needs its match revealed.
-        if owner.finding.opening == nil, owner.panel.isSearching, owner.panel.find.list.selected?.id == hit.id {
+        let target = try openTab(document, in: destination, from: owner, preview: false, library: library)
+        // This switch belongs to the in-flight find request. Later user switches still cancel it.
+        if owner.panel.isSearching, owner.panel.find.list.selected?.id == hit.id {
             owner.finding.opening = request
         }
-        return owner
+        return target
     }
 }

@@ -20,25 +20,26 @@ extension WorkspaceApplication {
                   (latest.remote?.access ?? latest.copy?.access)?.canOrganize != false else {
                 throw AccountError.rejected(403)
             }
-            let target: WorkspaceWindow
-            if let copy = latest.copy { outgoing.cancel(path: copy.path) }
-            if owner.store.id == latest.copy?.localID {
-                target = owner
-            } else if let existing = windows.first(where: { $0.store.url.path == latest.copy?.path }) {
-                guard existing.window?.isExcludedFromWindowsMenu == false,
-                      existing.store.id == latest.copy?.localID else { throw AccountError.notFound }
-                target = existing
-            } else {
-                let opened = try await library.openChoice(latest)
-                try requireCurrent(library)
-                guard owner.sidebar.editing === draft, opened.binding.workspace == choice.id,
-                      opened.binding.account?.organizationID == choice.organizationID else {
-                    throw AccountError.notFound
+            let space = try await documentSpace(latest, library: library)
+            try requireOpen(owner, library: library)
+            guard owner.sidebar.editing === draft, space.remoteID == choice.id,
+                  space.access?.canOrganize != false else { throw AccountError.notFound }
+            try edit.validate(name, in: space.store)
+            if case .document = edit {
+                guard owner.paneLayout.tabs.count < PaneLayout.tabLimit else {
+                    throw WorkspaceIssue("탭을 닫은 뒤 새 문서를 만들어 주세요.")
                 }
-                try edit.validate(name, in: opened.store)
-                try replace(owner, with: opened, entry: nil, library: library)
-                target = owner
+                try owner.saveCurrent()
+                let added = try space.store.create(.document, name: name, parent: edit.parent)
+                owner.sidebar.finishEditing(draft)
+                do { try openTab(added.id, in: space, from: owner, preview: false, library: library) }
+                catch { owner.showError(error) }
+                updateExplorers(library)
+                return
             }
+            let preferred = owner.space === space ? owner : space.selectedWindows.first ?? owner
+            let target = try showSpace(space, from: preferred, library: library)
+            try requireOpen(target, library: library)
             guard target.remoteID == choice.id, target.panel.activeOrganizationID == choice.organizationID else {
                 throw AccountError.notFound
             }

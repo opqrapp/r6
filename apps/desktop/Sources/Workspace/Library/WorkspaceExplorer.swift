@@ -134,8 +134,10 @@ extension WorkspaceApplication {
         if let operation, itemAction == .keepOpen, let entry, case .open(let choice) = action {
             Task { [weak owner] in
                 await operation.value
-                guard let owner, owner.remoteID == choice.id, owner.currentID == entry.id else { return }
-                owner.keepPreview(for: entry.id)
+                guard let owner, let space = owner.finding.application?.openSpaces.first(where: {
+                    $0.remoteID == choice.id && (choice.copy == nil || choice.copy?.localID == $0.store.id)
+                }), let (target, tab) = space.owner(of: entry.id, preferring: owner) else { return }
+                target.keepTab(tab)
             }
             return
         }
@@ -149,13 +151,14 @@ extension WorkspaceApplication {
             for window in windows { window.panel.organizations.configure(reload: true) }
             return
         }
-        if case .open(let choice) = action, let copy = choice.copy, activate(copy.url) {
-            if let target = windows.first(where: { $0.store.url.path == copy.path }),
-               target.window?.isExcludedFromWindowsMenu == false {
-                target.performPreviewAction(itemAction, in: choice, entry: entry)
-                if itemAction.opensEntry, let id = target.currentID { target.revealDocument(id) }
-                if keepFocus { target.window?.makeFirstResponder(target.sidebar.tree) }
+        if case .open(let choice) = action, entry == nil, itemAction == .open, choice.sharedAccess?.documentID == nil,
+           let copy = choice.copy,
+           let other = windows.first(where: { $0 !== owner && $0.hostedSpaces[copy.localID] != nil }) {
+            guard other.window?.isExcludedFromWindowsMenu == false else { return }
+            if let tab = other.paneLayout.tabIDs.first(where: { other.panes.contents[$0]?.space.store.id == copy.localID }) {
+                other.activateTab(tab)
             }
+            other.window?.makeKeyAndOrderFront(nil)
             return
         }
         runOperation(completion: completion) { [weak self] library in
@@ -166,12 +169,25 @@ extension WorkspaceApplication {
             }
             switch action {
             case .open(let choice):
-                let opened = try await library.openChoice(choice)
+                let space = try await documentSpace(choice, library: library)
+                try requireOpen(owner, library: library)
                 let refocus = keepFocus && owner.window?.firstResponder === owner.sidebar.tree
-                try replace(owner, with: opened, entry: itemAction.opensEntry ? entry : nil, library: library)
-                if itemAction == .keepOpen, let entry { owner.keepPreview(for: entry.id) }
-                if !itemAction.opensEntry { owner.performPreviewAction(itemAction, in: choice, entry: entry) }
-                if refocus { owner.window?.makeFirstResponder(owner.sidebar.tree) }
+                if let entry, entry.kind == .document, itemAction.opensEntry {
+                    let target = try openTab(entry.id, in: space, from: owner,
+                                             preview: itemAction != .keepOpen, library: library)
+                    if refocus { target.window?.makeFirstResponder(target.sidebar.tree) }
+                } else if let shared = choice.sharedAccess?.documentID, entry == nil && itemAction == .open {
+                    try openTab(shared, in: space, from: owner, preview: false, library: library)
+                } else if entry == nil && itemAction == .open {
+                    guard let lease = space.lease, let binding = try WorkspaceStore.readBinding(space.store.db) else {
+                        throw AccountError.notFound
+                    }
+                    let opened = OpenWorkspace(store: space.store, lease: lease, binding: binding)
+                    try replace(owner, with: opened, entry: nil, library: library)
+                } else {
+                    let target = try showSpace(space, from: owner, library: library)
+                    target.performPreviewAction(itemAction, in: choice, entry: entry)
+                }
                 if choice.remote == nil { refreshExplorer(library) }
             case .create(let name, let organization):
                 guard !library.offline else { throw WorkspaceIssue("인터넷 연결 후 다시 시도하세요.") }
