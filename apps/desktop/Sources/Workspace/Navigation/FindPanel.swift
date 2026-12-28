@@ -12,6 +12,12 @@ final class FindPanel: NSView {
         var hasQuery: Bool {
             FindMatcher.searchTerm(query, options: options) != nil
         }
+
+        func hasSameQuery(as other: Self) -> Bool {
+            guard options == other.options else { return false }
+            // ICU patterns distinguish composed and decomposed text. Literal search normalizes both.
+            return options.regex ? query.utf8.elementsEqual(other.query.utf8) : query == other.query
+        }
     }
 
     weak var panel: NavigationSidebar?
@@ -29,7 +35,7 @@ final class FindPanel: NSView {
     private let message = NSTextField(wrappingLabelWithString: "")
     private var state = SavedSearch()
     private(set) var pins: [SavedSearch] = []
-    var pinIndex: Int? { pins.firstIndex { $0.query == state.query && $0.options == state.options } }
+    var pinIndex: Int? { pins.firstIndex { $0.hasSameQuery(as: state) } }
     private var source: [FindItem] = []
     private var progress: String?
     private var error: String?
@@ -123,7 +129,7 @@ final class FindPanel: NSView {
         pendingEnter = false
         guard !search.input.hasMarkedText() else { return }
         let next = SavedSearch(query: search.stringValue, options: header.options)
-        guard next.query != state.query || next.options != state.options else { return }
+        guard !next.hasSameQuery(as: state) else { return }
         guard next.hasQuery else {
             stop()
             state = next
