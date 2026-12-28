@@ -65,9 +65,11 @@ func (p Post) checkTarget(ctx context.Context, tx *sql.Tx, user string) error {
 	if p.Anchor != nil {
 		for _, segment := range p.Anchor.Segments {
 			var found bool
-			if err := tx.QueryRowContext(ctx,
-				"SELECT EXISTS(SELECT 1 FROM rows WHERE id=? AND document=?)",
-				segment.RowID, p.DocumentID).Scan(&found); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM rows r
+				WHERE r.id=? AND r.document=? AND (NOT ? OR NOT EXISTS (
+					SELECT 1 FROM json_each(r.content) p WHERE p.value->>'type'<>'style'
+					AND (p.value->>'type'<>'text' OR p.value->>'text'<>'')
+				)))`, segment.RowID, p.DocumentID, p.Anchor.EmptyRow).Scan(&found); err != nil {
 				return err
 			}
 			if !found {

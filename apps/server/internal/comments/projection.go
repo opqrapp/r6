@@ -75,7 +75,9 @@ WITH edits AS (
     SELECT id,nullif(r6_quote_nfc(body),body) AS body FROM row_text
 ), positions AS MATERIALIZED (
     SELECT v.seq,v.revision,CASE WHEN e.id=e.thread THEN (
-        SELECT json_group_array(CASE WHEN r.id IS NOT NULL
+        SELECT json_group_array(CASE WHEN json_extract(e.payload,'$.anchor.emptyRow')=1
+            THEN CASE WHEN r.body='' THEN 0 END
+            WHEN r.id IS NOT NULL
             AND instr(coalesce(n.body,r.body),r6_quote_nfc(json_extract(segment.value,'$.quote')))>0
             THEN r6_quote_start(r.body,n.body,segment.value) END ORDER BY segment.key)
         FROM json_each(e.payload,'$.anchor.segments') segment
@@ -112,6 +114,7 @@ func (e *Event) applySnapshot(replacement []byte, visible sql.NullBool, offsets 
 		}
 		e.Body, e.Mentions, e.MentionRanges = change.Body, change.Mentions, change.MentionRanges
 		e.AgentRevisions = change.AgentRevisions
+		e.AgentEdits = false
 		if change.Deleted != nil && *change.Deleted {
 			e.Body, e.Mentions, e.MentionRanges = "삭제된 댓글", nil, nil
 			e.AgentRevisions = nil
@@ -126,6 +129,7 @@ func (e *Event) applySnapshot(replacement []byte, visible sql.NullBool, offsets 
 	// Earlier context may contain private text removed before the invitation.
 	// Keep the conversation available even when the quote itself is gone.
 	if !visible.Bool {
+		e.Anchor.EmptyRow = false
 		e.Anchor.Segments = []Segment{{RowID: e.ThreadID, Start: new(int64), Quote: "이전 인용 비공개"}}
 		return nil
 	}
