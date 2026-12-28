@@ -107,6 +107,7 @@ extension OutlineEditor {
     }
 
     override func cancelOperation(_ sender: Any?) {
+        if cancelImageResize() { return }
         if rowDrag != nil { rowDrag = nil }
         else if hasMarkedText() { super.cancelOperation(sender) }
         else if cancelImagePaste() { return }

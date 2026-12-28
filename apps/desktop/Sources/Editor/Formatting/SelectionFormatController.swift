@@ -106,7 +106,7 @@ final class SelectionFormatController: NSObject {
         guard !trackingSelection, let editor, let window = editor.window, let body = bar.superview,
               let clip = editor.enclosingScrollView?.contentView, window === bar.window,
               editor.selectedRange().length > 0, editor.isEditable, editor.canFollow, !editor.isOutlineMode,
-              editor.selectedRanges.count == 1 else { dismiss(); return }
+              editor.selectedRanges.count == 1, editor.selectedImageIndex == nil else { dismiss(); return }
         if range != editor.selectedRange() || ((bar.editingLink || bar.hasLinkDraft) && displayedTree !== editor.outline) {
             dismiss()
         }

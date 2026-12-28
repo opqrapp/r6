@@ -6,6 +6,7 @@ class OutlineEditor: NSTextView {
 
     // Update the outline, line offsets and workspace IDs together here.
     private(set) var outline = try! Outline() {
+        willSet { clearImageControls() }
         didSet { cancelImagePaste("본문이 바뀌어 이미지 붙여넣기를 취소했습니다.") }
     }
     private(set) var workspace: WorkspaceContent?
@@ -67,6 +68,10 @@ class OutlineEditor: NSTextView {
 
     var composition = Composition()
     var imagePasteTask: Task<Void, Never>?
+    var imageResize: ImageResize?
+    var imageControls: ImageControls? {
+        didSet { oldValue?.removeFromSuperview() }
+    }
     var pendingCut: CutRestoration?
     let highlighting = CodeHighlighting()
     let commentHighlights = CommentHighlights()
@@ -126,9 +131,12 @@ class OutlineEditor: NSTextView {
         useTypingStyle(of: lines[0])
         NotificationCenter.default.addObserver(self, selector: #selector(refreshFonts),
                                                name: AppSettings.editorFontChanged, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(imageSelectionChanged),
+                                               name: NSTextView.didChangeSelectionNotification, object: self)
     }
 
     override func viewDidMoveToWindow() {
+        clearImageControls()
         cancelImagePaste()
         pageCommand = nil
         setHoveredRow(nil)
