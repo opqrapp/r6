@@ -58,6 +58,7 @@ struct FindSource: Sendable {
             }
             let entries = try store.entries()
             let paths = try paths(entries)
+            var headings = FindRowHeadings()
             for entry in entries where entry.kind == .document {
                 try Task.checkCancellation()
                 guard let path = paths[entry.id] else { continue }
@@ -68,8 +69,15 @@ struct FindSource: Sendable {
                 } else {
                     rows = try store.snapshot(entry.id).rows
                 }
+                var ancestors: [String] = []
                 for row in rows {
                     try Task.checkCancellation()
+                    guard (0...ancestors.count).contains(row.depth) else { throw WorkspaceStoreError.invalidRows }
+                    ancestors.removeSubrange(row.depth...)
+                    guard headings.insert(row.id, in: entry.id, parent: ancestors.last, title: row.navigationTitle) else {
+                        throw WorkspaceStoreError.invalidRows
+                    }
+                    ancestors.append(row.id)
                     result.append(row, in: id, document: entry.id, path: path)
                 }
             }
@@ -82,6 +90,8 @@ struct FindSource: Sendable {
                                   document: thread.documentID, path: path, anchor: anchor)
                 }
             }
+            let documents = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.name) })
+            try headings.apply(to: &result.items, documents: documents)
             return result
         }
     }

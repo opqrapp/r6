@@ -51,4 +51,5 @@ func checkFindRowOrder() throws {
     broken.append(id: "B", document: "메모", parent: "A", previous: nil, through: 2)
     let cyclic = try broken.apply(to: &original)
     precondition(!cyclic && original == [last, text])
+    try checkFindResultLabels()
 }
