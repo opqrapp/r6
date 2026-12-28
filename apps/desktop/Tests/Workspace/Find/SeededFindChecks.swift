@@ -62,7 +62,7 @@ func checkSeededFind(_ seed: UInt64) throws {
         throw WorkspaceIssue("시드 \(seed) 초성 검색의 반복 결과 누락")
     }
     try child.openPaneTab(other.id)
-    try checkWindowExcerpt(last, owner: owner, child: child, tab: tab, next: rows[1])
+    try checkDetachedFind(last, owner: owner, child: child, tab: tab)
     guard try owner.revealFindHit(last), let editor = child.editor,
           let match = editor.findRanges.first, editor.selectedRange().location == match.location,
           match == (editor.string as NSString).range(of: meeting, options: .backwards),
@@ -73,8 +73,7 @@ func checkSeededFind(_ seed: UInt64) throws {
 }
 
 @MainActor
-private func checkWindowExcerpt(_ hit: FindHit, owner: WorkspaceWindow, child: WorkspaceWindow,
-                                tab: UUID, next: WorkspaceRow) throws {
+private func checkDetachedFind(_ hit: FindHit, owner: WorkspaceWindow, child: WorkspaceWindow, tab: UUID) throws {
     owner.quickMove(nil)
     defer { owner.panel.cancel() }
     let input = owner.panel.search.input
@@ -84,28 +83,18 @@ private func checkWindowExcerpt(_ hit: FindHit, owner: WorkspaceWindow, child: W
     let original = owner.paneLayout
     let detached = child.paneLayout
     owner.previewFindHit(hit)
-    guard let excerpt = owner.finding.excerpt, excerpt.superview === owner.detail.body,
-          excerpt.source === child, excerpt.tab == tab, owner.paneLayout == original,
-          child.paneLayout == detached, owner.window?.firstResponder === input,
+    guard let temporary = owner.finding.tabs?.temporary, let copy = owner.panes.contents[temporary],
+          copy.session === child.panes.contents[tab]?.session, copy.editor !== source, owner.editor === copy.editor,
+          copy.editor.findRanges == hit.ranges, child.paneLayout == detached, owner.window?.firstResponder === input,
           source.selectedRange() == selection, source.visibleRect.origin == scroll else {
-        throw WorkspaceIssue("다른 창의 검색 미리보기가 탭이나 편집 위치를 변경했습니다.")
+        throw WorkspaceIssue("다른 창의 검색 결과를 열 때 해당 탭의 편집 위치가 바뀌었습니다.")
     }
-    let labels = excerpt.subviews.compactMap { $0 as? NSTextField }
-    guard labels.contains(where: { $0.stringValue == "회의 · 다른 창 ↗" }),
-          labels.contains(where: { $0.stringValue == next.navigationTitle }),
-          let passage = labels.first(where: { $0.stringValue == hit.item.text }),
-          !passage.isEditable, !passage.isSelectable, let range = hit.ranges.first else {
-        throw WorkspaceIssue("다른 창의 원문과 다음 행을 읽기 전용으로 표시하지 못했습니다.")
-    }
-    var marked = NSRange()
-    let color = passage.attributedStringValue.attribute(.backgroundColor, at: range.location, effectiveRange: &marked)
-    precondition(color != nil && marked == range)
     owner.previewFindHit(nil)
-    precondition(excerpt.superview == nil && owner.finding.excerpt == nil)
+    precondition(owner.paneLayout == original && owner.panes.contents[temporary] == nil)
+    precondition(!copy.session.hasMultipleViews && child.paneLayout == detached)
 
     let old = FindItem(id: hit.item.id, path: hit.item.path, text: hit.item.text + " 이전")
     let stale = FindHit(item: old, occurrence: hit.occurrence, ranges: hit.ranges)
-    precondition(FindWindowExcerpt(hit: stale, owner: owner, source: child, tab: tab) == nil)
     let revealed = try owner.revealFindHit(stale)
     precondition(!revealed && child.paneLayout == detached && owner.paneLayout == original)
 }

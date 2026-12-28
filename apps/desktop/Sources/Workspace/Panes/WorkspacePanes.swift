@@ -219,7 +219,6 @@ extension WorkspaceWindow {
         if switched { selectWorkspace(content.space) }
         reconcileSpaces()
         if !findPreview && finding.tabs == nil { paneHistory.visit(id) }
-        invalidateFindExcerpts()
         content.session.activate(content.editor)
         if paneView.superview == nil {
             detail.body.subviews.forEach { $0.removeFromSuperview() }

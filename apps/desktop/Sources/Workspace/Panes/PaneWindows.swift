@@ -104,7 +104,6 @@ extension WorkspaceWindow {
         content.space.join(target)
         if source.tabs.isEmpty {
             paneLayout = source
-            invalidateFindExcerpts()
             paneView.render(in: self)
             if closingSource { detail.presence.didShowDocument() }
             else { showEmpty("탭을 이 창의 탭 줄로 끌어오거나 탐색기에서 문서를 여세요.") }

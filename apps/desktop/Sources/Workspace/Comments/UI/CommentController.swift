@@ -144,7 +144,7 @@ final class CommentController: NSObject {
     }
 
     @objc private func readIfVisible() {
-        guard owner.finding.tabs == nil, owner.finding.excerpt == nil,
+        guard owner.finding.tabs == nil, owner.finding.preview == nil,
               isDocumentOpen || isPopupOpen, !panel.isHidden, owner.window?.isKeyWindow == true, panel.atEnd,
               case .thread(let id) = screen, threads.contains(where: { $0.id == id && $0.unread }) else { return }
         do { try comments.markRead(id) }
@@ -282,7 +282,6 @@ final class CommentController: NSObject {
     }
 
     func revealMatch(_ hit: FindHit, thread: String) {
-        owner.panel.endSearch()
         changes = .all
         reload()
         open(thread, match: hit)

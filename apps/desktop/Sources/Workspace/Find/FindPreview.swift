@@ -5,26 +5,37 @@ import AppKit
 @MainActor
 final class FindPreview {
     weak var editor: OutlineEditor?
-    private let focus: UInt64?
     private let selection: OutlineEditor.Selection
     private let origin: NSPoint
-    private let visibility: OutlineEditor.BranchVisibility
+    fileprivate let visibility: OutlineEditor.BranchVisibility
 
     init(_ editor: OutlineEditor) {
         self.editor = editor
-        focus = editor.focusID
         selection = editor.selection()
         origin = editor.visibleRect.origin
         visibility = editor.visibility
     }
 
     func restore(scroll: Bool = true) {
+        reveal(nil)
+        if scroll, let editor, editor.canFollow { editor.scroll(origin) }
+    }
+
+    // Always start from the original folds. Moving between siblings inside a
+    // folded branch then keeps that branch open without rebuilding the editor.
+    func reveal(_ row: Int?) {
         guard let editor, editor.canFollow else { return }
-        if focus != editor.focusID || visibility.folded != editor.visibility.folded {
-            editor.visibility = visibility
+        let focus = editor.focusID
+        let folded = editor.visibility.folded
+        editor.visibility = visibility
+        if let row, editor.outline.rows.indices.contains(row) {
+            let id = editor.outline.rows[row].id
+            _ = editor.scope(containing: OutlineEditor.Selection(id, 0))
+            editor.reveal(id)
+        }
+        if focus != editor.focusID || folded != editor.visibility.folded {
             editor.present(editor.outline, at: selection, scrollToCaret: false, reuse: .matching)
         }
-        if scroll { editor.scroll(origin) }
     }
 }
 
@@ -33,17 +44,30 @@ extension WorkspaceWindow {
     // changing its row, text or occurrence. Re-resolve only an active preview.
     func invalidateFindPreview() {
         let selected = finding.preview == nil ? finding.invalidatedPreview : panel.find.list.selected?.id
+        finding.preview?.restore()
         clearFindHighlight()
         finding.invalidatedPreview = selected
     }
 
     func clearFindHighlight(keepPreview: Bool = false) {
         finding.invalidatedPreview = nil
-        finding.excerpt?.remove()
-        finding.excerpt = nil
-        if !keepPreview { finding.preview = nil }
+        if !keepPreview {
+            finding.preview = nil
+            editor?.findMatches = nil
+        }
+        detail.findComment.hide()
         editor?.findRanges = []
         commentUI.clearFindHit()
+    }
+
+    // Resolve only the attached editor. This also paints the remaining results
+    // when a refresh removes the active occurrence and leaves no selection.
+    func highlightFindResults(_ hits: [FindHit]) {
+        guard let editor, editor.canFollow, let currentID, editor.findMatches?.hits != hits else { return }
+        let document = FindDocumentID(workspaceID: remoteID ?? store.id, documentID: currentID)
+        let folds = finding.preview?.visibility.folded ?? editor.visibility.folded
+        editor.findMatches = FindMatches(hits, document: document, editor: editor,
+                                         folds: folds, threads: space.sync.commentThreads)
     }
 
     func previewFindHit(_ hit: FindHit?) {
@@ -64,47 +88,56 @@ extension WorkspaceWindow {
 
     func highlightFindHit(_ hit: FindHit, commit: Bool) throws -> Bool {
         guard let editor, editor.canFollow else { return false }
-        window?.contentView?.layoutSubtreeIfNeeded()
-        if !commit && finding.preview == nil { finding.preview = FindPreview(editor) }
+        if !commit {
+            if finding.preview?.editor !== editor {
+                window?.contentView?.layoutSubtreeIfNeeded()
+                finding.preview = FindPreview(editor)
+            }
+            let list = panel.find.list
+            let selected = panel.isSearching && hit.isSameOccurrence(as: list.selected)
+            highlightFindResults(selected ? list.items : [hit])
+        }
+
+        let position: FindMatches.Position
         switch hit.item.id.target {
         case .comment:
             guard let thread = try syncUI.comments.matchingComment(hit) else { return false }
             if commit {
                 commitFindTab()
                 commentUI.revealMatch(hit, thread: thread.id)
-            } else if let target = editor.commentHighlights.target(for: thread.anchor, in: editor) {
-                guard let line = editor.revealLine(at: target.row),
-                      let start = editor.presencePosition(line: line, offset: target.range.location) else { return false }
-                editor.findRanges = [NSRange(location: start, length: target.range.length)]
-            } else if let tab = paneLayout.activeTab {
-                finding.excerpt = FindWindowExcerpt(hit: hit, owner: self, source: self, tab: tab.id)
-                return finding.excerpt != nil
+                return true
             }
+            let target = editor.commentHighlights.target(for: thread.anchor, in: editor)
+            detail.findComment.show(hit, anchored: target != nil)
+            guard let target else {
+                window?.contentView?.layoutSubtreeIfNeeded()
+                finding.preview?.restore()
+                editor.findRanges = []
+                return true
+            }
+            position = .init(row: target.row, ranges: [target.range])
         case .row, .attachment:
-            guard showRowMatch(hit, commit: commit) else { return false }
-            if commit { commitFindTab() }
+            if commit {
+                guard let index = editor.matchingFindRow(hit) else { return false }
+                position = .init(row: index, ranges: hit.rowRanges)
+            } else {
+                guard let match = editor.findMatches?.positions[hit.id] else { return false }
+                position = match
+            }
         }
-        return true
-    }
 
-    private func showRowMatch(_ hit: FindHit, commit: Bool) -> Bool {
-        guard let editor, let index = editor.matchingFindRow(hit) else { return false }
-        let offset: Int
-        let attachment: Bool
-        switch hit.item.id.target {
-        case .row(_, let start): (offset, attachment) = (start, false)
-        case .attachment(_, let start, _): (offset, attachment) = (start, true)
-        case .comment: return false
-        }
-        let ranges = attachment ? [NSRange(location: 0, length: 1)] : hit.ranges
-        let start = offset + (ranges.first?.location ?? 0)
-        guard let line = editor.revealLine(at: index) else { return false }
+        window?.contentView?.layoutSubtreeIfNeeded()
+        if !commit { finding.preview?.reveal(position.row) }
+        guard let line = editor.revealLine(at: position.row) else { return false }
         let base = editor.lines[line].start
+        let ranges = position.ranges.compactMap { $0.findOffset(by: base) }
+        guard let first = ranges.first else { return false }
         if commit {
             editor.isOutlineMode = false
-            editor.setSelectedRange(NSRange(location: base + start, length: 0))
+            editor.setSelectedRange(NSRange(location: first.location, length: 0))
+            commitFindTab()
         }
-        editor.findRanges = ranges.map { NSRange(location: base + offset + $0.location, length: $0.length) }
+        editor.findRanges = ranges
         return true
     }
 }
@@ -174,14 +207,69 @@ extension OutlineEditor {
     }
 
     func drawFindMatches(in dirty: NSRect) {
-        guard !findRanges.isEmpty, let manager = textLayoutManager else { return }
-        NSColor.systemYellow.withAlphaComponent(0.52).setFill()
-        for match in findRanges {
-            guard let range = findRange(match, in: manager) else { continue }
+        guard !restoringTree, !findRanges.isEmpty || findMatches?.positions.isEmpty == false,
+              let manager = textLayoutManager, let viewport = manager.textViewportLayoutController.viewportRange
+        else { return }
+        let dark = AppSettings.nightTheme || effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let current = NSColor.systemYellow.withAlphaComponent(dark ? 0.36 : 0.56)
+        let other = NSColor.systemYellow.withAlphaComponent(dark ? 0.16 : 0.24)
+        func draw(_ match: NSRange, selected: Bool) {
+            guard let range = findRange(match, in: manager),
+                  viewport.contains(range.location) || viewport.contains(range.endLocation) ||
+                    range.contains(viewport.location) else { return }
             enumerateFindRects(range, in: manager) { box in
-                if box.intersects(dirty) { box.fill() }
+                if box.intersects(dirty) {
+                    (selected ? current : other).setFill()
+                    box.fill()
+                    if selected {
+                        NSColor.systemOrange.setFill()
+                        NSRect(x: box.minX, y: box.maxY - 2, width: box.width, height: 2).fill()
+                    }
+                }
                 return box.minY <= dirty.maxY
             }
         }
+
+        if let matches = findMatches {
+            for row in visibleRows() where row.bottom > dirty.minY && row.top < dirty.maxY {
+                if row.collapsed, let count = matches.folded[row.id], count > 0 {
+                    drawFoldedFindCount(count, on: row)
+                }
+                let line = lines[row.index]
+                guard let ranges = matches.ranges[line.row] else { continue }
+                let visible = visibleFindSpan(in: row, dirty: dirty)
+                for relative in ranges {
+                    if let visible, NSIntersectionRange(visible, relative).length == 0 { continue }
+                    guard let match = relative.findOffset(by: line.start), !findRanges.contains(match) else { continue }
+                    draw(match, selected: false)
+                }
+            }
+        }
+        for match in findRanges { draw(match, selected: true) }
+    }
+
+    // A single wrapped paragraph can contain thousands of occurrences. Reject
+    // offscreen lines before asking TextKit to measure each selection.
+    private func visibleFindSpan(in row: RowLayout, dirty: NSRect) -> NSRange? {
+        guard row.first.minY < dirty.minY || row.last.maxY > dirty.maxY,
+              let parts = row.fragment?.textLineFragments, parts.count > 1 else { return nil }
+        let upper = dirty.minY - row.origin.y - row.bodyRowHeight
+        let lower = dirty.maxY - row.origin.y + row.bodyRowHeight
+        guard let first = parts.first(where: { $0.typographicBounds.maxY > upper }),
+              let last = parts.last(where: { $0.typographicBounds.minY < lower }) else { return nil }
+        return NSUnionRange(first.characterRange, last.characterRange)
+    }
+
+    private func drawFoldedFindCount(_ count: Int, on row: RowLayout) {
+        let label = NSAttributedString(string: String(count), attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold),
+            .foregroundColor: NSColor.padoInk
+        ])
+        let size = label.size()
+        let width = max(18, ceil(size.width) + 8)
+        let badge = NSRect(x: row.right + 3, y: floor(row.first.midY - 8), width: width, height: 16)
+        NSColor.systemYellow.withAlphaComponent(0.3).setFill()
+        NSBezierPath(roundedRect: badge, xRadius: 8, yRadius: 8).fill()
+        label.draw(at: NSPoint(x: floor(badge.midX - size.width / 2), y: floor(badge.midY - size.height / 2)))
     }
 }
