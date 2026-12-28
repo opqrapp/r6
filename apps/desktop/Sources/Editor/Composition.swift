@@ -99,7 +99,7 @@ extension OutlineEditor {
     }
 
     private func replacementRangeForInput(_ range: NSRange) -> NSRange? {
-        guard isEditable, !isOutlineMode else { return nil }
+        guard canEditVisibleRows, !isOutlineMode else { return nil }
         var target = range
         if composition.depth == 0, range.location != NSNotFound, let pending = composition.pending, hasMarkedText(), let storage = textStorage {
             guard (0...storage.length).contains(range.location),
@@ -260,7 +260,7 @@ extension OutlineEditor {
     }
 
     override func shouldChangeText(in affected: NSRange, replacementString value: String?) -> Bool {
-        guard isEditable, !isOutlineMode else { return false }
+        guard canEditVisibleRows, !isOutlineMode else { return false }
         rowDrag = nil
         stopMotion()
         guard let value else { return super.shouldChangeText(in: affected, replacementString: value) }

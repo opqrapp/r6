@@ -17,12 +17,16 @@ extension WorkspaceWindow {
         let owners = paneWindows.filter { owner in
             owner.paneLayout.tabIDs.contains { originals[$0] != nil }
         }
-        let focused = owners.filter { $0.current === previous && $0.window?.firstResponder === $0.editor }
+        let focused = owners.filter { owner in
+            guard owner.current === previous, let editor = owner.editor, let pane = owner.paneLayout.activePane,
+                  let responder = owner.paneView.tiles[pane]?.contentResponder(for: editor) else { return false }
+            return owner.window?.firstResponder === responder
+        }
         for owner in owners where owner.current === previous { owner.invalidateFindPreview() }
-        for (tab, original) in originals where tab != target {
-            if let replacement = replacements[tab] {
-                restorePosition(from: original.editor, in: replacement.editor)
-            }
+        for (tab, original) in originals {
+            guard let replacement = replacements[tab] else { continue }
+            if tab != target { restorePosition(from: original.editor, in: replacement.editor) }
+            replacement.editor.setHidesCompletedRows(original.editor.hidesCompletedRows)
         }
         for owner in focused { owner.window?.makeFirstResponder(nil) }
         for tab in originals.keys { panes.release(tab) }

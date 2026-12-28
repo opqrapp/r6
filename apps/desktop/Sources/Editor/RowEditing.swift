@@ -9,10 +9,24 @@ extension OutlineEditor {
         return lines[group.lowerBound].row...(stop - 1)
     }
 
+    private func rowRanges(_ group: ClosedRange<Int>) -> [ClosedRange<Int>] {
+        guard hidesCompletedRows, outline.rows.hasChecked else { return [rowRange(group)] }
+        var ranges: [ClosedRange<Int>] = []
+        for line in lines[group] {
+            if let last = ranges.last, last.contains(line.row) { continue }
+            let stop = isOutlineMode || line.controls.collapsed ? branch(line.row).upperBound : line.row + 1
+            if let last = ranges.last, last.upperBound + 1 == line.row {
+                ranges[ranges.count - 1] = last.lowerBound...(stop - 1)
+            } else {
+                ranges.append(line.row...(stop - 1))
+            }
+        }
+        return ranges
+    }
+
     var selectedRowGroups: [ClosedRange<Int>] {
         var groups: [ClosedRange<Int>] = []
-        for group in selectedLineGroups {
-            let rows = rowRange(group)
+        for rows in selectedLineGroups.flatMap(rowRanges) {
             if let last = groups.last, last.upperBound >= rows.lowerBound {
                 groups[groups.count - 1] = last.lowerBound...max(last.upperBound, rows.upperBound)
             } else {
@@ -26,9 +40,9 @@ extension OutlineEditor {
     // so its hidden children must stay at their current depths too.
     private var outdentGroups: [ClosedRange<Int>] {
         selectedLineGroups.flatMap { group in
-            group.split(whereSeparator: { outline.rows[lines[$0].row].depth == 0 }).compactMap { part in
-                guard let first = part.first, let last = part.last else { return nil }
-                return rowRange(first...last)
+            group.split(whereSeparator: { outline.rows[lines[$0].row].depth == 0 }).flatMap { part -> [ClosedRange<Int>] in
+                guard let first = part.first, let last = part.last else { return [] }
+                return rowRanges(first...last)
             }
         }
     }
@@ -94,12 +108,14 @@ extension OutlineEditor {
 
     private func editRows(_ op: Edit) {
         finishComposition()
-        guard isEditable else { return }
+        guard canEditVisibleRows else { return }
         let groups = op == .outdentRows && focusID == nil ? outdentGroups : selectedRowGroups
+        if op == .deleteRows, protectCompletedRowDeletion(groups) { return }
         var edits: [(rows: ClosedRange<Int>, neighbor: String)] = []
         for rows in groups {
             let first = rows.lowerBound
             let root = lines[0].row
+            if protectCompletedRowMove(op, rows: rows) { return }
             if focusID != nil {
                 let outdent = op == .outdent || op == .outdentRows
                 let leaves = outdent && outline.rows[rows].contains { $0.depth <= outline.rows[root].depth + 1 }
@@ -117,11 +133,22 @@ extension OutlineEditor {
             var neighbor = ""
             if op == .upRows {
                 guard let previous = lines.previousRow(before: first) else { return }
+                if hidesCompletedRows, outline.rows.hasChecked {
+                    let gap = min(first, branch(previous).upperBound)
+                    if gap < first, protectCompletedRows(in: gap...(first - 1)) { return }
+                }
                 neighbor = String(first - previous)
             } else if op == .downRows {
                 let next = rows.upperBound + 1
                 guard let last = lines.last, next <= last.row else { return }
-                if visibility.folded.contains(outline.rows[next].id) { neighbor = String(branch(next).count) }
+                if protectCompletedRows(in: next...next) { return }
+                if visibility.folded.contains(outline.rows[next].id) {
+                    neighbor = String(branch(next).count)
+                } else if hidesCompletedRows, outline.rows.hasChecked {
+                    // Rotating just the next row would change its hidden children's parent.
+                    let end = branch(next).upperBound - 1
+                    if end > next, protectCompletedRows(in: (next + 1)...end) { return }
+                }
             }
             edits.append((rows, neighbor))
         }
@@ -150,6 +177,21 @@ extension OutlineEditor {
         } catch {
             presentError(error)
         }
+    }
+
+    private func protectCompletedRowMove(_ op: Edit, rows: ClosedRange<Int>) -> Bool {
+        guard hidesCompletedRows, outline.rows.hasChecked, op != .deleteRows, op != .duplicate else { return false }
+        if op == .up || op == .down, let swap = outline.rows.siblingSwap(op, rows) {
+            let neighbor = op == .up ? swap.0 : swap.1
+            return protectCompletedRows(in: neighbor...neighbor)
+        }
+        if op == .indent || op == .indentRows, rows.lowerBound > 0 {
+            let previous = rows.lowerBound - 1
+            if protectCompletedRows(in: previous...previous) { return true }
+        }
+        let end = branch(rows.upperBound).upperBound - 1
+        // Text-mode structural commands may leave an unselected child under a different parent.
+        return !isOutlineMode && end > rows.upperBound && protectCompletedRows(in: (rows.upperBound + 1)...end)
     }
 
     override func insertTab(_ sender: Any?) {

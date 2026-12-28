@@ -6,6 +6,7 @@ func checkFocus() throws {
     try checkFoldedSelections()
     try checkIndentShortcutFocus()
     try checkFocusAfterUndo()
+    try checkCompletedCaret()
     let data = Data(#"{"version":1,"rows":[{"id":1,"parent":0,"text":"전"},{"id":2,"parent":0,"text":"결정"},{"id":3,"parent":2,"text":"발송"},{"id":4,"parent":3,"text":"목요일"},{"id":5,"parent":0,"text":"후"}]}"#.utf8)
     try editor.load(data)
     editor.setSelectedRange(NSRange(location: 2, length: 0))

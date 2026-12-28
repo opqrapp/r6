@@ -17,6 +17,7 @@ struct OutlineRows: RandomAccessCollection, Sendable {
         let maxID: UInt64
         let numberedCount: Int
         let hasCode: Bool
+        let hasChecked: Bool
 
         init(_ items: [Row]) {
             assert((1...Self.capacity).contains(items.count))
@@ -28,7 +29,7 @@ struct OutlineRows: RandomAccessCollection, Sendable {
             offsets.reserveCapacity(items.count)
             var length = 0, low = Int.max, high = 0
             var first = UInt64.max, last: UInt64 = 0
-            var numbered = 0, code = false
+            var numbered = 0, code = false, checked = false
             for row in items {
                 length += row.text.utf16.count + 1
                 offsets.append(length)
@@ -38,6 +39,7 @@ struct OutlineRows: RandomAccessCollection, Sendable {
                 last = Swift.max(last, row.id)
                 if row.style == .numbered { numbered += 1 }
                 if row.style == .code { code = true }
+                if row.style == .checked { checked = true }
             }
             ends = offsets
             self.length = length
@@ -47,6 +49,7 @@ struct OutlineRows: RandomAccessCollection, Sendable {
             maxID = last
             numberedCount = numbered
             hasCode = code
+            hasChecked = checked
         }
 
         init(_ left: Node, _ right: Node) {
@@ -63,6 +66,7 @@ struct OutlineRows: RandomAccessCollection, Sendable {
             maxID = Swift.max(left.maxID, right.maxID)
             numberedCount = left.numberedCount + right.numberedCount
             hasCode = left.hasCode || right.hasCode
+            hasChecked = left.hasChecked || right.hasChecked
         }
 
         static func build(_ rows: ArraySlice<Row>) -> Node {
@@ -194,6 +198,7 @@ struct OutlineRows: RandomAccessCollection, Sendable {
     var maxDepth: Int { root?.maxDepth ?? 0 }
     var numberedCount: Int { root?.numberedCount ?? 0 }
     var hasCode: Bool { root?.hasCode == true }
+    var hasChecked: Bool { root?.hasChecked == true }
 
     init(_ rows: [Row]) {
         root = rows.isEmpty ? nil : Node.build(rows[...])

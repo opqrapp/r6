@@ -3,7 +3,7 @@ import AppKit
 extension OutlineEditor {
     // A soft break is one UTF-16 unit. It belongs to the row even in a focused branch.
     private func codeIndentationSelection() -> (index: Int, ranges: [NSRange])? {
-        guard isEditable, !isOutlineMode, let last = selectedRanges.last?.rangeValue else { return nil }
+        guard canEditVisibleRows, !isOutlineMode, let last = selectedRanges.last?.rangeValue else { return nil }
         let first = lines[line(at: selectedRange().location)]
         let end = lineRange(last).upperBound
         guard first.controls.style == .code, first.row == lines[end].row else { return nil }
@@ -20,7 +20,7 @@ extension OutlineEditor {
 
     func insertCodeLine() -> Bool {
         // Return edits the primary range, even when a secondary selection is in another row.
-        guard isEditable, !isOutlineMode else { return false }
+        guard canEditVisibleRows, !isOutlineMode else { return false }
         let selection = selectedRange()
         let line = lines[line(at: selection.location)]
         guard line.controls.style == .code else { return false }
@@ -101,7 +101,7 @@ extension OutlineEditor {
     // When deleting the boundary, only the first code line can join a non-code row.
     func replaceEndingInCode(from first: Int, through last: Int, prefix: String, value: String,
                              suffix: String, before: Selection? = nil) -> Bool {
-        guard isEditable else { return false }
+        guard canEditVisibleRows else { return false }
         assert(first < last && outline.rows[last].style == .code)
         let edits: [(ClosedRange<Int>, String)]
         let caret: Selection
@@ -137,7 +137,7 @@ extension OutlineEditor {
 
     func unwrapCode(at index: Int) {
         let row = outline.rows[index]
-        guard isEditable else { return }
+        guard canEditVisibleRows else { return }
         guard focusID != row.id else {
             warn("여러 행으로 나누려면 먼저 한 단계 위로 이동하세요(⌥⌘←).")
             return

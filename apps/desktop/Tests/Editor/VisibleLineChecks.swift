@@ -112,8 +112,54 @@ func checkVisibleLines() throws {
     try verify()
     try checkProjectedBranches(source)
     try checkSparseNumbering()
+    try checkCompletedProjection()
     try editor.load(Outline().data())
     print("줄 위치와 문단 서식, 한글 조합·구조 편집 실행 취소·다시 실행 통과")
+}
+
+@MainActor
+private func checkCompletedProjection() throws {
+    let rows: [(Int, RowStyle, String)] = [
+        (0, .numbered, "첫 항목"),
+        (0, .checked, "완료한 부모"),
+        (1, .unchecked, "미완료 자식"),
+        (2, .heading2, "손자 제목"),
+        (1, .checked, "직접 완료한 자식"),
+        (2, .normal, "완료한 자식의 메모"),
+        (0, .numbered, "다음 항목"),
+        (0, .normal, "접힌 가지"),
+        (1, .normal, "접힌 메모")
+    ]
+    try editor.loadWorkspace(rows.map { depth, style, text in
+        WorkspaceRow(depth: depth, content: [.init(type: .style, style: style), .init(type: .text, text: text)])
+    })
+    let outline = editor.outline.rows
+    precondition(editor.lines.filter(\.controls.inheritedCompletion).map(\.row) == [2, 3, 4, 5])
+    precondition(editor.lines[3].controls.style == .heading2)
+    precondition(editor.completedBranch(containing: 5) == 1 && editor.completedBranch(containing: 7) == nil)
+
+    editor.fold(true, at: 7)
+    editor.setHidesCompletedRows(true)
+    precondition(editor.lines.map(\.row) == [0, 6, 7])
+    precondition(editor.lines[1].controls.number == 1 && editor.lines[2].controls.collapsed)
+    precondition(editor.string == "첫 항목\n다음 항목\n접힌 가지")
+    editor.setHidesCompletedRows(false)
+    precondition(editor.lines.map(\.row) == Array(0...7))
+
+    editor.focus(on: 2)
+    precondition(editor.lines.map(\.row) == [2, 3] && editor.lines.allSatisfy(\.controls.inheritedCompletion))
+    editor.setHidesCompletedRows(true)
+    precondition(editor.completionScopeIsEmpty && editor.focusID == outline[2].id)
+    editor.setHidesCompletedRows(false)
+    precondition(!editor.completionScopeIsEmpty && editor.lines.map(\.row) == [2, 3])
+    editor.goHome(nil)
+
+    editor.toggleTask(at: 1)
+    precondition(editor.lines.filter(\.controls.inheritedCompletion).map(\.row) == [5])
+    precondition(editor.outline.rows[2].style == .unchecked && editor.outline.rows[4].style == .checked)
+    editor.setHidesCompletedRows(true)
+    precondition(editor.lines.map(\.row) == [0, 1, 2, 3, 6, 7])
+    editor.setHidesCompletedRows(false)
 }
 
 @MainActor

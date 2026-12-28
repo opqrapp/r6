@@ -59,6 +59,8 @@ final class PaneBreadcrumb: NSView {
         let failed = content.space.saves.failures[document] != nil
         let warning = failed ? "저장 실패 · " : ""
         var title = focused ? warning + last.name : (failed ? "저장 실패" : "")
+        let completed = content.editor.focusHasCompletedAncestor ? " · 상위 항목 완료" : ""
+        title += completed
         #if !R6_RELEASE
         if title.isEmpty, let heading = content.space.store.findExampleTitles?[document] { title = heading }
         #endif
@@ -68,7 +70,7 @@ final class PaneBreadcrumb: NSView {
         root.toolTip = name + " 전체 보기"
         root.setAccessibilityLabel(root.toolTip)
         current.stringValue = title
-        current.toolTip = warning + path.map(\.name).joined(separator: " › ")
+        current.toolTip = warning + path.map(\.name).joined(separator: " › ") + completed
         widths = path.dropFirst().dropLast().map {
             ceil(($0.name as NSString).size(withAttributes: [.font: font]).width) + 10
         }

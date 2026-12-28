@@ -9,7 +9,7 @@ extension OutlineEditor {
 
     // The active pane can move to a different document or workspace during the import.
     private var imagePasteOwner: WorkspaceWindow? {
-        guard isEditable, workspace != nil, isOutlineMode || selectedRanges.count == 1,
+        guard canEditVisibleRows, workspace != nil, isOutlineMode || selectedRanges.count == 1,
               let window, window.firstResponder === self, window.attachedSheet == nil,
               !window.isExcludedFromWindowsMenu, let owner = window.windowController as? WorkspaceWindow,
               owner.canEdit, !owner.importing, !owner.panes.switching, owner.editor === self,

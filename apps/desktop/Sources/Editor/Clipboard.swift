@@ -2,7 +2,9 @@ import AppKit
 
 extension OutlineEditor {
     func insertPart(_ part: WorkspacePart) throws {
-        guard let workspace, isEditable, part.type != .text, part.type != .style else { throw CocoaError(.fileWriteUnknown) }
+        guard let workspace, canEditVisibleRows, part.type != .text, part.type != .style else {
+            throw CocoaError(.fileWriteUnknown)
+        }
         finishComposition()
         let token = try workspace.encode([part])
         let old = outline
@@ -71,11 +73,13 @@ extension OutlineEditor {
             // When the selection leaves a branch, the next parent starts a new
             // root. Its descendants still belong to it, even below the initial depth.
             var base = outline.rows[group.lowerBound].depth
-            for row in outline.rows[group] {
-                base = min(base, row.depth)
-                let copied = CopiedRow(row, base: base)
-                rows.append(copied)
-                text.append(String(repeating: "\t", count: copied.depth) + row.text)
+            for visible in excludingHiddenCompletedRows(from: group) {
+                for row in outline.rows[visible] {
+                    base = min(base, row.depth)
+                    let copied = CopiedRow(row, base: base)
+                    rows.append(copied)
+                    text.append(String(repeating: "\t", count: copied.depth) + row.text)
+                }
             }
         }
         if separator {
@@ -86,6 +90,7 @@ extension OutlineEditor {
     }
 
     private func selectionCopy(cuttingParagraphs: Bool = false) -> (text: String, rows: [CopiedRow])? {
+        guard !completionScopeIsEmpty else { return nil }
         if let whole = wholeRows(cuttingParagraphs: cuttingParagraphs) { return whole }
         let ranges = selectedParts
         guard let storage = textStorage, validSelection(ranges, in: storage.mutableString) else { return nil }
@@ -106,8 +111,11 @@ extension OutlineEditor {
                 let depth = outline.rows[row.row].depth
                 base = min(base, depth)
                 result.append(String(repeating: "\t", count: depth - base) + body)
-                if row.controls.collapsed && first + i < last {
-                    for child in outline.rows[branch(row.row).dropFirst()] {
+                guard row.controls.collapsed, first + i < last else { continue }
+                let children = branch(row.row).dropFirst()
+                guard let start = children.first, let end = children.last else { continue }
+                for visible in excludingHiddenCompletedRows(from: start...end) {
+                    for child in outline.rows[visible] {
                         result.append(String(repeating: "\t", count: max(0, child.depth - base)) + child.text)
                     }
                 }
@@ -136,7 +144,8 @@ extension OutlineEditor {
 
     override func cut(_ sender: Any?) {
         finishComposition()
-        guard isEditable else { return }
+        guard canEditVisibleRows else { return }
+        if isOutlineMode || canReplaceParagraphs, protectCompletedRowDeletion(selectedRowGroups) { return }
         if !isOutlineMode, selectedRanges.count > 1 || !selectsWholeParagraphs,
            selectedParts.contains(where: protect) { return }
         let wholeDocument = !isOutlineMode && focusID == nil && selectedRanges.count == 1 &&
@@ -171,6 +180,7 @@ extension OutlineEditor {
     }
 
     private func pasteRows(_ text: String, styles: [PastedRow] = []) -> Bool {
+        guard canEditVisibleRows else { return false }
         let at = lines[selectedLines.lowerBound].row
         guard outline.rows[at].id != focusID else { return false }
         let parts = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
@@ -235,8 +245,9 @@ extension OutlineEditor {
     }
 
     override func readSelection(from board: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard canEditVisibleRows else { return false }
         guard type == .string else { return super.readSelection(from: board, type: type) }
-        guard isEditable, let value = board.string(forType: type) else { return false }
+        guard let value = board.string(forType: type) else { return false }
         finishComposition()
         let text: String
         do {
@@ -284,6 +295,7 @@ extension OutlineEditor {
     }
 
     override func paste(_ sender: Any?) {
+        guard canEditVisibleRows else { return }
         finishComposition()
         endTypingGroup()
         let board = editingPasteboard

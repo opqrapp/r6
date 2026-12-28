@@ -18,6 +18,7 @@ extension OutlineEditor {
     // A body without a trailing newline leaves its first row empty. A paste
     // can clear just that body while replacing the earlier group separately.
     func deletingParagraphs(_ ranges: [ClosedRange<Int>]) throws -> Outline? {
+        guard !protectCompletedRowDeletion(ranges) else { return nil }
         var groups = ranges
         let final = selectsThroughLastBody ? groups.popLast() : nil
         if let final, final.lowerBound < final.upperBound {
@@ -40,7 +41,7 @@ extension OutlineEditor {
 
     func deleteThroughLastBody() -> Bool {
         guard selectsThroughLastBody else { return false }
-        guard isEditable, !selectedParts.contains(where: protect) else { return true }
+        guard canEditVisibleRows, !selectedParts.contains(where: protect) else { return true }
         let groups = selectedRowGroups
         do {
             guard let final = groups.last, let tree = try deletingParagraphs(groups) else { return true }

@@ -45,7 +45,7 @@ extension OutlineEditor {
     // Build each affected paragraph from the original UTF-16 buffer before changing the tree.
     func editSelections(_ ranges: [NSRange], pasting value: String? = nil, styles: [PastedRow] = [],
                         following: UInt64? = nil, in source: Outline? = nil) {
-        guard isEditable, composition.pending == nil, let primary = ranges.first, let storage = textStorage,
+        guard canEditVisibleRows, composition.pending == nil, let primary = ranges.first, let storage = textStorage,
               validSelection(ranges, in: storage.mutableString), !ranges.contains(where: protect) else { return }
         let first = lines[line(at: primary.location)]
         let literal = styles.isEmpty && lines[line(at: NSMaxRange(primary))].controls.style == .code

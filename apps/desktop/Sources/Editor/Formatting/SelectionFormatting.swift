@@ -17,7 +17,7 @@ struct SelectionFormatting {
     private var spans: [(row: Int, range: NSRange)] = []
 
     init?(_ editor: OutlineEditor) {
-        guard editor.isEditable, editor.canFollow, !editor.isOutlineMode,
+        guard editor.canEditVisibleRows, editor.canFollow, !editor.isOutlineMode,
               editor.selectedRanges.count == 1, let storage = editor.textStorage else { return nil }
         let selection = editor.selectedRange()
         guard selection.length > 0, editor.validSelection([selection], in: storage.mutableString) else { return nil }

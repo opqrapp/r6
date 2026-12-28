@@ -11,6 +11,7 @@ struct PaneLocation: Codable {
     let folds: Set<String>
     let collapsed: Bool
     let scroll: CGFloat
+    let hidesCompletedRows: Bool?
 
     @MainActor init(_ content: PaneContent) {
         let editor = content.editor
@@ -23,17 +24,23 @@ struct PaneLocation: Codable {
         folds = Set(state.folds.prefix(1024))
         collapsed = state.collapsed
         scroll = content.scroll.contentView.bounds.minY
+        hidesCompletedRows = editor.hidesCompletedRows ? true : nil
     }
 
     @MainActor func restore(_ view: PaneContent) {
         let editor = view.editor
         guard let row, let ids = editor.workspace?.ids,
-              let index = editor.outline.rows.firstIndex(where: { ids[$0.id] == row }) else { return }
+              let index = editor.outline.rows.firstIndex(where: { ids[$0.id] == row }) else {
+            editor.setHidesCompletedRows(hidesCompletedRows == true)
+            return
+        }
+        editor.setHidesCompletedRows(false)
         let item = editor.outline.rows[index]
         let caret = OutlineEditor.Selection(item.id, item.collaborationColumn(column))
         let state = OutlineEditor.BranchState(folds: folds, focus: focus, collapsed: collapsed)
         let point = editor.restoreVisibility(state, at: index, selection: caret)
         editor.present(editor.outline, at: point, scrollToCaret: false, reuse: .matching)
+        editor.setHidesCompletedRows(hidesCompletedRows == true)
         if scroll.isFinite && scroll >= 0 { editor.scroll(NSPoint(x: 0, y: min(scroll, editor.bounds.height))) }
     }
 }
@@ -144,8 +151,9 @@ extension WorkspaceWindow {
         }
         var staged = [UUID: PaneContent]()
         do {
-            // A single editor uses the revision-checked caret saved by saveForClose.
+            // Hidden rows can leave an empty focused branch whose location is only in the pane archive.
             let single = archive.locations.count == 1 && layout.tabs.count == 1
+                && layout.activeTab.flatMap { locations[$0.id]?.hidesCompletedRows } != true
             var originals = [String: PaneContent]()
             for (id, location) in locations {
                 let documentID = location.document
@@ -164,8 +172,12 @@ extension WorkspaceWindow {
             }
             assert(Set(layout.tabIDs) == Set(staged.keys))
             for (id, content) in staged {
-                if !single, let location = locations[id], location.revision == content.session.revision {
-                    location.restore(content)
+                if let location = locations[id] {
+                    if !single, location.revision == content.session.revision {
+                        location.restore(content)
+                    } else {
+                        content.editor.setHidesCompletedRows(location.hidesCompletedRows == true)
+                    }
                 }
                 attach(content, at: id)
             }

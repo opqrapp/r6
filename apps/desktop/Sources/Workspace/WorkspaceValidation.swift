@@ -24,6 +24,10 @@ extension WorkspaceWindow: NSMenuItemValidation {
         case #selector(toggleComments(_:)):
             item.title = commentUI.isDocumentOpen ? "문서 댓글 가리기" : "문서 댓글 보기"
             return currentID != nil
+        case #selector(toggleCompletedRows(_:)):
+            guard let editor, !importing, window?.attachedSheet == nil, !panes.switching else { return false }
+            item.title = editor.hidesCompletedRows ? "완료된 항목 보기" : "완료된 항목 숨기기"
+            return true
         case #selector(toggleInbox(_:)):
             item.title = isPanelVisible(.comments) ? "인박스 가리기" : "인박스 보기"
         case #selector(newWorkspaceDocument(_:)), #selector(newWorkspaceFolder(_:)),

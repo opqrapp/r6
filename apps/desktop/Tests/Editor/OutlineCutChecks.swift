@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkOutlineCut() throws {
+    try checkCompletedEditProtection()
     let previous = editor.workspaceID
     defer { editor.workspaceID = previous }
     editor.workspaceID = UUID().uuidString
@@ -99,4 +100,61 @@ func checkOutlineCut() throws {
     editor.editingPasteboard.setString("다른 내용", forType: .string)
     editor.paste(nil)
     precondition(editor.outline.rows.map(\.text) == ["앞", "다른 내용", "끝"])
+}
+
+@MainActor
+private func checkCompletedEditProtection() throws {
+    let editor = OutlineEditor(frame: NSRect(x: 0, y: 0, width: 420, height: 300))
+    let before = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "앞")])
+    let after = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "뒤")])
+    let completed = WorkspaceRow(depth: 0, content: [.init(type: .style, style: .checked),
+                                                     .init(type: .text, text: "완료")])
+    let child = WorkspaceRow(depth: 1, content: [.init(type: .text, text: "완료된 가지의 자식")])
+    let source = [before, completed, child, after]
+    try editor.loadWorkspace(source)
+    editor.setHidesCompletedRows(true)
+    let range = NSRange(location: 0, length: editor.string.utf16.count)
+    editor.setSelectedRange(range)
+    editor.replace(range, with: "")
+    precondition(editor.selectedRange() == range)
+    precondition(editor.excludingHiddenCompletedRows(from: 0...3) == [0...0, 3...3])
+
+    editor.toggleOutlineMode(nil)
+    editor.selectAll(nil)
+    let selection = editor.selectedRanges
+    let pasteboard = editor.editingPasteboard.changeCount
+    editor.cut(nil)
+    editor.deleteRows(nil)
+    precondition(editor.selectedRanges == selection && editor.editingPasteboard.changeCount == pasteboard)
+    let untouched = try editor.workspaceRows()
+    precondition(untouched == source)
+
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    precondition(editor.selectedRowGroups == [0...0])
+    editor.deleteRows(nil)
+    let remaining = try editor.workspaceRows()
+    precondition(remaining == [completed, child, after])
+
+    editor.restore(.init(editor.outline.rows[2].id, 0))
+    editor.deleteBackward(nil)
+    let afterBackspace = try editor.workspaceRows()
+    precondition(afterBackspace == remaining)
+
+    let completedChild = WorkspaceRow(depth: 1, content: completed.content)
+    let branch = [before, completedChild, after]
+    try editor.loadWorkspace(branch)
+    editor.setHidesCompletedRows(true)
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    editor.deleteRows(nil)
+    let retainedChild = try editor.workspaceRows()
+    precondition(retainedChild == branch)
+
+    let end = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "끝")])
+    let nextBranch = [before, after, completedChild, end]
+    try editor.loadWorkspace(nextBranch)
+    editor.setHidesCompletedRows(true)
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    editor.moveRowDown(nil)
+    let retainedParent = try editor.workspaceRows()
+    precondition(retainedParent == nextBranch)
 }

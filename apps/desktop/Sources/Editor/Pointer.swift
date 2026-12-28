@@ -150,7 +150,7 @@ extension OutlineEditor {
     }
 
     override func becomeFirstResponder() -> Bool {
-        guard super.becomeFirstResponder() else { return false }
+        guard !completionScopeIsEmpty, super.becomeFirstResponder() else { return false }
         onPaneActivate?()
         selectionTools?.schedule()
         imageSelectionChanged()

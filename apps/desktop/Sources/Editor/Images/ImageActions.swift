@@ -27,7 +27,7 @@ extension OutlineEditor {
     }
 
     var canChangeImage: Bool {
-        guard isEditable, !isPreparingImagePaste, inlinePanel == nil, let window else { return false }
+        guard canEditVisibleRows, !isPreparingImagePaste, inlinePanel == nil, let window else { return false }
         return window.windowController is WorkspaceWindow ? imageOwner?.canEdit == true : documentSession == nil
     }
 

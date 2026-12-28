@@ -15,7 +15,7 @@ extension OutlineEditor {
     }
 
     func replace(_ range: NSRange, with value: String, newline: Bool = false) {
-        guard !protect(range) else { return }
+        guard canEditVisibleRows, !protect(range) else { return }
         let a = lines[line(at: range.location)]
         let b = lines[line(at: NSMaxRange(range))]
         if a.row != b.row, range.length == 1, value.isEmpty, deleteBlank(before: b.row) { return }
@@ -59,9 +59,10 @@ extension OutlineEditor {
     // A single code paragraph still owns all line breaks inside its body.
     func replaceParagraphs(from first: Int, before next: Int, prefix: String, value: String,
                            original: Selection? = nil) -> Bool {
-        guard isEditable else { return false }
+        guard canEditVisibleRows else { return false }
         assert(first < next && value.last?.isNewline == true)
         let rows = first...(next - 1)
+        guard !protectCompletedRows(in: rows) else { return false }
         let code = next == first + 1 && outline.rows[first].style == .code
         let body = String(value.dropLast()).codeLines
         let text = prefix + (code ? body : body.plainLines)
@@ -83,7 +84,8 @@ extension OutlineEditor {
 
     private func perform(_ op: Edit, range: ClosedRange<Int>, text: String = "", offset: Int,
                          replacing selection: NSRange? = nil) {
-        guard isEditable else { return }
+        guard canEditVisibleRows else { return }
+        if op == .deleteRows, protectCompletedRows(in: range) { return }
         if focusID != nil, range.lowerBound == lines[0].row,
            op != .firstChild, op != .splitChild, !(op == .replace && !text.contains("\n")) {
             warnMoveOutsideFocus()
@@ -119,6 +121,7 @@ extension OutlineEditor {
     // AppKit expands the selection to whole words. When we handle the multiline
     // replacement ourselves, AppKit reselects those words using their old length.
     override func insertNewline(_ sender: Any?) {
+        guard !completionScopeIsEmpty else { return }
         if performPageCommand() { return }
         finishComposition()
         if isOutlineMode { newRow(sender); return }
@@ -177,6 +180,7 @@ extension OutlineEditor {
     }
 
     private func deleteSelectedRanges() -> Bool {
+        if completionScopeIsEmpty { return true }
         if isOutlineMode || selectsWholeParagraphs {
             if !isOutlineMode, selectedRanges.count > 1, selectedParts.contains(where: protect) { return true }
             deleteRows(nil)
@@ -244,12 +248,14 @@ extension OutlineEditor {
             _ = protect(NSRange(location: selection.location - 1, length: 1))
             return
         }
+        if i == 0, row > 0, protectCompletedRows(in: (row - 1)...(row - 1)) { return }
         if i > 0, deleteBlank(before: row) { return }
         perform(.backspace, range: row...row, offset: i > 0 ? outline.rows[lines[i - 1].row].text.utf16.count : 0)
     }
 
     @objc func newRow(_ sender: Any?) {
         finishComposition()
+        guard canEditVisibleRows else { return }
         let line = lines[selectedLines.upperBound]
         if line.controls.focused || (line.controls.parent && !line.controls.collapsed) {
             newChild(sender)
@@ -261,6 +267,7 @@ extension OutlineEditor {
 
     @objc func newChild(_ sender: Any?) {
         finishComposition()
+        guard canEditVisibleRows else { return }
         let row = lines[selectedLines.upperBound].row
         perform(.firstChild, range: row...row, offset: 0)
     }

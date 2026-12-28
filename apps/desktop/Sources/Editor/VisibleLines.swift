@@ -92,28 +92,58 @@ extension OutlineEditor {
         }
     }
 
-    func visibleLines(in range: Range<Int>, base: Int) -> (VisibleLines, Int) {
+    func completedBranch(containing row: Int) -> Int? {
+        let rows = outline.rows
+        assert(rows.indices.contains(row))
+        guard rows.hasChecked else { return nil }
+        let item = rows[row]
+        var completed = item.style == .checked ? row : nil
+        var index = row, depth = item.depth
+        while depth > 0, let parent = rows.previousBoundary(before: index, depth: depth - 1) {
+            let item = rows[parent]
+            if item.style == .checked { completed = parent }
+            index = parent
+            depth = item.depth
+        }
+        return completed
+    }
+
+    func visibleLines(in range: Range<Int>, base: Int, emptyAnchor: Int) -> (VisibleLines, Int) {
         let rows = outline.rows, focused = focusID, folded = visibility.folded
+        assert(range.contains(emptyAnchor) && rows[range.lowerBound].depth == base)
+        completionScopeIsEmpty = false
         // For dense lists one sequential pass costs less than seeking each sibling.
-        if focused == nil, folded.isEmpty, rows.numberedCount <= rows.count / 64 {
+        if focused == nil, folded.isEmpty, !rows.hasChecked, rows.numberedCount <= rows.count / 64 {
             assert(range == rows.indices && base == 0)
             return (VisibleLines(rows), rows.maxDepth)
         }
         var visible: [Line] = []
-        visible.reserveCapacity(folded.isEmpty ? range.count : min(range.count, lines.count))
+        let hidesCompleted = hidesCompletedRows && rows.hasChecked
+        visible.reserveCapacity(folded.isEmpty && !hidesCompleted ? range.count : min(range.count, lines.count))
         var deepest = 0
         var numbers = ListNumbers(rows: rows, startingAt: range.lowerBound)
         var offset = 0
         var i = range.lowerBound
+        let completedRoot = completedBranch(containing: i)
+        // The focused row can inherit completion from a parent outside the current scope.
+        var completedEnd = completedRoot.map { $0 < i } == true ? range.upperBound : i
         var iterator = rows.makeIterator(startingAt: i)
         var current = iterator.next()
         while i < range.upperBound, let row = current {
             current = iterator.next()
+            let inheritedCompletion = i < completedEnd
+            let number = numbers.next(row.style, depth: row.depth - base)
+            if hidesCompleted && (inheritedCompletion || row.style == .checked) {
+                i = inheritedCompletion ? completedEnd : rows.boundary(from: i + 1, depth: row.depth)
+                iterator = rows.makeIterator(startingAt: i)
+                current = iterator.next()
+                continue
+            }
             deepest = max(deepest, row.depth - base)
             let parent = (current?.depth ?? 0) > row.depth
             let controls = RowLayout.Controls(parent: parent, collapsed: parent && folded.contains(row.id),
                                               focused: row.id == focused, style: row.style,
-                                              number: numbers.next(row.style, depth: row.depth - base))
+                                              number: number, inheritedCompletion: inheritedCompletion)
             visible.append(Line(row: i, start: offset, controls: controls))
             offset += row.text.utf16.count + 1
             i += 1
@@ -121,10 +151,24 @@ extension OutlineEditor {
                 i = rows.boundary(from: i, depth: row.depth)
                 iterator = rows.makeIterator(startingAt: i)
                 current = iterator.next()
+            } else if parent, !inheritedCompletion, row.style == .checked {
+                completedEnd = rows.boundary(from: i, depth: row.depth)
             }
         }
         assert(i == range.upperBound)
-        assert(!visible.isEmpty && visible.first?.start == 0)
+        if visible.isEmpty {
+            // Keep TextKit and selection restoration anchored to a source row while the pane shows its empty state.
+            assert(hidesCompleted)
+            completionScopeIsEmpty = true
+            let anchor = rows[emptyAnchor]
+            let parent = hasChildren(emptyAnchor)
+            let inheritedCompletion = completedBranch(containing: emptyAnchor).map { $0 < emptyAnchor } == true
+            let controls = RowLayout.Controls(parent: parent, collapsed: parent && folded.contains(anchor.id),
+                                              focused: anchor.id == focused, style: anchor.style, number: 0,
+                                              inheritedCompletion: inheritedCompletion)
+            return (VisibleLines([Line(row: emptyAnchor, start: 0, controls: controls)]), 0)
+        }
+        assert(visible.first?.start == 0 && rows[visible[0].row].depth == base)
         return (VisibleLines(visible), deepest)
     }
 }

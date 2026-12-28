@@ -123,7 +123,8 @@ extension OutlineEditor {
 
     // Opening a branch changes line indices. Resolve the new line before measuring a target.
     func revealLine(at row: Int) -> Int? {
-        guard canFollow, outline.rows.indices.contains(row) else { return nil }
+        guard canFollow, outline.rows.indices.contains(row),
+              !hidesCompletedRows || completedBranch(containing: row) == nil else { return nil }
         let id = outline.rows[row].id
         if visibleIndex(ofID: id) == nil {
             let local = selection()

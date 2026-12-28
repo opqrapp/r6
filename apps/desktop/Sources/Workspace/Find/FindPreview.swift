@@ -27,7 +27,7 @@ final class FindPreview {
         guard let editor, editor.canFollow else { return }
         let focus = editor.focusID
         let folded = editor.visibility.folded
-        editor.visibility = visibility
+        editor.visibility.restoreBranches(from: visibility)
         if let row, editor.outline.rows.indices.contains(row) {
             let id = editor.outline.rows[row].id
             _ = editor.scope(containing: OutlineEditor.Selection(id, 0))
@@ -127,7 +127,14 @@ extension WorkspaceWindow {
         }
 
         window?.contentView?.layoutSubtreeIfNeeded()
-        if !commit { finding.preview?.reveal(position.row) }
+        if commit {
+            editor.showCompletedTarget(at: position.row)
+        } else if editor.hidesCompletedRows, editor.completedBranch(containing: position.row) != nil {
+            editor.findRanges = []
+            return true
+        } else {
+            finding.preview?.reveal(position.row)
+        }
         guard let line = editor.revealLine(at: position.row) else { return false }
         let base = editor.lines[line].start
         let ranges = position.ranges.compactMap { $0.findOffset(by: base) }
