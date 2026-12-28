@@ -1,0 +1,4 @@
+interface:
+  display_name: "파도파도 UI 검증"
+  short_description: "로컬 Mac에서 앱을 검증하고 작업 마무리와 배포 승인 절차를 구분합니다"
+  default_prompt: "$uidone 로컬 Mac에서 UI를 검증하고 작업을 마무리해 줘."
