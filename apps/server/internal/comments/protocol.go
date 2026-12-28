@@ -73,6 +73,7 @@ type Page struct {
 	Events                []Event `json:"events"`
 	HasMore               bool    `json:"hasMore"`
 	SupportsAgents        bool    `json:"supportsAgents"`
+	SupportsAgentEdits    bool    `json:"supportsAgentEdits"`
 	SupportsMentionRanges bool    `json:"supportsMentionRanges"`
 }
 

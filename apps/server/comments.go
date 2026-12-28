@@ -93,6 +93,7 @@ func (s *server) sendComments(w http.ResponseWriter, r *http.Request, ws catalog
 	}
 	batch.SupportsMentionRanges = true
 	batch.SupportsAgents = true
+	batch.SupportsAgentEdits = true
 	writeJSON(w, http.StatusOK, batch)
 	return true
 }
