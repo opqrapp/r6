@@ -20,6 +20,7 @@ extension OutlineEditor {
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         if item.action == #selector(undo(_:)), isPreparingImagePaste { return true }
         if let enabled = validateImagePaste(item.action) { return enabled }
+        if item.action == #selector(editSelectedImage(_:)) { return canEditSelectedImage }
         if !isEditable {
             switch item.action {
             case #selector(undo(_:)), #selector(redo(_:)), #selector(newRow(_:)), #selector(newChild(_:)),

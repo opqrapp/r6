@@ -49,11 +49,12 @@ final class AttachmentDisplayEditor: NSView, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { nil }
 
-    func present(in editor: OutlineEditor, at index: Int) {
-        guard let panel = EditorInlinePanel(in: editor, at: index, form: self, input: name,
+    func present(in editor: OutlineEditor, at index: Int, focusing field: InlineTextField? = nil) {
+        let input = field ?? name
+        guard let panel = EditorInlinePanel(in: editor, at: index, form: self, input: input,
                                             height: { _ in 111 }) else { return }
         panel.focus()
-        name.selectText(nil)
+        input.selectText(nil)
     }
 
     override func layout() {
@@ -108,7 +109,9 @@ final class AttachmentDisplayEditor: NSView, NSTextFieldDelegate {
             updated.name = value
             updated.width = Int(requested)
             updated.caption = caption.stringValue.isEmpty ? nil : caption.stringValue
-            if updated != original {
+            if updated != original, original.type == .image {
+                try editor.updateImage(at: index, original: original, updated: updated)
+            } else if updated != original {
                 editor.isOutlineMode = false
                 editor.setSelectedRange(NSRange(location: index, length: 1))
                 try editor.insertPart(updated)

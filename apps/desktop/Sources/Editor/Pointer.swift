@@ -98,6 +98,7 @@ extension OutlineEditor {
         }
         guard let index = finishComposition(mapping: NSRange(location: hit, length: 1))?.location,
               let storage = textStorage, workspace?.part(in: storage, at: index) == part else { return nil }
+        if part.type == .image { return imageMenu(at: index, part: part) }
         let menu = NSMenu.r6Menu()
         let page = workspace?.pageTitle(for: part) != nil
         var actions = [(page ? "페이지 열기" : "첨부 열기", #selector(openPart(_:)))]
