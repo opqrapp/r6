@@ -35,22 +35,29 @@ extension WorkspaceApplication {
             guard let self else { return }
             let choice = try await library.resolve(link)
             try requireCurrent(library)
-            if let copy = choice.copy { outgoing.cancel(path: copy.path) }
-            // A comparison copy shares the remote ID, but must keep its own document and selection.
-            let destination: WorkspaceStore
-            if let target = windows.first(where: { $0.store.url.path == choice.copy?.path }) {
-                destination = target.store
-                if target.window?.isExcludedFromWindowsMenu == true { try await unlock(target, library: library) }
+            // A comparison copy shares a remote ID, but keeps its own tabs and selection.
+            let main = windows.first { $0.window === NSApp.mainWindow }
+            let owner = main ?? windows.first { $0.window?.isExcludedFromWindowsMenu == false }
+            let target: WorkspaceWindow
+            if let owner, owner.remoteID != choice.id || owner.store.url.path == choice.copy?.path {
+                let space = try await documentSpace(choice, library: library)
+                guard space.sync.binding?.account?.userID == library.api.userID else { throw AccountError.notFound }
+                try await ensureDocument(link.document, in: space, library: library)
+                target = try openTab(link.document, in: space, from: owner, preview: false, library: library)
+            } else if let active = openSpaces.first(where: { $0.store.url.path == choice.copy?.path }),
+                      let host = active.windows.first {
+                target = try openTab(link.document, in: active, from: host, preview: false, library: library)
             } else {
+                if let copy = choice.copy { outgoing.cancel(path: copy.path) }
                 let opened = try await library.openChoice(choice)
-                destination = opened.store
                 try present(opened, library: library)
+                guard let newWindow = windows.first(where: { $0.store === opened.store }) else {
+                    throw AccountError.notFound
+                }
+                target = newWindow
             }
-            try requireCurrent(library)
-            guard let target = windows.first(where: {
-                $0.store === destination && $0.remoteID == choice.id &&
-                    $0.window?.isExcludedFromWindowsMenu == false && $0.syncUI.binding?.account?.userID == library.api.userID
-            }) else { throw AccountError.notFound }
+            guard target.window?.isExcludedFromWindowsMenu == false, target.remoteID == choice.id,
+                  target.syncUI.binding?.account?.userID == library.api.userID else { throw AccountError.notFound }
             try await target.visit(link)
         }
     }
@@ -83,10 +90,10 @@ extension WorkspaceWindow {
             }
             try await Task.sleep(for: .milliseconds(150))
         }
-        let target = panes.owner(of: link.document, preferring: self)?.window ?? self
+        let target = space.owner(of: link.document, preferring: self)?.window ?? self
         guard target.window?.isExcludedFromWindowsMenu == false, !target.importing,
               target.window?.attachedSheet == nil, target.editor?.canFollow != false else { throw SyncFailure.busy }
-        try target.openDocument(link.document, reveal: false)
+        try target.openDocument(link.document, in: space, reveal: false)
         target.window?.makeKeyAndOrderFront(nil)
         target.detail.presence.interact()
         if let row = link.row, !target.jumpToSharedRow(row) {

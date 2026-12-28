@@ -3,7 +3,7 @@ import AppKit
 extension WorkspaceApplication {
     func trashWorkspace(_ remote: AccountWorkspace, library: WorkspaceLibrary) async throws {
         let fallback: OpenWorkspace?
-        if windows.count == 1, windows.first?.remoteID == remote.id {
+        if windows.count == 1, windows.first?.remoteID == remote.id, openSpaces.count == 1 {
             fallback = try await defaultWorkspace(library)
             try requireCurrent(library)
         } else {

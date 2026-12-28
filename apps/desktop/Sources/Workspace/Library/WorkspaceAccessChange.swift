@@ -6,19 +6,20 @@ extension WorkspaceApplication {
     func endingAccess(to remotes: [AccountWorkspace], in library: WorkspaceLibrary, progress: String,
                       commit: () async throws -> Void) async throws -> [WorkspaceWindow] {
         let ids = Set(remotes.map(\.id))
-        let targets = windows.filter { $0.remoteID.map(ids.contains) == true }
+        let targets = windows.filter { $0.containsWorkspace(in: ids) }
+        let affected = openSpaces.filter { $0.remoteID.map(ids.contains) == true }
         guard targets.allSatisfy({ $0.window?.attachedSheet == nil && $0.prepareToClose() }) else {
             throw WorkspaceIssue("저장 또는 가져오기를 마친 뒤 다시 시도하세요.")
         }
         let leases = try remotes.flatMap { remote in
             outgoing.cancel(remoteID: remote.id)
-            let open = targets.filter { $0.remoteID == remote.id }
+            let open = affected.filter { $0.remoteID == remote.id }
             return try checkUploadedCopies(remote, library: library, open: open)
         }
         defer { withExtendedLifetime(leases) {} }
 
+        for space in affected { space.sync.stop() }
         let sheets = targets.compactMap { target -> NSWindow? in
-            target.syncUI.stop()
             guard let window = target.window else { return nil }
             let label = NSTextField.r6Label(progress)
             let sheet = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 230, height: 68),
@@ -35,19 +36,19 @@ extension WorkspaceApplication {
         } catch {
             for sheet in sheets { sheet.sheetParent?.endSheet(sheet) }
             if current === library {
-                for target in targets where windows.contains(where: { $0 === target }) {
+                for target in affected where !target.windows.isEmpty {
                     try authorize(target, library: library)
                 }
             }
             throw error
         }
         for sheet in sheets { sheet.sheetParent?.endSheet(sheet) }
-        return targets
+        return targets.filter { !$0.removeWorkspaceTabs(ids) }
     }
 
     // Also check closed comparison copies. Keep their package locks through the server commit.
     private func checkUploadedCopies(_ remote: AccountWorkspace, library: WorkspaceLibrary,
-                                     open targets: [WorkspaceWindow]) throws -> [WorkspaceLease] {
+                                     open targets: [PaneWorkspace]) throws -> [WorkspaceLease] {
         var leases: [WorkspaceLease] = []
         for target in targets {
             try requireUploaded(target.store)

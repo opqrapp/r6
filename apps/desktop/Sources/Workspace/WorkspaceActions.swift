@@ -160,7 +160,7 @@ extension WorkspaceWindow {
         guard let source = currentID, let revision = currentRevision, let row = editor?.workspaceRowID else {
             throw WorkspaceIssue("옮길 행을 선택해 주세요.")
         }
-        let destination = panes.session(for: target.id)
+        let destination = panes.session(for: target.id, in: space)
         if let destination { try saveSession(destination) }
         let inserted = try store.transfer(row: row, from: source, revision: revision, to: target.id,
                                           targetRevision: destination?.revision ?? target.revision, copy: copy) { rows in
@@ -176,7 +176,7 @@ extension WorkspaceWindow {
         if !copy { try openDocument(source, reload: true) }
         try openDocument(target.id, reload: true)
         // Scrolling alone would leave the caret on the destination's first row.
-        guard let editor = panes.session(for: target.id)?.editor, let ids = editor.workspace?.ids,
+        guard let editor = panes.session(for: target.id, in: space)?.editor, let ids = editor.workspace?.ids,
               let root = editor.lines.last(where: { ids[editor.outline.rows[$0.row].id] == inserted }) else { return }
         let caret = NSRange(location: root.start, length: 0)
         editor.setSelectedRange(caret)
@@ -292,8 +292,9 @@ extension WorkspaceWindow {
         previews.cancelAll()
         panel.organizations.clear()
         panel.settings.dismissPopover()
-        if !leavePaneWindows() { syncUI.stop() }
-        lease = nil
+        collaboration.disconnect()
+        _ = leavePaneWindows()
+        reconcileSpaces(closing: true)
         onClose?()
     }
 }

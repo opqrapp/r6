@@ -85,7 +85,7 @@ extension WorkspaceWindow {
 
         // The button can belong to a different pane than the one composing text.
         editor?.finishComposition()
-        let copy = try PaneContent(source.session, copying: source)
+        let copy = try PaneContent(source.session, space: source.space, copying: source)
         layout.keepTab(group.active)
         attach(copy, at: tab)
         applyLayout(layout)
@@ -95,7 +95,7 @@ extension WorkspaceWindow {
     func openInPane(_ document: String, at pane: UUID, direction: PaneDirection? = nil) throws {
         guard let group = paneLayout.group(pane) else { return }
         var layout = paneLayout
-        if let existing = panes.owner(of: document, preferring: self) {
+        if let existing = space.owner(of: document, preferring: self) {
             let tab = existing.tab
             if existing.window !== self {
                 existing.window.transferTab(tab, to: self, at: group.tabs.count, in: pane, direction: direction)
@@ -138,11 +138,12 @@ extension WorkspaceWindow {
         try showContent(session, at: tab, layout: layout)
     }
 
-    func showContent(_ session: DocumentSession, at id: UUID, layout: PaneLayout) throws {
-        assert(layout.activeTab?.id == id && panes.contents[id] == nil && panes.session(for: session.id) == nil)
+    func showContent(_ session: DocumentSession, at id: UUID, layout: PaneLayout, in target: PaneWorkspace? = nil) throws {
+        let source = target ?? space
+        assert(layout.activeTab?.id == id && panes.contents[id] == nil && panes.session(for: session.id, in: source) == nil)
         editor?.finishComposition()
         editor?.endTypingGroup()
-        let content = try PaneContent(session)
+        let content = try PaneContent(session, space: source)
         // A preview replacement gets a new tab ID. Never remove the previous editor until
         // the replacement is ready and the previous tab is still an unedited preview.
         if let previous = paneLayout.previewTabID, layout.group(for: previous) == nil {

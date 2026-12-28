@@ -114,9 +114,10 @@ extension WorkspacePaneView {
             if index > 0 { menu.addItem(.separator()) }
             for tab in group.tabs {
                 let id = tab.id
-                guard let session = owner.panes.contents[id]?.session else { continue }
+                guard let content = owner.panes.contents[id] else { continue }
+                let session = content.session
                 var title = "\(index + 1)   "
-                if owner.saves.failures[session.id] != nil { title += "저장 실패 · " }
+                if content.space.saves.failures[session.id] != nil { title += "저장 실패 · " }
                 else if session.dirty { title += "저장 대기 · " }
                 title += owner.panePath(id)
                 add(menu, title, .selectTab(id), selected: id == group.active)

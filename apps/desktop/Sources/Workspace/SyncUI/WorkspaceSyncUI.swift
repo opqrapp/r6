@@ -1,26 +1,21 @@
 import AppKit
 
+/// Each window displays the state of its selected tab's stream.
 @MainActor
 final class WorkspaceSyncUI: NSObject {
-    private(set) var comments = WorkspaceComments()
-    private var primary: WorkspaceSyncUI { owner?.panes.primary?.syncUI ?? self }
     let button = WorkspaceStatusButton(.sync)
-    private weak var owner: WorkspaceWindow?
-    private var worker: WorkspaceSync?
-    private var endpoint: SyncEndpoint? {
-        didSet {
-            guard let owner, primary === self else { return }
-            for peer in owner.paneWindows { peer.panel.settings.refreshSync() }
-        }
+    private unowned let owner: WorkspaceWindow
+    private var sync: PaneSync { owner.space.sync }
+    var comments: WorkspaceComments { sync.comments }
+    var paused: Bool { sync.paused }
+    var binding: SyncBinding? { sync.binding }
+    var onAccessFailure: ((SyncFailure) -> Void)? {
+        get { sync.onAccessFailure }
+        set { sync.onAccessFailure = newValue }
     }
-    var onFirstSync: (() -> Void)?
-    var onAccessFailure: ((SyncFailure) -> Void)?
-    private var status: SyncStatus?
-    private var conflict: Bool { status == .conflict }
-    private(set) var paused = false
-    private(set) var binding: SyncBinding?
 
-    override init() {
+    init(owner: WorkspaceWindow) {
+        self.owner = owner
         super.init()
         button.target = self
         button.action = #selector(configure)
@@ -28,189 +23,26 @@ final class WorkspaceSyncUI: NSObject {
     }
 
     func start(in owner: WorkspaceWindow) {
-        self.owner = owner
+        assert(owner === self.owner)
         owner.panel.settings.dismissPopover()
-        comments = WorkspaceComments()
-        owner.collaboration.reset()
-        onFirstSync = nil
-        if primary !== self {
-            comments = primary.comments
-            binding = primary.binding
-            paused = primary.paused
-            showStatus(primary.status)
-            return
-        }
-        comments.open(owner.store)
-        comments.onChange = { [weak panes = owner.panes] change in
-            guard let window = panes?.primary else { return }
-            for peer in window.paneWindows { peer.commentUI.commentsChanged(change) }
-            if change != .status { window.findContentChanged() }
-        }
-        paused = false
-        binding = nil
-        do {
-            binding = try owner.store.syncBinding()
-            guard let binding else {
-                showStatus(nil)
-                return
-            }
-            let key = SyncLocation(store: owner.store, binding: binding)
-            paused = UserDefaults.standard.bool(forKey: key.pauseKey)
-            if paused { showStatus(nil) } else { display(.checking) }
-        } catch { display(.stopped(error.localizedDescription)) }
+        do { try sync.prepare() }
+        catch { showStatus(.stopped(error.localizedDescription)); return }
+        refreshName()
     }
 
     func authorize(_ next: SyncEndpoint) throws {
-        guard binding == next.binding else { throw SyncFailure.invalid }
-        if primary !== self {
-            if primary.worker != nil { owner?.collaboration.start() }
-            return
-        }
-        stop()
-        endpoint = next
-        if !paused { run(next) }
+        try sync.authorize(next)
+        if sync.running { owner.collaboration.start() }
     }
 
-    func detachPendingWorker() -> WorkspaceSync? {
-        guard !paused, !conflict, let active = worker else { return nil }
-        owner?.collaboration.disconnect()
-        comments.stop()
-        worker = nil
-        endpoint = nil
-        active.canApply = nil
-        active.willApply = nil
-        active.onApplied = nil
-        active.onTransfer = nil
-        active.onAccessFailure = nil
-        active.onStatus = nil
-        return active
-    }
+    func stop() { sync.stop() }
+    func setCanPush(_ allowed: Bool) { sync.setCanPush(allowed) }
+    func requestChanges() { sync.requestChanges() }
+    func retry() { sync.retry() }
+    func pause() { sync.pause() }
+    func refreshName() { showStatus(sync.status) }
 
-    // The active worker follows the remaining windows, even during a long poll.
-    func handoff(to next: WorkspaceSyncUI) {
-        assert(next !== self && next === primary && next.comments === comments)
-        owner?.collaboration.disconnect()
-        next.worker = worker
-        next.endpoint = endpoint
-        next.onFirstSync = onFirstSync
-        if next.onAccessFailure == nil { next.onAccessFailure = onAccessFailure }
-        worker = nil
-        endpoint = nil
-        onFirstSync = nil
-    }
-
-    func stop() {
-        owner?.collaboration.disconnect()
-        guard primary === self else { return }
-        comments.stop()
-        endpoint = nil
-        worker?.stop()
-        worker = nil
-    }
-
-    private func run(_ endpoint: SyncEndpoint) {
-        guard let owner, binding == endpoint.binding else { return }
-        let next = WorkspaceSync(store: owner.store, endpoint: endpoint)
-        next.canPush = owner.canEdit
-        worker = next
-        let current = { [weak panes = owner.panes, weak next] () -> WorkspaceSyncUI? in
-            guard let ui = panes?.primary?.syncUI, let next, ui.worker === next else { return nil }
-            return ui
-        }
-        next.onAccessFailure = { failure in
-            guard let ui = current() else { return }
-            if case .rejected(403) = failure, let collaboration = ui.owner?.collaboration,
-               collaboration.access != nil {
-                Task { await collaboration.verifyAccess() }
-                return
-            }
-            ui.onAccessFailure?(failure)
-        }
-        next.onStatus = { current()?.display($0) }
-        next.onTransfer = {
-            guard let owner = current()?.owner else { return }
-            for peer in owner.paneWindows { peer.syncUI.button.pulse() }
-        }
-        next.canApply = { current()?.owner?.canApplyRemote($0, saving: true) == true }
-        var transitions = [String: RemoteEdit]()
-        next.willApply = { operation, targets in
-            transitions = try current()?.owner?.captureRemote(operation, targets: targets) ?? [:]
-        }
-        next.onApplied = { ids, textRow in
-            guard let ui = current() else { return }
-            defer { transitions.removeAll() }
-            for id in transitions.keys { transitions[id]?.single = textRow }
-            do { try ui.owner?.refreshRemote(ids, transitions: transitions) }
-            catch {
-                ui.stop()
-                ui.display(.stopped("화면을 갱신하지 못했습니다. 워크스페이스를 다시 여세요. " + error.localizedDescription))
-            }
-        }
-        next.start()
-        for peer in owner.paneWindows { peer.collaboration.start() }
-        comments.setCanPost(owner.canEdit)
-        comments.start(endpoint) { [weak next] failure in next?.onAccessFailure?(failure) }
-    }
-
-    func setCanPush(_ allowed: Bool) {
-        comments.setCanPost(allowed)
-        guard let worker = primary.worker, worker.canPush != allowed else { return }
-        worker.canPush = allowed
-        worker.wake()
-    }
-
-    func requestChanges() {
-        if !primary.conflict { primary.worker?.wake() }
-    }
-
-    func retry() {
-        if primary !== self { primary.retry(); return }
-        guard let owner, let binding else { return }
-        if let worker, !conflict {
-            comments.retry()
-            worker.wake()
-            return
-        }
-        let key = SyncLocation(store: owner.store, binding: binding)
-        UserDefaults.standard.removeObject(forKey: key.pauseKey)
-        for peer in owner.paneWindows {
-            peer.syncUI.paused = false
-            peer.finding.catalogChanged(in: peer)
-        }
-        if let endpoint { run(endpoint) }
-        else { display(.checking) }
-    }
-
-    func pause() {
-        if primary !== self { primary.pause(); return }
-        guard let owner, let binding else { return }
-        comments.stop()
-        worker?.stop()
-        worker = nil
-        let key = SyncLocation(store: owner.store, binding: binding)
-        UserDefaults.standard.set(true, forKey: key.pauseKey)
-        for peer in owner.paneWindows {
-            peer.collaboration.disconnect()
-            peer.syncUI.paused = true
-            peer.finding.catalogChanged(in: peer)
-            peer.syncUI.showStatus(nil)
-        }
-    }
-
-    private func display(_ status: SyncStatus) {
-        guard let owner else { return }
-        for peer in owner.paneWindows { peer.syncUI.showStatus(status) }
-        if status == .synced {
-            onFirstSync?()
-            onFirstSync = nil
-        }
-    }
-
-    func refreshName() { showStatus(status) }
-
-    private func showStatus(_ status: SyncStatus?) {
-        guard let owner else { return }
-        self.status = status
+    func showStatus(_ status: SyncStatus?) {
         let name = owner.displayName
         let store = owner.store
         switch status {
@@ -243,10 +75,10 @@ final class WorkspaceSyncUI: NSObject {
         owner.panel.settings.refreshSync()
     }
 
-    var canConfigure: Bool { binding != nil && primary.endpoint?.binding == binding }
+    var canConfigure: Bool { binding != nil && sync.endpoint?.binding == binding }
 
     @objc func configure() {
-        guard let owner, binding != nil else { return }
+        guard binding != nil else { return }
         owner.showSettings(nil)
         owner.panel.settings.showSync()
     }

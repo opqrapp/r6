@@ -73,10 +73,7 @@ final class WorkspacePaneTools: NSView {
     }
 
     func updateList(in owner: WorkspaceWindow) {
-        let failed = !owner.saves.failures.isEmpty && owner.paneLayout.tabIDs.contains { id in
-            guard let document = owner.panes.contents[id]?.session.id else { return false }
-            return owner.saves.failures[document] != nil
-        }
+        let failed = owner.paneLayout.tabs.contains { PaneTabStatus.status($0, in: owner) == .failed }
         let title = failed ? "탭 및 패널 목록 · 저장 실패" : "탭 및 패널 목록"
         guard list.toolTip != title else { return }
         list.show(failed ? "exclamationmark.triangle" : "chevron.down", title)

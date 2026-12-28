@@ -12,6 +12,9 @@ func checkWorkspacePanes() async throws {
     try await checkPaneWindowTransfers()
     try checkPaneWindowSync()
     try await checkWindowPaneSessions()
+    try checkMixedWorkspaceAccess()
+    try await checkMixedPaneSaving()
+    try await checkMixedPaneComments()
     try checkPaneEditing()
     try await checkPaneDocuments()
     try checkPreviewRestoration()
@@ -187,7 +190,7 @@ private func checkPaneDuringWrite(_ owner: WorkspaceWindow, writing a: UUID, edi
     gate.resume()
     await commit.finished()
     try session.finish(commit, in: store)
-    owner.recordRevision(session)
+    owner.space.recordRevision(session)
 }
 
 @MainActor

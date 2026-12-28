@@ -1,8 +1,8 @@
 import AppKit
 
 extension WorkspaceWindow {
-    func configurePageCommand(in view: OutlineEditor) {
-        guard canOrganize else {
+    func configurePageCommand(in view: OutlineEditor, space: PaneWorkspace) {
+        guard space.access?.canOrganize != false else {
             view.onCreatePage = nil
             return
         }

@@ -38,12 +38,14 @@ struct PaneLocation: Codable {
 struct ClosedPanes {
     let layout: PaneLayout
     let tab: UUID
+    let localID: String
     let location: PaneLocation
     let sharedDocument: Bool
 
     @MainActor init(layout: PaneLayout, tab: UUID, content: PaneContent) {
         self.layout = layout
         self.tab = tab
+        localID = content.space.store.id
         location = PaneLocation(content)
         sharedDocument = content.session.hasMultipleViews
     }
@@ -77,23 +79,44 @@ private struct PaneArchive: Codable {
 
 extension WorkspaceWindow {
     func savePaneArchive() {
+        let windows = [self] + paneWindows.filter { $0 !== self }
+        for space in openSpaces {
+            let others = space.windows.filter { $0.panes !== panes }
+            savePaneArchive(for: space, windows: windows + others)
+        }
+    }
+
+    private func savePaneArchive(for space: PaneWorkspace, windows: [WorkspaceWindow]) {
         let defaults = UserDefaults.standard
-        if let currentID { defaults.set(currentID, forKey: "r6.document." + store.id) }
-        var layout = paneLayout
-        for other in paneWindows where other !== self {
-            guard layout.appendWindow(other.paneLayout) else {
+        var layout = PaneLayout()
+        var locations = [UUID: PaneLocation]()
+        for owner in windows {
+            // Restoring one workspace must never open a document from another.
+            var local = owner.paneLayout
+            for id in local.tabIDs {
+                guard let content = owner.panes.contents[id], content.space === space else {
+                    local.closeTab(id)
+                    continue
+                }
+                locations[id] = PaneLocation(content)
+            }
+            if layout.activeTab == nil, let tab = local.activeTab, let active = owner.panes.contents[tab.id] {
+                defaults.set(active.session.id, forKey: "r6.document." + space.store.id)
+                savePaneCaret(active)
+            }
+            guard layout.appendWindow(local) else {
                 window?.subtitle = "열린 탭이나 패널이 많아 이전 배치를 유지합니다."
                 return
             }
         }
-        let open = Set(layout.tabIDs)
-        let locations = panes.contents.filter { open.contains($0.key) }.mapValues { PaneLocation($0) }
+        guard layout.activeTab != nil else { return }
+        assert(Set(layout.tabIDs) == Set(locations.keys))
         let archive = PaneArchive(layout: layout, locations: locations)
         guard let data = try? PropertyListEncoder().encode(archive), data.count <= 2_000_000 else {
             window?.subtitle = "저장할 화면 배치가 너무 커서 이전 배치를 유지합니다."
             return
         }
-        defaults.set(data, forKey: "r6.panes.2." + store.id)
+        defaults.set(data, forKey: "r6.panes.2." + space.store.id)
     }
 
     func restorePaneArchive(requested: DocumentSession? = nil) -> Bool {
@@ -124,17 +147,17 @@ extension WorkspaceWindow {
             for (id, location) in locations {
                 let documentID = location.document
                 if let source = originals[documentID] {
-                    staged[id] = try PaneContent(source.session, copying: source)
+                    staged[id] = try PaneContent(source.session, space: space, copying: source)
                 } else {
                     let selected = requested?.id == documentID ? requested : nil
                     let session = try selected ?? document(documentID, in: store, entries: entries)
-                    let content = try PaneContent(session)
+                    let content = try PaneContent(session, space: space)
                     originals[documentID] = content
                     staged[id] = content
                 }
             }
             if let requested, let active = layout.activeTab?.id, staged[active] == nil {
-                staged[active] = try PaneContent(requested)
+                staged[active] = try PaneContent(requested, space: space)
             }
             assert(Set(layout.tabIDs) == Set(staged.keys))
             for (id, content) in staged {
@@ -161,17 +184,25 @@ extension WorkspaceWindow {
 
     func reopenPanes() throws {
         guard let closed = closedPanes.last else { return }
+        try reopenWorkspace(closed.localID) { [weak self] space in
+            guard let self, closedPanes.last?.tab == closed.tab else { return }
+            try reopen(closed, in: space)
+        }
+    }
+
+    private func reopen(_ closed: ClosedPanes, in space: PaneWorkspace) throws {
+        assert(closed.localID == space.store.id)
         let documentID = closed.location.document
-        if !closed.sharedDocument && focusDocument(documentID) {
+        if !closed.sharedDocument && focusDocument(documentID, in: space) {
             closedPanes.removeLast()
             return
         }
         editor?.finishComposition()
         var layout = paneLayout
         guard layout.restoreTab(closed.tab, from: closed.layout, in: paneView.paneBounds) else { return }
-        let session = try document(documentID, in: store, entries: entries)
-        let source = panes.contents.values.first { $0.session === session }
-        let content = try PaneContent(session, copying: source)
+        let source = space.owner(of: documentID, preferring: self).flatMap { $0.window.panes.contents[$0.tab] }
+        let session = try source?.session ?? document(documentID, in: space.store, entries: space.entries)
+        let content = try PaneContent(session, space: space, copying: source)
         closed.location.restore(content)
         closedPanes.removeLast()
         attach(content, at: closed.tab)

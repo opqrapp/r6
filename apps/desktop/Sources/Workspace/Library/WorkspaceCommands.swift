@@ -79,7 +79,8 @@ extension WorkspaceApplication: NSMenuItemValidation {
     func activate(_ url: URL) -> Bool {
         guard let path = try? WorkspaceStore.packageRoot(at: url).path else { return false }
         outgoing.cancel(path: path)
-        guard let window = windows.first(where: { $0.store.url.path == path }) else { return false }
+        guard let space = openSpaces.first(where: { $0.store.url.path == path }),
+              let window = space.selectedWindows.first ?? space.windows.first else { return false }
         if window.window?.isExcludedFromWindowsMenu == true {
             runOperation { [weak self] library in
                 guard let self else { return }
@@ -87,6 +88,8 @@ extension WorkspaceApplication: NSMenuItemValidation {
                 catch AccountError.notFound { revoke(window) }
             }
         } else {
+            if let id = window.paneLayout.tabIDs.first(where: { window.panes.contents[$0]?.space === space }),
+               window.space !== space { window.activateTab(id) }
             window.window?.makeKeyAndOrderFront(nil)
         }
         return true

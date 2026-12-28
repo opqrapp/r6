@@ -45,10 +45,6 @@ final class DocumentCommentPanes {
         previews.removeValue(forKey: tab)?.panel.removeFromSuperview()
     }
 
-    func reset() {
-        for tab in Array(expanded.keys) { close(tab) }
-    }
-
     func expand() {
         guard current == nil, let tab = owner.paneLayout.activeTab?.id, let document = owner.currentID else { return }
         expanded[tab] = Reading(document: document)
@@ -75,7 +71,8 @@ final class DocumentCommentPanes {
             let id = group.active
             guard let tile = owner.paneView.tiles[group.id], let content = owner.panes.contents[id] else { continue }
             let document = content.session.id
-            let here = threads.filter { $0.documentID == document }
+            let source = content.space === owner.space ? threads : content.space.sync.commentThreads
+            let here = source.filter { $0.documentID == document }
             var anchors = [String: CommentAnchor]()
             for thread in here where !thread.resolved && !thread.deleted { anchors[thread.id] = thread.anchor }
             tile.showComments(count: anchors.count, expanded: expanded[id] != nil)
@@ -138,8 +135,8 @@ private final class InactiveComments: NSObject {
     }
 
     private func render() {
-        guard let owner, let snapshot else { return }
-        let rows = CommentRows(userID: owner.syncUI.comments.userID, members: [])
+        guard let owner, let snapshot, let content = owner.panes.contents[tab] else { return }
+        let rows = CommentRows(userID: content.space.sync.comments.userID, members: [])
         DocumentCommentList(owner: owner, tab: tab, panel: panel, rows: rows)
             .show(snapshot, drafts: nil, error: nil, loaded: true)
     }

@@ -27,6 +27,7 @@ final class WorkspaceCollaboration {
         guard let owner else { return }
         let previous = access
         access = grant
+        owner.space.updateAccess(grant)
         owner.detail.presence.configure(email: grant == nil ? nil : library?.profile.email,
                                         role: grant?.role.rawValue, userID: library?.api.userID)
         owner.setEditingAccess()
@@ -157,7 +158,7 @@ final class WorkspaceCollaboration {
 
     func reset() {
         disconnect()
-        apply(nil)
+        access = nil
         owner = nil
         library = nil
         workspace = nil
@@ -188,8 +189,8 @@ final class WorkspaceCollaboration {
 }
 
 extension WorkspaceWindow {
-    var canEdit: Bool { collaboration.access?.canEdit ?? true }
-    var canOrganize: Bool { collaboration.access?.canOrganize ?? true }
+    var canEdit: Bool { space.access?.canEdit ?? true }
+    var canOrganize: Bool { space.access?.canOrganize ?? true }
     var windowIsActive: Bool { window?.isKeyWindow == true && NSApp.modalWindow == nil }
 
     @objc func shareWorkspace(_ sender: Any?) { collaboration.showSharing() }

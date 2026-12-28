@@ -61,9 +61,10 @@ final class CommentController: NSObject {
         scheduleReload(change)
     }
 
-    func transferDrafts(to target: CommentController, documents: Set<String>?) -> Bool {
-        guard comments === target.comments else { return false }
-        return drafts.transfer(to: target.drafts, documents: documents)
+    func transferDrafts(to target: CommentController, moving content: PaneContent?) -> Bool {
+        guard owner.panes === target.owner.panes else { return false }
+        let document = content.map { (workspace: $0.space.store.id, id: $0.session.id) }
+        return drafts.transfer(to: target.drafts, document: document)
     }
 
     func showDocument() {
@@ -72,9 +73,8 @@ final class CommentController: NSObject {
         if switched || document != owner.currentID || activeTab != owner.paneLayout.activeTab?.id {
             panes.remember(activeTab, panel: panel, screen: screen)
             if switched {
-                panes.reset()
                 inbox.update(threads: [], names: [:], error: nil)
-                threads.removeAll()
+                threads = owner.space.sync.commentThreads
             }
             hide()
             activeTab = owner.paneLayout.activeTab?.id
@@ -162,6 +162,7 @@ final class CommentController: NSObject {
             changes = .all
             readError = error.localizedDescription
         }
+        owner.space.sync.publishThreads(threads)
         if let id = screen.threadID, readError == nil, !screen.hasTarget(in: threads.first { $0.id == id }) {
             if isPopupOpen { hide() }
             drafts.show(.list)

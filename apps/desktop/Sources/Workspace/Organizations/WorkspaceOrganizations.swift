@@ -106,20 +106,15 @@ extension WorkspaceApplication {
     }
 
     private func leaveOrganization(_ group: AccountOrganization, library: WorkspaceLibrary) async throws {
-        let targets = windows.filter { $0.panel.activeOrganizationID == group.id }
-        for target in targets {
-            guard !target.importing, target.window?.attachedSheet == nil else {
-                throw WorkspaceIssue("가져오기나 편집 작업을 마친 뒤 다시 시도하세요.")
-            }
-            try target.saveAll()
-        }
+        let targets = openSpaces.filter { $0.sync.binding?.account?.organizationID == group.id }
+        for target in targets { try target.saveBeforeAccessChange() }
         // A waiting pull can return 404 before DELETE returns and cancel the last window's operation.
-        for target in targets { target.syncUI.stop() }
+        for target in targets { target.sync.stop() }
         do {
             try await library.api.leaveOrganization(group.id)
         } catch {
             try requireCurrent(library)
-            for target in targets where windows.contains(where: { $0 === target }) {
+            for target in targets where !target.windows.isEmpty {
                 try authorize(target, library: library)
             }
             throw error

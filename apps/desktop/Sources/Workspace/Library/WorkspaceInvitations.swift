@@ -99,13 +99,12 @@ extension WorkspaceApplication {
     }
 
     private func flushSharedDocuments(_ id: String, library: WorkspaceLibrary) async throws {
-        let targets = windows.filter {
-            $0.syncUI.binding?.account?.organizationID == id && $0.collaboration.access?.documentID != nil
+        let targets = openSpaces.filter {
+            $0.sync.binding?.account?.organizationID == id && $0.access?.documentID != nil
         }
         for target in targets {
-            guard !target.importing, target.window?.attachedSheet == nil else { throw SyncFailure.busy }
-            try target.saveAll()
-            target.syncUI.requestChanges()
+            try target.saveBeforeAccessChange()
+            target.sync.requestChanges()
         }
         // Let an active upload finish, without waiting indefinitely for an offline editor.
         for _ in 0..<30 {

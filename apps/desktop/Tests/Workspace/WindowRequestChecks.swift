@@ -26,6 +26,7 @@ func checkWindowRequests(_ app: WorkspaceApplication) async throws {
           second.store.id == other.id, second.window?.isVisible == true else {
         throw WorkspaceIssue("이미 열린 패키지 뒤의 워크스페이스가 열리지 않았습니다.")
     }
+    try await checkCrossWindowTabs(app, from: home, other: second)
     second.window?.performClose(nil)
 
     // Deliver each command before yielding the main actor to the organization write.
@@ -56,6 +57,33 @@ func checkWindowRequests(_ app: WorkspaceApplication) async throws {
     let reopened = try await reopen(restored, creating: "새 문서 검사") { app.newDocumentHere(nil) }
     print("이미 열린 패키지와 함께 여러 창 열기, 조직 변경 중 마지막 창 닫기와 재열기·새 문서 통과")
     try await checkOpenAfterFailure(app, home: reopened, other: other)
+}
+
+@MainActor
+private func checkCrossWindowTabs(_ app: WorkspaceApplication, from home: WorkspaceWindow,
+                                  other: WorkspaceWindow) async throws {
+    guard let choice = app.current?.choices.first(where: { $0.id == other.remoteID }),
+          let existing = other.activeEntry, let initial = home.paneLayout.activeTab?.id,
+          let otherTab = other.paneLayout.activeTab?.id else { throw SyncFailure.invalid }
+    let sibling = try other.store.create(.document, name: "다른 창에서 열 자료", parent: nil)
+    try other.refresh()
+    let before = home.paneLayout
+    home.sidebar.onSpaceAction?(choice, .open, sibling, false)
+    await app.operation?.value
+    guard let preview = home.paneLayout.previewTabID, home.currentID == sibling.id,
+          home.paneLayout.tabIDs == [initial, preview], other.currentID == existing.id,
+          home.store === other.store, home.lease === other.lease else {
+        throw WorkspaceIssue("같은 공간의 다른 문서가 열려 있다는 이유로 창이 바뀌었습니다.")
+    }
+    home.performPaneAction(.selectTab(initial))
+    home.sidebar.onSpaceAction?(choice, .keepOpen, existing, false)
+    await app.operation?.value
+    guard home.paneLayout.activeTab?.id == initial, home.paneLayout.previewTabID == preview,
+          other.paneLayout.tabIDs == [otherTab], other.paneLayout.previewTabID == nil else {
+        throw WorkspaceIssue("다른 창에서 열린 문서를 다시 선택했을 때 기존 탭을 유지하지 못했습니다.")
+    }
+    home.performPaneAction(.closeTab(preview))
+    guard home.paneLayout == before, app.windows.count == 2 else { throw SyncFailure.invalid }
 }
 
 @MainActor

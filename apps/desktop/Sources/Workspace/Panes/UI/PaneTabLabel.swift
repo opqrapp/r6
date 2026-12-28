@@ -2,17 +2,29 @@ import AppKit
 
 extension WorkspaceWindow {
     func ambiguousTabNames() -> Set<String> {
-        var first = [String: String]()
+        var seen = Set<String>()
         var duplicates = Set<String>()
         for tab in paneLayout.tabs {
-            guard let id = panes.contents[tab.id]?.session.id, let name = paneNames[id] else { continue }
-            if let previous = first.updateValue(id, forKey: name), previous != id { duplicates.insert(name) }
+            guard let content = panes.contents[tab.id], let name = content.space.names[content.session.id] else { continue }
+            if !seen.insert(name).inserted { duplicates.insert(name) }
         }
         return duplicates
     }
 
     func panePath(_ id: UUID) -> String {
         PaneTabLabel(id, in: self, duplicates: []).path
+    }
+
+    fileprivate func pathPrefix(for space: PaneWorkspace) -> String {
+        guard hostedSpaces.count > 1 else { return "" }
+        let prefix = space.name + "  ›  "
+        guard hostedSpaces.values.contains(where: { $0 !== space && $0.name == space.name }) else { return prefix }
+        if let id = space.remoteID, let organization = sidebar.spaces[id]?.choice?.organizationID,
+           let root = sidebar.roots.first(where: { $0.id == organization }) {
+            return root.title + "  ›  " + prefix
+        }
+        let suffix = shortID(space.store.id, among: Array(hostedSpaces.keys))
+        return "\(space.name) · \(suffix)  ›  "
     }
 }
 
@@ -24,13 +36,14 @@ struct PaneTabLabel {
 
     init(_ pane: UUID, in owner: WorkspaceWindow, duplicates: Set<String>) {
         let content = owner.panes.contents[pane]
+        let space = content?.space ?? owner.space
         let document = content?.session.id
-        let name = document.flatMap { owner.paneNames[$0] } ?? "제목 없음"
-        let location = owner.paneEntries.navigationPath(document)
+        let name = document.flatMap { space.names[$0] } ?? "제목 없음"
+        let location = space.byID.navigationPath(document)
         let branch = content?.editor.focusedWorkspaceRow?.navigationTitle
         let suffix = branch.map { " › " + $0 } ?? ""
         let ambiguous = duplicates.contains(name)
-        let full = location.isEmpty ? name : location
+        let full = owner.pathPrefix(for: space) + (location.isEmpty ? name : location)
         title = ambiguous ? full : name
         path = full + suffix
         lineBreak = ambiguous ? .byTruncatingMiddle : .byTruncatingTail
@@ -44,8 +57,9 @@ enum PaneTabStatus: String {
 
     @MainActor
     static func status(_ tab: PaneTab, in owner: WorkspaceWindow) -> Self {
-        let saves = owner.saves
-        guard let id = owner.panes.contents[tab.id]?.session.id else { return .normal }
+        guard let content = owner.panes.contents[tab.id] else { return .normal }
+        let saves = content.space.saves
+        let id = content.session.id
         if saves.failures[id] != nil { return .failed }
         return saves.delayed.contains(id) ? .delayed : .normal
     }

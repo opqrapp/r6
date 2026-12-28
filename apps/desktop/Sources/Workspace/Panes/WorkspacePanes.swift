@@ -4,10 +4,13 @@ import AppKit
 @MainActor
 struct PaneContent {
     let session: DocumentSession
+    let space: PaneWorkspace
     let editor: OutlineEditor
     let scroll: NSScrollView
 
-    init(_ session: DocumentSession, copying source: PaneContent? = nil) throws {
+    init(_ session: DocumentSession, space: PaneWorkspace, copying source: PaneContent? = nil) throws {
+        precondition(session.editor.workspaceID == space.store.id)
+        self.space = space
         self.session = session
         if let source {
             let view = try session.duplicateView(from: source.editor)
@@ -24,38 +27,22 @@ struct PaneContent {
 @MainActor
 final class WorkspacePanes {
     weak var primary: WorkspaceWindow?
-    let saves = PaneSaves()
     private(set) var contents: [UUID: PaneContent] = [:]
     private var idle: [DocumentSession] = []
     var switching = false
 
     var sessions: [DocumentSession] {
-        var seen = Set<String>()
-        return contents.values.compactMap { seen.insert($0.session.id).inserted ? $0.session : nil }
+        var seen = Set<ObjectIdentifier>()
+        return contents.values.compactMap { seen.insert(ObjectIdentifier($0.session)).inserted ? $0.session : nil }
     }
 
-    func owner(of document: String, preferring window: WorkspaceWindow? = nil)
-        -> (window: WorkspaceWindow, tab: UUID)? {
-        if let window, let tab = preferredTab(for: document, in: window.paneLayout) { return (window, tab) }
-        guard let primary else { return nil }
-        for other in primary.paneWindows where other !== window {
-            if let tab = preferredTab(for: document, in: other.paneLayout) { return (other, tab) }
-        }
-        return nil
+    func owner(of document: String) -> (window: WorkspaceWindow, tab: UUID)? {
+        primary?.space.owner(of: document, preferring: primary)
     }
 
-    private func preferredTab(for document: String, in layout: PaneLayout) -> UUID? {
-        func matches(_ tab: PaneTab) -> Bool { contents[tab.id]?.session.id == document }
-        if let active = layout.activeGroup {
-            if contents[active.active]?.session.id == document { return active.active }
-            if let match = active.tabs.first(where: matches) { return match.id }
-        }
-        for group in layout.groups where contents[group.active]?.session.id == document { return group.active }
-        return layout.tabs.first(where: matches)?.id
-    }
-
-    func session(for document: String) -> DocumentSession? {
-        contents.values.first { $0.session.id == document }?.session
+    func session(for document: String, in space: PaneWorkspace? = nil) -> DocumentSession? {
+        guard let (owner, tab) = (space ?? primary?.space)?.owner(of: document) else { return nil }
+        return owner.panes.contents[tab]?.session
     }
 
     func cached(_ id: String, in store: WorkspaceStore) -> DocumentSession? {
@@ -67,7 +54,7 @@ final class WorkspacePanes {
         idle.removeAll { $0.id == content.session.id && $0.editor.workspaceID == content.editor.workspaceID }
         precondition(contents.allSatisfy { tab, other in
             (tab == id || other.editor !== content.editor) &&
-                (other.session.id != content.session.id || other.session === content.session)
+                (other.space !== content.space || other.session.id != content.session.id || other.session === content.session)
         })
         contents[id] = content
     }
@@ -124,9 +111,9 @@ extension WorkspaceWindow {
 
     func paneTitle(_ id: UUID) -> String {
         guard let content = panes.contents[id] else { return "" }
-        let title = paneNames[content.session.id] ?? "제목 없음"
+        let title = content.space.names[content.session.id] ?? "제목 없음"
         let branch = content.editor.focusedWorkspaceRow?.navigationTitle
-        let warning = saves.failures[content.session.id] == nil ? "" : "저장 실패 · "
+        let warning = content.space.saves.failures[content.session.id] == nil ? "" : "저장 실패 · "
         return warning + title + (branch.map { " › " + String($0.prefix(50)) } ?? "")
     }
 
@@ -134,8 +121,8 @@ extension WorkspaceWindow {
         panes.install(content, at: id)
         let view = content.editor
         let session = content.session
-        view.trackSharedEdits = syncUI.binding != nil
-        view.isEditable = canEdit
+        view.trackSharedEdits = content.space.sync.binding != nil
+        view.isEditable = content.space.access?.canEdit ?? true
         view.onPaneActivate = { [weak self, weak view] in
             guard let self, !panes.switching, paneLayout.activeTab?.id != id,
                   panes.contents[id]?.editor === view else { return }
@@ -151,7 +138,7 @@ extension WorkspaceWindow {
                 if let editor = owner.editor { owner.commentUI.panel.quote?.refresh(in: editor, change: change) }
                 owner.detail.presence.edited(change)
             }
-            findContentChanged()
+            findContentChanged(in: workspace(for: session))
             scheduleAutosave(session)
         }
         view.onFocusChange = { [weak self, weak view] in
@@ -160,13 +147,15 @@ extension WorkspaceWindow {
             if editor === view { panel.render() }
             paneView.render(in: self)
         }
-        configurePageCommand(in: view)
-        view.refreshPageTitles(paneNames)
+        configurePageCommand(in: view, space: content.space)
+        view.refreshPageTitles(content.space.names)
         session.onPageRename = { [weak panes, weak session] title in
             if let session { panes?.primary?.pageRenamed(session, to: title) }
         }
-        view.onOpenPart = { [weak self] part in
-            guard let self else { return }
+        view.onOpenPart = { [weak self, weak view] part in
+            guard let self, let view, panes.contents[id]?.editor === view else { return }
+            if view !== editor { activateTab(id) }
+            guard view === editor else { return }
             if part.type == .link, let target = part.fileID, paneNames[target] != nil {
                 do { try openDocument(target) } catch { showError(error) }
             } else {
@@ -176,8 +165,8 @@ extension WorkspaceWindow {
     }
 
     @discardableResult
-    func focusDocument(_ id: String, keep: Bool = true) -> Bool {
-        guard let (owner, tab) = panes.owner(of: id, preferring: self) else { return false }
+    func focusDocument(_ id: String, in target: PaneWorkspace? = nil, keep: Bool = true) -> Bool {
+        guard let (owner, tab) = (target ?? space).owner(of: id, preferring: self) else { return false }
         if keep { owner.keepTab(tab) }
         owner.activateTab(tab)
         if owner !== self { owner.window?.makeKeyAndOrderFront(nil) }
@@ -218,7 +207,10 @@ extension WorkspaceWindow {
                 layout.keepTab(preview)
             }
         }
+        let switched = content.space !== space
         paneLayout = layout
+        if switched { selectWorkspace(content.space) }
+        reconcileSpaces()
         paneHistory.visit(id)
         content.session.activate(content.editor)
         if paneView.superview == nil {
@@ -233,7 +225,8 @@ extension WorkspaceWindow {
         window?.initialFirstResponder = responder
         if focusEditor && window?.firstResponder !== responder { window?.makeFirstResponder(responder) }
         guard changed else { return }
-        sidebar.activateDocument(content.session.id)
+        if switched { refreshPaneChrome() }
+        else { sidebar.activateDocument(content.session.id) }
         panel.render()
         updateStatus()
         detail.presence.didShowDocument()

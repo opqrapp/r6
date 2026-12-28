@@ -46,7 +46,7 @@ extension InlineNameEditor {
         let message = "‘\(display)’ 문서를 저장하지 못해 새 항목을 만들지 않았습니다. " + cause.localizedDescription
             + "\n\n입력한 이름은 그대로 있습니다. 문서를 ⌘S로 저장한 뒤 이름 칸에서 Return을 눌러 주세요."
         showError(message, title: "열린 문서를 확인해 주세요", action: "문서로 돌아가기") { [weak owner, weak session] in
-            guard let owner, let session, owner.panes.session(for: session.id) === session else { return }
+            guard let owner, let session, owner.panes.session(for: session.id, in: owner.space) === session else { return }
             owner.focusDocument(session.id)
         }
     }

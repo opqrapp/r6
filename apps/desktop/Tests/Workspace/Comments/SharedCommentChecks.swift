@@ -131,7 +131,7 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     let outgoing = WorkspaceOutgoing()
     defer { outgoing.cancelAll() }
     try from.reply(to: id, body: "감사합니다.")
-    try outgoing.leave(first) { _ in preconditionFailure("전환 중 권한 오류") }
+    try outgoing.leave(first.space) { _ in preconditionFailure("전환 중 권한 오류") }
     try await awaitComment {
         try to.threads().first?.messages.last?.body == "감사합니다." && from.threads().first?.delivery == .sent
     }

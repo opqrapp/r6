@@ -172,9 +172,9 @@ struct RemoteEdit {
     }
 }
 
-extension WorkspaceWindow {
+extension PaneWorkspace {
     func captureRemote(_ operation: SyncOperation, targets: Set<String>) throws -> [String: RemoteEdit] {
-        let affected = panes.sessions.filter { targets.contains($0.id) && $0.editor.trackSharedEdits }
+        let affected = sessions.filter { targets.contains($0.id) && $0.editor.trackSharedEdits }
         guard !affected.isEmpty else { return [:] }
         let boundary = try store.syncRowBoundary(operation)
         var edits = [String: RemoteEdit]()

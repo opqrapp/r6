@@ -76,7 +76,7 @@ func checkSeededComments(seed: UInt64) throws {
         drafts.visit(workspace: workspace, document: UUID().uuidString)
         destination.visit(workspace: workspace, document: document)
         destination.show(screen)
-        guard drafts.transfer(to: destination, documents: [document]), !drafts.hasUnsubmittedChanges,
+        guard drafts.transfer(to: destination, document: (workspace, document)), !drafts.hasUnsubmittedChanges,
               other.draft.body.utf8.elementsEqual(draft.body.utf8), other.draft.mentions == draft.mentions,
               other.draft.submittedRanges == draft.submittedRanges,
               try other.draft.selectedAgents() == draft.selectedAgents() else {

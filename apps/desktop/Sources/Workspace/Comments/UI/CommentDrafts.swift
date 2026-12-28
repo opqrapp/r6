@@ -105,11 +105,11 @@ final class CommentDrafts {
     }
 
     // A tab may close its window. Never overwrite a different unsent reply to the same thread.
-    func transfer(to target: CommentDrafts, documents: Set<String>?) -> Bool {
+    func transfer(to target: CommentDrafts, document: (workspace: String, id: String)?) -> Bool {
         assert(target !== self)
         func moving(_ entry: Entry) -> Bool {
-            guard let documents else { return true }
-            return entry.workspace == workspace && documents.contains(entry.document)
+            guard let document else { return true }
+            return entry.workspace == document.workspace && entry.document == document.id
         }
         remember()
         let incoming = entries.filter(moving)
