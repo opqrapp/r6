@@ -45,6 +45,11 @@ extension WorkspaceWindow {
         let target = WorkspaceWindow(store: store, sharing: self)
         primary.detachedWindows.append(target)
         target.syncUI.start(in: target)
+        #if !R6_RELEASE
+        if store.findExampleTitles != nil {
+            (NSApp.delegate as? WorkspaceApplication)?.registerFindExample(target)
+        }
+        #endif
         do {
             if let app = finding.application {
                 guard let library = app.current else { throw CancellationError() }
@@ -104,7 +109,6 @@ extension WorkspaceWindow {
         content.space.join(target)
         if source.tabs.isEmpty {
             paneLayout = source
-            invalidateFindExcerpts()
             paneView.render(in: self)
             if closingSource { detail.presence.didShowDocument() }
             else { showEmpty("탭을 이 창의 탭 줄로 끌어오거나 탐색기에서 문서를 여세요.") }

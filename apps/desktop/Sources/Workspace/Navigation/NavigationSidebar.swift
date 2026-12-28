@@ -92,6 +92,7 @@ final class NavigationSidebar: SidebarColumn {
         let current = controller?.currentTarget
         locate.isEnabled = current != nil
         favorites.update(pins, current: current)
+        if isSearching { find.refreshScope() }
     }
 
     func updateName(_ name: String) {

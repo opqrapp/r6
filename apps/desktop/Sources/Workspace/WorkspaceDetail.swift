@@ -3,6 +3,7 @@ import AppKit
 /// The editor fills its split item. Only inline popups appear above it.
 final class WorkspaceDetail: NSView {
     let body = NSView()
+    let findComment = FindCommentPreview()
     let status = WorkspaceStatusButton(.save)
     let presence = WorkspacePresence()
     let notice = NSTextField(labelWithString: "")
@@ -35,9 +36,13 @@ final class WorkspaceDetail: NSView {
         presence.install(for: owner)
         body.translatesAutoresizingMaskIntoConstraints = false
         addSubview(body)
+        addSubview(findComment)
         NSLayoutConstraint.activate([
             body.topAnchor.constraint(equalTo: topAnchor),
-            body.bottomAnchor.constraint(equalTo: bottomAnchor),
+            body.bottomAnchor.constraint(equalTo: findComment.topAnchor),
+            findComment.bottomAnchor.constraint(equalTo: bottomAnchor),
+            findComment.leadingAnchor.constraint(equalTo: leadingAnchor),
+            findComment.trailingAnchor.constraint(equalTo: trailingAnchor),
             body.leadingAnchor.constraint(equalTo: leadingAnchor),
             body.trailingAnchor.constraint(equalTo: trailingAnchor)
         ])

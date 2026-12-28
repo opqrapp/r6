@@ -1,5 +1,41 @@
 import Foundation
 
+/// Row IDs are unique inside one workspace. A comment may refer to a deleted row.
+struct FindRowHeadings {
+    private struct Row {
+        let document: String
+        let parent: String?
+        let title: String
+    }
+
+    private var rows = [String: Row]()
+
+    mutating func insert(_ id: String, in document: String, parent: String?, title: String) -> Bool {
+        guard rows[id] == nil else { return false }
+        let heading = String(title.prefix(120).prefix { !$0.isNewline })
+        rows[id] = Row(document: document, parent: parent, title: heading)
+        return true
+    }
+
+    func contains(_ id: String, in document: String) -> Bool { rows[id]?.document == document }
+
+    // Resolve once all pages have arrived, including parents that followed their children.
+    func apply(to items: inout [FindItem], documents: [String: String]) throws {
+        for index in items.indices {
+            try Task.checkCancellation()
+            let document = items[index].id.documentID
+            items[index].documentTitle = documents[document]
+            let parent: String?
+            switch items[index].id.target {
+            case .row(let id, _), .attachment(let id, _, _): parent = rows[id]?.parent
+            case .comment: parent = items[index].anchor?.row
+            }
+            guard let parent, let heading = rows[parent], heading.document == document else { continue }
+            items[index].parentTitle = heading.title
+        }
+    }
+}
+
 /// Pages arrive in ID order. A child or a later sibling can arrive before its
 /// predecessor, and an empty row can still be the parent of a searchable row.
 struct FindRowOrder {

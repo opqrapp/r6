@@ -58,7 +58,10 @@ final class PaneBreadcrumb: NSView {
         }
         let failed = content.space.saves.failures[document] != nil
         let warning = failed ? "저장 실패 · " : ""
-        let title = focused ? warning + last.name : (failed ? "저장 실패" : "")
+        var title = focused ? warning + last.name : (failed ? "저장 실패" : "")
+        #if !R6_RELEASE
+        if title.isEmpty, let heading = content.space.store.findExampleTitles?[document] { title = heading }
+        #endif
         guard parts != path || current.stringValue != title else { return current.toolTip }
         parts = path
         root.isHidden = !focused

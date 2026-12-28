@@ -53,7 +53,8 @@ extension FindSource {
         var entries = [WorkspaceEntry]()
         var paths: [String: String]?
         var cursor: String?
-        var rowIDs = Set<String>()
+        var headings = FindRowHeadings()
+        var documents = [String: String]()
         var order = FindRowOrder()
         var messages = Set<String>()
         var remaining = 256 << 20
@@ -86,16 +87,17 @@ extension FindSource {
             }
             if paths == nil, !page.rows.isEmpty || !page.comments.isEmpty {
                 paths = try self.paths(entries)
+                documents = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.name) })
                 entries.removeAll()
             }
             for row in page.rows {
+                let content = WorkspaceRow(id: row.id, depth: 0, content: row.content)
                 guard let path = paths?[row.documentID], UUID(uuidString: row.id) != nil,
-                      rowIDs.insert(row.id).inserted else {
+                      headings.insert(row.id, in: row.documentID, parent: row.parent, title: content.navigationTitle) else {
                     throw SyncFailure.invalid
                 }
                 guard messages.isEmpty else { throw SyncFailure.invalid }
-                result.append(WorkspaceRow(id: row.id, depth: 0, content: row.content), in: id,
-                              document: row.documentID, path: path)
+                result.append(content, in: id, document: row.documentID, path: path)
                 order.append(id: row.id, document: row.documentID, parent: row.parent,
                              previous: row.previous, through: result.items.count)
             }
@@ -106,7 +108,7 @@ extension FindSource {
                 }
                 var anchor: FindItem.Anchor?
                 if let row = message.rowID, let start = message.start,
-                   rowIDs.contains(row), (0...(64 << 20)).contains(start) {
+                   headings.contains(row, in: message.documentID), (0...(64 << 20)).contains(start) {
                     anchor = FindItem.Anchor(row: row, offset: start)
                 }
                 result.append(message.body, message: message.id, thread: message.threadID, in: id,
@@ -121,6 +123,7 @@ extension FindSource {
             cursor = page.nextCursor
         } while cursor != nil
         guard try order.apply(to: &result.items) else { throw SyncFailure.invalid }
+        try headings.apply(to: &result.items, documents: documents)
         return result
     }
 }

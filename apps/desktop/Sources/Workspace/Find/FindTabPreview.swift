@@ -9,11 +9,17 @@ struct FindTabPreview {
 }
 
 extension WorkspaceWindow {
-    func showFindTab(_ documentID: String, in destination: PaneWorkspace, existing: UUID?) throws {
+    private func canReleaseFindTab(_ tab: UUID) -> Bool {
+        guard let session = panes.contents[tab]?.session else { return false }
+        return !session.dirty || session.hasMultipleViews
+    }
+
+    func showFindTab(_ documentID: String, in destination: PaneWorkspace, existing: UUID?,
+                     copying source: PaneContent? = nil) throws {
         if let existing, existing == paneLayout.activeTab?.id { return }
         let origin = finding.tabs?.origin ?? paneLayout
         let previous = finding.tabs?.temporary
-        if let previous, panes.contents[previous]?.session.dirty != false { throw SyncFailure.busy }
+        if let previous, !canReleaseFindTab(previous) { throw SyncFailure.busy }
         var layout = origin
         var temporary: UUID?
         if let existing {
@@ -24,9 +30,10 @@ extension WorkspaceWindow {
             guard layout.newTab(tab, preview: layout.previewTabID == nil) else {
                 throw WorkspaceIssue("탭을 닫은 뒤 문서를 다시 열어 주세요.")
             }
-            let session = try document(documentID, in: destination.store, entries: destination.entries)
+            // For a detached tab, share its live document but never move its editor or selection.
+            let session = try source?.session ?? document(documentID, in: destination.store, entries: destination.entries)
             try destination.sync.prepare()
-            let content = try PaneContent(session, space: destination)
+            let content = try PaneContent(session, space: destination, copying: source)
             attach(content, at: tab)
             temporary = tab
         }
@@ -49,7 +56,7 @@ extension WorkspaceWindow {
         }
         finding.tabs = nil
         if let tab = tabs.temporary {
-            guard let content = panes.contents[tab], !content.session.dirty else { return }
+            guard canReleaseFindTab(tab) else { return }
             panes.release(tab)
         }
         if tabs.origin.activeTab == nil {
@@ -83,26 +90,12 @@ extension WorkspaceWindow {
 
     func refreshFindPreview(_ hit: FindHit) {
         guard finding.opening == nil, !panel.search.input.hasMarkedText() else { return }
-        if let excerpt = finding.excerpt {
-            guard let source = excerpt.source,
-                  let updated = FindWindowExcerpt(hit: hit, owner: self, source: source, tab: excerpt.tab) else {
-                failFindHit(hit)
-                return
-            }
-            excerpt.remove()
-            finding.excerpt = updated
-        } else if finding.invalidatedPreview == hit.id, finding.preview == nil,
-                  currentID == hit.item.id.documentID, (remoteID ?? store.id) == hit.item.id.workspaceID {
+        guard finding.invalidatedPreview == hit.id, finding.preview == nil else { return }
+        if panel.isSearching {
+            guard hit.isSameOccurrence(as: panel.find.list.selected) else { return }
+            panel.find.preview()
+        } else if currentID == hit.item.id.documentID, (remoteID ?? store.id) == hit.item.id.workspaceID {
             previewFindHit(hit)
-        }
-    }
-
-    func invalidateFindExcerpts(closing: Bool = false) {
-        for peer in finding.application?.windows ?? paneWindows {
-            guard let excerpt = peer.finding.excerpt, excerpt.source === self,
-                  closing || paneLayout.group(for: excerpt.tab) == nil else { continue }
-            if let hit = peer.panel.find.list.selected { peer.failFindHit(hit) }
-            else { peer.clearFindHighlight() }
         }
     }
 }

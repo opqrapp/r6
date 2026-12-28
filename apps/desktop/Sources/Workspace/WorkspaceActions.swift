@@ -289,7 +289,6 @@ extension WorkspaceWindow {
             do { try saveForClose() }
             catch { NSLog("창 닫기 중 저장 실패: %@", error.localizedDescription) }
         }
-        invalidateFindExcerpts(closing: true)
         stopFinding()
         previews.cancelAll()
         panel.organizations.clear()

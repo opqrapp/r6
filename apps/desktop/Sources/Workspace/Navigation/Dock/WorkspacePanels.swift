@@ -30,8 +30,8 @@ extension WorkspaceWindow {
     }
 
     func selectPanel(_ mode: SidebarMode) {
-        if isPanelVisible(mode) { hidePanel(mode); return }
         if mode == .search { quickMove(nil); return }
+        if isPanelVisible(mode) { hidePanel(mode); return }
         editor?.finishComposition()
         window?.makeFirstResponder(editor)
         showPanel(mode)
@@ -41,7 +41,7 @@ extension WorkspaceWindow {
 
     func hidePanel(_ mode: SidebarMode) {
         guard isPanelVisible(mode) else { return }
-        // Any member's icon closes the whole group, including the focused sibling.
+        // Closing a group can hide a focused sibling.
         let host = panelHost(mode)
         if let responder = window?.firstResponder as? NSView,
            responder === host || responder.isDescendant(of: host) {

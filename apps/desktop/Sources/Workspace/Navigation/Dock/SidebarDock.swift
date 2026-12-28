@@ -18,7 +18,21 @@ final class SidebarDock {
 
     init(owner: WorkspaceWindow) {
         self.owner = owner
+        #if !R6_RELEASE
+        if owner.store.findExampleTitles != nil {
+            model = SidebarLayoutModel()
+            model.move(.search, to: .icons(.left, index: 0), reveal: false)
+            return
+        }
+        #endif
         model = SidebarLayoutModel.load(hasFavorites: !owner.navigation.pins.isEmpty)
+    }
+
+    private func saveLayout() {
+        #if !R6_RELEASE
+        if owner.store.findExampleTitles != nil { return }
+        #endif
+        model.save()
     }
 
     func inherit(from source: SidebarDock) {
@@ -126,7 +140,7 @@ final class SidebarDock {
     func resize(_ side: SidebarSide, heights: [CGFloat]) {
         guard heights.count == modes(side).count, heights.count > 1 else { return }
         model.resize(side, weights: heights)
-        model.save()
+        saveLayout()
         if model.side(of: .search) == side { clearSearchReturn() }
     }
 
@@ -149,7 +163,7 @@ final class SidebarDock {
         if source == searchSide || target == searchSide { clearSearchReturn() }
         apply()
         if source != target && owner.isPanelVisible(mode) { restoreFocus?() }
-        model.save()
+        saveLayout()
     }
 
     // Moving a view to the opposite column ends AppKit's field editing session.
@@ -175,7 +189,7 @@ final class SidebarDock {
         if let mode = model.preferred(side) { last = mode }
         if model.side(of: .search) == side { clearSearchReturn() }
         apply()
-        model.save()
+        saveLayout()
     }
 
     private func availableModes() -> [SidebarSide: [SidebarMode]] {

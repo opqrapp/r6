@@ -42,6 +42,9 @@ class OutlineEditor: NSTextView {
     var keepCaretOnLiveResize = false
     private(set) var deepestLevel = 0
     var visibility = BranchVisibility()
+    var findMatches: FindMatches? {
+        didSet { if oldValue != nil || findMatches != nil { needsDisplay = true } }
+    }
     var findRanges: [NSRange] = [] {
         didSet { if !oldValue.isEmpty || !findRanges.isEmpty { needsDisplay = true } }
     }

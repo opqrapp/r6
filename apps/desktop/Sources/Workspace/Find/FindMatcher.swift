@@ -8,7 +8,7 @@ enum FindMatcher {
     }
 
     static func search(_ items: [FindItem], query: String, options: FindOptions, limit: Int,
-                       preferred: FindDocumentID? = nil) -> FindResults {
+                       preferred: FindDocumentID? = nil, documentOrder: Bool = false) -> FindResults {
         guard let term = searchTerm(query, options: options) else {
             return FindResults(hits: [], more: false)
         }
@@ -19,14 +19,11 @@ enum FindMatcher {
         }
 
         let literal = Literal(term, options: options)
-        let best = ranked(items, literal: literal, limit: count, preferred: preferred)
         var page = MatchPage(limit: count)
-        for (_, candidate) in best {
-            if Task.isCancelled { return FindResults(hits: [], more: false) }
-            guard page.needs(candidate.item) else { break }
+        func append(_ candidate: Candidate) {
             guard var match = candidate.first else {
                 page.append(FindHit(item: candidate.item, occurrence: 0, ranges: candidate.highlights))
-                continue
+                return
             }
             var occurrence = 0
             var previousEnd = 0
@@ -41,6 +38,21 @@ enum FindMatcher {
                 guard let next = literal.first(in: candidate.field, from: match.upperBound) else { break }
                 match = next
             } while !Task.isCancelled
+        }
+        if documentOrder {
+            for indices in documents(items, preferred: preferred) ?? [] {
+                for index in indices {
+                    if Task.isCancelled { return FindResults(hits: [], more: false) }
+                    guard page.needs(items[index]) else { return page.result }
+                    if let candidate = literal.candidate(items[index]) { append(candidate) }
+                }
+            }
+        } else {
+            for (_, candidate) in ranked(items, literal: literal, limit: count, preferred: preferred) {
+                if Task.isCancelled { return FindResults(hits: [], more: false) }
+                guard page.needs(candidate.item) else { break }
+                append(candidate)
+            }
         }
         return page.result
     }

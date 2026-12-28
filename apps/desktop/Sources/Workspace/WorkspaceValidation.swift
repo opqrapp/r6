@@ -42,6 +42,8 @@ extension WorkspaceWindow: NSMenuItemValidation {
             item.title = navigation.pins.contains(.branch(row)) ? "이 가지를 즐겨찾기에서 제거" : "이 가지를 즐겨찾기에 추가"
         case #selector(revealCurrentDocument(_:)):
             return currentID != nil
+        case #selector(findInCurrentDocument(_:)):
+            return panel.find.canSearchCurrentDocument && !panel.search.input.hasMarkedText()
         case #selector(configureSync(_:)):
             return syncUI.binding != nil
         case #selector(toggleSync(_:)):

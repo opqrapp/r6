@@ -77,7 +77,6 @@ final class FindSession {
     var preview: FindPreview?
     var invalidatedPreview: FindHit.ID?
     var tabs: FindTabPreview?
-    var excerpt: FindWindowExcerpt?
     var opening: UUID?
 
     func stop() {
@@ -192,7 +191,7 @@ final class FindSession {
 
     private func publish() {
         let status: String?
-        if loading != nil { status = "모든 워크스페이스에서 찾는 중…" }
+        if loading != nil { status = "검색 중…" }
         else if offline { status = "오프라인 · 이 Mac에 저장된 내용만 표시합니다." }
         else if partial { status = "일부 내용을 불러오지 못했습니다. 확인된 결과만 표시합니다." }
         else { status = nil }

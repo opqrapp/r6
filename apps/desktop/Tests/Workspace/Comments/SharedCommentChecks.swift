@@ -97,18 +97,20 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     let results = second.panel.find.list
     search.insertText("검토 부탁드립니다", replacementRange: here)
     try await waitForFind { results.items.first?.item.id.target == .comment(thread: id, message: id) }
-    guard results.selected == nil, second.editor === original, second.commentUI.panel.isHidden,
+    guard results.selectedRow == 0, second.currentID == doc.id, second.commentUI.panel.isHidden,
+          !second.detail.findComment.isHidden, second.detail.findComment.passage.stringValue.contains("검토 부탁드립니다"),
           badge?.isHidden == false, try to.threads().first?.unread == true else {
-        throw WorkspaceIssue("댓글을 검색하는 동안 원문으로 이동했거나 읽음으로 표시했습니다.")
+        throw WorkspaceIssue("댓글 검색 중에 원문과 댓글을 표시하지 못했거나 읽음 처리했습니다.")
     }
     search.doCommand(by: #selector(NSResponder.moveDown(_:)))
     guard second.visiblePanel == .search, second.currentID == doc.id, second.editor?.findRanges == [selection],
           second.window?.firstResponder === search, second.commentUI.panel.isHidden,
           badge?.isHidden == false, try to.threads().first?.unread == true else {
-        throw WorkspaceIssue("댓글 원문을 미리 볼 때 강조를 놓치거나 대화를 읽음으로 표시했습니다.")
+        throw WorkspaceIssue("댓글 결과를 훑는 동안 인용 위치를 놓치거나 대화를 읽음으로 표시했습니다.")
     }
     search.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     guard second.paneLayout == layout, second.editor === original, second.window?.firstResponder === original,
+          second.detail.findComment.isHidden,
           try to.threads().first?.unread == true else {
         throw WorkspaceIssue("댓글 미리보기 취소 후 원래 탭이나 읽지 않은 상태를 잃었습니다.")
     }

@@ -6,6 +6,10 @@ final class WorkspaceStore {
     let url: URL
     let id: String
     let name: String
+    #if !R6_RELEASE
+    // Sample headings are presentation-only. They never become searchable outline rows.
+    @MainActor var findExampleTitles: [String: String]?
+    #endif
     private let connection: WorkspaceSQL
     private lazy var writer = WorkspaceWriter()
     private var pendingWrite: WorkspaceCommit?
