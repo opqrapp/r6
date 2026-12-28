@@ -92,6 +92,8 @@ func checkCaret() throws {
     view.setSelectedRange(range)
     window.displayIfNeeded()
     precondition(anchor() == typed)
+    try view.load(original)
+    checkCaretClicks(in: view, window: window, layer: layer)
     try checkBackArrow(in: view)
     try checkRowMotion(in: view, caret: layer)
     try checkEmptyRows(in: view)

@@ -175,13 +175,17 @@ extension OutlineEditor {
             finishComposition()
             guard let index = visibleIndex(ofID: row.id) else { return }
             stopMotion()
+            cancelCaretClick()
             rowDrag = RowDrag(line: index, rows: branch(lines[index].row), grip: grip, origin: event.locationInWindow)
             return
         }
+        let placeCaret = singleClick && !isOutlineMode && !hasMarkedText() && composition.pending == nil
         if let pending = composition.pending, pending.line.row != pending.lastRow { finishComposition() }
         isOutlineMode = false
         stopMotion()
+        placingCaretByClick = placeCaret
         super.mouseDown(with: event)
+        placingCaretByClick = false
         // Let TextKit finish a drag or word selection before interpreting a click.
         if let onOpenComment, singleClick, selectedRanges.count == 1, selectedRange().length == 0,
            let thread = commentHighlights.thread(at: point, in: self) {
