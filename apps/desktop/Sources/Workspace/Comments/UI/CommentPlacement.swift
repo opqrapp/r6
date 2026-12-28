@@ -57,7 +57,7 @@ enum CommentPlacement {
         // A minimum-size window can be shorter than two composers. Put the
         // card against the far edge and keep the input and controls operable.
         let size = min(compactMinimum ?? minimum, minimum)
-        // The pane footer can leave just enough room if we give up the shadow margin.
+        // A short pane can leave just enough room if we give up the shadow margin.
         let below = target.midY >= area.midY
         var y = below ? area.minY : area.maxY - size
         if compactMinimum != nil {

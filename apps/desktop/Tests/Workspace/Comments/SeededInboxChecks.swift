@@ -80,9 +80,10 @@ private func checkCoveredQuote(_ child: WorkspaceWindow, document: String, other
     guard ui.isDocumentOpen, window.firstResponder === editor else {
         throw WorkspaceIssue("본문이 보이는데 인용으로 이동하며 댓글창을 닫았습니다.")
     }
-    try child.openInPane(other, at: pane, direction: .down)
+    if child.anySidebarVisible { child.toggleNavigation(nil) }
     window.setContentSize(NSSize(width: 780, height: 540))
     window.contentView?.layoutSubtreeIfNeeded()
+    try child.openInPane(other, at: pane, direction: .right)
     child.performPaneAction(.activate(pane))
     window.contentView?.layoutSubtreeIfNeeded()
     ui.panel.restorePosition(0)

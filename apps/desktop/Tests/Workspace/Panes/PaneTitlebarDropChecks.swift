@@ -43,8 +43,8 @@ func checkTitlebarDrops() throws {
     precondition(bar.draggingEntered(drag) == .move && host.preview.drop?.frames == [target.frame])
     bar.draggingExited(drag)
     precondition(host.preview.isHidden)
-    let star = host.toolbar.star
-    drag.draggingLocation = star.convert(CGPoint(x: star.bounds.midX, y: star.bounds.midY), to: nil)
+    let list = host.toolbar.list
+    drag.draggingLocation = list.convert(CGPoint(x: list.bounds.midX, y: list.bounds.midY), to: nil)
     precondition(bar.draggingUpdated(drag).isEmpty && !bar.performDragOperation(drag))
     drag.draggingLocation = location
     precondition(bar.draggingEntered(drag) == .move && bar.performDragOperation(drag))

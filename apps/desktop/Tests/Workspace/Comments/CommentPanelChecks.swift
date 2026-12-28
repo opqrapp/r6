@@ -66,7 +66,8 @@ func checkCommentPanel() throws {
     precondition(input.string.isEmpty && !panel.composer.send.isEnabled && editor.string == text)
     precondition(ui.isPopupOpen && !ui.isDocumentOpen)
     precondition(panel.back.superview === panel && panel.resolve.superview === panel)
-    precondition(owner.paneView.tiles[owner.paneLayout.activePane!]?.commentButton.title == "댓글 1")
+    let tile = owner.paneView.tiles[owner.paneLayout.activePane!]!
+    precondition(!tile.commentButton.isHidden && tile.commentButton.title == "1")
     input.insertText("아직 쓰는 답글", replacementRange: here)
     try owner.openDocument(other.id)
     precondition(ui.screen == .list && panel.isHidden && !ui.isPopupOpen && !ui.isDocumentOpen)
@@ -74,6 +75,13 @@ func checkCommentPanel() throws {
     precondition(panel.isHidden)
     ui.open(thread.id, fromText: true)
     precondition(ui.isPopupOpen && ui.screen == .thread(thread.id) && input.string == "아직 쓰는 답글")
+    // Direct activation skips the popup's outside-click monitor.
+    tile.commentButton.performClick(nil)
+    precondition(ui.isDocumentOpen && !ui.isPopupOpen && ui.screen == .list && tile.commentButton.isHidden)
+    panel.close.performClick(nil)
+    precondition(!tile.commentButton.isHidden)
+    ui.open(thread.id, fromText: true)
+    precondition(ui.isPopupOpen && input.string == "아직 쓰는 답글")
     window.makeFirstResponder(input)
     input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     precondition(panel.isHidden && ui.screen == .list && !ui.isDocumentOpen)
@@ -114,6 +122,7 @@ func checkCommentPanel() throws {
           try log.threads().first?.resolved == true else {
         throw WorkspaceIssue("해결한 대화의 팝업이 닫히지 않았습니다.")
     }
+    checkDocumentButtons(in: tile, visibleCount: nil)
     owner.toggleComments(nil)
     precondition(ui.isDocumentOpen && ui.screen == .list && panel.composer.isHidden)
     panel.resolvedSection(count: 1).performClick(nil)
@@ -147,11 +156,16 @@ func checkCommentPanel() throws {
     panel.resolve.performClick(nil)
     window.setContentSize(NSSize(width: 630, height: 340))
     window.contentView?.layoutSubtreeIfNeeded()
+    // Keep the document narrow even when the sidebar starts at its minimum width.
+    let split = (window.contentViewController!.children[0] as! NSSplitViewController).splitView
+    split.setPosition(390, ofDividerAt: 1)
+    window.contentView?.layoutSubtreeIfNeeded()
     checkDocumentHost(owner)
     precondition(panel.composer.frame.maxY <= panel.bounds.height && panel.composer.frame.minY > 45)
     precondition(owner.editor?.isHiddenOrHasHiddenAncestor == true)
     ui.reveal(anchor)
     precondition(!ui.isDocumentOpen && panel.isHidden && ui.hasDrafts)
+    checkDocumentButtons(in: tile, visibleCount: 1)
     precondition(owner.editor?.isHiddenOrHasHiddenAncestor == false && window.firstResponder === owner.editor)
     guard let restored = try log.threads().first, !restored.resolved,
           try store.load(document.id).revision == snapshot.revision + 1 else { throw SyncFailure.invalid }

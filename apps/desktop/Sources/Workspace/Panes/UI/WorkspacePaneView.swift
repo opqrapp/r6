@@ -36,7 +36,6 @@ final class WorkspacePaneView: NSView {
     // A saved edit can rename another view's ancestors. Pins also affect document roots.
     func refreshNavigation() {
         guard let owner else { return }
-        toolbar.updateStar(in: owner)
         let focused = owner.paneLayout.tabs.filter { owner.panes.contents[$0.id]?.editor.focusID != nil }
         if !focused.isEmpty {
             let duplicates = owner.duplicateTabTitles()
@@ -135,6 +134,9 @@ final class PaneTile: NSView {
     private static let pathHeight: CGFloat = 28
     let tabBar: WorkspaceTabBar
     let header: PaneHeader
+    private(set) lazy var star = PaneButton("star", "즐겨찾기에 추가") { [weak self] in
+        self?.activate()?.toggleCurrentPin(nil)
+    }
     let commentButton = WorkspaceButton()
     let commentHost = NSView()
     private let divider = NSBox()
@@ -147,6 +149,9 @@ final class PaneTile: NSView {
         super.init(frame: .zero)
         addSubview(tabBar)
         addSubview(header)
+        star.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+        header.addSubview(star)
+        commentButton.isHidden = true
         commentButton.isBordered = false
         commentButton.image = NSImage(systemSymbolName: "bubble.left", accessibilityDescription: nil)
         commentButton.imagePosition = .imageLeading
@@ -155,7 +160,7 @@ final class PaneTile: NSView {
         commentButton.contentTintColor = .padoSecondary
         commentButton.target = self
         commentButton.action = #selector(openComments)
-        addSubview(commentButton)
+        header.addSubview(commentButton)
         commentHost.isHidden = true
         addSubview(commentHost)
         divider.boxType = .separator
@@ -173,23 +178,35 @@ final class PaneTile: NSView {
         setNeedsDisplay(header.frame)
     }
 
-    @objc private func openComments() {
-        guard let owner = header.host?.owner, !isHidden, commentHost.isHidden,
-              !owner.importing, owner.window?.attachedSheet == nil, !owner.panes.switching else { return }
+    private func activate() -> WorkspaceWindow? {
         let id = header.id
+        guard let owner = header.host?.owner, !isHidden, !header.isHidden,
+              !owner.importing, owner.window?.attachedSheet == nil, !owner.panes.switching,
+              let tab = owner.paneLayout.group(id)?.active else { return nil }
         if owner.paneLayout.activePane != id { owner.performPaneAction(.activate(id)) }
-        guard owner.paneLayout.activePane == id, owner.paneView.tiles[id] === self else { return }
-        owner.toggleComments(nil)
+        guard owner.paneLayout.activePane == id, owner.paneLayout.activeTab?.id == tab,
+              owner.paneView.tiles[id] === self else { return nil }
+        return owner
+    }
+
+    @objc private func openComments() {
+        guard !commentButton.isHidden, let owner = activate() else { return }
+        // Activation can refresh the count from another workspace.
+        guard !commentButton.isHidden else { return }
+        owner.commentUI.showList()
     }
 
     func showComments(count: Int, expanded: Bool) {
         assert(count >= 0)
-        let title = "댓글 \(count)"
-        guard commentButton.title != title || commentHost.isHidden == expanded else { return }
+        let title = String(count)
+        let expansionChanged = commentHost.isHidden == expanded
+        guard commentButton.title != title || expansionChanged else { return }
         commentButton.title = title
         commentButton.toolTip = "문서 댓글 보기 · 진행 중 \(count)개"
         commentButton.setAccessibilityLabel(commentButton.toolTip)
-        commentButton.isHidden = expanded
+        commentButton.isHidden = expanded || count == 0
+        header.needsLayout = true
+        guard expansionChanged else { return }
         commentHost.isHidden = !expanded
         placeContent()
     }
@@ -202,7 +219,7 @@ final class PaneTile: NSView {
     }
 
     func refreshPath(in owner: WorkspaceWindow) {
-        guard let path = header.breadcrumb?.update(in: owner), header.toolTip != path else { return }
+        guard let path = header.breadcrumb?.update(in: owner, star: star), header.toolTip != path else { return }
         header.toolTip = path
         header.setAccessibilityLabel("패널 " + path)
         setAccessibilityLabel(path)
@@ -225,44 +242,32 @@ final class PaneTile: NSView {
         let local = tabBar.superview === self
         let (strip, rest) = bounds.divided(atDistance: local ? Self.tabHeight : 0, from: .minYEdge)
         if local { tabBar.place(in: strip) }
-        let (top, body) = rest.divided(atDistance: Self.pathHeight, from: .minYEdge)
+        guard !rest.isEmpty else { return }
+        let document = commentHost.isHidden ? rest : placeComments(in: rest)
+        let covered = !commentHost.isHidden && commentHost.frame == rest
+        let (top, editor) = document.divided(atDistance: Self.pathHeight, from: .minYEdge)
+        header.isHidden = covered
         header.frame = top
-        guard !body.isEmpty else { return }
-        let editor: CGRect
-        if commentHost.isHidden {
-            let (footer, rest) = body.divided(atDistance: 26, from: .maxYEdge)
-            let width = min(footer.width, ceil(commentButton.fittingSize.width) + 12)
-            commentButton.frame = CGRect(x: max(0, footer.maxX - width - 6), y: footer.minY,
-                                         width: width, height: footer.height)
-            editor = rest
-            divider.isHidden = true
-        } else {
-            editor = placeComments(in: body)
-        }
-        let covered = !commentHost.isHidden && commentHost.frame == body
+        divider.isHidden = commentHost.isHidden || covered
         if scroll?.isHidden != covered { scroll?.isHidden = covered }
         if scroll?.frame != editor { scroll?.frame = editor }
     }
 
-    private func placeComments(in body: CGRect) -> CGRect {
-        let beside = body.width >= 680
-        // Moving tabs between the title bar and the pane must not toggle editor visibility.
-        let minimumHeight = Self.tabHeight + Self.pathHeight + 224
-        if !beside && bounds.height < minimumHeight {
-            commentHost.frame = body
-            divider.isHidden = true
-            return body
+    private func placeComments(in content: CGRect) -> CGRect {
+        let available = content.width - PaneLayout.minimumSize.width - 1
+        guard available >= CommentPanel.minimumWidth else {
+            // Preserve the covered editor's viewport until the panel closes.
+            commentHost.frame = content
+            return content
         }
-        let edge: CGRectEdge = beside ? .maxXEdge : .maxYEdge
-        let width = min(CommentPanel.width, floor(body.width * 0.4))
-        let height = min(body.height - 49, max(216, floor(body.height * 0.45)))
-        let (comments, rest) = body.divided(atDistance: beside ? width : height, from: edge)
+        let preferred = max(CommentPanel.regularWidth, floor(content.width * 0.4))
+        let width = min(available, preferred, CommentPanel.width)
+        let (comments, rest) = content.divided(atDistance: width, from: .maxXEdge)
         commentHost.frame = comments
-        let (line, editor) = rest.divided(atDistance: 1, from: edge)
+        let (line, document) = rest.divided(atDistance: 1, from: .maxXEdge)
         divider.frame = line
-        divider.isHidden = false
-        assert(!comments.intersects(editor))
-        return editor
+        assert(document.width >= PaneLayout.minimumSize.width && !comments.intersects(document))
+        return document
     }
 
     override func draw(_ dirtyRect: NSRect) {

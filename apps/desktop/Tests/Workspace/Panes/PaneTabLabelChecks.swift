@@ -16,18 +16,12 @@ func checkPaneTabLabels() throws {
     let owner = WorkspaceWindow(store: store)
     let window = owner.window!
     defer { window.close() }
-    let toolbar = owner.paneView.toolbar
-    let star = toolbar.star
-    precondition(!star.isEnabled && star.toolTip == "즐겨찾기에 추가")
     try owner.start()
     window.setContentSize(CGSize(width: 1_260, height: 760))
     window.contentView?.layoutSubtreeIfNeeded()
-    // AppKit includes the button's focus ring outside its alignment rectangle.
-    let button = toolbar.convert(star.alignmentRect(forFrame: star.frame), from: star.superview)
-    precondition(abs(button.width - 26) <= 0.5 && abs(button.height - 26) <= 0.5, "\(button)")
-    precondition(abs(button.maxX - (toolbar.bounds.maxX - 10)) <= 0.5)
     try owner.openSidebarDocument(a.id, keepOpen: false)
     let first = owner.paneLayout.activeTab!
+    let star = owner.paneView.tiles[owner.paneLayout.activePane!]!.star
     let header = owner.paneView.tabs[first.id]!
     precondition(header.toolTip == owner.path(a) + " · 임시 탭")
     precondition(header.accessibilityLabel()?.contains("임시 탭") == true)
@@ -120,8 +114,9 @@ func checkPaneTabLabels() throws {
     splitMenu.performActionForItem(at: detach)
     let child = owner.detachedWindows.first!
     precondition(child.paneLayout.activeTab == layout.activeTab && child.editor === editor)
-    precondition(child.paneView.toolbar.star.toolTip == "판매 가격 가지를 즐겨찾기에 추가")
-    precondition(star.toolTip == "회의록 문서를 즐겨찾기에 추가")
+    let childStar = child.paneView.tiles[child.paneLayout.activePane!]!.star
+    precondition(childStar.toolTip == "판매 가격 가지를 즐겨찾기에 추가")
+    precondition(owner.paneView.tiles[second]?.star.toolTip == "회의록 문서를 즐겨찾기에 추가")
     let rejoin = child.paneView.tabs[first.id]!.menu(for: click)!
     rejoin.update()
     let attach = rejoin.indexOfItem(withTitle: "탭을 주 창으로 이동")
@@ -167,7 +162,7 @@ private func checkMixedTabPaths() throws {
     owner.performPaneAction(.splitTab(b, left, .right))
     let right = owner.paneLayout.activePane!
     precondition(left != right)
-    let star = owner.paneView.toolbar.star
+    let star = owner.paneView.tiles[right]!.star
     precondition(star.toolTip == "회의록 문서를 즐겨찾기에 추가")
     star.performClick(nil)
     precondition(owner.space === space && space.navigation.pins == [.document(note.id)])
@@ -176,7 +171,8 @@ private func checkMixedTabPaths() throws {
     precondition(space.navigation.pins.isEmpty && star.toolTip == "회의록 문서를 즐겨찾기에 추가")
 
     owner.activateTab(a)
-    precondition(star.toolTip == "회의록 문서를 즐겨찾기에서 제거")
+    precondition(owner.paneView.tiles[left]?.star.toolTip == "회의록 문서를 즐겨찾기에서 제거")
+    precondition(star.toolTip == "회의록 문서를 즐겨찾기에 추가")
     precondition([owner.paneView.tabs[a], owner.paneView.tabs[b]].compactMap { $0?.title.stringValue } == labels)
     try owner.openDocument(other.id, in: space, preview: true)
     let preview = owner.paneLayout.previewTabID!

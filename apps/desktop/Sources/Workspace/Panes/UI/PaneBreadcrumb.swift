@@ -39,7 +39,7 @@ final class PaneBreadcrumb: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func update(in owner: WorkspaceWindow) -> String? {
+    func update(in owner: WorkspaceWindow, star: PaneButton) -> String? {
         guard let tab = owner.paneLayout.group(pane)?.active, let content = owner.panes.contents[tab] else { return nil }
         let document = content.session.id
         let name = content.space.names[document] ?? "제목 없음"
@@ -49,6 +49,13 @@ final class PaneBreadcrumb: NSView {
         }
         guard let last = path.last else { return nil }
         let focused = path.count > 1
+        let pinned = content.space.navigation.pins.contains(last.target)
+        let action = pinned ? "즐겨찾기에서 제거" : "즐겨찾기에 추가"
+        let help = last.name + (focused ? " 가지를 " : " 문서를 ") + action
+        if star.toolTip != help {
+            star.show(pinned ? "star.fill" : "star", help)
+            star.contentTintColor = pinned ? .controlAccentColor : .secondaryLabelColor
+        }
         let failed = content.space.saves.failures[document] != nil
         let warning = failed ? "저장 실패 · " : ""
         let title = focused ? warning + last.name : (failed ? "저장 실패" : "")

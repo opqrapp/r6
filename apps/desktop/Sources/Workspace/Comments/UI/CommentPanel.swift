@@ -5,6 +5,8 @@ private final class CommentStack: NSStackView {
 }
 
 final class CommentPanel: NSView {
+    static let minimumWidth: CGFloat = 180
+    static let regularWidth: CGFloat = 250
     static let width: CGFloat = 334
     var quote: CommentQuote?
     var findHit: FindHit?
@@ -101,7 +103,6 @@ final class CommentPanel: NSView {
         isHidden = true
         setAccessibilityLabel("댓글 패널")
         heading.font = .r6Font(ofSize: 15, weight: .semibold)
-        heading.lineBreakMode = .byTruncatingTail
         divider.boxType = .separator
         warning.font = .r6Font(ofSize: 12)
         warning.textColor = .systemOrange
@@ -226,7 +227,7 @@ final class CommentPanel: NSView {
     override func layout() {
         super.layout()
         let w = bounds.width
-        let narrow = !isPopup && w < 250
+        let narrow = !isPopup && w < Self.regularWidth
         layoutTitle(w, narrow: narrow)
         var bottom = bounds.height
         if !composer.isHidden {
@@ -268,6 +269,7 @@ final class CommentPanel: NSView {
         updating = true
         defer { updating = false }
         heading.stringValue = title
+        heading.lineBreakMode = listing ? .byTruncatingHead : .byTruncatingTail
         self.listing = listing
         back.isHidden = listing || (isPopup && !editing)
         back.toolTip = editing ? "수정 취소" : "댓글 목록으로"

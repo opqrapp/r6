@@ -123,7 +123,9 @@ struct DocumentCommentList {
             content.append(panel.resolvedSection(count: resolved.count))
             if panel.showsResolved { appendSection(resolved) }
         }
-        panel.show("문서 댓글 · 진행 중 " + String(open.count), listing: true, resolved: nil,
+        // A deleted thread can still have a failed reply that needs recovery.
+        let count = open.count { !$0.deleted }
+        panel.show("문서 댓글 · 진행 중 " + String(count), listing: true, resolved: nil,
                    canEdit: owner.canComment && drafts != nil, error: error, content: content)
     }
 }

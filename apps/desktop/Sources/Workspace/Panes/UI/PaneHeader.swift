@@ -123,12 +123,17 @@ final class PaneHeader: NSView {
             tabClose.isHidden = !(selectedTab || hover) || bounds.width < 85
             tabClose.frame = frame.close
             title.frame = frame.title
-        } else if let breadcrumb {
+        } else if let breadcrumb, let tile = superview as? PaneTile {
             let leading = OutlineEditor.horizontalInset
             // Match the editor's inset below the path with the same gap above it.
             let gap = OutlineEditor.workspaceVerticalInset
-            breadcrumb.frame = CGRect(x: leading, y: gap, width: max(0, bounds.width - leading - 5),
-                                      height: max(0, bounds.height - gap))
+            var row = CGRect(x: leading, y: gap, width: max(0, bounds.width - leading - 6),
+                             height: max(0, bounds.height - gap))
+            if !tile.commentButton.isHidden {
+                let width = ceil(tile.commentButton.fittingSize.width) + 12
+                (tile.commentButton.frame, row) = row.divided(atDistance: width, from: .maxXEdge)
+            }
+            (tile.star.frame, breadcrumb.frame) = row.divided(atDistance: 26, from: .maxXEdge)
         }
     }
 

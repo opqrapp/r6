@@ -206,10 +206,15 @@ final class CommentController: NSObject {
         guard document != nil else { return }
         if isDocumentOpen { close() }
         else if isPopupOpen { expand() }
-        else {
-            panel.startAtTop()
-            display(.list)
-        }
+        else { showList() }
+    }
+
+    func showList() {
+        guard document != nil else { return }
+        // Keyboard and accessibility presses can bypass the popup's outside-click handler.
+        popup.detach()
+        panel.startAtTop()
+        display(.list)
     }
 
     func closeInactive(_ id: UUID) {
