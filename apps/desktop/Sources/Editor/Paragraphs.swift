@@ -49,21 +49,10 @@ extension OutlineEditor {
         return style
     }
 
-    private static let bodyFont = NSFont.r6Font(ofSize: 18)
-    private static let styledFonts: [RowStyle: NSFont] = [
-        .heading1: .r6Font(ofSize: 32, weight: .bold),
-        .heading2: .r6Font(ofSize: 28, weight: .bold),
-        .heading3: .r6Font(ofSize: 25, weight: .semibold),
-        .heading4: .r6Font(ofSize: 22, weight: .semibold),
-        .heading5: .r6Font(ofSize: 20, weight: .semibold),
-        .heading6: .r6Font(ofSize: 18, weight: .semibold),
-        .code: .monospacedSystemFont(ofSize: 16, weight: .regular)
-    ]
-
-    var rowFont: NSFont { Self.bodyFont }
+    var rowFont: NSFont { paragraphFonts.body }
 
     func font(for style: RowStyle) -> NSFont {
-        Self.styledFonts[style] ?? rowFont
+        paragraphFonts.font(for: style)
     }
 
     private func attributes(for key: ParagraphKey) -> [NSAttributedString.Key: Any] {

@@ -2,6 +2,9 @@ import AppKit
 
 @MainActor
 func checkEditorFonts(in editor: OutlineEditor) {
+    let configured = AppSettings.editorFont
+    defer { AppSettings.editorFont = configured }
+    AppSettings.editorFont = EditorFont()
     for style in [RowStyle.normal, .quote, .numbered, .unchecked, .checked] {
         checkAppFont(editor.font(for: style), size: 18, hangul: "NanumSquareNeo-bRg")
     }
@@ -18,6 +21,7 @@ func checkEditorFonts(in editor: OutlineEditor) {
 @MainActor
 func checkRowFormatting() throws {
     checkEditorFonts(in: editor)
+    try checkLiveEditorFont()
     try checkTrailingParagraphBreak()
     try checkReusedFoldIDs()
     try checkFoldedOutdent()

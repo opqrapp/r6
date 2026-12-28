@@ -27,8 +27,10 @@ func checkSettingsSidebar(in directory: URL) throws {
     let header = settings.subviews.compactMap { $0 as? ExplorerHeader }.first!
     header.performClick(nil)
     precondition(window.firstResponder === header && settings.night.isHidden && settings.motion.isHidden)
+    precondition(settings.editorFont.isHidden)
     header.performClick(nil)
-    precondition(!settings.night.isHidden && !settings.motion.isHidden)
+    precondition(!settings.night.isHidden && !settings.motion.isHidden && !settings.editorFont.isHidden)
+    checkEditorFontSettings(settings)
 
     func openExplorer(on side: SidebarSide = .right) {
         settings.explorer.performClick(nil)

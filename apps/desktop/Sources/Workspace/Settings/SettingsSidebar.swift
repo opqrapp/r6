@@ -6,6 +6,7 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     private let workspace = ExplorerHeader(title: "워크스페이스")
     let night = WorkspaceButton(checkboxWithTitle: "야간 집필 테마", target: nil, action: nil)
     let motion = WorkspaceButton(checkboxWithTitle: "편집기 이동 효과", target: nil, action: nil)
+    let editorFont = SettingsDetailButton("편집기 폰트", symbol: "textformat")
     let explorer = SettingsDetailButton("사이드바 배치", symbol: "rectangle.split.3x1")
     let sync = SettingsDetailButton("동기화", symbol: "arrow.triangle.2.circlepath")
     private let app = ExplorerHeader(title: "앱")
@@ -24,10 +25,11 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
         motion.toolTip = "커서와 행을 부드럽게 이동합니다. macOS의 동작 줄이기가 우선합니다."
         night.action = #selector(changeCheckbox(_:))
         motion.action = #selector(changeCheckbox(_:))
+        editorFont.action = #selector(showEditorFont)
         explorer.action = #selector(showExplorer)
         sync.action = #selector(showSync)
         release.action = #selector(showRelease)
-        sections = [(display, [night, motion]), (workspace, [explorer, sync]), (app, [release])]
+        sections = [(display, [night, motion, editorFont]), (workspace, [explorer, sync]), (app, [release])]
         for (header, buttons) in sections {
             header.onToggle = { [weak self, weak header] in
                 guard let self, let header else { return }
@@ -79,6 +81,8 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     override func layout() {
         super.layout()
         let width = bounds.width
+        // Six rows with the usual gaps end at 250 pt. A split settings panel can be 246 pt tall.
+        let sectionGap: CGFloat = bounds.height < 250 ? 3 : 7
         var y: CGFloat = 5
         for (header, buttons) in sections {
             header.frame = NSRect(x: 0, y: y, width: width, height: SidebarLayout.rowHeight)
@@ -88,7 +92,7 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
                 button.frame = NSRect(x: leading, y: y, width: max(0, width - leading), height: 27)
                 y = button.frame.maxY
             }
-            y += 7
+            y += sectionGap
         }
     }
 
@@ -127,6 +131,11 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
         let enabled = button.state == .on
         if button === night { AppSettings.nightTheme = enabled }
         if button === motion { AppSettings.editorMotion = enabled }
+    }
+
+    @objc private func showEditorFont() {
+        let body = EditorFontSettings()
+        show(body, for: editorFont, focus: body.family)
     }
 
     @objc private func showRelease() {

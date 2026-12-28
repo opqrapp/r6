@@ -1,17 +1,23 @@
 import AppKit
 
 extension NSFont {
-    // Keep the system font for Latin and digits, including during marked text updates.
-    static func r6Font(ofSize size: CGFloat = systemFontSize, weight: Weight = .regular) -> NSFont {
-        let system = systemFont(ofSize: size, weight: weight)
+    // A Latin-only family uses the same Korean fallback as the system font.
+    static func r6Font(ofSize size: CGFloat = systemFontSize, weight: Weight = .regular,
+                       family: String? = nil) -> NSFont {
+        let primary = family.flatMap { name in
+            let descriptor = NSFontDescriptor(fontAttributes: [
+                .family: name, .traits: [NSFontDescriptor.TraitKey.weight: weight.rawValue]
+            ])
+            return NSFont(descriptor: descriptor, size: size)
+        } ?? systemFont(ofSize: size, weight: weight)
         let hangul = switch weight {
         case .bold: "NanumSquareNeo-dEb"
         case .medium, .semibold: "NanumSquareNeo-cBd"
         default: "NanumSquareNeo-bRg"
         }
-        guard let fallback = NSFont(name: hangul, size: size) else { return system }
-        let descriptor = system.fontDescriptor.addingAttributes([.cascadeList: [fallback.fontDescriptor]])
-        return NSFont(descriptor: descriptor, size: size) ?? system
+        guard let fallback = NSFont(name: hangul, size: size) else { return primary }
+        let descriptor = primary.fontDescriptor.addingAttributes([.cascadeList: [fallback.fontDescriptor]])
+        return NSFont(descriptor: descriptor, size: size) ?? primary
     }
 }
 
