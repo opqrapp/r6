@@ -222,12 +222,6 @@ class OutlineEditor: NSTextView {
 
     var editingPasteboard: NSPasteboard { .general }
 
-    func drawControls(for rows: [RowLayout], at point: CGPoint) {
-        guard let first = rows.first, let context = NSGraphicsContext.current?.cgContext else { return }
-        context.translateBy(x: point.x - first.origin.x, y: point.y - first.origin.y)
-        for row in rows { row.drawControls() }
-    }
-
     func stopMotion() {
         rowMotion?.stop()
         rowMotion = nil

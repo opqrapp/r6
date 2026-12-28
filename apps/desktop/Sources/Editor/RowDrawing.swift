@@ -58,6 +58,12 @@ extension OutlineEditor {
         return result
     }
 
+    func drawControls(for rows: [RowLayout], at point: CGPoint) {
+        guard let first = rows.first, let context = NSGraphicsContext.current?.cgContext else { return }
+        context.translateBy(x: point.x - first.origin.x, y: point.y - first.origin.y)
+        for row in rows { row.drawControls() }
+    }
+
     override var shouldDrawInsertionPoint: Bool { !isOutlineMode && super.shouldDrawInsertionPoint }
 
     override func drawBackground(in rect: NSRect) {
