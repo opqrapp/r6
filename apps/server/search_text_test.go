@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json/v2"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -68,6 +69,30 @@ func TestSearchTextDocumentBoundary(t *testing.T) {
 	expect(t, requestAs(h, otherToken, "GET", path+"?seq=1&commentSeq=0", ""), 404)
 }
 
+func TestSearchTextOutlineOrder(t *testing.T) {
+	h := serve(t, t.TempDir())
+	b := login(t, h, "b", otherToken)
+	child := func(id, position int) string {
+		return strings.Replace(line(id, position, "하위 행"), `"position"`, fmt.Sprintf(`"parent":%q,"position"`, uid(90)), 1)
+	}
+	outline := strings.Join([]string{line(90, 0, "첫 행"), child(80, 0), child(70, 1), line(60, 1, "다음 행")}, ",")
+	initial := op(1, document(10, 0, outline), document(11, 0, line(50, 0, "다른 문서")))
+	expect(t, call(h, "POST", changes, initial), 200)
+	expect(t, call(h, "PUT", documentCollaborators(10), shareRequest(b.Email, "viewer")), 200)
+	path := spaces + "/" + guestWorkspace(t, h, otherToken).ID + "/search-text"
+	page := searchResult(t, h, otherToken, path, "rank", "position", uid(50), uid(11))
+	rows := page.Rows
+	if len(rows) != 4 || rows[0].ID != uid(60) || rows[1].ID != uid(70) || rows[2].ID != uid(80) || rows[3].ID != uid(90) {
+		t.Fatal("pagination order must stay by ID", rows)
+	}
+	if rows[0].Parent != nil || rows[0].Previous == nil || *rows[0].Previous != uid(90) ||
+		rows[1].Parent == nil || *rows[1].Parent != uid(90) || rows[1].Previous == nil || *rows[1].Previous != uid(80) ||
+		rows[2].Parent == nil || *rows[2].Parent != uid(90) || rows[2].Previous != nil ||
+		rows[3].Parent != nil || rows[3].Previous != nil {
+		t.Fatal("incorrect outline links", rows)
+	}
+}
+
 func TestSearchTextCurrentComments(t *testing.T) {
 	h, _, b := commentFixture(t, t.TempDir())
 	c := login(t, h, "c", thirdToken)
@@ -86,6 +111,11 @@ func TestSearchTextCurrentComments(t *testing.T) {
 		before.Comments[1].Body != "남긴 답글" || before.Comments[1].ThreadID != uid(30) {
 		t.Fatal(before)
 	}
+	for _, comment := range before.Comments {
+		if comment.RowID != uid(20) || comment.Start == nil || *comment.Start != 5 {
+			t.Fatal("missing first UTF-16 position for comment or reply", comment)
+		}
+	}
 	post(commentEdit(37, 30, `"body":"다시 수정"`))
 	after := searchResult(t, h, thirdToken, path+"?seq=1&commentSeq=3", "초대 시점", "지운 답글", "다른 문서")
 	if after.CommentSeq != 4 || len(after.Comments) != 2 || after.Comments[0].Body != "다시 수정" {
@@ -99,7 +129,7 @@ func TestSearchTextCurrentComments(t *testing.T) {
 		t.Fatal(guest)
 	}
 	all := searchResult(t, h, testToken, searchPath, "이 부분 확인", "다시 수정", "지운 답글", "남긴 답글")
-	if all.CommentSeq != 10 || len(all.Comments) != 2 || all.Comments[0] != guest.Comments[0] ||
+	if all.CommentSeq != 10 || len(all.Comments) != 2 || !reflect.DeepEqual(all.Comments[0], guest.Comments[0]) ||
 		all.Comments[1].Body != "다른 문서의 댓글" {
 		t.Fatal(all)
 	}
@@ -107,6 +137,40 @@ func TestSearchTextCurrentComments(t *testing.T) {
 	if unchanged.Seq != 1 || unchanged.CommentSeq != 6 || unchanged.NextCursor != "" ||
 		len(unchanged.Entries)+len(unchanged.Rows)+len(unchanged.Comments) != 0 {
 		t.Fatal(unchanged)
+	}
+}
+
+func TestSearchTextCommentPositions(t *testing.T) {
+	h, _, b := commentFixture(t, t.TempDir())
+	c := login(t, h, "c", thirdToken)
+	for _, post := range []string{
+		question(b.UserID), response(31, `"body":"공개 답글"`),
+		singleRowQuestion(40, 10, 20, "👩‍💻문장", "인용이 사라진 댓글"),
+		strings.ReplaceAll(response(41, `"body":"같은 인용의 답글"`), uid(30), uid(40)),
+	} {
+		expect(t, call(h, "POST", commentsPath, post), 200)
+	}
+	// The first thread moves to offset zero. The second quote is private at invitation time.
+	expect(t, call(h, "POST", changes, op(2, document(10, 1, line(20, 0, "문장")))), 200)
+	expect(t, call(h, "PUT", documentCollaborators(10), shareRequest(c.Email, "viewer")), 200)
+	path := spaces + "/" + guestWorkspace(t, h, thirdToken).ID + "/search-text"
+	page := searchResult(t, h, thirdToken, path, "👩‍💻", "anchor", "quote", "prefix", "suffix")
+	if len(page.Comments) != 4 {
+		t.Fatal(page.Comments)
+	}
+	for i, comment := range page.Comments {
+		if i < 2 {
+			if comment.RowID != uid(20) || comment.Start == nil || *comment.Start != 0 {
+				t.Fatal("invitation offset not used", comment)
+			}
+		} else if comment.RowID != "" || comment.Start != nil {
+			t.Fatal("private quote location exposed", comment)
+		}
+	}
+	expect(t, call(h, "POST", changes, op(3, document(10, 2, line(21, 0, "예시입니다."), 20))), 200)
+	page = searchResult(t, h, thirdToken, path, uid(20), `"rowID"`, `"start"`)
+	if len(page.Comments) != 4 {
+		t.Fatal("comments disappeared with their original row", page.Comments)
 	}
 }
 
@@ -149,16 +213,17 @@ func TestSearchTextPages(t *testing.T) {
 func TestSearchTextLargeRow(t *testing.T) {
 	h := serve(t, t.TempDir())
 	big := strings.Repeat("a", searchPageBytes)
-	doc := document(10, 0, line(20, 0, big)+","+line(21, 1, "끝"))
+	doc := document(10, 0, line(20, 1, big)+","+line(21, 0, "시작"))
 	expect(t, call(h, "POST", changes, op(1, doc)), 200)
 	entries := searchResult(t, h, testToken, searchPath)
 	rows := searchResult(t, h, testToken, searchPath+"?after="+entries.NextCursor)
 	if len(rows.Entries) != 0 || len(rows.Rows) != 1 || rows.Rows[0].ID != uid(20) ||
-		rows.Rows[0].Content[0].Text == nil || *rows.Rows[0].Content[0].Text != big {
+		rows.Rows[0].Content[0].Text == nil || *rows.Rows[0].Content[0].Text != big ||
+		rows.Rows[0].Previous == nil || *rows.Rows[0].Previous != uid(21) {
 		t.Fatal("large row was split or omitted")
 	}
 	last := searchResult(t, h, testToken, searchPath+"?after="+rows.NextCursor)
-	if len(last.Rows) != 1 || last.Rows[0].ID != uid(21) || last.NextCursor != "" {
+	if len(last.Rows) != 1 || last.Rows[0].ID != uid(21) || last.Rows[0].Previous != nil || last.NextCursor != "" {
 		t.Fatal("large row cursor did not advance")
 	}
 }

@@ -30,6 +30,8 @@ type searchPart struct {
 type searchRow struct {
 	ID         string       `json:"id"`
 	DocumentID string       `json:"documentID"`
+	Parent     *string      `json:"parent,omitzero"`
+	Previous   *string      `json:"previous,omitzero"`
 	Content    []searchPart `json:"content"`
 }
 
@@ -222,8 +224,13 @@ func (p *searchPage) entries(ctx context.Context, tx *sql.Tx, document, after st
 }
 
 func (p *searchPage) rows(ctx context.Context, tx *sql.Tx, document, after string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id,document,content
-		FROM rows WHERE (?1='' OR document=?1) AND id>?2 ORDER BY id LIMIT ?3`, document, after, searchPageSize+1)
+	// Seek the preceding sibling in row_order independently of the page's ID cursor.
+	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.document,parent.id,
+		(SELECT s.id FROM rows s
+		 WHERE s.document=r.document AND s.parent IS r.parent AND s.rank<r.rank
+		 ORDER BY s.rank DESC LIMIT 1),r.content
+		FROM rows r LEFT JOIN rows parent ON parent.id=r.parent AND parent.document=r.document
+		WHERE (?1='' OR r.document=?1) AND r.id>?2 ORDER BY r.id LIMIT ?3`, document, after, searchPageSize+1)
 	if err != nil {
 		return err
 	}
@@ -231,7 +238,7 @@ func (p *searchPage) rows(ctx context.Context, tx *sql.Tx, document, after strin
 	for rows.Next() {
 		var row searchRow
 		var content []byte
-		if err := rows.Scan(&row.ID, &row.DocumentID, &content); err != nil {
+		if err := rows.Scan(&row.ID, &row.DocumentID, &row.Parent, &row.Previous, &content); err != nil {
 			return err
 		}
 		if len(content) > maxPayload {

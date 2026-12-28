@@ -267,6 +267,11 @@ func TestCommentSnapshotFreezesMovedQuotes(t *testing.T) {
 			t.Fatalf("expected UTF-16 starts %d, %d with context removed, got %d, %d",
 				start, next, *parts[0].Start, *parts[1].Start)
 		}
+		search := searchResult(t, h, token, strings.TrimSuffix(endpoint, "/comments")+"/search-text")
+		if len(search.Comments) != 1 || search.Comments[0].RowID != uid(20) ||
+			search.Comments[0].Start == nil || *search.Comments[0].Start != start {
+			t.Fatal("search position does not match the invitation", search.Comments)
+		}
 	}
 	check(otherToken, old, 12, 5)
 	// The first copy now sits at the second copy's old UTF-16 offset.
