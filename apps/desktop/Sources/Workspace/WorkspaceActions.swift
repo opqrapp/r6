@@ -282,6 +282,7 @@ extension WorkspaceWindow {
     func windowShouldClose(_ sender: NSWindow) -> Bool { prepareToClose() }
 
     func windowWillClose(_ notification: Notification) {
+        editor?.cancelImagePaste()
         // Programmatic close can bypass windowShouldClose.
         // The last tab can move while its autosave is still in flight.
         if !paneLayout.tabs.isEmpty {

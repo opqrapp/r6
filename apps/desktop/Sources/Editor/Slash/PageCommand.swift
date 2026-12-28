@@ -52,6 +52,7 @@ extension OutlineEditor {
 
     override func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
+        cancelImagePaste("편집 위치가 바뀌어 이미지 붙여넣기를 취소했습니다.")
         pageCommand = nil
         selectionTools?.schedule()
         return true

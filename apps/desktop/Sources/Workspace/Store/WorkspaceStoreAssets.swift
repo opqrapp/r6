@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import ImageIO
 import UniformTypeIdentifiers
 
 extension WorkspaceStore {
@@ -55,18 +56,25 @@ extension WorkspaceStore {
     private nonisolated static func prepare(_ source: URL, id: String, location: URL) throws -> PreparedAsset {
         try WorktreeProfile.checkFile(source)
         let attributes = try FileManager.default.attributesOfItem(atPath: source.path)
-        guard attributes[.type] as? FileAttributeType == .typeRegular else { throw WorkspaceStoreError.missingAsset }
+        guard attributes[.type] as? FileAttributeType == .typeRegular,
+              let size = (attributes[.size] as? NSNumber)?.int64Value else { throw WorkspaceStoreError.missingAsset }
+        let mime = UTType(filenameExtension: source.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        return try prepare(id: id, location: location, mime: mime, size: size) { output in
+            try digest(source, copyingTo: output)
+        }
+    }
+
+    private nonisolated static func prepare(id: String, location: URL, mime: String, size: Int64,
+                                           write: (FileHandle) throws -> (size: Int64, hash: String)) throws -> PreparedAsset {
         let fd = open(location.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         let output = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         do {
             // Publish the reference only after the complete, immutable copy is readable.
-            let copied = try digest(source, copyingTo: output)
+            let copied = try write(output)
             try output.synchronize()
             try output.close()
-            guard (attributes[.size] as? NSNumber)?.int64Value == copied.size,
-                  try digest(location) == copied else { throw WorkspaceStoreError.missingAsset }
-            let mime = UTType(filenameExtension: source.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+            guard size == copied.size, try digest(location) == copied else { throw WorkspaceStoreError.missingAsset }
             return PreparedAsset(id: id, url: location, mime: mime, size: copied.size, hash: copied.hash)
         } catch {
             try? FileManager.default.removeItem(at: location)
@@ -106,8 +114,12 @@ extension WorkspaceStore {
             try WorkspaceStore.prepare(source, id: id, location: location)
         }
         let copy = try await preparation.value
+        return try await publishAndVerify(copy)
+    }
+
+    @MainActor private func publishAndVerify(_ copy: PreparedAsset) async throws -> String {
         let stored = try publish(copy)
-        if stored != id {
+        if stored != copy.id {
             let original = try assetURL(stored)
             let verification = Task.detached(priority: .userInitiated) { @Sendable in
                 try WorkspaceStore.digest(original).hash
@@ -115,6 +127,68 @@ extension WorkspaceStore {
             guard try await verification.value == copy.hash else { throw WorkspaceStoreError.missingAsset }
         }
         return stored
+    }
+
+    @MainActor func importClipboardImage(_ data: Data, type: UTType,
+                                        canPublish: @MainActor () -> Bool = { true }) async throws -> WorkspacePart {
+        try Task.checkCancellation()
+        guard data.count <= SyncAsset.maxSize else { throw WorkspaceIssue("이미지는 128 MiB까지 붙여넣을 수 있습니다.") }
+        let id = UUID().uuidString
+        let copy = try await Self.clipboardImages.prepare(data, type: type, id: id, location: assetPath(id))
+        guard !Task.isCancelled, canPublish() else {
+            try? FileManager.default.removeItem(at: copy.url)
+            throw CancellationError()
+        }
+        let stored = try await publishAndVerify(copy)
+        try Task.checkCancellation()
+        let ext = type == .jpeg ? "jpg" : type == .png ? "png" : "tiff"
+        return WorkspacePart(type: .image, assetID: stored, name: "붙여넣은 이미지." + ext)
+    }
+
+    // Serialize large decodes, including when the user cancels and pastes again immediately.
+    private static let clipboardImages = ClipboardImages()
+
+    private actor ClipboardImages {
+        func prepare(_ data: Data, type: UTType, id: String, location: URL) throws -> PreparedAsset {
+            try Task.checkCancellation()
+            try autoreleasepool { try validate(data, type: type) }
+            try Task.checkCancellation()
+            guard let mime = type.preferredMIMEType else { throw WorkspaceStoreError.missingAsset }
+            let size = Int64(data.count)
+            return try WorkspaceStore.prepare(id: id, location: location, mime: mime, size: size) { output in
+                try output.write(contentsOf: data)
+                try Task.checkCancellation()
+                let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                return (size, hash)
+            }
+        }
+
+        private func validate(_ data: Data, type: UTType) throws {
+            let invalid = WorkspaceIssue("이미지를 읽을 수 없습니다. 다시 복사해 주세요.")
+            // ImageIO can decode truncated files without reporting an incomplete status.
+            let pngIEND: [UInt8] = [0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]
+            guard type == .png || type == .jpeg || type == .tiff,
+                  type != .png || data.suffix(pngIEND.count).elementsEqual(pngIEND),
+                  type != .jpeg || data.suffix(2).elementsEqual([0xff, 0xd9]),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  CGImageSourceGetType(source) as String? == type.identifier,
+                  CGImageSourceGetStatus(source) == .statusComplete else { throw invalid }
+            guard CGImageSourceGetCount(source) == 1 else {
+                throw WorkspaceIssue("정지 이미지 한 장만 붙여넣을 수 있습니다.")
+            }
+            guard let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = metadata[kCGImagePropertyPixelWidth] as? Int, width > 0,
+                  let height = metadata[kCGImagePropertyPixelHeight] as? Int, height > 0 else { throw invalid }
+            let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
+            guard !overflow, pixels <= 64_000_000 else {
+                throw WorkspaceIssue("이미지가 너무 큽니다. 6,400만 픽셀 이하로 줄여 주세요.")
+            }
+            try Task.checkCancellation()
+            let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                           kCGImageSourceThumbnailMaxPixelSize: 960] as CFDictionary
+            guard CGImageSourceCreateThumbnailAtIndex(source, 0, options) != nil,
+                  CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { throw invalid }
+        }
     }
 }
 

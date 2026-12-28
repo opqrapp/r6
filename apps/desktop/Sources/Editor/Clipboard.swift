@@ -10,13 +10,16 @@ extension OutlineEditor {
             _ = pasteRows(token)
         } else {
             let range = selectedRange()
-            if range.length == 1, let storage = textStorage, sourceText(storage, range) == token { return }
+            let identical = range.length == 1 && textStorage.map { sourceText($0, range) == token } == true
             replace(range, with: token)
+            if identical { return }
         }
         guard old !== outline else { throw WorkspaceIssue("선택한 위치에 첨부를 삽입할 수 없습니다.") }
     }
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(undo(_:)), isPreparingImagePaste { return true }
+        if let enabled = validateImagePaste(item.action) { return enabled }
         if !isEditable {
             switch item.action {
             case #selector(undo(_:)), #selector(redo(_:)), #selector(newRow(_:)), #selector(newChild(_:)),
@@ -282,8 +285,11 @@ extension OutlineEditor {
     override func paste(_ sender: Any?) {
         finishComposition()
         endTypingGroup()
-        if editingPasteboard.availableType(from: [.string]) != nil {
-            _ = readSelection(from: editingPasteboard, type: .string)
+        let board = editingPasteboard
+        if ClipboardImage.prefersImage(on: board) {
+            readClipboardImage(from: board)
+        } else if board.availableType(from: [.string]) != nil {
+            _ = readSelection(from: board, type: .string)
         } else if !isOutlineMode {
             super.paste(sender)
         }
