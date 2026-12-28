@@ -9,6 +9,8 @@ enum CRDTMerge {
         var prior = SpanCursor(base)
         var lhs = SpanCursor(local)
         var rhs = SpanCursor(peer)
+        let formatted = base.hasInlineFormatting || local.hasInlineFormatting || peer.hasInlineFormatting
+        var original = CRDTBody(base.content)
         var ours = CRDTBody(local.content)
         var theirs = CRDTBody(peer.content)
         var content: [WorkspacePart] = []
@@ -29,13 +31,14 @@ enum CRDTMerge {
             // IDs in the base, never a concurrent insertion in the same gap.
             let keep = (left && right) || !existing
             if existing { _ = prior.pop(count) }
-            if left {
-                _ = lhs.pop(count)
-                try ours.take(count, retain: keep, into: &content)
-            }
-            if right {
-                _ = rhs.pop(count)
-                try theirs.take(count, retain: keep && !left, into: &content)
+            if left { _ = lhs.pop(count) }
+            if right { _ = rhs.pop(count) }
+            if formatted && existing && left && right {
+                try ours.merge(count, base: &original, peer: &theirs, into: &content)
+            } else {
+                if formatted && existing { try original.take(count, retain: false, into: &content) }
+                if left { try ours.take(count, retain: keep, into: &content) }
+                if right { try theirs.take(count, retain: keep && !left, into: &content) }
             }
             if keep { spans.appendRun(CRDTSpan(prefix: first.prefix, start: first.start, count: count)) }
         }

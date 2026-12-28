@@ -53,6 +53,7 @@ func checkCRDTSequence() throws {
     precondition(two.spans[1].last != retyped.spans[2].first)
 
     try checkRepeatedReplacements()
+    try checkInlineFormattingMerge()
 
     // Repeated inserts at one position alternate writers. Their runs cannot
     // coalesce, yet a gap must not exhaust the fractional precision budget.
@@ -142,4 +143,65 @@ private func checkRepeatedReplacements() throws {
         _ = try row("가나다!라").edited(from: reopened)
         preconditionFailure("남아 있는 두 글자 사이의 순서 한계를 무시했습니다.")
     } catch SyncFailure.textPosition {}
+}
+
+private func checkInlineFormattingMerge() throws {
+    let href = "https://example.org/가"
+    let id = UUID().uuidString
+    func text(_ value: String, _ marks: Int? = nil, _ url: String? = nil) -> WorkspacePart {
+        WorkspacePart(type: .text, text: value, marks: marks, href: url)
+    }
+    func row(_ parts: [WorkspacePart]) -> SyncRow {
+        SyncRow(id: id, parent: nil, rank: "8", content: parts)
+    }
+    func merge(_ base: SyncRow, _ a: SyncRow, _ b: SyncRow) throws -> SyncRow {
+        let forward = try CRDTMerge.body(base: base, local: a, peer: b)
+        let reverse = try CRDTMerge.body(base: base, local: b, peer: a)
+        precondition(forward == reverse)
+        return SyncRow(id: id, parent: nil, rank: "8", content: forward.content, crdt: forward.spans)
+    }
+
+    let base = row([text("가👩🏽‍💻다라")])
+    let bold = try row([text("가👩🏽‍💻다", 1), text("라")]).edited(from: base)
+    let link = try row([text("가"), text("👩🏽‍💻", 4, href), text("다라")]).edited(from: base)
+    let both = try merge(base, bold, link)
+    precondition(both.content == [text("가", 1), text("👩🏽‍💻", 5, href), text("다", 1), text("라")])
+    precondition(both.spans == base.spans && bold.spans == base.spans && link.spans == base.spans)
+    let column = "가👩🏽‍💻".utf16.count
+    let anchor = SyncTextPositions(row: base).anchor(at: column)
+    precondition(SyncTextPositions(row: both).offset(for: anchor) == column)
+    let undoBold = try SyncTextPositions(row: bold).rebasedContent(base.content, onto: SyncTextPositions(row: both))
+    precondition(undoBold == link.content)
+
+    let edited = try row([text("가👩🏽‍💻!라")]).edited(from: base)
+    let result = try merge(base, bold, edited)
+    precondition(result.content == [text("가👩🏽‍💻", 1), text("!라")])
+    let unlink = try row([text("가"), text("👩🏽‍💻", 4), text("다라")]).edited(from: link)
+    let italic = try row([text("가"), text("👩🏽‍💻", 2, href), text("다라")]).edited(from: link)
+    let changed = try merge(link, unlink, italic)
+    precondition(changed.content == [text("가"), text("👩🏽‍💻", 2), text("다라")])
+    let newer = try row([text("가"), text("👩🏽‍💻", 4, href + "/b"), text("다라")]).edited(from: link)
+    let other = try row([text("가"), text("👩🏽‍💻", 4, href + "/a"), text("다라")]).edited(from: link)
+    let conflict = try merge(link, newer, other)
+    precondition(conflict == newer)
+    let attachment = WorkspacePart(type: .image, assetID: UUID().uuidString)
+    let photo = row([text("앞"), attachment, text("뒤")])
+    let a = try row([text("앞", 8), attachment, text("뒤")]).edited(from: photo)
+    let b = try row([text("앞"), attachment, text("뒤", 1)]).edited(from: photo)
+    let merged = try merge(photo, a, b)
+    precondition(merged.content == [text("앞", 8), attachment, text("뒤", 1)])
+
+    let head = row([text("가👩🏽‍💻", 1)])
+    let tail = SyncRow(id: UUID().uuidString, parent: nil, rank: "c", content: [text("다", 1), text("라")])
+    guard let split = SyncRowBoundary(previous: [bold], updated: [head, tail]),
+          let rows = try split.normalized(), let joined = split.combine(rows[0], rows[1]),
+          let concurrent = try split.divideForReplay(both) else { preconditionFailure("서식 행 분할 실패") }
+    precondition(joined.content == bold.content && rows[0].content == head.content && rows[1].content == tail.content)
+    precondition(concurrent[0].content == [text("가", 1), text("👩🏽‍💻", 5, href)])
+    precondition(concurrent[1].content == tail.content)
+    precondition(SyncRowBoundary(previous: [base], updated: [head, tail]) == nil)
+    let typed = SyncRow(id: tail.id, parent: nil, rank: "c", content: [text("새", 2)] + tail.content)
+    guard let saved = SyncRowBoundary.find(previous: [bold], updated: [head, typed]),
+          let pieces = try saved.normalized() else { preconditionFailure("서식 행 분할과 동시 입력 실패") }
+    precondition(pieces[1].content == typed.content)
 }

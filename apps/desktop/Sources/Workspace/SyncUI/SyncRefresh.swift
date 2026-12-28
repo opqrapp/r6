@@ -119,7 +119,7 @@ extension WorkspaceWindow {
         guard before.count == after.count else { return false }
         return before.elementsEqual(after) { a, b in
             prior.ids[a.id] == current.ids[b.id] && a.depth == b.depth &&
-                a.style == b.style && a.language == b.language &&
+                a.style == b.style && a.language == b.language && a.runs == b.runs &&
                 prior.parts(in: a.text).elementsEqual(current.parts(in: b.text), by: samePart)
         }
     }

@@ -43,6 +43,8 @@ struct WorkspacePart: Codable, Equatable {
     var style: RowStyle? = nil
     var language: String? = nil
     var text: String? = nil
+    var marks: Int? = nil
+    var href: String? = nil
     var assetID: String? = nil
     var fileID: String? = nil
     var name: String? = nil
@@ -50,7 +52,7 @@ struct WorkspacePart: Codable, Equatable {
     var caption: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case type, style, language, text, name, width, caption
+        case type, style, language, text, marks, href, name, width, caption
         case assetID = "asset_id"
         case fileID = "file_id"
     }
@@ -75,7 +77,7 @@ struct WorkspaceRow: Equatable {
 
 extension WorkspaceRow {
     init(id: String = UUID().uuidString, row: Row, parts: [WorkspacePart]) {
-        self.init(id: id, depth: row.depth, content: parts)
+        self.init(id: id, depth: row.depth, content: parts.formatted(with: row.runs))
         if row.style != .normal {
             content.insert(.init(type: .style, style: row.style, language: row.language), at: 0)
         }

@@ -41,7 +41,8 @@ final class WorkspaceContent {
             }
             if style == .code, text.unicodeScalars.contains("\u{2028}") { throw CocoaError(.fileReadCorruptFile) }
             let body = style == .code ? text.replacingOccurrences(of: "\n", with: "\u{2028}") : text
-            return Row(id: id, depth: row.depth, text: body, style: style, language: header?.language)
+            return Row(id: id, depth: row.depth, text: body, style: style, language: header?.language,
+                       runs: parts.inlineRuns)
         }
         attachments.countLimit = 128
         return try Outline(preorder: preorder)
@@ -146,7 +147,7 @@ final class WorkspaceContent {
     private func encodeParts(_ content: [WorkspacePart]) throws -> String {
         var text = ""
         for part in content {
-            guard part.type != .style, part.style == nil, part.language == nil else {
+            guard part.validInlineStyle, part.type != .style, part.style == nil, part.language == nil else {
                 throw CocoaError(.fileReadCorruptFile)
             }
             if part.type == .text {
