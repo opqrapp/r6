@@ -1,6 +1,55 @@
 import AppKit
 
 @MainActor
+func checkSeededPaneCaret(seed: UInt64) throws {
+    let files = FileManager.default
+    let url = files.temporaryDirectory.appending(component: UUID().uuidString)
+    let store = try WorkspaceStore(url: url, create: true)
+    defer {
+        clearNavigationHistory(store)
+        try? files.removeItem(at: url)
+    }
+    var random = EditRandom(state: seed)
+    let prefix = random.pick(["회의", "👩🏽‍💻", "가와 일정", "초안 🎨"])
+    let caret = NSRange(location: prefix.utf16.count, length: 0)
+    let notes = try ["기획", "개발"].map { name in
+        let row = WorkspaceRow(depth: 0, content: [.init(type: .text, text: prefix + " 기록")])
+        return try store.create(.document, name: name, parent: nil, rows: [row])
+    }
+    let (changed, unchanged) = random.pick([(notes[0], notes[1]), (notes[1], notes[0])])
+    do {
+        let owner = WorkspaceWindow(store: store)
+        defer { owner.closePreservingPaneArchive() }
+        try owner.start()
+        for note in notes { try owner.openPaneTab(note.id) }
+        guard let tab = owner.paneLayout.activeTab?.id,
+              let child = owner.detachTab(tab, at: CGPoint(x: 420, y: 470)) else {
+            throw WorkspaceIssue("시드 \(seed) 커서 복원 검사 중 탭 분리 실패")
+        }
+        defer { child.closePreservingPaneArchive() }
+        owner.editor?.setSelectedRange(caret)
+        child.editor?.setSelectedRange(caret)
+        try owner.saveForClose()
+    }
+
+    // Keep the row ID but change the text while both windows are closed.
+    let snapshot = try store.load(changed.id)
+    var rows = snapshot.rows
+    rows[0].content = [.init(type: .text, text: "다른 곳에서 바뀐 긴 문장")]
+    _ = try store.save(changed.id, revision: snapshot.revision, rows: rows)
+    let restored = WorkspaceWindow(store: store)
+    defer { restored.close() }
+    try restored.start()
+    let updated = restored.panes.session(for: changed.id)?.editor.selectedRange()
+    let preserved = restored.panes.session(for: unchanged.id)?.editor.selectedRange()
+    guard restored.paneLayout.groups.count == 2, updated == NSRange(location: 0, length: 0), preserved == caret else {
+        throw WorkspaceIssue("시드 \(seed) \(changed.name) 변경 후 커서 기대 0, 실제 \(String(describing: updated)), "
+                             + "유지 탭 기대 \(caret), 실제 \(String(describing: preserved))")
+    }
+    print("시드", seed, "분리 창 복원 시 변경된 문서 커서 초기화와 같은 판의 커서 유지 통과")
+}
+
+@MainActor
 func checkSeededPaneWindows(seed: UInt64) throws {
     let files = FileManager.default
     let url = files.temporaryDirectory.appending(component: UUID().uuidString)

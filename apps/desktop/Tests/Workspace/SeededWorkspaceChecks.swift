@@ -25,6 +25,7 @@ func checkSeededWorkspace() {
         ("배치", checkSeededPaneLayout),
         ("댓글", checkSeededComments),
         ("창", checkSeededPaneWindows),
+        ("창 복원", checkSeededPaneCaret),
         ("검색", checkSeededFind),
         ("조직", checkSeededOrganizations),
         ("사이드바", checkSeededDock)
