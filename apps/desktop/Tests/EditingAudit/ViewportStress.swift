@@ -275,6 +275,29 @@ private let sample = "가나다라마바사아자차카타파하"
     check("shrink around blank row")
     precondition(view.selectedRange() == beforeShrink)
 
+    // AppKit can hide the indicator before resize(withOldSuperviewSize:) runs.
+    try performViewport("w")
+    view.scroll(.zero)
+    settle(0.025)
+    guard let indicator = view.subviews.first(where: { $0 is NSTextInsertionIndicator && !$0.isHidden })
+    else { preconditionFailure("missing caret before shrink") }
+    precondition(indicator.frame.minY < 220 && indicator.frame.maxY > 220)
+    do {
+        indicator.isHidden = true
+        defer { indicator.isHidden = false }
+        try performViewport("m")
+    }
+    check("shrink with hidden indicator")
+    precondition(view.selectedRange() == beforeShrink)
+
+    // 927461/81. Reflow after forward delete moved the caret below the enlarged viewport.
+    try replay(11, "elNCps가QZuUmjCt")
+    let beforeDelete = view.selectedRange()
+    precondition(view.string.hasSuffix("\n사아자차카타파하👨‍👩‍👧‍👦\n"))
+    try performViewport("F")
+    check("forward delete after resize")
+    precondition(view.selectedRange() == beforeDelete && view.string.hasSuffix("\n아자차카타파하👨‍👩‍👧‍👦\n"))
+
     // 316227767/6. A single-character undo can leave the next row unpainted, too.
     scroll.scrollerStyle = .overlay
     try replay(6, "BjUWNiUFZ")
