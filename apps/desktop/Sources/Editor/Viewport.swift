@@ -137,17 +137,21 @@ extension OutlineEditor {
     func repairTrailingBlank() {
         // The viewport and document height can lag by one edit. Include a partially
         // visible last line even when the estimated bottom still lies below the clip.
-        guard textStorage?.mutableString.hasSuffix("\n") == true,
+        guard let storage = textStorage, storage.mutableString.hasSuffix("\n"),
               let manager = textLayoutManager,
               let newline = manager.location(manager.documentRange.endLocation, offsetBy: -1),
               manager.textViewportLayoutController.viewportRange?.contains(newline) == true ||
-                visibleRect.maxY >= bounds.maxY - textContainerInset.height - RowLayout.lineHeight else { return }
+                visibleRect.maxY >= bounds.maxY - textContainerInset.height - paragraphFonts.bodyRowHeight else { return }
         let range = NSTextRange(location: newline)
         manager.ensureLayout(for: range)
         guard let parts = manager.textLayoutFragment(for: newline)?.textLineFragments,
               let extra = parts.last, extra.characterRange.length == 0,
               let previous = parts.dropLast().last,
-              extra.typographicBounds.minY - previous.typographicBounds.minY < RowLayout.lineHeight else { return }
+              let style = storage.attribute(.paragraphStyle, at: storage.length.advanced(by: -1),
+                                            effectiveRange: nil) as? NSParagraphStyle else { return }
+        // The preceding line can be a tall heading or a code block with its own gap.
+        let gap = extra.typographicBounds.minY - previous.typographicBounds.maxY
+        guard gap < style.paragraphSpacing - 0.5 else { return }
 
         // Only follow a caret that was fully visible before the paragraph gap was restored.
         let visible = visibleRect
@@ -157,13 +161,7 @@ extension OutlineEditor {
         // Measure with the final paragraph's typing style without changing NSTextView's selection.
         let current = manager.textSelections
         let tail = NSTextSelection(manager.documentRange.endLocation, affinity: .downstream)
-        var attributes = typingAttributes
-        // Apply the missing gap to this measurement only, never to the next keystroke.
-        if let style = (attributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
-            style.paragraphSpacingBefore = style.paragraphSpacing
-            attributes[.paragraphStyle] = style
-        }
-        tail.typingAttributes = attributes
+        tail.typingAttributes = trailingBlankAttributes(spacingBefore: style.paragraphSpacing)
         manager.textSelections = [tail]
         manager.ensureLayout(for: range)
         manager.textSelections = current

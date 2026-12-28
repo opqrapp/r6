@@ -34,7 +34,7 @@ final class RowMotion {
               editor.motionEnabled else { return nil }
         self.change = change
         if case .lineBreak = change {
-            padding = RowLayout.lineHeight
+            padding = editor.paragraphFonts.bodyRowHeight
             duration = previous == nil ? 0.155 : 0.105
             if let layer = editor.insertionLayer {
                 caretStart = layer.presentation()?.position ?? layer.position

@@ -132,6 +132,7 @@ case nil:
     try formattedInput()
     try codeBlockInput()
     try commentAfterTrailingDelete()
+    try scaledRowHeights()
 case "--blocks" where arguments.count == 1:
     try checkBlockRanges()
     try checkNestedInput()

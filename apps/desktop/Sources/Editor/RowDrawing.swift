@@ -25,7 +25,8 @@ extension OutlineEditor {
             }
             return RowLayout(index: i, id: item.id, depth: item.depth - base,
                 first: start, last: end, origin: origin, fragment: extra ? nil : fragment,
-                controls: controls, language: item.language, right: textRight)
+                controls: controls, language: item.language, right: textRight,
+                bodyRowHeight: paragraphFonts.bodyRowHeight)
         }
         guard parts.count > 1, last.characterRange.length == 0 else { return [row(index, first, last)] }
         let tail = displayLine(at: textStorage?.length ?? offset)

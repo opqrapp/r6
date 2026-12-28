@@ -63,7 +63,7 @@ import AppKit
                 if !layout.allSatisfy({ view.paintedHandle(for: $0) == $0.handle }) { record("painted handles") }
                 if !zip(layout, layout.dropFirst()).allSatisfy({
                     $0.last.maxY <= $1.first.minY && $0.handle.maxY <= $1.handle.minY
-                        && abs($1.first.midY - $0.last.midY - RowLayout.lineHeight) < 0.5
+                        && abs($1.first.midY - $0.last.midY - view.paragraphFonts.bodyRowHeight) < 0.5
                 }) {
                     record("row spacing")
                 }

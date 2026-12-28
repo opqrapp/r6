@@ -193,4 +193,17 @@ import AppKit
     let rows = view.visibleRows()
     precondition(rows.count == 3 && rows[1].bottom < rows[2].first.minY)
     precondition(abs(caret().minX - rows[2].first.minX) < 1)
+
+    let configured = AppSettings.editorFont
+    defer { AppSettings.editorFont = configured }
+    window.setContentSize(frame.size)
+    select(view.lines[1].start)
+    for size in [12, 24] {
+        AppSettings.editorFont = EditorFont(size: size)
+        settle(0.06)
+        let resized = view.visibleRows()
+        precondition(resized.count == 3 && view.selectedRange().location == view.lines[1].start)
+        precondition(abs(resized[2].first.minY - resized[1].last.maxY - 14) < 0.5, "code to blank gap")
+        precondition(abs(resized[2].first.height - (size == 12 ? 16 : 32)) < 0.5, "blank body height")
+    }
 }

@@ -15,7 +15,9 @@ extension OutlineEditor {
     // TextKit lays out an empty final row with the preceding paragraph's spacing.
     // Reserve a code header on that paragraph, even after the first character is typed.
     private func spacing(for style: RowStyle, next: RowStyle?) -> CGFloat {
-        let gap: CGFloat = style == .code ? 14 : RowLayout.lineHeight - 24
+        let gap: CGFloat
+        if style == .code { gap = 14 }
+        else { gap = next == .code ? ParagraphFonts.defaultGap : paragraphFonts.paragraphGap }
         return next == .code ? gap + RowLayout.codeHeaderHeight : gap
     }
 
@@ -30,14 +32,14 @@ extension OutlineEditor {
                             marker: line.controls.markerWidth, spacing: spacing(after: index, in: lines))
     }
 
-    private func paragraphStyle(for key: ParagraphKey) -> NSParagraphStyle {
+    private func paragraphStyle(for key: ParagraphKey) -> NSMutableParagraphStyle {
         let style = NSMutableParagraphStyle()
         style.firstLineHeadIndent = indent(for: key.depth) + key.marker
         style.headIndent = style.firstLineHeadIndent
         // Continue AppKit's 28pt tab stops past the twelfth. A deeper indent can
         // otherwise leave no stop for a pasted tab and collapse the text layout.
         style.defaultTabInterval = 28
-        style.minimumLineHeight = 24
+        style.minimumLineHeight = paragraphFonts.minimumLineHeight(for: key.style)
         style.paragraphSpacing = key.spacing
         if key.style == .code {
             style.tailIndent = -14
@@ -50,6 +52,24 @@ extension OutlineEditor {
     }
 
     var rowFont: NSFont { paragraphFonts.body }
+
+    func refreshParagraphHeights(in storage: NSTextStorage) {
+        let base = outline.rows[lines[0].row].depth
+        // Adjacent paragraphs can share a style even across inline font changes.
+        let all = NSRange(location: 0, length: storage.length)
+        storage.enumerateAttribute(.paragraphStyle, in: all) { _, range, _ in
+            let key = self.paragraphKey(at: self.line(at: range.location), base: base)
+            guard key.style != .code else { return }
+            storage.addAttribute(.paragraphStyle, value: self.paragraphStyle(for: key), range: range)
+        }
+    }
+
+    func trailingBlankAttributes(spacingBefore gap: CGFloat) -> [NSAttributedString.Key: Any] {
+        let key = paragraphKey(at: lines.index(before: lines.endIndex), base: outline.rows[lines[0].row].depth)
+        let style = paragraphStyle(for: key)
+        style.paragraphSpacingBefore = gap
+        return [.font: font(for: key.style), .paragraphStyle: style]
+    }
 
     func font(for style: RowStyle) -> NSFont {
         paragraphFonts.font(for: style)
@@ -73,6 +93,7 @@ extension OutlineEditor {
         let current = typingAttributes
         let paragraph = current[.paragraphStyle] as? NSParagraphStyle
         if paragraph?.firstLineHeadIndent != indent(for: key.depth) + key.marker
+            || paragraph?.minimumLineHeight != paragraphFonts.minimumLineHeight(for: key.style)
             || paragraph?.paragraphSpacing != key.spacing
             || current[.font] as? NSFont != font(for: key.style)
             || (current[.strikethroughStyle] != nil) != (key.style == .checked)

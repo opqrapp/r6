@@ -20,6 +20,7 @@ struct RowLayout {
     let controls: Controls
     let language: String?
     let right: CGFloat
+    let bodyRowHeight: CGFloat
 
     var parent: Bool { controls.parent }
     var collapsed: Bool { controls.collapsed }
@@ -68,9 +69,13 @@ struct RowLayout {
         sign.stroke()
     }
 
-    static let lineHeight: CGFloat = 30
-    var top: CGFloat { controls.style == .code ? first.minY - Self.codeHeaderHeight : first.midY - max(Self.lineHeight, first.height) / 2 }
-    var bottom: CGFloat { controls.style == .code ? last.maxY + 8 : last.midY + max(Self.lineHeight, last.height) / 2 }
+    var top: CGFloat {
+        controls.style == .code ? first.minY - Self.codeHeaderHeight : first.midY - max(bodyRowHeight, first.height) / 2
+    }
+
+    var bottom: CGFloat {
+        controls.style == .code ? last.maxY + 8 : last.midY + max(bodyRowHeight, last.height) / 2
+    }
 
     func drawControls() {
         if controls.style == .code { drawCodeBlock() }
