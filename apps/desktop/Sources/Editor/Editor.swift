@@ -84,6 +84,7 @@ class OutlineEditor: NSTextView {
         didSet { oldValue?.stop() }
     }
     var allowsMotion = true
+    var placingCaretByClick = false
     var motionEnabled: Bool {
         allowsMotion && AppSettings.editorMotion && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
