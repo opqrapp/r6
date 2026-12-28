@@ -2,6 +2,12 @@ import AppKit
 
 /// A strip only routes gestures to its own pane, even when another pane has focus.
 final class WorkspaceTabBar: NSView {
+    private static let inset: CGFloat = 4
+    private static let buttonSize: CGFloat = 26
+    private static let gripWidth = buttonSize - inset
+    private static let minimumTabWidth: CGFloat = 85
+    static let minimumTitlebarWidth = minimumTabWidth + 3 * inset + 2 * buttonSize + gripWidth
+
     weak var owner: WorkspaceWindow?
     let pane: UUID?
     private(set) var tabs: [UUID: PaneHeader] = [:]
@@ -23,6 +29,7 @@ final class WorkspaceTabBar: NSView {
         super.init(frame: .zero)
         preview.isHidden = true
         if pane != nil {
+            registerForDraggedTypes([WorkspaceSidebar.dragType])
             addSubview(splitRight)
             addSubview(splitDown)
         }
@@ -67,16 +74,23 @@ final class WorkspaceTabBar: NSView {
         positionTabs()
     }
 
+    func place(in strip: CGRect) {
+        guard frame != strip else { return }
+        frame = strip
+        positionTabs()
+    }
+
     func positionTabs() {
         guard let pane, let group = owner?.paneLayout.group(pane), bounds.width > 0 else { return }
-        let inset: CGFloat = 4
-        let size: CGFloat = 26
+        let inset = Self.inset
+        let size = Self.buttonSize
         let right = bounds.maxX - inset - 2 * size
         splitRight.frame = CGRect(x: right, y: bounds.midY - size / 2, width: size, height: size)
         splitDown.frame = splitRight.frame.offsetBy(dx: size, dy: 0)
-        let space = max(0, right - 2 * inset)
+        let grip = superview is WorkspacePaneTools ? Self.gripWidth : 0
+        let space = max(0, right - 2 * inset - grip)
         // Keep both tabs reachable at the minimum pane width, including their close buttons.
-        let count = min(group.tabs.count, max(space >= 2 * 85 ? 2 : 1, Int(space / 110)))
+        let count = min(group.tabs.count, max(space >= 2 * Self.minimumTabWidth ? 2 : 1, Int(space / 110)))
         let selected = group.tabs.firstIndex { $0.id == group.active } ?? 0
         let start = max(0, min(selected - count / 2, group.tabs.count - count))
         let width = min(166, floor(space / CGFloat(max(1, count))))
@@ -101,7 +115,8 @@ final class WorkspaceTabBar: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        if let pane { owner?.performPaneAction(.activate(pane)) }
+        if let toolbar = superview as? WorkspacePaneTools { toolbar.mouseDown(with: event) }
+        else if let pane { owner?.performPaneAction(.activate(pane)) }
         else { super.mouseDown(with: event) }
     }
 
