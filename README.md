@@ -88,7 +88,7 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 
 동기화 검사는 [두 계정의 편집기 창](apps/desktop/Tests/Workspace/Sync/CollaborationChecks.swift)에서 초대와 회수, 문서·행 링크, 참여 표시, 한글 조합, 실행 취소를 확인합니다. [같은 블록의 커서 검사](apps/desktop/Tests/Workspace/Sync/SameBlockPresenceChecks.swift)에서는 동시 입력과 조합, 저장 전후 상대 위치를 확인합니다. [네 계정 동시 편집 검사](apps/desktop/Tests/Workspace/Sync/ConcurrentCollaborators.swift)에서는 세 편집자의 같은 위치 입력과 열람자 수신, 오프라인 초안의 권한 회수·복구도 확인합니다.
 
-키체인 연동을 검사하려면 `./script/test.sh --sync --sync-keychain --no-motion`을 실행합니다. 임시 계정의 세션과 조직 정보를 키체인에 저장하고 다시 읽은 뒤 해당 시험 항목을 삭제합니다. 다른 조직을 펼쳐도 현재 문서가 유지되는지, 다른 조직의 문서를 열었다 돌아왔을 때 실행 취소 기록이 남아 있는지, 이름 변경과 휴지통 이동·복원이 반영되는지도 확인합니다.
+키체인 연동을 검사하려면 `./script/test.sh --sync --sync-keychain --no-motion`을 실행합니다. 임시 계정의 세션과 조직 정보를 키체인에 저장하고 다시 읽은 뒤 해당 시험 항목을 삭제합니다. 탐색기와 검색에서 다른 조직의 문서를 열 때 탭과 분할 배치가 유지되는지, 각 공간에 편집 내용이 저장되는지, 실행 취소와 이름 변경, 휴지통 이동·복원이 올바르게 동작하는지도 확인합니다.
 
 탭과 패널 배치, 창 사이 이동과 저장, 검색·즐겨찾기, 사이드바, 댓글·인박스와 조직 초안은 기본 시드 `812001`로 검사합니다. `./script/test.sh --sync --workspace-seed 812002`처럼 시드를 바꿔 조작 순서와 입력을 달리할 수 있습니다. 같은 빌드로 다시 검사할 때는 `./script/ui-vm checks --sync --workspace-seed 812002`를 실행하세요.
 
