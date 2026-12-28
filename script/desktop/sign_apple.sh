@@ -22,7 +22,7 @@ assets="dist/release/assets"
 
 [[ -d $assets && ! -e $assets/$installer ]] || fail "설치 패키지의 출력 경로를 확인하세요."
 [[ $(plutil -extract R6StagedBuild raw "$info") == true &&
-   $(plutil -extract CFBundleName raw "$info") == "$name" &&
+   $(plutil -extract CFBundleName raw "$info") == "파도파도" &&
    $(plutil -extract CFBundleDisplayName raw "$info") == "$name" &&
    $(plutil -extract CFBundleIdentifier raw "$info") == "$identifier" &&
    $(plutil -extract R6ReleaseVersion raw "$info") == "$version" &&

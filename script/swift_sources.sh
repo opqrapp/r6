@@ -1,15 +1,13 @@
 # Source this file at the repository root. Each target has its own main.swift.
 set_desktop_name() {
-    local contents="$1" name="$2" key
+    local contents="$1" name="$2"
     local strings="$contents/Resources/en.lproj/InfoPlist.strings"
-    # Localize the in-app product name independently of the bundle name.
+    # AppKit uses the fixed CFBundleName in Info.plist for the app menu.
+    plutil -replace CFBundleDisplayName -string "$name" "$contents/Info.plist"
     mkdir -p "${strings%/*}"
     plutil -create binary1 "$strings"
     plutil -insert R6ProductName -string PadoPado "$strings"
-    for key in CFBundleName CFBundleDisplayName; do
-        plutil -replace "$key" -string "$name" "$contents/Info.plist"
-        plutil -insert "$key" -string "$name" "$strings"
-    done
+    plutil -insert CFBundleDisplayName -string "$name" "$strings"
 }
 
 copy_desktop_resources() {

@@ -64,7 +64,7 @@ func menu(_ title: String) -> NSMenu {
     return menu
 }
 
-let appName = AppChannel.current.name
+let appName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? AppChannel.productName
 let application = menu(appName)
 application.command("\(appName)에 관하여", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
 application.command("설정…", #selector(WorkspaceWindow.showSettings(_:)), ",")

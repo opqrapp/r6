@@ -76,7 +76,7 @@ class AppleSigning(unittest.TestCase):
         contents = self.assets.parent / "PadoPado.staged/Contents"
         contents.mkdir(parents=True, exist_ok=True)
         info = dict(R6StagedBuild=staged, CFBundleIdentifier="com.opqrapp.r6.prod",
-                    CFBundleName="PadoPado", CFBundleDisplayName="PadoPado",
+                    CFBundleName="파도파도", CFBundleDisplayName="PadoPado",
                     R6ReleaseVersion=version,
                     CFBundleShortVersionString="1.2.3", CFBundleVersion="42", CFBundlePackageType="APPL")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
@@ -115,6 +115,8 @@ class AppleSigning(unittest.TestCase):
         for parent in (payload, self.assets.parent):
             plist = plistlib.loads((parent / name / "Contents/Info.plist").read_bytes())
             self.assertNotIn("R6StagedBuild", plist)
+            self.assertEqual(plist["CFBundleName"], "파도파도")
+            self.assertEqual(plist["CFBundleDisplayName"], "PadoPado")
             self.assertEqual(plist["CFBundleIdentifier"], "com.opqrapp.r6.prod")
             self.assertEqual(plist["R6ReleaseVersion"], "1.2.3")
             self.assertEqual(plist["CFBundleShortVersionString"], "1.2.3")

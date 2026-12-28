@@ -89,11 +89,13 @@ value() {
   plutil -extract "$2" raw "$1/Contents/Info.plist"
 }
 
-check_english_name() {
+check_app_names() {
   local strings="$1/Contents/Resources/en.lproj/InfoPlist.strings"
+  [[ $(value "$1" CFBundleName) == "파도파도" ]]
+  [[ $(value "$1" CFBundleDisplayName) == "$2" ]]
   [[ $(plutil -extract R6ProductName raw "$strings") == PadoPado ]]
-  [[ $(plutil -extract CFBundleName raw "$strings") == "$2" ]]
   [[ $(plutil -extract CFBundleDisplayName raw "$strings") == "$2" ]]
+  if plutil -extract CFBundleName xml1 -o - "$strings" >/dev/null 2>&1; then return 1; fi
 }
 
 check_dev_icon() {
@@ -117,9 +119,7 @@ cp apps/desktop/Resources/Brand/AppIcon.icns "$dev/Contents/Resources/"
 touch "$dev/Contents/Resources/Logo.png" "$dev/Contents/Resources/Prism.js" "$dev/Contents/Resources/Prism-LICENSE.txt"
 "$build" --build
 [[ $(value "$dev" CFBundleIdentifier) == com.opqrapp.r6.dev ]]
-[[ $(value "$dev" CFBundleName) == "PadoPado Dev" ]]
-[[ $(value "$dev" CFBundleDisplayName) == "PadoPado Dev" ]]
-check_english_name "$dev" "PadoPado Dev"
+check_app_names "$dev" "PadoPado Dev"
 check_dev_icon "$dev"
 [[ ! -e "$dev/Contents/Resources/Logo.png" ]]
 [[ $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes) == 1 ]]
@@ -159,18 +159,15 @@ expect_rejection "$build" --with-sync --stop
 "$build" --build
 id="com.opqrapp.r6.dev.$(cat first/r6-dev-id)"
 [[ $(value "$dev" CFBundleIdentifier) == "$id" ]]
-[[ $(value "$dev" CFBundleName) == "PadoPado Dev · ${PWD##*/}" ]]
 [[ -f "$dev/Contents/Helpers/r6-sync-server" ]]
 "$build" --with-sync --build
 [[ $(value "$sync" CFBundleIdentifier) == "$id.sync" ]]
 [[ $(value "$sync" CFBundleURLTypes.0.CFBundleURLSchemes.0) != $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes.0) ]]
-[[ $(value "$sync" CFBundleName) == "PadoPado Dev Sync · ${PWD##*/}" ]]
-check_english_name "$dev" "PadoPado Dev · ${PWD##*/}"
-check_english_name "$sync" "PadoPado Dev Sync · ${PWD##*/}"
+check_app_names "$dev" "PadoPado Dev · ${PWD##*/}"
+check_app_names "$sync" "PadoPado Dev Sync · ${PWD##*/}"
 [[ $(tail -n 2 signed) == "$sync/Contents/Helpers/r6-sync-server"$'\n'"$sync" ]]
 for bundle in "$dev" "$sync"; do
   check_dev_icon "$bundle"
-  [[ $(value "$bundle" CFBundleDisplayName) == "$(value "$bundle" CFBundleName)" ]]
   [[ $(value "$bundle" CFBundleURLTypes.0.CFBundleURLSchemes) == 1 ]]
   [[ $(value "$bundle" CFBundleURLTypes.0.CFBundleURLSchemes.0) != r6-dev ]]
   for type in 0 1; do

@@ -73,12 +73,12 @@ PY
   codesign --verify --strict --deep "unpacked/$name.app"
   local contents="unpacked/$name.app/Contents"
   local info="$contents/Info.plist"
-  [[ $(plutil -extract CFBundleName raw "$info") == "$name" ]]
+  [[ $(plutil -extract CFBundleName raw "$info") == "파도파도" ]]
   [[ $(plutil -extract CFBundleDisplayName raw "$info") == "$name" ]]
-  local strings="$contents/Resources/en.lproj/InfoPlist.strings" name_key
-  for name_key in R6ProductName CFBundleName CFBundleDisplayName; do
-    [[ $(plutil -extract "$name_key" raw "$strings") == PadoPado ]]
-  done
+  local strings="$contents/Resources/en.lproj/InfoPlist.strings"
+  [[ $(plutil -extract R6ProductName raw "$strings") == "$name" ]]
+  [[ $(plutil -extract CFBundleDisplayName raw "$strings") == "$name" ]]
+  if plutil -extract CFBundleName xml1 -o - "$strings" >/dev/null 2>&1; then return 1; fi
   test "$(plutil -extract CFBundleIconFile raw "$info")" = AppIcon.icns
   test "$(find "$contents/Resources" -name 'AppIcon*.icns')" = "$contents/Resources/AppIcon.icns"
   cmp "apps/desktop/Resources/Brand/AppIcon.icns" "$contents/Resources/AppIcon.icns"
