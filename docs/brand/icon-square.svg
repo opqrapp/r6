@@ -1,1 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128"><rect x="0" y="0" width="128" height="128" fill="#EEE9DD"/><g transform="translate(23 23) scale(0.82)"><path fill="#342F30" d="M2 87.5V50A48 48 0 1 1 50 98H47A10.5 10.5 0 0 1 47 77H50A27 27 0 1 0 23 50V87.5A10.5 10.5 0 0 1 2 87.5Z"/><circle fill="#342F30" cx="50" cy="50" r="13.5"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128" role="img">
+  <title>파도파도</title>
+  <defs>
+    <path id="wave" d="M16 48 C56 6 72 90 112 48"/>
+  </defs>
+  <rect width="128" height="128" rx="0" fill="#111D39"/>
+  <g transform="translate(64 64) scale(0.87428575) translate(-64 -64)" fill="none" stroke="#86C4FF" stroke-width="16" stroke-linecap="round">
+    <use xlink:href="#wave"/>
+    <use xlink:href="#wave" y="32"/>
+  </g>
+</svg>

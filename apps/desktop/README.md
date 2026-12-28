@@ -1,4 +1,4 @@
-# 파도파도 데스크톱 앱
+# 파도파도 (PadoPado) 데스크톱 앱
 
 [빌드 및 실행 방법](../../README.md) · [브랜드 가이드](../../docs/brand/README.md) · [워크스페이스 저장 설계](../../docs/workspace-storage.md) · [편집 회귀 검사](Tests/EditingAudit/README.md)
 

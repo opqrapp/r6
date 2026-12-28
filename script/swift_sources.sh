@@ -1,4 +1,17 @@
 # Source this file at the repository root. Each target has its own main.swift.
+set_desktop_name() {
+    local contents="$1" name="$2" product=PadoPado key
+    local strings="$contents/Resources/en.lproj/InfoPlist.strings"
+    # Info.plist declares Korean. The English resource adds a localized name without renaming the app.
+    mkdir -p "${strings%/*}"
+    plutil -create binary1 "$strings"
+    plutil -insert R6ProductName -string "$product" "$strings"
+    for key in CFBundleName CFBundleDisplayName; do
+        plutil -replace "$key" -string "$name" "$contents/Info.plist"
+        plutil -insert "$key" -string "$product${name#파도파도}" "$strings"
+    done
+}
+
 copy_desktop_resources() {
     local icon
     case "${2:-}" in
