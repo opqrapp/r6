@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="378" height="288" viewBox="0 0 378 288" role="img">
+  <title>파도파도</title>
+  <defs>
+    <path id="wave" d="M16 48 C56 6 72 90 112 48"/>
+    <g id="pado">
+      <rect x="1" y="8" width="55" height="14" rx="2.5"/>
+      <path d="M5 19H21L22.6 70H8ZM36 19H52L49 70H34.4Z"/>
+      <path d="M0 67Q0 65 2 65Q32 65 55 62Q57 61.75 57 64V73.5Q57 76 55 76.25Q33 79 2 79Q0 79 0 77Z"/>
+      <rect x="63" y="0" width="16.5" height="100" rx="2.5"/>
+      <rect x="75" y="37" width="20" height="15" rx="2.5"/>
+      <g transform="translate(96 0)">
+        <path d="M9 11Q9 8 12 8H80Q82 8 82 10V20Q82 22 80 22H25.5V45H81Q83 45 83 47V57Q83 59 81 59H12Q9 59 9 56Z"/>
+        <rect x="38" y="56" width="16.5" height="25" rx="1"/>
+        <rect x="0" y="75" width="92" height="14" rx="2.5"/>
+      </g>
+    </g>
+  </defs>
+  <g transform="translate(189 80) scale(1.9) translate(-64 -64)" fill="none" stroke="#111D39" stroke-width="16" stroke-linecap="round">
+    <use xlink:href="#wave"/>
+    <use xlink:href="#wave" y="32"/>
+  </g>
+  <g fill="#111D39" transform="translate(5.7345 184) scale(0.957 1)">
+    <use xlink:href="#pado"/>
+    <use xlink:href="#pado" x="195"/>
+  </g>
+</svg>

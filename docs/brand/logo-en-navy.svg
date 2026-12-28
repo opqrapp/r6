@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="850" height="108" viewBox="0 0 850 108" role="img">
+  <title>PadoPado</title>
+  <defs>
+    <path id="wave" d="M16 48 C56 6 72 90 112 48"/>
+    <g id="pado">
+      <path fill-rule="evenodd" d="M0 100V2H38C61 2 75 15 75 35S61 68 38 68H22V100ZM22 21V49H37C47 49 53 43.5 53 35S47 21 37 21Z"/>
+      <g transform="translate(80 0)">
+        <path fill-rule="evenodd" d="M0 63.5C0 41 14 26 33 26Q48 26 55 36V27.5H76V100H55V91Q48 101 33 101C14 101 0 86 0 63.5ZM21 63.5A17.5 19 0 1 0 56 63.5A17.5 19 0 1 0 21 63.5Z"/>
+      </g>
+      <g transform="translate(165 0)">
+        <path fill-rule="evenodd" d="M0 63.5C0 41 14 26 33 26Q48 26 55 36V27.5H76V100H55V91Q48 101 33 101C14 101 0 86 0 63.5ZM21 63.5A17.5 19 0 1 0 56 63.5A17.5 19 0 1 0 21 63.5Z"/>
+        <rect x="55" y="0" width="21" height="32" rx="0"/>
+      </g>
+      <g transform="translate(250 0)">
+        <path fill-rule="evenodd" d="M0 63.5A38.5 37.5 0 1 0 77 63.5A38.5 37.5 0 1 0 0 63.5ZM21.5 63.5A17 19 0 1 0 55.5 63.5A17 19 0 1 0 21.5 63.5Z"/>
+      </g>
+    </g>
+  </defs>
+  <g transform="translate(85.5475 54) scale(1.41179) translate(-64 -64)" fill="none" stroke="#111D39" stroke-width="16" stroke-linecap="round">
+    <use xlink:href="#wave"/>
+    <use xlink:href="#wave" y="32"/>
+  </g>
+  <g fill="#111D39" transform="translate(207.107734 4) scale(0.957 1)">
+    <use xlink:href="#pado"/>
+    <use xlink:href="#pado" x="338"/>
+  </g>
+</svg>

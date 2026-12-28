@@ -1,6 +1,13 @@
-# 파도파도
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-ko-sky.svg">
+    <img width="288" src="docs/brand/logo-ko-navy.svg" alt="파도파도 (PadoPado)">
+  </picture>
+</h1>
 
-파도파도는 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS 아웃라이너입니다. 워크스페이스마다 폴더와 개요 문서, 일반 파일을 모아 관리합니다. 오른쪽 [탐색기](apps/desktop/README.md#워크스페이스-전환과-관리)에서 여러 조직과 워크스페이스를 함께 펼치고 다른 조직의 문서도 같은 창에서 열 수 있습니다.
+**아무리 깊이 파도, 접으면 한 줄.**
+
+파도파도(PadoPado)는 한글로 메모를 쓰고 하위 항목을 묶어 옮길 수 있는 macOS 아웃라이너입니다. 워크스페이스마다 폴더와 개요 문서, 일반 파일을 모아 관리합니다. 오른쪽 [탐색기](apps/desktop/README.md#워크스페이스-전환과-관리)에서 여러 조직과 워크스페이스를 함께 펼치고 다른 조직의 문서도 같은 창에서 열 수 있습니다.
 
 [브랜드 가이드와 원본](docs/brand/README.md) · [데스크톱 앱 사용법과 단축키](apps/desktop/README.md) · [문서 공유와 공동 편집](docs/collaboration.md) · [워크스페이스 저장 설계](docs/workspace-storage.md) · [코드 구성 원칙](docs/engineering.md) · [MVP 기획 문서](output/pdf/r6-mvp.pdf)
 
