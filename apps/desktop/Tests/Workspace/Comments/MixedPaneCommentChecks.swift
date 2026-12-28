@@ -51,11 +51,11 @@ func checkMixedPaneComments() async throws {
     // The inactive tile follows its own comment stream even when row and document IDs match.
     _ = try other.sync.comments.add(documentID: note.id, anchor: anchor, body: "추가")
     for _ in 0..<100 {
-        if owner.paneView.tiles[right]?.commentButton.title == "댓글 2" { break }
+        if owner.paneView.tiles[right]?.commentButton.title == "2" { break }
         try await Task.sleep(for: .milliseconds(10))
     }
-    precondition(owner.paneView.tiles[right]?.commentButton.title == "댓글 2")
-    precondition(owner.paneView.tiles[left]?.commentButton.title == "댓글 1")
+    precondition(owner.paneView.tiles[right]?.commentButton.title == "2")
+    precondition(owner.paneView.tiles[left]?.commentButton.title == "1")
 
     let child = owner.detachTab(secondTab, at: CGPoint(x: 230, y: 470))!
     defer { if owner.detachedWindows.contains(where: { $0 === child }) { child.close() } }

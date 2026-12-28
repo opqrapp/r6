@@ -34,7 +34,12 @@ func checkTitlebarResizing() throws {
     defer { try? FileManager.default.removeItem(at: url) }
     let store = try WorkspaceStore(url: url, create: true)
     defer { clearNavigationHistory(store) }
-    _ = try store.create(.document, name: "창 크기 검사", parent: nil)
+    let row = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "회의 준비")])
+    let document = try store.create(.document, name: "창 크기 검사", parent: nil, rows: [row])
+    let comments = WorkspaceComments()
+    comments.open(store)
+    let segment = CommentSegment(rowID: row.id, start: 0, quote: "회의 준비", prefix: "", suffix: "")
+    _ = try comments.add(documentID: document.id, anchor: CommentAnchor(segments: [segment]), body: "일정 확인")
     let owner = WorkspaceWindow(store: store)
     defer { owner.close() }
     try owner.start()
@@ -44,6 +49,8 @@ func checkTitlebarResizing() throws {
     let toolbar = host.toolbar
     let first = owner.paneLayout.activePane!
     owner.sidebarItem!.isCollapsed = true
+    // With sharing visible, a minimum-width split cannot keep its tabs in the title bar.
+    owner.detail.presence.share.isHidden = false
     window.setContentSize(CGSize(width: 1000, height: 520))
     root.layoutSubtreeIfNeeded()
     owner.performPaneAction(.split(first, .right))
@@ -81,18 +88,80 @@ func checkTitlebarResizing() throws {
     owner.activatePane(right.header.id)
     checkMerged()
 
-    // In a short pane the open thread covers the editor on both sides of the tab layout change.
     window.setContentSize(CGSize(width: 1000, height: window.contentMinSize.height))
+    owner.activatePane(first)
     root.layoutSubtreeIfNeeded()
+    checkDocumentButtons(in: right, visibleCount: 1)
     right.commentButton.performClick(nil)
-    root.layoutSubtreeIfNeeded()
-    precondition(!right.commentHost.isHidden && editor.isHiddenOrHasHiddenAncestor && bar.superview === toolbar)
+    checkOpenCommentLayout(in: right)
+    precondition(owner.editor === editor && bar.superview === toolbar && !editor.isHiddenOrHasHiddenAncestor)
+    checkDocumentButtons(in: left, visibleCount: 1)
+
+    // The last point of available editor width decides whether the header stays visible.
+    for width: CGFloat in [441, 440, 441] {
+        let x = host.bounds.maxX - width - cut.frame.width / 2
+        precondition(host.resize(cut, at: CGPoint(x: x, y: 0)))
+        checkOpenCommentLayout(in: right)
+        precondition(right.bounds.width == width && bar.superview === toolbar)
+        precondition(right.commentHost.bounds.width == (width == 441 ? 180 : width))
+    }
     precondition(host.resize(cut, at: CGPoint(x: host.bounds.maxX, y: 0)))
+    checkOpenCommentLayout(in: right)
+    precondition(editor.isHiddenOrHasHiddenAncestor && bar.superview === right)
+    owner.commentUI.panel.close.performClick(nil)
     root.layoutSubtreeIfNeeded()
-    precondition(!right.commentHost.isHidden && editor.isHiddenOrHasHiddenAncestor && bar.superview === right)
-    owner.toggleComments(nil)
-    precondition(!editor.isHiddenOrHasHiddenAncestor)
+    precondition(right.commentHost.isHidden && !editor.isHiddenOrHasHiddenAncestor)
+    checkDocumentButtons(in: right, visibleCount: 1)
     owner.performPaneAction(.close(first))
     root.layoutSubtreeIfNeeded()
     precondition(left.tabBar.superview == nil && bar.frame == toolbar.tabArea)
+}
+
+@MainActor
+func checkDocumentButtons(in tile: PaneTile, visibleCount: Int?) {
+    let root = tile.window!.contentView!
+    root.layoutSubtreeIfNeeded()
+    let header = tile.header.frame
+    func frame(_ button: NSButton) -> CGRect {
+        let box = tile.convert(button.bounds, from: button)
+        precondition(!button.isHiddenOrHasHiddenAncestor && button.image != nil && header.contains(box))
+        let point = tile.convert(CGPoint(x: box.midX, y: box.midY), to: root.superview)
+        precondition(root.hitTest(point) === button)
+        return box
+    }
+    let star = frame(tile.star)
+    let path = tile.header.breadcrumb!
+    precondition(tile.convert(path.bounds, from: path).maxX <= star.minX)
+    let comments = tile.commentButton
+    if let visibleCount {
+        let bubble = frame(comments)
+        precondition(tile.commentHost.isHidden && comments.title == String(visibleCount))
+        precondition(star.maxX <= bubble.minX && bubble.maxX >= header.maxX - 16)
+        precondition(comments.accessibilityLabel()?.contains("댓글") == true)
+    } else {
+        precondition(comments.isHidden && star.maxX >= header.maxX - 16)
+    }
+}
+
+@MainActor
+func checkOpenCommentLayout(in tile: PaneTile) {
+    tile.window!.contentView!.layoutSubtreeIfNeeded()
+    let scroll = tile.subviews.compactMap { $0 as? NSScrollView }.first!
+    let tabs = tile.convert(tile.tabBar.bounds, from: tile.tabBar)
+    let comments = tile.commentHost.frame
+    precondition(!tile.commentHost.isHiddenOrHasHiddenAncestor && tile.commentButton.isHidden)
+    precondition(comments.minY == tabs.maxY && comments.maxY == tile.bounds.maxY)
+    precondition(comments.maxX == tile.bounds.maxX)
+    if tile.bounds.width < 441 {
+        precondition(comments.width == tile.bounds.width && tile.header.isHidden && scroll.isHidden)
+        precondition(tile.star.isHiddenOrHasHiddenAncestor)
+        return
+    }
+    let header = tile.header.frame
+    precondition(!tile.header.isHidden && !scroll.isHidden)
+    precondition(header.minY == comments.minY && header.maxY == scroll.frame.minY)
+    precondition(header.maxX == scroll.frame.maxX && header.maxX + 1 == comments.minX)
+    precondition(scroll.frame.width >= 260 && scroll.frame.maxY == comments.maxY)
+    precondition(comments.width >= 180 && comments.width <= CommentPanel.width)
+    checkDocumentButtons(in: tile, visibleCount: nil)
 }

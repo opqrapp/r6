@@ -23,7 +23,7 @@ func checkPaneBreadcrumbs() throws {
     let leftTile = owner.paneView.tiles[a]!
     let header = leftTile.header
     let path = header.breadcrumb!
-    let star = owner.paneView.toolbar.star
+    let star = leftTile.star
     func buttons() -> [NSButton] {
         root.layoutSubtreeIfNeeded()
         return path.subviews.compactMap { $0 as? NSButton }
@@ -107,7 +107,8 @@ func checkPaneBreadcrumbs() throws {
     let leftCenter = checkedPathCenter(leftTile, editor: left)
     let rightCenter = checkedPathCenter(rightTile, editor: right)
     precondition(leftCenter == singleCenter && rightCenter == leftCenter)
-    precondition(star.toolTip == "둘째 날 가지를 즐겨찾기에 추가")
+    precondition(star.toolTip == "둘째 날 가지를 즐겨찾기에서 제거")
+    precondition(rightTile.star.toolTip == "둘째 날 가지를 즐겨찾기에 추가")
     buttons().last!.performClick(nil)
     precondition(owner.editor === left && window.firstResponder === left)
     precondition(selectedTabColor(in: leftTile) == activeColor)
@@ -115,11 +116,11 @@ func checkPaneBreadcrumbs() throws {
     precondition(left.focusID != nil && left.workspaceRowID == rows[3].id)
     precondition(header.title.stringValue == "일정" && right.focusedWorkspaceRow == secondRows[3])
     precondition(star.toolTip == "일정 가지를 즐겨찾기에 추가")
-    owner.activatePane(b)
-    star.performClick(nil)
+    rightTile.star.performClick(nil)
     precondition(owner.editor === right && owner.navigation.pins.last == .branch(secondRows[3].id))
-    precondition(star.toolTip == "둘째 날 가지를 즐겨찾기에서 제거")
-    star.performClick(nil)
+    precondition(rightTile.star.toolTip == "둘째 날 가지를 즐겨찾기에서 제거")
+    precondition(star.toolTip == "일정 가지를 즐겨찾기에 추가")
+    rightTile.star.performClick(nil)
     precondition(owner.navigation.pins == [.document(doc.id), .branch(rows[3].id)])
     path.root.performClick(nil)
     precondition(window.firstResponder === left && left.focusID == nil && left.workspaceRowID == rows[0].id)
