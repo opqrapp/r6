@@ -202,7 +202,8 @@ import AppKit
     view.scrollRangeToVisible(NSRange(location: view.string.utf16.count, length: 0))
     settle(0.06)
     let bottom = view.visibleRows().suffix(2)
-    precondition(bottom.count == 2 && bottom.last!.handle.midY - bottom.first!.handle.midY == RowLayout.lineHeight,
+    let height = view.paragraphFonts.bodyRowHeight
+    precondition(bottom.count == 2 && bottom.last!.handle.midY - bottom.first!.handle.midY == height,
                  "P5 initial scroll")
     select(97 * 3 + 1)
     settle(0.04)
@@ -230,7 +231,7 @@ import AppKit
     }
     settle()
     let top = view.visibleRows()[2].handle.midY
-    let expected = (1...3).map { top + CGFloat($0) * RowLayout.lineHeight }
+    let expected = (1...3).map { top + CGFloat($0) * view.paragraphFonts.bodyRowHeight }
     func check(_ i: Int, _ depth: Int) {
         settle(0.04)
         let rows = view.visibleRows()
@@ -264,4 +265,28 @@ import AppKit
     }
     settle()
     check(3, 3)
+}
+
+@MainActor func scaledRowHeights() throws {
+    let configured = AppSettings.editorFont
+    defer { AppSettings.editorFont = configured }
+    window.setContentSize(frame.size)
+    try load(String(repeating: "한글 ", count: 36) + "\n가\n나\n")
+    view.moveToEndOfDocument(nil)
+    let samples: [(Int, CGFloat, CGFloat)] = [(12, 16, 22), (24, 32, 40), (18, 24, 30)]
+    for (size, lineHeight, rowHeight) in samples {
+        AppSettings.editorFont = EditorFont(size: size)
+        settle(0.06)
+        let rows = view.visibleRows()
+        guard rows.count == 4, let parts = rows[0].fragment?.textLineFragments, parts.count >= 2 else {
+            preconditionFailure("P7 wrapped body and trailing blank")
+        }
+        let step = parts[1].typographicBounds.midY - parts[0].typographicBounds.midY
+        precondition(abs(step - lineHeight) < 0.5, "P7 wrapped line spacing")
+        for (a, b) in zip(rows, rows.dropFirst()) {
+            precondition(abs(b.first.midY - a.last.midY - rowHeight) < 0.5, "P7 row spacing")
+            precondition(a.handle.maxY <= b.handle.minY && abs(a.bottom - b.top) < 0.5, "P7 row bounds")
+        }
+        precondition(abs(caret().midY - rows[3].handle.midY) < 1 && abs(anchor().midY - caret().midY) < 1)
+    }
 }

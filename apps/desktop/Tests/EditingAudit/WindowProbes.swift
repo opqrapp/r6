@@ -31,7 +31,7 @@ import AppKit
         let gaps = zip(rows, rows.dropFirst()).map { $1.first.midY - $0.last.midY }
         let ok = hit == lastStart && view.selectedRange() == expected && cursor.height > 0 && rows.contains { $0.index == line }
             && visible.contains(NSPoint(x: cursor.midX, y: cursor.midY)) && abs(input.minY - cursor.minY) < 1
-            && gaps.allSatisfy { abs($0 - RowLayout.lineHeight) < 0.5 }
+            && gaps.allSatisfy { abs($0 - view.paragraphFonts.bodyRowHeight) < 0.5 }
         if ok && intermediate { return true }
         print(ok ? "PASS" : "FAIL", label, "selection", view.selectedRange(), "line", line, "visible", visible,
               "caret", cursor, "anchor", input, "rows", rows.map(\.index), "centers", rows.map { $0.first.midY })

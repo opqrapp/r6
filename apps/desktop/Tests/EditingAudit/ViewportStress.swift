@@ -184,7 +184,7 @@ private let sample = "가나다라마바사아자차카타파하"
     for (a, b) in zip(rows, rows.dropFirst()) {
         let delta = b.first.midY - a.last.midY
         if delta < 22 { found.insert("overlap") }
-        if abs(delta - RowLayout.lineHeight) > 0.75 { found.insert("spacing") }
+        if abs(delta - view.paragraphFonts.bodyRowHeight) > 0.75 { found.insert("spacing") }
         if a.index + 1 != b.index { found.insert("skip") }
     }
     return found

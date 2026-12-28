@@ -36,15 +36,26 @@ struct EditorFont: Equatable {
 // Share one immutable set across panes. An editor with marked text keeps its old set until commit.
 @MainActor
 final class ParagraphFonts {
+    private static let defaultLineHeight: CGFloat = 24
+    static let defaultGap: CGFloat = 6
+
     let setting: EditorFont
     let body: NSFont
+    let paragraphGap: CGFloat
+    private let bodyLineHeight: CGFloat
     private let styled: [RowStyle: NSFont]
+
+    var bodyRowHeight: CGFloat { bodyLineHeight + paragraphGap }
 
     init(_ setting: EditorFont) {
         self.setting = setting
         let size = CGFloat(setting.size)
+        let scale = size / CGFloat(EditorFont.defaultSize)
+        bodyLineHeight = Self.defaultLineHeight * scale
+        // Keep adjacent 22pt bullet and checkbox targets separate at the smallest size.
+        paragraphGap = Self.defaultGap * max(1, scale)
         func heading(_ base: CGFloat, _ weight: NSFont.Weight) -> NSFont {
-            .r6Font(ofSize: base * size / CGFloat(EditorFont.defaultSize), weight: weight, family: setting.family)
+            .r6Font(ofSize: base * scale, weight: weight, family: setting.family)
         }
         body = .r6Font(ofSize: size, family: setting.family)
         styled = [
@@ -56,9 +67,14 @@ final class ParagraphFonts {
             .heading6: heading(18, .semibold),
             .code: .monospacedSystemFont(ofSize: 16, weight: .regular)
         ]
+        assert(bodyRowHeight >= 22)
     }
 
     func font(for style: RowStyle) -> NSFont { styled[style] ?? body }
+
+    func minimumLineHeight(for style: RowStyle) -> CGFloat {
+        style == .code ? Self.defaultLineHeight : bodyLineHeight
+    }
 }
 
 extension OutlineEditor {
@@ -68,6 +84,7 @@ extension OutlineEditor {
         stopMotion()
         setHoveredRow(nil)
         let anchor = fontScrollAnchor()
+        let previousSize = paragraphFonts.setting.size
         paragraphFonts = AppSettings.paragraphFonts
 
         // Update runs of equal styles without replacing text, attachments or selections.
@@ -81,6 +98,7 @@ extension OutlineEditor {
             start = end
         }
         storage.beginEditing()
+        if previousSize != paragraphFonts.setting.size { refreshParagraphHeights(in: storage) }
         for line in lines {
             let row = outline.rows[line.row]
             let next = font(for: row.style)
@@ -96,7 +114,12 @@ extension OutlineEditor {
         }
         apply(until: storage.length)
         storage.endEditing()
-        useTypingStyle(of: lines[line(at: selectedRange().location)])
+        // A trailing blank has no stored attributes, even when the caret is in another row.
+        if let last = lines.last, last.start == storage.length {
+            useTypingStyle(of: last)
+        } else {
+            useTypingStyle(of: lines[line(at: selectedRange().location)])
+        }
         highlighting.refresh(in: self)
         commentHighlights.refresh(in: self)
         finishLayout(scrollToCaret: false)
