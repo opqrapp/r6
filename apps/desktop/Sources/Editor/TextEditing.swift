@@ -202,7 +202,14 @@ extension OutlineEditor {
     }
 
     override func deleteForward(_ sender: Any?) {
-        if !deleteSelectedRanges() { super.deleteForward(sender) }
+        if deleteSelectedRanges() { return }
+        let length = textStorage?.length
+        super.deleteForward(sender)
+        // Deleting a character can rewrap the last paragraphs without moving the selection.
+        if length != textStorage?.length, composition.pending == nil {
+            layoutSubtreeIfNeeded()
+            scrollRangeToVisible(selectedRange())
+        }
     }
 
     override func deleteBackward(_ sender: Any?) {

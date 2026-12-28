@@ -40,12 +40,20 @@ extension OutlineEditor {
         return result
     }
 
+    private var resizeCaret: NSRect? {
+        if let indicator = subviews.first(where: { $0 is NSTextInsertionIndicator && !$0.isHidden }) {
+            return indicator.frame
+        }
+        // AppKit can hide the indicator before delivering the resize to the text view.
+        guard window?.firstResponder === self, canFollow, !isOutlineMode, selectedRange().length == 0 else { return nil }
+        return presenceCaret(at: selectedRange().location)
+    }
+
     // Preserve a visible caret without pulling the user back after scrolling away.
     private func caretVisible(inHeight height: CGFloat) -> Bool {
-        guard !restoringTree, window != nil else { return false }
+        guard !restoringTree, window != nil, let caret = resizeCaret else { return false }
         let top = visibleRect.minY
-        return subviews.contains { $0 is NSTextInsertionIndicator && !$0.isHidden &&
-            top <= $0.frame.midY && $0.frame.midY <= top + height }
+        return top <= caret.midY && caret.midY <= top + height
     }
 
     private func refreshViewportAndCaret() {
@@ -69,9 +77,8 @@ extension OutlineEditor {
         // On a blank row TextKit can accept a partially clipped insertion point.
         // Only follow a caret that was visible before this resize.
         let clip = visibleRect
-        guard selectedRange().length == 0, let caret = subviews.first(where: {
-            $0 is NSTextInsertionIndicator && !$0.isHidden
-        })?.frame, caret.height <= clip.height, caret.minY < clip.maxY, caret.maxY > clip.minY else { return }
+        guard selectedRange().length == 0, let caret = resizeCaret, caret.height <= clip.height,
+              caret.minY < clip.maxY, caret.maxY > clip.minY else { return }
         if caret.maxY > clip.maxY {
             scroll(NSPoint(x: clip.minX, y: caret.maxY - clip.height))
         } else if caret.minY < clip.minY {

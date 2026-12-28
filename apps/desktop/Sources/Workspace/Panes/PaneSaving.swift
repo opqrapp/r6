@@ -23,9 +23,9 @@ final class PaneSaves {
             do { try await Task.sleep(for: .milliseconds(1500)) } catch { return }
             guard let self, !Task.isCancelled else { return }
             indicators[id] = nil
-            guard let session, session.dirty, let owner = space?.host(of: session) else { return }
+            guard let session, session.dirty, let space, space.host(of: session) != nil else { return }
             delayed.insert(id)
-            owner.updateStatus()
+            for owner in space.windows { owner.updateStatus() }
         }
     }
 
@@ -47,7 +47,7 @@ extension WorkspaceWindow {
         let saves = space.saves
         guard saves.tasks[id] == nil else { return }
         saves.watch(session, in: space)
-        updateStatus()
+        for owner in space.windows { owner.updateStatus() }
         let shared = space.access != nil && !space.sync.paused
         // The scheduling window can change workspaces or close before the write completes.
         saves.tasks[id] = Task { [weak session, weak space] in

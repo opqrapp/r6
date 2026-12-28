@@ -55,6 +55,18 @@ extension OutlineEditor {
         let row = rows[target]
         let original = outline.rows[previous].text
         let single = !point.outline && point.first == point.last && point.additional.isEmpty
+        // Stable row IDs carry untouched text selections across inserts and deletes.
+        // A change inside the selection must not leave new text selected for a cut.
+        if sameIDs, !point.outline, !single {
+            switch change {
+            case .replace(let start, let removed, _):
+                let end = outline.rows.index(start, offsetBy: removed.count)
+                if end <= previous || selectedRowGroups.allSatisfy({ $0.upperBound < start }) { return point }
+            case .contentRows(let indices):
+                if !selectedRowGroups.contains(where: { indices.intersects(integersIn: Range($0)) }) { return point }
+            case .content, .all: break
+            }
+        }
         if sameIDs && single && point.end <= original.utf16.count && sameUTF8(original, row.text) { return point }
         let edges = PaneTextChange(before: original, after: row.text, hint: sameIDs ? change.replacedRange : nil)
         let from = row.collaborationColumn(edges.column(point.start, preferNext: single && point.end > point.start))

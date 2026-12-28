@@ -136,4 +136,17 @@ private func checkSplitSessionRestoration() throws {
     precondition(restored.editor?.string == "회의\n후속 작업" && restored.editor?.selectedRange().location == 1)
     precondition(detached.editor?.string == "후속 작업" && detached.editor?.selectedRange().location == 2)
     print("같은 문서의 두 탭 재열기, 창 복원과 창별 읽던 위치를 유지한 원격 갱신 통과")
+
+    try restored.openPaneTab(other.id)
+    detached.activateTab(right)
+    detached.editor!.insertText(" 추가", replacementRange: NSRange(location: NSNotFound, length: 0))
+    let originalWindow = restored.window!, detachedWindow = detached.window!
+    precondition(originalWindow.isDocumentEdited && detachedWindow.isDocumentEdited)
+    restored.performPaneAction(.closeTab(left))
+    precondition(restored.currentID == other.id && restored.paneLayout.tabs.count == 1)
+    precondition(detached.current?.dirty == true)
+    precondition(!originalWindow.isDocumentEdited && detachedWindow.isDocumentEdited)
+    try detached.saveCurrent()
+    precondition(!originalWindow.isDocumentEdited && !detachedWindow.isDocumentEdited)
+    print("비활성 공유 탭을 닫은 뒤 분리된 창에만 미저장 표시 유지 통과")
 }

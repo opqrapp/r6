@@ -224,11 +224,12 @@ extension WorkspaceWindow {
         let responder = content.editor.isHiddenOrHasHiddenAncestor ? nil : content.editor
         window?.initialFirstResponder = responder
         if focusEditor && window?.firstResponder !== responder { window?.makeFirstResponder(responder) }
+        // Closing a background tab can remove this window's last unsaved document.
+        updateStatus()
         guard changed else { return }
         if switched { refreshPaneChrome() }
         else { sidebar.activateDocument(content.session.id) }
         panel.render()
-        updateStatus()
         detail.presence.didShowDocument()
         commentUI.showDocument()
     }

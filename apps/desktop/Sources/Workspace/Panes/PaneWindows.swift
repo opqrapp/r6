@@ -108,7 +108,6 @@ extension WorkspaceWindow {
             else { showEmpty("탭을 이 창의 탭 줄로 끌어오거나 탐색기에서 문서를 여세요.") }
         } else {
             applyLayout(source)
-            updateStatus()
         }
         target.attach(content, at: id)
         target.applyLayout(destination)
