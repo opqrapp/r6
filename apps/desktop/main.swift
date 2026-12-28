@@ -169,6 +169,7 @@ outline.command("다른 문서로 가지 복사…", #selector(WorkspaceWindow.c
 let view = menu("보기")
 view.command("찾기…", #selector(WorkspaceWindow.quickMove(_:)), "k")
 view.command("현재 문서에서 찾기…", #selector(WorkspaceWindow.findInCurrentDocument(_:)), "f")
+view.command("완료된 항목 숨기기", #selector(WorkspaceWindow.toggleCompletedRows(_:)))
 #if !R6_RELEASE
 if WorktreeProfile.current?.isSync == false {
     view.addItem(withTitle: "검색 예시 열기", action: #selector(WorkspaceApplication.openFindExample(_:)),

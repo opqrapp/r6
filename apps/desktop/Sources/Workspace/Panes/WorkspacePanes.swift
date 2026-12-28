@@ -20,6 +20,7 @@ struct PaneContent {
             guard !session.hasMultipleViews else { throw WorkspaceIssue("이미 열린 문서입니다.") }
             editor = session.editor
             scroll = session.scroll
+            editor.setHidesCompletedRows(false)
         }
     }
 }
@@ -151,6 +152,11 @@ extension WorkspaceWindow {
             if editor === view { panel.render() }
             paneView.render(in: self)
         }
+        view.onCompletionVisibilityChange = { [weak self, weak view] in
+            guard let self, let view, panes.contents[id]?.editor === view, !panes.switching,
+                  let group = paneLayout.group(for: id), group.active == id else { return }
+            paneView.tiles[group.id]?.refreshCompletedRows(in: self, editor: view)
+        }
         configurePageCommand(in: view, space: content.space)
         view.refreshPageTitles(content.space.names)
         session.onPageRename = { [weak panes, weak session] title in
@@ -228,7 +234,7 @@ extension WorkspaceWindow {
         }
         assert(layout.tabIDs.allSatisfy { panes.contents[$0] != nil })
         paneView.render(in: self)
-        let responder = content.editor.isHiddenOrHasHiddenAncestor ? nil : content.editor
+        let responder = layout.activePane.flatMap { paneView.tiles[$0]?.contentResponder(for: content.editor) }
         window?.initialFirstResponder = responder
         if focusEditor && window?.firstResponder !== responder { window?.makeFirstResponder(responder) }
         // Closing a background tab can remove this window's last unsaved document.

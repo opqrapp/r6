@@ -133,6 +133,7 @@ final class PaneHeader: NSView {
                 let width = ceil(tile.commentButton.fittingSize.width) + 12
                 (tile.commentButton.frame, row) = row.divided(atDistance: width, from: .maxXEdge)
             }
+            (tile.completedRows.toggle.frame, row) = row.divided(atDistance: 26, from: .maxXEdge)
             (tile.star.frame, breadcrumb.frame) = row.divided(atDistance: 26, from: .maxXEdge)
         }
     }

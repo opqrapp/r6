@@ -136,6 +136,9 @@ final class PaneTile: NSView {
     private(set) lazy var star = PaneButton("star", "즐겨찾기에 추가") { [weak self] in
         self?.activate()?.toggleCurrentPin(nil)
     }
+    private(set) lazy var completedRows = PaneCompletedRows(toggleRows: { [weak self] in
+        self?.activate()?.toggleCompletedRows(nil)
+    }, showRows: { [weak self] in self?.showCompletedRows() })
     let commentButton = WorkspaceButton()
     let commentHost = NSView()
     private let divider = NSBox()
@@ -150,6 +153,8 @@ final class PaneTile: NSView {
         addSubview(header)
         star.symbolConfiguration = .init(pointSize: 13, weight: .medium)
         header.addSubview(star)
+        header.addSubview(completedRows.toggle)
+        addSubview(completedRows, positioned: .below, relativeTo: header)
         commentButton.isHidden = true
         commentButton.isBordered = false
         commentButton.image = NSImage(systemSymbolName: "bubble.left", accessibilityDescription: nil)
@@ -224,9 +229,16 @@ final class PaneTile: NSView {
         setAccessibilityLabel(path)
     }
 
+    private func showCompletedRows() {
+        guard let owner = activate(), let editor = owner.editor else { return }
+        editor.setHidesCompletedRows(false)
+        if let responder = contentResponder(for: editor) { window?.makeFirstResponder(responder) }
+    }
+
     func show(_ view: NSScrollView, in owner: WorkspaceWindow, group: PaneGroup) {
         let layout = owner.paneLayout
         header.showPane(active: layout.activePane == group.id, singlePane: layout.groups.count == 1)
+        if let editor = owner.panes.contents[group.active]?.editor { completedRows.update(from: editor) }
         refreshPath(in: owner)
         if scroll !== view {
             scroll = view
@@ -248,8 +260,11 @@ final class PaneTile: NSView {
         header.isHidden = covered
         header.frame = top
         divider.isHidden = commentHost.isHidden || covered
-        if scroll?.isHidden != covered { scroll?.isHidden = covered }
+        let hideScroll = covered || completedRows.scopeIsEmpty
+        if scroll?.isHidden != hideScroll { scroll?.isHidden = hideScroll }
         if scroll?.frame != editor { scroll?.frame = editor }
+        completedRows.frame = editor
+        completedRows.isHidden = covered || !completedRows.scopeIsEmpty
     }
 
     private func placeComments(in content: CGRect) -> CGRect {
