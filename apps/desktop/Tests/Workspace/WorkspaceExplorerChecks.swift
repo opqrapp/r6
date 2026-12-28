@@ -25,7 +25,7 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
         await application.catalogRefresh?.value
     }
 
-    func selectDocument(_ id: String, _ document: String) async throws {
+    func selectDocument(_ id: String, _ document: String, doubleClick: Bool = false) async throws {
         let editor = first.editor
         let current = first.currentID
         guard let root = visibleExplorerSpace(tree, id: id) else { throw WorkspaceIssue("탐색기에 워크스페이스가 보이지 않습니다.") }
@@ -36,9 +36,17 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
                       tree.row(forItem: sidebar.active) >= 0, first.editor === editor, first.currentID == current else {
                     throw WorkspaceIssue("미리보기만 펼쳤는데 편집 공간이 바뀌거나 기존 트리가 접혔습니다.")
                 }
-                try activateExplorerRow(tree, row: tree.row(forItem: item))
+                let row = tree.row(forItem: item)
+                tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                sidebar.activate(row: row)
+                if doubleClick { sidebar.activate(row: row, by: .doubleClick) }
                 await application.operation?.value
                 await application.catalogRefresh?.value
+                if doubleClick {
+                    try await eventuallyShared("다른 공간의 문서를 두 번 눌러 일반 탭으로 유지") {
+                        first.currentID == document && first.paneLayout.previewTabID == nil
+                    }
+                }
                 try verifyWindow(id)
                 guard first.currentID == document, sidebar.selection?.id == document else {
                     throw WorkspaceIssue("트리에서 선택한 문서와 편집 중인 문서가 다릅니다.")
@@ -48,24 +56,6 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
             try await Task.sleep(for: .milliseconds(25))
         }
         throw WorkspaceIssue("공간을 펼쳐도 문서가 보이지 않습니다. " + root.notice.text)
-    }
-
-    let enter = #selector(NSResponder.insertNewline(_:))
-    func jumpToFindResult(_ text: String, in id: String) async throws {
-        first.quickMove(nil)
-        let find = first.panel.find
-        find.search.input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await waitForFind { find.list.selected?.item.id.workspaceID == id }
-        find.search.input.doCommand(by: enter)
-        try await waitForFind { first.remoteID == id && first.finding.opening == nil }
-        try verifyWindow(id)
-        guard find.list.selectedRow == 0, find.list.selected?.item.id.workspaceID == id,
-              window.firstResponder === find.search.input,
-              find.search.input.selectedRange() == NSRange(location: text.utf16.count, length: 0),
-              first.panel.isSearching, find.search.stringValue == text, first.editor?.string == text,
-              first.editor?.findRanges == [NSRange(location: 0, length: text.utf16.count)] else {
-            throw WorkspaceIssue("다른 공간에서 검색 목록이나 본문 강조를 유지하지 못했습니다.")
-        }
     }
 
     try verifyWindow(home)
@@ -109,34 +99,50 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
           first.editor === editor, first.currentID == doc, !first.canAddToSelection else {
         throw WorkspaceIssue("다른 조직을 펼치자 현재 공간이 바뀌거나 조직에 문서를 추가할 수 있게 됐습니다.")
     }
+    guard let pane = first.paneLayout.activePane, let kept = first.paneLayout.activeTab?.id else {
+        throw SyncFailure.invalid
+    }
+    let side = try previousStore.create(.document, name: "옆에 둘 자료", parent: nil)
+    let draft = try previousStore.create(.document, name: "잠깐 볼 자료", parent: nil)
+    try first.refresh()
+    window.setContentSize(NSSize(width: 1200, height: 780))
+    window.contentView?.layoutSubtreeIfNeeded()
+    try first.openInPane(side.id, at: pane, direction: .left)
+    guard let left = first.paneLayout.activeGroup, left.id != pane else { throw SyncFailure.invalid }
+    first.performPaneAction(.selectTab(kept))
+    let split = first.paneLayout.tree
     let text = "다른 공간에 쓴 메모"
     editor.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
     let selection = editor.selectedRange()
-    // Switch before autosave. The departing store must finish sending the final edit.
-    guard window.isDocumentEdited else { throw SyncFailure.invalid }
+    // Select a foreign document before autosave. The hidden tab must finish sending its edit.
+    guard window.isDocumentEdited, first.paneLayout.previewTabID == nil else { throw SyncFailure.invalid }
 
     // Collapse the previous workspace first, so expanding it must fetch a fresh preview.
     if let root = visibleExplorerSpace(tree, id: home), tree.isItemExpanded(root) {
         try activateExplorerRow(tree, row: tree.row(forItem: root))
     }
     try await selectDocument(home, homeDoc)
-    for _ in 0..<200 {
-        if try previousStore.pendingSync() == nil { break }
-        try await Task.sleep(for: .milliseconds(25))
+    guard let preview = first.paneLayout.previewTabID, let homeEditor = first.editor,
+          first.paneLayout.activePane == pane, first.paneLayout.activeTab?.id == preview,
+          first.paneLayout.tabIDs == [left.active, kept, preview],
+          first.paneLayout.tree == split, first.paneLayout.group(left.id) == left,
+          first.panes.contents[kept]?.editor === editor else {
+        throw WorkspaceIssue("다른 공간의 문서를 미리 볼 때 기존 탭이나 분할 배치가 바뀌었습니다.")
     }
-    guard try previousStore.pendingSync() == nil,
-          try previousStore.load(doc).rows.first?.content.first?.text == text else {
-        throw WorkspaceIssue("전환 직전 입력한 내용이 이전 공간에 저장·전송되지 않았습니다.")
+    try await eventuallyShared("숨은 탭에 입력한 본문 저장과 전송") {
+        try previousStore.load(doc).rows.first?.content.first?.text == text && previousStore.pendingSync() == nil
     }
-    guard first.editor?.string == originalText else { throw WorkspaceIssue("기본 공간 본문이 바뀌었습니다.") }
+    guard homeEditor.string == originalText else { throw WorkspaceIssue("기본 공간 본문이 바뀌었습니다.") }
     try await selectDocument(second, doc)
-    guard first.editor?.string == text, first.editor?.selectedRange() == selection else {
+    guard first.paneLayout.activeTab?.id == kept, first.paneLayout.previewTabID == preview,
+          first.paneLayout.tabIDs == [left.active, kept, preview], first.store === previousStore,
+          first.editor?.string == text, first.editor?.selectedRange() == selection else {
         throw WorkspaceIssue("두 번째 공간의 편집 내용과 선택 위치가 복원되지 않았습니다.")
     }
 
     guard first.editor === editor else { throw SyncFailure.invalid }
     editor.undo(nil)
-    guard editor.string.isEmpty && original.string == originalText else {
+    guard editor.string.isEmpty && homeEditor.string == originalText else {
         throw WorkspaceIssue("실행 취소가 다른 워크스페이스에 적용되었습니다.")
     }
     editor.redo(nil)
@@ -161,6 +167,54 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
         throw WorkspaceIssue("이름 변경이 탐색기와 편집 창에 함께 반영되지 않았습니다.")
     }
 
+    // Edit the foreign preview, then let its autosave finish while the other space is active.
+    first.performPaneAction(.selectTab(preview))
+    let homeStore = first.store
+    let editedText = "개인 기록"
+    homeEditor.insertText(editedText, replacementRange: NSRange(location: 0, length: originalText.utf16.count))
+    guard first.remoteID == home, first.paneLayout.previewTabID == nil,
+          first.paneLayout.activeTab?.id == preview else {
+        throw WorkspaceIssue("다른 공간의 임시 탭을 편집해도 일반 탭으로 남지 않았습니다.")
+    }
+    first.performPaneAction(.selectTab(kept))
+    try await eventuallyShared("개인 공간의 숨은 탭 자동 저장과 전송") {
+        try homeStore.load(homeDoc).rows.first?.content.first?.text == editedText && homeStore.pendingSync() == nil
+    }
+    first.performPaneAction(.selectTab(preview))
+    homeEditor.undo(nil)
+    guard homeEditor.string == originalText, editor.string == text else { throw SyncFailure.invalid }
+    first.performPaneAction(.closeTab(preview))
+    try await eventuallyShared("마지막 탭을 닫을 때 저장한 변경 전송") {
+        try homeStore.pendingSync() == nil && homeStore.load(homeDoc).rows.first?.content.first?.text == originalText
+    }
+    try first.openSidebarDocument(draft.id, keepOpen: false)
+    guard let temporary = first.paneLayout.previewTabID, temporary != preview,
+          first.paneLayout.tabIDs == [left.active, kept, temporary] else {
+        throw WorkspaceIssue("활성 패널에서 임시 탭을 열 때 기존 탭이 바뀌었습니다.")
+    }
+    try await selectDocument(home, homeDoc, doubleClick: true)
+    guard let regular = first.paneLayout.activeTab?.id, regular != temporary,
+          first.paneLayout.tabIDs == [left.active, kept, regular],
+          first.paneLayout.tree == split, first.paneLayout.group(left.id) == left,
+          let choice = visibleExplorerSpace(tree, id: second)?.choice else {
+        throw WorkspaceIssue("다른 공간 문서를 두 번 누르자 탭이 중복되거나 분할이 바뀌었습니다.")
+    }
+    first.performPaneAction(.selectTab(kept))
+    guard first.editor === editor, first.store === previousStore else { throw SyncFailure.invalid }
+    first.performPaneAction(.selectTab(regular))
+    guard first.currentID == homeDoc, first.remoteID == home else { throw SyncFailure.invalid }
+
+    await perform(.open(choice))
+    try verifyWindow(second)
+    guard first.paneLayout.tree == split, first.paneLayout.tabIDs == [left.active, kept] else {
+        throw WorkspaceIssue("워크스페이스 열기에서 해당 공간의 탭과 분할만 복원하지 못했습니다.")
+    }
+    first.performPaneAction(.closeTab(left.active))
+    guard first.currentID == doc, first.paneLayout.tabIDs == [kept] else { throw SyncFailure.invalid }
+
+    try await eventuallyShared("기본 공간의 탐색기 목록 다시 읽기") {
+        visibleExplorerSpace(tree, id: home)?.items[homeDoc] != nil
+    }
     guard let target = visibleExplorerSpace(tree, id: home)?.items[homeDoc] else { throw SyncFailure.invalid }
     let menu = sidebar.contextMenu(row: tree.row(forItem: target))
     let pin = menu.indexOfItem(withTitle: "즐겨찾기에 추가")
@@ -177,74 +231,14 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
     first.togglePin(.document(homeDoc))
     try await checkPreviewNameEntry(application, owner: first, destination: second)
 
-    first.quickMove(nil)
-    let find = first.panel.find
-    let input = find.search.input
-    // Changing the query invalidates a first result queued behind a workspace operation.
-    let gate = AsyncStream<Void>.makeStream()
-    defer { gate.continuation.finish() }
-    application.runOperation { _ in
-        for await _ in gate.stream {}
-    }
-    input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
-    try await waitForFind { find.list.selected?.item.id.workspaceID == second }
-    input.doCommand(by: enter)
-    try await waitForFind { first.finding.opening != nil }
-    input.selectAll(nil)
-    input.insertText(originalText, replacementRange: NSRange(location: NSNotFound, length: 0))
-    gate.continuation.finish()
-    await application.operation?.value
-    try await waitForFind { find.list.selected?.item.id.workspaceID == home && first.finding.opening == nil }
+    try await checkWorkspaceExplorerFind(application, owner: first, workspace: second, document: doc, text: text)
     try verifyWindow(home)
-
-    // A new selection cancels a pending Return. Only the last Return should open a workspace.
-    input.selectAll(nil)
-    input.insertText("메모", replacementRange: NSRange(location: NSNotFound, length: 0))
-    try await waitForFind { find.list.items.count == 2 && !first.finding.isLoading && first.finding.opening == nil }
-    guard let row = find.list.items.firstIndex(where: { $0.item.id.workspaceID == second }),
-          first.remoteID == home else { throw SyncFailure.invalid }
-    let forward = row == 1 ? #selector(NSResponder.moveDown(_:)) : #selector(NSResponder.moveUp(_:))
-    let back = row == 1 ? #selector(NSResponder.moveUp(_:)) : #selector(NSResponder.moveDown(_:))
-    if find.list.selectedRow == row { input.doCommand(by: back) }
-    guard find.list.selected?.item.id.workspaceID == home else { throw SyncFailure.invalid }
-    input.setSelectedRange(NSRange(location: 1, length: 0))
-    input.doCommand(by: forward)
-    guard first.finding.opening == nil, first.remoteID == home else { throw SyncFailure.invalid }
-    input.doCommand(by: enter)
-    guard first.finding.opening != nil else { throw SyncFailure.invalid }
-    input.doCommand(by: back)
-    guard first.finding.opening == nil else { throw SyncFailure.invalid }
-    input.doCommand(by: forward)
-    input.doCommand(by: enter)
-    try await waitForFind { first.remoteID == second && first.finding.opening == nil }
-    try verifyWindow(second)
-    guard find.list.selected?.item.id.documentID == doc, first.currentID == doc,
-          first.editor?.findRanges == [(text as NSString).range(of: "메모")],
-          window.firstResponder === input, input.string == "메모",
-          input.selectedRange() == NSRange(location: 1, length: 0) else {
-        let state = "목록 \(find.list.selected?.item.id.documentID == doc), 본문 \(first.currentID == doc), " +
-            "강조 \(String(describing: first.editor?.findRanges)), 입력 포커스 \(window.firstResponder === input), " +
-            "검색어 \(input.string == "메모"), 선택 범위 \(input.selectedRange())"
-        throw WorkspaceIssue("검색 결과를 연 뒤 일치 위치나 검색 입력 위치를 유지하지 못했습니다. \(state)")
-    }
-    input.doCommand(by: back)
-    input.doCommand(by: enter)
-    try await waitForFind { first.remoteID == home && first.finding.opening == nil }
+    try await checkPendingExplorerFind(application, owner: first, workspace: second, document: doc, text: text)
     try verifyWindow(home)
-    input.doCommand(by: forward)
-    input.doCommand(by: enter)
-    guard first.finding.opening != nil else { throw SyncFailure.invalid }
-    input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
-    await application.operation?.value
-    try verifyWindow(home)
-    guard !first.panel.isSearching, window.firstResponder === first.editor else { throw SyncFailure.invalid }
-
-    try await jumpToFindResult(text, in: second)
-    try await jumpToFindResult(originalText, in: home)
-    first.panel.cancel()
     await perform(.moveToTrash(renamed))
     try verifyWindow(home)
-    guard visibleExplorerSpace(tree, id: second) == nil, let deleted = library.trash.first(where: { $0.id == second }) else {
+    guard visibleExplorerSpace(tree, id: second) == nil, first.paneLayout.tabs.count == 1,
+          first.currentID == homeDoc, let deleted = library.trash.first(where: { $0.id == second }) else {
         throw WorkspaceIssue("휴지통으로 옮긴 공간이 여전히 탐색기에 있습니다.")
     }
     await perform(.restore(deleted))
@@ -263,7 +257,7 @@ func checkWorkspaceExplorer(_ application: WorkspaceApplication, first: Workspac
     guard tree.row(forItem: other) < 0, sidebar.selection?.id == homeDoc else {
         throw WorkspaceIssue("조직을 삭제한 뒤 탐색기 목록이나 현재 문서 선택이 잘못됐습니다.")
     }
-    print("AppKit 단일 창에서 여러 조직 펼침, 조직 간 문서 전환, 이름 변경과 휴지통 복원 통과")
+    print("AppKit 단일 창에서 여러 조직 펼침, 공간 간 탭·분할 유지, 검색·저장, 이름 변경과 휴지통 복원 통과")
 }
 
 @MainActor

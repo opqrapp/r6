@@ -89,8 +89,24 @@ func checkFindSync() async throws {
           hit.item.id.documentID == document.id, hit.occurrence == 1 else { throw SyncFailure.invalid }
     window.stopFinding()
     let opened = try await library.openChoice(choice)
+    guard let initial = window.paneLayout.activeTab?.id, let editor = window.editor else { throw SyncFailure.invalid }
+    window.keepTab(initial)
+    let space = PaneWorkspace(opened, name: choice.name)
+    try window.openDocument(document.id, in: space, preview: true)
+    guard let preview = window.paneLayout.previewTabID, window.paneLayout.tabIDs == [initial, preview],
+          try window.revealFindHit(hit), window.paneLayout.previewTabID == nil,
+          window.editor?.findRanges == [NSRange(location: 8, length: 2)] else {
+        throw WorkspaceIssue("다른 공간의 검색 결과를 열 때 기존 탭이나 두 번째 일치 위치를 잃었습니다.")
+    }
+    window.performPaneAction(.selectTab(initial))
+    guard window.store === current.store, window.editor === editor,
+          window.paneLayout.tabIDs == [initial, preview] else {
+        throw WorkspaceIssue("검색 결과에서 원래 탭으로 돌아오며 편집기나 탭이 바뀌었습니다.")
+    }
+
+    // Only an explicit workspace switch restores the destination's own layout.
     try window.changeWorkspace(to: opened, entry: document, name: choice.name, leaving: {}, configure: {})
-    guard try window.revealFindHit(hit), window.currentID == document.id,
+    guard window.paneLayout.tabIDs == [preview], try window.revealFindHit(hit), window.currentID == document.id,
           window.editor?.findRanges == [NSRange(location: 8, length: 2)] else {
         throw WorkspaceIssue("미열람 공간으로 전환한 뒤 두 번째 구절을 찾지 못했습니다.")
     }
