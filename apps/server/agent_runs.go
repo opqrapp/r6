@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json/v2"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -24,6 +25,21 @@ func (s *server) runWorkspace(w http.ResponseWriter, r *http.Request) (catalog.W
 	return ws, true
 }
 
+// Hold the sharing lock through the workspace query so an edit cannot
+// replace the directory between reading the revisions and using them.
+func (s *server) runRevisions(r *http.Request, org string) (string, error) {
+	agents, err := s.availableAgents(r.Context(), current(r), org)
+	if err != nil {
+		return "", err
+	}
+	revisions := make(map[string]string, len(agents))
+	for _, a := range agents {
+		revisions[a.ID] = a.Revision
+	}
+	data, err := json.Marshal(revisions)
+	return string(data), err
+}
+
 func (s *server) agentRuns(w http.ResponseWriter, r *http.Request) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	doc, thread := q.Get("document"), q.Get("thread")
@@ -43,7 +59,13 @@ func (s *server) agentRuns(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer db.Close()
-	runs, err := comments.ListRuns(r.Context(), db, current(r), doc, thread)
+	var runs []comments.Run
+	s.workspaceWrites.RLock()
+	revisions, err := s.runRevisions(r, ws.OrganizationID)
+	if err == nil {
+		runs, err = comments.ListRuns(r.Context(), db, current(r), doc, thread, revisions)
+	}
+	s.workspaceWrites.RUnlock()
 	if err != nil {
 		readFault(w, r, err)
 		return
@@ -77,7 +99,11 @@ func (s *server) retryAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer db.Close()
-	if err := comments.RetryRun(r.Context(), db, current(r), id); err != nil {
+	revisions, err := s.runRevisions(r, ws.OrganizationID)
+	if err == nil {
+		err = comments.RetryRun(r.Context(), db, current(r), id, revisions)
+	}
+	if err != nil {
 		fault(w, err)
 		return
 	}

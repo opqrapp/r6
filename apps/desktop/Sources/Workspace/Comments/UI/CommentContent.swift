@@ -54,7 +54,7 @@ struct CommentContent {
                                         ranges: ranges)
                 if !ranges.isEmpty { panel.matchedRow = view }
                 content.append(view)
-                content += activity.rows(for: message)
+                content += activity.rows(for: message, in: thread, members: members)
             }
             if let warning = activity.warning { content.append(warning) }
             if thread.deleted && owner.canComment && readError == nil {

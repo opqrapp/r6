@@ -99,7 +99,11 @@ func (p Post) Validate() error {
 	if p.Deleted != nil && (!*p.Deleted || p.TargetID == nil) {
 		return ErrInvalid
 	}
-	if len(p.AgentRevisions) > 0 && (len(p.AgentRevisions) > 16 || len(p.MentionRanges) == 0 && p.TargetID == nil) {
+	if len(p.Mentions) > 16 {
+		return ErrTooLarge
+	}
+	if len(p.AgentRevisions) > len(p.Mentions) ||
+		(len(p.AgentRevisions) > 0 && len(p.MentionRanges) == 0 && p.TargetID == nil) {
 		return ErrInvalid
 	}
 	for id, revision := range p.AgentRevisions {
@@ -113,7 +117,7 @@ func (p Post) Validate() error {
 		}
 		return nil
 	}
-	if len(p.Body) > maxText || len(p.Mentions) > 16 {
+	if len(p.Body) > maxText {
 		return ErrTooLarge
 	}
 	if strings.TrimFunc(p.Body, commentSpace) == "" || !validText(p.Body) {

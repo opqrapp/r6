@@ -203,12 +203,13 @@ func (s *server) completeAgent(ctx context.Context, actor, org, id, revision, in
 		_, _, err := load()
 		return err
 	}
-	text, err := s.agentModels.Reply(ctx, org, a, sealed, input, read, check)
-	if err != nil {
-		return "", err
+	text, replyErr := s.agentModels.Reply(ctx, org, a, sealed, input, read, check)
+	// A revoked request must stay cancelled even when the model also failed.
+	if replyErr != nil && task == nil {
+		return "", replyErr
 	}
 	if err := check(); err != nil {
 		return "", err
 	}
-	return text, nil
+	return text, replyErr
 }

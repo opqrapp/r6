@@ -82,6 +82,9 @@ func (r Run) Discussion(ctx context.Context, tx *sql.Tx) (Discussion, error) {
 			for !utf8.RuneStart(body[remaining]) {
 				remaining--
 			}
+			if remaining == 0 {
+				break
+			}
 			body = body[:remaining]
 		}
 		d.History = append(d.History, Message{people[id], body})
