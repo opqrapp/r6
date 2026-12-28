@@ -33,17 +33,9 @@ extension OutlineEditor {
             return
         }
         if placingCaretByClick, target != old, !typing, layer.bounds.height > 0 {
-            // A second click takes over at the visible position, even during the stretch.
             placingCaretByClick = false
-            let visible = clicking || !active.isEmpty ? layer.presentation() : nil
-            let start = visible?.position ?? old
-            let delta = CGPoint(x: start.x - target.x, y: start.y - target.y)
-            let height = layer.bounds.height
-            let startHeight = visible?.frame.height ?? height
-            let animation = clickMotion(from: delta, scale: startHeight / height,
-                                        height: height, anchorY: layer.anchorPoint.y)
             for key in active { layer.removeAnimation(forKey: key) }
-            layer.add(animation, forKey: clickKey)
+            layer.add(clickStretch(height: layer.bounds.height, anchorY: layer.anchorPoint.y), forKey: clickKey)
             return
         }
         if clicking, target != old || typing || event?.type == .keyDown {
@@ -68,26 +60,26 @@ extension OutlineEditor {
     }
 }
 
-private func clickMotion(from offset: CGPoint, scale: CGFloat, height: CGFloat, anchorY: CGFloat) -> CAAnimationGroup {
+private func clickStretch(height: CGFloat, anchorY: CGFloat) -> CAAnimationGroup {
     let peak: CGFloat = 1.2
     // Scale around the visual center without changing TextKit's own anchor or frame.
     let correction = CGPoint(x: 0, y: (anchorY - 0.5) * height * (peak - 1))
     let position = CAKeyframeAnimation(keyPath: "position")
     position.isAdditive = true
-    position.values = [offset, .zero, correction, correction, .zero] as [CGPoint]
+    position.values = [.zero, correction, correction, .zero] as [CGPoint]
     let stretch = CAKeyframeAnimation(keyPath: "transform.scale.y")
-    stretch.values = [scale, 1, peak, peak, 1] as [CGFloat]
+    stretch.values = [1, peak, peak, 1] as [CGFloat]
 
-    // Move, stretch, hold, then return to the normal height.
+    // Stretch, hold, then return to the normal height.
     let group = CAAnimationGroup()
-    group.duration = 0.420
+    group.duration = 0.300
     group.timingFunction = CAMediaTimingFunction(name: .linear)
-    let times = [0.0, 0.120, 0.220, 0.290, group.duration].map { NSNumber(value: $0 / group.duration) }
+    let times = [0.0, 0.100, 0.170, group.duration].map { NSNumber(value: $0 / group.duration) }
     let ease = CAMediaTimingFunction(name: .easeInEaseOut)
     for animation in [position, stretch] {
         animation.duration = group.duration
         animation.keyTimes = times
-        animation.timingFunctions = Array(repeating: ease, count: 4)
+        animation.timingFunctions = Array(repeating: ease, count: 3)
     }
     group.animations = [position, stretch]
     return group
