@@ -215,7 +215,8 @@ private let sample = "가나다라마바사아자차카타파하"
     window.setContentSize(NSSize(width: 380, height: 220))
     try load()
     settle(0.01)
-    try loadRows([16, 16, 16, 1, 16].map { (0, String(repeating: "가", count: $0)) })
+    // The first wrap now makes the document scrollable even in a tall window.
+    try loadRows([(0, String(repeating: "가", count: 16))])
     view.moveToEndOfDocument(nil)
     view.moveLeft(nil)
     settle(0.01)

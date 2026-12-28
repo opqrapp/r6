@@ -223,11 +223,12 @@ extension OutlineEditor {
             } else if lines.last?.start == storage.length {
                 repairTrailingBlank()
             } else if suffix == 0, !typing || before.start == 0,
-                      visibleRect.maxY >= bounds.maxY - textContainerInset.height {
-                // Measure the final paragraph before AppKit sizes the scroll view. A stale
-                // height can hide the caret while wrapping or toggling the scrollbar.
+                      visibleRect.maxY >= textBottom {
+                // A stale height can hide the caret while wrapping or toggling the scrollbar.
                 textLayoutManager?.textViewportLayoutController.layoutViewport()
             }
+            // In-place typing can wrap or unwrap without going through finishLayout.
+            needsLayout = true
         } else {
             let selected = inputRange(selectedRange(), in: storage)
             composition.pending = nil
