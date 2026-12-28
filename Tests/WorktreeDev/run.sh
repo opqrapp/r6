@@ -108,8 +108,8 @@ expect_rejection copy_desktop_resources rejected invalid
 test ! -e rejected
 
 build=./script/build_and_run.sh
-dev="$PWD/dist/dev/파도파도 Dev.app"
-sync="$PWD/dist/dev-sync/파도파도 Dev Sync.app"
+dev="$PWD/dist/dev/PadoPado Dev.app"
+sync="$PWD/dist/dev-sync/PadoPado Dev Sync.app"
 expect_rejection "$build" --build --with-sync
 expect_rejection "$build" --stop
 mkdir -p "$dev/Contents/Resources"
@@ -117,8 +117,8 @@ cp apps/desktop/Resources/Brand/AppIcon.icns "$dev/Contents/Resources/"
 touch "$dev/Contents/Resources/Logo.png" "$dev/Contents/Resources/Prism.js" "$dev/Contents/Resources/Prism-LICENSE.txt"
 "$build" --build
 [[ $(value "$dev" CFBundleIdentifier) == com.opqrapp.r6.dev ]]
-[[ $(value "$dev" CFBundleName) == "파도파도 Dev" ]]
-[[ $(value "$dev" CFBundleDisplayName) == "파도파도 Dev" ]]
+[[ $(value "$dev" CFBundleName) == "PadoPado Dev" ]]
+[[ $(value "$dev" CFBundleDisplayName) == "PadoPado Dev" ]]
 check_english_name "$dev" "PadoPado Dev"
 check_dev_icon "$dev"
 [[ ! -e "$dev/Contents/Resources/Logo.png" ]]
@@ -159,12 +159,12 @@ expect_rejection "$build" --with-sync --stop
 "$build" --build
 id="com.opqrapp.r6.dev.$(cat first/r6-dev-id)"
 [[ $(value "$dev" CFBundleIdentifier) == "$id" ]]
-[[ $(value "$dev" CFBundleName) == "파도파도 Dev · ${PWD##*/}" ]]
+[[ $(value "$dev" CFBundleName) == "PadoPado Dev · ${PWD##*/}" ]]
 [[ -f "$dev/Contents/Helpers/r6-sync-server" ]]
 "$build" --with-sync --build
 [[ $(value "$sync" CFBundleIdentifier) == "$id.sync" ]]
 [[ $(value "$sync" CFBundleURLTypes.0.CFBundleURLSchemes.0) != $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes.0) ]]
-[[ $(value "$sync" CFBundleName) == "파도파도 Dev Sync · ${PWD##*/}" ]]
+[[ $(value "$sync" CFBundleName) == "PadoPado Dev Sync · ${PWD##*/}" ]]
 check_english_name "$dev" "PadoPado Dev · ${PWD##*/}"
 check_english_name "$sync" "PadoPado Dev Sync · ${PWD##*/}"
 [[ $(tail -n 2 signed) == "$sync/Contents/Helpers/r6-sync-server"$'\n'"$sync" ]]
@@ -181,7 +181,7 @@ done
 # Launch Services can decompose Hangul in both the checkout and the app name.
 cat > bin/ps <<'EOF'
 #!/bin/bash
-echo "  41 $PWD/other/dist/dev/파도파도 Dev.app/Contents/MacOS/r6"
+echo "  41 $PWD/other/dist/dev/PadoPado Dev.app/Contents/MacOS/r6"
 for app in dist/*/*.app; do
   [[ -f "$app/active" ]] || continue
   echo "  42 $PWD/$app/Contents/MacOS/r6" | iconv -f UTF-8 -t UTF-8-MAC
@@ -189,13 +189,14 @@ for app in dist/*/*.app; do
 done
 EOF
 chmod +x bin/ps
-demo="dist/demo/파도파도 Collaboration Demo.app"
+demo="dist/demo/PadoPado Collaboration Demo.app"
 legacy="$PWD/dist/dev/r6 Dev.app"
-mkdir -p "$demo" "$legacy"
+korean="$PWD/dist/dev/파도파도 Dev.app"
+mkdir -p "$demo" "$legacy" "$korean"
 source ./script/dev_worktree.sh
 demo_id="com.opqrapp.r6.dev.$(worktree_dev_id demo).sync"
 [[ "$demo_id" != "$id.sync" && "$demo_id" == "com.opqrapp.r6.dev.$(worktree_dev_id demo).sync" ]]
-touch "$dev/active" "$legacy/active" "$sync/active" "$demo/active"
+touch "$dev/active" "$korean/active" "$legacy/active" "$sync/active" "$demo/active"
 source ./script/stop_app.sh
 [[ $(binary_pids "$dev/Contents/MacOS/r6") == 42 ]]
 [[ $(binary_pids "$dev/Contents/Helpers/r6-sync-server") == 43 ]]
@@ -221,7 +222,7 @@ FAIL_VERIFY=true "$build" --verify || status=$?
 [[ ! -e terminated && ! -e repository/r6-dev-id ]]
 [[ $(value "$dev" CFBundleIdentifier) == "$id" && $(value "$sync" CFBundleIdentifier) == "$id.sync" ]]
 "$build" --stop > stopped
-[[ $(cat terminated) == "$dev"$'\n'"$legacy"$'\n'"$sync"$'\n'"$demo" ]]
+[[ $(cat terminated) == "$dev"$'\n'"$korean"$'\n'"$legacy"$'\n'"$sync"$'\n'"$demo" ]]
 grep -Fxq "$HOME/Library/Application Support/$demo_id" stopped
 grep -Fxq "$HOME/Library/Application Support/$id" stopped
 grep -Fxq "$HOME/Library/Application Support/$id.sync" stopped

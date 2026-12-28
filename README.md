@@ -26,7 +26,7 @@
 
 ## macOS 앱 설치
 
-[GitHub Releases](https://github.com/opqrapp/r6/releases)에서 **Desktop release**가 완료된 버전의 `.pkg`를 열어 설치합니다. 정식과 베타 모두 `/Applications/파도파도.app`에 설치됩니다. **설정 → 앱 → 업데이트 및 서버**에서 베타 구독과 동기화 서버를 따로 선택하세요. 기존 **r6 Beta**의 전용 사본과 로그인 정보는 그대로 남습니다. [설치·업데이트 및 릴리스 발행](docs/desktop-release.md)을 참고하세요.
+[GitHub Releases](https://github.com/opqrapp/r6/releases)에서 **Desktop release**가 완료된 버전의 `.pkg`를 열어 설치합니다. 정식과 베타 모두 `/Applications/PadoPado.app`에 설치됩니다. **설정 → 앱 → 업데이트 및 서버**에서 베타 구독과 동기화 서버를 따로 선택하세요. 기존 **r6 Beta**의 전용 사본과 로그인 정보는 그대로 남습니다. [설치·업데이트 및 릴리스 발행](docs/desktop-release.md)을 참고하세요.
 
 ## macOS 앱 실행
 
@@ -41,13 +41,13 @@ Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Swift 6
 
 Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으로 최적화를 끄고 최대 8개 작업을 병렬로 실행합니다. 다음 빌드부터는 `.build/swift/`의 결과물을 재사용해 변경의 영향을 받는 파일만 다시 컴파일합니다. Blood 코어는 기존처럼 최적화해서 빌드합니다.
 
-로컬 실행 스크립트는 **파도파도 Dev**만 빌드합니다. 같은 체크아웃에서 같은 모드로 실행한 개발 앱에만 정상 종료를 요청합니다. 이전 이름으로 실행 중인 개발 앱도 포함합니다. 저장 확인 창이 뜨면 응답한 뒤 다시 실행하세요. 개발 앱에는 자동 업데이트가 없습니다. 베타와 정식은 [GitHub Releases](https://github.com/opqrapp/r6/releases)에서 설치합니다.
+로컬 실행 스크립트는 **PadoPado Dev**만 빌드합니다. 같은 체크아웃에서 같은 모드로 실행한 개발 앱에만 정상 종료를 요청합니다. 이전 이름으로 실행 중인 개발 앱도 포함합니다. 저장 확인 창이 뜨면 응답한 뒤 다시 실행하세요. 개발 앱에는 자동 업데이트가 없습니다. 베타와 정식은 [GitHub Releases](https://github.com/opqrapp/r6/releases)에서 설치합니다.
 
 | 앱 | 빌드 및 실행 | 앱 위치 | 기본 동기화 서버 |
 | --- | --- | --- | --- |
-| 파도파도 Dev (원본 체크아웃) | `./script/build_and_run.sh` | `dist/dev/파도파도 Dev.app` | `http://127.0.0.1:8787` |
-| 파도파도 Dev · 워크트리명 | `./script/build_and_run.sh` | `dist/dev/파도파도 Dev.app` | 전용 개발 계정으로 로컬 편집 |
-| 파도파도 Dev Sync · 워크트리명 | `./script/build_and_run.sh --with-sync` | `dist/dev-sync/파도파도 Dev Sync.app` | 앱이 실행한 전용 서버 |
+| PadoPado Dev (원본 체크아웃) | `./script/build_and_run.sh` | `dist/dev/PadoPado Dev.app` | `http://127.0.0.1:8787` |
+| PadoPado Dev · 워크트리명 | `./script/build_and_run.sh` | `dist/dev/PadoPado Dev.app` | 전용 개발 계정으로 로컬 편집 |
+| PadoPado Dev Sync · 워크트리명 | `./script/build_and_run.sh --with-sync` | `dist/dev-sync/PadoPado Dev Sync.app` | 앱이 실행한 전용 서버 |
 
 빌드만 하려면 `--build`를 추가합니다. [앱별 데이터와 서버 운영](docs/sync-environments.md)에서 Google 인증과 배포·백업 방법을 확인하세요.
 

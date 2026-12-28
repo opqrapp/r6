@@ -147,7 +147,7 @@ def prepare(tag, number, releases, beta_tag=""):
     if build != number or (ASSETS / SUMS).read_text(encoding="ascii") != manifest:
         raise SystemExit("릴리스의 빌드 번호 또는 ZIP, PKG 체크섬이 다릅니다.")
 
-    # Never change the legacy beta feed. Both opt-in and stable now install 파도파도.app.
+    # Never change the legacy beta feed. Both opt-in and stable now install PadoPado.app.
     latest = latest_releases(releases)
     feeds = {"preview": data}
     if beta:

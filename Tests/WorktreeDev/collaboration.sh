@@ -7,7 +7,7 @@ if [[ $linked_dev != true ]]; then
   echo "추가 워크트리에서 실행하세요." >&2
   exit 1
 fi
-bundle="$PWD/dist/demo/파도파도 Collaboration Demo.app"
+bundle="$PWD/dist/demo/PadoPado Collaboration Demo.app"
 contents="$bundle/Contents"
 source ./script/stop_app.sh
 stop_app "$bundle"

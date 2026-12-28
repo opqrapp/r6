@@ -137,7 +137,7 @@ def sign(tag, number, beta_tag=""):
         archive = Path(directory) / archive_name(tag)
         feed = Path(directory) / FEED
         if channel == "beta":
-            app = RELEASE / "파도파도.app"
+            app = RELEASE / "PadoPado.app"
             subprocess.run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", app, archive],
                            check=True)
             verify_archive(archive, app.name)

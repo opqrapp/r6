@@ -12,7 +12,7 @@ fail() {
 tag=$1
 build=$2
 version=$(python3 -c 'import sys; from script.desktop.verify import build_version; print(build_version(sys.argv[1]))' "$tag")
-name=파도파도
+name=PadoPado
 release=${tag#desktop-v}
 identifier="com.opqrapp.r6.prod"
 staged="dist/release/$name.staged"
@@ -77,14 +77,12 @@ ditto -c -k --sequesterRsrc --keepParent "$app" "$stage/app.zip"
 notarize "$stage/app.zip" "$app"
 spctl --assess --type execute --verbose=4 "$app"
 
-# Install only 파도파도.app. Preserve any existing r6 Beta.app. Never follow another copy outside /Applications.
+# Install only PadoPado.app. Preserve any existing r6 Beta.app. Never follow another copy outside /Applications.
 mkdir "$stage/payload"
-# pkgbuild looks up Korean parent directories in decomposed form when writing its BOM.
-payload_app=$(printf '%s.app' "$name" | iconv -f UTF-8 -t UTF-8-MAC)
-ditto "$app" "$stage/payload/$payload_app"
+ditto "$app" "$stage/payload/$name.app"
 cat > "$stage/components.plist" <<PLIST
 <plist version="1.0"><array><dict>
-  <key>RootRelativeBundlePath</key><string>$payload_app</string>
+  <key>RootRelativeBundlePath</key><string>$name.app</string>
   <key>BundleIsRelocatable</key><false/>
   <key>BundleIsVersionChecked</key><true/>
   <key>BundleHasStrictIdentifier</key><true/>

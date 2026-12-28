@@ -41,14 +41,14 @@ fi
 
 source ./script/stop_app.sh
 
-name="파도파도 Dev"
+name="PadoPado Dev"
 identifier="com.opqrapp.r6.dev"
 bundle="$PWD/dist/dev/$name.app"
 sync_bundle="$PWD/dist/dev-sync/$name Sync.app"
 if [[ $mode == --stop ]]; then
   stop_app "$bundle"
   stop_app "$sync_bundle"
-  stop_app "$PWD/dist/demo/파도파도 Collaboration Demo.app"
+  stop_app "$PWD/dist/demo/PadoPado Collaboration Demo.app"
   if [[ -f "$dev_git_dir/r6-demo-id" ]]; then
     printf '보존한 데모 데이터 위치\n%s\n' "$HOME/Library/Application Support/$identifier.$(worktree_dev_id demo).sync"
   fi

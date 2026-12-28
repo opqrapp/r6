@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import unicodedata
 import unittest
 from xml.etree import ElementTree
 
@@ -74,10 +73,10 @@ class AppleSigning(unittest.TestCase):
                         APPLE_API_KEY_FILE=str(key), APPLE_API_KEY_ID="TEST", APPLE_API_ISSUER_ID="TEST")
 
     def sign(self, tag="desktop-v1.2.3-beta.2", build="42", staged=True, version="1.2.3", **env):
-        contents = self.assets.parent / "파도파도.staged/Contents"
+        contents = self.assets.parent / "PadoPado.staged/Contents"
         contents.mkdir(parents=True, exist_ok=True)
         info = dict(R6StagedBuild=staged, CFBundleIdentifier="com.opqrapp.r6.prod",
-                    CFBundleName="파도파도", CFBundleDisplayName="파도파도",
+                    CFBundleName="PadoPado", CFBundleDisplayName="PadoPado",
                     R6ReleaseVersion=version,
                     CFBundleShortVersionString="1.2.3", CFBundleVersion="42", CFBundlePackageType="APPL")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
@@ -87,7 +86,7 @@ class AppleSigning(unittest.TestCase):
         return result
 
     def test_sign_inside_out_and_package_only_the_stapled_production_app(self):
-        name = "파도파도.app"
+        name = "PadoPado.app"
         result = self.sign()
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
@@ -111,7 +110,7 @@ class AppleSigning(unittest.TestCase):
         for rule in ["bundle-version", "strict-identifier", "upgrade-bundle"]:
             self.assertEqual(info.find(f"{rule}/bundle").get("id"), "com.opqrapp.r6.prod")
         payload = expanded / "Payload"
-        self.assertEqual([unicodedata.normalize("NFC", app.name) for app in payload.iterdir()], [name])
+        self.assertEqual(list(payload.iterdir()), [payload / name])
         self.assertTrue((payload / name / "Contents/ticket").is_file())
         for parent in (payload, self.assets.parent):
             plist = plistlib.loads((parent / name / "Contents/Info.plist").read_bytes())

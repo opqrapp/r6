@@ -34,7 +34,7 @@ reject desktop-v1.2.3-beta.1 1 invalid
 [[ ! -e dist ]]
 
 check_bundle() {
-  local name=파도파도 tag=desktop-v1.2.3-beta.1
+  local name=PadoPado tag=desktop-v1.2.3-beta.1
   SPARKLE_PUBLIC_KEY="$key" python3 script/desktop/package.py build "$tag" 42
   local staged="dist/release/$name.staged"
   [[ -d "$staged" && ! -e "dist/release/$name.app" ]]
@@ -107,7 +107,7 @@ PY
 check_bundle
 [[ -s dist/release/assets/preview.xml && ! -e dist/release/assets/appcast.xml ]]
 mv dist/release/assets dist/release/beta
-mv "dist/release/파도파도.app" "unused.app"
+mv "dist/release/PadoPado.app" "unused.app"
 beta=desktop-v1.2.3-beta.1
 prod=desktop-v1.2.3
 promote() {

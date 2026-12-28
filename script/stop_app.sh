@@ -34,8 +34,10 @@ stop_app_at_path() {
 
 # Previous builds share the same worktree data and helper server.
 stop_app() {
-  local name="${1##*/}" legacy
-  legacy="${1%/*}/r6${name#파도파도}"
+  local name="${1##*/}" prefix legacy
   stop_app_at_path "$1"
-  if [[ -d "$legacy" ]]; then stop_app_at_path "$legacy"; fi
+  for prefix in 파도파도 r6; do
+    legacy="${1%/*}/$prefix${name#PadoPado}"
+    if [[ -d "$legacy" ]]; then stop_app_at_path "$legacy"; fi
+  done
 }
