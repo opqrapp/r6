@@ -16,9 +16,16 @@ func checkPaneTabLabels() throws {
     let owner = WorkspaceWindow(store: store)
     let window = owner.window!
     defer { window.close() }
+    let toolbar = owner.paneView.toolbar
+    let star = toolbar.star
+    precondition(!star.isEnabled && star.toolTip == "즐겨찾기에 추가")
     try owner.start()
     window.setContentSize(CGSize(width: 1_260, height: 760))
     window.contentView?.layoutSubtreeIfNeeded()
+    // AppKit includes the button's focus ring outside its alignment rectangle.
+    let button = toolbar.convert(star.alignmentRect(forFrame: star.frame), from: star.superview)
+    precondition(abs(button.width - 26) <= 0.5 && abs(button.height - 26) <= 0.5, "\(button)")
+    precondition(abs(button.maxX - (toolbar.bounds.maxX - 10)) <= 0.5)
     try owner.openSidebarDocument(a.id, keepOpen: false)
     let first = owner.paneLayout.activeTab!
     let header = owner.paneView.tabs[first.id]!
@@ -46,6 +53,8 @@ func checkPaneTabLabels() throws {
     precondition(header.title.stringValue == a.name && header.toolTip == owner.path(a))
     owner.editor!.allowsMotion = false
     owner.editor!.focus(on: 1)
+    precondition(star.isEnabled && star.toolTip == "가격 가지를 즐겨찾기에 추가")
+    precondition(star.accessibilityLabel() == star.toolTip)
     precondition(header.title.lineBreakMode == .byTruncatingTail)
     precondition(header.title.stringValue == a.name && header.toolTip?.hasSuffix(" › 가격") == true)
 
@@ -54,6 +63,7 @@ func checkPaneTabLabels() throws {
     precondition(owner.paneLayout.tabIDs == [first.id] && owner.editor === editor)
     owner.editor!.insertText("판매 ", replacementRange: NSRange(location: 0, length: 0))
     try owner.saveCurrent()
+    precondition(star.toolTip == "판매 가격 가지를 즐겨찾기에 추가")
     precondition(header.title.stringValue == a.name)
     precondition(header.accessibilityLabel()?.contains(owner.path(a) + " › 판매 가격") == true)
 
@@ -92,6 +102,7 @@ func checkPaneTabLabels() throws {
     precondition(header.accessibilityLabel()?.contains("저장 실패") == false)
     precondition(moved.toolTip?.contains("저장 실패") == true)
     precondition(owner.paneView.toolbar.list.toolTip?.contains("저장 실패") == true)
+    precondition(star.toolTip == "판매 가격 가지를 즐겨찾기에 추가")
     precondition(header.title.stringValue == singleTitle && header.title.frame == singleFrame)
     owner.saves.failures[b.id] = nil
     owner.updateStatus()
@@ -109,6 +120,8 @@ func checkPaneTabLabels() throws {
     splitMenu.performActionForItem(at: detach)
     let child = owner.detachedWindows.first!
     precondition(child.paneLayout.activeTab == layout.activeTab && child.editor === editor)
+    precondition(child.paneView.toolbar.star.toolTip == "판매 가격 가지를 즐겨찾기에 추가")
+    precondition(star.toolTip == "회의록 문서를 즐겨찾기에 추가")
     let rejoin = child.paneView.tabs[first.id]!.menu(for: click)!
     rejoin.update()
     let attach = rejoin.indexOfItem(withTitle: "탭을 주 창으로 이동")
@@ -147,17 +160,24 @@ private func checkMixedTabPaths() throws {
     try owner.openDocument(note.id, in: space, preview: true)
     let b = owner.paneLayout.activeTab!.id
     let tabs = owner.paneView.tabs
-    precondition(tabs[a]?.title.stringValue == "기획  ›  회의록")
-    precondition(tabs[b]?.title.stringValue == "개발  ›  회의록")
+    let labels = [tabs[a], tabs[b]].compactMap { $0?.title.stringValue }
+    precondition(Set(labels) == ["회의록 · 1", "회의록 · 2"])
+    precondition(tabs[a]?.toolTip == "기획  ›  회의록")
     precondition(tabs[b]?.toolTip == "개발  ›  회의록 · 임시 탭")
     owner.performPaneAction(.splitTab(b, left, .right))
     let right = owner.paneLayout.activePane!
     precondition(left != right)
-    let tiles = owner.paneView.tiles
-    precondition(tiles[left]?.header.breadcrumb?.star.toolTip == "회의록 문서를 즐겨찾기에서 제거")
-    precondition(tiles[right]?.header.breadcrumb?.star.toolTip == "회의록 문서를 즐겨찾기에 추가")
+    let star = owner.paneView.toolbar.star
+    precondition(star.toolTip == "회의록 문서를 즐겨찾기에 추가")
+    star.performClick(nil)
+    precondition(owner.space === space && space.navigation.pins == [.document(note.id)])
+    precondition(star.toolTip == "회의록 문서를 즐겨찾기에서 제거")
+    star.performClick(nil)
+    precondition(space.navigation.pins.isEmpty && star.toolTip == "회의록 문서를 즐겨찾기에 추가")
 
     owner.activateTab(a)
+    precondition(star.toolTip == "회의록 문서를 즐겨찾기에서 제거")
+    precondition([owner.paneView.tabs[a], owner.paneView.tabs[b]].compactMap { $0?.title.stringValue } == labels)
     try owner.openDocument(other.id, in: space, preview: true)
     let preview = owner.paneLayout.previewTabID!
     owner.activateTab(a)

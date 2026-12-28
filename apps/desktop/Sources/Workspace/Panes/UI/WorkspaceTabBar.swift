@@ -43,7 +43,7 @@ final class WorkspaceTabBar: NSView {
         owner.performPaneAction(action)
     }
 
-    func render(_ group: PaneGroup, in owner: WorkspaceWindow, duplicates: Set<String>) {
+    func render(_ group: PaneGroup, in owner: WorkspaceWindow, duplicates: [UUID: String]) {
         assert(group.id == pane)
         self.owner = owner
         let ids = Set(group.tabs.map(\.id))
@@ -57,7 +57,7 @@ final class WorkspaceTabBar: NSView {
                 tabs[tab.id] = header
                 addSubview(header, positioned: .below, relativeTo: preview)
             }
-            header.showTab(tab, in: owner, duplicates: duplicates)
+            header.showTab(tab, in: owner, duplicateTitle: duplicates[tab.id])
         }
         positionTabs()
     }

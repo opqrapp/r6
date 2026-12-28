@@ -25,9 +25,12 @@ func checkPaneViews() throws {
     editor.allowsMotion = false
     editor.focus(on: 0)
     editor.textLayoutManager?.textViewportLayoutController.layoutViewport()
-    let back = original.convert(editor.visibleRows().first!.backButton!, from: editor)
-    precondition(back.minY >= original.header.frame.maxY)
-    editor.focusOutRow(nil)
+    let handle = original.convert(editor.visibleRows().first!.handle, from: editor)
+    precondition(handle.minY >= original.header.frame.maxY)
+    let root = original.header.breadcrumb!.root
+    precondition(!root.isHiddenOrHasHiddenAncestor && editor.focusID != nil)
+    root.performClick(nil)
+    precondition(root.isHidden && editor.focusID == nil)
     precondition(host.tabs.values.first?.toolTip == title + " · 임시 탭")
     let strip = host.toolbar
     let tab = owner.paneLayout.activeTab!.id
@@ -107,7 +110,7 @@ func checkPaneViews() throws {
     }
     try owner.openInPane(next.id, at: a, direction: .right)
     let b = owner.paneLayout.activePane!
-    precondition(a != b && !original.header.title.isHidden && first.superview === original)
+    precondition(a != b && !original.header.isHidden && first.superview === original)
     precondition(window.firstResponder === owner.editor && host.tiles[b]?.isHidden == false)
     let rightTile = host.tiles[b]!
     let existing = owner.editor
@@ -128,7 +131,7 @@ func checkPaneViews() throws {
     owner.performPaneAction(.nextTab(true))
     precondition(owner.editor === existing && owner.paneLayout.activePane == b)
     precondition(editor.window === window && first.superview === original)
-    precondition(rightTile.header.title.stringValue == next.name)
+    precondition(rightTile.header.title.stringValue.isEmpty && rightTile.header.toolTip == next.name)
     owner.performPaneAction(.closeTab(thirdTab))
     precondition(owner.editor === existing && owner.paneLayout.groups.count == 2)
     let line = host.subviews.compactMap { $0 as? PaneDividerView }.first!
@@ -270,7 +273,7 @@ private func checkPaneButtons(in tile: PaneTile, single: Bool = false) -> PaneBu
     precondition(root.hitTest(point) === comments)
     checkTabBarButtons(tile.tabBar)
     precondition(!tile.header.subviews.contains { $0 is NSButton })
-    precondition(!tile.header.title.isHiddenOrHasHiddenAncestor)
+    precondition(tile.header.breadcrumb?.root.isHidden == true)
     precondition(tile.header.singlePane == single && tile.header.breadcrumb?.isHidden == false)
     let tab = tile.tabBar.tabs.values.first!
     let buttons = tab.subviews.compactMap { $0 as? PaneButton }

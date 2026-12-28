@@ -36,11 +36,12 @@ final class WorkspacePaneView: NSView {
     // A saved edit can rename another view's ancestors. Pins also affect document roots.
     func refreshNavigation() {
         guard let owner else { return }
+        toolbar.updateStar(in: owner)
         let focused = owner.paneLayout.tabs.filter { owner.panes.contents[$0.id]?.editor.focusID != nil }
         if !focused.isEmpty {
-            let duplicates = owner.ambiguousTabNames()
+            let duplicates = owner.duplicateTabTitles()
             let headers = tabs
-            for tab in focused { headers[tab.id]?.showTab(tab, in: owner, duplicates: duplicates) }
+            for tab in focused { headers[tab.id]?.showTab(tab, in: owner, duplicateTitle: duplicates[tab.id]) }
         }
         for tile in tiles.values { tile.refreshPath(in: owner) }
     }
@@ -52,11 +53,12 @@ final class WorkspacePaneView: NSView {
             let group = model.group(id)
             tile.detachUnlessShowing(group.flatMap { owner.paneScroll($0.active) })
             guard group == nil else { continue }
+            tile.tabBar.removeFromSuperview()
             tile.removeFromSuperview()
             tiles[id] = nil
         }
         toolbar.render(in: owner)
-        let duplicates = owner.ambiguousTabNames()
+        let duplicates = owner.duplicateTabTitles()
         for group in model.groups {
             guard let scroll = owner.paneScroll(group.active) else { continue }
             let tile = tiles[group.id] ?? PaneTile(group.id, in: self)

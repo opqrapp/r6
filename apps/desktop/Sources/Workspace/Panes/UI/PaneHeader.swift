@@ -71,9 +71,9 @@ final class PaneHeader: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    func showTab(_ tab: PaneTab, in owner: WorkspaceWindow, duplicates: Set<String> = []) {
+    func showTab(_ tab: PaneTab, in owner: WorkspaceWindow, duplicateTitle: String?) {
         assert(isTab && tab.id == id)
-        let label = PaneTabLabel(id, in: owner, duplicates: duplicates)
+        let label = PaneTabLabel(id, in: owner, duplicateTitle: duplicateTitle)
         let group = owner.paneLayout.group(for: id)
         let preview = group?.previewTabID == id
         tabDescription = label.path
@@ -125,8 +125,10 @@ final class PaneHeader: NSView {
             title.frame = frame.title
         } else if let breadcrumb {
             let leading = OutlineEditor.horizontalInset
-            breadcrumb.frame = CGRect(x: leading, y: 0, width: max(0, bounds.width - leading - 5),
-                                      height: bounds.height)
+            // Match the editor's inset below the path with the same gap above it.
+            let gap = OutlineEditor.workspaceVerticalInset
+            breadcrumb.frame = CGRect(x: leading, y: gap, width: max(0, bounds.width - leading - 5),
+                                      height: max(0, bounds.height - gap))
         }
     }
 

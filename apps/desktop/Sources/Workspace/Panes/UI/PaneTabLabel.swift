@@ -1,18 +1,34 @@
 import AppKit
 
 extension WorkspaceWindow {
-    func ambiguousTabNames() -> Set<String> {
-        var seen = Set<String>()
-        var duplicates = Set<String>()
+    // A tab in the title bar may need a folder or a number, but never the workspace name.
+    func duplicateTabTitles() -> [UUID: String] {
+        var byName = [String: [UUID]]()
         for tab in paneLayout.tabs {
             guard let content = panes.contents[tab.id], let name = content.space.names[content.session.id] else { continue }
-            if !seen.insert(name).inserted { duplicates.insert(name) }
+            byName[name, default: []].append(tab.id)
         }
-        return duplicates
+        var paths = [String: [String: [UUID]]]()
+        for ids in byName.values where ids.count > 1 {
+            for id in ids {
+                guard let content = panes.contents[id] else { continue }
+                let path = content.space.byID.navigationPath(content.session.id)
+                paths[path, default: [:]][content.space.store.id, default: []].append(id)
+            }
+        }
+        // Splits of the same document share a number, independent of the active tab or tab order.
+        var titles = [UUID: String]()
+        for (path, spaces) in paths {
+            for (index, space) in spaces.keys.sorted().enumerated() {
+                let title = spaces.count > 1 ? "\(path) · \(index + 1)" : path
+                for id in spaces[space] ?? [] { titles[id] = title }
+            }
+        }
+        return titles
     }
 
     func panePath(_ id: UUID) -> String {
-        PaneTabLabel(id, in: self, duplicates: []).path
+        PaneTabLabel(id, in: self).path
     }
 
     fileprivate func pathPrefix(for space: PaneWorkspace) -> String {
@@ -34,7 +50,7 @@ struct PaneTabLabel {
     let path: String
     let lineBreak: NSLineBreakMode
 
-    init(_ pane: UUID, in owner: WorkspaceWindow, duplicates: Set<String>) {
+    init(_ pane: UUID, in owner: WorkspaceWindow, duplicateTitle: String? = nil) {
         let content = owner.panes.contents[pane]
         let space = content?.space ?? owner.space
         let document = content?.session.id
@@ -42,11 +58,9 @@ struct PaneTabLabel {
         let location = space.byID.navigationPath(document)
         let branch = content?.editor.focusedWorkspaceRow?.navigationTitle
         let suffix = branch.map { " › " + $0 } ?? ""
-        let ambiguous = duplicates.contains(name)
-        let full = owner.pathPrefix(for: space) + (location.isEmpty ? name : location)
-        title = ambiguous ? full : name
-        path = full + suffix
-        lineBreak = ambiguous ? .byTruncatingMiddle : .byTruncatingTail
+        title = duplicateTitle ?? name
+        path = owner.pathPrefix(for: space) + (location.isEmpty ? name : location) + suffix
+        lineBreak = duplicateTitle == nil ? .byTruncatingTail : .byTruncatingMiddle
     }
 }
 
