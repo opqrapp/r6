@@ -39,14 +39,13 @@ final class SidebarPanelHeader: NSView {
         switch mode {
         case .pins: actions = [panel.locate, panel.shares, panel.refresh]
         case .favorites: actions = [panel.favorites.toggle]
-        case .search: actions = panel.find.header.sidebarActions
         case .organizations: actions = panel.organizations.sidebarActions
-        case .comments, .settings: actions = []
+        case .search, .comments, .settings: actions = []
         }
         super.init(frame: .zero)
         for view in [grip, restore, close] { addSubview(view) }
         for action in actions {
-            if mode != .search && mode != .organizations {
+            if mode != .organizations {
                 action.setFrameSize(NSSize(width: 21, height: SidebarColumn.headerHeight))
             }
             addSubview(action)
@@ -69,7 +68,7 @@ final class SidebarPanelHeader: NSView {
 
     override func layout() {
         super.layout()
-        let visible = actions.filter { !$0.isHidden || grip.mode == .search }
+        let visible = actions.filter { !$0.isHidden }
         let reserved = visible.reduce(CGFloat.zero) { $0 + $1.frame.width }
         let start: CGFloat = 5
         close.frame = CGRect(x: bounds.maxX - 26, y: 0, width: 24, height: 24)

@@ -163,10 +163,28 @@ extension WorkspaceWindow {
     }
 
     @objc func quickMove(_ sender: Any?) {
+        guard !panel.search.input.hasMarkedText() else {
+            rail.refresh()
+            return
+        }
         editor?.finishComposition()
-        panel.beginSearch()
-        window?.contentView?.layoutSubtreeIfNeeded()
-        window?.makeFirstResponder(panel.search)
-        panel.search.selectText(nil)
+        if panel.isSearching {
+            dock.focus(.search)
+            rail.search.showSelection(true)
+        } else {
+            panel.beginSearch()
+            window?.contentView?.layoutSubtreeIfNeeded()
+        }
+        let input = panel.search.input
+        if window?.firstResponder !== input { window?.makeFirstResponder(panel.search) }
+        guard window?.firstResponder === input else { return }
+        input.setSelectedRange(NSRange(0..<input.string.utf16.count))
+    }
+
+    @objc func findInCurrentDocument(_ sender: Any?) {
+        guard panel.find.canSearchCurrentDocument, !panel.search.input.hasMarkedText() else { return }
+        quickMove(sender)
+        panel.find.header.currentOnly = true
+        panel.find.queryChanged()
     }
 }
