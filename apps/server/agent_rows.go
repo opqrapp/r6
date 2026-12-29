@@ -87,7 +87,10 @@ func (o *agentOutline) edit(e agents.Edit) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	path := o.path(node)
+	path, err := o.path(node)
+	if err != nil {
+		return "", err
+	}
 	if e.Kind == "update" {
 		delta, err := body.replace(&node.row, o.targets[e.Target], e.Text)
 		if err != nil {
@@ -147,7 +150,11 @@ func (o *agentOutline) place(node *plannedRow, e agents.Edit, branch []*plannedR
 	if slices.Contains(branch, anchor) {
 		return "", errConflict
 	}
-	where := o.path(anchor) + "행 " + body.label()
+	path, err := o.path(anchor)
+	if err != nil {
+		return "", err
+	}
+	where := path + "행 " + body.label()
 	if branch != nil {
 		if err := o.detach(node); err != nil {
 			return "", err

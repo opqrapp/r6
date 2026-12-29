@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json/v2"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -198,5 +199,27 @@ func TestAgentMovePreservesAttachmentAndTextIDs(t *testing.T) {
 	}
 	if err := doc.saveRows(ctx, tx, map[string]bool{digest: false}, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAgentDeletePreviewDistinguishesDeepBranches(t *testing.T) {
+	task, tx := outlineForPlan(t)
+	for root, ref := range []string{"cursor", "r3"} {
+		parent := task.targets[ref].RowID
+		for depth := range 16 {
+			id := uid(100 + root*16 + depth)
+			if _, err := tx.Exec(`INSERT INTO rows(id,document,parent,rank,content)
+				VALUES(?,?,?,'1','[{"type":"text","text":"편집"}]')`, id, task.run.Document, parent); err != nil {
+				t.Fatal(err)
+			}
+			parent = id
+		}
+		task.targets["leaf"] = comments.Segment{RowID: parent}
+		_, removed, preview, err := planAgentRows(t.Context(), tx, task.run.Document, task.targets,
+			[]agents.Edit{{Kind: "delete", Target: "leaf"}})
+		want := fmt.Sprintf("가지 삭제 · %d%s행", root+1, strings.Repeat(".1", 16))
+		if err != nil || !slices.Equal(removed, []string{parent}) || !strings.HasPrefix(preview, want) {
+			t.Errorf("wanted %q for %s, got %q %v %v", want, parent, preview, removed, err)
+		}
 	}
 }

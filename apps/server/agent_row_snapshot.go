@@ -109,16 +109,30 @@ func (o *agentOutline) resolve(ref string) (*plannedRow, agentRowText, error) {
 }
 
 // Number the current path so identical titles are distinguishable in a batch.
-func (o *agentOutline) path(node *plannedRow) string {
+func (o *agentOutline) path(node *plannedRow) (string, error) {
 	var steps []string
-	for node != nil && len(steps) < 16 {
+	var digits int
+	for {
+		if node == nil || len(steps) >= len(o.nodes) {
+			return "", errConflict
+		}
 		parent := node.parentID()
-		steps = append(steps, strconv.Itoa(slices.Index(o.children[parent], node)+1))
+		index := slices.Index(o.children[parent], node)
+		if index < 0 {
+			return "", errConflict
+		}
+		step := strconv.Itoa(index + 1)
+		digits += len(step)
+		// Each previous step adds one separator. Never hide a distinguishing ancestor.
+		if digits+len(steps) > comments.MaxPreview {
+			return "", errTooLarge
+		}
+		steps = append(steps, step)
+		if parent == "" {
+			break
+		}
 		node = o.nodes[parent]
 	}
-	if node != nil {
-		steps = append(steps, "…")
-	}
 	slices.Reverse(steps)
-	return strings.Join(steps, ".")
+	return strings.Join(steps, "."), nil
 }
