@@ -39,12 +39,17 @@ func checkCompletedTasks(in view: OutlineEditor) throws {
     view.toggleTask(at: 0)
     view.setHidesCompletedRows(true)
 
-    // Exercise selection changes and an empty scope during the same run-loop wait.
+    // Exercise selection changes, a hidden child and an empty scope during the same run-loop wait.
     let selected = OutlineEditor(frame: view.frame)
     try selected.loadWorkspace([rows[0], rows[3]])
     selected.setHidesCompletedRows(true)
     selected.toggleTask(at: 0)
     selected.restore(.init(selected.outline.rows[1].id, 0, end: 2))
+    let branch = OutlineEditor(frame: view.frame)
+    try branch.loadWorkspace([rows[0], rows[1], rows[3]])
+    branch.setHidesCompletedRows(true)
+    branch.toggleTask(at: 1)
+    precondition(branch.lines.count == 3 && branch.lines[0].controls.hiddenCompletedChildCount == 0)
     let last = OutlineEditor(frame: view.frame)
     try last.loadWorkspace([rows[0]])
     last.setHidesCompletedRows(true)
@@ -72,10 +77,12 @@ func checkCompletedTasks(in view: OutlineEditor) throws {
     precondition(saved == hidden && hidden[3] == rows[3])
     checkCompletionLayers(in: view, parent: parent, child: child, next: next)
 
-    while (!last.completionScopeIsEmpty || selected.lines.count != 1), ContinuousClock.now < deadline {
+    while (!last.completionScopeIsEmpty || selected.lines.count != 1 || branch.lines.count != 2),
+          ContinuousClock.now < deadline {
         _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
     }
     precondition(last.completionScopeIsEmpty && !last.canEditVisibleRows)
+    precondition(branch.lines.map(\.row) == [0, 2] && branch.lines[0].controls.hiddenCompletedChildCount == 1)
     precondition(selected.string == "메일 쓰기" && selected.selectedRange() == NSRange(location: 0, length: 2))
     view.stopMotion()
     print("완료 항목 표시 유지, 재클릭·실행 취소, 선택과 숨김 보호 통과")

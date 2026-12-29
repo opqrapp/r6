@@ -76,6 +76,51 @@ func checkPointerWhileScrolling() throws {
     precondition(editor.handRects == 0, "스크롤 중 행마다 손 모양 커서 영역을 등록함")
 
     try checkWheelResponse(editor, in: scroll, window: window)
+
+    editor.allowsMotion = false
+    try editor.loadWorkspace([
+        WorkspaceRow(depth: 0, content: [.init(type: .text, text: "부모")]),
+        WorkspaceRow(depth: 1, content: [.init(type: .style, style: .checked), .init(type: .text, text: "완료")]),
+        WorkspaceRow(depth: 1, content: [.init(type: .text, text: "진행 중")])
+    ])
+    editor.setHidesCompletedRows(true)
+    scrollBy(0)
+    let parent = editor.visibleRows()[0]
+    let tip = editor.completionToolTip
+    func waitForTip(on row: RowLayout, hand: Bool) {
+        let deadline = ContinuousClock.now + .seconds(1)
+        var dy: CGFloat = 1
+        // Small movements inside one bullet must not restart the hover delay.
+        while tip.superview == nil, ContinuousClock.now < deadline {
+            checkHand(row.handle, y: row.handle.midY + dy, expected: hand)
+            dy = -dy
+            _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
+        }
+        precondition(tip.superview === editor, "같은 점 위에서 움직이면 완료 개수가 나타나지 않음")
+        precondition(!tip.frame.isEmpty && !tip.frame.intersects(row.hoverCircle))
+        precondition(tip.hitTest(NSPoint(x: tip.frame.midX, y: tip.frame.midY)) == nil)
+    }
+
+    checkHand(parent.handle)
+    precondition(tip.superview == nil, "점에 닿자마자 완료 개수가 나타남")
+    waitForTip(on: parent, hand: true)
+    precondition(tip.text == "완료 항목 1개 숨김")
+    editor.changeStyle(.checked, at: 2)
+    scrollBy(0)
+    precondition(tip.superview === editor && tip.text == "완료 항목 2개 숨김")
+    editor.changeStyle(.unchecked, at: 2)
+    scrollBy(0)
+    checkHand(parent.handle.offsetBy(dx: -15, dy: 0))
+    precondition(tip.superview == nil, "접기 버튼에 완료 개수가 표시됨")
+
+    editor.changeStyle(.checked, at: 2)
+    editor.focus(on: 0)
+    scrollBy(0)
+    waitForTip(on: editor.visibleRows()[0], hand: false)
+    precondition(tip.text == "완료 항목 2개 숨김")
+    editor.setHidesCompletedRows(false)
+    scrollBy(0)
+    precondition(tip.superview == nil)
 }
 
 @MainActor
