@@ -42,6 +42,9 @@ func checkBackgroundAssetImport() async throws {
     let directory = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try files.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: directory) }
+    try checkWorkspaceFileTransfer(directory)
+    try checkExplorerDocumentTransfer(directory)
+    try checkDraftFolderTransfers(directory)
     let url = directory.appendingPathComponent("기록.r6workspace", isDirectory: true)
     let original = directory.appendingPathComponent("견적서.pdf")
     let bytes = Data(repeating: 65, count: (1 << 20) + 3)
