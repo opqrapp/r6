@@ -1,6 +1,7 @@
 import CoreGraphics
 
 func checkSelectionFormatPlacement() {
+    checkRecentRowStyles()
     typealias Placement = SelectionFormatPlacement
     let pane = CGRect(x: 45, y: 10, width: 780, height: 620)
     let first = CGRect(x: 375, y: 360, width: 90, height: 24)
@@ -77,4 +78,22 @@ private func checkSelectionFormatButtons() {
             precondition(right + 4 == menu.base.width)
         }
     }
+}
+
+private func checkRecentRowStyles() {
+    var history = RecentRowStyles()
+    precondition(history.record(.quote, fromMenu: true))
+    precondition(!history.record(.quote, fromMenu: true))
+    precondition(history.record(.heading2, fromMenu: true))
+    precondition(history.displayed == [.heading2, .quote])
+    precondition(history.record(.normal, fromMenu: true))
+    precondition(history.displayed == [.normal, .heading2])
+    // Shortcut clicks defer movement. A subsequent menu choice can reveal that order.
+    precondition(!history.record(.heading2, fromMenu: false))
+    precondition(history.displayed == [.normal, .heading2])
+    precondition(history.record(.heading2, fromMenu: true))
+    precondition(history.displayed == [.heading2, .normal])
+    precondition(!history.record(.normal, fromMenu: false))
+    history.refresh()
+    precondition(history.displayed == [.normal, .heading2])
 }
