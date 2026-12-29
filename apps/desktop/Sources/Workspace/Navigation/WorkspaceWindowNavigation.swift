@@ -163,14 +163,10 @@ extension WorkspaceWindow {
     }
 
     @objc func quickMove(_ sender: Any?) {
-        guard !panel.search.input.hasMarkedText() else {
-            rail.refresh()
-            return
-        }
+        guard !panel.search.input.hasMarkedText() else { return }
         editor?.finishComposition()
         if panel.isSearching {
             dock.focus(.search)
-            rail.search.showSelection(true)
         } else {
             panel.beginSearch()
             window?.contentView?.layoutSubtreeIfNeeded()

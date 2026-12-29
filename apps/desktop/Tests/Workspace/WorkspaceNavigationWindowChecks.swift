@@ -224,7 +224,9 @@ private func checkQuickMove(_ controller: WorkspaceWindow) async throws {
     for selector in [#selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:))] {
         precondition(!search.control(search, textView: field, doCommandBy: selector))
     }
-    precondition(field.hasMarkedText() && panel.isSearching)
+    controller.rail.search.performClick(nil)
+    precondition(field.hasMarkedText() && field.string == "값" && panel.isSearching)
+    precondition(controller.window?.firstResponder === field && controller.rail.search.state == .on)
     precondition(list.items.isEmpty && !controller.finding.active)
     let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                   windowNumber: controller.window!.windowNumber, context: nil, characters: "\u{1b}",

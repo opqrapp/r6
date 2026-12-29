@@ -238,9 +238,10 @@ func checkSidebarPanelDragging() throws {
     checkRight([])
     click(rail.search)
     checkRight(group)
-    click(rail.search)
-    checkRight(group)
     precondition(window.firstResponder === owner.panel.search.input)
+    click(rail.search)
+    checkRight([])
+    precondition(window.firstResponder === editor)
     click(rail.explorer)
     checkRight([.pins])
 

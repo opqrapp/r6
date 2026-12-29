@@ -230,9 +230,23 @@ func checkFindPanel(_ directory: URL) async throws {
     precondition(owner.finding.preview == nil && owner.editor?.findRanges.isEmpty == true)
     precondition(window.firstResponder === input && input.selectedRange() == NSRange(0..<2))
 
+    let committed = owner.paneLayout
+    let savedEditor = owner.editor!
+    let savedSelection = savedEditor.selectedRange()
     type("발표 5")
     try await waitForFind { list.selected?.item.id.documentID == entries[4].id }
     precondition(owner.currentID == entries[4].id && count.stringValue == "1/1")
+    precondition(owner.finding.tabs?.temporary != nil && window.firstResponder === input)
+
+    // Closing the panel releases the temporary tab before returning focus to the committed editor.
+    owner.rail.search.performClick(nil)
+    precondition(!owner.anySidebarVisible && !owner.finding.active && owner.finding.tabs == nil)
+    precondition(owner.paneLayout == committed && owner.editor === savedEditor)
+    precondition(window.firstResponder === savedEditor && savedEditor.selectedRange() == savedSelection)
+    owner.rail.search.performClick(nil)
+    precondition(window.firstResponder === input && input.string == "발표 5")
+    precondition(input.selectedRange() == NSRange(0..<input.string.utf16.count) && find.header.options.wholeWord)
+    try await waitForFind { list.selected?.item.id.documentID == entries[4].id }
     let temporary = owner.paneLayout.activeTab?.id
     precondition(temporary == owner.finding.tabs?.temporary && window.firstResponder === input)
     let matches = list.items
@@ -320,7 +334,7 @@ private func checkGroupedFindPanel(_ owner: WorkspaceWindow) {
     escape()
     check([.pins, .comments])
 
-    // The close button hides the group. The search icon refocuses its field.
+    // The close button and an active search icon both hide the whole group.
     rail.search.performClick(nil)
     let headers = owner.panelHost(.search).subviews.compactMap { $0 as? SidebarPanelHeader }
     let header = headers.first { $0.grip.mode == .search }!
@@ -343,6 +357,10 @@ private func checkGroupedFindPanel(_ owner: WorkspaceWindow) {
     rail.favorites.performClick(nil)
     check([.favorites, .search])
     rail.search.performClick(nil)
+    check([])
+    precondition(window.firstResponder === owner.editor && !owner.temporarilyRevealed)
+    rail.favorites.performClick(nil)
+    owner.quickMove(nil)
     check([.favorites, .search])
     escape()
     check([])
