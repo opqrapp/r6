@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkWorkspaceFind() async throws {
+    try await checkPrivateTabFind()
     let fixture = try SyncServerFixture()
     defer { fixture.cleanUp() }
     #if !R6_RELEASE

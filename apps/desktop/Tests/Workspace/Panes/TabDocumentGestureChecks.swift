@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-func checkTabDocumentGestures() throws {
+func checkTabDocumentGestures() async throws {
     let directory = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -45,28 +45,26 @@ func checkTabDocumentGestures() throws {
     bar.setFrameSize(size)
     bar.positionTabs()
 
-    let initial = owner.paneLayout
-    target.updateAccess(CollaborationAccess(role: .editor, documentID: note.id))
-    bar.addDocument.performClick(nil)
-    precondition(window.subtitle.contains("권한") && owner.paneLayout == initial && owner.store === store)
-    target.updateAccess(CollaborationAccess(role: .editor, documentID: nil))
-    precondition(bar.addDocument.toolTip?.contains("기획") == true)
+    let active = owner.space
+    precondition(bar.addDocument.toolTip?.contains("나만") == true)
     precondition(bar.addDocument.accessibilityLabel() == bar.addDocument.toolTip)
     bar.addDocument.performClick(nil)
     func checkNewTab(_ name: String, count: Int) throws {
         let items = try team.entries()
         let personal = try store.entries()
-        guard let added = owner.activeEntry, let editor = owner.editor,
-              owner.space === target, added.name == name, added.parent == folder.id,
-              items.count == count, personal.count == 1, owner.paneLayout.activePane == lower,
+        guard let session = owner.current, session.isPrivateTab, let editor = owner.editor,
+              owner.activeEntry == nil, owner.space === active, active.names[session.id] == name,
+              items.count == 4, personal.count == 1, active.privateEntries.count == count,
+              owner.paneLayout.activePane == lower,
               owner.paneLayout.activeGroup?.tabs.last == owner.paneLayout.activeTab,
               owner.paneLayout.previewTabID == recent, owner.sidebar.editing == nil,
               editor.string.isEmpty, editor.selectedRange() == NSRange(location: 0, length: 0),
               window.firstResponder === editor else {
-            throw WorkspaceIssue("탭 줄에서 새 문서의 위치, 이름, 일반 탭 또는 본문 커서가 잘못됐습니다.")
+            throw WorkspaceIssue("새 탭의 공간과 표시 이름, 목록 분리 또는 커서가 잘못됐습니다.")
         }
     }
-    try checkNewTab("제목 없음 - 2", count: 5)
+    try checkNewTab("제목 없음 1", count: 1)
+    let firstTab = owner.paneLayout.activeTab!.id
 
     let before = owner.paneLayout
     let point = CGPoint(x: bar.newTabAnchor.midX, y: bar.bounds.midY)
@@ -85,6 +83,44 @@ func checkTabDocumentGestures() throws {
     down(1, at: point)
     precondition(owner.paneLayout == before)
     down(2, at: point)
-    try checkNewTab("제목 없음 - 4", count: 6)
-    print("패널별 새 문서 버튼·여백 더블클릭, 다른 공간의 생성 권한·번호·본문 포커스 통과")
+    try checkNewTab("제목 없음 2", count: 2)
+    let second = owner.current!
+    let editor = second.editor
+    editor.insertText("여름 워크숍", replacementRange: editor.selectedRange())
+    precondition(owner.tabDocumentMenu().item(withTitle: "제목 없음 2 · 여름 워크숍")?.image === PrivateTabIcon.image)
+    precondition(owner.paneView.tabs[owner.paneLayout.activeTab!.id]?.title.stringValue == "제목 없음 2")
+    editor.setSelectedRange(NSRange(location: 0, length: 2))
+    owner.saveWorkspace(nil)
+    guard let form = second.privateForm, let name = form.name else { throw WorkspaceStoreError.invalidEntry }
+    precondition(name.field.stringValue == "여름 워크숍")
+    name.cancel()
+    precondition(second.privateForm == nil && owner.current === second && window.firstResponder === editor)
+    precondition(editor.selectedRange() == NSRange(location: 0, length: 2))
+    let tab = owner.paneLayout.activeTab!.id
+    owner.performPaneAction(.split(lower, .right))
+    precondition(second.hasMultipleViews)
+    owner.performPaneAction(.closeTab(owner.paneLayout.activeTab!.id))
+    precondition(!second.hasMultipleViews && active.isPrivateTab(second.id))
+    owner.performPaneAction(.closeTab(tab))
+    precondition(!active.isPrivateTab(second.id) && owner.closedPanes.isEmpty)
+    owner.activateTab(firstTab)
+    let first = owner.current!
+    let originalEditor = first.editor
+    originalEditor.insertText("워크숍 회의록", replacementRange: originalEditor.selectedRange())
+    originalEditor.setSelectedRange(NSRange(location: 2, length: 0))
+    owner.saveWorkspace(nil)
+    guard let saveName = first.privateForm?.name else { throw WorkspaceStoreError.invalidEntry }
+    saveName.submit()
+    for _ in 0..<100 where first.privateActionPending { try await Task.sleep(for: .milliseconds(10)) }
+    let created = try store.entries().first { $0.id == first.id }
+    precondition(created?.name == "워크숍 회의록" && created?.parent == nil)
+    precondition(owner.current === first && first.editor === originalEditor && !first.isPrivateTab)
+    precondition(owner.paneLayout.activeTab?.id == firstTab && !active.isPrivateTab(first.id))
+    precondition(originalEditor.isEditable && originalEditor.selectedRange() == NSRange(location: 2, length: 0))
+    owner.activateTab(recent)
+    target.updateAccess(CollaborationAccess(role: .viewer, documentID: note.id))
+    bar.addDocument.performClick(nil)
+    precondition(owner.current?.isPrivateTab == true && owner.editor?.isEditable == true)
+    precondition(!owner.canOrganize && !owner.canComment)
+    print("패널별 개인 탭·검색 미리보기 분리·인라인 저장 취소·분할 및 닫기 통과")
 }
