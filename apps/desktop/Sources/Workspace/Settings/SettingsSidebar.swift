@@ -8,7 +8,6 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     let motion = WorkspaceButton(checkboxWithTitle: "편집기 이동 효과", target: nil, action: nil)
     let systemScrollbars = WorkspaceButton(checkboxWithTitle: "macOS 스크롤 막대", target: nil, action: nil)
     let editorFont = SettingsDetailButton("편집기 폰트", symbol: "textformat")
-    let explorer = SettingsDetailButton("사이드바 배치", symbol: "rectangle.split.3x1")
     let sync = SettingsDetailButton("동기화", symbol: "arrow.triangle.2.circlepath")
     private let app = ExplorerHeader(title: "앱")
     let shortcuts = SettingsDetailButton("키보드 단축키", symbol: "keyboard")
@@ -40,13 +39,12 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
         motion.action = #selector(changeCheckbox(_:))
         systemScrollbars.action = #selector(changeCheckbox(_:))
         editorFont.action = #selector(showEditorFont)
-        explorer.action = #selector(showExplorer)
         sync.action = #selector(showSync)
         shortcuts.action = #selector(showShortcuts)
         replacements.action = #selector(showReplacements)
         release.action = #selector(showRelease)
         sections = [(display, [night, motion, systemScrollbars, editorFont]),
-                    (workspace, [explorer, sync]), (app, [shortcuts, replacements, release])]
+                    (workspace, [sync]), (app, [shortcuts, replacements, release])]
         for (header, buttons) in sections {
             header.onToggle = { [weak self, weak header] in
                 guard let self, let header else { return }
@@ -93,27 +91,35 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     }
 
     func refreshSync() {
-        guard panel?.controller?.isPanelVisible(.settings) == true else { return }
-        let hidden = !workspace.expanded || panel?.controller?.syncUI.binding == nil
-        if sync.isHidden != hidden {
-            sync.isHidden = hidden
+        guard let owner = panel?.controller, owner.isPanelVisible(.settings) else { return }
+        let hideWorkspace = owner.syncUI.binding == nil
+        let hideSync = hideWorkspace || !workspace.expanded
+        if workspace.isHidden != hideWorkspace || sync.isHidden != hideSync {
+            workspace.isHidden = hideWorkspace
+            sync.isHidden = hideSync
             needsLayout = true
         }
-        if hidden && anchor === sync { dismissPopover() }
+        if hideSync && anchor === sync { dismissPopover() }
         syncDetails?.refresh()
+    }
+
+    private var visibleSections: [(ExplorerHeader, [NSButton])] {
+        sections.filter { header, _ in !header.isHidden }
     }
 
     override func layout() {
         super.layout()
         let width = bounds.width
-        // Allow all nine controls and three headers in the shortest split panel (246 pt).
-        let compact = bounds.height < 331
+        let visible = visibleSections
+        let rowCount = CGFloat(visible.lazy.flatMap { $0.1 }.filter { !$0.isHidden }.count)
+        let headerHeight = CGFloat(visible.count) * (SidebarLayout.rowHeight + 1)
+        let gaps = CGFloat(visible.count - 1)
+        let compact = bounds.height < 5 + headerHeight + gaps * 7 + rowCount * 27
         let sectionGap: CGFloat = compact ? 1 : 7
         var y: CGFloat = compact ? 3 : 5
-        let rows = sections.lazy.flatMap { $0.1 }.filter { !$0.isHidden }
-        let available = bounds.height - y - 2 * sectionGap - CGFloat(sections.count) * (SidebarLayout.rowHeight + 1)
-        let rowHeight = min(27, max(19, floor(available / max(1, CGFloat(rows.count)))))
-        for (header, buttons) in sections {
+        let available = bounds.height - y - gaps * sectionGap - headerHeight
+        let rowHeight = min(27, max(19, floor(available / max(1, rowCount))))
+        for (header, buttons) in visible {
             header.frame = NSRect(x: 0, y: y, width: width, height: SidebarLayout.rowHeight)
             y = header.frame.maxY + 1
             for button in buttons where !button.isHidden {
@@ -126,7 +132,7 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     }
 
     private var items: [NSView] {
-        sections.flatMap { header, buttons in
+        visibleSections.flatMap { header, buttons in
             [header as NSView] + buttons.filter { !$0.isHidden && $0.isEnabled }
         }
     }
@@ -192,12 +198,6 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
             AppUpdates.shared.checkForUpdates()
         }
         show(body, for: release, focus: body.subscription)
-    }
-
-    @objc private func showExplorer() {
-        guard let owner = panel?.controller else { return }
-        let body = ExplorerSettings(owner: owner)
-        show(body, for: explorer, focus: body.explorer)
     }
 
     @objc func showSync() {

@@ -23,8 +23,11 @@ func checkSettingsSidebar(in directory: URL) throws {
     let settings = owner.panel.settings
     let configure = NSMenuItem(title: "", action: #selector(owner.configureSync(_:)), keyEquivalent: "")
     precondition(settings.sync.isHidden && !owner.validateMenuItem(configure))
-    precondition(settings.explorer.frame.maxY <= settings.bounds.maxY)
-    let header = settings.subviews.compactMap { $0 as? ExplorerHeader }.first!
+    let details = settings.subviews.compactMap { $0 as? SettingsDetailButton }
+    precondition(details == [settings.editorFont, settings.sync, settings.shortcuts, settings.replacements, settings.release])
+    let headers = settings.subviews.compactMap { $0 as? ExplorerHeader }.filter { !$0.isHidden }
+    precondition(headers.map(\.title) == ["화면", "앱"])
+    let header = headers[0]
     header.performClick(nil)
     precondition(window.firstResponder === header && settings.night.isHidden && settings.motion.isHidden)
     precondition(settings.systemScrollbars.isHidden && settings.editorFont.isHidden)
@@ -36,21 +39,21 @@ func checkSettingsSidebar(in directory: URL) throws {
     precondition(settings.shortcuts.target === settings && settings.shortcuts.action != nil)
     precondition(settings.shortcuts.toolTip == DesktopCommand.keyboardShortcuts.current.toolTip)
 
-    func openExplorer(on side: SidebarSide = .right) {
-        settings.explorer.performClick(nil)
-        precondition(settings.explorer.expanded && settings.popover.isShown)
+    func openEditorFont(on side: SidebarSide = .right) {
+        settings.editorFont.performClick(nil)
+        precondition(settings.editorFont.expanded && settings.popover.isShown)
         let detail = settings.popover.contentViewController as! SettingsDetail
-        precondition(detail.body is ExplorerSettings)
+        precondition(detail.body is EditorFontSettings)
         let column = window.convertToScreen(settings.convert(settings.bounds, to: nil))
         let frame = detail.view.window!.convertToScreen(detail.view.convert(detail.view.bounds, to: nil))
         let clear = side == .right ? frame.maxX <= column.minX : frame.minX >= column.maxX
-        precondition(clear, "사이드바 배치가 설정 패널을 가립니다.")
+        precondition(clear, "편집기 폰트 팝오버가 설정 패널을 가립니다.")
     }
 
-    openExplorer()
+    openEditorFont()
     settings.popover.performClose(nil)
-    precondition(window.firstResponder === settings.explorer && !settings.explorer.expanded)
-    checkDetailFocusRing(settings.explorer)
+    precondition(window.firstResponder === settings.editorFont && !settings.editorFont.expanded)
+    checkDetailFocusRing(settings.editorFont)
     settings.release.performClick(nil)
     precondition(settings.release.expanded && settings.popover.isShown)
     let detail = settings.popover.contentViewController as! SettingsDetail
@@ -59,13 +62,13 @@ func checkSettingsSidebar(in directory: URL) throws {
     precondition(!development.check.isEnabled && !development.automatic.isEnabled)
     precondition(settings.release.frame.maxY <= settings.bounds.maxY)
     settings.popover.performClose(nil)
-    openExplorer()
+    openEditorFont()
     checkDisplaySettings(settings, editor: owner.editor!)
-    openExplorer()
+    openEditorFont()
     owner.sidebarItem?.isCollapsed = true
     precondition(!settings.popover.isShown)
     owner.showSettings(nil)
-    openExplorer()
+    openEditorFont()
     owner.rail.explorer.performClick(nil)
     precondition(!settings.popover.isShown && owner.visiblePanel == .pins)
     precondition(owner.currentID == document.id)
@@ -75,12 +78,11 @@ func checkSettingsSidebar(in directory: URL) throws {
     owner.movePanel(.settings, to: .full(.left))
     owner.showSettings(nil)
     precondition(owner.isPanelVisible(.pins) && settings.superview === owner.panelHost(.settings))
-    openExplorer(on: .left)
+    openEditorFont(on: .left)
     settings.cancelOperation(nil)
     precondition(!settings.popover.isShown && owner.isPanelVisible(.settings))
     settings.cancelOperation(nil)
     precondition(!owner.isPanelVisible(.settings) && owner.isPanelVisible(.pins))
-    checkExplorerSettings(owner)
     print("설정 체크박스·좌우 팝오버·접기와 패널 전환·동기화 제어 통과")
 }
 
@@ -198,6 +200,8 @@ private func checkSyncSettings(in directory: URL) throws {
     owner.syncUI.button.performClick(nil)
     let settings = owner.panel.settings
     precondition(owner.visiblePanel == .settings && settings.sync.expanded)
+    let headers = settings.subviews.compactMap { $0 as? ExplorerHeader }.filter { !$0.isHidden }
+    precondition(headers.map(\.title) == ["화면", "워크스페이스", "앱"])
     precondition(settings.release.frame.maxY <= settings.bounds.maxY)
     let detail = settings.popover.contentViewController as! SettingsDetail
     let body = detail.body as! SyncSettings
@@ -209,10 +213,15 @@ private func checkSyncSettings(in directory: URL) throws {
     precondition(!owner.syncUI.paused && body.toggle.title == "동기화 일시 정지")
     owner.toggleSync(nil)
     precondition(owner.syncUI.paused && body.toggle.title == "동기화 재개")
-    settings.explorer.performClick(nil)
-    precondition(!settings.sync.expanded && settings.explorer.expanded)
+    settings.editorFont.performClick(nil)
+    precondition(!settings.sync.expanded && settings.editorFont.expanded)
     owner.configureSync(nil)
-    precondition(settings.sync.expanded && !settings.explorer.expanded)
+    precondition(settings.sync.expanded && !settings.editorFont.expanded)
+    let workspace = headers[1]
+    workspace.performClick(nil)
+    precondition(!workspace.isHidden && settings.sync.isHidden && !settings.popover.isShown)
+    owner.configureSync(nil)
+    precondition(workspace.expanded && !settings.sync.isHidden && settings.sync.expanded)
     owner.syncUI.stop()
     precondition(!((settings.popover.contentViewController as! SettingsDetail).body as! SyncSettings).toggle.isEnabled)
 }
