@@ -127,20 +127,14 @@ func (s *server) accessPrivateTabs(r *http.Request, in tabRequest) (any, error) 
 	if *in.change.Base == 0 {
 		size += privatetabs.ReceiptBytes
 	}
-	release, limit := s.reserveBytes(ctx, ws.OrganizationID, size)
-	// At quota a replacement can still shrink the snapshot. Reserve zero
-	// and let the transaction compare the actual growth with this budget.
-	if errors.Is(limit, errStorage) && *in.change.Base > 0 && size > 0 {
-		size = 0
-		release, limit = s.reserveBytes(ctx, ws.OrganizationID, size)
-	}
+	budget, release, limit := s.reserveRange(ctx, ws.OrganizationID, 0, size)
 	if limit != nil {
 		if !errors.Is(limit, errStorage) {
 			return nil, limit
 		}
-		size = -1 // A lost receipt may be replayed without growing storage.
+		budget = -1 // A lost receipt may be replayed without growing storage.
 	}
-	result, delta, err := scope.Apply(ctx, db, in.id, in.change, size)
+	result, delta, err := scope.Apply(ctx, db, in.id, in.change, budget)
 	if release != nil {
 		release(delta)
 	}

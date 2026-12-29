@@ -45,11 +45,18 @@ func (s *server) reserveWrite(r *http.Request, size int64) (func(int64), error) 
 }
 
 func (s *server) reserveBytes(ctx context.Context, org string, size int64) (func(int64), error) {
+	_, release, err := s.reserveRange(ctx, org, size, size)
+	return release, err
+}
+
+// A replacement can reserve less than its full size if the transaction
+// checks its actual growth against the returned budget before committing.
+func (s *server) reserveRange(ctx context.Context, org string, minimum, size int64) (int64, func(int64), error) {
 	q := &s.quota
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if size < 0 || size > maxAsset {
-		return nil, errTooLarge
+	if minimum < 0 || size < minimum || size > maxAsset {
+		return 0, nil, errTooLarge
 	}
 	if q.usage == nil {
 		q.usage = make(map[string]*usage)
@@ -67,25 +74,32 @@ func (s *server) reserveBytes(ctx context.Context, org string, size int64) (func
 		}
 		used, err := s.countBytes(ctx, org)
 		if err != nil {
-			return nil, err
+			return 0, nil, err
 		}
 		u = &usage{used: used}
 		q.usage[org] = u
 	}
-	if size > maxOrganizationBytes-u.used {
-		return nil, errStorage
+	size = min(size, maxOrganizationBytes-u.used)
+	if size < minimum {
+		return 0, nil, errStorage
 	}
 	var stat syscall.Statfs_t
 	if err := syscall.Statfs(s.root, &stat); err != nil {
-		return nil, err
+		return 0, nil, err
 	}
-	if stat.Bsize <= 0 || uint64(stat.Bavail) <= uint64(minDiskBytes+q.reserved+size)/uint64(stat.Bsize) {
-		return nil, errStorage
+	fits := func(n int64) bool {
+		return stat.Bsize > 0 && uint64(stat.Bavail) > uint64(minDiskBytes+q.reserved+n)/uint64(stat.Bsize)
+	}
+	if !fits(size) {
+		if !fits(minimum) {
+			return 0, nil, errStorage
+		}
+		size = minimum
 	}
 	q.reserved += size
 	u.used += size
 	u.pending++
-	return func(committed int64) {
+	return size, func(committed int64) {
 		q.mu.Lock()
 		defer q.mu.Unlock()
 		q.reserved -= size

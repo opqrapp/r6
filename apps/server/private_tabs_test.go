@@ -253,10 +253,19 @@ func TestPrivateTabFullQuotaAllowsRetryAndClose(t *testing.T) {
 	usage := h.quota.usage[a.PersonalOrganizationID]
 	usage.used = maxOrganizationBytes
 	expect(t, call(h, "POST", path, first), 200)
-	expect(t, call(h, "POST", path, tabChange(1, 1, "write", "longer")), 507)
-	expect(t, call(h, "POST", path, tabChange(1, 1, "write", "ok")), 200)
-	expect(t, call(h, "POST", path, tabChange(1, 2, "close", "")), 200)
-	if usage.used != maxOrganizationBytes-3 || usage.pending != 0 {
+	usage.used = maxOrganizationBytes - 1
+	expect(t, call(h, "POST", path, tabChange(1, 1, "write", "large")), 507)
+	// Replacing three bytes with four requires only the last free byte.
+	grow := tabChange(1, 1, "write", "four")
+	expect(t, call(h, "POST", path, grow), 200)
+	expect(t, call(h, "POST", path, grow), 200)
+	if usage.used != maxOrganizationBytes || usage.pending != 0 || h.quota.reserved != 0 {
+		t.Fatal(usage)
+	}
+	expect(t, call(h, "POST", path, tabChange(1, 2, "write", "longer")), 507)
+	expect(t, call(h, "POST", path, tabChange(1, 2, "write", "ok")), 200)
+	expect(t, call(h, "POST", path, tabChange(1, 3, "close", "")), 200)
+	if usage.used != maxOrganizationBytes-4 || usage.pending != 0 {
 		t.Fatal(usage)
 	}
 }
