@@ -4,7 +4,7 @@ cd -P "$(dirname "$0")/../.."
 mkdir -p .build
 fixture=$(mktemp -d "$PWD/.build/VM 검사.XXXXXXXX")
 trap 'find "$fixture" -depth -delete' EXIT
-mkdir -p "$fixture"/{.build,checks,audit,app,Tests/WorktreeDev,Tests/DesktopCommands,script/ui_vm,apps/desktop}
+mkdir -p "$fixture"/{.build,checks,audit,app,Tests/WorktreeDev,Tests/DesktopCommands,Tests/DesktopUpdates,script/ui_vm,apps/desktop}
 cp script/ui-native "$fixture/script/"
 cp script/ui_vm/{payload,run}.sh "$fixture/script/ui_vm/"
 cp Tests/WorktreeDev/profiles.sh "$fixture/Tests/WorktreeDev/"
@@ -121,7 +121,7 @@ if ./script/ui-native app "$bundle" >>native.log 2>error; then exit 1; fi
 # Exercise the build drivers with fake tools and verify argument and exit status propagation.
 export PATH="$PWD/bin:$PATH"
 for path in bin/{go,python3,xcrun} script/{check_structure,desktop/sign_checks}.sh \
-            Tests/WorktreeDev/{run,sign_checks}.sh Tests/DesktopCommands/run.sh Tests/UIVM/payload.sh; do
+            Tests/WorktreeDev/{run,sign_checks}.sh Tests/{DesktopCommands,DesktopUpdates}/run.sh Tests/UIVM/payload.sh; do
   printf '#!/bin/bash\nexit 0\n' > "$path"
   chmod +x "$path"
 done
