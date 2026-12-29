@@ -85,7 +85,7 @@ final class Outline {
     // The scratch tree owns only the affected rows and their boundary context.
     // Publish a new root only after the entire Blood command has succeeded.
     private func perform(_ op: Edit, _ range: ClosedRange<Int>, _ text: String,
-                         replacing selection: NSRange?, suffix: String) throws -> UInt64 {
+                         replacing selections: [NSRange], suffix: String) throws -> UInt64 {
         let window = rows.window(op, range, text)
         let before = rows.materialize(window)
         let buffer = try OutlineBuffer(before, nextID: nextID)
@@ -103,7 +103,7 @@ final class Outline {
                 throw CocoaError(.fileWriteInapplicableStringEncoding)
             }
         }
-        Row.restoreRuns(from: before, into: &after, editing: local, op: op, replacing: selection)
+        Row.restoreRuns(from: before, into: &after, editing: local, op: op, replacing: selections)
         let allocator = try buffer.nextID()
         guard allocator >= nextID else { throw CocoaError(.coderInvalidValue) }
         func same(_ a: Row, _ b: Row) -> Bool {
@@ -138,7 +138,7 @@ final class Outline {
     }
 
     private func apply(_ op: Edit, _ range: ClosedRange<Int>, _ text: String,
-                       replacing selection: NSRange? = nil, suffix: String = "") throws -> UInt64 {
+                       replacing selections: [NSRange] = [], suffix: String = "") throws -> UInt64 {
         guard range.lowerBound >= 0, range.upperBound < rows.count else { return 0 }
         if op == .up || op == .down {
             guard let (first, middle, last) = rows.siblingSwap(op, range) else { return 0 }
@@ -149,20 +149,25 @@ final class Outline {
         if op == .replace, range.count == 1, !text.utf8.contains(10) {
             let index = range.lowerBound
             var row = rows[index]
-            guard !row.text.utf8.elementsEqual(text.utf8),
+            // A disjoint paste can shift a surviving link even when the text is identical.
+            let sameText = row.text.utf8.elementsEqual(text.utf8)
+            guard !sameText || selections.count > 1,
                   try OutlineBuffer.validate(text: text, style: row.style, language: row.language) else { return 0 }
-            row.runs = row.remappedRuns(to: text, replacing: selection)
+            let runs = row.remappedRuns(to: text, replacing: selections)
+            guard !sameText || runs != row.runs else { return 0 }
+            row.runs = runs
             row.text = text
             replace(index..<(index + 1), with: [row])
             return row.id
         }
-        return try perform(op, range, text, replacing: selection, suffix: suffix)
+        return try perform(op, range, text, replacing: selections, suffix: suffix)
     }
 
     func setText(_ text: String, at index: Int, replacing range: NSRange? = nil) throws {
         guard rows.indices.contains(index) else { throw CocoaError(.coderInvalidValue) }
         guard !rows[index].text.utf8.elementsEqual(text.utf8) else { return }
-        guard !text.utf8.contains(10), try apply(.replace, index...index, text, replacing: range) != 0 else {
+        guard !text.utf8.contains(10),
+              try apply(.replace, index...index, text, replacing: range.map { [$0] } ?? []) != 0 else {
             throw CocoaError(.fileWriteInapplicableStringEncoding)
         }
     }
@@ -202,7 +207,7 @@ final class Outline {
     func editing(_ op: Edit, _ range: ClosedRange<Int>, _ text: String = "",
                  replacing selection: NSRange? = nil) throws -> (Outline, UInt64)? {
         let next = Outline(sharing: self)
-        let focus = try next.apply(op, range, text, replacing: selection)
+        let focus = try next.apply(op, range, text, replacing: selection.map { [$0] } ?? [])
         return focus == 0 ? nil : (next, focus)
     }
 
@@ -254,40 +259,39 @@ final class Outline {
         return (next, ids)
     }
 
-    // Edits cover disjoint rows in document order. Publish only the fully edited copy.
+    typealias Replacement = (rows: ClosedRange<Int>, text: String, selections: [NSRange])
+
     func replacing(_ edits: [(rows: ClosedRange<Int>, text: String)], pasting: Bool = false,
                    suffix: String = "") throws -> (Outline, UInt64)? {
+        try replacing(edits.map { ($0.rows, $0.text, []) }, pasting: pasting, suffix: suffix)
+    }
+
+    // Edits cover disjoint rows in document order. Publish only the fully edited copy.
+    func replacing(_ edits: [Replacement], pasting: Bool = false, suffix: String = "",
+                   splits: [SplitSelection] = []) throws -> (Outline, UInt64)? {
         assert(pasting || suffix.isEmpty)
         let next = Outline(sharing: self)
         var limit = rows.count
         var focus: UInt64 = 0
-        var changed = false
         for index in edits.indices.reversed() {
             let edit = edits[index]
             guard edit.rows.lowerBound >= 0, edit.rows.upperBound < limit else { return nil }
             limit = edit.rows.lowerBound
             let op: Edit = pasting && index == 0 ? .paste : .replace
-            focus = try next.apply(op, edit.rows, edit.text, suffix: op == .paste ? suffix : "")
+            focus = try next.apply(op, edit.rows, edit.text, replacing: edit.selections, suffix: op == .paste ? suffix : "")
             if focus == 0 {
                 guard op == .replace else { return nil }
                 let original = rows[edit.rows].map(\.text).joined(separator: "\n")
                 guard original.utf8.elementsEqual(edit.text.utf8) else { return nil }
                 focus = rows[edit.rows.upperBound].id
-            } else {
-                changed = true
             }
         }
         guard focus != 0 else { return nil }
-        if !changed && suffix.isEmpty { return (self, focus) }
+        for split in splits { try next.restoreSplitRuns(from: self, split) }
+        // A normalized match consumes the selection without registering an empty undo step.
+        if next.unchangedEnds == nil { return (self, focus) }
         if !pasting, edits.count > 1, edits.allSatisfy({ $0.rows.count == 1 && !$0.text.utf8.contains(10) }) {
             next.replacedText = IndexSet(edits.map { $0.rows.lowerBound })
-        }
-        // A normalized match consumes the selection without registering an empty undo step.
-        if pasting, edits.count == 1, rows.count == next.rows.count, let range = edits.first?.rows,
-           rows[range].elementsEqual(next.rows[range], by: {
-               $0.depth == $1.depth && $0.runs == $1.runs && $0.text.utf8.elementsEqual($1.text.utf8)
-           }) {
-            return (self, focus)
         }
         return (next, focus)
     }

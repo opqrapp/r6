@@ -56,12 +56,15 @@ extension OutlineEditor {
             warnMoveOutsideFocus()
             return
         }
-        var edits: [(rows: ClosedRange<Int>, text: String)] = []
+        var edits: [Outline.Replacement] = []
+        var splits: [Outline.SplitSelection] = []
         var deletion = Selection(outline.rows[first.row].id, 0)
         var insertion = following.map { Selection($0, 0) }
         var index = 0
         while index < ranges.count {
             var end = lines[line(at: ranges[index].location)]
+            let group = index
+            let initial = end
             var start = end.row
             var cursor = end.start
             var text = ""
@@ -72,7 +75,7 @@ extension OutlineEditor {
                    inserting || outline.rows[start].style != .code || (edits.isEmpty && parts.count > 1),
                    let split = segment.firstIndex(of: "\u{2028}") {
                     text += segment[..<split]
-                    edits.append((start...(end.row - 1), text))
+                    edits.append((start...(end.row - 1), text, []))
                     start = end.row
                     text = String(segment[segment.index(after: split)...])
                 } else {
@@ -94,7 +97,11 @@ extension OutlineEditor {
             let limit = end.start + outline.rows[end.row].text.utf16.count
             append(sourceText(storage, NSRange(location: cursor, length: limit - cursor)))
             if edits.isEmpty && parts.count > 1 && protectFoldedChildren(of: end) { return }
-            edits.append((start...end.row, text))
+            let selections = ranges[group..<index].map {
+                NSRange(location: $0.location - initial.start, length: $0.length)
+            }
+            if start != initial.row { splits.append((initial.row...end.row, selections)) }
+            edits.append((start...end.row, text, start == initial.row ? selections : []))
         }
         var suffix = ""
         if parts.count > 1 {
@@ -106,7 +113,8 @@ extension OutlineEditor {
         }
         do {
             let base = source ?? outline
-            guard let (edited, id) = try base.replacing(edits, pasting: parts.count > 1, suffix: suffix) else { return }
+            guard let (edited, id) = try base.replacing(edits, pasting: parts.count > 1, suffix: suffix,
+                                                        splits: splits) else { return }
             if hidesCompletedRows, outline.rows.hasChecked, parts.count > 1, edits[0].rows.count > 1 {
                 // A new sibling can take over the first row's hidden children.
                 let next = edited.rows.index(after: first.row)

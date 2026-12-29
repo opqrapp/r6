@@ -36,8 +36,9 @@ extension OutlineEditor {
             committed = replaceParagraphs(from: first.row, before: last.row, prefix: prefix,
                                           value: value, original: before)
         } else {
+            let range = NSRange(location: affected.location - first.start, length: affected.length)
             committed = replaceEndingInCode(from: first.row, through: last.row, prefix: prefix,
-                                            value: value, suffix: suffix, before: before)
+                                            value: value, suffix: suffix, replacing: range, before: before)
         }
         if committed {
             setSelectedRange(selection)

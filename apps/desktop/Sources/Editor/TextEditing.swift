@@ -43,7 +43,8 @@ extension OutlineEditor {
         }
         if a.row != b.row && last.style == .code {
             _ = replaceEndingInCode(from: a.row, through: b.row, prefix: String(first.text[left]),
-                                    value: replacement, suffix: String(last.text[right]))
+                                    value: replacement, suffix: String(last.text[right]),
+                                    replacing: NSRange(location: start, length: range.length))
             return
         }
         let offset = (inserted.count > 1 ? 0 : start) + (inserted.last?.utf16.count ?? 0)

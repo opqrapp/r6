@@ -41,6 +41,9 @@ func checkInlineRuns() throws {
     precondition(joinedLink.rows[0].runs == [run(1, 2, bold), run(3, 1, link)])
     let (pasted, _) = try source.replacing([(0...1, "봄🌷\n\t첫")], pasting: true, suffix: "둘")!
     precondition(pasted.rows.map(\.runs) == [[run(1, 2, bold)], [run(1, 1, link)]])
+    let entire = NSRange(location: 0, length: 7)
+    let (unchangedPaste, _) = try source.replacing([(0...1, "봄🌷소식\n둘", [entire])], pasting: true)!
+    precondition(unchangedPaste === source)
     let (clone, _) = try source.editing(.duplicate, 0...0)!
     precondition(clone.rows.map(\.runs) == [first.runs, first.runs, next.runs])
     let (child, _) = try source.placingBranch(at: 0, .firstChild, target: 1, copy: true)!
@@ -72,6 +75,44 @@ func checkInlineRuns() throws {
     let block = try Outline(preorder: [code])
     let (plain, _) = try block.editing(.replaceParagraphs, 0...0, code.storedText)!
     precondition(plain.rows.map(\.runs) == [[], [run(0, 1, bold)], []])
+
+    let linkedEnd = try Outline(preorder: [Row(id: 1, depth: 0, text: "가🌱가🌱가🌱", runs: [run(6, 3, link)])])
+    let (shortened, _) = try linkedEnd.replacing([(0...0, "가🌱가🌱", [NSRange(location: 0, length: 6)])])!
+    precondition(shortened.rows[0].runs == [run(3, 3, link)])
+    let (expandedRows, _) = try linkedEnd.editing(.split, 0...0, "\n가🌱가🌱가🌱")!
+    let (twoRows, _) = try expandedRows.replacing([(0...1, "\n가🌱", [entire])], pasting: true, suffix: "가🌱")!
+    precondition(twoRows.rows.map(\.runs) == [[], [run(3, 3, link)]])
+
+    let outside = [NSRange(location: 0, length: 1), NSRange(location: 4, length: 1)]
+    let (removed, _) = try source.replacing([(0...0, "🌷소", outside)])!
+    precondition(removed.rows[0].runs == [run(0, 3, bold)])
+    let (inserted, _) = try source.replacing([(0...0, "첫\n둘", outside)], pasting: true, suffix: "🌷소")!
+    precondition(inserted.rows.map(\.runs) == [[], [run(1, 3, bold)], next.runs])
+
+    let linkedMiddle = Row(id: 1, depth: 0, text: "가🌱가🌱가🌱", runs: [run(3, 3, link)])
+    let blockRow = Row(id: 2, depth: 0, text: "가🌱\u{2028}뒤", style: .code, language: "swift")
+    let boundary = try Outline(preorder: [linkedMiddle, blockRow])
+    let edits: [Outline.Replacement] = [(0...0, "가🌱가🌱", []), (1...1, "뒤", [])]
+    let selected = [NSRange(location: 3, length: 7)]
+    let (merge, _) = try boundary.replacing(edits, splits: [(0...1, selected)])!
+    precondition(merge.rows[0].runs.isEmpty && merge.rows[1].language == "swift")
+    let ends = [NSRange(location: 0, length: 3), NSRange(location: 6, length: 4)]
+    let (kept, _) = try boundary.replacing(edits, splits: [(0...1, ends)])!
+    let restored = try Outline(data: kept.data())
+    precondition(restored.rows[0].runs == [run(0, 3, link)] && restored.rows[1].id == blockRow.id)
+
+    // Pasting two copies at the first selection moves the unselected middle copy to the end.
+    let gaps = [NSRange(location: 0, length: 3), NSRange(location: 6, length: 3)]
+    let (shifted, _) = try boundary.replacing([(0...0, linkedMiddle.text, gaps)])!
+    precondition(shifted.rows[0].runs == [run(6, 3, link)] && shifted.change(from: boundary)?.after == 0..<1)
+    precondition(boundary.rows[0].runs == linkedMiddle.runs && boundary.change(from: shifted)?.after == 0..<1)
+    let noMarks = try Outline(preorder: [Row(id: 1, depth: 0, text: linkedMiddle.text)])
+    let (noUndo, _) = try noMarks.replacing([(0...0, linkedMiddle.text, gaps)])!
+    precondition(noUndo === noMarks)
+    let (withHead, _) = try boundary.editing(.split, 0...0, "\n" + linkedMiddle.text)!
+    let across = [NSRange(location: 0, length: 4), NSRange(location: 7, length: 3)]
+    let (moved, _) = try withHead.replacing([(0...1, "\n가🌱가🌱", across)], pasting: true, suffix: "가🌱")!
+    precondition(moved.rows[1].runs == [run(6, 3, link)] && moved.rows[2].language == "swift")
 
     let repeated = try Outline(preorder: [Row(id: 1, depth: 0, text: "가가가", runs: [run(1, 2, link)])])
     try repeated.setText("가가", at: 0, replacing: NSRange(location: 0, length: 1))
