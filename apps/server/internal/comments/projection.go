@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
+	"slices"
 )
 
 func hasAnchorStarts(ctx context.Context, db queryer) (bool, error) {
@@ -112,6 +113,13 @@ func (e *Event) applySnapshot(replacement []byte, visible sql.NullBool, offsets 
 			change.TargetID == nil || *change.TargetID != e.ID || change.DocumentID != e.DocumentID {
 			return errors.New("invalid projected comment edit")
 		}
+		// An edited mention cannot transfer an assignment to another person.
+		if !slices.Equal(e.Mentions, change.Mentions) {
+			e.Assignment = false
+			if e.Anchor != nil {
+				e.Anchor.RowMention = nil
+			}
+		}
 		e.Body, e.Mentions, e.MentionRanges = change.Body, change.Mentions, change.MentionRanges
 		e.AgentRevisions = change.AgentRevisions
 		e.AgentEdits = false
@@ -130,6 +138,7 @@ func (e *Event) applySnapshot(replacement []byte, visible sql.NullBool, offsets 
 	// Keep the conversation available even when the quote itself is gone.
 	if !visible.Bool {
 		e.Anchor.EmptyRow = false
+		e.Anchor.RowMention = nil
 		e.Anchor.Segments = []Segment{{RowID: e.ThreadID, Start: new(int64), Quote: "이전 인용 비공개"}}
 		return nil
 	}
@@ -148,6 +157,10 @@ func (e *Event) applySnapshot(replacement []byte, visible sql.NullBool, offsets 
 		}
 		e.Anchor.Segments[i].Prefix = ""
 		e.Anchor.Segments[i].Suffix = ""
+	}
+	// A moved quote or an edited message may no longer match the original tag.
+	if e.Anchor.RowMention != nil && !e.validRowMention() {
+		e.Anchor.RowMention = nil
 	}
 	return nil
 }
