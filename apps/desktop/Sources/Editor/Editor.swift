@@ -35,7 +35,7 @@ class OutlineEditor: NSTextView {
     var onOpenComment: ((CommentHit) -> Void)?
     weak var selectionTools: SelectionFormatController?
     var resolveAsset: ((String) -> URL?)?
-    var workspaceRowID: String? { workspace?.ids[outline.rows[lines[selectedLines.lowerBound].row].id] }
+    let rowRequests = EditorRowRequests()
 
     private(set) var lines = VisibleLines([
         Line(row: 0, start: 0, controls: .init(parent: false, collapsed: false, focused: false, style: .normal, number: 0))
@@ -61,7 +61,7 @@ class OutlineEditor: NSTextView {
             guard isOutlineMode != oldValue else { return }
             cancelImagePaste("선택이 바뀌어 이미지 붙여넣기를 취소했습니다.")
             selectionTools?.schedule()
-            pageCommand = nil
+            dismissInputCommands()
             selectingUp = nil
             typingEnd = nil
             pendingReplacement = nil
@@ -250,7 +250,7 @@ class OutlineEditor: NSTextView {
     func present(_ new: Outline, at selection: Selection, motion: RowMotion.Change? = nil,
                  scrollToCaret: Bool = true, reuse: ParagraphReuse = .none,
                  refreshing content: WorkspaceContent? = nil) {
-        pageCommand = nil
+        dismissInputCommands()
         rowDrag = nil
         pendingCut = nil
         let transition = motion.flatMap { RowMotion(editor: self, change: $0, previous: rowMotion) }

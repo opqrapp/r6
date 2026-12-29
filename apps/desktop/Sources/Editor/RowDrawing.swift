@@ -70,6 +70,7 @@ extension OutlineEditor {
                        height: row.bottom - row.top).intersection(rect).fill()
             }
         }
+        drawAgentTags(in: rect)
         drawFindMatches(in: rect)
         drawPeerSelections(in: rect)
         commentHighlights.drawUnderlines(in: rect, editor: self)

@@ -123,6 +123,7 @@ extension OutlineEditor {
     // replacement ourselves, AppKit reselects those words using their old length.
     override func insertNewline(_ sender: Any?) {
         guard !completionScopeIsEmpty else { return }
+        if rowRequests.pick() { return }
         if performPageCommand() { return }
         finishComposition()
         if isOutlineMode { newRow(sender); return }

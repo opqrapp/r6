@@ -7,7 +7,7 @@ extension OutlineEditor {
     override func viewDidMoveToWindow() {
         clearImageControls()
         cancelImagePaste()
-        pageCommand = nil
+        dismissInputCommands()
         setHoveredRow(nil)
         rowDrag = nil
         stopMotion()

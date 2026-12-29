@@ -245,9 +245,12 @@ extension OutlineEditor {
         selectionTools?.schedule()
         finishCaretClick()
         // Let TextKit finish a drag or word selection before interpreting a click.
-        if let onOpenComment, singleClick, selectedRanges.count == 1, selectedRange().length == 0,
-           let thread = commentHighlights.thread(at: point, in: self) {
-            onOpenComment(thread)
+        if singleClick, selectedRanges.count == 1, selectedRange().length == 0 {
+            if let onOpenComment, let thread = commentHighlights.thread(at: point, in: self) {
+                onOpenComment(thread)
+            } else {
+                openAgentTag(at: point)
+            }
         }
     }
 
