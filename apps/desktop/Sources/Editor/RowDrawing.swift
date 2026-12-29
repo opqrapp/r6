@@ -77,6 +77,13 @@ extension OutlineEditor {
             }
         }
         drawFindMatches(in: rect)
+        if let range = selectionTools?.linkHighlight, canFollow {
+            NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()
+            enumerateCommentRects(for: range) { segment in
+                if segment.intersects(rect) { segment.intersection(rect).fill() }
+                return segment.minY < rect.maxY
+            }
+        }
         drawPeerSelections(in: rect)
         commentHighlights.drawUnderlines(in: rect, editor: self)
         if let hoveredRow, let grip = hoveredRow.gripRect, rect.intersects(grip) { hoveredRow.drawHover() }

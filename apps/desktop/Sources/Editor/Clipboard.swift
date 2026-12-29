@@ -23,6 +23,9 @@ extension OutlineEditor {
         if item.action == #selector(undo(_:)), isPreparingImagePaste { return true }
         if let enabled = validateImagePaste(item.action) { return enabled }
         if item.action == #selector(editSelectedImage(_:)) { return canEditSelectedImage }
+        if item.action == #selector(editWebLink(_:)) || item.action == #selector(unlinkWebLink(_:)) {
+            return validateWebLinkCommand(item)
+        }
         if !isEditable {
             switch item.action {
             case #selector(undo(_:)), #selector(redo(_:)), #selector(newRow(_:)), #selector(newChild(_:)),

@@ -65,18 +65,18 @@ struct SelectionFormatPlacement {
     private(set) var bar: CGRect
     private(set) var controls: SelectionFormatLayout
     let above: Bool
-    private let area: CGRect
+    private let bounds: CGRect
 
     init?(area: CGRect, target: CGRect, selection: CGRect, canComment: Bool, recentCount: Int, pinned: Self?) {
         let anchor = target.intersection(area)
         guard !anchor.isEmpty, area.width >= 180, area.height >= Self.height else { return nil }
-        self.area = area
+        bounds = area.insetBy(dx: 6, dy: 0)
         let height = Self.height
-        controls = SelectionFormatLayout(available: area.width - 12, canComment: canComment, recentCount: recentCount)
+        controls = SelectionFormatLayout(available: bounds.width, canComment: canComment, recentCount: recentCount)
         let width = controls.width
         // Leave room on the left for shortcuts before the first menu click.
-        let minimumRight = area.minX + 6 + controls.maximumWidth
-        let maximumRight = area.maxX - 6
+        let minimumRight = bounds.minX + controls.maximumWidth
+        let maximumRight = bounds.maxX
         // A heading can make the vertical scroller appear while the menu is open.
         if let pinned, pinned.bar.minY >= area.minY, pinned.bar.maxY <= area.maxY {
             let right = min(maximumRight, max(minimumRight, pinned.bar.maxX))
@@ -100,20 +100,28 @@ struct SelectionFormatPlacement {
     // Keep both the open menu and the toggle stationary while applying a style.
     func replacingRecents(count: Int) -> Self {
         var next = self
-        next.controls = SelectionFormatLayout(available: area.width - 12, canComment: !controls.comment.isEmpty,
+        next.controls = SelectionFormatLayout(available: bounds.width, canComment: !controls.comment.isEmpty,
                                               recentCount: count)
         next.bar.size.width = next.controls.width
         next.bar.origin.x = bar.maxX - next.bar.width
         return next
     }
 
-    func frames(showLinkError: Bool) -> (base: CGRect, error: CGRect) {
-        guard showLinkError else { return (bar, .zero) }
-        let gap = min(2, area.height - bar.height)
-        let height = min(24, area.height - gap - bar.height)
-        let space = above ? area.maxY - bar.maxY : bar.minY - area.minY
+    func frames(showLinkError: Bool, linkWidth: CGFloat? = nil) -> (base: CGRect, error: CGRect) {
+        var base = bar
+        if let linkWidth {
+            let width = min(bounds.width, 760, max(380, linkWidth.rounded(.up)))
+            let left = (bar.midX - width / 2).rounded()
+            base.origin.x = min(bounds.maxX - width, max(bounds.minX, left))
+            base.size.width = width
+            assert(base.width >= bar.width && base.width <= bounds.width)
+        }
+        guard showLinkError else { return (base, .zero) }
+        let gap = min(2, bounds.height - bar.height)
+        let height = min(24, bounds.height - gap - bar.height)
+        let space = above ? bounds.maxY - bar.maxY : bar.minY - bounds.minY
         let move = max(0, height + gap - space)
-        let base = bar.offsetBy(dx: 0, dy: above ? -move : move)
+        base.origin.y += above ? -move : move
         let y = above ? base.maxY + gap : base.minY - gap - height
         return (base, CGRect(x: base.minX, y: y, width: base.width, height: height))
     }

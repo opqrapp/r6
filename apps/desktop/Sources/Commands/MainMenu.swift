@@ -82,6 +82,7 @@ func makeMainMenu(for workspaceApp: WorkspaceApplication, sync: Bool,
     edit.command("edit.editSelectedImage", "이미지 표시 설정…", #selector(OutlineEditor.editSelectedImage(_:)))
     edit.command("모두 선택", #selector(NSText.selectAll(_:)), "a")
     edit.addItem(.separator())
+    edit.addItem(WebLinkCommands.edit.menuItem(action: #selector(OutlineEditor.editWebLink(_:))))
     edit.addCommands(WorkspaceMenuCommand.edit)
 
     let selection = menu("선택")
