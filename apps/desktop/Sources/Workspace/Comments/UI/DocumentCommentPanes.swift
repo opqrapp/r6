@@ -13,9 +13,6 @@ final class DocumentCommentPanes {
         var thread: String?
         var newAnchor: CommentAnchor?
         var inboxMessage: String?
-        var limit = 40
-        var position: CGFloat = 0
-        var resolved = false
     }
 
     init(owner: WorkspaceWindow) {
@@ -28,21 +25,36 @@ final class DocumentCommentPanes {
         return value
     }
 
+    func restore(_ drafts: CommentDrafts, panel: CommentPanel, threads: [CommentThread]) {
+        panel.startAtTop()
+        panel.showsResolved = false
+        guard let reading = current else { return }
+        if let id = reading.thread, threads.contains(where: { $0.id == id && $0.documentID == drafts.document }) {
+            panel.inboxMessage = reading.inboxMessage
+            drafts.show(.thread(id))
+        } else if let anchor = reading.newAnchor, owner.canComment {
+            drafts.show(.new(anchor))
+        }
+    }
+
     func remember(_ tab: UUID?, panel: CommentPanel, screen: CommentScreen) {
         guard let tab, !panel.isHidden, !panel.isPopup else { return }
         expanded[tab]?.thread = screen.threadID
         if case .new(let anchor) = screen { expanded[tab]?.newAnchor = anchor }
         else { expanded[tab]?.newAnchor = nil }
         expanded[tab]?.inboxMessage = panel.inboxMessage
-        expanded[tab]?.limit = panel.limit
-        expanded[tab]?.position = panel.readingPosition
-        expanded[tab]?.resolved = panel.showsResolved
     }
 
     func close(_ tab: UUID?) {
         guard let tab else { return }
         expanded[tab] = nil
-        previews.removeValue(forKey: tab)?.panel.removeFromSuperview()
+        removePreview(tab)
+    }
+
+    private func removePreview(_ tab: UUID) {
+        guard let preview = previews.removeValue(forKey: tab) else { return }
+        preview.panel.endReading()
+        preview.panel.removeFromSuperview()
     }
 
     func expand() {
@@ -50,7 +62,8 @@ final class DocumentCommentPanes {
         expanded[tab] = Reading(document: document)
     }
 
-    func update(_ threads: [CommentThread], panel: CommentPanel, active: UUID?, screen: CommentScreen) {
+    func update(_ threads: [CommentThread], panel: CommentPanel, active: UUID?, drafts: CommentDrafts) {
+        let screen = drafts.screen
         let layout = owner.paneLayout
         let visible = Set(layout.groups.map(\.active))
         let selected = layout.activeTab?.id
@@ -58,14 +71,8 @@ final class DocumentCommentPanes {
                 owner.panes.contents[id]?.session.id != saved.document {
             close(id)
         }
-        for (id, preview) in previews where !visible.contains(id) || id == selected {
-            expanded[id]?.resolved = preview.panel.showsResolved
-            if expanded[id]?.thread == nil && expanded[id]?.newAnchor == nil {
-                expanded[id]?.limit = preview.panel.limit
-                expanded[id]?.position = preview.panel.readingPosition
-            }
-            preview.panel.removeFromSuperview()
-            previews[id] = nil
+        for id in previews.keys where !visible.contains(id) || (id == selected && !panel.isPopup) {
+            removePreview(id)
         }
         for group in layout.groups {
             let id = group.active
@@ -75,26 +82,21 @@ final class DocumentCommentPanes {
             let here = source.filter { $0.documentID == document }
             var anchors = [String: CommentAnchor]()
             for thread in here where !thread.resolved && !thread.deleted { anchors[thread.id] = thread.anchor }
-            tile.showComments(count: anchors.count, expanded: expanded[id] != nil)
+            let draft = drafts.hasDraft(workspace: content.space.store.id, document: document)
+            tile.showComments(count: anchors.count, expanded: expanded[id] != nil, draft: draft)
             let focused = id == selected && id == active
             if focused, case .new(let anchor) = screen { anchors["draft"] = anchor }
             content.editor.setCommentHighlights(anchors, active: focused ? screen.threadID ?? "draft" : nil)
-            guard let reading = expanded[id] else { continue }
+            guard expanded[id] != nil else { continue }
             let host = tile.commentHost
-            if id == selected {
-                if focused && !panel.isPopup { attach(panel, to: host) }
+            // A new selection can use the floating input above an already open list.
+            if id == selected && !panel.isPopup {
+                if focused { attach(panel, to: host) }
             } else {
-                let prior = previews[id]
-                let resolved = id == active ? panel.showsResolved : reading.resolved
-                let preview = prior ?? InactiveComments(owner: owner, tab: id, resolved: resolved)
+                let preview = previews[id] ?? InactiveComments(owner: owner, tab: id)
                 previews[id] = preview
-                let leavingList = id == active && screen == .list
-                if prior == nil { preview.panel.startAtTop(limit: leavingList ? panel.limit : reading.limit) }
                 attach(preview.panel, to: host)
                 preview.show(here)
-                if prior == nil, leavingList || (reading.thread == nil && reading.newAnchor == nil) {
-                    preview.panel.restorePosition(leavingList ? panel.readingPosition : reading.position)
-                }
             }
         }
     }
@@ -114,11 +116,10 @@ private final class InactiveComments: NSObject {
     private let tab: UUID
     private var snapshot: [CommentThread]?
 
-    init(owner: WorkspaceWindow, tab: UUID, resolved: Bool) {
+    init(owner: WorkspaceWindow, tab: UUID) {
         self.owner = owner
         self.tab = tab
         super.init()
-        panel.showsResolved = resolved
         panel.close.target = self
         panel.close.action = #selector(close)
         panel.onShowMore = { [weak self] in self?.render() }

@@ -18,6 +18,7 @@ final class CommentController: NSObject {
     let panel = CommentPanel()
     let shortcut: SelectionFormatController
     private let popup: CommentPopup
+    private lazy var margin = CommentMargin(owner: owner)
     var isDocumentOpen: Bool { panes.current != nil }
     var isPopupOpen: Bool { !panel.isHidden && panel.isPopup }
     var isComposing: Bool { panel.composer.input.hasMarkedText() }
@@ -43,10 +44,15 @@ final class CommentController: NSObject {
         inbox.onOpen = { [weak owner] thread, message in
             owner?.openInboxItem(thread: thread, message: message)
         }
-        panel.composer.onCancel = { [weak self] in self?.back() }
+        panel.composer.onCancel = { [weak self] in
+            guard let self, !panel.collapseReply(in: screen) else { return }
+            back()
+        }
+        popup.onPlacementChange = { [weak self] in self?.render() }
         panel.composer.onSubmit = { [weak self] in self?.send() }
         panel.composer.onMention = { [weak self] in self?.comments.refreshMembers() }
         panel.onRead = { [weak self] in self?.readIfVisible() }
+        panel.onCollapseResolved = { [weak self] in self?.showList() }
         panel.onShowMore = { [weak self] in self?.render() }
         activity.onChange = { [weak self] in
             guard let self else { return }
@@ -69,7 +75,6 @@ final class CommentController: NSObject {
 
     func showDocument() {
         let switched = drafts.workspace != owner.store.id
-        var restore: CGFloat?
         if switched || document != owner.currentID || activeTab != owner.paneLayout.activeTab?.id {
             panes.remember(activeTab, panel: panel, screen: screen)
             if switched {
@@ -79,18 +84,7 @@ final class CommentController: NSObject {
             hide()
             activeTab = owner.paneLayout.activeTab?.id
             drafts.visit(workspace: owner.store.id, document: owner.currentID)
-            panel.startAtTop(limit: panes.current?.limit ?? 40)
-            panel.showsResolved = false
-            if let reading = panes.current {
-                panel.showsResolved = reading.resolved
-                if let id = reading.thread, threads.contains(where: { $0.id == id && $0.documentID == document }) {
-                    panel.inboxMessage = reading.inboxMessage
-                    drafts.show(.thread(id))
-                } else if let anchor = reading.newAnchor, owner.canComment {
-                    drafts.show(.new(anchor))
-                }
-                restore = reading.position
-            }
+            panes.restore(drafts, panel: panel, threads: threads)
         }
         if owner.window?.isKeyWindow == true || owner.paneWindows.count == 1 {
             comments.showDocument(owner.currentID)
@@ -98,8 +92,9 @@ final class CommentController: NSObject {
         shortcut.canComment = owner.canComment
         shortcut.observe(owner.editor, in: owner.detail.body)
         popup.observeEditor()
-        owner.editor?.onOpenComment = { [weak self] id, position in
-            self?.open(id, fromText: true, near: position)
+        owner.editor?.onOpenComment = { [weak self] hit in
+            // Overlapping underlines need the full list so every discussion is reachable.
+            self?.open(hit.id, fromText: !hit.overlaps, near: hit.position)
         }
         if switched {
             changes = .all
@@ -109,7 +104,6 @@ final class CommentController: NSObject {
                 scheduleReload(.all)
             } else { reload() }
         } else { render() }
-        if let restore { panel.restorePosition(restore) }
     }
 
     func editingAccessChanged() {
@@ -117,17 +111,9 @@ final class CommentController: NSObject {
         shortcut.canComment = owner.canComment
         shortcut.reposition()
         if !owner.canComment {
-            let input = panel.composer.input
-            if input.hasMarkedText() { input.unmarkText() }
-            if owner.window?.firstResponder === input { owner.window?.makeFirstResponder(owner.editor) }
-            // Retain private drafts while the conversation remains readable.
-            switch screen {
-            case .new:
-                back()
-                return
-            case .edit(let id, _): drafts.show(.thread(id))
-            case .thread, .list: break
-            }
+            panel.endEditingForReadOnly(returningTo: owner.editor)
+            if case .new = screen { back(); return }
+            if case .edit(let id, _) = screen { drafts.show(.thread(id)) }
         }
         render()
     }
@@ -146,7 +132,7 @@ final class CommentController: NSObject {
     @objc private func readIfVisible() {
         guard owner.finding.tabs == nil, owner.finding.preview == nil,
               isDocumentOpen || isPopupOpen, !panel.isHidden, owner.window?.isKeyWindow == true, panel.atEnd,
-              case .thread(let id) = screen, threads.contains(where: { $0.id == id && $0.unread }) else { return }
+              case .thread(let id) = screen, threads.contains(where: { $0.id == id && panel.showsUnread($0) }) else { return }
         do { try comments.markRead(id) }
         catch { readError = error.localizedDescription }
     }
@@ -180,7 +166,7 @@ final class CommentController: NSObject {
         if next != .list { owner.detail.presence.interact() }
         if screen != next {
             drafts.show(next, initial: initial, discardCurrent: discardCurrent)
-            panel.startAtTop()
+            if panel.isPopup { panel.startAtTop() }
         }
         panel.isHidden = false
         shortcut.dismiss()
@@ -195,27 +181,29 @@ final class CommentController: NSObject {
         owner.window?.contentView?.layoutSubtreeIfNeeded()
         panel.findHit = match
         panel.inboxMessage = message
-        render(scrollToEnd: true, warning: warning)
-        if focus && !panel.composer.isHidden {
-            owner.window?.makeFirstResponder(panel.composer.input)
-        } else {
-            owner.window?.makeFirstResponder(owner.editor?.isHiddenOrHasHiddenAncestor == true ? nil : owner.editor)
-        }
+        render(scrollToEnd: focus && next != .list, warning: warning)
+        panel.focusInput(focus, returningTo: owner.editor)
     }
 
     func toggleDocument() {
         guard document != nil else { return }
-        if isDocumentOpen { close() }
-        else if isPopupOpen { expand() }
+        if isPopupOpen { expand() }
+        else if isDocumentOpen { close() }
         else { showList() }
     }
 
     func showList() {
         guard document != nil else { return }
-        // Keyboard and accessibility presses can bypass the popup's outside-click handler.
         popup.detach()
-        panel.startAtTop()
         display(.list)
+    }
+
+    func reply(to id: String) {
+        guard owner.canComment, !isComposing, isDocumentOpen, !panel.isPopup,
+              owner.currentID == document, owner.store.id == drafts.workspace,
+              threads.contains(where: { $0.id == id && $0.documentID == document && !$0.resolved && !$0.deleted })
+        else { return }
+        display(.thread(id))
     }
 
     func closeInactive(_ id: UUID) {
@@ -226,14 +214,17 @@ final class CommentController: NSObject {
 
     @objc private func expand() {
         guard isPopupOpen else { return }
-        panel.prepareToExpand()
+        let typing = owner.window?.firstResponder === panel.composer.input
+        panel.list.transfer(panel)
         popup.detach()
-        display(screen, match: panel.findHit, message: panel.inboxMessage)
+        display(screen, focus: typing, match: panel.findHit, message: panel.inboxMessage)
+        if !typing && panel.pages.transferred == nil { panel.scrollToSelected() }
     }
 
     private func hide() {
         activity.stop()
-        panel.quote = nil
+        panel.endReading()
+        panel.clearTargets()
         panel.findHit = nil
         panel.inboxMessage = nil
         panel.clearWarning()
@@ -252,11 +243,11 @@ final class CommentController: NSObject {
 
     @objc private func back() {
         if case .edit(let thread, _) = screen {
-            display(.thread(thread), discardCurrent: true)
+            display(.thread(thread), focus: false, discardCurrent: true)
             return
         }
-        if isPopupOpen { close() }
-        else { display(.list) }
+        if isPopupOpen || screen.threadID != nil { close() }
+        else { showList() }
     }
 
     @objc private func retry() {
@@ -266,18 +257,15 @@ final class CommentController: NSObject {
     }
 
     func compose() {
-        guard let editor = owner.editor, let anchor, document != nil else { NSSound.beep(); return }
-        if !isDocumentOpen {
-            // The keyboard command can refer to a selection scrolled out of view.
-            let position = editor.commentPosition(for: anchor)
-            if position == nil { editor.scrollRangeToVisible(editor.selectedRange()) }
-            popup.attach(to: anchor, near: position)
-        }
+        guard let anchor else { NSSound.beep(); return }
         resume(anchor)
     }
 
     func resume(_ anchor: CommentAnchor) {
-        guard owner.canComment else { return }
+        guard owner.canComment, document != nil, let editor = owner.editor else { return }
+        if !editor.isHiddenOrHasHiddenAncestor && screen != .new(anchor) {
+            popup.start(anchor, in: editor, selected: self.anchor == anchor)
+        }
         display(.new(anchor))
     }
 
@@ -305,13 +293,16 @@ final class CommentController: NSObject {
             if (fromText || reveal) && !isDocumentOpen { popup.attach(to: thread.anchor, near: position) }
             else { popup.detach() }
             if fromText, !panel.isHidden, screen == .thread(threadID) {
-                popup.reposition()
+                if isPopupOpen { popup.reposition() }
+                else { panel.scrollToSelected() }
                 return
             }
-            display(.thread(threadID), focus: !fromText, match: match, message: inboxMessage)
+            display(.thread(threadID), focus: false, match: match, message: inboxMessage)
+            panel.scrollToSelected()
+            if !fromText && !panel.isPopup { owner.window?.makeFirstResponder(panel) }
             if !fromText && !reveal { owner.editor?.revealComment(thread.anchor) }
             if inboxMessage != nil { panel.scrollToFindHit() }
-            if thread.unread && !panel.isHidden { try comments.markRead(threadID) }
+            if panel.showsUnread(thread) && !panel.isHidden { try comments.markRead(threadID) }
         } catch { owner.showError(error) }
     }
 
@@ -322,13 +313,14 @@ final class CommentController: NSObject {
             let id = try owner.submitComment(draft, for: screen, document: document, changed: drafts.hasChanges(draft))
             panel.inboxMessage = nil
             drafts.show(.thread(id), discardCurrent: true)
+            if isPopupOpen && isDocumentOpen { popup.detach() }
+            owner.window?.makeFirstResponder(isPopupOpen ? owner.editor : panel)
             reload(scrollToEnd: true)
-            if !panel.composer.isHidden { owner.window?.makeFirstResponder(panel.composer.input) }
         } catch { owner.showError(error) }
     }
 
     func manage(_ action: CommentAction, messageID: String, in id: String) {
-        guard owner.canComment, screen == .thread(id),
+        guard canAct(in: id),
               let thread = threads.first(where: { $0.id == id && $0.documentID == document }),
               let message = thread.messages.first(where: { $0.id == messageID }),
               message.authorID == comments.userID, !message.deleted,
@@ -345,7 +337,7 @@ final class CommentController: NSObject {
             display(.edit(thread: id, message: messageID), initial: draft,
                     warning: restored ? nil : "확인할 수 없는 멘션은 저장할 때 해제됩니다.")
         case .delete, .discard:
-            guard action.confirmDeletion(), owner.canComment, screen == .thread(id) else { return }
+            guard action.confirmDeletion(), canAct(in: id), document == thread.documentID else { return }
             do {
                 if action == .delete { try comments.delete(messageID, in: id) }
                 else if let failed = message.discardID { try comments.discardFailedOperation(failed, in: id) }
@@ -354,14 +346,25 @@ final class CommentController: NSObject {
         }
     }
 
+    private func canAct(in id: String) -> Bool {
+        owner.canComment && !isComposing && !panel.isHidden && document == owner.currentID &&
+            drafts.workspace == owner.store.id && screen.allowsAction(in: id, popup: panel.isPopup)
+    }
+
     @objc private func resolve() {
-        guard owner.canComment, case .thread(let id) = screen,
-              let thread = threads.first(where: { $0.id == id }) else { return }
+        if let id = screen.threadID { resolveThread(id) }
+    }
+
+    func resolveThread(_ id: String) {
+        guard canAct(in: id), let thread = threads.first(where: { $0.id == id && $0.documentID == document }) else { return }
         do {
             try comments.resolve(id, resolved: !thread.resolved)
+            if !thread.resolved && screen == .thread(id) {
+                if isPopupOpen { close() }
+                else { drafts.show(.list) }
+            }
             reload()
-            if thread.resolved { display(.thread(id)) }
-            else { back() }
+            if thread.resolved { display(.thread(id), focus: false); panel.scrollToSelected() }
         } catch { owner.showError(error) }
     }
 
@@ -377,7 +380,8 @@ final class CommentController: NSObject {
 
     func updateTiles() {
         guard drafts.workspace == owner.store.id else { return }
-        panes.update(threads, panel: panel, active: activeTab, screen: screen)
+        panes.update(threads, panel: panel, active: activeTab, drafts: drafts)
+        margin.update(isDocumentOpen ? [] : threads)
         inbox.update(threads: threads, names: owner.paneNames, error: readError ?? comments.syncError)
         owner.rail.updateInbox(unread: inbox.list.items.count(where: \.unread))
     }

@@ -21,7 +21,7 @@ func checkCommentSidebarWidth() {
 
     panel.show("해결된 댓글", resolved: true, canEdit: true, error: nil, content: [])
     precondition(panel.resolve.imagePosition == .imageOnly)
-    precondition(panel.resolve.toolTip == "댓글 다시 열기" && panel.composer.isHidden)
+    precondition(panel.resolve.toolTip == "토의 다시 열기" && panel.composer.isHidden)
     for width: CGFloat in [180, 240, 250, 268, 400] {
         resize(width)
         guard let title = panel.subviews.compactMap({ $0 as? NSTextField }).first(where: {

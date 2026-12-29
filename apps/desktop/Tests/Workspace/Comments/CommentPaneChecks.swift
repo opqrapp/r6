@@ -22,7 +22,7 @@ func checkDocumentCommentPanes() throws {
     let done = try comments.add(documentID: plan, anchor: planAnchor, body: "이미 해결한 일")
     try comments.resolve(done, resolved: true)
     let attendees = try comments.add(documentID: notes, anchor: notesAnchor, body: "참석자 확인")
-    _ = try comments.add(documentID: notes, anchor: notesAnchor, body: "논의 사항")
+    let topic = try comments.add(documentID: notes, anchor: notesAnchor, body: "논의 사항")
 
     let owner = WorkspaceWindow(store: store)
     let window = owner.window!
@@ -50,6 +50,9 @@ func checkDocumentCommentPanes() throws {
     left.commentButton.performClick(nil)
     ui.open(attendees)
     precondition(ui.screen == .thread(attendees) && input.string.isEmpty)
+    let list = ui.panel.selectedRow!.enclosingScrollView!.documentView as! NSStackView
+    precondition(list.arrangedSubviews.contains { $0.identifier?.rawValue == "comment-" + topic })
+    precondition(list.arrangedSubviews.contains { $0 === ui.panel.inlineReply })
     owner.performPaneAction(.selectTab(firstTab))
     precondition(ui.panel.superview === left.commentHost && ui.screen == .thread(schedule))
     precondition(input.string == "첫 문서 답글 초안")
@@ -64,15 +67,15 @@ func checkDocumentCommentPanes() throws {
     let preview = inactiveCommentList(in: left)
     let rows = preview.subviews.compactMap { $0 as? NSScrollView }.first!.documentView as! NSStackView
     let buttons = rows.arrangedSubviews.compactMap { $0 as? NSButton }
-    let labels = buttons.compactMap { $0.accessibilityLabel() }
-    precondition(!labels.contains { $0.contains("참석자 확인") || $0.contains("이미 해결한 일") })
-    guard let reply = buttons.first(where: { $0.accessibilityLabel()?.contains("일정 확인했습니다") == true }) else {
+    let ids = rows.arrangedSubviews.compactMap { $0.identifier?.rawValue }
+    precondition(!ids.contains("comment-" + attendees) && !ids.contains("comment-" + done))
+    guard let reply = buttons.first(where: { $0.identifier?.rawValue == "reply-" + schedule }) else {
         preconditionFailure("비활성 패널에서 이 문서의 대화를 찾을 수 없습니다.")
     }
     preview.resolvedSection(count: 1).performClick(nil)
     precondition(preview.showsResolved)
     guard let refreshed = rows.arrangedSubviews.compactMap({ $0 as? NSButton }).first(where: {
-        $0.accessibilityLabel() == reply.accessibilityLabel()
+        $0.identifier == reply.identifier
     }) else { preconditionFailure("해결된 댓글을 펼치면 진행 중인 대화도 남아야 합니다.") }
     refreshed.performClick(nil)
     precondition(ui.panel.showsResolved)

@@ -232,7 +232,7 @@ extension OutlineEditor {
         // Let TextKit finish a drag or word selection before interpreting a click.
         if let onOpenComment, singleClick, selectedRanges.count == 1, selectedRange().length == 0,
            let thread = commentHighlights.thread(at: point, in: self) {
-            onOpenComment(thread.id, thread.position)
+            onOpenComment(thread)
         }
     }
 

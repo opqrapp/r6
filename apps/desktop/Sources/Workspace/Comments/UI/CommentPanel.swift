@@ -1,14 +1,11 @@
 import AppKit
 
-private final class CommentStack: NSStackView {
-    override var isFlipped: Bool { true }
-}
-
 final class CommentPanel: NSView {
     static let minimumWidth: CGFloat = 180
     static let regularWidth: CGFloat = 250
     static let width: CGFloat = 334
     var quote: CommentQuote?
+    var quotes = [CommentQuote]()
     var findHit: FindHit?
     weak var matchedRow: NSView?
 
@@ -19,24 +16,33 @@ final class CommentPanel: NSView {
     }
     let composer = CommentComposer()
     let back = WorkspaceButton()
-    let expand = WorkspaceButton()
+    let expand = CommentHoverButton()
     let close = WorkspaceButton()
-    let resolve = WorkspaceButton()
+    let resolve = CommentHoverButton()
     let retry = WorkspaceButton()
     var inboxMessage: String?
     var showsResolved = false
     private var listing = false
+    private var editing = false
+    var showsPopupQuote = false
+    weak var selectedRow: NSView?
+    var inlineReply: NSView { list.reply }
+    private var useInline: Bool {
+        list.hasReply && !isPopup && !composer.isHidden && warning.isHidden && bounds.height >= 210
+    }
     private let heading = NSTextField(labelWithString: "")
     private let scroll = AppScrollView(frame: NSRect(x: 0, y: 0, width: CommentPanel.width, height: 1))
-    private let list = CommentStack()
+    let list = CommentStack()
     private let warning = NSTextField(labelWithString: "")
     private let divider = NSBox()
     var onRead: (() -> Void)?
+    var onCollapseResolved: (() -> Void)?
     var onShowMore: (() -> Void)?
     var onPopupHeightChange: (() -> Void)?
     var isPopup = false {
         didSet {
             guard isPopup != oldValue else { return }
+            if isPopup { endReading() }
             lastPopupHeight = nil
             lastCompactHeight = nil
             composer.isPopup = isPopup
@@ -49,22 +55,20 @@ final class CommentPanel: NSView {
             heading.font = .r6Font(ofSize: isPopup ? 13 : 15, weight: .semibold)
             heading.textColor = isPopup ? .secondaryLabelColor : .labelColor
             list.edgeInsets = listInsets
-            setAccessibilityLabel(isPopup ? "댓글 팝업" : "댓글 패널")
+            setAccessibilityLabel(isPopup ? "댓글 팝업" : "토의 패널")
             needsLayout = true
             needsDisplay = true
         }
     }
-    private(set) var limit = 40
-    private var previousCount = 0
-    private var readingDistance: CGFloat?
+    var pages = CommentPages()
     private var updating = false
     private var lastPopupHeight: CGFloat?
     private var lastCompactHeight: CGFloat?
     private var listInsets: NSEdgeInsets {
         let margin: CGFloat = isPopup ? 16 : 12
-        return NSEdgeInsets(top: isPopup ? 6 : 14, left: margin, bottom: 14, right: margin)
+        return NSEdgeInsets(top: 10, left: margin, bottom: isPopup ? 6 : 14, right: margin)
     }
-    private var headerHeight: CGFloat { isPopup ? 36 : 34 }
+    private var headerHeight: CGFloat { isPopup && !editing ? 0 : 34 }
     var readingPosition: CGFloat { scroll.contentView.bounds.minY }
 
     func restorePosition(_ position: CGFloat) {
@@ -73,7 +77,10 @@ final class CommentPanel: NSView {
     }
 
     private var warningHeight: CGFloat { warning.isHidden ? 0 : 32 }
-    private var bottomInset: CGFloat { isPopup || bounds.height < 260 ? 8 : 14 }
+    private var bottomInset: CGFloat {
+        if isPopup { return scroll.isHidden ? 0 : 6 }
+        return bounds.height < 260 ? 8 : 14
+    }
     var preferredPopupHeight: CGFloat {
         let messages = scroll.isHidden ? 0 : list.bounds.height
         let input = composer.isHidden ? 0 : composer.preferredHeight + bottomInset
@@ -93,7 +100,13 @@ final class CommentPanel: NSView {
         }
         return composer.preferredHeight
     }
-    var atEnd: Bool { scroll.contentView.bounds.maxY >= list.bounds.height - 1 }
+    var atEnd: Bool {
+        if useInline {
+            let reply = list.convert(inlineReply.bounds, from: inlineReply)
+            return scroll.contentView.bounds.intersects(reply)
+        }
+        return scroll.contentView.bounds.maxY >= list.bounds.height - 1
+    }
     override var isFlipped: Bool { true }
 
     init() {
@@ -101,7 +114,7 @@ final class CommentPanel: NSView {
         wantsLayer = true
         clipsToBounds = true
         isHidden = true
-        setAccessibilityLabel("댓글 패널")
+        setAccessibilityLabel("토의 패널")
         heading.font = .r6Font(ofSize: 15, weight: .semibold)
         divider.boxType = .separator
         warning.font = .r6Font(ofSize: 12)
@@ -110,24 +123,18 @@ final class CommentPanel: NSView {
         warning.isHidden = true
         retry.isHidden = true
         expand.isHidden = true
-        resolve.isBordered = false
-        resolve.font = .r6Font(ofSize: 12, weight: .medium)
-        resolve.imagePosition = .imageLeading
-        for (button, symbol, title) in [(back, "chevron.left", "댓글 목록으로"),
-                                        (expand, "sidebar.right", "댓글창에서 이어 보기"),
-                                        (close, "xmark", "댓글 닫기"),
-                                        (retry, "arrow.clockwise", "댓글 전송 다시 시도")] {
-            button.isBordered = false
-            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            button.imagePosition = .imageOnly
-            button.toolTip = title
-            button.setAccessibilityLabel(title)
-            button.contentTintColor = .secondaryLabelColor
-        }
-        for item in [divider, heading, back, expand, close, resolve, scroll, warning, retry, composer] {
+        configureHeader()
+        for item in [scroll, divider, heading, back, expand, close, resolve, warning, retry, composer] {
             addSubview(item)
         }
-        composer.onHeightChange = { [weak self] in self?.updatePopupHeight() }
+        composer.onHeightChange = { [weak self] in
+            guard let self else { return }
+            needsLayout = true
+            updatePopupHeight()
+            if useInline && window?.firstResponder === composer.input {
+                DispatchQueue.main.async { [weak self] in self?.scrollToReply() }
+            }
+        }
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -151,7 +158,10 @@ final class CommentPanel: NSView {
     required init?(coder: NSCoder) { nil }
 
     @objc private func scrolled() {
-        if !updating && !isHidden && atEnd { onRead?() }
+        if isPopup && !editing { popupActions() }
+        guard !updating && !isHidden else { return }
+        list.scheduleSave(self)
+        if atEnd { onRead?() }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -204,23 +214,21 @@ final class CommentPanel: NSView {
             bounds.height < headerHeight + warningHeight + composer.compactPaneHeight + messageLine
     }
 
-    private func layoutTitle(_ w: CGFloat, narrow: Bool) {
-        let y: CGFloat = isPopup ? 5 : 4
-        back.frame = NSRect(x: narrow ? 4 : 7, y: y, width: 26, height: 25)
-        let margin: CGFloat = narrow ? 4 : (isPopup ? 8 : 12)
-        close.frame = NSRect(x: w - margin - 26, y: y, width: 26, height: 25)
-        expand.frame = NSRect(x: close.frame.minX - 28, y: y, width: 26, height: 25)
-        resolve.imagePosition = narrow ? .imageOnly : .imageLeading
-        let actionWidth = narrow ? 26 : resolve.fittingSize.width + 4
-        let trailing = isPopup ? expand.frame.minX : close.frame.minX
-        resolve.frame = NSRect(x: trailing - (narrow ? 2 : 8) - actionWidth, y: y, width: actionWidth, height: 25)
-        let x: CGFloat = back.isHidden ? 16 : (narrow ? 32 : 38)
-        let end = resolve.isHidden ? trailing : resolve.frame.minX
-        heading.frame = NSRect(x: x, y: y + (isPopup ? 4 : 2), width: max(0, end - x - 4), height: 23)
-        heading.isHidden = warningInTitle
+    private func popupActions() {
+        // Only overlay the unused end of the first byline, never the text of a reply.
+        let top = readingPosition <= 1 && !scroll.isHidden
+        expand.isHidden = !top
+        resolve.isHidden = !top || composer.isHidden
+    }
+
+    private func layoutTitle(_ width: CGFloat) {
+        if isPopup && !editing { popupActions() }
+        else { expand.isHidden = !isPopup }
+        let (x, end) = placeHeader(heading, width: width)
+        heading.isHidden = headerHeight == 0 || warningInTitle
         if warningInTitle {
-            retry.frame = NSRect(x: end - 30, y: y, width: 26, height: 25)
-            warning.frame = NSRect(x: x, y: y + 2, width: max(0, retry.frame.minX - x), height: 22)
+            retry.frame = NSRect(x: end - 30, y: 5, width: 26, height: 25)
+            warning.frame = NSRect(x: x, y: 7, width: max(0, retry.frame.minX - x), height: 22)
         }
     }
 
@@ -228,16 +236,20 @@ final class CommentPanel: NSView {
         super.layout()
         let w = bounds.width
         let narrow = !isPopup && w < Self.regularWidth
-        layoutTitle(w, narrow: narrow)
+        layoutTitle(w)
         var bottom = bounds.height
-        if !composer.isHidden {
-            let inset: CGFloat = isPopup ? 6 : (narrow ? 8 : 14)
+        let inline = useInline
+        if inline { composer.fitSuggestions(in: max(0, bounds.height - headerHeight - 12)) }
+        list.place(composer, in: self, inline: inline)
+        if !composer.isHidden && !inline {
+            composer.autoresizingMask = []
+            let inset: CGFloat = isPopup ? (scroll.isHidden ? 0 : 10) : (narrow ? 8 : 14)
             let width = max(0, w - 2 * inset)
             let top = headerHeight + (warningInTitle ? 0 : warningHeight)
-            let available = max(0, bottom - top - bottomInset - 6)
+            let available = max(0, bottom - top - max(bottomInset + 6, messageLine))
             let hint = composer.hintRowHeight(for: width)
             composer.fitSuggestions(in: available - hint)
-            let height = isPopup ? inputHeight : composer.paneHeight(in: available, hint: hint)
+            let height = isPopup ? inputHeight : composer.paneHeight(in: available, hint: hint, width: width)
             // Give up padding before the last visible line of the conversation.
             let minimum = top + min(messageLine, max(0, bottom - top - height))
             bottom -= height + bottomInset
@@ -260,7 +272,8 @@ final class CommentPanel: NSView {
         scroll.frame = NSRect(x: 0, y: headerHeight, width: w, height: height)
         if follow {
             scroll.layoutSubtreeIfNeeded()
-            scrollMessages(to: nil)
+            if inline { inlineReply.scrollToVisible(inlineReply.bounds) }
+            else { scrollMessages(to: nil) }
         }
     }
 
@@ -268,52 +281,65 @@ final class CommentPanel: NSView {
               error: String?, content: [NSView], scrollToEnd: Bool = false, editing: Bool = false) {
         updating = true
         defer { updating = false }
-        heading.stringValue = title
+        heading.stringValue = selectedRow != nil && !editing ? "토의" : title
         heading.lineBreakMode = listing ? .byTruncatingHead : .byTruncatingTail
         self.listing = listing
-        back.isHidden = listing || (isPopup && !editing)
-        back.toolTip = editing ? "수정 취소" : "댓글 목록으로"
-        back.setAccessibilityLabel(back.toolTip)
-        resolve.isHidden = !canEdit || resolved == nil
-        if let resolved {
-            resolve.title = resolved ? " 다시 열기" : " 해결"
-            resolve.toolTip = resolved ? "댓글 다시 열기" : "댓글 해결"
-            resolve.setAccessibilityLabel(resolve.toolTip)
-            resolve.image = NSImage(systemSymbolName: resolved ? "arrow.uturn.backward.circle" : "checkmark.circle",
-                                    accessibilityDescription: nil)
-            resolve.contentTintColor = resolved ? .controlAccentColor : .systemGreen
-        }
-        composer.isHidden = !canEdit || listing || resolved == true
+        self.editing = editing
+        pages.resolved = resolved == true
+        setHeader(listing: listing, editing: editing, canEdit: canEdit, resolved: resolved)
+        let hideComposer = !canEdit || listing || resolved == true
+        if hideComposer && window?.firstResponder === composer.input { window?.makeFirstResponder(self) }
+        composer.isHidden = hideComposer
         warning.isHidden = error == nil
         retry.isHidden = !canEdit || error == nil
         warning.stringValue = error ?? ""
         warning.toolTip = error
-        let previous = scroll.contentView.bounds.origin
+        let previous = readingPosition
+        let mark = list.readingMark(self)
         let proposal = scrollToEnd ? CommentRows.newProposal(in: content, replacing: list.arrangedSubviews) : nil
         scroll.isHidden = content.isEmpty
-        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for row in content {
-            list.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: list.widthAnchor, constant: -listInsets.left * 2).isActive = true
-        }
+        list.replace(with: content)
         needsLayout = true
         layoutSubtreeIfNeeded()
         updatePopupHeight()
-        if let readingDistance {
-            scrollMessages(to: max(0, list.bounds.height - readingDistance))
-            self.readingDistance = nil
-        } else if let proposal {
+        if let proposal {
             // Start a new review at its heading, even if only the buttons would fit at the end.
             let top = list.convert(proposal.bounds, from: proposal).minY
             scrollMessages(to: max(0, top - listInsets.top))
+        } else if scrollToEnd && useInline {
+            scrollToReply()
+        } else if scrollToEnd {
+            scrollMessages(to: nil)
         } else {
-            scrollMessages(to: scrollToEnd ? nil : previous.y)
+            scrollMessages(to: list.offset(for: mark) ?? previous)
         }
+    }
+
+    func scrollToReply() {
+        guard useInline else { return }
+        layoutSubtreeIfNeeded()
+        inlineReply.scrollToVisible(inlineReply.bounds.insetBy(dx: 0, dy: -8))
+    }
+
+    func scrollToSelected() {
+        guard let row = selectedRow else { return }
+        layoutSubtreeIfNeeded()
+        let top = list.convert(row.bounds, from: row).minY
+        if top < readingPosition || top + 60 > scroll.contentView.bounds.maxY {
+            scrollMessages(to: max(0, top - listInsets.top))
+        }
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func cancelOperation(_ sender: Any?) {
+        if listing || (!isPopup && back.isHidden) { close.performClick(nil) }
+        else { back.performClick(nil) }
     }
 
     private func scrollMessages(to position: CGFloat?) {
         let end = max(0, list.bounds.height - scroll.contentSize.height)
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: min(position ?? end, end)))
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, min(position ?? end, end))))
         scroll.reflectScrolledClipView(scroll.contentView)
     }
 
@@ -324,60 +350,15 @@ final class CommentPanel: NSView {
         warning.toolTip = nil
     }
 
-    func startAtTop(limit restored: Int = 40) {
-        assert(restored >= 40)
-        limit = restored
-        previousCount = 0
+    func startAtTop() {
+        pages.resetPopup()
         scroll.contentView.scroll(to: .zero)
     }
 
-    func prepareToExpand() {
-        // The document panel inserts the quote above the conversation.
-        readingDistance = atEnd ? nil : list.bounds.height - scroll.contentView.bounds.minY
+    func endReading() {
+        list.end(self)
+        pages.sent.removeAll()
+        pages.transferred = nil
     }
 
-    func page(_ messages: [CommentMessage]) -> ArraySlice<CommentMessage> {
-        // Don't evict earlier replies while someone is reading them.
-        if !atEnd, previousCount > 0, previousCount < messages.count {
-            let first = max(0, previousCount - limit)
-            limit = max(limit, messages.count - first)
-        }
-        var target = inboxMessage
-        if let hit = findHit, case .comment(_, let id) = hit.item.id.target { target = id }
-        if let id = target, let index = messages.firstIndex(where: { $0.id == id }) {
-            limit = max(limit, messages.count - index)
-        }
-        previousCount = messages.count
-        return messages.suffix(limit)
-    }
-
-    func resolvedSection(count: Int) -> NSButton {
-        let title = " 해결됨 " + String(count)
-        let button = WorkspaceButton(title, target: self, action: #selector(toggleResolved))
-        button.isBordered = false
-        button.alignment = .left
-        button.font = .r6Font(ofSize: 13, weight: .medium)
-        button.image = NSImage(systemSymbolName: showsResolved ? "chevron.down" : "chevron.right",
-                               accessibilityDescription: nil)
-        button.imagePosition = .imageLeading
-        button.contentTintColor = .padoSecondary
-        button.setAccessibilityLabel(title + (showsResolved ? " 접기" : " 펼치기"))
-        return button
-    }
-
-    @objc private func toggleResolved() {
-        showsResolved.toggle()
-        onShowMore?()
-    }
-
-    func more(_ title: String) -> NSButton {
-        WorkspaceButton(title, target: self, action: #selector(showMore))
-    }
-
-    @objc private func showMore() {
-        let (next, overflow) = limit.addingReportingOverflow(40)
-        guard !overflow else { return }
-        limit = next
-        onShowMore?()
-    }
 }

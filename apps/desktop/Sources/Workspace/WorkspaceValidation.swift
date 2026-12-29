@@ -22,7 +22,8 @@ extension WorkspaceWindow: NSMenuItemValidation {
         case #selector(addComment(_:)):
             return window?.firstResponder === editor && commentUI.anchor != nil
         case #selector(toggleComments(_:)):
-            item.title = commentUI.isDocumentOpen ? "문서 댓글 가리기" : "문서 댓글 보기"
+            if commentUI.isDocumentOpen && commentUI.isPopupOpen { item.title = "토의에서 이어 보기" }
+            else { item.title = commentUI.isDocumentOpen ? "문서 토의 가리기" : "문서 토의 보기" }
             return currentID != nil
         case #selector(toggleCompletedRows(_:)):
             guard let editor, !importing, window?.attachedSheet == nil, !panes.switching else { return false }

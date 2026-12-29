@@ -1,5 +1,11 @@
 import AppKit
 
+struct CommentHit {
+    let id: String
+    let position: CommentPosition
+    var overlaps = false
+}
+
 // Only rendering attributes reach TextKit. Editing, copying and undoing the
 // underlying text must not copy or remove a conversation.
 @MainActor
@@ -13,6 +19,8 @@ final class CommentHighlights {
     private var hits: [Int: [Hit]] = [:] // Row-local ranges don't shift when earlier rows change.
     private var active: String?
     private var deferred = false
+    var onViewportDraw: (() -> Void)?
+    var hoveredThread: String?
 
     func set(_ anchors: [String: CommentAnchor], active: String?, in editor: OutlineEditor) {
         guard !anchors.isEmpty || !byRow.isEmpty else { return }
@@ -122,14 +130,36 @@ final class CommentHighlights {
                   let start = manager.location(origin, offsetBy: range.location),
                   let end = manager.location(start, offsetBy: range.length),
                   let span = NSTextRange(location: start, end: end) else { continue }
-            let background = NSColor.systemYellow.withAlphaComponent(mark.thread == active ? 0.34 : 0.16)
+            let background = NSColor.systemYellow.withAlphaComponent(mark.thread == active ? 0.30 : 0.07)
             manager.addRenderingAttribute(.backgroundColor, value: background, for: span)
             hits[line.row, default: []].append((mark.thread, range))
         }
     }
 
+    // Reuse ranges already validated against the live text. Never search the
+    // entire document or lay out offscreen rows just to display a preview.
+    func visibleMarks(in editor: OutlineEditor, rows: [RowLayout], limit: Int) -> [(id: String, rect: NSRect)] {
+        guard !deferred, !hits.isEmpty, editor.canFollow, limit > 0 else { return [] }
+        var visible = [(id: String, rect: NSRect)]()
+        var seen = Set<String>()
+        for row in rows {
+            let line = editor.lines[row.index]
+            guard let matches = hits[line.row] else { continue }
+            for mark in matches.reversed().prefix(limit) where !seen.contains(mark.thread) {
+                let (start, overflow) = line.start.addingReportingOverflow(mark.range.location)
+                guard !overflow, let rect = editor.commentRect(for: NSRange(location: start, length: mark.range.length))
+                else { continue }
+                visible.append((mark.thread, rect))
+                seen.insert(mark.thread)
+                if visible.count == limit { return visible }
+            }
+        }
+        return visible
+    }
+
     // TextKit 2 ignores temporary underline styles on some macOS versions.
     func drawUnderlines(in dirty: NSRect, editor: OutlineEditor) {
+        onViewportDraw?()
         guard !hits.isEmpty, !editor.restoringTree, let manager = editor.textLayoutManager else { return }
         for row in editor.visibleRows() where row.bottom > dirty.minY && row.top < dirty.maxY {
             let index = editor.lines[row.index].row
@@ -139,8 +169,13 @@ final class CommentHighlights {
             let origin = manager.offset(from: manager.documentRange.location, to: fragment.rangeInElement.location)
             for hit in matches {
                 let range = NSRange(location: origin + hit.range.location, length: hit.range.length)
-                let color = NSColor.systemOrange.withAlphaComponent(hit.thread == active ? 0.95 : 0.68)
+                let hovered = hit.thread == hoveredThread
+                let color = NSColor.systemOrange.withAlphaComponent(hit.thread == active || hovered ? 0.95 : 0.68)
                 editor.enumerateCommentRects(for: range) { rect in
+                    if hovered {
+                        NSColor.systemYellow.withAlphaComponent(0.18).setFill()
+                        rect.intersection(dirty).fill()
+                    }
                     color.setFill()
                     NSRect(x: rect.minX, y: rect.maxY - 1, width: rect.width, height: 1).intersection(dirty).fill()
                     return true
@@ -149,13 +184,14 @@ final class CommentHighlights {
         }
     }
 
-    func thread(at point: NSPoint, in editor: OutlineEditor) -> (id: String, position: CommentPosition)? {
+    func thread(at point: NSPoint, in editor: OutlineEditor) -> CommentHit? {
         guard !hits.isEmpty, !deferred, editor.composition.pending == nil, !editor.hasMarkedText() else { return nil }
         let index = editor.characterIndexForInsertion(at: point)
         let line = editor.lines[editor.line(at: index)]
         guard let matches = hits[line.row], let id = editor.workspace?.ids[editor.outline.rows[line.row].id] else {
             return nil
         }
+        var first: CommentHit?
         for hit in matches.reversed() {
             let range = NSRange(location: line.start + hit.range.location, length: hit.range.length)
             guard (range.location...NSMaxRange(range)).contains(index) else { continue }
@@ -165,8 +201,13 @@ final class CommentHighlights {
                 position = piece.position(at: index)
                 return false
             }
-            if let position { return (hit.thread, position) }
+            guard let position else { continue }
+            if first == nil { first = CommentHit(id: hit.thread, position: position) }
+            else if hit.thread != first?.id {
+                first?.overlaps = true
+                break
+            }
         }
-        return nil
+        return first
     }
 }

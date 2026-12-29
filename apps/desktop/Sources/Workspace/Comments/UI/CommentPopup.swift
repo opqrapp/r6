@@ -9,6 +9,7 @@ final class CommentPopup: NSObject {
     private var monitor: Any?
     private var pending = false
     var onDismiss: (() -> Void)?
+    var onPlacementChange: (() -> Void)?
 
     init(owner: WorkspaceWindow, panel: CommentPanel) {
         self.owner = owner
@@ -21,12 +22,26 @@ final class CommentPopup: NSObject {
         if let monitor { NSEvent.removeMonitor(monitor) }
     }
 
+    func start(_ anchor: CommentAnchor, in editor: OutlineEditor, selected: Bool) {
+        if !selected && !editor.revealComment(anchor) {
+            // Keep an orphaned draft available for copying in the document panel.
+            detach()
+            return
+        }
+        // Keyboard actions can target a selection that has scrolled out of view.
+        let position = editor.commentPosition(for: anchor)
+        if position == nil { editor.scrollRangeToVisible(editor.selectedRange()) }
+        attach(to: anchor, near: position)
+    }
+
     func attach(to anchor: CommentAnchor, near position: CommentPosition? = nil) {
         // There is no text rectangle for the popover. Use the same composer in the document panel.
         if anchor.emptyRow == true { detach(); return }
         source = (anchor, position ?? owner.editor?.commentPosition(for: anchor))
         guard !panel.isPopup else { return }
         panel.isPopup = true
+        let width = owner.editor?.visibleRect.width ?? 0
+        panel.showsPopupQuote = width < CommentMarginPlacement.minimumViewport || owner.paneLayout.groups.count > 1
         observeEditor()
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown,
                                                               .otherMouseDown, .keyDown]) { [weak self] event in
@@ -42,6 +57,7 @@ final class CommentPopup: NSObject {
         NotificationCenter.default.removeObserver(self)
         source = nil
         panel.isPopup = false
+        panel.showsPopupQuote = false
     }
 
     func observeEditor() {
@@ -103,11 +119,31 @@ final class CommentPopup: NSObject {
         // A very short split has no room for the quote and the reply field together.
         let fits = visible.width >= CommentPanel.width && visible.height >= 300
         let area = fits ? visible : detail.body.frame
-        let frame = CommentPlacement.frame(in: area,
-                                           target: detail.convert(rects.target, from: editor),
-                                           selection: detail.convert(rects.selection, from: editor),
-                                           line: detail.convert(rects.line, from: editor),
-                                           height: panel.preferredPopupHeight, compactMinimum: panel.compactPopupHeight)
+        let viewport = editor.visibleRect
+        var side: NSRect?
+        if !owner.commentUI.isDocumentOpen && viewport.width >= CommentMarginPlacement.minimumViewport &&
+            owner.paneLayout.groups.count == 1 {
+            let height = min(panel.preferredPopupHeight, CommentPlacement.maximumHeight)
+            side = CommentMarginPlacement.frame(in: viewport, mark: rects.target, height: height,
+                                                below: viewport.minY, occupied: editor.commentMarginObstacles(),
+                                                width: CommentPanel.width)
+        }
+        // Base quotation visibility on width, not height. Adding the quote changes the measured height.
+        let narrow = viewport.width < CommentMarginPlacement.minimumViewport || owner.paneLayout.groups.count > 1
+        if panel.showsPopupQuote != narrow {
+            panel.showsPopupQuote = narrow
+            if !panel.isHidden {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, panel.isPopup, panel.showsPopupQuote == narrow else { return }
+                    onPlacementChange?()
+                }
+            }
+        }
+        let frame = side.map { detail.convert($0, from: editor) } ??
+            CommentPlacement.frame(in: area, target: detail.convert(rects.target, from: editor),
+                                   selection: detail.convert(rects.selection, from: editor),
+                                   line: detail.convert(rects.line, from: editor),
+                                   height: panel.preferredPopupHeight, compactMinimum: panel.compactPopupHeight)
         if !frame.isEmpty, panel.frame != frame { panel.frame = frame }
     }
 }

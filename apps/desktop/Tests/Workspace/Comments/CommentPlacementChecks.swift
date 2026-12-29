@@ -2,15 +2,18 @@ import AppKit
 
 @MainActor
 func checkCommentPlacement() throws {
+    checkDiscussionReading()
+    checkCommentComposerLayout()
+    checkCommentMarginPlacement()
     let body = NSRect(x: 0, y: 0, width: 780, height: 620)
     let short = NSRect(x: 92, y: 540, width: 120, height: 24)
     let line = NSRect(x: 42, y: 540, width: 262, height: 24)
-    let right = CommentPlacement.frame(in: body, target: short, selection: short, line: line, height: 128)
-    precondition(body.contains(right) && right.minX > line.maxX && right.minX - line.maxX <= 12)
-    precondition(right.maxY >= short.midY && right.height == 128 && right.width == CommentPanel.width)
-    let inset = short.offsetBy(dx: 510, dy: -520)
-    let left = CommentPlacement.frame(in: body, target: inset, selection: inset, line: inset, height: 2_000)
-    precondition(body.contains(left) && left.maxX < inset.minX && left.height <= 430)
+    let popup = CommentPlacement.frame(in: body, target: short, selection: short, line: line, height: 44)
+    precondition(popup.height == 44 && popup.maxY < line.minY && popup.minX == short.minX)
+    let low = NSRect(x: 0, y: 0, width: 780, height: 310)
+    let inset = short.offsetBy(dx: 510, dy: -400)
+    let left = CommentPlacement.frame(in: low, target: inset, selection: inset, line: inset, height: 2_000)
+    precondition(low.contains(left) && left.maxX < inset.minX && left.width == CommentPanel.width)
 
     let wide = NSRect(x: 25, y: 355, width: 732, height: 120)
     let last = NSRect(x: 30, y: 355, width: 655, height: 24)
@@ -44,6 +47,7 @@ func checkCommentPlacement() throws {
             }
         }
     }
+    try checkFlatDiscussions()
     try checkCommentTracking()
     print("댓글 팝업 위치, 창 크기, 스크롤 추적, 바깥 클릭과 Esc 검사 통과")
 }
@@ -63,6 +67,7 @@ private func checkCommentTracking() throws {
     try owner.start()
     window.alphaValue = 0
     window.ignoresMouseEvents = true
+    window.setContentSize(NSSize(width: 1_300, height: 740))
     window.orderBack(nil)
     let editor = owner.editor!
     editor.allowsMotion = false
@@ -140,6 +145,9 @@ private func checkCommentTracking() throws {
     precondition(ui.isPopupOpen && !ui.panel.frame.intersects(sourceLine),
                  "popup \(ui.panel.frame), line \(sourceLine), body \(owner.detail.body.frame), compact \(ui.panel.compactPopupHeight ?? 0)")
     precondition(ui.panel.composer.frame.height == ui.panel.composer.compactPopupHeight)
+    precondition(window.firstResponder === editor && ui.panel.composer.focusReply())
+    (window.firstResponder as! CommentReplyButton).performClick(nil)
+    layout()
     precondition(input.visibleRect.height >= 22 && window.firstResponder === input)
 
     guard case .thread(let id) = ui.screen else { throw SyncFailure.invalid }
@@ -155,11 +163,31 @@ private func checkCommentTracking() throws {
     try comments.reply(to: id, body: multiline)
     waitFor { ui.panel.limit == 41 }
     precondition(scroll.contentView.bounds.minY == 360)
-    let previous = scroll.documentView!.frame.height - scroll.contentView.bounds.minY
-    ui.panel.expand.performClick(nil)
+    let stack = ui.panel.list
+    let previous = stack.arrangedSubviews.first { row in
+        row.identifier?.rawValue.hasPrefix("comment-") == true && !row.visibleRect.isEmpty
+    }!.identifier
+    owner.toggleComments(nil)
     layout()
-    let current = scroll.documentView!.frame.height - scroll.contentView.bounds.minY
-    precondition(ui.isDocumentOpen && !ui.panel.atEnd && abs(current - previous) < 2)
+    precondition(ui.isDocumentOpen && ui.panel.back.isHidden)
+    precondition(stack.arrangedSubviews.contains { $0.identifier == previous && !$0.visibleRect.isEmpty })
+    // Transferring a popup reveals its target but does not advance the saved prefix.
+    ui.panel.close.performClick(nil)
+    owner.toggleComments(nil)
+    layout()
+    func count() -> Int {
+        stack.arrangedSubviews.filter { $0.identifier?.rawValue.hasPrefix("comment-") == true }.count
+    }
+    precondition(count() == 3)
+    for expected in stride(from: 8, through: 48, by: 5) {
+        let more = stack.arrangedSubviews.first { $0.identifier?.rawValue == "more-" + id } as! NSButton
+        more.performClick(nil)
+        layout()
+        precondition(count() == min(expected, 47))
+    }
+    ui.open(id)
+    layout()
+    ui.panel.restorePosition(360)
     window.setContentSize(NSSize(width: 630, height: 620))
     layout()
     let reading = scroll.contentView.bounds.minY
@@ -169,7 +197,7 @@ private func checkCommentTracking() throws {
     precondition(owner.currentID == other.id && !ui.isDocumentOpen)
     owner.performPaneAction(.selectTab(tab))
     layout()
-    precondition(ui.isDocumentOpen && ui.screen == .thread(id) && ui.panel.limit == 41)
+    precondition(ui.isDocumentOpen && ui.screen == .thread(id) && count() == 47)
     precondition(abs(scroll.contentView.bounds.minY - reading) < 2, "다른 탭에서 돌아오면 읽던 답글을 보여야 합니다.")
     window.setContentSize(NSSize(width: 630, height: 490))
     layout()
@@ -191,18 +219,23 @@ private func checkCommentTracking() throws {
     editor.setSelectedRange(NSRange(location: 0, length: editor.lines[24].start))
     owner.addComment(nil)
     layout()
+    if ui.isPopupOpen {
+        precondition(ui.isDocumentOpen)
+        owner.toggleComments(nil)
+        layout()
+    }
     guard case .new(let quote) = ui.screen, quote.segments.count == 24,
           let citation = commentLabel(in: document, lines: 4, text: quote.quote) else { throw SyncFailure.invalid }
     let citationFits = fitsPreview(citation)
     input.insertText(multiline, replacementRange: NSRange(location: NSNotFound, length: 0))
     ui.panel.composer.confirm()
-    ui.panel.back.performClick(nil)
     layout()
-    guard let summary = commentLabel(in: document, lines: 3, text: multiline),
-          let excerpt = commentLabel(in: document, lines: 2, text: quote.quote) else { throw SyncFailure.invalid }
-    guard followed, citationFits, fitsPreview(summary), fitsPreview(excerpt) else {
-        throw WorkspaceIssue("댓글창 축소 후 마지막 답글 표시 \(followed), 인용·요약·발췌 높이 " +
-                             "\(citation.frame.height)·\(summary.frame.height)·\(excerpt.frame.height)")
+    let singleLine = quote.quote.replacingOccurrences(of: "\n", with: " ")
+    guard ui.panel.back.isHidden, let body = commentLabel(in: document, lines: 0, text: multiline),
+          let excerpt = commentLabel(in: document, lines: 1, text: singleLine) else { throw SyncFailure.invalid }
+    guard followed, citationFits, body.frame.height > 300, fitsPreview(excerpt) else {
+        throw WorkspaceIssue("댓글창 축소 후 마지막 답글 표시 \(followed), 인용·댓글·발췌 높이 " +
+                             "\(citation.frame.height)·\(body.frame.height)·\(excerpt.frame.height)")
     }
     print("화면 밖 선택 복구, 최소 크기 팝업과 긴 대화의 읽기 위치 유지, 여러 줄 댓글 미리보기 통과")
 }

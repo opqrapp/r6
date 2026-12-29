@@ -7,9 +7,35 @@ final class CommentInput: NSTextView, @MainActor NSTextStorageDelegate {
     weak var composer: CommentComposer?
     override var undoManager: UndoManager? { history }
 
+    private var measured: (width: CGFloat, height: CGFloat)?
+
+    func wrappedHeight(width: CGFloat) -> CGFloat {
+        if let measured, measured.width == width { return measured.height }
+        let text = string
+        // Pasting a whole page never needs to measure more than the visible six lines.
+        guard text.utf8.count <= 2048 else { return 120 }
+        let sample = text.hasSuffix("\n") ? text + " " : text
+        let size = NSSize(width: max(1, width - 24), height: 120)
+        let bounds = (sample as NSString).boundingRect(with: size, options: [.usesLineFragmentOrigin, .usesFontLeading],
+                                                       attributes: [.font: font ?? NSFont.r6Font(ofSize: 14)])
+        let height = min(120, max(47, ceil(bounds.height) + 10))
+        measured = (width, height)
+        return height
+    }
+
+    // A long paste or explicit line break already needs its own tool row.
+    var singleLineWidth: CGFloat {
+        let text = string
+        guard text.utf8.count <= 1024, text.rangeOfCharacter(from: .newlines) == nil else {
+            return .greatestFiniteMagnitude
+        }
+        return ceil(text.size(withAttributes: [.font: font ?? NSFont.r6Font(ofSize: 14)]).width)
+    }
+
     // AppKit can copy the first character's attributes into plain text pasted before it.
     func textStorage(_ storage: NSTextStorage, willProcessEditing mask: NSTextStorageEditActions,
                      range: NSRange, changeInLength delta: Int) {
+        if mask.contains(.editedCharacters) { measured = nil }
         guard mask.contains(.editedCharacters), !history.isUndoing, !history.isRedoing,
               range.length > 0 else { return }
         storage.removeAttribute(CommentDraft.mention, range: range)
@@ -19,12 +45,15 @@ final class CommentInput: NSTextView, @MainActor NSTextStorageDelegate {
     override func becomeFirstResponder() -> Bool {
         guard super.becomeFirstResponder() else { return false }
         (window?.windowController as? WorkspaceWindow)?.editor?.finishComposition()
+        composer?.setFocused(true)
         return true
     }
 
     override func resignFirstResponder() -> Bool {
         if hasMarkedText() { unmarkText() }
-        return super.resignFirstResponder()
+        guard super.resignFirstResponder() else { return false }
+        composer?.setFocused(false)
+        return true
     }
 
     override func keyDown(with event: NSEvent) {

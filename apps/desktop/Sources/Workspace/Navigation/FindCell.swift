@@ -37,7 +37,7 @@ final class FindCell: NSTableCellView {
         switch hit.item.id.target {
         case .row: (symbol, type) = ("text.alignleft", "본문")
         case .attachment: (symbol, type) = ("paperclip", "첨부")
-        case .comment: (symbol, type) = ("bubble.left", "댓글")
+        case .comment: (symbol, type) = ("bubble.left", FindTarget.comment.rawValue)
         }
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: type)
         fullPath = label.path

@@ -178,7 +178,7 @@ if WorktreeProfile.current?.isSync == false {
 #endif
 view.command("사이드바 가리기", #selector(WorkspaceWindow.toggleNavigation(_:)), "s", [.control, .command])
 view.command("탐색기에서 보기", #selector(WorkspaceWindow.revealCurrentDocument(_:)))
-view.command("문서 댓글 보기", #selector(WorkspaceWindow.toggleComments(_:)))
+view.command("문서 토의 보기", #selector(WorkspaceWindow.toggleComments(_:)))
 view.command("인박스 보기", #selector(WorkspaceWindow.toggleInbox(_:)))
 
 menu("탭과 패널").installPaneCommands()

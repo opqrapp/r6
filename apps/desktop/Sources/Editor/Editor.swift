@@ -34,7 +34,7 @@ class OutlineEditor: NSTextView {
         didSet { oldValue?.removeFromSuperview() }
     }
     var onOpenPart: ((WorkspacePart) -> Void)?
-    var onOpenComment: ((String, CommentPosition) -> Void)?
+    var onOpenComment: ((CommentHit) -> Void)?
     weak var selectionTools: SelectionFormatController?
     var resolveAsset: ((String) -> URL?)?
     var workspaceRowID: String? { workspace?.ids[outline.rows[lines[selectedLines.lowerBound].row].id] }

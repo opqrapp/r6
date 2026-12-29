@@ -35,7 +35,7 @@ final class CommentInbox: NSView {
             let items = threads.compactMap { names[$0.documentID] == nil ? nil : $0.inboxItem }
             list.show(items.sorted { $0.latest.order > $1.latest.order }, names: names)
         }
-        let empty = "새 알림이 없습니다.\n나를 멘션한 댓글과 내가 참여한 대화의 답글이 여기에 표시됩니다."
+        let empty = "아직 멘션이나 답글이 없습니다."
         let text = error ?? (list.items.isEmpty ? empty : "")
         status.textColor = error == nil ? .secondaryLabelColor : .systemRed
         guard status.stringValue != text else { return }
