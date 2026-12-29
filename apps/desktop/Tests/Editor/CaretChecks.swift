@@ -153,21 +153,23 @@ private func checkEmptyRows(in view: OutlineEditor) throws {
             // The center of a plus or minus is painted too. Sample inside the circle off both axes.
             let scale = CGFloat(image.pixelsWide) / rect.width
             let offset = Int(1.5 * scale)
-            precondition(image.colorAt(x: x + offset, y: y + offset) != background)
+            let diagonal = image.colorAt(x: x + offset, y: y + offset)
+            precondition(diagonal != background)
             // Without hover the ring occupies only the outer 2pt of the 18pt circle.
-            func sample(_ radius: CGFloat) -> NSColor? {
-                image.colorAt(x: Int((row.handle.midX - rect.minX + radius) * scale), y: y)
-            }
-            precondition(sample(5) == background && sample(10) == background)
+            let centerX = row.handle.midX - rect.minX
+            func sampleX(_ radius: CGFloat) -> Int { Int((centerX + radius) * scale) }
+            let insideRing = image.colorAt(x: sampleX(5), y: y)
+            let ring = image.colorAt(x: sampleX(8), y: y)
+            let outsideRing = image.colorAt(x: sampleX(10), y: y)
+            precondition(insideRing == background && outsideRing == background)
             if row.index == collapsedRow {
                 precondition(bullet != normalBullet, "접힌 행의 글머리표 색이 바뀌지 않음")
-                let ring = sample(8)!
-                precondition(ring != background, "접힌 행의 고리 누락")
+                guard let ring, ring != background else { preconditionFailure("접힌 행의 고리 누락") }
                 precondition(ring.usingColorSpace(.sRGB)!.saturationComponent < 0.15, "접힘 고리에 색이 들어감")
             } else {
                 if normalBullet == nil { normalBullet = bullet }
                 precondition(bullet == normalBullet, "기본 글머리표 색이 복원되지 않음")
-                precondition(sample(8) == background, "행 \(row.index)에 불필요한 접힘 표시")
+                precondition(ring == background, "행 \(row.index)에 불필요한 접힘 표시")
             }
             if row.focused && row.parent {
                 let sign = CGPoint(x: row.handle.midX - 15, y: row.handle.midY)
