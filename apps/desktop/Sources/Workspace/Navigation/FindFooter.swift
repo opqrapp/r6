@@ -70,6 +70,8 @@ final class FindFooter: NSView {
         count.toolTip = count.stringValue
         count.setAccessibilityLabel("검색 결과 \(count.stringValue)")
         path.title = selected?.item.displayPath ?? ""
+        path.image = selected?.item.isPrivateTab == true ? PrivateTabIcon.image : nil
+        path.imagePosition = path.image == nil ? .noImage : .imageLeading
         path.toolTip = selected.map { $0.item.displayPath + " 열기" }
         path.setAccessibilityLabel(path.toolTip)
         path.isHidden = selected == nil

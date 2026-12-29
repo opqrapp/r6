@@ -121,6 +121,7 @@ extension WorkspacePaneView {
                 else if session.dirty { title += "저장 대기 · " }
                 title += owner.panePath(id)
                 add(menu, title, .selectTab(id), selected: id == group.active)
+                if session.isPrivateTab { menu.items.last?.image = PrivateTabIcon.image }
             }
         }
         return menu
@@ -139,11 +140,16 @@ extension WorkspacePaneView {
             item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             item.target = owner
         }
-        menu.addItem(withTitle: owner.panePath(group.active), action: nil, keyEquivalent: "")
+        let title = menu.addItem(withTitle: owner.panePath(group.active), action: nil, keyEquivalent: "")
         menu.addItem(.separator())
-        let pinned = owner.currentTarget.map(owner.navigation.pins.contains) == true
-        command(pinned ? "즐겨찾기에서 제거" : "즐겨찾기에 추가",
-                symbol: pinned ? "star.fill" : "star", action: #selector(owner.toggleCurrentPin(_:)))
+        if owner.current?.isPrivateTab == true {
+            title.image = PrivateTabIcon.image
+            command("저장…", symbol: "square.and.arrow.down", action: #selector(owner.saveWorkspace(_:)))
+        } else {
+            let pinned = owner.currentTarget.map(owner.navigation.pins.contains) == true
+            command(pinned ? "즐겨찾기에서 제거" : "즐겨찾기에 추가",
+                    symbol: pinned ? "star.fill" : "star", action: #selector(owner.toggleCurrentPin(_:)))
+        }
         command("파일 첨부…", symbol: "paperclip", action: #selector(owner.attachFile(_:)))
         menu.addItem(.separator())
         add(menu, "오른쪽으로 분할", .split(id, .right))
@@ -166,7 +172,7 @@ extension WorkspacePaneView {
     func tabMenu(for group: PaneGroup) -> NSMenu {
         let menu = NSMenu.r6Menu()
         guard let owner else { return menu }
-        add(menu, "탭 닫기", .closeTab(group.active))
+        add(menu, owner.tabCloseHelp(group.active), .closeTab(group.active))
         add(menu, "오른쪽으로 분할", .split(group.id, .right))
         add(menu, "아래로 분할", .split(group.id, .down))
         addDestinations(menu, for: group, in: owner)
@@ -199,7 +205,7 @@ extension WorkspacePaneView {
         if owner.paneLayout.groups.count > 1 {
             add(menu, owner.paneLayout.zoomed == id ? "확대 해제" : "확대", .zoom(id))
         }
-        add(menu, "탭 닫기", .closeTab(group.active))
+        add(menu, owner.tabCloseHelp(group.active), .closeTab(group.active))
         return menu
     }
 }

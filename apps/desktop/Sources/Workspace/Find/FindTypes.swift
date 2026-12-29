@@ -34,6 +34,8 @@ struct FindItem: Equatable, Sendable {
     var anchor: Anchor?
     var documentTitle: String?
     var parentTitle: String?
+    var isPrivateTab = false
+    var privateRevision: Int64?
 
     var documentName: String { documentTitle ?? path.components(separatedBy: " › ").last ?? path }
     var displayPath: String { parentTitle.map { documentName + " › " + $0 } ?? documentName }
@@ -60,7 +62,8 @@ struct FindHit: Equatable, Sendable {
     // A rename can change the path, but a reused row or offset must never redirect a pending open.
     func isSameOccurrence(as other: Self?) -> Bool {
         guard let other else { return false }
-        return id == other.id && ranges == other.ranges && item.text.utf8.elementsEqual(other.item.text.utf8)
+        return id == other.id && item.isPrivateTab == other.item.isPrivateTab &&
+            ranges == other.ranges && item.text.utf8.elementsEqual(other.item.text.utf8)
     }
 }
 

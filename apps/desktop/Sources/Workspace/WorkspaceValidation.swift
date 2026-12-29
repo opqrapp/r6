@@ -11,6 +11,15 @@ extension WorkspaceWindow: NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if current?.isPrivateTab == true {
+            switch item.action {
+            case #selector(shareWorkspace(_:)), #selector(addComment(_:)), #selector(toggleComments(_:)),
+                 #selector(toggleBranchPin(_:)), #selector(duplicateDocument(_:)), #selector(moveBranch(_:)),
+                 #selector(copyBranch(_:)), #selector(revealCurrentDocument(_:)):
+                return false
+            default: break
+            }
+        }
         switch item.action {
         case #selector(moveTabBetweenWindows(_:)):
             if movesWindowOnTabDrag, let primary = panes.primary {

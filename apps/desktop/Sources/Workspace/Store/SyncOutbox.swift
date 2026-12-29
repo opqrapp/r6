@@ -26,6 +26,7 @@ extension WorkspaceStore {
     }
 
     func enableSync(server: String, workspace: String, publish: Bool, account: WorkspaceAccount? = nil) throws {
+        guard try !isPrivateRepository else { throw WorkspaceStoreError.invalidEntry }
         let target = try SyncBinding.validated(server: server, workspace: workspace)
         let binding = SyncBinding(server: target.server, workspace: target.workspace, account: account)
         guard AppChannel.current.allows(server: binding.server) else {

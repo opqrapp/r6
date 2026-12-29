@@ -10,7 +10,7 @@ extension PaneWorkspace {
                 return false
             }
         }
-        for session in sessions where targets.contains(session.id) {
+        for session in sessions where !session.isPrivateTab && targets.contains(session.id) {
             guard session.editors.allSatisfy({ $0.canFollow }) else { return false }
             if saving && session.dirty {
                 do { try owner(of: session.id)?.window.saveSession(session, commitInput: false) } catch { return false }
@@ -42,7 +42,7 @@ extension PaneWorkspace {
             }
             return
         }
-        for session in sessions where targets.contains(session.id) {
+        for session in sessions where !session.isPrivateTab && targets.contains(session.id) {
             guard let revision = entries.first(where: { $0.id == session.id })?.revision,
                   revision != session.revision else { continue }
             if let edit = transitions[session.id] {
@@ -79,7 +79,7 @@ extension WorkspaceWindow {
     }
 
     func restorePosition(from editor: OutlineEditor, in replacement: OutlineEditor) {
-        assert(editor !== replacement && editor.workspaceID == replacement.workspaceID)
+        assert(editor !== replacement && (editor.workspaceID == replacement.workspaceID || editor.documentSession?.isPrivateTab == true))
         guard let ids = editor.workspace?.ids, let rows = replacement.workspace?.ids else { return }
         let point = editor.selection()
         let original = editor.lines[editor.selectedLines.lowerBound].row

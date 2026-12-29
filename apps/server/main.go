@@ -185,6 +185,9 @@ func newHandler(root string, localOnly bool) (*server, error) {
 		return s, nil
 	}
 	const prefix = "/v1/workspaces/{workspace}/"
+	s.mux.HandleFunc("POST "+prefix+"private-tabs", s.privateTabs)
+	s.mux.HandleFunc("GET "+prefix+"private-tabs/{tab}", s.privateTabs)
+	s.mux.HandleFunc("POST "+prefix+"private-tabs/{tab}", s.privateTabs)
 	s.mux.HandleFunc(presencePattern, s.exchangePresence)
 	s.mux.HandleFunc(leavePresencePattern, s.leavePresence)
 	s.mux.HandleFunc("GET "+prefix+"entries", s.entries)

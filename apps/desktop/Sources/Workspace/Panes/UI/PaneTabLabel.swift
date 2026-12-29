@@ -12,7 +12,8 @@ extension WorkspaceWindow {
         for ids in byName.values where ids.count > 1 {
             for id in ids {
                 guard let content = panes.contents[id] else { continue }
-                let path = content.space.byID.navigationPath(content.session.id)
+                let path = content.session.isPrivateTab ? content.space.names[content.session.id] ?? "제목 없음"
+                    : content.space.byID.navigationPath(content.session.id)
                 paths[path, default: [:]][content.space.store.id, default: []].append(id)
             }
         }
@@ -29,6 +30,13 @@ extension WorkspaceWindow {
 
     func panePath(_ id: UUID) -> String {
         PaneTabLabel(id, in: self).path
+    }
+
+    func tabCloseHelp(_ id: UUID) -> String {
+        guard let content = panes.contents[id], content.session.isPrivateTab,
+              !content.session.hasMultipleViews, finding.tabs?.temporary != id,
+              let name = content.space.names[content.session.id] else { return "탭 닫기" }
+        return name + " 닫기 · 내 모든 기기에서 사라집니다"
     }
 
     func pathPrefix(for space: PaneWorkspace, includeSingle: Bool = false) -> String {
@@ -49,18 +57,20 @@ struct PaneTabLabel {
     let title: String
     let path: String
     let lineBreak: NSLineBreakMode
+    let isPrivateTab: Bool
 
     init(_ pane: UUID, in owner: WorkspaceWindow, duplicateTitle: String? = nil) {
         let content = owner.panes.contents[pane]
         let space = content?.space ?? owner.space
         let document = content?.session.id
+        isPrivateTab = content?.session.isPrivateTab == true
         let name = document.flatMap { space.names[$0] } ?? "제목 없음"
         let location = space.byID.navigationPath(document)
         let branch = content?.editor.focusedWorkspaceRow?.navigationTitle
         let suffix = branch.map { " › " + $0 } ?? ""
         title = duplicateTitle ?? name
         path = owner.pathPrefix(for: space) + (location.isEmpty ? name : location) + suffix
-        lineBreak = duplicateTitle == nil ? .byTruncatingTail : .byTruncatingMiddle
+        lineBreak = duplicateTitle == nil && !isPrivateTab ? .byTruncatingTail : .byTruncatingMiddle
     }
 }
 

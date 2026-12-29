@@ -17,6 +17,22 @@ final class WorkspaceContent {
     var pageTitles: [String: String] = [:]
     var hasAttachments: Bool { !tokens.isEmpty }
 
+    var privateAssetIDs: Set<String> { Set(symbols.values.compactMap(\.assetID)) }
+
+    func remapPrivateAssets(_ ids: [String: String]) {
+        guard !ids.isEmpty else { return }
+        symbols = symbols.mapValues { $0.remappingAsset(ids) }
+        originals = originals.mapValues { ($0.text, $0.parts.map { $0.remappingAsset(ids) }) }
+        var remapped = [Data: Unicode.Scalar]()
+        for (key, token) in tokens {
+            guard let part = symbols[token] else { continue }
+            // Only the asset ID changed. Keep the same in-text token for undo and hit testing.
+            remapped[(try? encoder.encode(part)) ?? key] = token
+        }
+        tokens = remapped
+        attachments.removeAllObjects()
+    }
+
     init() {
         // Encoded parts double as lookup keys, including before the first load.
         encoder.outputFormatting = .sortedKeys

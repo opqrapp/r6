@@ -32,7 +32,7 @@ final class WorkspaceCollaboration {
                                         role: grant?.role.rawValue, userID: library?.api.userID)
         owner.setEditingAccess()
         if previous != grant {
-            owner.syncUI.setCanPush(owner.canEdit)
+            owner.syncUI.setCanPush(grant?.canEdit ?? true)
             sharing?.close()
         }
     }
@@ -71,7 +71,7 @@ final class WorkspaceCollaboration {
                             last = here
                         }
                         failures = 0
-                    } else if owner.currentID == nil, last != nil {
+                    } else if last != nil, owner.currentID == nil || owner.current?.isPrivateTab == true {
                         try await api.leave(clientID: ui.clientID, workspace: workspace)
                         last = nil
                     }
@@ -167,6 +167,7 @@ final class WorkspaceCollaboration {
     func showSharing() {
         guard let owner, let library, let workspace, let access, let window = owner.window,
               window.attachedSheet == nil else { return }
+        guard owner.current?.isPrivateTab != true else { return }
         do { try owner.saveCurrent() }
         catch { owner.showError(error); return }
         let link = owner.currentID.flatMap { document -> DocumentLink? in
@@ -189,7 +190,7 @@ final class WorkspaceCollaboration {
 }
 
 extension WorkspaceWindow {
-    var canEdit: Bool { space.access?.canEdit ?? true }
+    var canEdit: Bool { current?.isPrivateTab == true || (space.access?.canEdit ?? true) }
     var canOrganize: Bool { space.access?.canOrganize ?? true }
     var windowIsActive: Bool { window?.isKeyWindow == true && NSApp.modalWindow == nil }
 

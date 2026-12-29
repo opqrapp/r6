@@ -76,7 +76,9 @@ extension WorkspaceWindow {
         if changed {
             reconcileSpaces()
             paneHistory.visit(tab)
-            UserDefaults.standard.set(currentID, forKey: "r6.document." + store.id)
+            if current?.isPrivateTab != true {
+                UserDefaults.standard.set(currentID, forKey: "r6.document." + store.id)
+            }
         }
         if paneLayout.keepTab(tab) || changed { paneView.render(in: self) }
     }

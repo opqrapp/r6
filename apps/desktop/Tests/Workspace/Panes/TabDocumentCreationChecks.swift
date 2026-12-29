@@ -1,28 +1,64 @@
 import Foundation
 
+@MainActor
 func checkTabDocumentCreation(_ store: WorkspaceStore, asset: String) throws {
-    let root = try store.create(.document, name: "제목 없음", parent: nil)
-    let first = try store.createTabDocument(beside: root)
-    precondition(first.parent == nil && first.name == "제목 없음 - 1")
-    let folder = try store.create(.folder, name: "개인", parent: nil)
-    let source = try store.create(.document, name: "메모", parent: folder.id)
-    let occupied = "제목 없음 - 1".decomposedStringWithCanonicalMapping
-    _ = try store.create(.folder, name: occupied, parent: folder.id)
-    _ = try store.create(.file, name: "제목 없음 - 3", parent: folder.id, assetID: asset)
-    let second = try store.createTabDocument(beside: source)
-    let fourth = try store.createTabDocument(beside: second)
-    precondition(second.parent == folder.id && second.name == "제목 없음 - 2")
-    precondition(fourth.parent == folder.id && fourth.name == "제목 없음 - 4")
-    let rows = try store.load(fourth.id).rows
-    precondition(rows.count == 1 && rows[0].content == WorkspaceStore.blankRow().content)
-
-    try store.update(source.id, name: source.name, parent: nil)
+    let folder = try store.create(.folder, name: "문서 모음", parent: nil)
+    let linked = try store.create(.file, name: "일정 원본", parent: folder.id, assetID: asset)
     let before = try store.entries()
+    let first = try store.newPrivateTab()
+    let second = try store.newPrivateTab()
+    let personal = try store.privateTabStore()
+    precondition(first.name == "제목 없음 1" && second.name == "제목 없음 2")
+    precondition(personal.id != store.id && personal.url.deletingLastPathComponent() == store.url.deletingLastPathComponent())
+    let original = try store.assetURL(asset)
+    let file = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try FileManager.default.copyItem(at: original, to: file)
+    let copy = try personal.privateAttachment(asset, from: store)
+    let imported = try personal.importAsset(file)
+    precondition(imported == copy && copy != asset)
+    let rows = [WorkspaceRow(depth: 0, content: [.init(type: .text, text: "여름 워크숍")]),
+                WorkspaceRow(depth: 1, content: [.init(type: .file, assetID: copy, name: "일정.txt")]),
+                WorkspaceRow(depth: 1, content: [.init(type: .link, fileID: linked.id, name: linked.name)])]
+    let content = WorkspaceContent()
+    let outline = try content.load(rows)
+    let token = try content.encode(rows[1].content)
+    let revision = try personal.save(first.id, revision: first.revision, rows: rows)
+    let reopened = try WorkspaceStore(url: store.url, create: false, readOnly: true)
+    let restored = try reopened.existingPrivateTabStore()?.load(first.id)
+    let unchanged = try reopened.entries()
+    precondition(restored?.rows == rows && before == unchanged)
     do {
-        _ = try store.createTabDocument(beside: source)
-        preconditionFailure("기준 탭의 위치가 바뀌었는데 이전 폴더에 문서를 만들었습니다.")
+        _ = try store.promotePrivateTab(first.id, revision: revision, name: folder.name, tracking: [])
+        preconditionFailure("이미 있는 이름으로 문서를 저장했습니다.")
     } catch is WorkspaceIssue {}
-    let after = try store.entries()
-    precondition(before == after)
-    print("새 탭 문서의 폴더별 빈 번호, 파일·폴더 이름 충돌, 기준 위치 재확인 통과")
+    do {
+        _ = try store.promotePrivateTab(first.id, revision: first.revision, name: "지난 판", tracking: [])
+        preconditionFailure("이미 바뀐 글을 저장했습니다.")
+    } catch WorkspaceStoreError.conflict {}
+    let originalRows = try personal.load(first.id).rows
+    precondition(originalRows == rows)
+    let mapping = try store.promotePrivateTab(first.id, revision: revision, name: "여름 워크숍", tracking: [copy])
+    try personal.removePrivateTab(first.id)
+    let saved = try store.load(first.id)
+    let items = try store.entries()
+    precondition(items.count == before.count + 1)
+    precondition(items.contains { $0.id == first.id && $0.name == "여름 워크숍" && $0.parent == nil })
+    precondition(saved.rows.map(\.id) == rows.map(\.id))
+    precondition(mapping[copy] == asset && saved.rows[1].content.first?.assetID == asset)
+    precondition(saved.rows.last?.content.first?.fileID == linked.id)
+    content.remapPrivateAssets(mapping)
+    let exported = try content.rows(outline.rows)
+    let newToken = try content.encode(saved.rows[1].content)
+    precondition(content.hasAttachments && token == newToken && exported == saved.rows)
+    let copyURL = try personal.assetURL(copy)
+    try personal.clearUnusedPrivateAssets()
+    precondition(FileManager.default.fileExists(atPath: copyURL.path))
+    try personal.removePrivateTab(second.id)
+    try personal.clearUnusedPrivateAssets()
+    precondition(!FileManager.default.fileExists(atPath: copyURL.path))
+    precondition(FileManager.default.fileExists(atPath: original.path))
+    let remaining = try personal.entries()
+    precondition(remaining.isEmpty)
+    print("개인 탭 생성·보존·이름 충돌·버전 확인·첨부와 본문 최상위 저장·종료 통과")
 }

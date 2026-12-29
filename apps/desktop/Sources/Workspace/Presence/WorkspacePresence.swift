@@ -52,14 +52,15 @@ final class WorkspacePresence {
 
     func didShowDocument() {
         guard let owner else { return }
-        if workspaceID != owner.store.id || documentID != owner.currentID {
+        let shared = owner.current?.isPrivateTab == true ? nil : owner.currentID
+        if workspaceID != owner.store.id || documentID != shared {
             clear()
             workspaceID = owner.store.id
-            documentID = owner.currentID
+            documentID = shared
         }
         if editor !== owner.editor { rowIDs = nil }
         editor?.presence = nil
-        editor = account == nil ? nil : owner.editor
+        editor = account == nil || shared == nil ? nil : owner.editor
         editor?.presence = self
         lastTarget = nil
         committed()

@@ -6,6 +6,19 @@ final class PaneWorkspace {
     let store: WorkspaceStore
     let navigation: WorkspaceNavigation
     let saves = PaneSaves()
+    lazy var privateSync = PrivateTabSync(space: self)
+    private(set) var privateEntries = [WorkspaceEntry]()
+    func isPrivateTab(_ id: String) -> Bool { privateEntries.contains { $0.id == id } }
+
+    func reloadPrivateEntries() throws {
+        let all = try store.existingPrivateTabStore()?.entries() ?? []
+        let ordinary = Set(entries.map(\.id))
+        let next = all.filter { !ordinary.contains($0.id) }
+        for item in privateEntries where !ordinary.contains(item.id) { names[item.id] = nil }
+        for item in next { names[item.id] = item.name }
+        privateEntries = next
+    }
+
     lazy var sync = PaneSync(space: self)
     var lease: WorkspaceLease?
     var remoteID: String?
@@ -50,12 +63,19 @@ final class PaneWorkspace {
         entries = list
         byID = Dictionary(uniqueKeysWithValues: list.lazy.map { ($0.id, $0) })
         names = Dictionary(uniqueKeysWithValues: list.lazy.filter { $0.kind == .document }.map { ($0.id, $0.name) })
+        for item in privateEntries where byID[item.id] == nil { names[item.id] = item.name }
         for session in sessions {
             for editor in session.editors { editor.refreshPageTitles(names) }
         }
     }
 
     func recordRevision(_ session: DocumentSession) {
+        if session.isPrivateTab {
+            if let index = privateEntries.firstIndex(where: { $0.id == session.id }) {
+                privateEntries[index].revision = session.revision
+            }
+            return
+        }
         guard session.editor.workspaceID == store.id,
               let index = entries.firstIndex(where: { $0.id == session.id }) else { return }
         entries[index].revision = session.revision

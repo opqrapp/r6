@@ -318,6 +318,17 @@ final class FindPanel: NSView {
         clearSelection(message)
     }
 
+    func removePrivateHits(in workspace: String, documents: Set<String>) {
+        let retained = list.items.filter {
+            !$0.item.isPrivateTab || $0.item.id.workspaceID != workspace || !documents.contains($0.item.id.documentID)
+        }
+        guard retained.count != list.items.count else { return }
+        let selected = list.selected?.id
+        list.show(retained, keeping: selected)
+        if selected != nil, list.selected == nil { clearSelection() }
+        else { render() }
+    }
+
     private func clearSelection(_ message: String = "결과가 바뀌었습니다. 다시 선택하세요.") {
         panel?.controller?.finding.opening = nil
         list.deselectAll(nil)

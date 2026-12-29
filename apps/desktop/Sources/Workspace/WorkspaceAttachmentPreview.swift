@@ -15,7 +15,7 @@ extension WorkspaceWindow {
             return try store.assetURL(id)
         }
         guard let id = part.assetID else { throw WorkspaceStoreError.missingAsset }
-        return try store.assetURL(id)
+        return try editingStore.assetURL(id)
     }
 
     // Display labels may contain slashes or exceed the filesystem component limit.
@@ -75,7 +75,7 @@ extension WorkspaceWindow {
 
     func exportAttachment(_ part: WorkspacePart, isCurrent: () -> Bool) throws {
         let source = try attachmentURL(part)
-        let mime = try store.assetFormat(source.lastPathComponent)
+        let mime = try (part.fileID == nil ? editingStore : store).assetFormat(source.lastPathComponent)
         let save = NSSavePanel()
         save.nameFieldStringValue = Self.attachmentFilename(part.name, mime: mime)
         guard save.runModal() == .OK, let url = save.url else { return }
@@ -96,7 +96,7 @@ extension WorkspaceWindow {
             try files.createDirectory(at: directory, withIntermediateDirectories: false,
                                       attributes: [.posixPermissions: 0o700])
             defer { try? files.removeItem(at: directory) }
-            let mime = try store.assetFormat(original.lastPathComponent)
+            let mime = try (part.fileID == nil ? editingStore : store).assetFormat(original.lastPathComponent)
             let name = Self.attachmentFilename(part.name, mime: mime)
             let temp = directory.appendingPathComponent(name)
             try files.copyItem(at: original, to: temp)

@@ -96,7 +96,7 @@ extension WorkspaceStore {
         let records = try storedRows(id)
         guard revision > 0, !records.isEmpty else { throw WorkspaceStoreError.corrupt }
         let refs = try references(id)
-        let scoped = try Self.hasDocumentScope(db)
+        let scoped = try Self.hasDocumentScope(db) || isPrivateRepository
         var children: [String?: [StoredRow]] = [:]
         for record in records {
             children[record.parent, default: []].append(record)
@@ -130,7 +130,7 @@ extension WorkspaceStore {
             _ = try assetURL(asset)
             try db.run("INSERT INTO row_assets VALUES(?,?)", [id, asset])
         }
-        if !references.links.isEmpty, try Self.hasDocumentScope(db) { return }
+        if !references.links.isEmpty, try Self.hasDocumentScope(db) || isPrivateRepository { return }
         for file in references.links {
             guard try db.one("SELECT kind IN ('file','document') FROM entries WHERE id=?", [file],
                              { try $0.number(0) }) == 1 else {

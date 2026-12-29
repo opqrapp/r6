@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"r6/server/internal/comments"
+	"r6/server/internal/privatetabs"
 )
 
 const (
@@ -21,7 +22,7 @@ const (
 var errStorage = errors.New("storage-limit")
 
 // The service holds the exclusive writer lock. Reconstruct logical storage
-// from immutable events and assets on first access, including orphan uploads.
+// from events, private snapshots and assets on first access, including orphan uploads.
 type quota struct {
 	mu       sync.Mutex
 	usage    map[string]*usage
@@ -115,6 +116,16 @@ func (s *server) countBytes(ctx context.Context, org string) (int64, error) {
 				db.Close()
 				return 0, err
 			}
+			private, err := privatetabs.Size(ctx, db)
+			if err != nil {
+				db.Close()
+				return 0, err
+			}
+			if private < 0 || private > maxOrganizationBytes-used {
+				db.Close()
+				return 0, errStorage
+			}
+			used += private
 			discussions, err := comments.Size(ctx, db)
 			var events int64
 			if err == nil {

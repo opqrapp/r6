@@ -27,6 +27,7 @@ final class PaneSync {
     func prepare() throws {
         guard !prepared else { return }
         binding = try space.store.syncBinding()
+        try space.reloadPrivateEntries()
         comments.open(space.store)
         comments.onChange = { [weak space] change in
             guard let space else { return }
@@ -86,6 +87,7 @@ final class PaneSync {
     }
 
     func stop() {
+        space.privateSync.stop()
         for peer in windows { peer.collaboration.disconnect() }
         comments.stop()
         endpoint = nil
@@ -132,6 +134,7 @@ final class PaneSync {
             }
         }
         next.start()
+        space.privateSync.start(endpoint: endpoint)
         for peer in windows { peer.collaboration.start() }
         comments.setCanPost(next.canPush)
         comments.start(endpoint) { [weak next] failure in next?.onAccessFailure?(failure) }
@@ -152,6 +155,7 @@ final class PaneSync {
         guard let binding else { return }
         if let worker, status != .conflict {
             comments.retry()
+            space.privateSync.wake()
             worker.wake()
             return
         }
@@ -166,6 +170,7 @@ final class PaneSync {
     }
 
     func pause() {
+        space.privateSync.stop()
         guard let binding else { return }
         comments.stop()
         worker?.stop()

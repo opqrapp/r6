@@ -134,7 +134,7 @@ extension WorkspaceWindow {
               let (archive, truncated) = PaneArchive.read(for: store.id) else { return false }
         var layout = archive.layout
         var locations = archive.locations
-        let documents = Set(entries.filter { $0.kind == .document }.map(\.id))
+        let documents = Set((entries + space.privateEntries).filter { $0.kind == .document }.map(\.id))
         for id in layout.tabIDs {
             guard let saved = locations[id], !documents.contains(saved.document) else { continue }
             layout.closeTab(id)

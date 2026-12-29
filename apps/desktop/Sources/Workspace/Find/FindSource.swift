@@ -12,6 +12,7 @@ struct FindSource: Sendable {
     struct Editing: Sendable {
         let content: WorkspaceContent.Export
         let rows: OutlineRows
+        var isPrivateTab = false
     }
 
     let id: String
@@ -63,23 +64,13 @@ struct FindSource: Sendable {
                 try Task.checkCancellation()
                 guard let path = paths[entry.id] else { continue }
                 let rows: [WorkspaceRow]
-                if let editing = editing?[entry.id] {
+                if let editing = editing?[entry.id], !editing.isPrivateTab {
                     rows = try editing.content.rows(editing.rows)
                     result.pendingDocuments.insert(entry.id)
                 } else {
                     rows = try store.snapshot(entry.id).rows
                 }
-                var ancestors: [String] = []
-                for row in rows {
-                    try Task.checkCancellation()
-                    guard (0...ancestors.count).contains(row.depth) else { throw WorkspaceStoreError.invalidRows }
-                    ancestors.removeSubrange(row.depth...)
-                    guard headings.insert(row.id, in: entry.id, parent: ancestors.last, title: row.navigationTitle) else {
-                        throw WorkspaceStoreError.invalidRows
-                    }
-                    ancestors.append(row.id)
-                    result.append(row, in: id, document: entry.id, path: path)
-                }
+                try result.append(rows, in: id, document: entry.id, path: path, headings: &headings)
             }
             for thread in try log.threads() {
                 try Task.checkCancellation()
@@ -92,6 +83,9 @@ struct FindSource: Sendable {
             }
             let documents = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.name) })
             try headings.apply(to: &result.items, documents: documents)
+            if let personal = try store.existingPrivateTabStore() {
+                result.privateTabs = try privateTabs(in: personal, editing: editing, excluding: Set(documents.keys))
+            }
             return result
         }
     }
@@ -107,6 +101,22 @@ struct FindSnapshot: Sendable {
     var version: Version?
     var pendingDocuments: Set<String> = []
     var pendingMessages: Set<String> = []
+    var privateTabs = [String: FindPrivateTab]()
+
+    mutating func append(_ rows: [WorkspaceRow], in workspace: String, document: String,
+                         path: String, headings: inout FindRowHeadings) throws {
+        var ancestors: [String] = []
+        for row in rows {
+            try Task.checkCancellation()
+            guard (0...ancestors.count).contains(row.depth) else { throw WorkspaceStoreError.invalidRows }
+            ancestors.removeSubrange(row.depth...)
+            guard headings.insert(row.id, in: document, parent: ancestors.last, title: row.navigationTitle) else {
+                throw WorkspaceStoreError.invalidRows
+            }
+            ancestors.append(row.id)
+            append(row, in: workspace, document: document, path: path)
+        }
+    }
 
     mutating func append(_ body: String, message: String, thread: String, in workspace: String,
                          document: String, path: String, anchor: FindItem.Anchor?) {
@@ -142,6 +152,17 @@ struct FindSnapshot: Sendable {
 
     // Unsent deletions must hide a remote result just as an unsent edit replaces one.
     func merging(_ remote: FindSnapshot?) -> [FindItem] {
+        var result = workspaceItems(remote)
+        guard !privateTabs.isEmpty else { return result }
+        // Promotion keeps row IDs. Never show a second occurrence from an older private snapshot.
+        let published = Set(result.lazy.map { $0.id.documentID })
+        for id in privateTabs.keys.sorted() where !published.contains(id) {
+            if let tab = privateTabs[id] { result.append(contentsOf: tab.items) }
+        }
+        return result
+    }
+
+    private func workspaceItems(_ remote: FindSnapshot?) -> [FindItem] {
         guard let remote, let received = remote.version else { return items }
         guard let version else { return remote.items }
         func useLocal(_ item: FindItem) -> Bool {
