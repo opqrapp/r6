@@ -134,9 +134,11 @@ private func checkWrappedFocus(in view: OutlineEditor) throws {
 
 @MainActor
 private func checkEmptyRows(in view: OutlineEditor) throws {
-    func checkBullets(_ depths: [Int]) {
+    var normalBullet: NSColor?
+    func checkBullets(_ depths: [Int], collapsedRow: Int? = nil) {
         view.stopMotion()
         view.window?.displayIfNeeded()
+        view.setHoveredRow(nil)
         let rows = view.visibleRows()
         precondition(rows.map(\.depth) == depths)
         for row in rows {
@@ -146,10 +148,27 @@ private func checkEmptyRows(in view: OutlineEditor) throws {
             view.cacheDisplay(in: rect, to: image)
             let x = image.pixelsWide / 2, y = image.pixelsHigh / 2
             let background = image.colorAt(x: 1, y: 1)
-            precondition(image.colorAt(x: x, y: y) != background, "행 \(row.index) 글머리표 누락")
+            let bullet = image.colorAt(x: x, y: y)!
+            precondition(bullet != background, "행 \(row.index) 글머리표 누락")
             // The center of a plus or minus is painted too. Sample inside the circle off both axes.
-            let offset = Int(1.5 * CGFloat(image.pixelsWide) / rect.width)
+            let scale = CGFloat(image.pixelsWide) / rect.width
+            let offset = Int(1.5 * scale)
             precondition(image.colorAt(x: x + offset, y: y + offset) != background)
+            // Without hover the ring occupies only the outer 2pt of the 18pt circle.
+            func sample(_ radius: CGFloat) -> NSColor? {
+                image.colorAt(x: Int((row.handle.midX - rect.minX + radius) * scale), y: y)
+            }
+            precondition(sample(5) == background && sample(10) == background)
+            if row.index == collapsedRow {
+                precondition(bullet != normalBullet, "접힌 행의 글머리표 색이 바뀌지 않음")
+                let ring = sample(8)!
+                precondition(ring != background, "접힌 행의 고리 누락")
+                precondition(ring.usingColorSpace(.sRGB)!.saturationComponent < 0.15, "접힘 고리에 색이 들어감")
+            } else {
+                if normalBullet == nil { normalBullet = bullet }
+                precondition(bullet == normalBullet, "기본 글머리표 색이 복원되지 않음")
+                precondition(sample(8) == background, "행 \(row.index)에 불필요한 접힘 표시")
+            }
             if row.focused && row.parent {
                 let sign = CGPoint(x: row.handle.midX - 15, y: row.handle.midY)
                 precondition(row.grip(at: sign) == .disclosure)
@@ -166,6 +185,10 @@ private func checkEmptyRows(in view: OutlineEditor) throws {
     view.insertNewline(nil)
     checkBullets([0, 1, 1])
     view.insertText("오전", replacementRange: here)
+    view.fold(true, at: 0)
+    checkBullets([0], collapsedRow: 0)
+    view.fold(false, at: 0)
+    checkBullets([0, 1, 1])
     view.focus(on: 0)
     checkBullets([0, 1, 1])
     view.focus(on: 2)

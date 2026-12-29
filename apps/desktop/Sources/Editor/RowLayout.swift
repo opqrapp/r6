@@ -107,7 +107,14 @@ struct RowLayout {
         NSColor.padoSeparator.setStroke()
         guides.stroke()
 
-        (collapsed ? NSColor.padoInk : NSColor.padoSecondary).setFill()
+        if collapsed {
+            let width: CGFloat = 2
+            let ring = NSBezierPath(ovalIn: hoverCircle.insetBy(dx: width / 2, dy: width / 2))
+            ring.lineWidth = width
+            NSColor.secondaryLabelColor.setStroke()
+            ring.stroke()
+        }
+        (collapsed ? NSColor.labelColor : NSColor.padoSecondary).setFill()
         NSBezierPath(ovalIn: handle.insetBy(dx: 7.5, dy: 7.5)).fill()
     }
 }
