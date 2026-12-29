@@ -98,7 +98,7 @@ extension OutlineEditor {
             || current[.font] as? NSFont != font(for: key.style)
             || (current[.strikethroughStyle] != nil) != (key.style == .checked)
             || current[.obliqueness] != nil || current[.toolTip] != nil || current[.backgroundColor] != nil
-            || current[.webLink] != nil || current[.kern] != nil {
+            || current[.webLink] != nil || current[.webLinkEnd] != nil || current[.kern] != nil {
             typingAttributes = attributes(for: key)
         }
     }

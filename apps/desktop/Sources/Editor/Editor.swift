@@ -83,6 +83,7 @@ class OutlineEditor: NSTextView {
     var pendingCut: CutRestoration?
     let highlighting = CodeHighlighting()
     let commentHighlights = CommentHighlights()
+    var webLinkPreview: (rowID: UInt64, caret: NSRange)?
     private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
     private(set) var restoringTree = false
     private(set) var rowMotion: RowMotion?
@@ -167,6 +168,7 @@ class OutlineEditor: NSTextView {
 
     func openPane(from source: OutlineEditor) {
         assert(source.canFollow && source.workspace != nil && source.documentSession === documentSession)
+        source.clearWebLinkPreview()
         workspaceID = source.workspaceID
         workspace = source.workspace
         resolveAsset = source.resolveAsset
@@ -273,6 +275,7 @@ class OutlineEditor: NSTextView {
         restoringTree = true
         defer {
             restoringTree = false
+            if reuse == .none { webLinkPreview = nil } else { clearWebLinkPreview() }
             selectionTools?.schedule()
             invalidatePeerOverlays()
             if previousEmpty != completionScopeIsEmpty || previousInherited != focusHasCompletedAncestor {
@@ -350,7 +353,7 @@ class OutlineEditor: NSTextView {
 
     func changeText(_ text: String, at row: Int, before: Selection, typing: Bool = false,
                     restore caret: Selection? = nil, replacing range: NSRange? = nil,
-                    restoringRuns: [InlineRun]? = nil) {
+                    restoringRuns: [InlineRun]? = nil, deletingAt: Int? = nil) {
         guard isEditable else { return }
         let prior = outline.rows[row]
         let old = prior.text
@@ -380,7 +383,9 @@ class OutlineEditor: NSTextView {
                 present(outline, at: caret, reuse: .except(row: row))
             } else {
                 lines.textChanged(in: outline.rows, at: row, by: delta)
-                if prior.needsInlineStyle || outline.rows[row].needsInlineStyle { refreshInlineStyle(at: row) }
+                if prior.needsInlineStyle || outline.rows[row].needsInlineStyle {
+                    refreshInlineStyle(at: row, typingAt: typingEnd?.offset ?? deletingAt)
+                }
             }
             let hint = range.flatMap {
                 CRDTEditHint(replacing: $0, before: old.utf16.count, after: text.utf16.count)

@@ -25,31 +25,60 @@ struct DetectedWebLink: Equatable {
     }
 
     static func detect(in text: String, excluding runs: [InlineRun] = []) -> [DetectedWebLink] {
-        guard mayContainLink(text) else { return [] }
+        display(in: text, excluding: runs, typingAt: nil).links
+    }
+
+    // A preview has no destination. It only bridges a partially typed extension
+    // of an otherwise valid address, such as the last two characters in .co.k.
+    static func display(in text: String, excluding runs: [InlineRun] = [], typingAt caret: Int?)
+        -> (links: [DetectedWebLink], preview: NSRange?) {
+        guard mayContainLink(text) else { return ([], nil) }
         guard let candidates else { preconditionFailure("Invalid web link pattern") }
         let source = text as NSString
         var links: [DetectedWebLink] = []
+        var preview: NSRange?
         var remaining = runs[...]
         candidates.enumerateMatches(in: text, range: NSRange(0..<source.length)) { match, _, _ in
             guard let match, match.range.length <= 2048 else { return }
-            let address = trim(source.substring(with: match.range))
+            let (address, token) = trim(source.substring(with: match.range))
             let range = NSRange(location: match.range.location, length: address.utf16.count)
+            let span = NSRange(location: range.location, length: token.utf16.count)
+            var typing = caret == NSMaxRange(span)
             remaining = remaining.drop(while: { NSMaxRange($0.range) <= range.location })
             for run in remaining {
-                if run.range.location >= NSMaxRange(range) { break }
-                if run.style.href != nil || run.style.marks & InlineStyle.code != 0 { return }
+                if run.range.location >= NSMaxRange(span) { break }
+                if run.style.href != nil || run.style.marks & (InlineStyle.code | InlineStyle.noAutoLink) != 0 {
+                    if run.range.location < NSMaxRange(range) { return }
+                    typing = false
+                }
             }
-            guard let href = destination(for: address) else { return }
+            guard let href = destination(for: address) else {
+                if typing, span == range, isIncompleteExtension(address) { preview = span }
+                return
+            }
+            // A trailing dot or query marker can still be part of the address being typed.
+            if typing, span.length == range.length + 1, token.last == "." || token.last == "?" {
+                preview = span
+                return
+            }
             assert(NSMaxRange(range) <= source.length && (links.last?.range.upperBound ?? 0) <= range.location)
             links.append(DetectedWebLink(range: range, href: href))
         }
-        return links
+        return (links, preview)
+    }
+
+    private static func isIncompleteExtension(_ address: Substring) -> Bool {
+        guard let last = address.last, last.isASCII else { return false }
+        let prefix = address.dropLast()
+        if last == ":" || last == "%" { return destination(for: prefix) != nil }
+        guard (prefix.last == "." && last.isLetter) || (prefix.last == "%" && last.isHexDigit) else { return false }
+        return destination(for: prefix.dropLast()) != nil
     }
 
     // Keep balanced brackets in paths, but stop at the end of a surrounding aside.
-    private static func trim(_ candidate: String) -> Substring {
+    private static func trim(_ candidate: String) -> (address: Substring, token: Substring) {
         var closing: [Character] = []
-        var address = candidate.prefix { character in
+        let token = candidate.prefix { character in
             switch character {
             case "(": closing.append(")")
             case "[": closing.append("]")
@@ -59,8 +88,9 @@ struct DetectedWebLink: Equatable {
             }
             return true
         }
+        var address = token
         while let last = address.last, ".,!?;'".contains(last) { address.removeLast() }
-        return address
+        return (address, token)
     }
 
     private static func destination(for address: Substring) -> String? {
@@ -68,7 +98,7 @@ struct DetectedWebLink: Equatable {
         let value = implicit ? "https://" + address : String(address)
         guard InlineStyle(href: value).isValid, let parts = URLComponents(string: value),
               isCompleteHost(parts, implicit: implicit), let href = parts.url?.absoluteString,
-              InlineStyle(href: href).isValid else { return nil }
+              href.utf8.elementsEqual(value.utf8) || InlineStyle(href: href).isValid else { return nil }
         return href
     }
 

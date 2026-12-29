@@ -189,8 +189,8 @@ extension OutlineEditor {
         rowDrag = nil
         let point = convert(event.locationInWindow, from: nil)
         let singleClick = event.clickCount == 1 && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
-        if singleClick || event.modifierFlags.contains(.command), let button = webLinkButton(at: point),
-           InlineStyle(href: button.href).isValid, let url = URL(string: button.href) {
+        if singleClick || event.modifierFlags.contains(.command), let href = webLinkButton(at: point)?.href,
+           InlineStyle(href: href).isValid, let url = URL(string: href) {
             NSWorkspace.shared.open(url)
             return
         }

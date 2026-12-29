@@ -7,11 +7,17 @@ extension Row {
 }
 
 extension OutlineEditor {
-    func decorateInline(_ row: Row, in body: NSMutableAttributedString, at start: Int) {
+    func decorateInline(_ row: Row, in body: NSMutableAttributedString, at start: Int, typingAt caret: Int? = nil) {
         guard row.style != .code else { return }
         let base = font(for: row.style)
-        let automatic = DetectedWebLink.detect(in: row.text, excluding: row.runs)
-        var hasLinks = !automatic.isEmpty
+        let automatic = DetectedWebLink.display(in: row.text, excluding: row.runs, typingAt: caret)
+        let preview = automatic.preview.map {
+            NSRange(location: start.advanced(by: $0.location), length: $0.length)
+        }
+        if let preview {
+            webLinkPreview = (row.id, NSRange(location: NSMaxRange(preview), length: 0))
+        }
+        var hasLinks = !automatic.links.isEmpty
         for run in row.runs {
             let marks = run.style.marks
             let bold = marks & InlineStyle.bold != 0
@@ -32,19 +38,23 @@ extension OutlineEditor {
             body.addAttributes(attrs, range: NSRange(location: start.advanced(by: run.range.location),
                                                      length: run.range.length))
         }
-        guard hasLinks else { return }
-        for link in automatic {
+        guard hasLinks || preview != nil else { return }
+        for link in automatic.links {
             let range = NSRange(location: start.advanced(by: link.range.location), length: link.range.length)
             body.addAttribute(.webLink, value: link.href, range: range)
         }
-        body.decorateWebLinks(in: NSRange(location: start, length: row.text.utf16.count))
+        body.decorateWebLinks(in: NSRange(location: start, length: row.text.utf16.count), preview: preview)
     }
 
     // After TextKit commits input, repaint only the affected attributes. The text,
     // paragraph geometry and any attachment tokens still belong to TextKit.
-    func refreshInlineStyle(at index: Int) {
+    func refreshInlineStyle(at index: Int, typingAt caret: Int? = nil) {
         guard let storage = textStorage, let i = lines.index(ofRow: index) else { return }
         let row = outline.rows[index]
+        if let preview = webLinkPreview {
+            if preview.rowID == row.id { webLinkPreview = nil }
+            else { clearWebLinkPreview() }
+        }
         guard row.style != .code else { return }
         let range = textRange(i...i)
         guard range.length > 0, NSMaxRange(range) <= storage.length else { return }
@@ -61,12 +71,26 @@ extension OutlineEditor {
         } else {
             storage.removeAttribute(.strikethroughStyle, range: range)
         }
-        decorateInline(row, in: storage, at: range.location)
+        decorateInline(row, in: storage, at: range.location, typingAt: caret)
         storage.endEditing()
-        useTypingStyle(of: lines[i])
+        if (range.location...NSMaxRange(range)).contains(selectedRange().location) {
+            useTypingStyle(of: lines[i])
+        }
+    }
+
+    // Once the caret leaves an incomplete suffix, use the ordinary document rules.
+    func clearWebLinkPreview() {
+        guard let preview = webLinkPreview, !restoringTree, composition.depth == 0,
+              composition.pending == nil, !hasMarkedText() else { return }
+        webLinkPreview = nil
+        if let index = outline.rows.index(ofID: preview.rowID) { refreshInlineStyle(at: index) }
     }
 
     func webLink(at point: NSPoint) -> URL? {
+        webLinkText(at: point)?.url
+    }
+
+    func webLinkText(at point: NSPoint) -> (index: Int, url: URL)? {
         guard canFollow, let storage = textStorage else { return nil }
         let index = characterIndexForInsertion(at: point)
         guard index != NSNotFound else { return nil }
@@ -79,7 +103,7 @@ extension OutlineEditor {
                 hit = rect.contains(point)
                 return !hit
             }
-            if hit { return URL(string: href) }
+            if hit, let url = URL(string: href) { return (i, url) }
         }
         return nil
     }

@@ -13,6 +13,7 @@ func checkWebLinkDetection() {
         precondition(links == expected, "Web links in \(text) were \(links)", line: line)
     }
 
+    checkWebLinkTyping()
     precondition(!DetectedWebLink.mayContainLink("문장에 마침표가 있습니다."))
     expect("https://example.com", ["https://example.com"])
     expect("https://example.com/a", ["https://example.com/a"])
@@ -53,4 +54,62 @@ func checkWebLinkDetection() {
     let bold = InlineRun(range: source.range(of: "three"), style: InlineStyle(marks: InlineStyle.bold))
     expect(text, ["https://c.com/three"], excluding: [manual, code, bold])
     expect(text, ["https://a.com/one", "https://b.com/two", "https://c.com/three"], excluding: [bold])
+}
+
+private func checkWebLinkTyping() {
+    func type(_ address: String, firstLink: String, previews: Set<String>) {
+        var typed = ""
+        for character in address {
+            typed.append(character)
+            let range = NSRange(0..<typed.utf16.count)
+            let visible = DetectedWebLink.display(in: typed, typingAt: NSMaxRange(range))
+            if previews.contains(typed) {
+                precondition(visible.preview == range && visible.links.isEmpty, typed)
+            } else if typed.hasPrefix(firstLink) {
+                let href = typed.hasPrefix("www.") ? "https://" + typed : typed
+                precondition(visible.preview == nil && visible.links == [.init(range: range, href: href)], typed)
+            } else {
+                precondition(visible.preview == nil && visible.links.isEmpty, typed)
+            }
+        }
+    }
+
+    let google = "https://www.google"
+    type(google + ".co.kr", firstLink: "https://www.go",
+         previews: [google + ".", google + ".c", google + ".co.", google + ".co.k"])
+    type("www.google.co.kr", firstLink: "www.google.co", previews: ["www.google.co.", "www.google.co.k"])
+    let path = "https://example.org:8080/a"
+    type(path + "%20b?q=1", firstLink: "https://example.or",
+         previews: ["https://example.org:", path + "%", path + "%2", path + "%20b?"])
+
+    // Keep the dot in the preview, but exclude it from a settled address in prose.
+    let token = google + ".co."
+    let before = "https://a.co 📝 (" + token
+    let line = before + ") https://b.co"
+    let visible = DetectedWebLink.display(in: line, typingAt: before.utf16.count)
+    precondition(visible.preview == (line as NSString).range(of: token))
+    precondition(visible.links.map(\.href) == ["https://a.co", "https://b.co"])
+    let settled = DetectedWebLink.display(in: line, typingAt: nil)
+    precondition(settled.preview == nil && settled.links.map(\.href) == ["https://a.co", google + ".co", "https://b.co"])
+    let closed = DetectedWebLink.display(in: line, typingAt: before.utf16.count.advanced(by: 1))
+    precondition(closed.links == settled.links && closed.preview == nil)
+
+    for separator in [" ", ",", "。"] {
+        let first = "https://a.co" + separator
+        let adjacent = DetectedWebLink.display(in: first + "www.b.co", typingAt: first.utf16.count)
+        precondition(adjacent.preview == nil && adjacent.links.map(\.href) == ["https://a.co", "https://www.b.co"])
+    }
+    for text in [token + "k ", token + "k1", google + ".co.kr에서", path + "%x", "https://example.org:65536"] {
+        let result = DetectedWebLink.display(in: text, typingAt: text.utf16.count)
+        precondition(result.links.isEmpty && result.preview == nil, text)
+    }
+    let incomplete = token + "k"
+    precondition(DetectedWebLink.detect(in: incomplete).isEmpty)
+    for style in [InlineStyle(href: "https://b.co"), InlineStyle(marks: InlineStyle.noAutoLink)] {
+        let run = InlineRun(range: NSRange(0..<google.utf16.count), style: style)
+        for text in [incomplete, token + "kr"] {
+            let result = DetectedWebLink.display(in: text, excluding: [run], typingAt: text.utf16.count)
+            precondition(result.links.isEmpty && result.preview == nil)
+        }
+    }
 }
