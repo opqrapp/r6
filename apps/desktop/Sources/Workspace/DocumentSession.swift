@@ -31,6 +31,28 @@ struct WorkspaceAutosave: Sendable {
 @MainActor
 final class DocumentSession {
     let id: String
+    var privateStore: WorkspaceStore?
+    var isPrivateTab: Bool { privateStore != nil }
+    var privateForm: PrivateTabForm?
+    var privateActionPending = false {
+        didSet {
+            if isPrivateTab {
+                for editor in editors { editor.isEditable = !privateActionPending }
+            }
+        }
+    }
+
+    func acceptPromotion(to store: WorkspaceStore, mapping: [String: String]) {
+        precondition(isPrivateTab && !dirty)
+        editor.workspace?.remapPrivateAssets(mapping)
+        for view in editors {
+            view.workspaceID = store.id
+            view.resolveAsset = { [weak store] id in try? store?.assetURL(id) }
+        }
+        privateStore = nil
+        revision = 1
+    }
+
     private(set) var revision: Int64
     var onPageRename: ((String) -> Void)?
     let undo = UndoManager()

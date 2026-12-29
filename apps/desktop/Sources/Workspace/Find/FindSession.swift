@@ -16,6 +16,13 @@ extension WorkspaceWindow {
             window.finding.refreshLocal(source ?? space)
         }
     }
+
+    func privateTabsChanged(in space: PaneWorkspace) {
+        let windows = finding.application?.windows ?? paneWindows
+        for window in windows where window.finding.active {
+            window.finding.reloadPrivateTabs(in: space, owner: window)
+        }
+    }
 }
 
 extension FindSource {
@@ -70,6 +77,7 @@ final class FindSession {
     private var items = [String: [FindItem]]()
     private var loading: Task<Void, Never>?
     private var refreshing = [String: Task<Void, Never>]()
+    private var reads = [String: UUID]()
     private var partial = false
     private var offline = false
     var active: Bool { update != nil }
@@ -84,6 +92,7 @@ final class FindSession {
         loading = nil
         for task in refreshing.values { task.cancel() }
         refreshing.removeAll()
+        reads.removeAll()
         sources = []
         local.removeAll()
         received.removeAll()
@@ -158,22 +167,45 @@ final class FindSession {
     }
 
     private func read(_ source: FindSource, space: PaneWorkspace?) async {
+        let request = UUID()
+        reads[source.id] = request
         var editing = [String: FindSource.Editing]()
         if let space, space.store.url.path == source.copy?.url.path, space.store.id == source.copy?.localID {
             for session in space.sessions where session.dirty {
-                guard source.documentID == nil || source.documentID == session.id,
+                guard session.isPrivateTab || source.documentID == nil || source.documentID == session.id,
                       let content = session.editor.workspace?.export else { continue }
-                editing[session.id] = .init(content: content, rows: session.editor.outline.rows)
+                editing[session.id] = .init(content: content, rows: session.editor.outline.rows,
+                                             isPrivateTab: session.isPrivateTab)
             }
         }
         do {
             let snapshot = try await source.local(editing: editing)
             try Task.checkCancellation()
+            guard reads[source.id] == request else { return }
             local[source.id] = snapshot
             items[source.id] = snapshot.merging(received[source.id])
         } catch {
             if !Task.isCancelled { partial = true }
         }
+    }
+
+    fileprivate func reloadPrivateTabs(in space: PaneWorkspace, owner: WorkspaceWindow) {
+        let workspace = space.remoteID ?? space.store.id
+        guard let source = sources.first(where: { $0.id == workspace }) else { return }
+        // A read started before a close must not resurrect it while the next read is pending.
+        reads[workspace] = UUID()
+        let active = Set(space.privateEntries.map(\.id))
+        if let known = local[workspace]?.privateTabs, !known.isEmpty {
+            let removed = Set(known.keys).subtracting(active)
+            if !removed.isEmpty {
+                for id in removed { local[workspace]?.privateTabs[id] = nil }
+                items[workspace] = local[workspace]?.merging(received[workspace])
+                owner.panel.find.removePrivateHits(in: workspace, documents: removed)
+                publish()
+            }
+        }
+        if source.copy == nil { catalogChanged(in: owner) }
+        refreshLocal(space)
     }
 
     func refreshLocal(_ space: PaneWorkspace) {
@@ -216,11 +248,23 @@ final class FindSession {
         defer { library.workspaceChecks.finish(check) }
         do {
             let result = try await source.remote(ifChangedSince: local[source.id]?.version)
-            guard !Task.isCancelled, let result,
+            guard !Task.isCancelled,
                   library.available.contains(where: { $0.id == source.id && $0.documentID == source.documentID })
             else { return }
-            received[source.id] = result
-            items[source.id] = (local[source.id] ?? FindSnapshot()).merging(result)
+            if let result {
+                received[source.id] = result
+                items[source.id] = (local[source.id] ?? FindSnapshot()).merging(result)
+                publish()
+            }
+            guard application?.openSpaces.contains(where: { $0.remoteID == source.id }) != true else { return }
+            let request = reads[source.id]
+            var snapshot = local[source.id] ?? FindSnapshot()
+            snapshot.privateTabs = try await source.remotePrivateTabs(known: snapshot.privateTabs)
+            guard !Task.isCancelled, request == reads[source.id],
+                  library.available.contains(where: { $0.id == source.id && $0.documentID == source.documentID }),
+                  application?.openSpaces.contains(where: { $0.remoteID == source.id }) != true else { return }
+            local[source.id] = snapshot
+            items[source.id] = snapshot.merging(received[source.id])
             publish()
         } catch {
             guard !Task.isCancelled else { return }
