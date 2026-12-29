@@ -9,6 +9,7 @@ extension ShortcutRulesJSON {
         var comments = [Int: [String]]()
         var index = 0
         var entry = 0
+        var trailingEntry: Int?
         var quote: Unicode.Scalar?
         var positions = [Int: Int]()
         for (i, rule) in old.enumerated() {
@@ -30,7 +31,10 @@ extension ShortcutRulesJSON {
             } else if scalar == "\"" || scalar == "'" {
                 quote = scalar
             } else if scalar == "}" {
+                trailingEntry = entry
                 entry += 1
+            } else if scalar == "{" || scalar == "]" || CharacterSet.newlines.contains(scalar) {
+                trailingEntry = nil
             } else if scalar == "/", index < scalars.count {
                 let start = index - 1
                 if scalars[index] == "/" {
@@ -41,7 +45,11 @@ extension ShortcutRulesJSON {
                     index = min(scalars.count, index + 2)
                 } else { continue }
                 let note = String(String.UnicodeScalarView(scalars[start..<index]))
-                comments[positions[entry] ?? rules.count, default: []].append(note)
+                // Keep end-of-line notes with the preceding rule, even after its comma.
+                let next = scalars[index...].first { !CharacterSet.whitespaces.contains($0) }
+                let owner = next == "{" ? entry : trailingEntry ?? entry
+                comments[positions[owner] ?? rules.count, default: []].append(note)
+                if note.contains(where: \.isNewline) { trailingEntry = nil }
             }
         }
         return comments

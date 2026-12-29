@@ -123,7 +123,7 @@ final class ShortcutJSONEditor: NSView, NSTextViewDelegate {
         if closing {
             finish()
         } else {
-            updateStatus("단축키를 저장했습니다. 표에서 단축키를 바꾸면 주석 없이 표준 JSON으로 다시 작성됩니다.")
+            updateStatus("단축키를 저장했습니다. 표에서 수정하면 주석을 유지하고 들여쓰기를 정리합니다.")
             focus()
         }
     }

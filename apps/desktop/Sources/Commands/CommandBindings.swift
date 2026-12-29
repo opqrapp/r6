@@ -50,6 +50,10 @@ struct CommandBindings {
         guard rows.contains(row), let definition = definitions[row.id], configurable.contains(row.id) else {
             return "단축키가 바뀌었습니다. 목록에서 다시 선택하세요."
         }
+        // Reconfirming an explicit binding must not demote it to a lower-priority default.
+        if !adding, row.shortcut == shortcut, row.when == when.trimmingCharacters(in: .whitespacesAndNewlines) {
+            return apply(edits)
+        }
         var rules = edits
         var index = rules.endIndex
         if let old = row.shortcut, !adding {
@@ -152,13 +156,14 @@ struct CommandBindings {
 
     private mutating func restore(_ data: Data) {
         guard data.count <= ShortcutRulesJSON.maxBytes, let text = String(data: data, encoding: .utf8) else { return }
-        let legacy = text.trimmingCharacters(in: .whitespacesAndNewlines).first == "{"
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let legacy = trimmed.first == "{"
         var rules: [ShortcutRule]
         if legacy {
             rules = migrate(data)
         } else {
             guard let decoded = try? ShortcutRulesJSON.parse(text) else {
-                if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[") {
+                if trimmed.hasPrefix("[") || trimmed.hasPrefix("//") || trimmed.hasPrefix("/*") {
                     json = text
                     recovered = true
                 }

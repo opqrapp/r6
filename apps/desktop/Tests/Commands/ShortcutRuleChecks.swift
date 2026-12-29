@@ -61,6 +61,20 @@ private func checkRuleEdits() throws {
     precondition(removed.shortcut == nil && removed.isUserBinding)
     precondition(bindings.change(removed, shortcut: original.shortcut, when: "") == nil)
     precondition(!bindings.isCustomized("split") && bindings.json == "[]")
+
+    let explicit = #"""
+    [
+      {"command":"-split","key":"cmd+d"},
+      {"command":"panel","key":"cmd+d","when":"canEdit"},
+      {"command":"split","key":"cmd+d"}
+    ]
+    """#
+    try bindings.replaceJSON(explicit)
+    let split = bindings.rows.first { $0.id == "split" }!
+    precondition(bindings.change(split, shortcut: split.shortcut, when: "  ") == nil)
+    precondition(bindings.json == explicit)
+    let choice = ShortcutResolver(bindings).resolve(CommandStroke("d"), context: ["canEdit": "true"])
+    precondition(choice == .single("split"))
 }
 
 private func checkRuleJSON() throws {
@@ -94,6 +108,17 @@ private func checkRuleJSON() throws {
     let notes = ShortcutRulesJSON.comments(in: quoted + " // 실제 주석", replacing: [], with: [])
     precondition(notes == [0: ["// 실제 주석"]])
     precondition(edited.reset("find") == nil && edited.json.contains("/* another binding */"))
+
+    let annotated = #"""
+    [
+      {"command":"split","key":"cmd+j"} /* before comma */, // split note
+      /* find note */ {"command":"find","key":"ctrl+f"}
+    ]
+    """#
+    try edited.replaceJSON(annotated)
+    precondition(edited.reset("split") == nil)
+    let remaining = ShortcutRulesJSON.comments(in: edited.json, replacing: edited.edits, with: edited.edits)
+    precondition(remaining == [0: ["/* find note */"], 1: ["/* before comma */", "// split note"]])
 
     let repeated = Array(repeating: #"{"key":"cmd+j","command":"panel"}"#,
                          count: ShortcutRulesJSON.maxRules + 1).joined(separator: ",")
@@ -130,6 +155,13 @@ private func checkRuleJSON() throws {
 }
 
 private func checkRuleRecovery() throws {
+    for prefix in ["// 주석\n", " /* 주석 */ "] {
+        let damaged = prefix + #"[{"command":"panel","key":"cmd+j"}"#
+        var saved = ruleBindings(Data(damaged.utf8))
+        precondition(saved.recovered && saved.json == damaged && saved.reset("panel") != nil)
+        try saved.replaceJSON(damaged + "]")
+        precondition(!saved.recovered && saved.shortcut(for: "panel") == CommandShortcut("j"))
+    }
     let legacy: [String: Any] = [
         "split": NSNull(), "panel": ["key": "d", "modifiers": NSEvent.ModifierFlags.command.rawValue],
         "find": ["key": "j", "modifiers": NSEvent.ModifierFlags.control.rawValue,
