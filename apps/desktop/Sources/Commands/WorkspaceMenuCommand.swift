@@ -9,7 +9,7 @@ struct WorkspaceMenuCommand {
 
     func menuItem() -> NSMenuItem { command.menuItem(action: action) }
 
-    static let application: [Self] = [.shortcuts, .shortcutsJSON]
+    static let application: [Self] = [.shortcuts]
     static let edit: [Self] = [.addComment]
     static let view: [Self] = [.showPalette, .openFind, .findCurrent, .toggleCompleted]
     private static let registered = application + edit + view
@@ -34,10 +34,6 @@ extension NSMenu {
 extension WorkspaceMenuCommand {
     static let shortcuts = Self(command: .keyboardShortcuts,
                                 action: #selector(WorkspaceWindow.showKeyboardShortcuts(_:))) {
-        owner, _ in owner.canShowCommandPalette
-    }
-    static let shortcutsJSON = Self(command: .keybindingsJSON,
-                                    action: #selector(WorkspaceWindow.showKeybindingsJSON(_:))) {
         owner, _ in owner.canShowCommandPalette
     }
 

@@ -20,11 +20,11 @@ func checkMainMenu(_ documents: AuthDocumentController) {
         precondition(registered.contains("file.chooseDocumentLink") == sync)
         precondition(registered.contains("outline.duplicateRows"))
         precondition(registered.contains("pane.resize.right"))
+        precondition(commands.filter { $0.title.hasPrefix("키보드 단축키") } == [.keyboardShortcuts])
         for definition in builtInCommandDefinitions {
             precondition(commands.contains(definition), "메뉴와 다른 명령 정의 \(definition.id)")
         }
         let actions: [String: Selector] = [
-            "app.keybindingsJSON": #selector(WorkspaceWindow.showKeybindingsJSON(_:)),
             "app.keyboardShortcuts": #selector(WorkspaceWindow.showKeyboardShortcuts(_:)),
             "view.commandPalette": #selector(WorkspaceWindow.showCommandPalette(_:)),
             "comment.add": #selector(WorkspaceWindow.addComment(_:)),

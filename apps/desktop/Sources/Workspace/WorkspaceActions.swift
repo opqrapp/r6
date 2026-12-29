@@ -295,7 +295,6 @@ extension WorkspaceWindow {
     }
 
     func prepareToClose() -> Bool {
-        guard shortcutEditor?.canLeaveWorkspace() != false else { return false }
         guard !importing, !panes.sessions.contains(where: \.privateActionPending) else { return false }
         do {
             try saveForClose()

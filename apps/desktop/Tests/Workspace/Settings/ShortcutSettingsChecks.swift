@@ -42,11 +42,13 @@ func checkShortcutSettings(_ owner: WorkspaceWindow, center: DesktopCommandCente
     let table = panel.table
     let bar = panel.toolbar
     let input = bar.search.currentEditor() as! NSTextView
+    let copy = page.shortcutKey(8, "c", .command)
+    precondition(panel.subviews.compactMap { ($0 as? NSButton)?.title } == ["닫기"])
     precondition(page.firstResponder === input && !owner.canShowCommandPalette)
+    precondition(!page.handle(copy))
     precondition(!page.handle(window.shortcutKey(13, "w", .command)))
     owner.openKeyboardShortcuts(using: center, commandID: id)
-    owner.showKeybindingsJSON(nil)
-    precondition(owner.shortcutEditor === page && window.sheets.count == 1 && panel.jsonEditor == nil)
+    precondition(owner.shortcutEditor === page && window.sheets.count == 1)
     precondition(bar.query.isEmpty && !center.perform("pane.splitRight", in: owner))
     input.insertText("댓글", replacementRange: input.selectedRange())
     let comment = table.items.first { $0.id == CommentCommands.add.id }!
@@ -61,12 +63,15 @@ func checkShortcutSettings(_ owner: WorkspaceWindow, center: DesktopCommandCente
     precondition(page.handle(escape) && bar.query.isEmpty && window.attachedSheet === page)
 
     precondition(page.handle(page.shortcutKey(40, "k", [.command, .option])) && bar.recording)
-    precondition(page.handle(page.shortcutKey(8, "c", .command)))
+    precondition(page.handle(copy))
     precondition(bar.query == "\"cmd+c\"" && table.items.count == 1)
     precondition(page.handle(escape) && !bar.recording)
     table.focusSelection()
     let fixed = table.selected!
-    precondition(!center.isConfigurable(fixed.id) && table.menu(for: fixed).item(withTitle: "단축키 제거") == nil)
+    let menu = table.menu(for: fixed)
+    precondition(!center.isConfigurable(fixed.id) && menu.item(withTitle: "단축키 제거") == nil)
+    precondition(menu.item(withTitle: "복사") == nil && page.handle(copy))
+    precondition(menu.item(withTitle: "명령 ID 복사") != nil && menu.item(withTitle: "명령 제목 복사") != nil)
     let cell = ShortcutEditCell()
     cell.show(fixed, in: table)
     cell.showButtons(true)

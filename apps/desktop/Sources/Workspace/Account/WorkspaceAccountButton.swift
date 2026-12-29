@@ -110,7 +110,7 @@ final class WorkspaceAccountButton: WorkspaceButton {
             guard let self, let popup = self.popup, event.window === self.window else { return event }
             if event.type == .keyDown {
                 if event.modifierFlags.contains(.command) {
-                    let opensPanel = [DesktopCommand.settings, .keyboardShortcuts, .keybindingsJSON, FindCommands.open, .palette].contains {
+                    let opensPanel = [DesktopCommand.settings, .keyboardShortcuts, FindCommands.open, .palette].contains {
                         guard let shortcut = $0.current.shortcut else { return false }
                         return shortcut == CommandShortcut(event: event)
                     }

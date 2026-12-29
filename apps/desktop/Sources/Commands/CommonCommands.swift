@@ -5,7 +5,6 @@ extension DesktopCommand {
                               shortcut: CommandShortcut("p", [.command, .shift]))
     static let keyboardShortcuts = Self(id: "app.keyboardShortcuts", title: "키보드 단축키 보기…",
                                         shortcut: CommandShortcut("/"))
-    static let keybindingsJSON = Self(id: "app.keybindingsJSON", title: "키보드 단축키 열기 (JSON)…")
     static let settings = Self(id: "app.settings", title: "설정…", shortcut: CommandShortcut(","))
     static let inbox = Self(id: "view.toggleInbox", title: "인박스 보기")
     static let focusIn = Self(id: "outline.focusInRow", title: "이 가지에 집중",
