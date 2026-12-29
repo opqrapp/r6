@@ -3,14 +3,14 @@ import AppKit
 final class PaneCompletedRows: NSView {
     private let message = NSTextField(labelWithString: "완료된 항목이 숨겨져 있습니다.")
     let toggle: PaneButton
-    let showButton = WorkspaceButton("완료된 항목 보기")
+    let showButton = WorkspaceButton(CompletedRowsCommands.showTitle)
     private(set) var scopeIsEmpty = false
     private let showRows: @MainActor () -> Void
     override var isFlipped: Bool { true }
 
     init(toggleRows: @escaping @MainActor () -> Void, showRows: @escaping @MainActor () -> Void) {
         self.showRows = showRows
-        toggle = PaneButton("checkmark.circle", "완료된 항목 숨기기", action: toggleRows)
+        toggle = PaneButton("checkmark.circle", CompletedRowsCommands.toggle.title, action: toggleRows)
         super.init(frame: .zero)
         isHidden = true
         toggle.symbolConfiguration = .init(pointSize: 13, weight: .medium)
@@ -28,11 +28,11 @@ final class PaneCompletedRows: NSView {
 
     func update(from editor: OutlineEditor) {
         let hides = editor.hidesCompletedRows
-        let help = hides ? "완료된 항목 보기" : "완료된 항목 숨기기"
+        let help = CompletedRowsCommands.title(hiding: hides)
         if toggle.toolTip != help {
             toggle.show(hides ? "checkmark.circle.fill" : "checkmark.circle", help)
             toggle.contentTintColor = hides ? .controlAccentColor : .secondaryLabelColor
-            toggle.setAccessibilityLabel("완료된 항목 숨기기")
+            toggle.setAccessibilityLabel(CompletedRowsCommands.toggle.title)
             toggle.setAccessibilityValue(hides ? 1 : 0)
         }
         scopeIsEmpty = editor.completionScopeIsEmpty
@@ -73,8 +73,26 @@ extension PaneTile {
 }
 
 extension WorkspaceWindow {
+    private var completedRowsEditor: OutlineEditor? {
+        guard !importing, window?.attachedSheet == nil, !panes.switching else { return nil }
+        return editor
+    }
+
+    func validateCompletedRows(_ item: NSMenuItem) -> Bool {
+        guard let editor = completedRowsEditor else { return false }
+        item.title = CompletedRowsCommands.title(hiding: editor.hidesCompletedRows)
+        return true
+    }
+
     @objc func toggleCompletedRows(_ sender: Any?) {
-        guard !importing, window?.attachedSheet == nil, !panes.switching, let editor else { return }
+        guard let editor = completedRowsEditor else { return }
         editor.setHidesCompletedRows(!editor.hidesCompletedRows)
+    }
+}
+
+extension WorkspaceMenuCommand {
+    static let toggleCompleted = Self(command: CompletedRowsCommands.toggle,
+                                      action: #selector(WorkspaceWindow.toggleCompletedRows(_:))) {
+        owner, item in owner.validateCompletedRows(item)
     }
 }

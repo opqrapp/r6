@@ -11,6 +11,7 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     let explorer = SettingsDetailButton("사이드바 배치", symbol: "rectangle.split.3x1")
     let sync = SettingsDetailButton("동기화", symbol: "arrow.triangle.2.circlepath")
     private let app = ExplorerHeader(title: "앱")
+    let shortcuts = SettingsDetailButton("키보드 단축키", symbol: "keyboard")
     let replacements = SettingsDetailButton("입력 치환", symbol: "character.cursor.ibeam")
     private var replacementDraft: InputReplacementSettings.Draft?
     let release = SettingsDetailButton("업데이트 및 서버", symbol: "arrow.down.circle")
@@ -34,10 +35,11 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
         editorFont.action = #selector(showEditorFont)
         explorer.action = #selector(showExplorer)
         sync.action = #selector(showSync)
+        shortcuts.action = #selector(showShortcuts)
         replacements.action = #selector(showReplacements)
         release.action = #selector(showRelease)
         sections = [(display, [night, motion, systemScrollbars, editorFont]),
-                    (workspace, [explorer, sync]), (app, [replacements, release])]
+                    (workspace, [explorer, sync]), (app, [shortcuts, replacements, release])]
         for (header, buttons) in sections {
             header.onToggle = { [weak self, weak header] in
                 guard let self, let header else { return }
@@ -90,11 +92,13 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     override func layout() {
         super.layout()
         let width = bounds.width
-        // All eight rows must fit the shortest split panel (246 pt).
-        let compact = bounds.height < 304
-        let sectionGap: CGFloat = compact ? 2 : 7
-        let rowHeight: CGFloat = compact ? 21 : 27
-        var y: CGFloat = 5
+        // Allow all nine controls and three headers in the shortest split panel (246 pt).
+        let compact = bounds.height < 331
+        let sectionGap: CGFloat = compact ? 1 : 7
+        var y: CGFloat = compact ? 3 : 5
+        let rows = sections.lazy.flatMap { $0.1 }.filter { !$0.isHidden }
+        let available = bounds.height - y - 2 * sectionGap - CGFloat(sections.count) * (SidebarLayout.rowHeight + 1)
+        let rowHeight = min(27, max(19, floor(available / max(1, CGFloat(rows.count)))))
         for (header, buttons) in sections {
             header.frame = NSRect(x: 0, y: y, width: width, height: SidebarLayout.rowHeight)
             y = header.frame.maxY + 1
@@ -154,6 +158,13 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
         let body = InputReplacementSettings(draft: replacementDraft)
         body.onClose = { [weak self] in self?.dismissPopover() }
         show(body, for: replacements, focus: body.toggle)
+    }
+
+    @objc private func showShortcuts() {
+        guard let owner = panel?.controller, owner.isPanelVisible(.settings) else { return }
+        dismissPopover()
+        window?.makeFirstResponder(shortcuts)
+        owner.showKeyboardShortcuts(shortcuts)
     }
 
     @objc private func showRelease() {

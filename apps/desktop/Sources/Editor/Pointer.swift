@@ -129,10 +129,10 @@ extension OutlineEditor {
             menu.font = .r6Font(ofSize: menu.font.pointSize)
             if let controller = window?.windowController as? WorkspaceWindow, controller.commentUI.anchor != nil {
                 menu.insertItem(.separator(), at: 0)
-                let item = menu.insertItem(withTitle: "댓글 추가", action: #selector(controller.addComment(_:)),
-                                           keyEquivalent: "m", at: 0)
-                item.keyEquivalentModifierMask = [.command, .shift]
+                let command = WorkspaceMenuCommand.addComment
+                let item = command.command.current.menuItem(action: command.action)
                 item.target = controller
+                menu.insertItem(item, at: 0)
             }
             return menu
         }

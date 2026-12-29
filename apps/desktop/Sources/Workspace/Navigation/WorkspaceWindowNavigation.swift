@@ -179,10 +179,25 @@ extension WorkspaceWindow {
         input.setSelectedRange(NSRange(0..<input.string.utf16.count))
     }
 
+    fileprivate var canFindInCurrentDocument: Bool {
+        panel.find.canSearchCurrentDocument && !panel.search.input.hasMarkedText()
+    }
+
     @objc func findInCurrentDocument(_ sender: Any?) {
-        guard panel.find.canSearchCurrentDocument, !panel.search.input.hasMarkedText() else { return }
+        guard canFindInCurrentDocument else { return }
         quickMove(sender)
         panel.find.header.currentOnly = true
         panel.find.queryChanged()
+    }
+}
+
+extension WorkspaceMenuCommand {
+    static let openFind = Self(command: FindCommands.open, action: #selector(WorkspaceWindow.quickMove(_:))) {
+        _, _ in true
+    }
+
+    static let findCurrent = Self(command: FindCommands.current,
+                                  action: #selector(WorkspaceWindow.findInCurrentDocument(_:))) { owner, _ in
+        owner.canFindInCurrentDocument
     }
 }

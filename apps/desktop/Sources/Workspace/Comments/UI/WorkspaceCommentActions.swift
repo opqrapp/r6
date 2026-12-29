@@ -2,6 +2,7 @@ import AppKit
 
 extension WorkspaceWindow {
     var canComment: Bool { current?.isPrivateTab != true && canEdit && syncUI.comments.canPost }
+    var canAddComment: Bool { window?.firstResponder === editor && commentUI.anchor != nil }
 
     func checkAgentProposal(_ proposal: CommentAgentProposal, thread id: String, document: String,
                             applying: Bool) throws {
@@ -80,5 +81,11 @@ extension WorkspaceWindow {
             id = thread
         }
         return id
+    }
+}
+
+extension WorkspaceMenuCommand {
+    static let addComment = Self(command: CommentCommands.add, action: #selector(WorkspaceWindow.addComment(_:))) {
+        owner, _ in owner.canAddComment
     }
 }
