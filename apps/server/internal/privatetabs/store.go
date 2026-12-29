@@ -7,6 +7,8 @@ import (
 	"errors"
 	"math"
 	"time"
+
+	"r6/server/internal/publications"
 )
 
 const (
@@ -241,7 +243,17 @@ func (scope Scope) change(ctx context.Context, tx *sql.Tx, tab *Snapshot, m Muta
 	}
 	_, err = tx.ExecContext(ctx, "UPDATE private_tabs SET data=NULL,writer=NULL,state=?,client=? WHERE "+key,
 		m.Action, m.ClientID, scope.Workspace, scope.Author, tab.ID)
-	return -size, err
+	if err != nil {
+		return 0, err
+	}
+	copied, err := publications.Remove(ctx, tx, scope.Author, tab.ID)
+	if err != nil {
+		return 0, err
+	}
+	if copied < 0 || copied > math.MaxInt64-size {
+		return 0, ErrConflict
+	}
+	return -size - copied, nil
 }
 
 func (scope Scope) create(ctx context.Context, tx *sql.Tx, tab *Snapshot, m Mutation, budget int64) (int64, error) {

@@ -12,6 +12,7 @@ import (
 
 	"r6/server/internal/comments"
 	"r6/server/internal/privatetabs"
+	"r6/server/internal/publications"
 )
 
 const (
@@ -140,6 +141,24 @@ func (s *server) countBytes(ctx context.Context, org string) (int64, error) {
 				return 0, errStorage
 			}
 			used += private
+			route, err := s.catalog.PublicRoute(ctx, id, false)
+			if err == nil {
+				_, err = publications.Prune(ctx, db, route == "")
+			}
+			if err != nil {
+				db.Close()
+				return 0, err
+			}
+			copies, err := publications.Size(ctx, db)
+			if err != nil {
+				db.Close()
+				return 0, err
+			}
+			if copies < 0 || copies > maxOrganizationBytes-used {
+				db.Close()
+				return 0, errStorage
+			}
+			used += copies
 			discussions, err := comments.Size(ctx, db)
 			var events int64
 			if err == nil {

@@ -106,6 +106,20 @@ class Migration(unittest.TestCase):
             for name in ("workspace.sqlite", "assets/" + ASSET):
                 self.assertEqual((self.source / name).read_bytes(), (root / "v2" / SPACE / name).read_bytes())
 
+    def test_restore_retires_web_links(self):
+        self.tool(*self.mapping, "--apply")
+        for path, table in ((self.catalog, "public_routes"), (self.destination / "workspace.sqlite", "web_publications")):
+            with closing(sqlite3.connect(path)) as db, db:
+                db.executescript(f"CREATE TABLE {table}(token TEXT); INSERT INTO {table} VALUES('published');")
+        self.backup()
+        target = self.root / "restored"
+        self.tool("restore", self.archive, root=target)
+        for path, table in ((self.catalog, "public_routes"), (self.destination / "workspace.sqlite", "web_publications")):
+            with closing(sqlite3.connect(target / path.relative_to(self.data))) as db:
+                self.assertIsNone(db.execute(f"SELECT 1 FROM {table}").fetchone())
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute(f"SELECT token FROM {table}").fetchone(), ("published",))
+
     def test_restore_stops_pending_agent_calls(self):
         self.tool(*self.mapping, "--apply")
         db = sqlite3.connect(self.destination / "workspace.sqlite")
