@@ -84,13 +84,14 @@ extension WorkspacePaneView {
         return resize(divider, at: point)
     }
 
-    func adjustSize(_ direction: PaneDirection) {
-        guard let layout = owner?.paneLayout, let pane = layout.activePane, let tile = tiles[pane] else { return }
-        let step: CGFloat = direction.before ? -24 : 24
+    func divider(for direction: PaneDirection) -> PaneDivider? {
+        guard let layout = owner?.paneLayout, let pane = layout.activePane, let tile = tiles[pane] else { return nil }
         let contacts = tile.frame.insetBy(dx: -1, dy: -1)
         let lines = layout.geometry(in: paneBounds).dividers
-        if let divider = lines.last(where: { $0.vertical == direction.verticalDivider && $0.frame.intersects(contacts) }) {
-            adjust(divider, by: step)
-        }
+        return lines.last { $0.vertical == direction.verticalDivider && $0.frame.intersects(contacts) }
+    }
+
+    func adjustSize(_ direction: PaneDirection) {
+        if let line = divider(for: direction) { adjust(line, by: direction.before ? -24 : 24) }
     }
 }

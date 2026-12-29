@@ -103,7 +103,9 @@ final class QuickMoveField: NSTextField, NSTextFieldDelegate {
         usesSingleLineMode = true
         cell?.wraps = false
         cell?.isScrollable = true
-        toolTip = "찾기 (⌘K)"
+        updateShortcut()
+        NotificationCenter.default.addObserver(self, selector: #selector(updateShortcut),
+                                               name: DesktopCommandCenter.didChange, object: DesktopCommandCenter.shared)
         setAccessibilityLabel("찾기")
         delegate = self
 
@@ -125,6 +127,10 @@ final class QuickMoveField: NSTextField, NSTextFieldDelegate {
 
     override func drawFocusRingMask() {
         QuickMoveBar.shape(in: focusRingMaskBounds).fill()
+    }
+
+    @objc private func updateShortcut() {
+        toolTip = FindCommands.open.current.toolTip
     }
 
     @objc private func clearQuery() {

@@ -21,12 +21,8 @@ final class WorkspaceTabBar: NSView {
     private var trailingSpace = CGRect.zero
     private var firstSpaceClick: TimeInterval?
 
-    private lazy var splitRight = PaneButton("rectangle.split.2x1", "오른쪽으로 분할") { [weak self] in
-        self?.split(.right)
-    }
-    private lazy var splitDown = PaneButton("rectangle.split.1x2", "아래로 분할") { [weak self] in
-        self?.split(.down)
-    }
+    private lazy var splitRight = splitButton("rectangle.split.2x1", .right)
+    private lazy var splitDown = splitButton("rectangle.split.1x2", .down)
     private(set) lazy var addDocument = PaneButton("plus", "새 문서") { [weak self] in
         guard let self, let pane else { return }
         owner?.createTabDocument(in: pane)
@@ -49,9 +45,11 @@ final class WorkspaceTabBar: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    private func split(_ direction: PaneDirection) {
-        guard let pane else { return }
-        owner?.performPaneAction(.split(pane, direction))
+    private func splitButton(_ symbol: String, _ split: PaneSplitCommand) -> PaneButton {
+        PaneButton(symbol, split.command.title) { [weak self] in
+            guard let self, let pane else { return }
+            owner?.performPaneAction(split.action(for: pane))
+        }
     }
 
     private func perform(_ action: PaneAction) {

@@ -116,7 +116,7 @@ final class AccountMenu: NSView {
             label("이 Mac에서 사용 중")
         }
         divider()
-        row("설정…", "gearshape", hint: "⌘,") { [weak self] in
+        row(DesktopCommand.settings.title, "gearshape", hint: DesktopCommand.settings.current.shortcut?.label ?? "") { [weak self] in
             guard let self else { return }
             button.dismiss()
             owner.showSettings(nil)

@@ -11,7 +11,7 @@ extension OutlineEditor {
     }
 
     func warnMoveOutsideFocus() {
-        warn("집중한 가지 밖으로 옮기려면 먼저 한 단계 위로 이동하세요(⌥⌘←).")
+        warn("집중한 가지 밖으로 옮기려면 먼저 ‘\(DesktopCommand.focusOut.current.toolTip)’를 실행하세요.")
     }
 
     func replace(_ range: NSRange, with value: String, newline: Bool = false) {

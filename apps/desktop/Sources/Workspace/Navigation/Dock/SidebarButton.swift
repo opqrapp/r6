@@ -45,12 +45,9 @@ final class SidebarButton: WorkspaceButton {
             symbolConfiguration = WorkspaceStatusButton.iconConfiguration
             let options: NSTrackingArea.Options = [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited]
             addTrackingArea(NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil))
-            toolTip = switch mode {
-            case .search: "찾기 (⌘K)"
-            case .comments: "인박스 보기"
-            case .settings: "설정 (⌘,)"
-            default: mode.sidebarTitle
-            }
+            updateShortcut()
+            NotificationCenter.default.addObserver(self, selector: #selector(updateShortcut),
+                                                   name: DesktopCommandCenter.didChange, object: DesktopCommandCenter.shared)
         }
         image = NSImage(systemSymbolName: mode.sidebarSymbol, accessibilityDescription: nil)
         setAccessibilityLabel(header ? mode.sidebarTitle : toolTip)
@@ -58,6 +55,16 @@ final class SidebarButton: WorkspaceButton {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    @objc private func updateShortcut() {
+        toolTip = switch mode {
+        case .search: FindCommands.open.current.toolTip
+        case .comments: DesktopCommand.inbox.current.toolTip
+        case .settings: DesktopCommand.settings.current.toolTip
+        default: mode.sidebarTitle
+        }
+        setAccessibilityLabel(toolTip)
+    }
 
     func showSelection(_ selected: Bool) {
         assert(!header)

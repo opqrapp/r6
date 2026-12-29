@@ -137,7 +137,7 @@ struct PrivateTabTransfer {
         space.privateTabUpdates()
         guard let backup else { return }
         for host in space.windows {
-            host.window?.subtitle = "다른 기기와 변경이 겹쳐 이 Mac의 내용을 ‘\(backup)’에 보관했습니다. ⌘T로 열 수 있습니다."
+            host.window?.subtitle = "다른 기기와 변경이 겹쳐 이 Mac의 내용을 ‘\(backup)’에 보관했습니다. ‘\(PaneTabCommands.newTab.current.toolTip)’에서 열 수 있습니다."
         }
     }
 }

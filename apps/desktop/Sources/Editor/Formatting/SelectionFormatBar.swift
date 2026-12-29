@@ -18,7 +18,7 @@ final class SelectionFormatBar: NSView, NSPopoverDelegate {
     private let linkEditor = SelectionFormatLink()
     private let errorLabel = NSTextField.r6Label("")
     private let toggle = SelectionFormatButton("rows", "행 서식")
-    private let comment = SelectionFormatButton("comment", "댓글 추가 (⇧⌘M)", "bubble.left")
+    private let comment = SelectionFormatButton("comment", CommentCommands.add.current.toolTip, "bubble.left")
     private var recent = RecentRowStyles()
     private var appliedRow = false
     private let shortcuts = SelectionFormatRecents()
@@ -68,6 +68,8 @@ final class SelectionFormatBar: NSView, NSPopoverDelegate {
         }
         comment.invoke = { [weak self] in _ = self?.onAction?(.comment) }
         main.addSubview(comment)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateCommentShortcut),
+                                               name: DesktopCommandCenter.didChange, object: DesktopCommandCenter.shared)
         shortcuts.onSelect = { [weak self] in self?.select($0, fromMenu: false) }
         main.addSubview(shortcuts)
         toggle.imagePosition = .imageOnly
@@ -127,6 +129,11 @@ final class SelectionFormatBar: NSView, NSPopoverDelegate {
         comment.isHidden = !canComment
         dividers[0].isHidden = !canComment
         layoutButtons()
+    }
+
+    @objc private func updateCommentShortcut() {
+        comment.toolTip = CommentCommands.add.current.toolTip
+        comment.setAccessibilityLabel(comment.toolTip)
     }
 
     func place(in area: NSRect, target: NSRect, selection: NSRect, pinned: Bool) {

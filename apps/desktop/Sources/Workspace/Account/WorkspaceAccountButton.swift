@@ -109,9 +109,12 @@ final class WorkspaceAccountButton: WorkspaceButton {
                                                               .otherMouseDown, .keyDown]) { [weak self] event in
             guard let self, let popup = self.popup, event.window === self.window else { return event }
             if event.type == .keyDown {
-                if event.modifierFlags.contains(.command),
-                   !popup.isEditing || [",", "k"].contains(event.charactersIgnoringModifiers ?? "") {
-                    self.dismiss()
+                if event.modifierFlags.contains(.command) {
+                    let opensPanel = [DesktopCommand.settings, .keyboardShortcuts, .keybindingsJSON, FindCommands.open, .palette].contains {
+                        guard let shortcut = $0.current.shortcut else { return false }
+                        return shortcut == CommandShortcut(event: event)
+                    }
+                    if !popup.isEditing || opensPanel { self.dismiss() }
                 }
             } else {
                 let point = event.locationInWindow
