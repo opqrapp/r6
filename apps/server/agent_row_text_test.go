@@ -196,3 +196,27 @@ func TestAgentReplacementCanCrossExhaustedDeletedKeys(t *testing.T) {
 		t.Fatal(err, string(result))
 	}
 }
+
+func TestAgentShortensSelectionByOneFormattedRun(t *testing.T) {
+	const before = `{"type":"text","text":"📅","marks":1}`
+	const remove = `{"type":"text","text":"오늘","marks":2,"href":"https://example.org"}`
+	const after = `{"type":"text","text":"마감","marks":4}`
+	r := row{ID: uid(20), Content: []byte("[" + before + "," + remove + "," + after + "]")}
+	body, err := readAgentRow(r, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := int64(2)
+	segment := comments.Segment{Quote: "오늘마감", Prefix: "📅", Start: &start}
+	if _, err := body.replace(&r, segment, "마감"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.valid(nil, nil) || string(r.Content) != "["+before+","+after+"]" {
+		t.Fatalf("changed adjacent formatting: %s", r.Content)
+	}
+	var spans []agentSpan
+	want := []agentSpan{{"8", 0, 1}, {"8", 3, 2}}
+	if json.Unmarshal(r.CRDT, &spans) != nil || !reflect.DeepEqual(spans, want) {
+		t.Fatalf("changed retained IDs: %s", r.CRDT)
+	}
+}

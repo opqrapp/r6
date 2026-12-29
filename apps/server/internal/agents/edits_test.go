@@ -114,6 +114,7 @@ func TestProposalValidation(t *testing.T) {
 		`{"kind":"delete","target":"s1","text":""}`, `{"kind":"delete","target":"s1","target":"s2"}`,
 		`{"kind":"delete","Target":"s1"}`, `{"kind":"update","target":"s1","text":null}`,
 		`{"kind":"update","target":"s1","text":"\n"}`, `{"kind":"update","target":"s1","text":"a\nb"}`,
+		`{"kind":"update","ref":"s1","text":"수정"}`, `{"kind":"update","target":"s1","ref":"s2","text":"수정"}`,
 		`{"kind":"move","target":"s1","position":"over","relativeTo":"s2"}`,
 		`{"kind":"insert","text":"x","position":"after","relativeTo":"s1","ref":"n65"}`,
 		`{"kind":"insert","text":"x","position":"after","relativeTo":"s1","ref":"cursor"}`,

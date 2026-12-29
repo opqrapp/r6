@@ -30,7 +30,7 @@ Use only the provided references. In selectedRows the s1, s2... references ident
 With resources, cursor is the comment row. Read relevant sections before proposing changes to existing content. Row results are JSON lines with ref, depth and text. Only complete UTF-8 workspace files marked editable can be updated, after reading them via their exact link.
 Send at most 64 operations and 48 KiB of JSON. Use only the fields for each operation:
 - insert: position, relativeTo, text (one nonempty line), optional ref (a unique n1 to n64 for later operations).
-- update: target, text (one nonempty line). Replace each selected span at most once.
+- update: target, text (one nonempty line). Replace each selected span at most once. Example: {"kind":"update","target":"s1","text":"Revised text"}.
 - move: target, position, relativeTo. delete: target. Position is before, after or child (append as last child).
 - create_document: name and text. Each line is a row. Indent children with one leading tab per level. Empty text creates a blank document.
 - create_file: name and text. update_file: target (the exact editable file link) and nonempty replacement text. Files use UTF-8 with LF and tabs. Use just a name without any path for new documents and files.`
@@ -43,10 +43,10 @@ Send at most 64 operations and 48 KiB of JSON. Use only the fields for each oper
 				"type":"object","additionalProperties":false,"required":["kind"],
 				"properties":{
 					"kind":{"type":"string","enum":["insert","update","move","delete","create_document","create_file","update_file"]},
-					"target":{"type":"string"},
+					"target":{"type":"string","description":"For update, move or delete, copy the row ref here. For update_file, use the editable file link."},
 					"position":{"type":"string","enum":["before","after","child"]},
 					"relativeTo":{"type":"string"},
-					"ref":{"type":"string"},
+					"ref":{"type":"string","description":"Insert only. Optional new row alias n1 to n64 for later operations."},
 					"text":{"type":"string"},
 					"name":{"type":"string"}
 				}

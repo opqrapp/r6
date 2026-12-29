@@ -178,7 +178,9 @@ func (b *agentRowText) splice(start, end int, inserted string, atQuoteStart bool
 			left, right := text[:start-offset], tail[len(tail)-(stop-end):]
 			updated := left + inserted + right
 			if updated == "" && (p.Marks != nil || p.Href != nil) {
-				return 0, errInvalid
+				// Empty formatted runs are invalid. Only the matched run disappears.
+				b.parts = slices.Delete(b.parts, i, last+1)
+				return atoms, nil
 			}
 			b.parts[i].Text = &updated
 			b.parts = slices.Delete(b.parts, i+1, last+1)
