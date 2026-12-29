@@ -6,6 +6,7 @@ private let paneArea = CGRect(x: 12, y: 32, width: 1_205, height: 805)
 func checkPaneLayout() {
     checkPreviewLayout()
     checkTabMovement()
+    checkPaneTabViewport()
     checkPaneLayoutRestore()
     var layout = PaneLayout()
     precondition(layout.tabs.isEmpty && layout.isValid)
