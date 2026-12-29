@@ -14,7 +14,7 @@ extension PrivateTabTransfer {
             throw PrivateTabSyncError.changed
         } catch SyncFailure.rejected(423) {
             throw force ? PrivateTabSyncError.changed : PrivateTabSyncError.confirmationRequired
-        } catch {
+        } catch is URLError, SyncFailure.temporary {
             try verifyCurrent(id, local: local)
             guard force else { throw PrivateTabSyncError.confirmationRequired }
             try store.queuePrivateClose(id, action: .close)

@@ -112,17 +112,25 @@ struct PrivateTabTransfer {
                 if let local, version.local != local { backup = try store.copyPrivateConflict(id) }
                 let rows = try content.install(in: store, staged: staged, installed: &installed)
                 let next: Int64
+                let name = try store.availablePrivateName(content.name, excluding: id)
                 if let local {
+                    try store.db.run("UPDATE entries SET name=? WHERE id=?", [name, id])
                     _ = try store.writeRows(id, rows: rows)
                     next = try store.advance(id, local)
                 } else {
-                    let name = try store.availablePrivateName(content.name)
                     let item = WorkspaceEntry(id: id, parent: nil, name: name, kind: .document, revision: 1)
                     _ = try store.insert(item, rows: rows)
                     next = 1
                 }
+                try store.installDraftLocation(content.location, for: id)
+                // Saving is one-way. Keep a locally saved document safe to close even
+                // when an older client has rewritten its archive without the marker.
+                if content.isSaved { try store.markPrivateDocumentSaved(id) }
+                let restoreMarker = try !content.isSaved && store.savedDocumentIDs().contains(id)
+                try CommentStore(store).installDraftComments(content.comments, in: id)
                 _ = try WorkspaceContent().load(rows)
-                try store.recordPrivateTab(id, PrivateTabVersion(local: next, remote: content.revision))
+                let acknowledged = restoreMarker ? next - 1 : next
+                try store.recordPrivateTab(id, PrivateTabVersion(local: acknowledged, remote: content.revision))
             }
         } catch {
             for url in installed { try? FileManager.default.removeItem(at: url) }
@@ -156,18 +164,27 @@ struct PrivateTabTransfer {
 }
 
 private extension WorkspaceStore {
-    func availablePrivateName(_ proposed: String) throws -> String {
-        let used = Set(try entries().map { $0.name.workspaceNameKey })
+    func availablePrivateName(_ proposed: String, excluding id: String? = nil) throws -> String {
+        let used = Set(try entries().filter { $0.id != id }.map { $0.name.workspaceNameKey })
         guard used.contains(proposed.workspaceNameKey) else { return proposed }
         for number in 1...257 where !used.contains("제목 없음 \(number)") { return "제목 없음 \(number)" }
         throw SyncFailure.size
     }
 
     func copyPrivateConflict(_ id: String) throws -> String {
-        let rows = try snapshot(id).rows.map { WorkspaceRow(depth: $0.depth, content: $0.content) }
+        let source = try snapshot(id).rows
+        let rows = source.map { WorkspaceRow(depth: $0.depth, content: $0.content) }
         let name = try availablePrivateName("제목 없음 1")
         let copy = WorkspaceEntry(id: UUID().uuidString, parent: nil, name: name, kind: .document, revision: 1)
         _ = try insert(copy, rows: rows)
+        try copyDraftParent(from: id, to: copy.id)
+        if try savedDocumentIDs().contains(id) { try markPrivateDocumentSaved(copy.id) }
+        let log = try CommentStore(self)
+        if let comments = try log.draftComments(id) {
+            let rowIDs = Dictionary(uniqueKeysWithValues: zip(source.map(\.id), rows.map(\.id)))
+            let backup = try DraftComment.copy(comments, to: copy.id, rows: rowIDs)
+            try log.installDraftComments(backup, in: copy.id)
+        }
         return name
     }
 }

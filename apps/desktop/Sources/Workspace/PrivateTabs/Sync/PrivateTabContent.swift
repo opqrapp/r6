@@ -15,6 +15,9 @@ private struct PrivateFile: Codable {
 
 private struct PrivateArchive: Codable {
     let name: String
+    let location: DraftLocation?
+    let isSaved: Bool?
+    let comments: [DraftComment]?
     let rows: [PrivateRow]
     let files: [PrivateFile]
 }
@@ -23,6 +26,9 @@ struct PrivateTabContent: Sendable {
     let revision: Int64
     let byteCount: Int
     let name: String
+    let location: DraftLocation?
+    let isSaved: Bool
+    let comments: [DraftComment]?
     let rows: [WorkspaceRow]
     let digest: String
     private let files: [PrivateFile]
@@ -60,6 +66,9 @@ struct PrivateTabContent: Sendable {
         byteCount = data.count
         digest = Self.hash(data)
         name = archive.name
+        location = archive.location
+        isSaved = archive.isSaved == true
+        comments = archive.comments
         rows = archive.rows.map { WorkspaceRow(id: $0.id, depth: $0.depth, content: $0.content) }
         files = archive.files
     }
@@ -94,7 +103,13 @@ struct PrivateTabContent: Sendable {
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(PrivateArchive(name: name, rows: rows, files: files))
+        let location = try store.draftLocation(id)
+        let isSaved = try store.savedDocumentIDs().contains(id)
+        let comments = try CommentStore(store).draftComments(id)
+        guard try store.privateRevision(id) == revision else { throw SyncFailure.busy }
+        let archive = PrivateArchive(name: name, location: location, isSaved: isSaved ? true : nil,
+                                     comments: comments, rows: rows, files: files)
+        let data = try encoder.encode(archive)
         guard data.count <= SyncOperation.maxBytes else { throw SyncFailure.size }
         return (data, Self.hash(data))
     }

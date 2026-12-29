@@ -7,11 +7,11 @@ final class WorkspaceOutgoing {
     private struct Upload {
         let worker: WorkspaceSync
         let lease: WorkspaceLease
-        var comments: Task<Void, Never>?
+        var pending: Task<Void, Never>?
 
         @MainActor func cancel() {
             worker.stop()
-            comments?.cancel()
+            pending?.cancel()
         }
     }
     private var uploads: [Upload] = []
@@ -19,13 +19,20 @@ final class WorkspaceOutgoing {
     func leave(_ space: PaneWorkspace, onFailure: @escaping (SyncFailure) -> Void) throws {
         let log = try CommentStore(space.store)
         let hasComments = try space.access?.canEdit != false && space.sync.comments.canPost && log.pending() != nil
-        guard try hasComments || space.store.pendingSync() != nil, let lease = space.lease,
+        let needsWorker = try hasComments || space.store.pendingSync() != nil
+        let drafts = try space.privateSync.pendingUpload()
+        guard needsWorker || drafts != nil, let lease = space.lease,
               let worker = space.sync.detachPendingWorker() else {
             space.sync.stop()
             return
         }
         if uploads.count >= 4 { uploads.removeFirst().cancel() }
         uploads.append(Upload(worker: worker, lease: lease))
+        guard needsWorker else {
+            worker.stop()
+            finishPending(comments: nil, drafts: drafts, worker: worker, onFailure: onFailure)
+            return
+        }
         let published = space.sync.onFirstSync
         worker.onAccessFailure = onFailure
         worker.onStatus = { [weak self, weak worker] status in
@@ -35,8 +42,8 @@ final class WorkspaceOutgoing {
                 guard let self, let worker else { return }
                 worker.stop()
                 if status == .synced { published?() }
-                if status == .synced && hasComments {
-                    finishComments(log, worker: worker, onFailure: onFailure)
+                if status == .synced && (hasComments || drafts != nil) {
+                    finishPending(comments: hasComments ? log : nil, drafts: drafts, worker: worker, onFailure: onFailure)
                 } else {
                     uploads.removeAll { $0.worker === worker }
                 }
@@ -46,16 +53,25 @@ final class WorkspaceOutgoing {
     }
 
     // An outgoing thread can refer to a brand-new row. Send it only after the document.
-    private func finishComments(_ log: CommentStore, worker: WorkspaceSync,
-                                onFailure: @escaping (SyncFailure) -> Void) {
+    private func finishPending(comments: CommentStore?, drafts: (@MainActor () async throws -> Void)?,
+                               worker: WorkspaceSync, onFailure: @escaping (SyncFailure) -> Void) {
         guard let index = uploads.firstIndex(where: { $0.worker === worker }) else { return }
-        uploads[index].comments = Task { [weak self] in
+        uploads[index].pending = Task { [weak self] in
             defer { self?.uploads.removeAll { $0.worker === worker } }
-            do { try await CommentSync(log: log, endpoint: worker.endpoint).drain() }
+            if let comments {
+                do { try await CommentSync(log: comments, endpoint: worker.endpoint).drain() }
+                catch {
+                    guard !Task.isCancelled else { return }
+                    if case SyncFailure.authentication = error { return onFailure(.authentication) }
+                    NSLog("전환한 공간의 댓글 전송 대기: %@", error.localizedDescription)
+                }
+            }
+            guard let drafts, !Task.isCancelled else { return }
+            do { try await drafts() }
             catch {
                 guard !Task.isCancelled else { return }
                 if case SyncFailure.authentication = error { onFailure(.authentication) }
-                else { NSLog("전환한 공간의 댓글 전송 대기: %@", error.localizedDescription) }
+                else { NSLog("전환한 공간의 초안 전송 대기: %@", error.localizedDescription) }
             }
         }
     }
