@@ -8,6 +8,9 @@ final class WorkspacePresence {
     let share = WorkspaceButton()
     private(set) var account: PresencePerson?
     private(set) var peers: [PresencePeer] = []
+    private(set) var badges: [PresenceBadge] = []
+    private var viewers: [DocumentViewer] = []
+    var visit = DocumentVisit()
     private var received: [PresencePeer] = []
     private let cursors = PresenceCursors()
     private(set) var followingID: String?
@@ -44,6 +47,11 @@ final class WorkspacePresence {
         let changedAccount = account?.userID != next?.userID
         account = next
         if changedAccount { clear() }
+        if role == "viewer" {
+            viewers.removeAll()
+            rebuildBadges()
+        }
+        visit.refreshList()
         share.isHidden = next == nil
         didShowDocument()
         avatars.refresh()
@@ -74,6 +82,9 @@ final class WorkspacePresence {
     }
 
     private func clear() {
+        visit = DocumentVisit()
+        viewers.removeAll()
+        badges.removeAll()
         received.removeAll()
         cursors.reset()
         peers.removeAll()
@@ -85,9 +96,20 @@ final class WorkspacePresence {
         editor?.invalidatePeerOverlays()
     }
 
-    func update(peers values: [PresencePeer], in owner: WorkspaceWindow) {
+    private func rebuildBadges() {
+        guard let account else { return }
+        let windows = peers.map { ($0.person, $0.location.activity == .idle) }
+        badges = PresenceBadge.merge(windows: windows, viewers: viewers, excluding: account.userID)
+    }
+
+    func update(peers values: [PresencePeer], viewers list: [DocumentViewer]? = nil, in owner: WorkspaceWindow) {
         guard self.owner === owner, let account, let editor, let documentID,
               owner.currentID == documentID, owner.editor === editor else { return }
+        var refreshBadges = false
+        if let list, account.role == "editor" || account.role == "owner" {
+            viewers = list
+            refreshBadges = true
+        }
         var seen = Set([clientID])
         let incoming = values.prefix(128).filter {
             $0.location.documentID == documentID && seen.insert($0.clientID).inserted
@@ -96,11 +118,12 @@ final class WorkspacePresence {
             received = incoming
             let next = incoming.map { cursors.projected($0, in: owner) }
             let changedPeople = !peers.elementsEqual(next, by: { $0.person == $1.person })
-            let changedBadges = changedPeople || !peers.elementsEqual(next, by: {
-                $0.location.sameBadge(as: $1.location)
+            refreshBadges = refreshBadges || changedPeople || !peers.elementsEqual(next, by: {
+                $0.location.activity == $1.location.activity
             })
             if changedPeople {
                 colors = PresencePerson.colors(for: [account] + next.map(\.person))
+                if list == nil { visit.refreshList() }
             }
             peers = next
             if peers.isEmpty {
@@ -109,8 +132,11 @@ final class WorkspacePresence {
             }
             if let followingID, !seen.contains(followingID) { stopFollowing() }
             if followingID != nil && changedPeople { refreshFollowBorder() }
-            if changedBadges { avatars.refresh() }
             editor.invalidatePeerOverlays()
+        }
+        if refreshBadges {
+            rebuildBadges()
+            avatars.refresh()
         }
         if let peer = peers.first(where: { $0.clientID == followingID }) { follow(peer) }
         assert(followingID == nil || peers.contains { $0.clientID == followingID })
@@ -125,15 +151,11 @@ final class WorkspacePresence {
     private func refreshPositions(row id: String? = nil) {
         guard !received.isEmpty, let owner, let editor else { return }
         assert(peers.count == received.count)
-        var changedBadge = false
         for index in received.indices {
             let source = received[index].location
             if let id, source.rowID != id, source.endRowID != id, source.pointerRowID != id { continue }
-            let next = cursors.projected(received[index], in: owner)
-            if !peers[index].location.sameBadge(as: next.location) { changedBadge = true }
-            peers[index] = next
+            peers[index] = cursors.projected(received[index], in: owner)
         }
-        if changedBadge { avatars.refresh() }
         editor.invalidatePeerOverlays()
         if let peer = peers.first(where: { $0.clientID == followingID }) { follow(peer) }
     }

@@ -161,7 +161,7 @@ final class PaneHeader: NSView {
             (tile.completedRows.toggle.frame, row) = row.divided(atDistance: 26, from: .maxXEdge)
             (tile.star.frame, row) = row.divided(atDistance: 26, from: .maxXEdge)
             if let avatars, avatars.superview === self, !avatars.isHidden {
-                let width = avatars.sizing.width(available: row.width - breadcrumb.reservedWidth)
+                let width = avatars.width(in: row.width, reserving: breadcrumb.reservedWidth)
                 (avatars.frame, row) = row.divided(atDistance: width, from: .maxXEdge)
             }
             breadcrumb.frame = row

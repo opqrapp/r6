@@ -89,10 +89,10 @@ struct AccountAPI: Sendable, Equatable {
     }
 
     func send(_ method: String, path: String, query: [URLQueryItem] = [],
-              body: Data? = nil) async throws -> Data {
+              body: Data? = nil, view: DocumentViewRequest? = nil) async throws -> Data {
         do {
             return try await AccountHTTP.send(method, server: server, path: path, token: sessionToken,
-                                              query: query, body: body)
+                                              query: query, body: body, view: view)
         } catch AccountError.authentication {
             await onUnauthorized?(self)
             throw AccountError.authentication

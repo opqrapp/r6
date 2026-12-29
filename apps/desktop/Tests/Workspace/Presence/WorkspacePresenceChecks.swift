@@ -83,7 +83,8 @@ func checkWorkspacePresence() throws {
                             email: group + peer.userID.prefix(8) + "@example.invalid", role: peer.role)
     }
     ui.update(peers: separate, in: host)
-    precondition(visibleButtons().contains { $0.title == "+2" })
+    // Two windows of one account share a face, even when the display names collide.
+    precondition(visibleButtons().compactMap { ($0 as? PresenceAvatar)?.person }.count == 4)
     let labels = separate.map { ui.name(for: $0) }
     precondition(Set(labels).count == 5 && labels[0].prefix(2) != labels[2].prefix(2))
     ui.update(peers: separate.reversed(), in: host)
@@ -108,8 +109,14 @@ func checkWorkspacePresence() throws {
     let image = editor.bitmapImageRepForCachingDisplay(in: editor.visibleRect)!
     editor.cacheDisplay(in: editor.visibleRect, to: image)
     let controls = visibleButtons()
-    precondition(controls.count == 4 && controls.contains { $0.toolTip?.contains("내 다른 창") == true })
-    precondition(controls.filter { $0.toolTip?.contains("따라가기") == true }.count == 3)
+    precondition(controls.contains { $0.toolTip == "참여자 2명 보기" })
+    precondition(controls.count == 3 && controls.contains { $0.accessibilityLabel()?.contains("내 다른 창") == true })
+    precondition(controls.filter { $0.accessibilityLabel()?.contains("따라가기") == true }.count == 2)
+    let representative = controls.compactMap { $0 as? PresenceAvatar }.first { $0.person?.userID == remote }!
+    precondition(representative.person?.clientID == firstWindow)
+    representative.performClick(nil)
+    precondition(ui.followingID == firstWindow)
+    ui.toggleFollowing(firstWindow)
     let roster = ui.avatars.participantMenu()!
     precondition(roster.items.first?.title == ownRole)
     precondition(roster.items.compactMap { $0.representedObject as? String } == ui.peers.map(\.clientID))
@@ -133,8 +140,9 @@ func checkWorkspacePresence() throws {
     editor.setSelectedRange(NSRange(location: 0, length: 0))
     editor.collapseRow(nil)
     precondition(editor.lines.index(ofRow: 2) == nil)
-    let target = visibleButtons().first { $0.toolTip?.hasPrefix(ui.description(for: second)) == true }!
-    target.performClick(nil)
+    // The menu still targets each individual window, including a non-representative one.
+    let target = roster.items.firstIndex { $0.representedObject as? String == second.clientID }!
+    roster.performActionForItem(at: target)
     precondition(editor.lines.index(ofRow: 2) != nil && ui.followingID == second.clientID)
     precondition(visibleButtons().contains { $0.toolTip?.contains("중단 (Esc)") == true })
     precondition(editor.selectedRange() == NSRange(location: 0, length: 0))
