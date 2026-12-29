@@ -270,24 +270,4 @@ struct CommentRows {
     func reply(draft: String?, action: @escaping () -> Void) -> NSButton {
         CommentReplyButton(draft: draft, action: action)
     }
-
-    func summary(_ thread: CommentThread, draft: Bool,
-                 action: @escaping () -> Void) -> NSView {
-        guard let last = thread.lastVisibleMessage else { return NSView() }
-        var rows = [NSView]()
-        let quote = text("“\(thread.anchor.quote)”", color: .secondaryLabelColor, lines: 2)
-        let body = text(last.body, size: 14, lines: 3)
-        rows.append(contentsOf: [quote, byline(last), body])
-        var status = [String]()
-        if thread.unread { status.append("● 읽지 않음") }
-        if draft { status.append("답글 작성 중") }
-        let replies = thread.messages.dropFirst().count { !$0.deleted && !$0.detachedEdit }
-        if replies > 0 { status.append("답글 \(replies)개") }
-        if thread.deleted { status.append("삭제된 대화") }
-        else if thread.resolved { status.append("해결됨") }
-        let caption = status.joined(separator: "  ·  ")
-        if !caption.isEmpty { rows.append(text(caption, size: 12, color: .controlAccentColor)) }
-        return CommentTile(column(rows), label: "\(quote.stringValue) · \(author(last)) · \(last.body) \(caption)",
-                           action: action)
-    }
 }

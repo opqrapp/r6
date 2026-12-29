@@ -51,7 +51,7 @@ extension PaneWorkspace {
                 let previous = session.editor.workspace
                 try session.receive(edit, from: store, revision: revision)
                 for owner in active {
-                    if let editor = owner.editor { owner.commentUI.panel.quote?.refresh(in: editor) }
+                    if let editor = owner.editor { owner.commentUI.panel.refreshQuotes(in: editor) }
                     if session.editor.workspace !== previous { owner.detail.presence.didShowDocument() }
                     else { owner.detail.presence.committed() }
                 }

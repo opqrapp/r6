@@ -140,7 +140,7 @@ extension WorkspaceWindow {
             keepTab(id)
             for owner in paneWindows where owner.current === session {
                 owner.clearFindHighlight()
-                if let editor = owner.editor { owner.commentUI.panel.quote?.refresh(in: editor, change: change) }
+                if let editor = owner.editor { owner.commentUI.panel.refreshQuotes(in: editor, change: change) }
                 owner.detail.presence.edited(change)
             }
             findContentChanged(in: workspace(for: session))

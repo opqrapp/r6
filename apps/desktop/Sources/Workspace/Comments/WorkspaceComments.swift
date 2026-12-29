@@ -126,7 +126,7 @@ final class WorkspaceComments {
     }
 
     private func storage() throws -> CommentStore {
-        guard let log else { throw WorkspaceIssue(syncError ?? "댓글을 불러올 수 없습니다.") }
+        guard let log else { throw WorkspaceIssue(syncError ?? "토의를 불러올 수 없습니다.") }
         return log
     }
 
@@ -136,7 +136,7 @@ final class WorkspaceComments {
 
     private func thread(_ id: String) throws -> CommentThread {
         guard let thread = try storage().threads(threadID: id).first else {
-            throw WorkspaceIssue("댓글을 찾을 수 없습니다.")
+            throw WorkspaceIssue("토의를 찾을 수 없습니다.")
         }
         return thread
     }
@@ -151,19 +151,22 @@ final class WorkspaceComments {
         return id
     }
 
+    @discardableResult
     func reply(to threadID: String, body: String, mentions: [String] = [],
-               mentionRanges: [CommentMentionRange]? = nil, agentRevisions: [String: String]? = nil) throws {
+               mentionRanges: [CommentMentionRange]? = nil, agentRevisions: [String: String]? = nil) throws -> String {
         let target = try thread(threadID)
-        guard !target.deleted else { throw WorkspaceIssue("삭제된 대화에 답글을 남길 수 없습니다.") }
-        guard !target.resolved else { throw WorkspaceIssue("해결한 댓글을 다시 연 뒤 답글을 남길 수 있습니다.") }
-        try save(CommentOperation(id: UUID().uuidString, threadID: target.id, documentID: target.documentID,
+        guard !target.deleted else { throw WorkspaceIssue("삭제된 토의에 답글을 남길 수 없습니다.") }
+        guard !target.resolved else { throw WorkspaceIssue("답글을 남기려면 토의를 다시 여세요.") }
+        let id = UUID().uuidString
+        try save(CommentOperation(id: id, threadID: target.id, documentID: target.documentID,
                                   body: body, mentions: mentions, mentionRanges: mentionRanges,
                                   agentRevisions: agentRevisions))
+        return id
     }
 
     func resolve(_ threadID: String, resolved: Bool) throws {
         let target = try thread(threadID)
-        guard !target.deleted else { throw WorkspaceIssue("삭제된 대화입니다.") }
+        guard !target.deleted else { throw WorkspaceIssue("삭제된 토의입니다.") }
         guard target.resolved != resolved else { return }
         try save(CommentOperation(id: UUID().uuidString, threadID: target.id, documentID: target.documentID,
                                   resolved: resolved))

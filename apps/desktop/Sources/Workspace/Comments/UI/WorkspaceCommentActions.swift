@@ -15,7 +15,7 @@ extension WorkspaceWindow {
               let message = thread.messages.first(where: { $0.id == proposal.messageID }),
               message.authorID == comments.userID,
               proposal.matches(message, in: thread, members: comments.members(for: document)) else {
-            throw WorkspaceIssue("댓글이나 에이전트 설정이 바뀌었습니다. 대화를 다시 여세요.")
+            throw WorkspaceIssue("댓글이나 에이전트 설정이 바뀌었습니다. 토의를 다시 여세요.")
         }
         guard applying else { return }
         guard space.sync.status == .synced, canApplyRemote([document]) else {
@@ -58,7 +58,7 @@ extension WorkspaceWindow {
         }
         let id: String
         switch screen {
-        case .list: throw WorkspaceIssue("댓글을 선택하세요.")
+        case .list: throw WorkspaceIssue("토의를 선택하세요.")
         case .new(let anchor):
             try saveCurrent()
             guard editor?.hasCommentTarget(anchor, requireAll: true) == true else {
@@ -68,8 +68,9 @@ extension WorkspaceWindow {
                                   mentions: draft.mentions, mentionRanges: draft.submittedRanges, agentRevisions: agents)
         case .thread(let thread):
             if agents != nil { try saveCurrent(commitInput: false) }
-            try comments.reply(to: thread, body: body, mentions: draft.mentions,
-                               mentionRanges: draft.submittedRanges, agentRevisions: agents)
+            let replyID = try comments.reply(to: thread, body: body, mentions: draft.mentions,
+                                             mentionRanges: draft.submittedRanges, agentRevisions: agents)
+            if !commentUI.isPopupOpen { commentUI.panel.pages.sent.insert(replyID) }
             id = thread
         case .edit(let thread, let message):
             if changed {

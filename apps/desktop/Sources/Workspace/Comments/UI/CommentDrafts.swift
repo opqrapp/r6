@@ -67,10 +67,6 @@ final class CommentDrafts {
         }
     }
 
-    func hasReply(_ id: String) -> Bool {
-        entries.contains { $0.workspace == workspace && $0.screen == .thread(id) }
-    }
-
     var readOnlyDrafts: [String] {
         entries.compactMap { current($0) && $0.screen != screen ? $0.input.body : nil }
     }
