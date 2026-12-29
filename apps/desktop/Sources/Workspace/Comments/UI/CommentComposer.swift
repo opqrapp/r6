@@ -5,6 +5,8 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     private let scroll = AppScrollView()
     private let placeholder = NSTextField(labelWithString: "")
     private let mention = WorkspaceButton()
+    private let scope = NSTextField(labelWithString: "문서와 동일")
+    private let replyButton = CommentReplyButton()
     let send = WorkspaceButton()
     private let hint = NSTextField(wrappingLabelWithString: "")
     private var suggestions: [WorkspaceButton] = []
@@ -16,7 +18,11 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     private var index = 0
     private var query: NSRange?
     private var local = false
-    private var needsHint = false
+    private var focused = false
+    private var replying = false
+    private var textWidth: CGFloat = 0
+    private var lastHeight: CGFloat = 0
+    private var lastCompact: CGFloat?
     private var editing = false
     private var directory: [CommentMember]?
     private var userID = ""
@@ -29,30 +35,29 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     var draft: CommentDraft {
         CommentDraft(body: input.string, recipients: chosen, storage: input.textStorage)
     }
-    private var suggestionHeight: CGFloat {
-        guard !suggestions.isEmpty else { return 0 }
-        return CGFloat(suggestions.count) * suggestionRowHeight + CGFloat(suggestions.count - 1) + 8
+    private var preview: Bool { replying && !focused && query == nil }
+    private func sizing(_ width: CGFloat) -> CommentComposerLayout {
+        let hintWidth = hint.stringValue.isEmpty ? 0 : hint.fittingSize.width
+        let height = !preview && textWidth + 24 > width ? input.wrappedHeight(width: width) : 47
+        return CommentComposerLayout(width: width, local: local, preview: preview, textWidth: textWidth,
+                                     hintWidth: hintWidth, choices: suggestions.count, wrappedHeight: height)
     }
-    var preferredHeight: CGFloat { (isPopup ? 84 : 94) + suggestionHeight }
-    var compactPopupHeight: CGFloat? { !needsHint && !hasSuggestions ? 34 : nil }
-    // The shortest split leaves 54pt below the header for one choice and the input.
-    var compactPaneHeight: CGFloat { needsHint ? suggestionRowHeight + 29 : 34 }
 
-    func paneHeight(in room: CGFloat, hint: CGFloat) -> CGFloat {
-        let fieldHeight = room - suggestionHeight - hint - 40
-        if fieldHeight < 24 || (room < 134 && !needsHint) {
-            return compactPaneHeight
-        }
-        return min(room, preferredHeight + hint)
+    var preferredHeight: CGFloat { preferredHeight(for: bounds.width) }
+    func preferredHeight(for width: CGFloat) -> CGFloat {
+        sizing(width > 0 ? width : CommentPanel.width).preferredHeight
+    }
+    var compactPopupHeight: CGFloat? { preview || (hint.stringValue.isEmpty && !hasSuggestions) ? 44 : nil }
+    var compactPaneHeight: CGFloat { compactPopupHeight == nil ? 54 : 34 }
+
+    func paneHeight(in room: CGFloat, hint _: CGFloat, width: CGFloat? = nil) -> CGFloat {
+        let height = sizing(width ?? bounds.width).preferredHeight
+        return max(compactPaneHeight, min(room, height))
     }
 
     override var isFlipped: Bool { true }
 
-    // Keep long hints visible above the buttons on a narrow sidebar.
-    func hintRowHeight(for width: CGFloat) -> CGFloat {
-        guard !isPopup, needsHint, hint.fittingSize.width > width - 77 else { return 0 }
-        return 32
-    }
+    func hintRowHeight(for width: CGFloat) -> CGFloat { sizing(width).hintHeight }
 
     init() {
         super.init(frame: .zero)
@@ -85,11 +90,20 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         hint.font = .r6Font(ofSize: 11)
         hint.textColor = .secondaryLabelColor
         hint.maximumNumberOfLines = 2
-        for view in [placeholder, scroll, mention, hint, send] { addSubview(view) }
+        scope.font = .r6Font(ofSize: 11)
+        scope.textColor = .secondaryLabelColor
+        scope.alignment = .right
+        replyButton.isHidden = true
+        replyButton.onCancel = { [weak self] in self?.onCancel?() }
+        replyButton.target = self
+        replyButton.action = #selector(startReply)
+        for view in [placeholder, scroll, mention, hint, scope, send, replyButton] { addSubview(view) }
         for (button, symbol, title, action) in [
             (mention, "at", "멤버 멘션", #selector(showPeople)),
             (send, "arrow.up.circle.fill", "전송 (Return)", #selector(submit))
         ] {
+            // A click must not collapse the composer before the button's action runs.
+            button.refusesFirstResponder = true
             button.isBordered = false
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
             button.imagePosition = .imageOnly
@@ -104,43 +118,76 @@ final class CommentComposer: NSView, NSTextViewDelegate {
 
     required init?(coder: NSCoder) { nil }
 
+    func setFocused(_ focused: Bool) {
+        guard self.focused != focused else { return }
+        self.focused = focused
+        if !focused { dismissSuggestions() }
+        refreshLayout()
+    }
+
+    @discardableResult
+    func focusReply() -> Bool {
+        guard !replyButton.isHiddenOrHasHiddenAncestor else { return false }
+        return window?.makeFirstResponder(replyButton) == true
+    }
+
+    @objc private func startReply() {
+        window?.makeFirstResponder(input)
+    }
+
+    private func refreshLayout() {
+        if preview { replyButton.show(input.string) }
+        if replyButton.isHidden == preview {
+            // Keep the same editor in the key loop and preserve selection and undo.
+            replyButton.isHidden = !preview
+            scroll.alphaValue = preview ? 0 : 1
+            input.setAccessibilityElement(!preview)
+        }
+        placeholder.isHidden = preview || !input.string.isEmpty
+        scope.isHidden = !focused
+        send.isHidden = !focused
+        mention.isHidden = !focused || local
+        needsDisplay = true
+        needsLayout = true
+        let height = preferredHeight
+        // An AI or validation warning can disallow compact mode without adding a line.
+        if height != lastHeight || lastCompact != compactPopupHeight {
+            lastHeight = height
+            lastCompact = compactPopupHeight
+            onHeightChange?()
+        }
+    }
+
     override func layout() {
         super.layout()
-        let width = bounds.width
-        let compact = (isPopup ? compactPopupHeight : compactPaneHeight) == bounds.height
-        let changed = scroll.hasVerticalScroller == compact
-        let y = compact ? (needsHint ? suggestionRowHeight : 3) : bounds.height - 33
-        mention.frame = NSRect(x: 5, y: y, width: 28, height: 28)
-        send.frame = NSRect(x: width - 36, y: y, width: 30, height: 28)
-        hint.isHidden = compact && (hasSuggestions || !needsHint)
-        // A legacy scrollbar appearing after layout can rewrap the caret below the only visible line.
-        if changed { scroll.hasVerticalScroller = !compact }
-        input.toolTip = compact ? hint.stringValue : nil
+        let layout = sizing(bounds.width)
+        lastHeight = layout.preferredHeight
+        let frames = layout.frames(height: bounds.height)
+        replyButton.frame = bounds
+        mention.frame = frames.mention
+        send.frame = frames.send
+        scope.frame = frames.scope
+        hint.frame = frames.hint
+        hint.isHidden = preview || frames.hint.isEmpty || hint.stringValue.isEmpty
+        input.toolTip = hasSuggestions ? "↑↓ 선택 · Return 확정" : "⇧Return 줄바꿈"
+        if !hint.stringValue.isEmpty && hint.isHidden { input.toolTip = hint.stringValue }
         input.setAccessibilityHelp(input.toolTip)
         for (row, button) in suggestions.enumerated() {
             let offset = CGFloat(row) * (suggestionRowHeight + 1)
-            button.frame = NSRect(x: 6, y: offset, width: max(0, width - 12), height: suggestionRowHeight)
+            button.frame = NSRect(x: 6, y: offset, width: max(0, bounds.width - 12), height: suggestionRowHeight)
         }
-        if compact {
-            hint.frame = NSRect(x: 6, y: 0, width: max(0, width - 12), height: suggestionRowHeight)
-            let x = mention.frame.maxX
-            scroll.frame = NSRect(x: x, y: y, width: max(0, send.frame.minX - x), height: 28)
-        } else {
-            let top = suggestionHeight
-            let extra = hintRowHeight(for: width)
-            scroll.frame = NSRect(x: 1, y: top + 5, width: max(0, width - 2),
-                                  height: max(0, bounds.height - top - 40 - extra))
-            hint.frame = extra > 0 ? NSRect(x: 9, y: y - extra, width: max(0, width - 18), height: extra)
-                                 : NSRect(x: 37, y: y + 6, width: max(0, width - 77), height: 17)
-        }
+        let changed = scroll.frame.size != frames.input.size
+        let multiline = frames.input.height > 30
+        if multiline != scroll.hasVerticalScroller { scroll.hasVerticalScroller = multiline }
+        scroll.frame = frames.input
         placeholder.frame = NSRect(x: scroll.frame.minX + 9, y: scroll.frame.minY + 4,
                                    width: max(0, scroll.frame.width - 20), height: 20)
         if changed && !input.hasMarkedText() { input.scrollRangeToVisible(input.selectedRange()) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard !isPopup else { return }
-        let y = scroll.frame.minY - 5
+        guard !isPopup, !preview else { return }
+        let y = max(0, scroll.frame.minY - 5)
         let rect = NSRect(x: 0, y: y, width: bounds.width, height: bounds.height - y)
         let outline = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 11, yRadius: 11)
         NSColor.separatorColor.setStroke()
@@ -150,6 +197,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     func restore(_ draft: CommentDraft, reply: Bool, editing: Bool = false) {
         if input.hasMarkedText() { input.unmarkText() }
         self.editing = editing
+        replying = reply && !editing
         input.string = draft.body
         // Replacing the string can copy the first character's attributes to the entire draft.
         if let storage = input.textStorage {
@@ -163,8 +211,8 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         input.typingAttributes.removeValue(forKey: CommentDraft.mention)
         input.scrollRangeToVisible(input.selectedRange())
         chosen = draft.recipients
-        placeholder.stringValue = editing ? "댓글 수정…" : (reply ? "답글 남기기…" : "댓글 남기기…")
-        input.setAccessibilityLabel(editing ? "댓글 수정" : (reply ? "답글" : "새 댓글"))
+        placeholder.stringValue = editing ? "댓글 수정…" : "댓글…"
+        input.setAccessibilityLabel(editing ? "댓글 수정" : (reply ? "토의에 댓글 남기기" : "새 댓글"))
         send.toolTip = editing ? "수정 저장 (Return)" : "전송 (Return)"
         send.image = NSImage(systemSymbolName: editing ? "checkmark.circle.fill" : "arrow.up.circle.fill",
                              accessibilityDescription: nil)
@@ -179,6 +227,8 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         self.userID = userID
         directory = members
         people = CommentMention.choices(members, excluding: userID)
+        scope.stringValue = local ? "이 Mac만" : "문서와 동일"
+        scope.toolTip = local ? "이 Mac에만 저장" : "문서에 접근할 수 있는 사람이 볼 수 있습니다."
         mention.isEnabled = !local
         mention.toolTip = local ? "공유한 문서에서 멘션할 수 있습니다." : "멤버 멘션"
         needsLayout = true
@@ -195,30 +245,23 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         if query != nil { updateSuggestions() }
     }
 
-    private func updateButtons(suggestionCountChanged: Bool = false) {
+    private func updateButtons() {
         let body = input.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let tooLarge = body.utf8.count > 16 << 10
         let mentionsAgent = !tooLarge && chosen.contains { $0.member.isAgent }
             && draft.recipients.contains { $0.member.isAgent }
         // A partially typed name isn't a mention until a member has been chosen.
         send.isEnabled = !body.isEmpty && !tooLarge && query == nil
-        placeholder.isHidden = !input.string.isEmpty
-        let previousHint = hint.stringValue
+        textWidth = input.singleLineWidth
         hint.textColor = tooLarge ? .systemRed : .secondaryLabelColor
         if tooLarge { hint.stringValue = "16 KiB를 초과했습니다" }
         else if hasSuggestions && index < 0 { hint.stringValue = "멤버가 바뀌었습니다. ↑↓로 다시 선택" }
-        else if hasSuggestions { hint.stringValue = "↑↓ 선택 \(index + 1)/\(matches.count) · Return 확정" }
+        else if hasSuggestions { hint.stringValue = "\(index + 1) / \(matches.count)" }
         else if query != nil { hint.stringValue = people.isEmpty ? "다른 멤버 없음 · Esc 닫기" : "일치하는 멤버 없음 · Esc 닫기" }
         else if editing && mentionsAgent { hint.stringValue = "AI 호출은 새 답글에서만 가능합니다" }
         else if mentionsAgent { hint.stringValue = "AI 변경 제안은 확인 후 적용" }
-        else { hint.stringValue = local ? "이 Mac에만 저장" : "⇧Return 줄바꿈" }
-        // Even a query with zero matches needs space for its explanation.
-        needsHint = tooLarge || query != nil || mentionsAgent
-        if suggestionCountChanged || hint.stringValue != previousHint {
-            superview?.needsLayout = true
-            needsLayout = true
-            onHeightChange?()
-        }
+        else { hint.stringValue = "" }
+        refreshLayout()
     }
 
     @objc private func showPeople() {
@@ -234,8 +277,8 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     }
 
     @objc private func submit() {
-        if input.hasMarkedText() { input.unmarkText() }
-        if send.isEnabled { onSubmit?() }
+        guard !input.hasMarkedText(), send.isEnabled else { return }
+        onSubmit?()
     }
 
     func confirm() {
@@ -291,7 +334,6 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     }
 
     private func showSuggestions() {
-        let previousCount = suggestions.count
         suggestions.forEach { $0.removeFromSuperview() }
         suggestions.removeAll(keepingCapacity: true)
         let start = max(0, index - suggestionLimit + 1)
@@ -299,6 +341,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
             let member = matches[row].member
             let label = (member.isAgent ? "AI · " : "") + member.accountLabel(in: directory ?? [])
             let item = WorkspaceButton(label, target: self, action: #selector(selectPerson(_:)))
+            item.refusesFirstResponder = true
             item.tag = row
             item.toolTip = label
             item.setAccessibilityLabel(label + (row == index ? " · 선택됨" : ""))
@@ -314,9 +357,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
             suggestions.append(item)
             addSubview(item)
         }
-        needsLayout = true
-        needsDisplay = true
-        updateButtons(suggestionCountChanged: suggestions.count != previousCount)
+        updateButtons()
     }
 
     @objc private func selectPerson(_ sender: NSButton) {
