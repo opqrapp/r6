@@ -8,6 +8,9 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     var onWorkspaceMenu: ((WorkspaceChoice) -> NSMenu)?
     var onAction: ((WorkspaceAction, WorkspaceEntry?) -> Void)?
     var onMove: ((WorkspaceEntry, String?) -> Void)?
+    var onFileCommand: ((SidebarFileCommand, WorkspaceEntry?) -> Void)?
+    var canFileCommand: ((SidebarFileCommand, WorkspaceEntry?) -> Bool)?
+    private var cutFileID: String?
     var canOrganize = true
     var isPinned: ((String) -> Bool)?
     var onSelect: (() -> Void)?
@@ -25,6 +28,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     var name: String
     private var restoringSelection = false
     private let scroll = AppScrollView()
+    let fileStatus = SidebarFileStatus()
     private var lastWidth: CGFloat = 0
     let tree = SidebarTree()
     private var currentID: String?
@@ -45,6 +49,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         self.name = name
         super.init(frame: NSRect(x: 0, y: 0, width: 232, height: 600))
         tree.install(in: self, scroll: scroll)
+        addSubview(fileStatus)
         tree.sidebar = self
         tree.dataSource = self
         tree.delegate = self
@@ -57,6 +62,10 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     override func layout() {
         super.layout()
+        let height: CGFloat = fileStatus.isHidden ? 0 : 24
+        let (footer, body) = bounds.divided(atDistance: height, from: .minYEdge)
+        if !fileStatus.isHidden { fileStatus.frame = footer.insetBy(dx: min(8, footer.width / 2), dy: 0) }
+        if scroll.frame != body { scroll.frame = body }
         // NSTableView can call setFrameSize while computing row heights, so resize from the parent.
         guard lastWidth != bounds.width else { return }
         lastWidth = bounds.width
@@ -68,8 +77,8 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         guard currentID != id else { return }
         let previous = currentID
         currentID = id
-        if let previous { updateVisibleDocument(previous, current: false) }
-        updateVisibleDocument(id, current: true)
+        updateVisibleItem(previous)
+        updateVisibleItem(id)
         shortcutDocument = nil
         restoringSelection = true
         defer { restoringSelection = false }
@@ -81,12 +90,21 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         }
     }
 
-    private func updateVisibleDocument(_ id: String, current: Bool) {
-        guard let item = active.items[id] else { return }
+    func showCutFile(_ id: String?) {
+        // A new window can receive the clipboard before its first tree reload.
+        guard cutFileID != id else { return }
+        let previous = cutFileID
+        cutFileID = id
+        updateVisibleItem(previous)
+        updateVisibleItem(id)
+    }
+
+    private func updateVisibleItem(_ id: String?) {
+        guard let id, let item = active.items[id] else { return }
         let index = tree.row(forItem: item)
         guard index >= 0, let row = tree.rowView(atRow: index, makeIfNecessary: false) as? SidebarRowView else { return }
-        row.current = current
-        row.sidebarCell?.show(item.entry, current: current)
+        row.current = currentID == id
+        row.sidebarCell?.show(item.entry, current: row.current, cut: cutFileID == id)
     }
 
     func reload(_ entries: [WorkspaceEntry], currentID: String?, selectID: String?) {
@@ -185,7 +203,9 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         } else if let notice = item as? SidebarNotice {
             cell.showNotice(notice)
         } else if let item = item as? SidebarItem {
-            cell.show(item.entry, current: item.space === active && currentID == item.entry.id)
+            let isActive = item.space === active
+            cell.show(item.entry, current: isActive && currentID == item.entry.id,
+                      cut: isActive && cutFileID == item.entry.id)
         }
         if hasMenu(item) {
             cell.setMenu { [weak self] sender in
@@ -227,11 +247,12 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         }
         guard let item = node as? SidebarItem, item.entry.kind == .document || input != .click else { return }
         let action: WorkspaceAction = item.entry.kind == .document && input == .doubleClick ? .keepOpen : .open
+        let keepFocus = input == .space || input == .click
         if item.space === active {
             onAction?(action, item.entry)
-            if input == .space { window?.makeFirstResponder(tree) }
+            if keepFocus { window?.makeFirstResponder(tree) }
         } else if let choice = item.space?.choice {
-            onSpaceAction?(choice, action, item.entry, input == .space)
+            onSpaceAction?(choice, action, item.entry, keepFocus)
         }
     }
 }

@@ -138,6 +138,10 @@ extension WorkspaceApplication {
                     $0.remoteID == choice.id && (choice.copy == nil || choice.copy?.localID == $0.store.id)
                 }), let (target, tab) = space.owner(of: entry.id, preferring: owner) else { return }
                 target.keepTab(tab)
+                if target.paneLayout.activeTab?.id == tab, target.sidebar.selection?.id == entry.id,
+                   target.window?.firstResponder === target.sidebar.tree {
+                    target.activateTab(tab)
+                }
             }
             return
         }

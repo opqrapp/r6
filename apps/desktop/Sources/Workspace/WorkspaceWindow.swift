@@ -111,6 +111,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         space.name = name
         window?.title = AppChannel.current == .prod ? name : "\(AppChannel.current.name) · \(name)"
         panel.updateName(name)
+        sidebar.displayFileClipboard(space.fileClipboard?.transfer)
         syncUI.refreshName()
     }
 

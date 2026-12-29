@@ -6,6 +6,11 @@ final class PaneWorkspace {
     let store: WorkspaceStore
     let navigation: WorkspaceNavigation
     let saves = PaneSaves()
+    var fileClipboard: WorkspaceFileClipboard? {
+        didSet {
+            for owner in selectedWindows { owner.sidebar.displayFileClipboard(fileClipboard?.transfer) }
+        }
+    }
     lazy var privateSync = PrivateTabSync(space: self)
     private(set) var privateEntries = [WorkspaceEntry]()
     private(set) var draftEntries = [WorkspaceEntry]()
@@ -25,6 +30,11 @@ final class PaneWorkspace {
     func reloadPrivateEntries() throws {
         let all = try store.existingPrivateTabStore()?.entries() ?? []
         draftEntries = try store.draftEntries(among: entries)
+        if let transfer = fileClipboard?.transfer, transfer.move, transfer.source.isPrivateEntry,
+           !transfer.source.matchesExplorerItem(draft(transfer.source.id)) {
+            // A successful private move also publishes here before paste returns.
+            fileClipboard = nil
+        }
         let ordinary = Set(entries.map(\.id))
         let next = all.filter { !ordinary.contains($0.id) }
         for item in privateEntries where !ordinary.contains(item.id) { names[item.id] = nil }
@@ -49,7 +59,13 @@ final class PaneWorkspace {
     var lease: WorkspaceLease?
     var remoteID: String?
     var name: String
-    var access: CollaborationAccess?
+    var access: CollaborationAccess? {
+        didSet {
+            if access?.canOrganize == false, fileClipboard != nil {
+                cancelFileTransfer("편집 권한이 없어 붙여넣기를 취소했습니다.")
+            }
+        }
+    }
     private(set) var entries = [WorkspaceEntry]()
     private(set) var names = [String: String]()
     private(set) var byID = [String: WorkspaceEntry]()
@@ -88,6 +104,10 @@ final class PaneWorkspace {
     func publish(_ list: [WorkspaceEntry]) {
         entries = list
         byID = Dictionary(uniqueKeysWithValues: list.lazy.map { ($0.id, $0) })
+        if let transfer = fileClipboard?.transfer, transfer.move, !transfer.source.isPrivateEntry,
+           !transfer.source.matchesExplorerItem(byID[transfer.source.id]) {
+            cancelFileTransfer("원본 항목이 변경되어 이동을 취소했습니다.")
+        }
         names = Dictionary(uniqueKeysWithValues: list.lazy.filter { $0.kind == .document }.map { ($0.id, $0.name) })
         for item in privateEntries where byID[item.id] == nil { names[item.id] = draft(item.id)?.name ?? item.name }
         for session in sessions {

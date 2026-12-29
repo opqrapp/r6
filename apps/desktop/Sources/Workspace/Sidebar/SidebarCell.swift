@@ -69,12 +69,19 @@ class SidebarCell: NSTableCellView {
 
     @objc private func showMenu() { onMenu?(more) }
 
+    private func showCutAppearance(_ cut: Bool) {
+        let opacity: CGFloat = cut ? 0.5 : 1
+        imageView?.alphaValue = opacity
+        textField?.alphaValue = opacity
+    }
+
     func showOrganization(_ title: String, personal: Bool) {
         showLabel(title, symbol: personal ? "person" : "building.2")
         setAccessibilityLabel(title + ", 조직")
     }
 
     func showLabel(_ title: String, symbol: String) {
+        showCutAppearance(false)
         imageView?.image = Self.icon(symbol)
         imageView?.contentTintColor = .padoSecondary
         textField?.stringValue = title
@@ -87,6 +94,7 @@ class SidebarCell: NSTableCellView {
     }
 
     func showSpace(_ space: SidebarSpace, name: String, current: Bool, offline: Bool) {
+        showCutAppearance(false)
         let access = space.choice?.remote?.access ?? space.choice?.copy?.access
         let shared = access?.isDirectShare == true
         let symbol = shared ? "person.2" : (current ? "square.3.layers.3d.top.filled" : "square.3.layers.3d")
@@ -113,6 +121,7 @@ class SidebarCell: NSTableCellView {
     }
 
     func showNotice(_ notice: SidebarNotice) {
+        showCutAppearance(false)
         imageView?.image = nil
         textField?.stringValue = notice.text
         textField?.lineBreakMode = .byTruncatingTail
@@ -123,7 +132,8 @@ class SidebarCell: NSTableCellView {
         needsLayout = true
     }
 
-    func show(_ entry: WorkspaceEntry, current: Bool) {
+    func show(_ entry: WorkspaceEntry, current: Bool, cut: Bool) {
+        showCutAppearance(cut)
         textField?.textColor = .padoInk
         needsLayout = true
         let symbol: String
@@ -142,7 +152,7 @@ class SidebarCell: NSTableCellView {
         textField?.lineBreakMode = .byTruncatingTail
         textField?.font = .r6Font(ofSize: 13, weight: current ? .semibold : .regular)
         let help = entry.kind == .document ? PrivateTabIcon.help(for: entry.visibility) : nil
-        let label = [entry.name, help].compactMap { $0 }.joined(separator: " · ")
+        let label = [entry.name, help, cut ? "이동 대기" : nil].compactMap { $0 }.joined(separator: " · ")
         toolTip = label
         setAccessibilityLabel(current ? "\(label), 현재 문서" : label)
     }

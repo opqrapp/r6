@@ -83,6 +83,7 @@ extension WorkspaceSidebar {
                 add("최신 파일 링크 삽입", "link", .link, enabled: canAttach)
             }
         }
+        if space === active { addFileCommands(to: menu, entry: entry) }
         if entry != nil {
             menu.addItem(.separator())
             add("이름 변경…", "pencil", .rename)
