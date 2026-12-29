@@ -9,6 +9,7 @@ final class RowMotion {
         case fold(UInt64, collapse: Bool)
         case focus(UInt64, entering: Bool, offset: CGFloat? = nil)
         case lineBreak(UInt64)
+        case hideCompleted(UInt64)
 
         var dropID: UInt64? {
             if case .drop(let id) = self { return id }
@@ -22,6 +23,7 @@ final class RowMotion {
     private var starts: [UInt64: CGPoint] = [:]
     private var sprites: [UInt64: CALayer] = [:]
     private var focus: FocusMotion?
+    private var completed: CompletionMotion?
     var blocksFocusClick: Bool { focus?.blocksClick == true }
     private var caretStart: CGPoint?
     private var aboveBreak: UInt64?
@@ -42,6 +44,10 @@ final class RowMotion {
             if let layer = editor.insertionLayer {
                 caretStart = layer.presentation()?.position ?? layer.position
             }
+        } else if case .hideCompleted = change {
+            guard editor.isOutlineMode || editor.selectedRanges.count == 1 else { return nil }
+            padding = 0
+            duration = 0.150
         } else if case .focus = change {
             padding = 0
             duration = previous == nil ? 0.330 : 0.135
@@ -66,6 +72,11 @@ final class RowMotion {
             } else {
                 starts[row.id] = original
             }
+        }
+        if case let .hideCompleted(id) = change {
+            guard let branch = CompletionMotion(id: id, rows: rows, viewport: viewport,
+                                                scale: host.contentsScale) else { return nil }
+            completed = branch
         }
         if case let .focus(id, entering, _) = change {
             guard let transition = FocusMotion(id: id, entering: entering, rows: rows,
@@ -96,6 +107,10 @@ final class RowMotion {
                 starts[rows[removed - 1].id] = starts[id]
             }
         }
+    }
+
+    func completionHit(at point: CGPoint) -> CompletionHit? {
+        completed?.hit(at: point, sprites: sprites)
     }
 
     private func displacement(of id: UInt64) -> CGPoint? {
@@ -144,7 +159,12 @@ final class RowMotion {
         var revealOffset: CGFloat = 0
         var incoming: Set<UInt64> = []
         var boundary = CGFloat.infinity
-        if case let .fold(id, collapse) = change, let parent = rows.first(where: { $0.id == id }) {
+        if let completed {
+            guard !editor.completionScopeIsEmpty, editor.visibleIndex(ofID: completed.id) == nil else { return false }
+            boundary = completed.top
+            height = completed.height
+            completed.prepare(in: surface, start: starts[completed.id])
+        } else if case let .fold(id, collapse) = change, let parent = rows.first(where: { $0.id == id }) {
             boundary = parent.bottom
             let children = children(of: id, in: rows)
             incoming = Set(children.map(\.id))
@@ -167,7 +187,7 @@ final class RowMotion {
                 height = removed.frame.height
             }
         }
-        if boundary.isFinite {
+        if boundary.isFinite, completed == nil {
             let clip = CGRect(x: surface.bounds.minX, y: boundary, width: surface.bounds.width,
                               height: max(0, surface.bounds.maxY - boundary))
             reveal.frame = clip
@@ -193,14 +213,20 @@ final class RowMotion {
                 offset = .zero
             }
             offsets[row.id] = offset
+            completed?.track(row, offset: offset)
             if row.id == moving || branch.contains(row.id) { sprite.zPosition = 1 }
             switch change {
-            case .move, .drop: sprite.backgroundColor = surface.backgroundColor
+            case .move, .drop, .hideCompleted: sprite.backgroundColor = surface.backgroundColor
             default: break
             }
             (incoming.contains(row.id) ? reveal : surface).addSublayer(sprite)
         }
         start(in: host, completion: completion)
+        if let completed {
+            completed.fade(at: begin)
+            begin += 0.040
+            animate(completed.layer, key: "r6.collapse", path: "bounds.size.height", from: height, to: 0)
+        }
         slide(reveal, from: CGPoint(x: 0, y: revealOffset))
         for (id, sprite) in sprites {
             if let offset = offsets[id] {

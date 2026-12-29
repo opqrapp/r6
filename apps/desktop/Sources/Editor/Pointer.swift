@@ -36,6 +36,12 @@ extension OutlineEditor {
         let point = convert(location, from: nil)
         if imageResize != nil { return .resizeLeftRight }
         let inside = rowDrag == nil && visibleRect.contains(point) && rowMotion?.blocksFocusClick != true
+        if inside, let hit = rowMotion?.completionHit(at: point) {
+            setHoveredRow(nil)
+            updateImageControls()
+            if case .task = hit, isEditable { return .pointingHand }
+            return .arrow
+        }
         let hit = inside ? attachment(at: point) : nil
         updateImageControls(hover: hit, pointer: point)
         guard inside else {
@@ -110,19 +116,22 @@ extension OutlineEditor {
     }
 
     // TextKit already hit-tests the destination while the branch is still moving.
-    private func finishMovingFocus() -> Bool {
-        guard rowMotion?.blocksFocusClick == true else { return false }
+    private func finishMovingRows(at event: NSEvent) -> RowMotion.CompletionHit? {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let motion = rowMotion else { return nil }
+        let hit = motion.blocksFocusClick ? .consume : motion.completionHit(at: point)
+        guard let hit else { return nil }
         stopMotion()
-        return true
+        return hit
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        guard !finishMovingFocus() else { return }
+        guard finishMovingRows(at: event) == nil else { return }
         super.rightMouseDown(with: event)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard !finishMovingFocus() else { return nil }
+        guard finishMovingRows(at: event) == nil else { return nil }
         activateClickedPane()
         let point = convert(event.locationInWindow, from: nil)
         guard let (hit, part) = attachment(at: point) else {
@@ -181,8 +190,9 @@ extension OutlineEditor {
     }
 
     override func mouseDown(with event: NSEvent) {
-        consumedFocusPress = finishMovingFocus()
-        guard !consumedFocusPress else { return }
+        let moving = finishMovingRows(at: event)
+        consumedFocusPress = moving != nil
+        if case .consume = moving { return }
         pendingReplacement = nil
         cancelImageResize()
         activateClickedPane()
@@ -190,6 +200,13 @@ extension OutlineEditor {
         presence?.interact()
         setHoveredRow(nil)
         rowDrag = nil
+        if case .task(let id) = moving {
+            finishComposition()
+            if isEditable, let index = outline.rows.index(ofID: id), lines.index(ofRow: index) != nil {
+                toggleTask(at: index)
+            }
+            return
+        }
         let point = convert(event.locationInWindow, from: nil)
         let singleClick = event.clickCount == 1 && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
         if singleClick || event.modifierFlags.contains(.command), let href = webLinkButton(at: point)?.href,
