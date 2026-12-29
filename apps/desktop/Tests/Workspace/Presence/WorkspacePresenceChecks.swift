@@ -28,13 +28,10 @@ func checkWorkspacePresence() throws {
     editor.textLayoutManager?.textViewportLayoutController.layoutViewport()
     precondition(!ui.avatars.isHidden && !ui.share.isHidden && ui.share.target === host)
     precondition(ui.share.action == #selector(host.shareWorkspace(_:)))
-    func visibleButtons() -> [NSButton] {
-        host.window?.contentView?.layoutSubtreeIfNeeded()
-        return ui.avatars.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
-    }
+    func visibleButtons() -> [NSButton] { checkPresenceButtons(in: host) }
     let solo = visibleButtons()
     precondition(solo.count == 1 && solo[0].image != nil && solo[0].toolTip == "참여자 1명 보기")
-    precondition(ui.avatars.intrinsicContentSize.width == 26 && solo[0].frame.width >= 26)
+    precondition(ui.avatars.bounds.width == 26 && solo[0].frame.width == 26)
     let ownRole = "a@example.invalid · 나 · " + ui.account!.roleTitle
     precondition(ui.avatars.participantMenu()?.items.map(\.title) == [ownRole])
 
@@ -125,8 +122,10 @@ func checkWorkspacePresence() throws {
         let tools = view.convert(bar.dropBounds, from: bar)
         precondition(ui.share.image != nil && ui.share.imagePosition == .imageOnly)
         precondition(view.bounds.contains(frame) && frame.width >= 26 && frame.height >= 26)
-        precondition(ui.avatars.bounds.width >= 45 && frame.minX >= tools.maxX)
-        precondition(view.hitTest(CGPoint(x: frame.midX, y: frame.midY)) === ui.share)
+        precondition(ui.share.isDescendant(of: host.paneView.toolbar) && frame.minX >= tools.maxX)
+        precondition(!visibleButtons().isEmpty && ui.avatars.bounds.width >= 45)
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        precondition(view.hitTest(view.convert(center, to: view.superview)) === ui.share)
         window.setContentSize(previous)
         view.layoutSubtreeIfNeeded()
     }
@@ -134,11 +133,14 @@ func checkWorkspacePresence() throws {
     editor.setSelectedRange(NSRange(location: 0, length: 0))
     editor.collapseRow(nil)
     precondition(editor.lines.index(ofRow: 2) == nil)
-    ui.toggleFollowing(second.clientID)
+    let target = visibleButtons().first { $0.toolTip?.hasPrefix(ui.description(for: second)) == true }!
+    target.performClick(nil)
     precondition(editor.lines.index(ofRow: 2) != nil && ui.followingID == second.clientID)
+    precondition(visibleButtons().contains { $0.toolTip?.contains("중단 (Esc)") == true })
     precondition(editor.selectedRange() == NSRange(location: 0, length: 0))
     editor.cancelOperation(nil)
     precondition(ui.followingID == nil && !editor.isOutlineMode)
+    precondition(visibleButtons().count == controls.count)
     ui.update(peers: [peer(1, view: rows[70].id)], in: host)
     let overlay = editor.subviews.compactMap { $0 as? PeerOverlay }.first!
     ui.toggleFollowing(client)
@@ -180,8 +182,11 @@ func checkWorkspacePresence() throws {
     try host.openDocument(other.id)
     precondition(previousOverlay.superview == nil)
     precondition(editor.presence == nil && ui.peers.isEmpty && ui.snapshot(for: host)?.documentID == other.id)
+    precondition(visibleButtons() == solo)
     try checkPeerCarets(in: host)
+    try checkSplitPresence(in: host)
     ui.configure(email: nil, role: nil)
+    host.window?.contentView?.layoutSubtreeIfNeeded()
     precondition(ui.memberColors().isEmpty)
     precondition(ui.avatars.participantMenu() == nil)
     precondition(ui.snapshot(for: host) == nil && ui.share.isHidden && ui.avatars.isHidden)

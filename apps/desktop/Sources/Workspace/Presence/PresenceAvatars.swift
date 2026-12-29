@@ -3,15 +3,12 @@ import AppKit
 /// Keep a small fixed set of buttons so cursor updates never replace a focused control.
 final class PresenceAvatars: NSView {
     weak var presence: WorkspacePresence?
-    private let buttons = (0..<4).map { _ in PresenceAvatar() }
+    private let buttons = (0..<PresenceAvatarLayout.capacity).map { _ in PresenceAvatar() }
     private let more = WorkspaceButton()
-    private lazy var minimumWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 26)
-    private var preferredWidth: CGFloat = 0
+    private(set) var sizing = PresenceAvatarLayout(peers: 0, following: false)
 
     init() {
         super.init(frame: .zero)
-        setContentCompressionResistancePriority(.init(rawValue: 380), for: .horizontal)
-        minimumWidth.isActive = true
         for button in buttons {
             button.isBordered = false
             button.target = self
@@ -30,50 +27,51 @@ final class PresenceAvatars: NSView {
     required init?(coder: NSCoder) { nil }
 
     override var intrinsicContentSize: NSSize {
-        guard let presence else { return .zero }
-        // The account button represents this window. Other windows of the same user are still peers.
-        if presence.peers.isEmpty { return NSSize(width: 26, height: 30) }
-        let slots = min(buttons.count, presence.peers.count)
-        let width = presence.followingID == nil ? CGFloat(slots) * 23 + 22 : 156
-        return NSSize(width: width, height: 30)
+        NSSize(width: sizing.width(available: .infinity), height: 22)
     }
 
     func refresh() {
-        let count = (presence?.peers.count ?? 0) + 1
-        more.toolTip = "참여자 \(count)명 보기"
+        guard let presence else { return }
+        let count = presence.peers.count
+        more.toolTip = "참여자 \(count + 1)명 보기"
         more.setAccessibilityLabel(more.toolTip)
-        if preferredWidth != intrinsicContentSize.width {
-            preferredWidth = intrinsicContentSize.width
-            minimumWidth.constant = min(45, preferredWidth)
+        let next = PresenceAvatarLayout(peers: count, following: presence.followingID != nil)
+        if sizing != next {
+            sizing = next
             invalidateIntrinsicContentSize()
+            superview?.needsLayout = true
         }
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        guard let presence, presence.account != nil else { return }
-        let y = bounds.midY - 14
+        guard let presence, presence.account != nil, !isHidden, !bounds.isEmpty else { return }
         let peers = presence.peers
         let menuWidth = peers.isEmpty ? bounds.width : 17
-        more.frame = NSRect(x: bounds.maxX - menuWidth, y: y, width: menuWidth, height: 28)
+        let (menu, badges) = bounds.divided(atDistance: menuWidth, from: .maxXEdge)
+        more.frame = menu
         if let peer = peers.first(where: { $0.clientID == presence.followingID }) {
             let title = presence.name(for: peer) + " 따라가는 중"
             let button = buttons[0]
+            let compact = bounds.width <= PresenceAvatarLayout.compactWidth
+            let label = compact ? peer.person.initial + "×" : title
             button.show(peer.person, color: presence.color(for: peer.clientID),
-                        text: title, help: title + " · " + peer.email + " · 중단 (Esc)", following: true)
-            button.frame = NSRect(x: 0, y: y, width: max(28, more.frame.minX), height: 28)
+                        text: label, help: title + " · " + peer.email + " · 중단 (Esc)", following: true)
+            button.frame = badges
             for button in buttons.dropFirst() { button.isHidden = true }
             return
         }
 
-        let count = min(buttons.count, peers.count, max(1, Int((bounds.width - 22) / 23)))
+        let count = sizing.visibleSlots(in: bounds.width)
         for (index, button) in buttons.enumerated() {
             guard index < count else { button.isHidden = true; continue }
-            button.frame = NSRect(x: CGFloat(index) * 23, y: y, width: 28, height: 28)
+            let x = CGFloat(index) * PresenceAvatarLayout.step + 3
+            button.frame = NSRect(x: x, y: 0, width: bounds.height, height: bounds.height)
             if index == count - 1, count < peers.count {
                 let hidden = peers.count - index
                 let title = index == 0 ? String(hidden) : "+\(hidden)"
+                if title.count > 2 { button.frame = button.frame.insetBy(dx: -3, dy: 0) }
                 let help = index == 0 ? "참여자 \(hidden)명 보기" : "나머지 참여자 \(hidden)명 보기"
                 button.show(nil, color: .darkGray, text: title, help: help)
             } else {
@@ -163,7 +161,7 @@ private final class PresenceAvatar: NSButton {
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.white,
                                                   .paragraphStyle: paragraph]
         var rect = bounds.insetBy(dx: clientID == nil ? 1 : 3, dy: 0)
-        if following {
+        if following && bounds.width > PresenceAvatarLayout.compactWidth {
             let x = NSRect(x: bounds.maxX - 21, y: bounds.midY - 7, width: 16, height: 15)
             "×".draw(in: x, withAttributes: attrs)
             rect.origin.x += 5

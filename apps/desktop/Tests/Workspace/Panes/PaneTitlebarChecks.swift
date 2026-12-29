@@ -49,7 +49,8 @@ func checkTitlebarResizing() throws {
     let first = owner.paneLayout.activePane!
     owner.sidebarItem!.isCollapsed = true
     // With sharing visible, a minimum-width split cannot keep its tabs in the title bar.
-    owner.detail.presence.share.isHidden = false
+    let presence = owner.detail.presence
+    presence.configure(email: "me@example.invalid", role: "owner")
     window.setContentSize(CGSize(width: 1000, height: 520))
     root.layoutSubtreeIfNeeded()
     owner.performPaneAction(.split(first, .right))
@@ -60,6 +61,7 @@ func checkTitlebarResizing() throws {
     let tab = bar.tabs.values.first!
     func checkMerged() {
         root.layoutSubtreeIfNeeded()
+        precondition(presence.avatars.superview === right.header)
         precondition(left.tabBar.superview === toolbar && bar.superview === toolbar)
         precondition(left.header.frame.minY == 0 && right.header.frame.minY == 0)
         precondition(left.tabBar.frame.maxX == toolbar.convert(left.bounds, from: left).maxX)
@@ -90,9 +92,11 @@ func checkTitlebarResizing() throws {
     window.setContentSize(CGSize(width: 1000, height: window.contentMinSize.height))
     owner.activatePane(first)
     root.layoutSubtreeIfNeeded()
+    precondition(presence.avatars.superview === left.header)
     checkDocumentButtons(in: right, visibleCount: 1)
     right.commentButton.performClick(nil)
     checkOpenCommentLayout(in: right)
+    precondition(presence.avatars.superview === right.header)
     precondition(owner.editor === editor && bar.superview === toolbar && !editor.isHiddenOrHasHiddenAncestor)
     checkDocumentButtons(in: left, visibleCount: 1)
 
@@ -102,6 +106,7 @@ func checkTitlebarResizing() throws {
         precondition(host.resize(cut, at: CGPoint(x: x, y: 0)))
         checkOpenCommentLayout(in: right)
         precondition(right.bounds.width == width && bar.superview === toolbar)
+        precondition(presence.avatars.isHiddenOrHasHiddenAncestor == (width < 441))
         precondition(right.commentHost.bounds.width == (width == 441 ? 180 : width))
     }
     precondition(host.resize(cut, at: CGPoint(x: host.bounds.maxX, y: 0)))
@@ -195,9 +200,8 @@ private func checkFullHeightSidebars(_ owner: WorkspaceWindow) {
     owner.rail.explorer.performClick(nil)
     check(left: true, right: false)
 
-    // With the account over the narrowest document column, collaboration controls still fit.
+    // At minimum width only sharing stays next to the account in the title bar.
     let presence = owner.detail.presence
-    presence.configure(email: "me@example.invalid", role: "owner")
     window.setContentSize(window.contentMinSize)
     root.layoutSubtreeIfNeeded()
     let split = (window.contentViewController!.children[0] as! NSSplitViewController).splitView
@@ -206,8 +210,11 @@ private func checkFullHeightSidebars(_ owner: WorkspaceWindow) {
     split.setPosition(split.bounds.maxX - 320, ofDividerAt: 0)
     root.layoutSubtreeIfNeeded()
     precondition(toolbar.bounds.width == 320 && host.tabBar.superview !== toolbar)
-    precondition(presence.avatars.bounds.width >= 26 && frame(presence.share).width >= 26)
+    let tile = host.tiles[owner.paneLayout.activePane!]!
+    precondition(presence.avatars.superview === tile.header && !presence.avatars.isHiddenOrHasHiddenAncestor)
+    precondition(frame(tile.header).contains(frame(presence.avatars)) && frame(presence.avatars).width == 26)
     let share = frame(presence.share)
+    precondition(frame(toolbar).contains(share) && share.width >= 26)
     let point = CGPoint(x: share.midX, y: share.midY)
     precondition(root.hitTest(root.superview!.convert(point, from: nil)) === presence.share)
     checkAccount(right: false)
