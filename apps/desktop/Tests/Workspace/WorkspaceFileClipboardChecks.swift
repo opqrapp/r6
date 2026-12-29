@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkWorkspaceFileClipboard(_ directory: URL) throws {
+    try checkWorkspaceSidebarTransfers(directory)
     let store = try WorkspaceStore(url: directory.appending(component: "탐색기 파일.r6workspace"), create: true)
     defer { clearNavigationHistory(store) }
     let origin = try store.create(.folder, name: "기획", parent: nil)

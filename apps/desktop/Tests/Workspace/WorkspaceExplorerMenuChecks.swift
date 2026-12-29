@@ -76,6 +76,7 @@ func checkWorkspaceExplorerMenus() throws {
     let menu = panel.workspaceMenu(for: choice)
     precondition(menu.items.map(\.isEnabled) == [true, true, false])
 
+    checkTransferApprovalMenu(panel, space: space, personal: personal, library: library)
     try checkInlineWorkspaceMenus(panel, choice: choice, library: library)
 
     var event: WorkspaceExplorerAction?
@@ -149,6 +150,16 @@ private func checkOrganizationWorkspaceAccess(_ owner: WorkspaceLibrary, in root
     precondition(panel.organizationMenu(for: personal.id).items.map(\.isEnabled) == [true, true])
     precondition(panel.workspaceMenu(for: previous).items.map(\.isEnabled) == [true, false, false])
 
+    let inherited = WorkspaceChoice(id: workspace.id, name: workspace.name, organizationID: group.id,
+                                     remote: workspace, copy: copy, isDefault: true)
+    let expected: TransferReviewer? = WorktreeProfile.current?.isSync == false ? nil : .requester
+    precondition(panel.transferReviewer(for: inherited, library: member) == expected)
+    var external = workspace
+    external.inherited = false
+    let directChoice = WorkspaceChoice(id: workspace.id, name: workspace.name, organizationID: group.id,
+                                       remote: external, copy: nil, isDefault: false)
+    precondition(panel.transferReviewer(for: directChoice, library: member) == nil)
+
     // A direct share from the same organization cannot restore the earlier membership.
     let guest = try library("guest", offline: true)
     precondition(guest.choices.isEmpty)
@@ -161,8 +172,31 @@ private func checkOrganizationWorkspaceAccess(_ owner: WorkspaceLibrary, in root
     precondition(member.choices.isEmpty)
     let shared = try library("guest", offline: true)
     panel.configureExplorer(library: shared, currentID: workspace.id)
+    precondition(panel.transferReviewer(for: inherited, library: shared) == nil)
     precondition(panel.organizationMenu(for: group.id).items.isEmpty)
     precondition(shared.choices.first?.sharedAccess == direct)
     precondition(panel.sharingMenu(shared).items.contains { $0.title.contains(workspace.name) })
     print("조직 멤버의 공간 편집·관리 제한과 직접 공유 사본의 권한 분리 통과")
+}
+
+@MainActor
+private func checkTransferApprovalMenu(_ panel: NavigationSidebar, space: AccountWorkspace,
+                                       personal: AccountOrganization, library: WorkspaceLibrary) {
+    func choice(_ workspace: AccountWorkspace) -> WorkspaceChoice {
+        WorkspaceChoice(id: workspace.id, name: workspace.name, organizationID: workspace.organizationID,
+                        remote: workspace, copy: nil, isDefault: false)
+    }
+    var admin = space
+    admin.role = .owner
+    let menu = panel.workspaceMenu(for: choice(admin))
+    let item = menu.item(withTitle: "이동·복사 요청…")
+    if WorktreeProfile.current?.isSync == false {
+        precondition(item == nil)
+        return
+    }
+    precondition(item?.isEnabled == true && (item?.representedObject as? WorkspaceChoice)?.id == space.id)
+    precondition(panel.transferReviewer(for: choice(admin), library: library) == .administrator)
+    let home = AccountWorkspace(id: UUID().uuidString, organizationID: personal.id, name: "내 문서",
+                                published: true, canMigrateLocalV2: false, canManage: true, role: .owner)
+    precondition(panel.workspaceMenu(for: choice(home)).item(withTitle: "이동·복사 요청…") == nil)
 }
