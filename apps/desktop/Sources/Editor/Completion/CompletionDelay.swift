@@ -35,7 +35,7 @@ extension OutlineEditor {
 
     private func canHideCompletion(_ id: UInt64) -> Bool {
         guard canFollow, selectionTools?.trackingSelection != true, selectionTools?.bar.editingLink != true,
-              !isPreparingImagePaste, inlinePanel == nil, pageCommand == nil else { return false }
+              !isPreparingImagePaste, inlinePanel == nil, pageCommand == nil, !rowRequests.isOpen else { return false }
         // Moving the insertion point between keystrokes could send the rest to the next row.
         if let typing = activeTypingRow(at: ProcessInfo.processInfo.systemUptime),
            let row = outline.rows.index(ofID: id), branch(row).contains(typing) {
