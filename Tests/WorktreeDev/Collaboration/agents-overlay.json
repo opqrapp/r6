@@ -1,0 +1,6 @@
+{
+  "Replace": {
+    "internal/agents/endpoint.go": "../../Tests/WorktreeDev/Collaboration/demo_endpoint.go",
+    "demo_agents_test.go": "../../Tests/WorktreeDev/Collaboration/demo_agents_test.go"
+  }
+}
