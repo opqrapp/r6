@@ -12,7 +12,11 @@ func waitForShortcutSheet(_ owner: WorkspaceWindow, attached: Bool) async throws
             guard let sheet = owner.shortcutEditor else { return false }
             return window.attachedSheet === sheet && sheet.sheetParent === window && sheet.isKeyWindow
         }
-        return owner.shortcutEditor == nil && window.attachedSheet == nil && window.isKeyWindow
+        guard owner.shortcutEditor == nil, window.attachedSheet == nil else { return false }
+        // Without NSApplication.run(), the main window can be left without a key window.
+        // Do not change the restored first responder or take focus from another window.
+        if NSApp.isActive, window.isMainWindow, NSApp.keyWindow == nil { window.makeKey() }
+        return window.isKeyWindow
     }
 }
 
