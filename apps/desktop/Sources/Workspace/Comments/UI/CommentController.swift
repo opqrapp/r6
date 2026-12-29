@@ -18,6 +18,7 @@ final class CommentController: NSObject {
     let panel = CommentPanel()
     let shortcut: SelectionFormatController
     private let popup: CommentPopup
+    private lazy var margin = CommentMargin(owner: owner)
     var isDocumentOpen: Bool { panes.current != nil }
     var isPopupOpen: Bool { !panel.isHidden && panel.isPopup }
     var isComposing: Bool { panel.composer.input.hasMarkedText() }
@@ -98,8 +99,9 @@ final class CommentController: NSObject {
         shortcut.canComment = owner.canComment
         shortcut.observe(owner.editor, in: owner.detail.body)
         popup.observeEditor()
-        owner.editor?.onOpenComment = { [weak self] id, position in
-            self?.open(id, fromText: true, near: position)
+        owner.editor?.onOpenComment = { [weak self] hit in
+            // Overlapping underlines need the full list so every discussion is reachable.
+            self?.open(hit.id, fromText: !hit.overlaps, near: hit.position)
         }
         if switched {
             changes = .all
@@ -378,6 +380,7 @@ final class CommentController: NSObject {
     func updateTiles() {
         guard drafts.workspace == owner.store.id else { return }
         panes.update(threads, panel: panel, active: activeTab, screen: screen)
+        margin.update(isDocumentOpen ? [] : threads)
         inbox.update(threads: threads, names: owner.paneNames, error: readError ?? comments.syncError)
         owner.rail.updateInbox(unread: inbox.list.items.count(where: \.unread))
     }

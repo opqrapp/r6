@@ -84,7 +84,7 @@ func checkCommentAnchors() throws {
                            clickCount: 1, pressure: 1)!
     }
     var opened: String?
-    view.onOpenComment = { id, _ in opened = id }
+    view.onOpenComment = { hit in opened = hit.overlaps ? hit.id : nil }
     window.pendingMouseUp = click(.leftMouseUp)
     view.mouseDown(with: click(.leftMouseDown))
     precondition(window.pendingMouseUp == nil && opened == "b")
@@ -313,7 +313,7 @@ private func checkInlineCommentFocus(in directory: URL) throws {
     window.alphaValue = 0
     window.ignoresMouseEvents = true
     window.orderBack(nil)
-    window.setContentSize(NSSize(width: 1100, height: 600))
+    window.setContentSize(NSSize(width: 1300, height: 600))
     window.contentView?.layoutSubtreeIfNeeded()
     // Commit the window frame before AppKit converts the queued mouse-up to screen coordinates.
     CATransaction.flush()
@@ -352,7 +352,7 @@ private func checkInlineCommentFocus(in directory: URL) throws {
     owner.toggleComments(nil)
     owner.commentUI.open(id)
     precondition(owner.commentUI.isDocumentOpen && !owner.commentUI.isPopupOpen)
-    precondition(window.firstResponder === input && view.selectedRange().location == span.location)
+    precondition(window.firstResponder !== input && view.selectedRange().location == span.location)
     try owner.saveCurrent()
 }
 

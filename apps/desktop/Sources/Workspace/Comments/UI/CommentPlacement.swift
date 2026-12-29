@@ -6,7 +6,7 @@ import AppKit
 enum CommentPlacement {
     private static let gap: CGFloat = 9
     private static let margin: CGFloat = 8
-    private static let maximumHeight: CGFloat = 430
+    static let maximumHeight: CGFloat = 430
     private static let minimumConversation: CGFloat = 250
 
     static func frame(in body: NSRect, target: NSRect, selection: NSRect, line: NSRect,
@@ -17,8 +17,7 @@ enum CommentPlacement {
         let preferred = min(height, maximumHeight, area.height)
         let minimum = min(preferred, minimumConversation)
 
-        // Keep the remainder of a short sentence readable. On a long line
-        // prefer a vertical neighbor to a card several words away.
+        // Use the side only when neither vertical neighbor can contain the conversation.
         func beside(_ rect: NSRect) -> NSRect? {
             let right = ceil(rect.maxX + gap)
             let left = floor(rect.minX - gap - width)
@@ -29,11 +28,6 @@ enum CommentPlacement {
             let top = min(area.maxY, round(target.midY + 18))
             return NSRect(x: x, y: max(area.minY, top - preferred), width: width, height: preferred)
         }
-        let besideLine = beside(selection.union(line))
-        if let side = besideLine, max(side.minX - target.maxX, target.minX - side.maxX) <= width / 2 {
-            return side
-        }
-
         // On narrow screens let long discussions scroll before covering the
         // quote. If it spans the viewport, protect the actual line first.
         let x = min(max(area.minX, round(target.minX)), area.maxX - width)
@@ -51,7 +45,7 @@ enum CommentPlacement {
         if let fit = vertical(selection, minimumHeight: minimum) ?? vertical(target, minimumHeight: minimum) {
             return fit
         }
-        if let side = besideLine ?? beside(selection) { return side }
+        if let side = beside(selection.union(line)) ?? beside(selection) { return side }
         if let compactMinimum, let compact = vertical(target, minimumHeight: compactMinimum) { return compact }
 
         // A minimum-size window can be shorter than two composers. Put the

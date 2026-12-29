@@ -58,9 +58,9 @@ func checkCommentPositions(in view: OutlineEditor, window: CaretWindow) throws {
                                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
         }
         var result: CommentPosition?
-        view.onOpenComment = { id, position in
-            precondition(id == "thread")
-            result = position
+        view.onOpenComment = { hit in
+            precondition(hit.id == "thread" && !hit.overlaps)
+            result = hit.position
         }
         // Start each click away from the wrap. Reusing the caret at the same offset
         // on the other visual line can make AppKit extend a selection instead.
