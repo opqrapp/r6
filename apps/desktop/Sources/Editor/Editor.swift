@@ -2,8 +2,6 @@ import AppKit
 
 @MainActor
 class OutlineEditor: NSTextView {
-    static let horizontalInset: CGFloat = 20
-
     // Update the outline, line offsets and workspace IDs together here.
     private(set) var outline = try! Outline() {
         willSet {

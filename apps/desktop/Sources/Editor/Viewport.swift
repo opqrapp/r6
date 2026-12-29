@@ -1,6 +1,7 @@
 import AppKit
 
 extension OutlineEditor {
+    static let horizontalInset: CGFloat = 20
     static let workspaceVerticalInset: CGFloat = 6
 
     override func viewDidMoveToWindow() {
