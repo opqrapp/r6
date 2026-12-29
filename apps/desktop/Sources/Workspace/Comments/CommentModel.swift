@@ -201,7 +201,7 @@ struct CommentOperation: Codable, Equatable, Sendable {
     func validate() throws {
         guard [id, threadID, documentID].allSatisfy({ UUID(uuidString: $0)?.uuidString == $0 }),
               (id == threadID) == (anchor != nil), anchor?.isValid != false else {
-            throw WorkspaceIssue("선택한 문장을 확인하세요. 댓글은 최대 64개 행, 16 KiB까지 선택할 수 있습니다.")
+            throw WorkspaceIssue("댓글을 남길 구절을 확인하세요. 최대 64행, 16 KiB까지 선택할 수 있습니다.")
         }
         if let targetID {
             guard UUID(uuidString: targetID)?.uuidString == targetID, targetID != id,
@@ -217,7 +217,7 @@ struct CommentOperation: Codable, Equatable, Sendable {
               body.unicodeScalars.allSatisfy({ scalar in
                   scalar.value == 9 || scalar.value == 10 || scalar.properties.generalCategory != .control
               }) else {
-            throw WorkspaceIssue("댓글 내용을 확인하세요. 공백 이외의 글자를 포함해 최대 16 KiB까지 쓸 수 있습니다.")
+            throw WorkspaceIssue("댓글은 공백 이외의 글자를 포함해 최대 16 KiB까지 쓸 수 있습니다.")
         }
         guard mentions.count <= 16, Set(mentions).count == mentions.count,
               mentions.allSatisfy({ UUID(uuidString: $0)?.uuidString == $0 }) else {

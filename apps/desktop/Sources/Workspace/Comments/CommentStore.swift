@@ -262,7 +262,7 @@ struct CommentStore {
             }
             if id == thread {
                 guard target.messages.count == 1 else {
-                    throw WorkspaceIssue("새 댓글의 전송을 취소하려면 이 대화의 답글 전송을 먼저 취소하세요.")
+                    throw WorkspaceIssue("첫 댓글의 전송을 취소하려면 이 토의의 답글 전송을 먼저 취소하세요.")
                 }
                 // A rejected resolution cannot survive without its unsent root.
                 let busy = try db.one("""

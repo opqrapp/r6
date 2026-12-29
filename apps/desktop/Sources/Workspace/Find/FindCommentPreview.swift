@@ -24,7 +24,7 @@ final class FindCommentPreview: NSView {
 
     func show(_ hit: FindHit, anchored: Bool) {
         guard case .comment = hit.item.id.target else { preconditionFailure() }
-        let title = anchored ? "댓글" : "원문 위치가 없는 댓글"
+        let title = anchored ? FindTarget.comment.rawValue : "원문 위치가 없는 댓글"
         icon.image = NSImage(systemSymbolName: anchored ? "bubble.left" : "exclamationmark.bubble",
                              accessibilityDescription: title)
         passage.attributedStringValue = hit.snippet(leading: 8, limit: 220)
