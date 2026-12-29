@@ -46,6 +46,8 @@ final class WorkspacePaneTools: WorkspaceTitlebar {
         let presence = owner.detail.presence
         let separator = NSBox()
         separator.boxType = .separator
+        // An unconstrained separator can take the entire unused width of the tab strip.
+        separator.widthAnchor.constraint(equalToConstant: 1).isActive = true
         separator.heightAnchor.constraint(equalToConstant: 15).isActive = true
         tools.spacing = 4
         for view in [list, separator, presence.avatars, presence.share, more] {
@@ -56,8 +58,9 @@ final class WorkspacePaneTools: WorkspaceTitlebar {
             tools.addArrangedSubview(view)
         }
         tools.translatesAutoresizingMaskIntoConstraints = false
-        // A narrow document column still needs room for the share button and avatars.
-        let preferredWidth = tools.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.36)
+        // At the 320 pt minimum, three buttons, the divider, four gaps and
+        // the compact participant list need 3 × 26 + 1 + 4 × 4 + 45 = 140 pt.
+        let preferredWidth = tools.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.44)
         preferredWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: Self.height),

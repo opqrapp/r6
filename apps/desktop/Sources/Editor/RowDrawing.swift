@@ -91,3 +91,31 @@ extension OutlineEditor {
                height: row.bottom - row.top).intersection(rect).fill()
     }
 }
+
+extension RowLayout {
+    func snapshot(in viewport: CGRect, scale: CGFloat, highlight: OutlineEditor? = nil) -> CALayer? {
+        let rect = CGRect(x: viewport.minX, y: top, width: viewport.width, height: bottom - top)
+            .intersection(viewport)
+        guard !rect.isEmpty,
+              let context = CGContext(data: nil, width: Int(ceil(rect.width * scale)),
+                                      height: Int(ceil(rect.height * scale)), bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.translateBy(x: 0, y: CGFloat(context.height))
+        context.scaleBy(x: scale, y: -scale)
+        context.translateBy(x: -rect.minX, y: -rect.minY)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        highlight?.drawRowSelection(self, in: rect)
+        // The fragment may own a second row. Only this sprite's controls belong here.
+        drawControls()
+        fragment?.drawText(at: origin, in: context, inheritedCompletion: controls.inheritedCompletion)
+        NSGraphicsContext.restoreGraphicsState()
+        let sprite = CALayer()
+        sprite.name = "row.\(id)"
+        sprite.frame = rect
+        sprite.contentsScale = scale
+        sprite.contents = context.makeImage()
+        return sprite
+    }
+}

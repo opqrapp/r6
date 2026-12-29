@@ -201,7 +201,9 @@ private func checkFullHeightSidebars(_ owner: WorkspaceWindow) {
     window.setContentSize(window.contentMinSize)
     root.layoutSubtreeIfNeeded()
     let split = (window.contentViewController!.children[0] as! NSSplitViewController).splitView
-    split.setPosition(split.bounds.width - split.dividerThickness - 320, ofDividerAt: 0)
+    // A sidebar divider can overlay the document. Let the split view enforce
+    // the minimum instead of subtracting its painted width from the column.
+    split.setPosition(split.bounds.maxX - 320, ofDividerAt: 0)
     root.layoutSubtreeIfNeeded()
     precondition(toolbar.bounds.width == 320 && host.tabBar.superview !== toolbar)
     precondition(presence.avatars.bounds.width >= 26 && frame(presence.share).width >= 26)

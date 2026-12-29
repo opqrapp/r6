@@ -100,6 +100,7 @@ func checkCaret() throws {
     try checkRowDrag(in: view)
     window.makeFirstResponder(nil)
     precondition(slides() == 0)
+    try checkFocusMotion(in: window)
     print("커서 연속 이동, 조합·확정 위치, 선택과 줄 경계 검사 통과")
 }
 

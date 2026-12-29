@@ -2,8 +2,6 @@ import AppKit
 
 @MainActor
 class OutlineEditor: NSTextView {
-    static let horizontalInset: CGFloat = 20
-
     // Update the outline, line offsets and workspace IDs together here.
     private(set) var outline = try! Outline() {
         willSet {
@@ -87,7 +85,8 @@ class OutlineEditor: NSTextView {
     let commentHighlights = CommentHighlights()
     private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
     private(set) var restoringTree = false
-    private var rowMotion: RowMotion?
+    private(set) var rowMotion: RowMotion?
+    var consumedFocusPress = false
     private(set) lazy var hoverArea = NSTrackingArea(rect: .zero, options: [
         .inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate
     ], owner: self, userInfo: nil)

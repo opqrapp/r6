@@ -45,6 +45,7 @@ func checkRowFormatting() throws {
     editor.focusInRow(nil)
     precondition(editor.lines[0].controls.number == 2)
     editor.focusOutRow(nil)
+    editor.stopMotion()
     editor.expandCompletely(nil)
 
     let storage = editor.textStorage!
