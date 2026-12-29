@@ -5,12 +5,13 @@ final class PresenceAvatars: NSView {
     weak var presence: WorkspacePresence?
     private let buttons = (0..<4).map { _ in PresenceAvatar() }
     private let more = WorkspaceButton()
+    private lazy var minimumWidth = widthAnchor.constraint(greaterThanOrEqualToConstant: 26)
     private var preferredWidth: CGFloat = 0
 
     init() {
         super.init(frame: .zero)
         setContentCompressionResistancePriority(.init(rawValue: 380), for: .horizontal)
-        widthAnchor.constraint(greaterThanOrEqualToConstant: 45).isActive = true
+        minimumWidth.isActive = true
         for button in buttons {
             button.isBordered = false
             button.target = self
@@ -30,7 +31,9 @@ final class PresenceAvatars: NSView {
 
     override var intrinsicContentSize: NSSize {
         guard let presence else { return .zero }
-        let slots = min(buttons.count, presence.peers.count + 1)
+        // The account button represents this window. Other windows of the same user are still peers.
+        if presence.peers.isEmpty { return NSSize(width: 26, height: 30) }
+        let slots = min(buttons.count, presence.peers.count)
         let width = presence.followingID == nil ? CGFloat(slots) * 23 + 22 : 156
         return NSSize(width: width, height: 30)
     }
@@ -41,6 +44,7 @@ final class PresenceAvatars: NSView {
         more.setAccessibilityLabel(more.toolTip)
         if preferredWidth != intrinsicContentSize.width {
             preferredWidth = intrinsicContentSize.width
+            minimumWidth.constant = min(45, preferredWidth)
             invalidateIntrinsicContentSize()
         }
         needsLayout = true
@@ -48,10 +52,11 @@ final class PresenceAvatars: NSView {
 
     override func layout() {
         super.layout()
-        guard let presence, let account = presence.account else { return }
+        guard let presence, presence.account != nil else { return }
         let y = bounds.midY - 14
-        more.frame = NSRect(x: bounds.maxX - 17, y: y, width: 17, height: 28)
         let peers = presence.peers
+        let menuWidth = peers.isEmpty ? bounds.width : 17
+        more.frame = NSRect(x: bounds.maxX - menuWidth, y: y, width: menuWidth, height: 28)
         if let peer = peers.first(where: { $0.clientID == presence.followingID }) {
             let title = presence.name(for: peer) + " 따라가는 중"
             let button = buttons[0]
@@ -62,20 +67,17 @@ final class PresenceAvatars: NSView {
             return
         }
 
-        let count = min(buttons.count, peers.count + 1, max(1, Int((bounds.width - 22) / 23)))
+        let count = min(buttons.count, peers.count, max(1, Int((bounds.width - 22) / 23)))
         for (index, button) in buttons.enumerated() {
             guard index < count else { button.isHidden = true; continue }
             button.frame = NSRect(x: CGFloat(index) * 23, y: y, width: 28, height: 28)
-            if index == count - 1, count <= peers.count {
-                let hidden = peers.count + 1 - index
+            if index == count - 1, count < peers.count {
+                let hidden = peers.count - index
                 let title = index == 0 ? String(hidden) : "+\(hidden)"
                 let help = index == 0 ? "참여자 \(hidden)명 보기" : "나머지 참여자 \(hidden)명 보기"
                 button.show(nil, color: .darkGray, text: title, help: help)
-            } else if index == 0 {
-                button.show(account, color: presence.color(for: account.clientID),
-                            text: account.initial, help: "\(account.email) · 나 · \(account.roleTitle)")
             } else {
-                let peer = peers[index - 1]
+                let peer = peers[index]
                 let help = presence.description(for: peer) + " · 클릭하여 따라가기"
                 button.show(peer.person, color: presence.color(for: peer.clientID),
                             text: peer.person.initial, help: help, activity: peer.location.activity)
@@ -89,7 +91,11 @@ final class PresenceAvatars: NSView {
     }
 
     @objc private func showMenu(_ sender: NSButton) {
-        guard let presence, let account = presence.account else { return }
+        participantMenu()?.popUp(positioning: nil, at: NSPoint(x: 0, y: -3), in: sender)
+    }
+
+    func participantMenu() -> NSMenu? {
+        guard let presence, let account = presence.account else { return nil }
         let menu = NSMenu.r6Menu()
         menu.autoenablesItems = false
         let me = "\(account.email) · 나 · \(account.roleTitle)"
@@ -109,7 +115,7 @@ final class PresenceAvatars: NSView {
                 return true
             }
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -3), in: sender)
+        return menu
     }
 
     @objc private func selectPeer(_ sender: NSMenuItem) {

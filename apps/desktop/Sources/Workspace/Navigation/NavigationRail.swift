@@ -1,6 +1,6 @@
 import AppKit
 
-/// Keep the buttons alive when they move between the two ends of the status bar.
+/// Keep the buttons alive when they move between the bottom corners of the window.
 @MainActor
 final class NavigationRail {
     let left = SidebarIconStrip(side: .left)
@@ -55,8 +55,10 @@ final class NavigationRail {
         for mode in SidebarMode.allCases {
             button(mode).showSelection(controller.isPanelVisible(mode))
         }
-        left.show(controller.sidebarLayout.icons(.left).map(button))
-        right.show(controller.sidebarLayout.icons(.right).map(button))
+        left.show(controller.sidebarLayout.icons(.left).map(button),
+                  sidebarVisible: !controller.sidebarModes(.left).isEmpty)
+        right.show(controller.sidebarLayout.icons(.right).map(button),
+                   sidebarVisible: !controller.sidebarModes(.right).isEmpty)
         let library = controller.panel.explorerLibrary
         organizations.isEnabled = library != nil
         let count = library?.offline == false ? library?.invitations.count ?? 0 : 0
@@ -69,9 +71,10 @@ final class NavigationRail {
 
 final class SidebarIconStrip: NSView {
     private static let iconWidth: CGFloat = 30
-    private static let height: CGFloat = 28
+    static let height: CGFloat = 28
     private static let padding: CGFloat = 6
     private let side: SidebarSide
+    private var sidebarVisible = false
     private(set) var buttons: [SidebarButton] = []
 
     init(side: SidebarSide) {
@@ -85,24 +88,35 @@ final class SidebarIconStrip: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    // Six buttons fill the narrowest column. Keep their hit areas even when it closes.
+    private var horizontalPadding: CGFloat {
+        let paddedWidth = CGFloat(buttons.count) * Self.iconWidth + 3 * Self.padding
+        return paddedWidth <= SidebarColumn.minimumWidth ? Self.padding : 0
+    }
+
     var iconBounds: CGRect {
-        let x = side == .left ? Self.padding : 2 * Self.padding
+        let x = side == .left ? horizontalPadding : 2 * horizontalPadding
         return CGRect(x: x, y: 0, width: CGFloat(buttons.count) * Self.iconWidth, height: Self.height)
     }
 
     var innerDivider: CGRect {
-        guard !buttons.isEmpty else { return .zero }
-        let x = side == .left ? iconBounds.maxX + Self.padding - 1 : Self.padding
+        guard !sidebarVisible, !buttons.isEmpty else { return .zero }
+        let x = side == .left ? bounds.maxX - horizontalPadding - 1 : horizontalPadding
         return CGRect(x: x, y: Self.padding, width: 1, height: Self.height - 2 * Self.padding)
     }
 
     override var intrinsicContentSize: NSSize {
         // Keep an empty drop target clear of the adjacent status bar controls.
-        let width = buttons.isEmpty ? 40 : iconBounds.width + 3 * Self.padding
+        let width = buttons.isEmpty ? 40 : iconBounds.width + 3 * horizontalPadding
+        assert(width <= SidebarColumn.minimumWidth)
         return NSSize(width: width, height: Self.height)
     }
 
-    func show(_ icons: [SidebarButton]) {
+    func show(_ icons: [SidebarButton], sidebarVisible: Bool) {
+        if self.sidebarVisible != sidebarVisible {
+            self.sidebarVisible = sidebarVisible
+            needsDisplay = true
+        }
         guard buttons != icons else { return }
         buttons = icons
         var x = iconBounds.minX
@@ -118,9 +132,9 @@ final class SidebarIconStrip: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard !buttons.isEmpty else { return }
+        guard !sidebarVisible, !buttons.isEmpty else { return }
         NSColor.padoInk.withAlphaComponent(0.03).setFill()
-        iconBounds.insetBy(dx: -Self.padding, dy: 0).fill()
+        iconBounds.insetBy(dx: -horizontalPadding, dy: 0).fill()
         NSColor.padoSecondary.withAlphaComponent(0.28).setFill()
         innerDivider.fill()
     }

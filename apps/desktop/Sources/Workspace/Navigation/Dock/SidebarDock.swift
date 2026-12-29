@@ -243,6 +243,7 @@ final class SidebarDock {
         }
         for mode in after.subtracting(before) { owner.panel.updateVisibility(mode, visible: true) }
         owner.panel.render()
+        owner.detail.updateSidebarInsets(for: owner)
         owner.window?.contentView?.layoutSubtreeIfNeeded()
     }
 }
