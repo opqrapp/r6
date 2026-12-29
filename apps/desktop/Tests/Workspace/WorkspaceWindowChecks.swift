@@ -7,6 +7,7 @@ func checkWorkspaceWindow() throws {
     try files.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: directory) }
     try checkSettingsSidebar(in: directory)
+    try checkAccountMenu(in: directory)
     try checkReopenedCaret(in: directory)
     let workspace = directory.appendingPathComponent("제품 출시.r6workspace")
     let store = try WorkspaceStore(url: workspace, create: true)

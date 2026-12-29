@@ -36,8 +36,9 @@ func checkPaneViews() throws {
     let tab = owner.paneLayout.activeTab!.id
     checkExplorerPosition(owner, tab: tab)
     precondition(window.styleMask.contains(.fullSizeContentView) && window.titleVisibility == .hidden)
-    precondition(strip.frame.maxY == window.contentView!.bounds.maxY && strip.frame.height == 40)
-    precondition(strip.convert(strip.bounds, to: nil).minY == original.convert(original.bounds, to: nil).maxY)
+    let titlebar = strip.convert(strip.bounds, to: nil)
+    precondition(titlebar.maxY == window.contentView!.bounds.maxY && titlebar.height == 40)
+    precondition(titlebar.minY == original.convert(original.bounds, to: nil).maxY)
     let grip = original.tabBar.convert(original.tabBar.newTabAnchor, to: strip.superview)
     precondition(strip.hitTest(CGPoint(x: grip.midX, y: grip.midY)) === original.tabBar)
     precondition(owner.detail.status.convert(owner.detail.status.bounds, to: nil).maxY <= 28)

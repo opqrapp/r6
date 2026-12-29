@@ -145,28 +145,48 @@ func checkSidebarStrips() throws {
     window.subtitle = String(repeating: "문서 저장 상태 ", count: 20)
     let glyph = owner.detail.status.symbolConfiguration
     precondition(glyph != nil && owner.syncUI.button.symbolConfiguration == glyph)
+    func checkEdgeDrops(_ strip: SidebarIconStrip, side: SidebarSide) {
+        let preview = SidebarDropPreview(.search)
+        root.addSubview(preview)
+        defer { preview.removeFromSuperview() }
+        let frame = strip.convert(strip.bounds, to: nil)
+        preview.update(owner, at: CGPoint(x: frame.minX + 0.5, y: frame.midY))
+        precondition(preview.placement == .icons(side, index: 0))
+        preview.update(owner, at: CGPoint(x: frame.maxX - 0.5, y: frame.midY))
+        precondition(preview.placement == .icons(side, index: 5))
+    }
     func checkSpace(_ strip: SidebarIconStrip, icons: Int) {
         root.layoutSubtreeIfNeeded()
         precondition(strip.buttons.count == icons && strip.bounds.height == 28)
         precondition(strip.subviews.compactMap { $0 as? NSButton }.count == icons)
+        let side: SidebarSide = strip === left ? .left : .right
         let area = strip.iconBounds
         let line = strip.innerDivider
-        precondition(area.width == CGFloat(icons * 30))
+        precondition(area.width == CGFloat(icons) * 30 && strip.bounds.width <= SidebarColumn.minimumWidth)
         let frame = strip.convert(strip.bounds, to: root)
-        precondition(frame.isEmpty || root.bounds.contains(frame))
+        precondition(root.bounds.contains(frame))
+        precondition(side == .left ? frame.minX == root.bounds.minX : frame.maxX == root.bounds.maxX)
         for other in [owner.detail.status, owner.syncUI.button, owner.detail.notice] where !other.isHidden {
             precondition(!frame.intersects(other.convert(other.bounds, to: root)))
         }
+        let grouped = icons > 0 && owner.sidebarModes(side).isEmpty
+        precondition(!line.isEmpty == grouped && stripHasBackground(strip) == grouped)
         if icons == 0 {
-            precondition(line == .zero)
+            precondition(frame.width == 40)
             return
         }
-        precondition(!line.isEmpty && strip.bounds.contains(line) && strip.bounds.contains(area))
-        precondition(strip === left ? line.minX >= area.maxX : line.maxX <= area.minX)
+        precondition(strip.bounds.contains(area))
+        if grouped { precondition(strip.bounds.contains(line)) }
+        if icons == 6 {
+            precondition(area == strip.bounds)
+            if grouped { precondition(side == .left ? line.maxX == area.maxX : line.minX == area.minX) }
+        } else if grouped {
+            precondition(side == .left ? line.minX >= area.maxX : line.maxX <= area.minX)
+        }
         for (i, button) in strip.buttons.enumerated() {
             precondition(button.owner === owner && button.superview === strip)
             precondition(button.symbolConfiguration == glyph)
-            precondition(button.frame == CGRect(x: area.minX + CGFloat(i * 30), y: 0, width: 30, height: 28))
+            precondition(button.frame == CGRect(x: area.minX + CGFloat(i) * 30, y: 0, width: 30, height: 28))
             precondition(area.contains(button.frame) && button.visibleRect.contains(button.bounds))
             let inset = button.frame.insetBy(dx: 1, dy: 1)
             precondition(button.hitTest(inset.origin) === button)
@@ -176,12 +196,12 @@ func checkSidebarStrips() throws {
 
     checkSpace(left, icons: 0)
     checkSpace(right, icons: 6)
+    checkEdgeDrops(right, side: .right)
     let initial = right.buttons
     let frames = initial.map { $0.convert($0.bounds, to: root) }
-    let background = stripBackground(right)
     func checkSplit(_ active: [SidebarMode]) {
         checkSpace(right, icons: initial.count)
-        precondition(right.buttons == initial && stripBackground(right) == background)
+        precondition(right.buttons == initial)
         precondition(owner.sidebarModes(.right) == active)
         for (icon, frame) in zip(right.buttons, frames) {
             precondition(icon.convert(icon.bounds, to: root) == frame)
@@ -207,11 +227,33 @@ func checkSidebarStrips() throws {
         checkSpace(right, icons: initial.count - index - 1)
         precondition(left.buttons == Array(initial.prefix(index + 1)))
     }
-    print("사이드바 분할 전후 아이콘 위치와 활성 상태, 최소 창 너비에서 양쪽 구분선과 배치 통과")
+    checkEdgeDrops(left, side: .left)
+    let folded = left.buttons.map { $0.convert($0.bounds, to: root) }
+    rail.explorer.performClick(nil)
+    precondition(owner.sidebarModes(.left) == [.pins])
+    checkSpace(left, icons: 6)
+    precondition(left.buttons.map { $0.convert($0.bounds, to: root) } == folded)
+
+    // With five icons on the closed side, even two concurrent warnings must remain reachable.
+    owner.movePanel(.pins, to: .full(.right))
+    let split = (window.contentViewController!.children[0] as! NSSplitViewController).splitView
+    split.setPosition(320, ofDividerAt: 1)
+    let save = owner.detail.status
+    save.show("저장 실패 · 다시 시도", symbol: "exclamationmark.circle", for: store,
+              name: "문서", help: "다시 시도", warning: .systemRed)
+    owner.syncUI.showStatus(.stopped("동기화 중단"))
+    checkSpace(left, icons: 5)
+    checkSpace(right, icons: 1)
+    for button in [save, owner.syncUI.button] {
+        let frame = button.convert(button.bounds, to: root.superview)
+        precondition(!button.isHiddenOrHasHiddenAncestor && frame.width >= 25)
+        precondition(root.hitTest(CGPoint(x: frame.midX, y: frame.midY)) === button)
+    }
+    print("사이드바 분할과 접기 전후 아이콘 위치, 최소 창 너비에서 저장·동기화 경고 배치 통과")
 }
 
 @MainActor
-private func stripBackground(_ strip: SidebarIconStrip) -> Data {
+private func stripHasBackground(_ strip: SidebarIconStrip) -> Bool {
     let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(strip.bounds.width),
                                   pixelsHigh: Int(strip.bounds.height), bitsPerSample: 8, samplesPerPixel: 4,
                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
@@ -221,7 +263,7 @@ private func stripBackground(_ strip: SidebarIconStrip) -> Data {
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)!
     NSGraphicsContext.current!.cgContext.clear(strip.bounds)
     strip.draw(strip.bounds)
-    return Data(bytes: bitmap.bitmapData!, count: bitmap.bytesPerPlane)
+    return bitmap.colorAt(x: Int(strip.bounds.midX), y: Int(strip.bounds.midY))!.alphaComponent > 0
 }
 
 @MainActor
