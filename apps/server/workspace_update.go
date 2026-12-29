@@ -1,7 +1,10 @@
 package main
 
 import (
+	"errors"
+	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -41,7 +44,17 @@ func (s *server) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 	ws, err := s.catalog.UpdateWorkspace(r.Context(), current(r), id, *patch.Revision, name, patch.Deleted, s.localOnly, s.publication(r))
 	if err == nil && ws.Deleted {
 		s.presence.remove(id, "", "")
-		s.notifyWorkspace(filepath.Join(s.root, id))
+		dir := filepath.Join(s.root, id)
+		s.notifyWorkspace(dir)
+		db, cleanErr := existingDB(r.Context(), dir)
+		if cleanErr == nil {
+			cleanErr = s.prunePublications(r.Context(), db, ws.OrganizationID, true)
+			db.Close()
+		}
+		// Catalog revocation is already durable. A failed cleanup is retried on quota reconstruction.
+		if cleanErr != nil && !errors.Is(cleanErr, os.ErrNotExist) {
+			log.Printf("retiring web copies: %v", cleanErr)
+		}
 	}
 	s.workspaceWrites.Unlock()
 	if err != nil {
