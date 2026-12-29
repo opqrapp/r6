@@ -89,10 +89,12 @@ func TestGoogleExchangeAndVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 	const issuer = "https://accounts.google.com"
+	const picture = "https://lh3.googleusercontent.com/a/example"
 	keys := &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}
 	g.verify = oidc.NewVerifier(issuer, keys, &oidc.Config{ClientID: g.config.ClientID})
 	now := time.Now()
-	for _, field := range []string{"ok", "unverified", "iss", "aud", "exp", "sub", "nonce", "azp", "signature"} {
+	for _, field := range []string{"ok", "unverified", "profile", "bad-name", "bad-picture", "invalid-profile",
+		"iss", "aud", "exp", "sub", "nonce", "azp", "signature"} {
 		t.Run(field, func(t *testing.T) {
 			secret := Secret()
 			a, err := g.Start(Start{callback, oauth2.S256ChallengeFromVerifier(secret)}, now)
@@ -101,7 +103,19 @@ func TestGoogleExchangeAndVerification(t *testing.T) {
 			}
 			claims := map[string]any{"iss": issuer, "aud": a.ClientID, "exp": now.Add(time.Hour).Unix(), "sub": "account", "nonce": a.Nonce, "email": "account@example.invalid"}
 			claims["email_verified"] = field != "unverified"
+			var profile GoogleProfile
 			switch field {
+			case "profile":
+				claims["name"], claims["picture"] = " 김하늘 ", picture
+				profile = GoogleProfile{Name: "김하늘", Picture: picture}
+			case "bad-name":
+				claims["name"], claims["picture"] = []string{"김하늘"}, picture
+				profile.Picture = picture
+			case "bad-picture":
+				claims["name"], claims["picture"] = "김하늘", false
+				profile.Name = "김하늘"
+			case "invalid-profile":
+				claims["name"], claims["picture"] = "김\n하늘", strings.Repeat("a", 2049)
 			case "iss", "aud", "nonce", "azp":
 				claims[field] = "another"
 			case "sub":
@@ -134,16 +148,19 @@ func TestGoogleExchangeAndVerification(t *testing.T) {
 			defer tokenServer.Close()
 			g.config.Endpoint.TokenURL = tokenServer.URL
 			identity, err := g.Finish(t.Context(), Finish{a.AttemptID, "test-code", secret}, now)
-			if field == "unverified" {
+			switch field {
+			case "unverified":
 				if err != nil || identity.Subject != "account" || identity.Email != "" {
 					t.Fatalf("unverified address used as identity: %+v %v", identity, err)
 				}
-			} else if field == "ok" {
-				if err != nil || identity.Subject != "account" || identity.Email != "account@example.invalid" {
+			case "ok", "profile", "bad-name", "bad-picture", "invalid-profile":
+				if err != nil || identity.Subject != "account" || identity.Email != "account@example.invalid" || identity.Profile != profile {
 					t.Fatalf("invalid login result: %+v %v", identity, err)
 				}
-			} else if !errors.Is(err, ErrRejected) {
-				t.Fatalf("accepted %s: %v", field, err)
+			default:
+				if !errors.Is(err, ErrRejected) {
+					t.Fatalf("accepted %s: %v", field, err)
+				}
 			}
 		})
 	}

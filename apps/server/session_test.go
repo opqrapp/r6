@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -47,6 +48,37 @@ func TestLoginAPIRequiresFreshProof(t *testing.T) {
 	raw = expect(t, call(h, "GET", "/v1/me", ""), 200)
 	if err := json.Unmarshal([]byte(raw), &me); err != nil || me.Email != "a@example.invalid" || len(me.Organizations) != 1 || me.PersonalOrganizationID == "" || strings.Contains(raw, testToken) {
 		t.Fatal(raw)
+	}
+}
+
+func TestGoogleProfileOnlyInLoginResponse(t *testing.T) {
+	h := serve(t, t.TempDir())
+	const picture = "https://lh3.googleusercontent.com/a/example"
+	for _, tc := range []struct {
+		profile auth.GoogleProfile
+		want    map[string]string
+	}{
+		{auth.GoogleProfile{Name: "김하늘", Picture: picture}, map[string]string{"name": "김하늘", "picture": picture}},
+		{auth.GoogleProfile{Name: "김하늘"}, map[string]string{"name": "김하늘"}},
+		{auth.GoogleProfile{Picture: picture}, map[string]string{"picture": picture}},
+		{auth.GoogleProfile{}, nil},
+	} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/v1/auth/google/finish", nil)
+		h.issueSession(w, r, auth.Identity{Subject: "google", Email: "google@example.invalid", Profile: tc.profile})
+		raw := expect(t, w, 200)
+		var reply struct {
+			Token   string            `json:"sessionToken"`
+			Profile map[string]string `json:"googleProfile"`
+		}
+		if err := json.Unmarshal([]byte(raw), &reply); err != nil || !maps.Equal(reply.Profile, tc.want) ||
+			strings.Contains(raw, `"googleProfile"`) != (tc.want != nil) {
+			t.Fatalf("incorrect optional profile for %+v: %v", tc.profile, err)
+		}
+		me := expect(t, requestAs(h, reply.Token, "GET", "/v1/me", ""), 200)
+		if strings.Contains(me, `"googleProfile"`) || strings.Contains(me, picture) || strings.Contains(me, "김하늘") {
+			t.Fatal("login display claims included in account response")
+		}
 	}
 }
 
@@ -146,6 +178,9 @@ func TestLocalWorktreeLogin(t *testing.T) {
 	for i := range 2 {
 		var session sessionResponse
 		raw := expect(t, request(local, "POST", path, "", thirdToken), 200)
+		if strings.Contains(raw, `"googleProfile"`) {
+			t.Fatal("local login must omit Google profile")
+		}
 		if err := json.Unmarshal([]byte(raw), &session); err != nil || session.UserID == account.UserID ||
 			!validToken(session.SessionToken) || !session.ExpiresAt.After(time.Now()) {
 			t.Fatal("missing or invalid local session")
