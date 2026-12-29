@@ -58,6 +58,11 @@ private func checkWhenPatterns(_ context: [String: String]) {
     precondition(parsedWhen("editorLangId =~ /^sw.*/ && activePanel =~ /검색/").matches(context))
     precondition(parsedWhen(#"activePanel =~ /^a\/b$/"#).matches(["activePanel": "a/b"]))
     precondition(parsedWhen(#"activeEditorGroupIndex =~ /^\d+$/"#).matches(context))
+    precondition(parsedWhen("editorLangId =~ /^[a-z0-9+#]+$/").matches(["editorLangId": "c++"]))
+    precondition(parsedWhen("editorLangId =~ /^[[:alpha:]+]+$/").matches(["editorLangId": "c++"]))
+    precondition(parsedWhen(#"activePanel =~ /^[\]+?(){}]+$/"#).matches(["activePanel": "]+?(){}"]))
+    precondition(parsedWhen("activePanel =~ /^[]+]+$/").matches(["activePanel": "]+"]))
+    precondition(parsedWhen(#"activePanel =~ /^\)+$/"#).matches(["activePanel": "))"]))
     precondition(!parsedWhen("activeEditor =~ /.*/").matches(context))
     precondition(!parsedWhen("activePanel =~ /a/").matches(["activePanel": String(repeating: "a", count: 513)]))
 }
@@ -70,6 +75,8 @@ private func checkWhenErrors() {
         "workspaceFolderCount >= NaN", "activeEditorGroupIndex <= '2'", "activeEditorGroupIndex > 1e309",
         "editorLangId =~ word", "editorLangId =~ /swift", "editorLangId =~ /swift/g", "editorLangId =~ /[/",
         "editorLangId =~ /(a+)+$/", "editorLangId =~ /(a|aa)*/", "editorLangId =~ /(?=a)/",
+        #"editorLangId =~ /[\]+]+a*/"#, "editorLangId =~ /([+])*/", "editorLangId =~ /[^]+](a)*/",
+        "editorLangId =~ /[[a]]+b+/", "editorLangId =~ /[[:alpha:]]+(a)*/",
         #"editorLangId =~ /(a)\1/"#, "editorLangId =~ /a{10000}/", "editorLangId =~ /.*.*/",
         "editorLangId =~ /" + String(repeating: "a", count: 129) + "/",
         String(repeating: "(", count: 17) + "true" + String(repeating: ")", count: 17),

@@ -98,7 +98,7 @@ private struct StrokeFilter {
             case "control", "ctrl": current.modifiers.insert(.control)
             case "option", "alt": current.modifiers.insert(.option)
             case "shift": current.modifiers.insert(.shift)
-            case "command", "cmd": current.modifiers.insert(.command)
+            case "command", "cmd", "meta": current.modifiers.insert(.command)
             default: current.key = settingsKey(String(token))
             }
         }

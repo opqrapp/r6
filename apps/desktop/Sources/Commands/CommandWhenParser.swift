@@ -117,13 +117,16 @@ extension CommandWhen {
                 throw error("정규식은 1~128바이트로 입력해 주세요.")
             }
             // Permit a single group and a single repeated atom. Never repeat a group or use backreferences.
+            enum SetPosition { case opening, negated, body }
+            var sets = [SetPosition]()
             var group = false
             var repetition = false
             var escaped = false
             var previous: Character?
             for scalar in text.unicodeScalars {
                 let character = Character(scalar)
-                defer { previous = character }
+                let token = escaped ? nil : character
+                defer { previous = token }
                 if escaped {
                     guard #"\/.^$|?*+()[]{}-dswDSWbtnr"#.contains(character) else {
                         throw error("정규식에 지원하지 않는 이스케이프가 있습니다.")
@@ -131,19 +134,33 @@ extension CommandWhen {
                     escaped = false
                 } else if character == "\\" {
                     escaped = true
-                } else if character == "(" {
+                    continue
+                }
+                // A nested set counts as a member of its parent. ICU treats ] as a
+                // literal immediately after [ or [^.
+                if let position = sets.popLast() {
+                    if token == "^" && position == .opening {
+                        sets.append(.negated)
+                    } else if token != "]" || position != .body {
+                        sets.append(.body)
+                    }
+                }
+                if token == "[" { sets.append(.opening) }
+                guard sets.isEmpty, let token else { continue }
+                if token == "(" {
                     guard !group else { throw error("정규식 그룹은 하나만 사용할 수 있습니다.") }
                     group = true
-                } else if "*+?".contains(character) {
+                } else if "*+?".contains(token) {
                     guard !repetition, previous != "(", previous != ")" else {
                         throw error("정규식 반복은 단일 문자나 문자 집합에 한 번만 사용할 수 있습니다.")
                     }
                     repetition = true
-                } else if character == "{" || character == "}" {
+                } else if token == "{" || token == "}" {
                     throw error("정규식에서 중괄호 반복을 사용할 수 없습니다.")
                 }
             }
-            guard let regex = try? NSRegularExpression(pattern: text, options: insensitive ? [.caseInsensitive] : []) else {
+            guard sets.isEmpty,
+                  let regex = try? NSRegularExpression(pattern: text, options: insensitive ? [.caseInsensitive] : []) else {
                 throw error("정규식이 올바르지 않습니다.")
             }
             return regex
