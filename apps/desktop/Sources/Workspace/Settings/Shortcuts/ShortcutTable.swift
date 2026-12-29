@@ -99,12 +99,9 @@ final class ShortcutTable: NSView, NSTableViewDataSource, NSTableViewDelegate {
         NSRect(x: 0, y: headerHeight - 1, width: bounds.width, height: 1).fill()
     }
 
-    func show(_ commands: [DesktopCommand], selecting id: String?, query: String = "",
-              preferred: DesktopCommand? = nil) {
-        let prior = selected
-        let row = preferred.flatMap { commands.firstIndex(of: $0) }
-            ?? prior.flatMap { $0.id == id ? commands.firstIndex(of: $0) : nil }
-            ?? id.flatMap { id in commands.firstIndex { $0.id == id } }
+    func show(_ commands: [DesktopCommand], query: String, restoring rule: DesktopCommand?) {
+        let origin = scroll.contentView.bounds.origin
+        let row = ShortcutSearch.selectedRow(in: commands, previous: selected, restoring: rule)
         if let whenCell { pauseWhen(whenCell, notify: false) }
         drafts.removeAll { !center.editorCommands.contains($0.command) }
         items = commands
@@ -113,6 +110,7 @@ final class ShortcutTable: NSView, NSTableViewDataSource, NSTableViewDelegate {
         list.reloadData()
         empty.isHidden = !commands.isEmpty
         if let row {
+            if rule != nil { list.scroll(origin) }
             select(row)
         } else {
             list.deselectAll(nil)

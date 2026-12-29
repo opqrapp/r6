@@ -18,7 +18,7 @@ final class ShortcutJSONEditor: NSView, NSTextViewDelegate {
     private let helpButton = WorkspaceButton("when 도움말")
     private let saveButton = WorkspaceButton("저장  ⌘S")
     private let resume = WorkspaceButton("계속 편집")
-    private let saveAndClose = WorkspaceButton("저장 후 닫기")
+    private let saveAndClose = WorkspaceButton("저장 후 돌아가기")
     private var finished = false
 
     init(center: DesktopCommandCenter) {
@@ -202,15 +202,13 @@ final class ShortcutJSONEditor: NSView, NSTextViewDelegate {
         input.minSize = NSSize(width: 0, height: scroll.contentSize.height)
         help.frame = NSRect(x: 16, y: scroll.frame.maxY, width: inner, height: guideHeight)
         message.frame = NSRect(x: 18, y: foot + (confirmingClose ? 15 : 8),
-                               width: max(0, inner - (confirmingClose ? 322 : 4)), height: confirmingClose ? 22 : 36)
-        resume.frame = NSRect(x: width - 322, y: foot + 8, width: 94, height: 30)
-        discard.frame = NSRect(x: width - 228, y: foot + 8, width: 106, height: 30)
-        saveAndClose.frame = NSRect(x: width - 122, y: foot + 8, width: 110, height: 30)
+                               width: max(0, inner - (confirmingClose ? 342 : 4)), height: confirmingClose ? 22 : 36)
+        resume.frame = NSRect(x: width - 342, y: foot + 8, width: 94, height: 30)
+        discard.frame = NSRect(x: width - 248, y: foot + 8, width: 106, height: 30)
+        saveAndClose.frame = NSRect(x: width - 142, y: foot + 8, width: 130, height: 30)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.padoPaper.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
         let box = NSBezierPath(roundedRect: scroll.frame, xRadius: 6, yRadius: 6)
         NSColor.padoPopover.setFill()
         box.fill()

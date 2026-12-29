@@ -70,6 +70,14 @@ struct ShortcutSearch {
         "\"\(shortcut.settingsLabel)\""
     }
 
+    static func selectedRow(in results: [DesktopCommand], previous: DesktopCommand?,
+                            restoring rule: DesktopCommand?) -> Int? {
+        // Returning from an editor requires the exact rule, even if the command still has other keys.
+        if let rule { return results.firstIndex(of: rule) }
+        guard let previous else { return nil }
+        return results.firstIndex(of: previous) ?? results.firstIndex { $0.id == previous.id }
+    }
+
     static func comesBefore(_ lhs: DesktopCommand, _ rhs: DesktopCommand) -> Bool {
         if (lhs.shortcut == nil) != (rhs.shortcut == nil) { return lhs.shortcut != nil }
         let order = lhs.shortcutTitle.localizedStandardCompare(rhs.shortcutTitle)

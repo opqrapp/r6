@@ -92,6 +92,11 @@ final class ShortcutToolbar: NSView, NSTextFieldDelegate {
 
     @objc private func clearQuery() { filter("") }
 
+    func cancelSearch() {
+        guard !composing else { return }
+        if query.isEmpty { onClose?() } else { clearQuery() }
+    }
+
     @objc func toggleRecording() {
         guard !composing else { return }
         if recording { focus(); return }
@@ -150,7 +155,7 @@ final class ShortcutToolbar: NSView, NSTextFieldDelegate {
         case #selector(NSResponder.moveDown(_:)), #selector(NSResponder.insertNewline(_:)):
             onResults?()
         case #selector(NSResponder.cancelOperation(_:)):
-            if query.isEmpty { onClose?() } else { clearQuery() }
+            cancelSearch()
         default: return false
         }
         return true

@@ -10,136 +10,126 @@ extension WorkspaceWindow {
     }
 
     func openKeyboardShortcuts(using center: DesktopCommandCenter, commandID: String? = nil) {
-        guard canShowCommandPalette, let window, let root = window.contentView else { return }
+        guard canShowCommandPalette, let window else { return }
         commandChord.cancel()
-        let editor = ShortcutEditor(owner: self, window: window, center: center)
+        let editor = ShortcutEditor(parent: window, center: center)
         shortcutEditor = editor
-        editor.present(in: root, commandID: commandID)
+        let origin = CommandPaletteOrigin(self, window: window)
+        window.beginSheet(editor) { [weak self, weak window, weak editor] response in
+            guard let self, let editor, shortcutEditor === editor else { return }
+            shortcutEditor = nil
+            if response == .OK, let window { _ = origin.restore(in: self, window: window) }
+        }
+        if let commandID {
+            editor.settings.toolbar.filter("@command:" + commandID)
+            editor.settings.table.focusSelection()
+        } else {
+            editor.settings.toolbar.focus()
+        }
     }
 }
 
-final class ShortcutEditor: NSView {
-    private weak var owner: WorkspaceWindow?
-    private let origin: CommandPaletteOrigin
+final class ShortcutEditor: NSPanel {
     let settings: ShortcutSettings
+    private var ending = false
 
-    fileprivate init(owner: WorkspaceWindow, window: NSWindow, center: DesktopCommandCenter) {
-        self.owner = owner
-        origin = CommandPaletteOrigin(owner, window: window)
+    fileprivate init(parent: NSWindow, center: DesktopCommandCenter) {
+        let size = parent.contentLayoutRect.size
+        let rect = NSRect(x: 0, y: 0, width: min(800, max(610, size.width - 80)),
+                          height: min(540, max(310, size.height - 96)))
         settings = ShortcutSettings(center: center)
-        super.init(frame: .zero)
-        autoresizingMask = [.width, .height]
-        addSubview(settings)
-        settings.onClose = { [weak self] in self?.close() }
+        super.init(contentRect: rect, styleMask: .titled, backing: .buffered, defer: false)
+        title = "키보드 단축키"
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        contentView = settings
+        settings.layoutSubtreeIfNeeded()
+        initialFirstResponder = settings.toolbar.search
+        settings.onClose = { [weak self] in self?.requestClose() }
     }
 
     required init?(coder: NSCoder) { nil }
 
-    fileprivate func present(in root: NSView, commandID: String?) {
-        frame = root.bounds
-        root.addSubview(self, positioned: .above, relativeTo: nil)
-        layoutSubtreeIfNeeded()
-        if let commandID {
-            settings.toolbar.filter("@command:" + commandID)
-            settings.table.focusSelection()
+    override func performClose(_ sender: Any?) { requestClose() }
+
+    override func cancelOperation(_ sender: Any?) {
+        if let recorder = firstResponder as? ShortcutRecorder, !recorder.isHiddenOrHasHiddenAncestor {
+            recorder.cancelOperation(sender)
+        } else if settings.toolbar.search.currentEditor() != nil {
+            settings.toolbar.cancelSearch()
         } else {
-            settings.toolbar.focus()
+            requestClose()
         }
-        guard settings.toolbar.search.currentEditor() != nil || window?.firstResponder === settings.table.list
-        else { close(); return }
     }
 
-    func close() {
-        guard let owner, let window, owner.shortcutEditor === self, !settings.toolbar.composing else { return }
+    func requestClose() {
+        guard !ending, (firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return }
         if let json = settings.jsonEditor { json.requestClose(); return }
-        if let overlay = settings.overlay { overlay.cancel(); return }
+        if let editor = settings.bindingEditor { editor.cancel(); return }
         if settings.table.editingWhen { settings.table.cancelWhen(); return }
-        dismiss()
-        _ = origin.restore(in: owner, window: window)
+        dismiss(restoringFocus: true)
     }
 
     func canLeaveWorkspace() -> Bool {
         guard let json = settings.jsonEditor, json.hasChanges else { return true }
-        window?.makeKeyAndOrderFront(nil)
+        makeKeyAndOrderFront(nil)
         json.requestClose()
         return false
     }
 
-    func dismiss() {
-        if owner?.shortcutEditor === self { owner?.shortcutEditor = nil }
-        settings.overlay?.recorder.onBlur = nil
+    func dismiss(restoringFocus: Bool = false) {
+        guard !ending, let parent = sheetParent else { return }
+        ending = true
+        settings.bindingEditor?.recorder.onBlur = nil
         settings.toolbar.recorder.onBlur = nil
-        removeFromSuperview()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        guard !settings.frame.contains(convert(event.locationInWindow, from: nil)) else { return }
-        close()
+        parent.endSheet(self, returnCode: restoringFocus ? .OK : .cancel)
     }
 
     // The application calls this before AppKit can route a recorded key to the main menu.
     func handle(_ event: NSEvent) -> Bool {
-        guard let window, event.window === window, event.type == .keyDown else { return false }
-        let toolbar = settings.toolbar
+        guard event.window === self, event.type == .keyDown, isKeyWindow else { return false }
+        guard !ending else { return true }
         if let json = settings.jsonEditor { return json.handle(event) }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        if let recorder = window.firstResponder as? ShortcutRecorder {
-            if let overlay = settings.overlay, flags == .shift && event.keyCode == 48 {
-                window.makeFirstResponder(overlay.condition)
+        if let recorder = firstResponder as? ShortcutRecorder, !recorder.isHiddenOrHasHiddenAncestor {
+            if let editor = settings.bindingEditor, flags == .shift && event.keyCode == 48 {
+                makeFirstResponder(editor.condition)
                 return true
             }
             return recorder.performKeyEquivalent(with: event)
         }
-        if settings.table.editingWhen || settings.overlay != nil {
-            if flags == .command, CommandStroke(event: event)?.key == "w" { close(); return true }
-            if flags.isEmpty, event.keyCode == 53,
-               (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true {
-                close()
+        let composing = (firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+        if flags.isEmpty, event.keyCode == 53 {
+            guard !composing else { return false }
+            if !event.isARepeat { cancelOperation(nil) }
+            return true
+        }
+        let toolbar = settings.toolbar
+        let editing = settings.table.editingWhen || settings.bindingEditor != nil
+        if !editing {
+            let list = settings.table.list
+            if firstResponder === list, list.handle(event) { return true }
+            if (flags.isEmpty || flags == .shift), event.keyCode == 48, !composing {
+                if firstResponder === list { toolbar.focus() }
+                else { settings.table.focusSelection() }
                 return true
             }
-            return false
-        }
-        let list = settings.table.list
-        if window.firstResponder === list, list.handle(event) { return true }
-        if (flags.isEmpty || flags == .shift), event.keyCode == 48, !toolbar.composing {
-            if window.firstResponder === list { toolbar.focus() }
-            else { settings.table.focusSelection() }
-            return true
         }
         guard flags.contains(.command), let key = CommandStroke(event: event)?.key else { return false }
         if flags == .command && ["a", "c", "x", "v", "z", "q", "m", "h"].contains(key)
             || flags == [.command, .shift] && key == "z"
-            || flags == [.command, .option] && key == "h" || key == "\u{0060}" { return false }
-        if toolbar.composing { return true }
-        if flags == .command, event.keyCode == 125 { settings.table.focusSelection() }
+            || flags == [.command, .option] && key == "h" || key == "`" { return false }
+        if composing { return true }
+        if flags == .command, key == "w" {
+            if !event.isARepeat { requestClose() }
+            return true
+        }
+        if !editing, flags == .command, event.keyCode == 125 { settings.table.focusSelection() }
+        else if [51, 117, 123, 124, 125, 126].contains(event.keyCode) { return false }
+        else if editing { return true }
         else if flags == .command, key == "f" { toolbar.focus() }
-        else if flags == .command, key == "w" { close() }
         else if flags == [.command, .option], key == "k" { toolbar.toggleRecording() }
         else if flags == [.command, .option], key == "p" { toolbar.toggleSort() }
-        else if [51, 117, 123, 124, 126].contains(event.keyCode) { return false }
         return true
-    }
-
-    override func layout() {
-        super.layout()
-        let width = min(908, max(0, bounds.width - 40))
-        let height = min(642, max(0, bounds.height - 72))
-        settings.frame = NSRect(x: floor(bounds.midX - width / 2), y: floor(bounds.midY - height / 2),
-                                width: width, height: height)
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.withAlphaComponent(0.15).setFill()
-        bounds.fill()
-        NSGraphicsContext.saveGraphicsState()
-        let shadow = NSShadow()
-        shadow.shadowBlurRadius = 24
-        shadow.shadowOffset = NSSize(width: 0, height: -5)
-        shadow.shadowColor = .black.withAlphaComponent(0.24)
-        shadow.set()
-        NSColor.padoPaper.setFill()
-        NSBezierPath(roundedRect: settings.frame, xRadius: 12, yRadius: 12).fill()
-        NSGraphicsContext.restoreGraphicsState()
     }
 }

@@ -4,11 +4,11 @@ final class R6Application: NSApplication {
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .keyDown:
-            if let window = keyWindow, event.window === window,
-               let owner = window.windowController as? WorkspaceWindow {
-                if let editor = owner.shortcutEditor {
+            if let window = keyWindow, event.window === window {
+                if let editor = window as? ShortcutEditor {
                     if editor.handle(event) { return }
-                } else if owner.commandChord.handle(event, in: owner, using: .shared) { return }
+                } else if let owner = window.windowController as? WorkspaceWindow,
+                          owner.commandChord.handle(event, in: owner, using: .shared) { return }
             }
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             (keyWindow?.windowController as? WorkspaceWindow)?.commandChord.cancel()

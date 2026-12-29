@@ -7,9 +7,11 @@ final class ShortcutSettings: NSView {
     private let title = NSTextField.r6Label("키보드 단축키")
     let jsonButton = WorkspaceButton("JSON")
     private(set) var jsonEditor: ShortcutJSONEditor?
-    private let close = ExplorerHeader.makeButton()
+    private let close = WorkspaceButton("닫기")
     private let status = NSTextField.r6Label("")
-    private(set) var overlay: ShortcutOverlay?
+    private let scope = NSTextField.r6Label("변경한 단축키는 이 Mac의 모든 \(AppChannel.productName) 창에 적용됩니다.")
+    private(set) var bindingEditor: ShortcutBindingEditor?
+    private var listViews: [NSView] { [title, jsonButton, close, toolbar, table, status, scope] }
     var onClose: (() -> Void)?
     override var isFlipped: Bool { true }
 
@@ -19,7 +21,7 @@ final class ShortcutSettings: NSView {
         super.init(frame: .zero)
         setAccessibilityRole(.group)
         setAccessibilityLabel(title.stringValue)
-        title.font = .r6Font(ofSize: 14, weight: .semibold)
+        title.font = .r6Font(ofSize: 17, weight: .semibold)
         jsonButton.target = self
         jsonButton.action = #selector(openJSON)
         jsonButton.toolTip = "키보드 단축키 열기 (JSON)"
@@ -28,12 +30,15 @@ final class ShortcutSettings: NSView {
         jsonButton.refusesFirstResponder = true
         close.target = self
         close.action = #selector(done)
-        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)
+        close.bezelStyle = .rounded
+        close.refusesFirstResponder = true
         close.toolTip = "닫기 (Esc)"
         close.setAccessibilityLabel("키보드 단축키 닫기")
         status.font = .r6Font(ofSize: 12)
         status.lineBreakMode = .byTruncatingTail
-        for view in [title, jsonButton, close, toolbar, table, status] { addSubview(view) }
+        scope.font = .r6Font(ofSize: 12)
+        scope.textColor = .secondaryLabelColor
+        for view in listViews { addSubview(view) }
 
         toolbar.onChange = { [weak self] in self?.reload() }
         toolbar.onRecordingChanged = { [weak self] in self?.updateStatus() }
@@ -58,59 +63,68 @@ final class ShortcutSettings: NSView {
 
     override func layout() {
         super.layout()
-        title.frame = NSRect(x: 19, y: 14, width: bounds.width - 145, height: 21)
-        jsonButton.frame = NSRect(x: bounds.maxX - 111, y: 9, width: 66, height: 28)
-        jsonEditor?.frame = bounds
-        close.frame = NSRect(x: bounds.maxX - 42, y: 8, width: 32, height: 30)
-        toolbar.frame = NSRect(x: 18, y: 44, width: bounds.width - 36, height: 32)
-        table.frame = NSRect(x: 12, y: 88, width: bounds.width - 24, height: max(0, bounds.height - 122))
-        status.frame = NSRect(x: 19, y: bounds.height - 26, width: bounds.width - 38, height: 18)
-        overlay?.frame = bounds
+        let width = bounds.width
+        let footer = bounds.height - 62
+        title.frame = NSRect(x: 20, y: 17, width: width - 128, height: 24)
+        jsonButton.frame = NSRect(x: width - 88, y: 13, width: 68, height: 30)
+        toolbar.frame = NSRect(x: 20, y: 52, width: width - 40, height: 32)
+        table.frame = NSRect(x: 20, y: 96, width: width - 40, height: max(0, footer - 96))
+        status.frame = NSRect(x: 20, y: footer + 11, width: width - 144, height: 18)
+        scope.frame = NSRect(x: 20, y: footer + 32, width: width - 144, height: 18)
+        close.frame = NSRect(x: width - 108, y: footer + 16, width: 88, height: 30)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        NSColor.padoPaper.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12).fill()
+    private func showEditor(_ editor: NSView) {
+        assert((bindingEditor == nil) != (jsonEditor == nil))
+        for view in listViews { view.isHidden = true }
+        editor.frame = bounds
+        editor.autoresizingMask = [.width, .height]
+        addSubview(editor)
+    }
+
+    private func showList(restoring rule: DesktopCommand? = nil, matching shortcut: CommandShortcut? = nil) {
+        bindingEditor?.removeFromSuperview()
+        bindingEditor = nil
+        jsonEditor?.removeFromSuperview()
+        jsonEditor = nil
+        for view in listViews { view.isHidden = false }
+        if let shortcut { showSame(shortcut); return }
+        reload(restoring: rule)
+        if let rule, table.selected == rule { table.focusSelection() }
+        else { toolbar.focus() }
     }
 
     @objc func openJSON() {
-        guard overlay == nil, jsonEditor == nil, !toolbar.composing, table.whenCell?.composing != true else { return }
+        guard bindingEditor == nil, jsonEditor == nil, !toolbar.composing, table.whenCell?.composing != true else { return }
         toolbar.stopRecording()
         if let cell = table.whenCell { table.pauseWhen(cell) }
-        let restoreList = window?.firstResponder === table.list
+        let rule = window?.firstResponder === table.list ? table.selected : nil
         let editor = ShortcutJSONEditor(center: center)
-        editor.onClose = { [weak self] in
-            guard let self else { return }
-            jsonEditor?.removeFromSuperview()
-            jsonEditor = nil
-            reload()
-            if restoreList { table.focusSelection() } else { toolbar.focus() }
-        }
-        editor.frame = bounds
+        editor.onClose = { [weak self] in self?.showList(restoring: rule) }
         jsonEditor = editor
-        addSubview(editor)
+        showEditor(editor)
         editor.focus()
     }
 
     @objc private func done() {
-        guard overlay == nil, jsonEditor == nil, !toolbar.composing, table.whenCell?.composing != true else { return }
+        guard bindingEditor == nil, jsonEditor == nil, !toolbar.composing, table.whenCell?.composing != true else { return }
         onClose?()
     }
 
     @objc private func bindingsChanged() {
-        guard overlay == nil, jsonEditor == nil, !table.editingWhen else { return }
+        guard bindingEditor == nil, jsonEditor == nil, !table.editingWhen else { return }
         let restore = window?.firstResponder === table.list
         reload()
         if restore && table.selectedID == nil { toolbar.focus() }
     }
 
-    private func reload(selecting id: String? = nil, preferred: DesktopCommand? = nil) {
+    private func reload(restoring rule: DesktopCommand? = nil) {
         let query = toolbar.query
         let filter = ShortcutSearch(query)
         var matches = center.editorCommands.filter { filter.matches($0, customized: $0.isUserBinding) }
         if toolbar.byPrecedence { matches.reverse() }
         else { matches.sort(by: ShortcutSearch.comesBefore) }
-        table.show(matches, selecting: id ?? table.selectedID, query: query, preferred: preferred)
+        table.show(matches, query: query, restoring: rule)
         updateStatus()
     }
 
@@ -132,7 +146,7 @@ final class ShortcutSettings: NSView {
     }
 
     private func change(_ command: DesktopCommand, reset: Bool) {
-        guard overlay == nil, jsonEditor == nil, center.editorCommands.contains(command) else { return }
+        guard bindingEditor == nil, jsonEditor == nil, center.editorCommands.contains(command) else { return }
         let error = reset ? center.resetShortcut(for: command.id) : center.change(command, shortcut: nil, when: "")
         if let error {
             status.textColor = .systemRed
@@ -144,25 +158,18 @@ final class ShortcutSettings: NSView {
     }
 
     func edit(_ command: DesktopCommand, adding: Bool = false) {
-        guard let window, overlay == nil, jsonEditor == nil, !toolbar.composing,
+        guard let window, bindingEditor == nil, jsonEditor == nil, !toolbar.composing,
+              table.whenCell?.composing != true,
               center.isConfigurable(command.id), center.editorCommands.contains(command) else { return }
         toolbar.stopRecording()
-        let capture = ShortcutOverlay(command: command, center: center, adding: adding)
-        capture.frame = bounds
-        capture.onClose = { [weak self] in self?.endEditing(command.id) }
-        capture.onShowMatches = { [weak self] shortcut in self?.endEditing(command.id, showing: shortcut) }
-        overlay = capture
-        addSubview(capture)
-        if !window.makeFirstResponder(capture.recorder) { endEditing(command.id) }
-    }
-
-    private func endEditing(_ id: String, showing shortcut: CommandShortcut? = nil) {
-        let saved = overlay?.saved
-        overlay?.removeFromSuperview()
-        overlay = nil
-        if let shortcut { showSame(shortcut); return }
-        reload(selecting: id, preferred: saved)
-        if table.selectedID == id { table.focusSelection() }
-        else { toolbar.focus() }
+        let capture = ShortcutBindingEditor(command: command, center: center, adding: adding)
+        capture.onClose = { [weak self] in
+            guard let self else { return }
+            showList(restoring: bindingEditor?.saved ?? command)
+        }
+        capture.onShowMatches = { [weak self] shortcut in self?.showList(matching: shortcut) }
+        bindingEditor = capture
+        showEditor(capture)
+        if !window.makeFirstResponder(capture.recorder) { showList(restoring: command) }
     }
 }

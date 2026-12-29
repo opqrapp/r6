@@ -32,7 +32,7 @@ final class ShortcutRecorder: NSView {
     }
 
     private func capture(_ event: NSEvent) -> Bool {
-        guard let onCapture, let window, window.firstResponder === self, event.window === window,
+        guard let onCapture, let window, window.isKeyWindow, window.firstResponder === self, event.window === window,
               !isHiddenOrHasHiddenAncestor, event.type == .keyDown else { return false }
         if event.isARepeat { return true }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -70,7 +70,7 @@ final class ShortcutRecorder: NSView {
 
     override func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
-        // Finish the focus transition before the owner removes the overlay or restores its selection.
+        // Let the owner inspect the new first responder after the focus transition.
         DispatchQueue.main.async { [weak self] in
             guard let self, let window, window.firstResponder !== self else { return }
             onBlur?()
