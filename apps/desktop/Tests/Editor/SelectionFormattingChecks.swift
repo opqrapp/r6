@@ -137,6 +137,7 @@ private func checkFormatBar() throws {
     controller.reposition()
     let comment = button("comment", in: bar)!
     precondition(!comment.isHidden && comment.title.isEmpty && comment.image != nil)
+    precondition(comment.toolTip == "댓글 추가 (⇧⌘M)" && comment.accessibilityLabel() == comment.toolTip)
     precondition(button("link", in: bar)!.frame.maxX <= comment.frame.minX && comment.frame.maxX <= menu.frame.minX)
     click("rows")
     let popover = bar.rowPopover

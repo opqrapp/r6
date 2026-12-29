@@ -58,6 +58,7 @@ func checkPreviewTabs() throws {
     editor.goHome(nil)
     editor.changeStyle(.checked, at: 0)
     precondition(owner.paneLayout.previewTabID == nil && owner.paneLayout.activeTab == currentPreview)
+    checkCompletedRowsCommand(owner)
     editor.undo(nil)
     try owner.saveCurrent()
     precondition(owner.paneLayout.previewTabID == nil)
@@ -100,4 +101,32 @@ func checkPreviewTabs() throws {
     precondition(owner.paneLayout.activePane == originalPane && owner.paneLayout.activeTab?.id == originalPreview)
     precondition(owner.paneLayout.group(secondPane)?.active == owner.panes.owner(of: g.id)?.tab)
     print("페인별 임시 탭 교체, 편집·조합 확정·더블 클릭으로 유지, 원격 수정 통과")
+}
+
+@MainActor
+private func checkCompletedRowsCommand(_ owner: WorkspaceWindow) {
+    let editor = owner.editor!
+    let controls = owner.paneView.tiles[owner.paneLayout.activePane!]!.completedRows
+    let item = WorkspaceMenuCommand.toggleCompleted.menuItem()
+    precondition(owner.validateMenuItem(item) && item.title == "완료된 항목 숨기기")
+    precondition(controls.toggle.toolTip == item.title && item.keyEquivalent.isEmpty)
+
+    owner.importing = true
+    precondition(!owner.validateMenuItem(item))
+    owner.toggleCompletedRows(item)
+    precondition(!editor.hidesCompletedRows)
+    owner.importing = false
+
+    precondition(owner.window?.makeFirstResponder(editor) == true)
+    owner.toggleCompletedRows(item)
+    precondition(owner.validateMenuItem(item) && item.title == "완료된 항목 보기")
+    precondition(controls.toggle.toolTip == item.title && controls.showButton.title == item.title)
+    precondition(controls.toggle.accessibilityLabel() == "완료된 항목 숨기기")
+    precondition(controls.scopeIsEmpty && owner.window?.initialFirstResponder === controls.showButton)
+    if controls.showButton.acceptsFirstResponder {
+        precondition(owner.window?.firstResponder === controls.showButton)
+    }
+    controls.showButton.performClick(nil)
+    precondition(!editor.hidesCompletedRows && owner.window?.firstResponder === editor)
+    precondition(owner.validateMenuItem(item) && item.title == "완료된 항목 숨기기")
 }

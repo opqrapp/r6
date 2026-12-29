@@ -27,7 +27,7 @@ func checkCommentPanel() throws {
     checkAppFont(panel.resolve.font, size: 12, hangul: "NanumSquareNeo-cBd")
     checkAppFont(panel.more("댓글 더 보기").font, size: NSFont.systemFontSize, hangul: "NanumSquareNeo-bRg")
     let log = owner.syncUI.comments
-    let command = NSMenuItem(title: "댓글 추가", action: #selector(owner.addComment(_:)), keyEquivalent: "m")
+    let command = WorkspaceMenuCommand.addComment.menuItem()
     window.makeFirstResponder(editor)
     precondition(ui.panel.isHidden && owner.validateMenuItem(command))
     editor.insertText(text, replacementRange: here)
@@ -36,6 +36,7 @@ func checkCommentPanel() throws {
     editor.textLayoutManager?.textViewportLayoutController.layoutViewport()
     ui.shortcut.reposition()
     precondition(!ui.shortcut.isHidden && owner.validateMenuItem(command))
+    try checkAddCommentCommand(owner, menuItem: command, selection: selection)
     guard let anchor = ui.anchor, anchor.quote == "목요일 일정" else { throw SyncFailure.invalid }
     checkNewCommentPopup(owner, selection: selection, anchor: anchor)
     precondition(window.firstResponder === input && !owner.validateMenuItem(command))

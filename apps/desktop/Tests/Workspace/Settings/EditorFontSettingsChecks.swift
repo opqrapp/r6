@@ -11,6 +11,8 @@ func checkEditorFontSettings(_ settings: SettingsSidebar) {
     precondition(compact.systemScrollbars.fittingSize.width <= compact.systemScrollbars.frame.width)
     precondition(compact.editorFont.frame.minY == compact.systemScrollbars.frame.maxY)
     precondition(compact.editorFont.frame.width == compact.bounds.width)
+    precondition(compact.shortcuts.frame.maxY == compact.replacements.frame.minY)
+    precondition(compact.shortcuts.frame.width == compact.bounds.width)
     precondition(!compact.sync.isHidden && compact.release.frame.maxY <= height)
 
     let original = AppSettings.editorFont

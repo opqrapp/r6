@@ -33,6 +33,7 @@ func checkSettingsSidebar(in directory: URL) throws {
     precondition(!settings.systemScrollbars.isHidden)
     checkEditorFontSettings(settings)
     checkInputReplacementSettings(settings)
+    precondition(settings.shortcuts.target === settings && settings.shortcuts.action != nil)
 
     func openExplorer(on side: SidebarSide = .right) {
         settings.explorer.performClick(nil)

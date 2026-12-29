@@ -95,24 +95,8 @@ func checkPaneViews() throws {
     window.closePaneOrWindow(nil)
     precondition(owner.paneLayout.activePane == a && original.frame == host.paneBounds)
     checkPaneButtons(in: original, single: true)
-    let more = host.moreMenu()
-    precondition(more.item(withTitle: "즐겨찾기에 추가")?.target === owner)
-    precondition(more.item(withTitle: "파일 첨부…")?.action == #selector(owner.attachFile(_:)))
     precondition(host.tabMenu().items.filter { !$0.isSeparatorItem }.count == 1)
-
-    let menu = NSMenu()
-    menu.installPaneCommands()
-    precondition(menu.item(withTitle: "새 탭…")?.keyEquivalent == "t")
-    precondition(menu.item(withTitle: "오른쪽으로 분할")?.keyEquivalent == "d")
-    precondition(menu.item(withTitle: "아래로 분할")?.keyEquivalent == "")
-    for commands in [menu, host.moveMenu(a), more] {
-        precondition(commands.items.allSatisfy { !$0.title.contains("띄우기") && !$0.title.contains("최소화") })
-    }
-    let split = more.indexOfItem(withTitle: "오른쪽으로 분할")
-    precondition(split >= 0)
-    guard case .split(a, .right) = more.items[split].representedObject as? PaneAction else {
-        preconditionFailure("더 보기의 분할 메뉴가 활성 패널을 가리키지 않습니다.")
-    }
+    checkPaneCommandMenus(owner)
     try owner.openInPane(next.id, at: a, direction: .right)
     let b = owner.paneLayout.activePane!
     precondition(a != b && !original.header.isHidden && first.superview === original)

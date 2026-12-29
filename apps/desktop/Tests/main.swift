@@ -58,6 +58,7 @@ if isWorktreeCheck {
     RunLoop.main.run()
 }
 checkSeededWorkspace()
+checkMainMenu(testDocuments)
 checkScrollbarFade()
 checkAppScrollView()
 try checkCore()
@@ -329,7 +330,7 @@ Task { @MainActor in
         try await checkWorkspaceImagePaste()
         try await checkWorkspacePanes()
         if CommandLine.arguments.contains("--benchmark") { try checkPanePerformance() }
-        try await checkWorkspaceNavigationWindow()
+        try await checkWorkspaceNavigationWindow(testDocuments)
         try await checkWorkspaceFind()
         try checkBloodGrammar()
         if CommandLine.arguments.contains("--benchmark") { try await benchmarkAutosave() }

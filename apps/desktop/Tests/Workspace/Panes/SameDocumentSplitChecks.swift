@@ -24,11 +24,18 @@ func checkSameDocumentSplit() throws {
     left.allowsMotion = false
     precondition(owner.paneLayout.previewTabID == original)
 
+    let menu = NSMenu()
+    menu.installPaneCommands()
+    let split = menu.indexOfItem(withTitle: "오른쪽으로 분할")
+    precondition(split >= 0 && menu.items[split].target == nil)
+    menu.items[split].target = owner
+
     // Reject a split before promoting a preview or creating another editor.
     let bounds = owner.paneView.frame
     owner.paneView.setFrameSize(PaneLayout.minimumSize)
-    owner.performPaneAction(.split(first, .right))
+    menu.performActionForItem(at: split)
     precondition(owner.paneLayout.previewTabID == original && session.editors.count == 1)
+    precondition(window.subtitle.contains("패널을 나눌 공간"))
     owner.paneView.frame = bounds
     left.fold(true, at: 0)
     let selected = NSRange(location: left.lines[50].start, length: 2)
@@ -36,7 +43,7 @@ func checkSameDocumentSplit() throws {
     left.scrollRangeToVisible(selected)
     let position = left.visibleRect.minY
     precondition(position > 0)
-    owner.performPaneAction(.split(first, .right))
+    menu.performActionForItem(at: split)
     let second = owner.paneLayout.activePane!
     let copy = owner.paneLayout.activeTab!.id
     let right = owner.editor!
@@ -70,11 +77,17 @@ func checkSameDocumentSplit() throws {
     try owner.openSidebarDocument(other.id, keepOpen: false)
     let preview = owner.paneLayout.activeTab!.id
     precondition(owner.paneLayout.activePane == first && owner.paneLayout.previewTabID == preview)
-    owner.performPaneAction(.split(second, .down))
+    let buttons = owner.paneView.tiles[second]!.tabBar.subviews.compactMap { $0 as? PaneButton }
+    buttons.first { $0.toolTip == "아래로 분할" }!.performClick(nil)
     let third = owner.paneLayout.activeTab!.id
     precondition(owner.current === session && owner.editor !== right && owner.editor?.focusID == right.focusID)
     precondition(owner.paneLayout.group(first)?.active == preview && session.editors.count == 3)
+    precondition(owner.paneLayout.group(first)?.previewTabID == preview && window.firstResponder === owner.editor)
+    let staleMenu = owner.paneView.moreMenu()
     owner.performPaneAction(.closeTab(third))
+    let afterClose = owner.paneLayout
+    staleMenu.performActionForItem(at: staleMenu.indexOfItem(withTitle: "아래로 분할"))
+    precondition(owner.paneLayout == afterClose && session.editors.count == 2)
     owner.activatePane(first)
     try owner.openSidebarDocument(note.id, keepOpen: true)
     precondition(owner.editor === left && owner.paneLayout.group(second)?.active == copy)

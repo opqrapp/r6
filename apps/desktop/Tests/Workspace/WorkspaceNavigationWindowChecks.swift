@@ -8,7 +8,7 @@ func clearNavigationHistory(_ store: WorkspaceStore) {
 }
 
 @MainActor
-func checkWorkspaceNavigationWindow() async throws {
+func checkWorkspaceNavigationWindow(_ documents: AuthDocumentController) async throws {
     let defaults = UserDefaults.standard
     let keys = [SidebarLayoutModel.defaultsKey, "r6.explorer.pinsOpen",
                 "r6.explorer.pinsFirst", "r6.explorer.pinHeight", "r6.explorer.treeClosed"]
@@ -33,6 +33,7 @@ func checkWorkspaceNavigationWindow() async throws {
         }
         defer { NSApp.setActivationPolicy(activation) }
         NSApp.finishLaunching()
+        try checkCommandPalette(documents)
         try await checkFindPanel(directory)
         try await checkDetachedFindPanel(directory)
     }
@@ -218,6 +219,8 @@ private func checkQuickMove(_ controller: WorkspaceWindow) async throws {
     precondition(panel.list.isHiddenOrHasHiddenAncestor)
     let field = search.currentEditor() as! NSTextView
     precondition(field === search.input)
+    precondition(search.toolTip == "찾기 (⌘K)" && controller.rail.search.toolTip == search.toolTip)
+    let findCurrent = WorkspaceMenuCommand.findCurrent.menuItem()
     checkAppFont(field.font, size: 13, hangul: "NanumSquareNeo-bRg")
     let here = NSRange(location: NSNotFound, length: 0)
     field.setMarkedText("값", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
@@ -226,6 +229,7 @@ private func checkQuickMove(_ controller: WorkspaceWindow) async throws {
     }
     controller.rail.search.performClick(nil)
     precondition(field.hasMarkedText() && field.string == "값" && panel.isSearching)
+    precondition(!controller.validateMenuItem(findCurrent))
     precondition(controller.window?.firstResponder === field && controller.rail.search.state == .on)
     precondition(list.items.isEmpty && !controller.finding.active)
     let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,

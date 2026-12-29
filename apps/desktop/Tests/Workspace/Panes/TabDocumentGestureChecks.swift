@@ -97,7 +97,10 @@ func checkTabDocumentGestures() async throws {
     precondition(second.privateForm == nil && owner.current === second && window.firstResponder === editor)
     precondition(editor.selectedRange() == NSRange(location: 0, length: 2))
     let tab = owner.paneLayout.activeTab!.id
-    owner.performPaneAction(.split(lower, .right))
+    let more = owner.paneView.moreMenu()
+    precondition(more.item(withTitle: "저장…")?.action == #selector(owner.saveWorkspace(_:)))
+    precondition(more.item(withTitle: "즐겨찾기에 추가") == nil)
+    more.performActionForItem(at: more.indexOfItem(withTitle: "오른쪽으로 분할"))
     precondition(second.hasMultipleViews)
     owner.performPaneAction(.closeTab(owner.paneLayout.activeTab!.id))
     precondition(!second.hasMultipleViews && active.isPrivateTab(second.id))
@@ -122,5 +125,6 @@ func checkTabDocumentGestures() async throws {
     bar.addDocument.performClick(nil)
     precondition(owner.current?.isPrivateTab == true && owner.editor?.isEditable == true)
     precondition(!owner.canOrganize && !owner.canComment)
+    precondition(!owner.validateMenuItem(WorkspaceMenuCommand.addComment.menuItem()))
     print("패널별 개인 탭·검색 미리보기 분리·인라인 저장 취소·분할 및 닫기 통과")
 }
