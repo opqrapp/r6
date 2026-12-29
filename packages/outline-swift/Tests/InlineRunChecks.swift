@@ -131,11 +131,18 @@ func checkInlineRuns() throws {
         } catch CocoaError.coderInvalidValue {}
         precondition(source.rows[0].runs == first.runs)
     }
+
+    let address = "www.example.org"
+    let unlinked = InlineStyle(marks: InlineStyle.noAutoLink)
+    let suppressed = Row(id: 1, depth: 0, text: address, runs: [run(0, address.utf16.count, unlinked)])
+    let roundTrip = try Outline(data: Outline(preorder: [suppressed]).data())
+    precondition(roundTrip.rows[0].text == address && roundTrip.rows[0].runs == suppressed.runs)
+    precondition(InlineStyle.mask == 31 && InlineStyle(marks: 31, href: link.href).isValid)
     precondition(link.isValid && InlineStyle(marks: InlineStyle.mask).isValid)
     for address in ["http://[::1]:80", "https://example.org/주소?q=hello%20world", "https://봄.한국"] {
         precondition(InlineStyle(href: address).isValid, address)
     }
-    precondition(!InlineStyle(marks: -1).isValid && !InlineStyle(marks: 16).isValid)
+    precondition(!InlineStyle(marks: -1).isValid && !InlineStyle(marks: 32).isValid)
     for url in ["https://", "http:///a", "file:///tmp", "https://u:p@a", "https://a/a b",
                 "https://a:", "https://[]", "https://a%20b", "https://a/100%", "https://a/%gg",
                 "https://a\\b", "https://a:0", "https://a:65536", "http://a:" + String(repeating: "9", count: 32),

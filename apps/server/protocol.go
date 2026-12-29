@@ -162,7 +162,7 @@ func (p part) valid(index int, code bool, assets map[string]bool, files map[stri
 	}
 	if p.Marks != nil || p.Href != nil {
 		if p.Type != "text" || p.Text == nil || *p.Text == "" ||
-			(p.Marks != nil && (*p.Marks < 1 || *p.Marks > 15)) ||
+			(p.Marks != nil && (*p.Marks < 1 || *p.Marks > 31)) ||
 			(p.Href != nil && !validInlineLink(*p.Href)) {
 			return false
 		}

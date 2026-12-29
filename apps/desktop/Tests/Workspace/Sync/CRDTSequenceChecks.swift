@@ -184,6 +184,18 @@ private func checkInlineFormattingMerge() throws {
     let other = try row([text("가"), text("👩🏽‍💻", 4, href + "/a"), text("다라")]).edited(from: link)
     let conflict = try merge(link, newer, other)
     precondition(conflict == newer)
+
+    // Concurrent explicit links and automatic-link suppression retain the same character IDs.
+    let address = "www.example.org"
+    let automatic = row([text(address)])
+    let plain = try row([text(address, InlineStyle.noAutoLink)]).edited(from: automatic)
+    let manual = try row([text(address, InlineStyle.bold, href)]).edited(from: automatic)
+    let mergedLink = try merge(automatic, plain, manual)
+    precondition(mergedLink.spans == automatic.spans)
+    precondition(mergedLink.content == [text(address, InlineStyle.bold | InlineStyle.noAutoLink, href)])
+    let undo = try SyncTextPositions(row: plain).rebasedContent(automatic.content, onto: SyncTextPositions(row: mergedLink))
+    precondition(undo == manual.content)
+
     let attachment = WorkspacePart(type: .image, assetID: UUID().uuidString)
     let photo = row([text("앞"), attachment, text("뒤")])
     let a = try row([text("앞", 8), attachment, text("뒤")]).edited(from: photo)
