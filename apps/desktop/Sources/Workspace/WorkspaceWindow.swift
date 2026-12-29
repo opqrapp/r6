@@ -111,6 +111,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         space.name = name
         window?.title = AppChannel.current == .prod ? name : "\(AppChannel.current.name) · \(name)"
         panel.updateName(name)
+        sidebar.displayFileClipboard(space.fileClipboard?.transfer)
         syncUI.refreshName()
     }
 
@@ -299,8 +300,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         do { try session.joinWrite(in: editingStore) }
         catch WorkspaceStoreError.conflict { /* The copy preserves the conflicting edits. */ }
         let rows = try session.editor.workspaceRows().map { WorkspaceRow(depth: $0.depth, content: $0.content) }
-        let copy = try space.createExplorerDocument(name: name, parent: original.parent, rows: rows,
-                                                    privateCopy: session.isPrivateTab)
+        let copy = try space.createExplorerDocument(name: name, parent: original.parent, rows: rows, copying: original)
         let list = try store.entries()
         let next = try document(copy.id, in: store, entries: list)
         if session.dirty {

@@ -41,6 +41,7 @@ extension WorkspaceStore {
                                    [operation.operation]) { try $0.number(0) }
         guard duplicate == 0 else { throw WorkspaceStoreError.conflict }
         guard operation.changes.count <= SyncOperation.maxEntries else { throw SyncFailure.size }
+        if try acceptMatchingDraftParent(operation) { return nil }
 
         let ids = try installSyncAssets(operation.assets, files: files, installed: &installed)
         var referenced = Set<String>()

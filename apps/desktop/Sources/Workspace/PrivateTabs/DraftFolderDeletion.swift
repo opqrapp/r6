@@ -12,6 +12,7 @@ extension NSAlert {
 struct DraftFolderContents: Equatable {
     let folder: WorkspaceEntry
     let documents: [WorkspaceEntry]
+    let ordinaryFolder: WorkspaceEntry?
 
     var ids: Set<String> { Set(documents.map(\.id)) }
 
@@ -27,11 +28,13 @@ struct DraftFolderContents: Equatable {
 
 extension WorkspaceStore {
     func draftFolderContents(_ id: String) throws -> DraftFolderContents {
-        let drafts = try draftEntries(among: entries())
+        let ordinary = try entries()
+        let drafts = try draftEntries(among: ordinary)
         guard let folder = drafts.first(where: { $0.id == id && $0.kind == .folder }) else {
             throw WorkspaceStoreError.conflict
         }
-        return DraftFolderContents(folder: folder, documents: drafts.filter { $0.parent == id })
+        return DraftFolderContents(folder: folder, documents: drafts.filter { $0.parent == id },
+                                   ordinaryFolder: ordinary.first { $0.id == id })
     }
 
     func deleteDraftFolder(_ confirmed: DraftFolderContents) throws {
@@ -74,6 +77,9 @@ extension WorkspaceWindow {
         let notice = changed ? "삭제할 항목이 바뀌었습니다. 다시 확인해 주세요.\n" : ""
         alert.informativeText = notice + "\(location) \(contents.deletionSummary)를 영구 삭제합니다. "
             + "삭제하면 복원할 수 없습니다. 다음 초안을 만들면 폴더만 다시 생깁니다."
+        if let ordinary = contents.ordinaryFolder {
+            alert.informativeText += "\n일반 폴더 ‘\(ordinary.name)’와 그 안의 일반 항목은 그대로 남습니다."
+        }
         alert.configureDraftDeletion(contents.documents.isEmpty ? "폴더 삭제" : "폴더 및 문서 삭제")
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, self.space === target else { return }

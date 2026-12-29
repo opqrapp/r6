@@ -42,10 +42,11 @@ extension WorkspaceRow {
 }
 
 extension Dictionary where Key == String, Value == WorkspaceEntry {
-    func navigationPath(_ id: String?) -> String {
+    func navigationPath(_ id: String?, drafts: [WorkspaceEntry] = []) -> String {
         var parts: [String] = []
         var parent = id
-        while let key = parent, parts.count < count, let entry = self[key] {
+        while let key = parent, parts.count < count + drafts.count,
+              let entry = drafts.first(where: { $0.id == key }) ?? self[key] {
             parts.append(entry.name)
             parent = entry.parent
         }

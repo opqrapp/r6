@@ -47,20 +47,66 @@ extension WorkspaceStore {
             """) { try $0.number(0) == 1 }
     }
 
+    // The first ordinary child and its public parent commit together. The author's own
+    // folder name, location and private documents must stay in the private store.
+    func ensureDraftParent(_ parent: String?) throws -> LocalEdit? {
+        guard let parent, try db.one("SELECT EXISTS(SELECT 1 FROM entries WHERE id=?)", [parent],
+                                     { try $0.number(0) == 0 }) else { return nil }
+        let ordinary = try entries()
+        guard try !Self.hasDocumentScope(db),
+              try draftEntries(among: ordinary).contains(where: { $0.id == parent && $0.kind == .folder }) else {
+            throw WorkspaceStoreError.invalidEntry
+        }
+        let roots = Set(ordinary.lazy.filter { $0.parent == nil }.map { $0.name.workspaceNameKey })
+        let folder = WorkspaceEntry(id: parent, parent: nil, name: Self.availableName("초안", excluding: roots),
+                                    kind: .folder)
+        return try insert(folder, rows: nil)
+    }
+
+    // Two devices may independently add the same ordinary parent while offline. Adopt the
+    // server's version only when the entire pending creation matches apart from its operation ID.
+    func acceptMatchingDraftParent(_ remote: SyncOperation) throws -> Bool {
+        guard !remote.seed, remote.changes.count == 1, let change = remote.changes.first,
+              change.kind == "folder", change.base == nil, change.parent == nil,
+              let local = try syncVersion(change.id),
+              let payload = try db.query("SELECT payload FROM sync_outbox WHERE operation=?", [local], {
+                  try $0.string(0)
+              }).first,
+              try existingPrivateTabStore()?.draftFolder()?.id == change.id else { return false }
+        var expected = remote
+        expected.operation = local
+        guard try SyncOperation.decode(payload) == expected else { return false }
+        try db.run("DELETE FROM sync_outbox WHERE operation=?", [local])
+        guard db.changed() else { throw WorkspaceStoreError.corrupt }
+        try setSyncVersion(change.id, remote.operation)
+        return true
+    }
+
+    static func mergingDrafts(_ drafts: [WorkspaceEntry], into ordinary: [WorkspaceEntry]) -> [WorkspaceEntry] {
+        guard !drafts.isEmpty else { return ordinary }
+        guard let folder = drafts.first(where: { $0.kind == .folder }) else { return ordinary + drafts }
+        return ordinary.filter { $0.id != folder.id } + drafts
+    }
+
     /// Only the author's explorer sees these entries. Never enqueue them in the ordinary workspace log.
     func draftEntries(among ordinary: [WorkspaceEntry]) throws -> [WorkspaceEntry] {
         guard let privateStore = try existingPrivateTabStore(), let folder = try privateStore.draftFolder() else {
             return []
         }
         let ids = Set(ordinary.map(\.id))
-        let folders = Set(ordinary.lazy.filter { $0.kind == .folder }.map(\.id))
+        let folders = Dictionary(uniqueKeysWithValues: ordinary.lazy.filter { $0.kind == .folder }.map { ($0.id, $0) })
         let locations = try privateStore.db.query("SELECT id,parent FROM draft_locations") {
             try ($0.string(0), DraftLocation(parent: $0.optional(1)))
         }
         let saved = try privateStore.savedDocumentIDs()
         let placed = Dictionary(uniqueKeysWithValues: locations)
+        let documents = try privateStore.entries()
+        let showFolder = !folder.deleted && (!ids.contains(folder.id) || folders[folder.id] != nil)
+            && !documents.contains { $0.id == folder.id }
         var names = [String?: Set<String>]()
-        for item in ordinary { names[item.parent, default: []].insert(item.name.workspaceNameKey) }
+        for item in ordinary where !showFolder || item.id != folder.id {
+            names[item.parent, default: []].insert(item.name.workspaceNameKey)
+        }
         var result = [WorkspaceEntry]()
         func append(_ id: String, _ kind: WorkspaceEntry.Kind, _ name: String, parent: String?, revision: Int64) {
             let title = Self.availableName(name, excluding: names[parent] ?? [])
@@ -68,16 +114,15 @@ extension WorkspaceStore {
             result.append(WorkspaceEntry(id: id, parent: parent, name: title, kind: kind,
                                          revision: revision, visibility: saved.contains(id) ? .personal : .draft))
         }
-        let documents = try privateStore.entries()
-        let showFolder = !folder.deleted && !ids.contains(folder.id) && !documents.contains { $0.id == folder.id }
         if showFolder {
-            append(folder.id, .folder, folder.name, parent: folder.parent.flatMap { folders.contains($0) ? $0 : nil },
-                   revision: 0)
+            // A peer may have moved the author's chosen parent under the public folder.
+            let valid = Self.allowsParent(folder.parent, for: folder.id, in: folders)
+            append(folder.id, .folder, folder.name, parent: valid ? folder.parent : nil, revision: 0)
         }
         for item in documents where !ids.contains(item.id) {
             let parent: String?
             if let location = placed[item.id] {
-                parent = location.parent.flatMap { folders.contains($0) ? $0 : nil }
+                parent = location.parent.flatMap { folders[$0]?.id }
             } else {
                 parent = showFolder ? folder.id : nil
             }
@@ -86,7 +131,8 @@ extension WorkspaceStore {
         return result
     }
 
-    func createDraft(name: String, parent: String?, rows: [WorkspaceRow]? = nil) throws -> WorkspaceEntry {
+    func createDraft(name: String, parent: String?, rows: [WorkspaceRow]? = nil,
+                     saved: Bool = false, recreateFolder: Bool = false) throws -> WorkspaceEntry {
         let privateStore = try privateTabStore()
         let ordinary = try entries()
         return try privateStore.db.transaction {
@@ -97,19 +143,21 @@ extension WorkspaceStore {
                 throw WorkspaceIssue("사용하지 않는 탭을 닫고 다시 시도하세요.")
             }
             var destination = parent
-            if folder.deleted && parent == folder.id {
-                folder = newDraftFolder(among: ordinary + (try draftEntries(among: ordinary)), revision: folder.revision)
+            if recreateFolder && folder.deleted && parent == folder.id {
+                let visible = try Self.mergingDrafts(draftEntries(among: ordinary), into: ordinary)
+                folder = newDraftFolder(among: visible, revision: folder.revision)
                 try privateStore.writeDraftFolder(folder)
                 destination = folder.id
             }
-            let all = try ordinary + draftEntries(among: ordinary)
+            let all = try Self.mergingDrafts(draftEntries(among: ordinary), into: ordinary)
             try checkDraftDestination(name: name, parent: destination, excluding: nil, in: all)
             let id = UUID().uuidString
             let item = WorkspaceEntry(id: id, parent: nil, name: name, kind: .document, revision: 1)
             _ = try privateStore.insert(item, rows: rows)
             try privateStore.setDraftParent(id, parent: destination)
+            if saved { try privateStore.markPrivateDocumentSaved(id) }
             return WorkspaceEntry(id: id, parent: destination, name: name, kind: .document,
-                                  revision: 1, visibility: .draft)
+                                  revision: 1, visibility: saved ? .personal : .draft)
         }
     }
 
@@ -136,7 +184,8 @@ extension WorkspaceStore {
             guard var folder = try privateStore.draftFolder(), let item = drafts.first(where: { $0.id == id }) else {
                 throw WorkspaceStoreError.invalidEntry
             }
-            try checkDraftDestination(name: name, parent: parent, excluding: id, in: ordinary + drafts)
+            let visible = Self.mergingDrafts(drafts, into: ordinary)
+            try checkDraftDestination(name: name, parent: parent, excluding: id, in: visible)
             guard item.name != name || item.parent != parent else {
                 return item.kind == .document ? item.revision : nil
             }
@@ -147,7 +196,6 @@ extension WorkspaceStore {
                 try privateStore.writeDraftFolder(folder)
                 return nil
             } else {
-                try Self.validateName(name, parent: nil, excluding: id, in: privateStore.entries())
                 try privateStore.db.run("UPDATE entries SET name=? WHERE id=?", [name, id])
                 try privateStore.setDraftParent(id, parent: parent)
                 return try privateStore.advance(id, item.revision)
@@ -158,8 +206,9 @@ extension WorkspaceStore {
     private func checkDraftDestination(name: String, parent: String?, excluding id: String?,
                                        in all: [WorkspaceEntry]) throws {
         guard name.utf8.count <= 1024 else { throw WorkspaceStoreError.invalidEntry }
-        if let parent, parent == id || !all.contains(where: { $0.id == parent && $0.kind == .folder }) {
-            throw WorkspaceStoreError.invalidEntry
+        if let parent {
+            let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+            guard Self.allowsParent(parent, for: id, in: byID) else { throw WorkspaceStoreError.invalidEntry }
         }
         try Self.validateName(name, parent: parent, excluding: id, in: all)
     }

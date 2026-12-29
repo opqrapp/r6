@@ -52,7 +52,7 @@ extension WorkspaceSidebar {
               key.count == 2, key.first == (activeSpaceID ?? ""), let id = key.last,
               let entry = items[id]?.entry, entry.parent != folder?.entry.id else { return nil }
         if let folder {
-            guard items[folder.entry.id] === folder, entry.isPrivateEntry || !folder.entry.isPrivateEntry else { return nil }
+            guard items[folder.entry.id] === folder else { return nil }
         }
         if active.children[folder?.entry.id]?.contains(where: { $0.entry.name == entry.name }) == true { return nil }
         var ancestor = folder?.entry.id

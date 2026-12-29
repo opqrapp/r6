@@ -84,12 +84,18 @@ func checkDraftEntryEditing(_ directory: URL) throws {
         try owner.transferBranch(to: ordinary, copy: true)
         preconditionFailure("비공개 가지가 일반 문서로 복사되었습니다.")
     } catch WorkspaceStoreError.invalidEntry {}
-    do {
-        try owner.moveEntry(ordinary, to: drafts.id)
-        preconditionFailure("일반 문서에 비공개 폴더 주소가 기록되었습니다.")
-    } catch is WorkspaceIssue {}
     guard try store.entries() == before, try personal.load(source.id).rows.count == 2 else {
         throw SyncFailure.invalid
+    }
+    try owner.moveEntry(ordinary, to: drafts.id)
+    try owner.commitName(.folder(moved), name: "검토") {}
+    let entries = try store.entries()
+    guard entries.contains(where: { $0.id == ordinary.id && $0.parent == drafts.id }),
+          entries.contains(where: { $0.kind == .folder && $0.name == "검토" && $0.parent == drafts.id }),
+          !entries.contains(where: { $0.id == source.id || $0.id == copy.id }),
+          owner.space.explorerEntries.filter({ $0.id == drafts.id }) == [moved],
+          owner.space.explorerPath(ordinary.id) == "보관  ›  작성 중  ›  공유 자료" else {
+        throw WorkspaceIssue("초안 폴더 안의 일반 항목 위치나 공개 범위가 달라졌습니다.")
     }
     print("초안 폴더 위치 재확인, 초안 이름 변경·이동·문서와 가지 복사, 일반 저장소 격리 통과")
 }

@@ -72,7 +72,6 @@ extension WorkspaceWindow {
             case .deleteDraftFolder:
                 if let entry { try confirmDraftFolderDeletion(entry) }
             case .addFile, .replaceFile:
-                guard entry?.isPrivateEntry != true else { throw WorkspaceIssue("초안 폴더에는 문서만 만들 수 있습니다.") }
                 let target = space
                 guard let source = chooseFile(action == .addFile ? "파일 추가" : "파일 교체") else { return }
                 guard space === target, canOrganize else { throw AccountError.rejected(403) }
@@ -115,8 +114,7 @@ extension WorkspaceWindow {
         let entries = target.explorerEntries
         let parents = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.parent) })
         let folders = entries.filter { item in
-            guard item.kind == .folder, item.id != entry.parent,
-                  entry.isPrivateEntry || !item.isPrivateEntry else { return false }
+            guard item.kind == .folder, item.id != entry.parent else { return false }
             var next: String? = item.id
             while let id = next {
                 if id == entry.id { return false }

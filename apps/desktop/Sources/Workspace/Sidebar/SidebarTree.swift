@@ -123,15 +123,51 @@ final class SidebarTree: SidebarOutline {
     }
 
     override func activate(row: Int, by input: Activation) {
-        if input == .click, row < 0 {
-            sidebar?.selectRoot()
-            return
+        var row = row
+        if input == .click {
+            guard row >= 0 else { sidebar?.selectRoot(); return }
+            if let node = node(at: row), !(node is SidebarNotice), sidebar?.nameEdit?.displays(node) != true {
+                // Leaving an inline editor can remove a temporary row above the click.
+                guard window?.makeFirstResponder(self) == true else { return }
+                row = self.row(forItem: node)
+                guard row >= 0 else { return }
+                if selectedRow != row { selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
+            }
         }
         sidebar?.activate(row: row, by: input)
     }
 
+    override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        switch item.action {
+        case #selector(NSText.cut(_:)): return fileCommand(.cut, execute: false)
+        case #selector(NSText.copy(_:)): return fileCommand(.copy, execute: false)
+        case #selector(NSText.paste(_:)): return fileCommand(.paste, execute: false)
+        default: return super.validateUserInterfaceItem(item)
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let window, event.window === window, window.firstResponder === self,
+           let stroke = CommandStroke(event: event), stroke.modifiers == .command {
+            switch stroke.key {
+            case "x": return event.isARepeat || fileCommand(.cut)
+            case "c": return event.isARepeat || fileCommand(.copy)
+            case "v": return event.isARepeat || fileCommand(.paste)
+            default: break
+            }
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+           fileCommand(.cancel) { return }
+        super.keyDown(with: event)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
         let index = event.type == .keyDown ? selectedRow : row(at: convert(event.locationInWindow, from: nil))
+        if event.type == .keyDown, index < 0 { return nil }
         return sidebar?.contextMenu(row: index)
     }
 }

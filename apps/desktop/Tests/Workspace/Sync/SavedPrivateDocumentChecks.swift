@@ -1,6 +1,46 @@
 import Foundation
 
 @MainActor
+func checkPrivateDocumentTitles(_ sender: PrivateTabTransfer, _ receiver: PrivateTabTransfer) async throws {
+    let workspace = sender.space.store
+    let planning = try workspace.create(.folder, name: "기획", parent: nil)
+    let archive = try workspace.create(.folder, name: "보관", parent: nil)
+    try await WorkspaceSync(store: workspace, endpoint: sender.endpoint).synchronize()
+    try await WorkspaceSync(store: receiver.space.store, endpoint: receiver.endpoint).synchronize()
+
+    let first = try workspace.createDraft(name: "개인 회의록", parent: planning.id)
+    let second = try workspace.createDraft(name: first.name, parent: archive.id)
+    for item in [first, second] {
+        _ = try await sender.push(item.id, local: item.revision)
+        try await receiver.pull(item.id)
+    }
+
+    // A receiver-side rename would also overwrite the original title on the next upload.
+    let received = try receiver.store.load(second.id)
+    var row = received.rows[0]
+    row.content = [.init(type: .text, text: "두 번째 기기의 수정")]
+    let revision = try receiver.store.saveContent(second.id, revision: received.revision, rows: [row])
+    _ = try await receiver.push(second.id, local: revision)
+    try await sender.pull(second.id)
+    guard try sender.store.load(second.id).rows == [row] else { throw SyncFailure.invalid }
+    for device in [sender, receiver] {
+        let visible = try device.space.store.explorerEntries()
+        let stored = try device.store.entries()
+        for item in [first, second] {
+            guard let entry = visible.first(where: { $0.id == item.id }),
+                  entry.isDraft, entry.parent == item.parent, entry.name == item.name,
+                  stored.contains(where: { $0.id == item.id && $0.name == item.name }) else {
+                throw WorkspaceIssue("다른 폴더에 있는 동명 개인 문서의 이름이나 위치가 동기화 중 바뀌었습니다.")
+            }
+        }
+    }
+    for item in [first, second] {
+        try await sender.close(item.id, force: true)
+        try await receiver.reconcile(item.id, head: nil)
+    }
+}
+
+@MainActor
 func checkSavedPrivateDocuments(_ a: PrivateTabTransfer, _ b: PrivateTabTransfer) async throws {
     let owner = a.space.store
     let before = try owner.entries()

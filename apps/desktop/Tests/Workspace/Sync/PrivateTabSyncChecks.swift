@@ -68,6 +68,7 @@ func checkPrivateTabSync() async throws {
     try await checkPrivateTabRetry(sender)
     try await checkPrivateTabConflicts(sender, receiver)
     try await checkPrivateDraftSync(sender, receiver)
+    try await checkPrivateDocumentTitles(sender, receiver)
     try await checkPrivateTabOffline(fixture, sender, receiver)
     try await checkOutgoingDrafts(sender)
     try await checkSavedPrivateDocuments(sender, receiver)

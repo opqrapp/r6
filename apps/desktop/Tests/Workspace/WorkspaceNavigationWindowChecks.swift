@@ -25,6 +25,8 @@ func checkWorkspaceNavigationWindow(_ documents: AuthDocumentController) async t
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
+    try checkWorkspaceFileShortcutKeys(directory)
+    try checkWorkspaceFileClipboard(directory)
     try await checkEntryNameEditing(directory)
     do {
         let activation = NSApp.activationPolicy()

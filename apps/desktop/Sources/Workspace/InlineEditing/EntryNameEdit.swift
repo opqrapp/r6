@@ -59,9 +59,6 @@ enum EntryNameEdit {
                 $0.id == entry.id && $0.parent == entry.parent && $0.kind == entry.kind
                     && $0.isPrivateEntry == entry.isPrivateEntry
             }) { throw stale }
-            if case .folder = self, entries.contains(where: { $0.id == parent && $0.isPrivateEntry }) {
-                throw SidebarNameFailure.unavailable("초안 폴더에는 문서만 만들 수 있습니다.")
-            }
         }
         do { try WorkspaceStore.validateName(name, parent: parent, excluding: replacing?.id, in: entries) }
         catch let issue as WorkspaceIssue { throw SidebarNameFailure.invalidName(issue.localizedDescription) }
@@ -143,8 +140,7 @@ extension WorkspaceWindow {
         case .copy(let entry):
             let source = entry.isPrivateEntry ? try store.privateTabStore() : store
             let rows = try source.load(entry.id).rows.map { WorkspaceRow(depth: $0.depth, content: $0.content) }
-            selected = try space.createExplorerDocument(name: name, parent: edit.parent, rows: rows,
-                                                        privateCopy: entry.isPrivateEntry).id
+            selected = try space.createExplorerDocument(name: name, parent: edit.parent, rows: rows, copying: entry).id
         case .document:
             selected = try space.createExplorerDocument(name: name, parent: edit.parent).id
         case .folder:

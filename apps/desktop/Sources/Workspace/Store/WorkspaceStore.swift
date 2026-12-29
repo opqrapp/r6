@@ -191,19 +191,29 @@ final class WorkspaceStore {
         do { try Self.validateName(name, parent: parent, excluding: id, in: all) }
         catch { throw WorkspaceStoreError.invalidEntry }
         guard id == nil || all.contains(where: { $0.id == id }) else { throw WorkspaceStoreError.invalidEntry }
-        let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+        var byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+        guard Self.allowsParent(parent, for: id, in: byID) else { throw WorkspaceStoreError.invalidEntry }
+        // An ordinary folder can also be an ancestor of the author's private draft folder.
+        if let id, parent != nil, byID[id]?.kind == .folder,
+           let draft = try draftEntries(among: all).first(where: { $0.kind == .folder }) {
+            byID[draft.id] = draft
+            guard Self.allowsParent(parent, for: id, in: byID) else { throw WorkspaceStoreError.invalidEntry }
+        }
+    }
+
+    static func allowsParent(_ parent: String?, for id: String?, in byID: [String: WorkspaceEntry]) -> Bool {
         var next = parent
-        while let current = next {
-            guard current != id, let folder = byID[current], folder.kind == .folder else {
-                throw WorkspaceStoreError.invalidEntry
-            }
+        for _ in byID.indices {
+            guard let current = next else { return true }
+            guard current != id, let folder = byID[current], folder.kind == .folder else { return false }
             next = folder.parent
         }
+        return next == nil
     }
 
     func create(_ kind: WorkspaceEntry.Kind, name: String, parent: String?,
                 rows: [WorkspaceRow]? = nil, assetID: String? = nil) throws -> WorkspaceEntry {
-        try localWrite { edits in
+        try localWrite(parent: parent) { edits in
             let item = WorkspaceEntry(id: UUID().uuidString, parent: parent, name: name, kind: kind,
                                       revision: kind == .document ? 1 : 0, assetID: assetID)
             edits.append(try insert(item, rows: rows))
@@ -212,7 +222,12 @@ final class WorkspaceStore {
     }
 
     func insert(_ item: WorkspaceEntry, rows: [WorkspaceRow]?) throws -> LocalEdit {
-        try validate(nil, name: item.name, parent: item.parent)
+        if item.kind == .document, item.parent == nil, try isPrivateRepository, try draftFolder() != nil {
+            // The explorer checks sibling names using the logical folder before this insert.
+            try Self.validateName(item.name, parent: nil, in: [])
+        } else {
+            try validate(nil, name: item.name, parent: item.parent)
+        }
         guard item.kind == .document || rows == nil, (item.kind == .file) == (item.assetID != nil),
               UUID(uuidString: item.id) != nil else { throw WorkspaceStoreError.invalidEntry }
         if let assetID = item.assetID { _ = try assetURL(assetID) }
@@ -223,7 +238,7 @@ final class WorkspaceStore {
     }
 
     func update(_ id: String, name: String, parent: String?) throws {
-        try localWrite { edits in
+        try localWrite(parent: parent) { edits in
             try validate(id, name: name, parent: parent)
             let previous = try db.one("SELECT name,parent FROM entries WHERE id=?", [id]) {
                 try ($0.string(0), $0.optional(1))

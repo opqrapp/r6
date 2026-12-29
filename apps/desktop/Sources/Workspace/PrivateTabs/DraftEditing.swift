@@ -3,21 +3,22 @@ import AppKit
 extension WorkspaceStore {
     func explorerEntries() throws -> [WorkspaceEntry] {
         let ordinary = try entries()
-        return try ordinary + draftEntries(among: ordinary)
+        return try Self.mergingDrafts(draftEntries(among: ordinary), into: ordinary)
     }
 }
 
 extension PaneWorkspace {
     func createExplorerDocument(name: String, parent: String?, rows: [WorkspaceRow]? = nil,
-                                privateCopy: Bool = false) throws -> WorkspaceEntry {
+                                copying source: WorkspaceEntry? = nil) throws -> WorkspaceEntry {
         guard access?.canOrganize != false else { throw AccountError.rejected(403) }
         let items = try store.explorerEntries()
         let folder = items.first { $0.id == parent && $0.kind == .folder }
         guard parent == nil || folder != nil else { throw WorkspaceStoreError.invalidEntry }
         try WorkspaceStore.validateName(name, parent: parent, in: items)
-        // Copying a draft must keep it private even after it has moved out of the draft folder.
-        if privateCopy || folder?.isPrivateEntry == true {
-            let document = try store.createDraft(name: name, parent: parent, rows: rows)
+        // A copy follows its source. Only a newly created document follows the destination.
+        if source?.isPrivateEntry ?? (folder?.isPrivateEntry == true) {
+            let document = try store.createDraft(name: name, parent: parent, rows: rows,
+                                                 saved: source?.visibility == .personal)
             privateTabUpdates()
             privateSync.wake()
             return document
@@ -42,13 +43,8 @@ extension WorkspaceWindow {
         guard let source = items.first(where: { $0.id == entry.id }),
               source.kind == entry.kind, source.parent == entry.parent, source.name == entry.name,
               source.isPrivateEntry == entry.isPrivateEntry else { throw WorkspaceStoreError.invalidEntry }
-        if let parent {
-            guard let folder = items.first(where: { $0.id == parent && $0.kind == .folder }) else {
-                throw WorkspaceStoreError.invalidEntry
-            }
-            if folder.isPrivateEntry && !source.isPrivateEntry {
-                throw WorkspaceIssue("일반 항목은 비공개 초안 폴더로 옮길 수 없습니다.")
-            }
+        if let parent, !items.contains(where: { $0.id == parent && $0.kind == .folder }) {
+            throw WorkspaceStoreError.invalidEntry
         }
         try WorkspaceStore.validateName(entry.name, parent: parent, excluding: entry.id, in: items)
         try updateExplorerEntry(entry, name: entry.name, parent: parent)

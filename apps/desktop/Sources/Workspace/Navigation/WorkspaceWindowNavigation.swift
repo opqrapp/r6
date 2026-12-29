@@ -42,6 +42,7 @@ extension WorkspaceWindow {
         panel.controller = self
         rail.connect(to: self)
         dock.connect()
+        connectFileCommands()
         sidebar.isPinned = { [weak self] id in self?.navigation.pins.contains(.document(id)) == true }
         sidebar.onMove = { [weak self] entry, parent in
             guard let self, self.canOrganize else { return }

@@ -57,15 +57,20 @@ extension WorkspaceStore {
         let personal = try privateTabStore()
         let entries = try personal.entries()
         guard entries.count < Self.maxPrivateTabs else { throw WorkspaceIssue("사용하지 않는 탭을 닫고 다시 시도하세요.") }
-        let names = Set(entries.map(\.name))
-        guard let number = (1...Self.maxPrivateTabs).first(where: { !names.contains("제목 없음 \($0)") }) else {
+        let folder = try personal.draftFolder()
+        var names = Set(entries.map { $0.name.workspaceNameKey })
+        if let folder, !folder.deleted {
+            let children = try self.entries().filter { $0.parent == folder.id }
+            names.formUnion(children.map { $0.name.workspaceNameKey })
+        }
+        guard let number = (1...(names.count + 1)).first(where: { !names.contains("제목 없음 \($0)".workspaceNameKey) }) else {
             throw WorkspaceStoreError.invalidEntry
         }
         let name = "제목 없음 \(number)"
-        guard let folder = try personal.draftFolder() else {
+        guard let folder else {
             return try personal.create(.document, name: name, parent: nil)
         }
-        return try createDraft(name: name, parent: folder.id)
+        return try createDraft(name: name, parent: folder.id, recreateFolder: folder.deleted)
     }
 
     // Preserve the document and row identities so panes, selection and undo remain valid.
