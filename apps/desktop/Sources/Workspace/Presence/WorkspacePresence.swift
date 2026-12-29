@@ -45,7 +45,6 @@ final class WorkspacePresence {
         account = next
         if changedAccount { clear() }
         share.isHidden = next == nil
-        avatars.isHidden = next == nil
         didShowDocument()
         avatars.refresh()
     }
@@ -58,10 +57,17 @@ final class WorkspacePresence {
             workspaceID = owner.store.id
             documentID = shared
         }
-        if editor !== owner.editor { rowIDs = nil }
+        if editor !== owner.editor {
+            rowIDs = nil
+            if followingID != nil { editor?.enclosingScrollView?.layer?.borderWidth = 0 }
+        }
         editor?.presence = nil
         editor = account == nil || shared == nil ? nil : owner.editor
         editor?.presence = self
+        if avatars.isHidden != (editor == nil) {
+            avatars.isHidden = editor == nil
+            avatars.superview?.needsLayout = true
+        }
         lastTarget = nil
         committed()
         refreshFollowBorder()

@@ -32,6 +32,7 @@ final class PaneHeader: NSView {
     let isTab: Bool
     let title = NSTextField(labelWithString: "")
     let breadcrumb: PaneBreadcrumb?
+    private var avatars: PresenceAvatars? { host?.owner?.detail.presence.avatars }
     private(set) var singlePane = false
     private var selectedTab = false
     private var activePane = false
@@ -123,6 +124,8 @@ final class PaneHeader: NSView {
     func showPane(active: Bool, singlePane: Bool) {
         assert(!isTab)
         self.singlePane = singlePane
+        // Presence follows the active editor, even when two panes show the same document.
+        if active, let avatars, avatars.superview !== self { addSubview(avatars) }
         setAccessibilitySelected(active)
         needsDisplay = true
         needsLayout = true
@@ -152,7 +155,12 @@ final class PaneHeader: NSView {
                 (tile.commentButton.frame, row) = row.divided(atDistance: width, from: .maxXEdge)
             }
             (tile.completedRows.toggle.frame, row) = row.divided(atDistance: 26, from: .maxXEdge)
-            (tile.star.frame, breadcrumb.frame) = row.divided(atDistance: 26, from: .maxXEdge)
+            (tile.star.frame, row) = row.divided(atDistance: 26, from: .maxXEdge)
+            if let avatars, avatars.superview === self, !avatars.isHidden {
+                let width = avatars.sizing.width(available: row.width - breadcrumb.reservedWidth)
+                (avatars.frame, row) = row.divided(atDistance: width, from: .maxXEdge)
+            }
+            breadcrumb.frame = row
         }
     }
 

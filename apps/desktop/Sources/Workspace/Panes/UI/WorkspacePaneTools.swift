@@ -50,7 +50,7 @@ final class WorkspacePaneTools: WorkspaceTitlebar {
         separator.widthAnchor.constraint(equalToConstant: 1).isActive = true
         separator.heightAnchor.constraint(equalToConstant: 15).isActive = true
         tools.spacing = 4
-        for view in [list, separator, presence.avatars, presence.share, more] {
+        for view in [list, separator, presence.share, more] {
             if let button = view as? NSButton {
                 button.widthAnchor.constraint(equalToConstant: 26).isActive = true
                 button.heightAnchor.constraint(equalToConstant: 26).isActive = true
@@ -58,15 +58,10 @@ final class WorkspacePaneTools: WorkspaceTitlebar {
             tools.addArrangedSubview(view)
         }
         tools.translatesAutoresizingMaskIntoConstraints = false
-        // At the 320 pt minimum, three buttons, the divider, four gaps and
-        // the compact participant list need 3 × 26 + 1 + 4 × 4 + 45 = 140 pt.
-        let preferredWidth = tools.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.44)
-        preferredWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: Self.height),
             tools.centerYAnchor.constraint(equalTo: centerYAnchor),
-            toolsTrailing,
-            preferredWidth
+            toolsTrailing
         ])
         render(in: owner)
     }

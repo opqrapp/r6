@@ -11,12 +11,15 @@ final class PaneBreadcrumb: NSView {
     private weak var host: WorkspacePaneView?
     private let current: NSTextField
     private let font = NSFont.r6Font(ofSize: 13)
-    private let gap: CGFloat = 12
+    private var compact: Bool { bounds.width < 132 }
+    private var gap: CGFloat { compact ? 6 : 12 }
     private var parts = [Part]()
     private var widths = [CGFloat]()
     private var links = [WorkspaceButton]()
     private var collapsedParts = [Part]()
     let root = PaneButton("smallcircle.filled.circle", "문서 전체 보기") {}
+    // Leave a drag target even when the document root has no visible path.
+    var reservedWidth: CGFloat { root.isHidden && current.stringValue.isEmpty ? 48 : 120 }
     override var isFlipped: Bool { true }
 
     init(_ pane: UUID, in host: WorkspacePaneView, current: NSTextField) {
@@ -65,11 +68,13 @@ final class PaneBreadcrumb: NSView {
         if title.isEmpty, let heading = content.space.store.findExampleTitles?[document] { title = heading }
         #endif
         guard parts != path || current.stringValue != title else { return current.toolTip }
+        let previousWidth = reservedWidth
         parts = path
         root.isHidden = !focused
         root.toolTip = name + " 전체 보기"
         root.setAccessibilityLabel(root.toolTip)
         current.stringValue = title
+        if previousWidth != reservedWidth { superview?.needsLayout = true }
         current.toolTip = warning + path.map(\.name).joined(separator: " › ") + completed
         widths = path.dropFirst().dropLast().map {
             ceil(($0.name as NSString).size(withAttributes: [.font: font]).width) + 10
@@ -112,7 +117,7 @@ final class PaneBreadcrumb: NSView {
             link.cell?.representedObject = part?.target
             link.toolTip = part.map { $0.name + " 가지로 이동" } ?? "숨긴 상위 경로"
             link.setAccessibilityLabel(link.toolTip)
-            x = link.frame.maxX + gap
+            x = link.frame.maxX + (compact && part == nil ? 0 : gap)
         }
 
         if full <= available {
@@ -121,14 +126,16 @@ final class PaneBreadcrumb: NSView {
             // Keep the immediate parent one click away, even at the minimum pane width.
             if widths.count > 1 {
                 collapsedParts = Array(ancestors.dropLast())
-                place(nil, width: 24)
+                // The ellipsis separates the root and parent on its own in a narrow header.
+                if compact { x = root.frame.maxX }
+                place(nil, width: compact ? 18 : 24)
             }
             let remaining = max(0, bounds.width - x - gap)
             let width = min(parentWidth, max(remaining / 2, remaining - titleWidth))
             place(parent, width: floor(width))
         }
         for link in links.dropFirst(count) { link.isHidden = true }
-        let titleX = root.isHidden ? 0 : x + 3
+        let titleX = root.isHidden ? 0 : x + (compact ? 0 : 3)
         current.frame = CGRect(x: titleX, y: (bounds.height - 16) / 2,
                                width: max(0, bounds.width - titleX), height: 18)
         needsDisplay = true
@@ -138,7 +145,9 @@ final class PaneBreadcrumb: NSView {
         let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 16),
                                                          .foregroundColor: NSColor.padoSecondary]
         func separator(after link: NSButton) {
-            ("›" as NSString).draw(at: CGPoint(x: link.frame.maxX + 3, y: bounds.midY - 10),
+            if compact && !collapsedParts.isEmpty && (link === root || link === links.first) { return }
+            let x = link.frame.maxX + (compact ? 0 : 3)
+            ("›" as NSString).draw(at: CGPoint(x: x, y: bounds.midY - 10),
                                    withAttributes: attributes)
         }
         if !root.isHidden { separator(after: root) }
