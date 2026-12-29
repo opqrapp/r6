@@ -70,7 +70,8 @@ struct CommandBindings {
         }
         if let shortcut {
             let rule = ShortcutRule(row.id, shortcut, when: when)
-            if rule.when.isEmpty && shortcut == definition.shortcut,
+            // Editing or adding a binding must keep user priority even if its key matches the default.
+            if row.shortcut == nil, rule.when.isEmpty, shortcut == definition.shortcut,
                let removal = rules.firstIndex(of: ShortcutRule(row.id, shortcut, removal: true)) {
                 rules.remove(at: removal)
             } else {

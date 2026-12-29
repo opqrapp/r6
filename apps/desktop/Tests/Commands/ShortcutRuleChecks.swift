@@ -75,6 +75,30 @@ private func checkRuleEdits() throws {
     precondition(bindings.json == explicit)
     let choice = ShortcutResolver(bindings).resolve(CommandStroke("d"), context: ["canEdit": "true"])
     precondition(choice == .single("split"))
+
+    // Clearing just the condition must not demote an explicit key below earlier matches.
+    for earlier in ["cmd+d", "cmd+d s"] {
+        try bindings.replaceJSON("""
+        [
+          {"command":"-split","key":"cmd+d"},
+          {"command":"panel","key":"\(earlier)","when":"canEdit"},
+          // split note
+          {"command":"split","key":"cmd+d","when":"editorFocus"}
+        ]
+        """)
+        let row = bindings.rows.first { $0.id == "split" }!
+        precondition(bindings.change(row, shortcut: row.shortcut, when: "") == nil)
+        let saved = ruleBindings(bindings.encoded())
+        let notes = ShortcutRulesJSON.comments(in: saved.json, replacing: saved.edits, with: saved.edits)
+        precondition(notes == [2: ["// split note"]])
+        let winner = ShortcutResolver(saved).resolve(CommandStroke("d"), context: ["canEdit": "true"])
+        precondition(winner == .single("split"))
+    }
+
+    try bindings.replaceJSON(#"[{"command":"-split","key":"cmd+d"},{"command":"split","key":"cmd+j"}]"#)
+    let alternate = bindings.rows.first { $0.id == "split" }!
+    precondition(bindings.change(alternate, shortcut: original.shortcut, when: "", adding: true) == nil)
+    precondition(bindings.rows.filter { $0.id == "split" }.map(\.shortcut) == [key, original.shortcut])
 }
 
 private func checkRuleJSON() throws {
@@ -119,6 +143,13 @@ private func checkRuleJSON() throws {
     precondition(edited.reset("split") == nil)
     let remaining = ShortcutRulesJSON.comments(in: edited.json, replacing: edited.edits, with: edited.edits)
     precondition(remaining == [0: ["/* find note */"], 1: ["/* before comma */", "// split note"]])
+
+    for separator in ["\u{0B}", "\u{0C}", "\u{85}", "\u{2028}", "\u{2029}"] {
+        let note = "// 설명\(separator)초안 } \""
+        try edited.replaceJSON(note + "\n" + #"[{"command":"split","key":"cmd+j"}]"#)
+        precondition(edited.reset("split") == nil)
+        precondition(edited.json == "[\n  \(note)\n]")
+    }
 
     let repeated = Array(repeating: #"{"key":"cmd+j","command":"panel"}"#,
                          count: ShortcutRulesJSON.maxRules + 1).joined(separator: ",")

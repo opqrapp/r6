@@ -38,7 +38,8 @@ extension ShortcutRulesJSON {
             } else if scalar == "/", index < scalars.count {
                 let start = index - 1
                 if scalars[index] == "/" {
-                    while index < scalars.count && !CharacterSet.newlines.contains(scalars[index]) { index += 1 }
+                    // JSONDecoder treats Unicode line separators inside // comments as content.
+                    while index < scalars.count, scalars[index] != "\r", scalars[index] != "\n" { index += 1 }
                 } else if scalars[index] == "*" {
                     index += 1
                     while index + 1 < scalars.count, scalars[index] != "*" || scalars[index + 1] != "/" { index += 1 }
