@@ -5,6 +5,7 @@ final class SidebarTree: SidebarOutline {
     private static let revealWidth: CGFloat = 130
     weak var sidebar: WorkspaceSidebar?
     var dragOrigin: NSPoint?
+    var fileDrag: (sequence: Int, active: SidebarSpace, selection: SidebarFileDrag?)?
     private(set) var reloadingItems = false
     private var changingBranches = false
     // Only expanded branches participate in sizing, even when thousands of siblings are visible.
@@ -16,6 +17,7 @@ final class SidebarTree: SidebarOutline {
         scroll.hasHorizontalScroller = true
         install(in: scroll, columnID: "entry", label: "파일 탐색기")
         allowsMultipleSelection = true
+        verticalMotionCanBeginDrag = true
         owner.addSubview(scroll)
     }
 
