@@ -128,6 +128,43 @@ func TestAgentInsertsIntoSelectedFormat(t *testing.T) {
 	}
 }
 
+func TestAgentInsertsBesideSelectedAttachment(t *testing.T) {
+	const before = `{"type":"text","text":"앞","marks":1}`
+	const after = `{"type":"text","text":"뒤","marks":2}`
+	const rawIDs = `[{"prefix":"8","start":20,"count":3}]`
+	attachment := fmt.Sprintf(`{"type":"link","file_id":%q,"name":"첨부"}`, uid(30))
+	format := func(parts ...string) string { return "[" + strings.Join(parts, ",") + "]" }
+	for _, tc := range []struct {
+		name, replacement, want string
+		beforeCount             int64
+	}{
+		{"before", "새 \ufffc", format(before, `{"type":"text","text":"새 "}`, attachment, after), 1},
+		{"after", "\ufffc 새", format(before, attachment, `{"type":"text","text":" 새"}`, after), 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := row{ID: uid(20), Content: []byte(format(before, attachment, after)), CRDT: []byte(rawIDs)}
+			body, err := readAgentRow(r, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := int64(1)
+			quote := comments.Segment{Quote: "\ufffc", Start: &start, Prefix: "앞", Suffix: "뒤"}
+			if _, err := body.replace(&r, quote, tc.replacement); err != nil {
+				t.Fatal(err)
+			}
+			if string(r.Content) != tc.want || !r.valid(nil, map[string]bool{uid(30): true}) {
+				t.Fatal(string(r.Content), string(r.CRDT))
+			}
+			var spans []agentSpan
+			if json.Unmarshal(r.CRDT, &spans) != nil || len(spans) != 3 || spans[1].Count != 2 ||
+				spans[0] != (agentSpan{"8", 20, tc.beforeCount}) ||
+				spans[2] != (agentSpan{"8", 20 + tc.beforeCount, 3 - tc.beforeCount}) {
+				t.Fatal("lost original atom IDs", string(r.CRDT))
+			}
+		})
+	}
+}
+
 func TestAgentCombinesOnlyEquivalentTextRuns(t *testing.T) {
 	for _, marks := range []int{1, 2} {
 		content := fmt.Sprintf(`[{"type":"text","text":"시작 A","marks":1},{"type":"text","text":"B 끝","marks":%d}]`, marks)

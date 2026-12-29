@@ -139,10 +139,23 @@ func (b *agentRowText) splice(start, end int, inserted string, atQuoteStart bool
 			continue
 		}
 		if p.Type != "text" {
-			atoms++
 			if b.quoted {
-				offset += len("\ufffc")
+				stop := offset + len("\ufffc")
+				// Text added to a selected attachment belongs beside it,
+				// with no formatting borrowed from adjacent text.
+				if start == end {
+					switch {
+					case atQuoteStart && start == offset:
+						b.parts = slices.Insert(b.parts, i, part{Type: "text", Text: &inserted})
+						return atoms, nil
+					case !atQuoteStart && start == stop:
+						b.parts = slices.Insert(b.parts, i+1, part{Type: "text", Text: &inserted})
+						return atoms + 1, nil
+					}
+				}
+				offset = stop
 			}
+			atoms++
 			continue
 		}
 		hasText = true
