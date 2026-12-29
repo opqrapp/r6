@@ -60,7 +60,7 @@ plutil -insert SUAllowsPackageUpdates -bool false "$info"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 # A linked framework alone does not mean the release-only updater was compiled.
-nm -u "$binary" | grep -F 'SPUStandardUpdaterController' >/dev/null
+nm -u "$binary" | grep -F 'OBJC_CLASS_$_SPUUpdater' >/dev/null
 otool -l "$binary" | grep -F '@executable_path/../Frameworks' >/dev/null
 [[ -x "$contents/Frameworks/Sparkle.framework/Autoupdate" && ! -e "$contents/Helpers" ]]
 [[ $(plutil -extract CFBundleIdentifier raw "$info") == "com.opqrapp.r6.prod" ]]

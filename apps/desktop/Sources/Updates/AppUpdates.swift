@@ -8,6 +8,7 @@ final class AppUpdates: NSObject {
     // Menu item targets and Sparkle delegates are weak.
     static let shared = AppUpdates(defaults: .standard)
     private static let betaKey = "r6.updates.includesBeta"
+    let session = UpdateSession()
     private let defaults: UserDefaults
     private enum Download { case stable, beta }
     private var download: Download? {
@@ -24,8 +25,9 @@ final class AppUpdates: NSObject {
             guard canChangeChannel, includesBeta != newValue else { return }
             defaults.set(newValue, forKey: Self.betaKey)
             assert(includesBeta == newValue)
+            if !updatePending { session.reset() }
             #if R6_RELEASE
-            controller?.updater.resetUpdateCycleAfterShortDelay()
+            updater?.resetUpdateCycleAfterShortDelay()
             #endif
             notifySettings()
         }
@@ -58,41 +60,81 @@ final class AppUpdates: NSObject {
     }
 
     #if R6_RELEASE
-    private var controller: SPUStandardUpdaterController?
+    private var updater: SPUUpdater?
     private var observations: [NSKeyValueObservation] = []
+    private var panel: NSPanel?
 
     func addMenuItems(to menu: NSMenu) {
-        precondition(controller == nil)
-        let controller = SPUStandardUpdaterController(
-            startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil
-        )
-        self.controller = controller
+        precondition(updater == nil)
+        let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
+        self.updater = updater
+        session.check = { [weak updater] in
+            guard let updater, updater.canCheckForUpdates, !updater.sessionInProgress else { return false }
+            updater.checkForUpdates()
+            return true
+        }
+        session.onSkip = { [weak self] in self?.clearPendingDownload() }
         observations = [\SPUUpdater.sessionInProgress, \.canCheckForUpdates].map { keyPath in
-            controller.updater.observe(keyPath) { [weak self] _, _ in
+            updater.observe(keyPath) { [weak self] _, _ in
                 Task { @MainActor in self?.notifySettings() }
             }
         }
-        controller.startUpdater()
-        menu.addItem(withTitle: "업데이트 확인…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)),
-                     keyEquivalent: "").target = controller
+        do { try updater.start() }
+        catch {
+            session.failed(error.localizedDescription)
+            return
+        }
+        menu.addItem(withTitle: "업데이트 확인…", action: #selector(checkForUpdates),
+                     keyEquivalent: "").target = self
         menu.addItem(withTitle: "업데이트 자동 설치", action: #selector(toggleAutomaticUpdates(_:)),
                      keyEquivalent: "").target = self
     }
 
-    private var sessionInProgress: Bool { controller?.updater.sessionInProgress == true }
-    var canCheckForUpdates: Bool { controller?.updater.canCheckForUpdates == true }
-    var canInstallAutomatically: Bool { controller?.updater.allowsAutomaticUpdates == true }
+    private var sessionInProgress: Bool { updater?.sessionInProgress == true }
+    var canCheckForUpdates: Bool {
+        if session.phase != .idle { return session.phase != .restarting }
+        return updater?.canCheckForUpdates == true
+    }
+    var canInstallAutomatically: Bool { updater?.allowsAutomaticUpdates == true }
 
-    func checkForUpdates() {
+    @objc func checkForUpdates() {
         guard canCheckForUpdates else { return }
-        controller?.checkForUpdates(nil)
+        if !sessionInProgress && updater?.canCheckForUpdates == true {
+            session.checking()
+            updater?.checkForUpdates()
+        }
+        showUpdateInFocus()
+    }
+
+    func showUpdateInFocus() {
+        guard session.phase != .idle, session.phase != .restarting else { return }
+        if let owner = NSApp.mainWindow?.windowController as? WorkspaceWindow,
+           owner.detail.updateButton.present() {
+            panel?.close()
+            return
+        }
+        // Login and standalone documents have no workspace status bar.
+        if let panel {
+            panel.makeKeyAndOrderFront(nil)
+            return
+        }
+        let content = UpdatePopoverContent(session: session, inPanel: true)
+        let window = NSPanel(contentRect: content.view.bounds, styleMask: [.titled, .closable],
+                             backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.title = "파도파도 업데이트"
+        window.contentViewController = content
+        content.onDismiss = { [weak window] in window?.close() }
+        panel = window
+        window.center()
+        window.makeKeyAndOrderFront(nil)
     }
 
     var installsAutomatically: Bool {
-        get { controller?.updater.automaticallyDownloadsUpdates == true }
+        get { updater?.automaticallyDownloadsUpdates == true }
         set {
             guard canInstallAutomatically else { return }
-            controller?.updater.automaticallyDownloadsUpdates = newValue
+            updater?.automaticallyDownloadsUpdates = newValue
             notifySettings()
         }
     }
@@ -110,30 +152,13 @@ final class AppUpdates: NSObject {
 }
 
 #if R6_RELEASE
-extension AppUpdates: SPUUpdaterDelegate {
-    func feedURLString(for updater: SPUUpdater) -> String? { feedURL }
-    func allowedChannels(for updater: SPUUpdater) -> Set<String> { channels }
-
-    func updater(_ updater: SPUUpdater, didDownloadUpdate item: SUAppcastItem) {
-        recordDownload(channel: item.channel)
-    }
-
-    func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice,
-                 forUpdate item: SUAppcastItem, state: SPUUserUpdateState) {
-        if choice == .skip { clearPendingDownload() }
-    }
-
-    func updater(_ updater: SPUUpdater, didAbortWithError error: Error) {
-        clearPendingDownload()
-    }
-}
-
 extension AppUpdates: NSMenuItemValidation {
     @objc private func toggleAutomaticUpdates(_ sender: NSMenuItem) {
         installsAutomatically.toggle()
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(checkForUpdates) { return canCheckForUpdates }
         menuItem.state = installsAutomatically ? .on : .off
         return canInstallAutomatically
     }

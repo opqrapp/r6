@@ -10,6 +10,7 @@ final class WorkspaceDetail: NSView {
     let body = NSView()
     let findComment = FindCommentPreview()
     let status = WorkspaceStatusButton(.save)
+    let updateButton = WorkspaceUpdateButton()
     let presence = WorkspacePresence()
     let notice = NSTextField(labelWithString: "")
     private var subtitleObservation: NSKeyValueObservation?
@@ -151,7 +152,7 @@ final class WorkspaceDetail: NSView {
         } else {
             footer.setViews([notice], in: .leading)
         }
-        footer.setViews([status, owner.syncUI.button], in: .trailing)
+        footer.setViews([updateButton, status, owner.syncUI.button], in: .trailing)
         footer.spacing = 3
     }
 
