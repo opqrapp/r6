@@ -136,9 +136,9 @@ func checkDocumentButtons(in tile: PaneTile, visibleCount: Int?) {
     let comments = tile.commentButton
     if let visibleCount {
         let bubble = frame(comments)
-        precondition(tile.commentHost.isHidden && comments.title == String(visibleCount))
+        precondition(tile.commentHost.isHidden && comments.title == (visibleCount == 0 ? "" : String(visibleCount)))
         precondition(completed.maxX <= bubble.minX && bubble.maxX >= header.maxX - 16)
-        precondition(comments.accessibilityLabel()?.contains("댓글") == true)
+        precondition(comments.accessibilityLabel()?.contains("토의") == true)
     } else {
         precondition(comments.isHidden && completed.maxX >= header.maxX - 16)
     }

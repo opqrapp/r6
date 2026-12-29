@@ -13,6 +13,14 @@ enum CommentScreen: Equatable {
         }
     }
 
+    func allowsAction(in id: String, popup: Bool) -> Bool {
+        switch self {
+        case .thread(let selected): return !popup || selected == id
+        case .list: return !popup
+        case .edit, .new: return false
+        }
+    }
+
     func hasTarget(in thread: CommentThread?) -> Bool {
         guard let thread else { return false }
         if case .edit(_, let message) = self {
@@ -30,6 +38,7 @@ final class CommentDrafts {
         let document: String
         let screen: CommentScreen
         let input: CommentDraft
+        let selection: NSRange
     }
 
     private var entries = [Entry]()
@@ -62,12 +71,25 @@ final class CommentDrafts {
         entries.contains { $0.workspace == workspace && $0.screen == .thread(id) }
     }
 
+    var readOnlyDrafts: [String] {
+        entries.compactMap { current($0) && $0.screen != screen ? $0.input.body : nil }
+    }
+
+    func replyBody(_ id: String) -> String? {
+        if screen == .thread(id) { return composer.input.string }
+        return entries.first { current($0) && $0.screen == .thread(id) }?.input.body
+    }
+
+    func hasDraft(workspace: String, document: String) -> Bool {
+        entries.contains { $0.workspace == workspace && $0.document == document }
+    }
+
     var hasUnsubmittedChanges: Bool {
         // The editor supersedes any older saved draft for this same reply.
         if entries.contains(where: { !current($0) || $0.screen != screen }) { return true }
         guard screen != .list else { return false }
         let input = composer.draft
-        return !input.body.isEmpty && hasChanges(input)
+        return !input.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasChanges(input)
     }
 
     func missingDrafts(in threads: [CommentThread]) -> [(body: String, editing: Bool)] {
@@ -99,8 +121,9 @@ final class CommentDrafts {
         guard screen != .list, let document else { return }
         entries.removeAll { current($0) && $0.screen == screen }
         let input = composer.draft
-        if !discard && !input.body.isEmpty && hasChanges(input) {
-            entries.append(Entry(workspace: workspace, document: document, screen: screen, input: input))
+        if !discard && !input.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasChanges(input) {
+            entries.append(Entry(workspace: workspace, document: document, screen: screen,
+                                 input: input, selection: composer.input.selectedRange()))
         }
     }
 
@@ -142,13 +165,18 @@ final class CommentDrafts {
 
     private func restore(_ initial: CommentDraft) {
         editSource = nil
-        let draft = entries.first { current($0) && $0.screen == screen }?.input ?? initial
+        let saved = entries.first { current($0) && $0.screen == screen }
+        let draft = saved?.input ?? initial
         switch screen {
         case .thread: composer.restore(draft, reply: true)
         case .edit:
             editSource = initial
             composer.restore(draft, reply: false, editing: true)
         case .new, .list: composer.restore(draft, reply: false)
+        }
+        if let selection = saved?.selection, NSMaxRange(selection) <= draft.body.utf16.count {
+            composer.input.setSelectedRange(selection)
+            composer.input.scrollRangeToVisible(selection)
         }
     }
 }

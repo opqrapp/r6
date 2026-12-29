@@ -1,81 +1,19 @@
 import AppKit
 
-/// A thread summary or quote is one keyboard-accessible action, including its labels.
-private final class CommentTile: NSButton {
-    private let activate: () -> Void
-    private let quote: Bool
-
-    init(_ content: NSView, label: String, quote: Bool, action: @escaping () -> Void) {
-        self.quote = quote
-        activate = action
-        super.init(frame: .zero)
-        title = ""
-        isBordered = false
-        setAccessibilityLabel(label)
-        target = self
-        self.action = #selector(open)
-        content.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(content)
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            content.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10)
-        ])
-    }
-
-    required init?(coder: NSCoder) { nil }
-    @objc private func open() { activate() }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
-
-    override func resetCursorRects() {
-        addCursorRect(visibleRect, cursor: .pointingHand)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let color: NSColor = quote ? .systemYellow : .secondaryLabelColor
-        color.withAlphaComponent(isHighlighted ? 0.21 : (quote ? 0.12 : 0.07)).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 9, yRadius: 9).fill()
-        if quote {
-            NSColor.systemOrange.withAlphaComponent(0.75).setFill()
-            NSBezierPath(roundedRect: NSRect(x: 0, y: 6, width: 3, height: bounds.height - 12),
-                         xRadius: 1.5, yRadius: 1.5).fill()
-        }
-    }
-}
-
-// Only update the link. Rebuilding the conversation would disturb a reply in progress.
-@MainActor
-struct CommentQuote {
-    let anchor: CommentAnchor
-    let button: NSButton
-    let status: NSTextField
-
-    func refresh(in editor: OutlineEditor?, change: WorkspaceChange = .all) {
-        if case .content(let index, _) = change, let editor,
-           let id = editor.workspace?.ids[editor.outline.rows[index].id],
-           !anchor.segments.contains(where: { $0.rowID == id }) { return }
-        let title = editor?.hasCommentTarget(anchor) == true ? "본문으로 이동 ↗" : "원문 위치를 찾을 수 없음"
-        guard status.stringValue != title else { return }
-        status.stringValue = title
-        button.setAccessibilityLabel(title + " · " + anchor.quote)
-    }
-}
-
 @MainActor
 struct CommentRows {
     let userID: String
     let members: [CommentMember]
 
-    private func column(_ rows: [NSView]) -> NSStackView {
+    private func column(_ rows: [NSView], inset: CGFloat = 0) -> NSStackView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 6
+        stack.spacing = 5
+        stack.edgeInsets.left = inset
         for row in rows {
             stack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -inset).isActive = true
         }
         return stack
     }
@@ -93,7 +31,9 @@ struct CommentRows {
     }
 
     func note(_ title: String, _ explanation: String) -> NSView {
-        column([text(title, size: 14, weight: .semibold), text(explanation, color: .secondaryLabelColor)])
+        let heading = text(title, size: 14, weight: .semibold)
+        if explanation.isEmpty { return heading }
+        return column([heading, text(explanation, color: .secondaryLabelColor)])
     }
 
     private static let proposalPrefix = "comment-proposal-"
@@ -122,26 +62,69 @@ struct CommentRows {
     }
 
     func unsentDraft(_ body: String, editing: Bool = false) -> NSView {
-        let title = editing ? "삭제된 댓글의 수정 초안" : "삭제된 대화의 초안"
+        let title = editing ? "삭제된 댓글의 수정 초안" : "삭제된 토의의 초안"
+        return copyableDraft(body, title: title)
+    }
+
+    func copyableDraft(_ body: String, title: String = "초안") -> NSView {
         let draft = text(body, size: 14)
         draft.isSelectable = true
         return column([text(title + " · 창을 닫기 전에 복사하세요", size: 12, color: .secondaryLabelColor), draft])
     }
 
+    private func quotation(_ anchor: CommentAnchor, lines: Int) -> NSView {
+        let line = NSBox()
+        line.boxType = .custom
+        line.titlePosition = .noTitle
+        line.contentViewMargins = .zero
+        line.borderWidth = 0
+        line.fillColor = .systemOrange.withAlphaComponent(0.75)
+        line.widthAnchor.constraint(equalToConstant: 2).isActive = true
+        let single = lines == 1
+        let excerpt = single ? anchor.quote.replacingOccurrences(of: "\n", with: " ") : anchor.quote
+        let label = text(excerpt, size: single ? 13 : 12, color: .secondaryLabelColor, lines: lines)
+        if single { label.lineBreakMode = .byTruncatingTail }
+        let row = NSStackView(views: [line, label])
+        row.spacing = single ? 10 : 7
+        line.heightAnchor.constraint(equalTo: label.heightAnchor).isActive = true
+        return row
+    }
+
     func quote(_ anchor: CommentAnchor, action: @escaping () -> Void) -> CommentQuote {
-        let label = text(anchor.quote, size: 14, lines: 4)
+        makeQuote(anchor, lines: 4, resolve: nil, action: action)
+    }
+
+    func discussionHeader(_ anchor: CommentAnchor, resolve: CommentResolveButton?,
+                          action: @escaping () -> Void) -> CommentQuote {
+        makeQuote(anchor, lines: 1, resolve: resolve, action: action)
+    }
+
+    private func makeQuote(_ anchor: CommentAnchor, lines: Int, resolve: CommentResolveButton?,
+                           action: @escaping () -> Void) -> CommentQuote {
         let status = text("", size: 11, color: .secondaryLabelColor)
-        let tile = CommentTile(column([label, status]), label: anchor.quote, quote: true, action: action)
-        tile.toolTip = anchor.quote
-        return CommentQuote(anchor: anchor, button: tile, status: status)
+        let content = column([quotation(anchor, lines: lines), status])
+        status.isHidden = true
+        let tile = CommentTile(content, label: anchor.quote, action: action)
+        guard lines == 1 else { return CommentQuote(anchor: anchor, button: tile, status: status, row: tile) }
+
+        // The source and the resolve control need separate hit targets and keyboard stops.
+        let row = NSStackView(views: [tile])
+        row.alignment = .centerY
+        row.spacing = 8
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
+        tile.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        tile.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        if let resolve {
+            row.addArrangedSubview(resolve)
+            if !resolve.reopens { resolve.revealOnHover(in: row) }
+        }
+        return CommentQuote(anchor: anchor, button: tile, status: status, row: row)
     }
 
     func draft(_ anchor: CommentAnchor, body: String, action: @escaping () -> Void) -> NSView {
-        let title = "작성 중 · 이어 쓰기"
-        let content = column([text(title, size: 12, color: .controlAccentColor),
-                              text("“\(anchor.quote)”", color: .secondaryLabelColor, lines: 2),
-                              text(body, size: 14, lines: 3)])
-        return CommentTile(content, label: title + " · " + body, quote: false, action: action)
+        let title = text("초안", size: 12, color: .systemOrange, weight: .semibold)
+        let content = column([title, quotation(anchor, lines: 2), text(body, size: 14, lines: 3)])
+        return CommentTile(content, label: "초안 이어 쓰기 · " + anchor.quote + " · " + body, action: action)
     }
 
     private func author(_ message: CommentMessage) -> String {
@@ -155,10 +138,9 @@ struct CommentRows {
     private func byline(_ message: CommentMessage) -> NSStackView {
         let name = author(message)
         let initial: NSView
-        if message.isAgent || message.authorID == userID {
+        if message.isAgent {
             let person = NSImageView()
-            let icon = message.isAgent ? "sparkles" : "person.fill"
-            person.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+            person.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
             person.symbolConfiguration = .init(pointSize: 11, weight: .medium)
             person.contentTintColor = .white
             initial = person
@@ -183,6 +165,7 @@ struct CommentRows {
         let who = text(name, weight: .semibold, lines: 1)
         who.toolTip = message.authorID == userID ? message.authorEmail : name
         who.lineBreakMode = .byTruncatingMiddle
+        who.widthAnchor.constraint(greaterThanOrEqualToConstant: 14).isActive = true
         let time = message.createdAt.timeIntervalSinceNow > -60 ? "방금" :
             message.createdAt.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)
             .locale(Locale(identifier: "ko_KR")))
@@ -194,22 +177,46 @@ struct CommentRows {
         let when = NSTextField(labelWithString: status)
         when.font = .r6Font(ofSize: 11)
         when.textColor = message.delivery == .failed ? .systemRed : .secondaryLabelColor
-        when.toolTip = message.createdAt.formatted(date: .long, time: .standard)
-        let row = NSStackView(views: [avatar, who, when])
-        row.spacing = 7
+        when.lineBreakMode = .byTruncatingTail
+        when.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        when.toolTip = status + " · " + message.createdAt.formatted(date: .long, time: .standard)
+        let row = NSStackView(views: [avatar, who, when, NSView()])
+        row.spacing = 6
         return row
     }
 
-    func message(_ message: CommentMessage, choose: ((CommentAction) -> Void)?, ranges: [NSRange] = []) -> NSView {
+    func message(_ message: CommentMessage, choose: ((CommentAction) -> Void)?, ranges: [NSRange] = [],
+                 maximumLines: Int = 0, quote: NSView? = nil, popupActions: Bool = false) -> NSView {
         let header = byline(message)
-        if message.authorID == userID, !message.deleted,
-           message.delivery == .sent || message.discardID != nil, let choose {
-            header.addArrangedSubview(NSView())
-            header.addArrangedSubview(CommentOptions(choose, discard: message.discardID != nil))
+        if popupActions { header.edgeInsets.right = 55 }
+        let field = messageBody(message, ranges: ranges, lines: maximumLines)
+        var content = [NSView]()
+        if let quote { content.append(quote) }
+        content.append(field)
+        let options: CommentOptions?
+        if message.authorID == userID, !message.deleted, let choose,
+           message.delivery == .sent || message.discardID != nil {
+            options = CommentOptions(choose, discard: message.discardID != nil)
+        } else { options = nil }
+        if message.discardID != nil && maximumLines == 0 {
+            let recovery = NSStackView(views: [CopyCommentButton(message.body)])
+            if let options { recovery.addArrangedSubview(options) }
+            recovery.addArrangedSubview(NSView())
+            content.append(recovery)
         }
-        let field = text(message.body, size: 14, color: message.deleted ? .secondaryLabelColor : .labelColor)
-        field.isSelectable = true
-        guard !message.mentions.isEmpty || !ranges.isEmpty else { return column([header, field]) }
+        let row = column([header, column(content, inset: 28)])
+        if let options, message.discardID == nil {
+            header.addArrangedSubview(options)
+            options.revealOnHover(in: row)
+        }
+        return row
+    }
+
+    private func messageBody(_ message: CommentMessage, ranges: [NSRange], lines: Int) -> NSTextField {
+        let body = message.deleted ? "삭제된 댓글" : message.body
+        let field = text(body, size: 14, color: message.deleted ? .secondaryLabelColor : .labelColor, lines: lines)
+        field.isSelectable = lines == 0
+        guard !message.mentions.isEmpty || !ranges.isEmpty else { return field }
         let content = NSMutableAttributedString(attributedString: field.attributedStringValue)
         for range in ranges where NSMaxRange(range) <= content.length {
             content.addAttribute(.backgroundColor, value: NSColor.systemYellow.withAlphaComponent(0.55), range: range)
@@ -221,7 +228,47 @@ struct CommentRows {
                                    .font: NSFont.r6Font(ofSize: 14, weight: .medium)], range: mark.range)
         }
         field.attributedStringValue = content
-        return column([header, field])
+        return field
+    }
+
+    private func disclosure(_ caption: String, symbol: String) -> NSStackView {
+        let arrow = NSImageView()
+        arrow.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        arrow.contentTintColor = .secondaryLabelColor
+        arrow.symbolConfiguration = .init(pointSize: 9, weight: .medium)
+        let label = text(caption, size: 12, color: .secondaryLabelColor, lines: 1)
+        label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        let row = NSStackView(views: [arrow, label])
+        row.spacing = 6
+        row.edgeInsets.left = 28
+        return row
+    }
+
+    func marginReplyCount(_ thread: CommentThread) -> NSView? {
+        let count = thread.messages.dropFirst().count { !$0.deleted && !$0.detachedEdit }
+        guard count > 1 else { return nil }
+        return disclosure("답글 \(count)개", symbol: "chevron.right")
+    }
+
+    func moreComments(shown: Int, total: Int, action: @escaping () -> Void) -> NSButton {
+        precondition(shown >= 0 && shown < total)
+        let row = disclosure("더보기", symbol: "chevron.down")
+        let count = text("\(shown) / \(total)", size: 12, color: .secondaryLabelColor, lines: 1)
+        count.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        count.lineBreakMode = .byTruncatingMiddle
+        row.addArrangedSubview(count)
+        row.addArrangedSubview(NSView())
+        row.alignment = .centerY
+        row.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        let label = "다음 댓글 \(min(DiscussionReading.batch, total - shown))개 더보기"
+        let tile = CommentTile(row, label: label, action: action)
+        tile.toolTip = label
+        tile.setAccessibilityHelp("댓글 \(total)개 중 \(shown)개 표시")
+        return tile
+    }
+
+    func reply(draft: String?, action: @escaping () -> Void) -> NSButton {
+        CommentReplyButton(draft: draft, action: action)
     }
 
     func summary(_ thread: CommentThread, draft: Bool,
@@ -241,6 +288,6 @@ struct CommentRows {
         let caption = status.joined(separator: "  ·  ")
         if !caption.isEmpty { rows.append(text(caption, size: 12, color: .controlAccentColor)) }
         return CommentTile(column(rows), label: "\(quote.stringValue) · \(author(last)) · \(last.body) \(caption)",
-                           quote: false, action: action)
+                           action: action)
     }
 }

@@ -200,15 +200,20 @@ final class PaneTile: NSView {
         owner.commentUI.showList()
     }
 
-    func showComments(count: Int, expanded: Bool) {
+    private var showsDraft = false
+
+    func showComments(count: Int, expanded: Bool, draft: Bool = false) {
         assert(count >= 0)
-        let title = String(count)
+        let title = count > 0 ? String(count) : ""
         let expansionChanged = commentHost.isHidden == expanded
-        guard commentButton.title != title || expansionChanged else { return }
+        guard commentButton.title != title || expansionChanged || showsDraft != draft else { return }
+        showsDraft = draft
+        commentButton.image = NSImage(systemSymbolName: draft ? "square.and.pencil" : "bubble.left",
+                                      accessibilityDescription: nil)
         commentButton.title = title
-        commentButton.toolTip = "문서 댓글 보기 · 진행 중 \(count)개"
+        commentButton.toolTip = "토의 보기 · 진행 중 \(count)개" + (draft ? " · 초안 있음" : "")
         commentButton.setAccessibilityLabel(commentButton.toolTip)
-        commentButton.isHidden = expanded || count == 0
+        commentButton.isHidden = expanded || (count == 0 && !draft)
         header.needsLayout = true
         guard expansionChanged else { return }
         commentHost.isHidden = !expanded
