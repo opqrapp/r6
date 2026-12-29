@@ -60,6 +60,19 @@ struct PrivateTabTransfer {
         var version = try store.privateTabVersion(id)
         guard !version.pendingClose else { throw PrivateTabSyncError.changed }
         guard version.local != local else { return version }
+        // An explicit save can beat the worker to the previous write's missing receipt.
+        if let sent = version.sentRevision, sent != local {
+            do {
+                let content = try await endpoint.privateTabContent(id)
+                try check()
+                if content.revision != version.remote {
+                    guard content.digest == version.sentDigest else { throw WorkspaceStoreError.conflict }
+                    version = PrivateTabVersion(local: sent, remote: content.revision)
+                }
+            } catch SyncFailure.rejected(404) where version.remote == 0 {
+                // The first write never reached the server.
+            }
+        }
         let payload = try await PrivateTabContent.encoded(url: store.url, id: id, revision: local)
         try check()
         guard try store.privateRevision(id) == local else { throw SyncFailure.busy }

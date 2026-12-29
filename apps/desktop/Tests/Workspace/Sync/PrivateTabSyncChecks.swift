@@ -64,9 +64,31 @@ func checkPrivateTabSync() async throws {
     try await WorkspaceSync(store: second, endpoint: endpoint).synchronize()
     let promoted = try second.entries().filter { $0.id == tab.id }
     try requirePrivateTab(promoted.count == 1 && promoted.first?.parent == nil)
+    try await checkPrivateTabRetry(sender)
     try await checkPrivateTabConflicts(sender, receiver)
     try await checkPrivateTabOffline(fixture, sender, receiver)
     print("개인 탭과 첨부 동기화, 명시적 저장·닫기, 응답 유실과 오프라인 경합 통과")
+}
+
+@MainActor
+private func checkPrivateTabRetry(_ sender: PrivateTabTransfer) async throws {
+    for committed in [false, true] {
+        let tab = try sender.space.store.newPrivateTab()
+        let payload = try await PrivateTabContent.encoded(url: sender.store.url, id: tab.id, revision: tab.revision)
+        let pending = PrivateTabVersion(sentRevision: tab.revision, sentDigest: payload.digest)
+        try sender.store.recordPrivateTab(tab.id, pending)
+        if committed {
+            try await sender.endpoint.updatePrivateTab(tab.id, clientID: sender.client, base: 0,
+                                                       action: .write, data: payload.data)
+        }
+        // Save again before the worker has resolved the missing receipt.
+        let rows = [WorkspaceRow(depth: 0, content: [.init(type: .text, text: "추가 편집")])]
+        let next = try sender.store.save(tab.id, revision: tab.revision, rows: rows)
+        let saved = try await sender.push(tab.id, local: next)
+        try requirePrivateTab(saved == PrivateTabVersion(local: next, remote: committed ? 2 : 1))
+        try requirePrivateTab(try await sender.endpoint.privateTabContent(tab.id).rows == rows)
+        try await sender.close(tab.id, force: true)
+    }
 }
 
 @MainActor
