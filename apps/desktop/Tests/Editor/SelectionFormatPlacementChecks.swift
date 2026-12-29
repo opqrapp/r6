@@ -71,7 +71,8 @@ private func checkSelectionFormatButtons() {
             }
             if comments {
                 precondition(layout.trailingDivider.minX > right && layout.comment.minX > layout.trailingDivider.maxX)
-                if layout.compact { precondition(layout.comment.width == layout.comment.height) }
+                precondition(layout.compact == (width < 342))
+                precondition(layout.comment.width == (layout.compact ? layout.comment.height : 61))
                 right = layout.comment.maxX
             }
             precondition(right + 4 == menu.base.width)

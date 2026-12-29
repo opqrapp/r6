@@ -81,7 +81,7 @@ func checkSharedComments(owner: WorkspaceLibrary, invitee: WorkspaceLibrary) asy
     question.confirm()
     guard first.commentUI.isPopupOpen, case .thread(let id) = first.commentUI.screen,
           try from.threads().first?.anchor.quote == "제안" else { throw SyncFailure.invalid }
-    first.commentUI.panel.close.performClick(nil)
+    question.escape()
     precondition(first.commentUI.panel.isHidden)
     try await awaitComment {
         try to.threads().first?.unread == true && from.threads().first?.delivery == .sent &&
@@ -242,6 +242,7 @@ private func checkCommentComposition(_ first: WorkspaceWindow, _ second: Workspa
     let reply = second.commentUI.panel.composer
     let here = NSRange(location: NSNotFound, length: 0)
     let caret = NSRange(location: 1, length: 0)
+    window.makeFirstResponder(reply.input)
     reply.input.setMarkedText("검", selectedRange: caret, replacementRange: here)
     precondition(reply.input.hasMarkedText() && !second.canApplyRemote([document]))
     try first.syncUI.comments.resolve(thread, resolved: true)

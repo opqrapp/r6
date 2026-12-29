@@ -68,6 +68,9 @@ func checkCommentPanel() throws {
     precondition(panel.back.superview === panel && panel.resolve.superview === panel)
     let tile = owner.paneView.tiles[owner.paneLayout.activePane!]!
     precondition(!tile.commentButton.isHidden && tile.commentButton.title == "1")
+    precondition(window.firstResponder === editor && panel.composer.focusReply())
+    (window.firstResponder as! CommentReplyButton).performClick(nil)
+    precondition(window.firstResponder === input)
     input.insertText("아직 쓰는 답글", replacementRange: here)
     try owner.openDocument(other.id)
     precondition(ui.screen == .list && panel.isHidden && !ui.isPopupOpen && !ui.isDocumentOpen)
@@ -89,6 +92,8 @@ func checkCommentPanel() throws {
     precondition(ui.isPopupOpen && input.string == "아직 쓰는 답글")
     window.makeFirstResponder(input)
     input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    precondition(ui.isPopupOpen && window.firstResponder is CommentReplyButton)
+    panel.composer.escape()
     precondition(panel.isHidden && ui.screen == .list && !ui.isDocumentOpen)
     ui.open(thread.id, fromText: true)
     precondition(ui.isPopupOpen && input.string == "아직 쓰는 답글")
@@ -106,6 +111,8 @@ func checkCommentPanel() throws {
     input.insertText("네, 내일 확인합니다.", replacementRange: here)
     panel.composer.send.performClick(nil)
     guard try log.threads().first?.messages.last?.body == "네, 내일 확인합니다." else { throw SyncFailure.invalid }
+    precondition(window.firstResponder !== input)
+    window.makeFirstResponder(input)
     input.insertText("보존할 초안", replacementRange: here)
     ui.manage(.edit, messageID: thread.id, in: thread.id)
     precondition(ui.isPopupOpen && ui.screen == .edit(thread: thread.id, message: thread.id))
@@ -127,14 +134,14 @@ func checkCommentPanel() throws {
           try log.threads().first?.resolved == true else {
         throw WorkspaceIssue("해결한 대화의 팝업이 닫히지 않았습니다.")
     }
-    checkDocumentButtons(in: tile, visibleCount: nil)
+    checkDocumentButtons(in: tile, visibleCount: 0)
     owner.toggleComments(nil)
     precondition(ui.isDocumentOpen && ui.screen == .list && panel.composer.isHidden)
     panel.resolvedSection(count: 1).performClick(nil)
     precondition(panel.showsResolved)
     ui.open(thread.id)
     precondition(panel.composer.isHidden)
-    panel.resolve.performClick(nil)
+    toggleDiscussion(panel, resolved: true)
     precondition(!panel.composer.isHidden && ui.screen == .thread(thread.id))
     try owner.openDocument(other.id)
     precondition(!ui.isDocumentOpen && ui.screen == .list && panel.isHidden)
@@ -143,7 +150,8 @@ func checkCommentPanel() throws {
     precondition(panel.showsResolved && input.string == "보존할 초안")
     ui.open(thread.id, fromText: true)
     precondition(ui.isDocumentOpen && !ui.isPopupOpen && ui.screen == .thread(thread.id))
-    panel.back.performClick(nil)
+    precondition(panel.back.isHidden)
+    ui.showList()
     precondition(ui.isDocumentOpen && ui.screen == .list)
     ui.open(thread.id, fromText: true)
     precondition(ui.isDocumentOpen && !ui.isPopupOpen && ui.screen == .thread(thread.id))
@@ -154,11 +162,21 @@ func checkCommentPanel() throws {
     owner.showPanel(.comments)
     precondition(ui.screen == .thread(thread.id) && !panel.isHidden && owner.visiblePanel == .comments)
     ui.open(thread.id)
-    precondition(input.string == "보존할 초안" && window.firstResponder === input)
-    panel.resolve.performClick(nil)
+    precondition(input.string == "보존할 초안" && window.firstResponder !== input)
+    precondition(panel.composer.superview === panel.inlineReply)
+    precondition(panel.composer.focusReply())
+    let button = window.firstResponder as! CommentReplyButton
+    button.performClick(nil)
+    precondition(window.firstResponder === input)
+    input.setSelectedRange(caret)
+    input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+    precondition(window.firstResponder === button && ui.screen == .thread(thread.id))
+    button.performClick(nil)
+    precondition(input.selectedRange() == caret && input.string == "보존할 초안")
+    toggleDiscussion(panel, resolved: false)
     precondition(ui.isDocumentOpen && ui.screen == .list && panel.composer.isHidden)
     ui.open(thread.id)
-    panel.resolve.performClick(nil)
+    toggleDiscussion(panel, resolved: true)
     window.setContentSize(NSSize(width: 630, height: 340))
     window.contentView?.layoutSubtreeIfNeeded()
     // Keep the document narrow even when the sidebar starts at its minimum width.
@@ -166,7 +184,8 @@ func checkCommentPanel() throws {
     split.setPosition(390, ofDividerAt: 1)
     window.contentView?.layoutSubtreeIfNeeded()
     checkDocumentHost(owner)
-    precondition(panel.composer.frame.maxY <= panel.bounds.height && panel.composer.frame.minY > 45)
+    let field = panel.convert(panel.composer.bounds, from: panel.composer)
+    precondition(field.maxY <= panel.bounds.height && field.minY > 34)
     precondition(owner.editor?.isHiddenOrHasHiddenAncestor == true)
     ui.reveal(anchor)
     precondition(!ui.isDocumentOpen && panel.isHidden && ui.hasDrafts)
@@ -181,6 +200,20 @@ func checkCommentPanel() throws {
     try checkCommentAgentSelection(panel.composer)
     checkMemberSelection(panel.composer)
     print("댓글 팝업·패널 전환, 미저장 본문, 한글 조합, 초안과 원격 갱신, 답글, 수정·취소, 해결·재개, 멘션 선택 통과")
+}
+
+@MainActor
+private func toggleDiscussion(_ panel: CommentPanel, resolved: Bool) {
+    func find(_ view: NSView) -> CommentResolveButton? {
+        if let button = view as? CommentResolveButton { return button }
+        for child in view.subviews {
+            if let button = find(child) { return button }
+        }
+        return nil
+    }
+    guard let row = panel.selectedRow, let button = find(row) else { preconditionFailure() }
+    precondition(button.reopens == resolved && panel.resolve.isHidden)
+    button.performClick(nil)
 }
 
 @MainActor
@@ -209,12 +242,17 @@ private func checkNewCommentPopup(_ owner: WorkspaceWindow, selection: NSRange, 
     precondition(ui.isPopupOpen && !ui.isDocumentOpen && ui.screen == .new(anchor))
     precondition(!panel.isHidden && ui.shortcut.isHidden && panel.frame.intersects(body.frame))
     precondition(body.frame.width == width && owner.validateMenuItem(menu) && menu.title == openTitle)
+    precondition(panel.preferredPopupHeight == 44 && panel.close.isHidden && panel.expand.isHidden)
     input.insertText("처음 쓰는 초안", replacementRange: NSRange(location: NSNotFound, length: 0))
+    let savedRange = NSRange(location: 2, length: 1)
+    input.setSelectedRange(savedRange)
     input.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
     precondition(panel.isHidden && ui.screen == .list && owner.window?.firstResponder === owner.editor)
-    owner.editor?.setSelectedRange(selection)
+    precondition(owner.editor?.selectedRange() == selection)
+    let tile = owner.paneView.tiles[owner.paneLayout.activePane!]!
+    checkDocumentButtons(in: tile, visibleCount: 0)
     owner.addComment(nil)
-    precondition(ui.isPopupOpen && input.string == "처음 쓰는 초안")
+    precondition(ui.isPopupOpen && input.string == "처음 쓰는 초안" && input.selectedRange() == savedRange)
 
     owner.rail.comments.performClick(nil)
     owner.window?.contentView?.layoutSubtreeIfNeeded()
@@ -237,8 +275,8 @@ private func checkNewCommentPopup(_ owner: WorkspaceWindow, selection: NSRange, 
 
     let selectedWords = NSRange(location: 3, length: 2)
     input.setSelectedRange(selectedWords)
-    precondition(!panel.expand.isHidden && !panel.close.isHidden && owner.window?.firstResponder === input)
-    panel.expand.performClick(nil)
+    precondition(panel.expand.isHidden && panel.close.isHidden && owner.window?.firstResponder === input)
+    owner.toggleComments(nil)
     owner.window?.contentView?.layoutSubtreeIfNeeded()
     precondition(ui.isDocumentOpen && !ui.isPopupOpen && ui.screen == .new(anchor))
     precondition(panel.expand.isHidden)
@@ -250,7 +288,7 @@ private func checkNewCommentPopup(_ owner: WorkspaceWindow, selection: NSRange, 
     precondition(panel.isHidden && ui.screen == .list && !ui.isDocumentOpen)
     owner.editor?.setSelectedRange(selection)
     owner.addComment(nil)
-    precondition(ui.isPopupOpen && !panel.expand.isHidden && ui.screen == .new(anchor))
+    precondition(ui.isPopupOpen && panel.expand.isHidden && ui.screen == .new(anchor))
     precondition(input.string == "처음 쓰는 초안" && owner.window?.firstResponder === input)
 }
 
