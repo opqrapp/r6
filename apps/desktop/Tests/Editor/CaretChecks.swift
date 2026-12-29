@@ -108,6 +108,15 @@ func checkCaret() throws {
 private func checkWrappedFocus(in view: OutlineEditor) throws {
     try view.load(Outline().data())
     view.insertText(String(repeating: "견적 검토 ", count: 12), replacementRange: here)
+    view.setSelectedRange(NSRange(location: 0, length: 0))
+    view.moveToEndOfLine(nil)
+    let wrap = view.selectedRange()
+    for side in [NSSelectionAffinity.upstream, .downstream] {
+        view.setSelectedRange(wrap, affinity: side, stillSelecting: false)
+        view.focusInRow(nil)
+        view.focusOutRow(nil)
+        precondition(view.selectedRange() == wrap && view.selectionAffinity == side)
+    }
     view.focusInRow(nil)
     view.window?.displayIfNeeded()
     let row = view.visibleRows().first!

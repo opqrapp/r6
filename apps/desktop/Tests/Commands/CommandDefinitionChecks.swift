@@ -1,7 +1,7 @@
 import AppKit
 
 let builtInCommandDefinitions = PaneTabCommands.all + PaneSplitCommand.all.map(\.command) + [
-    .settings, .keyboardShortcuts, .keybindingsJSON, .palette, .inbox, .focusOut,
+    .settings, .keyboardShortcuts, .keybindingsJSON, .palette, .inbox, .focusIn, .focusOut, .focusParent,
     CommentCommands.add, FindCommands.open, FindCommands.current, CompletedRowsCommands.toggle
 ]
 
@@ -10,7 +10,12 @@ func checkCommandDefinitions() {
     precondition(CommandConflict.first(in: definitions) == nil)
     let add = CommentCommands.add
     precondition(add.toolTip == "댓글 추가 (⇧⌘M)")
-    precondition(DesktopCommand.focusOut.toolTip == "한 단계 위로 (⌥⌘←)")
+    precondition(DesktopCommand.focusIn.toolTip == "이 가지에 집중 (⌥⌘→)")
+    precondition(DesktopCommand.focusOut.toolTip == "줌아웃 (⌥⌘←)")
+    precondition(DesktopCommand.focusParent.toolTip == "한 단계 위로")
+    for command in [DesktopCommand.focusIn, .focusOut, .focusParent] {
+        precondition(CommandPaletteSearch.matches(command.title, in: definitions) == [command])
+    }
     precondition(DesktopCommand.palette.toolTip == "명령 팔레트 (⇧⌘P)")
     precondition(FindCommands.open.toolTip == "찾기 (⌘K)")
     let settings = DesktopCommand.keyboardShortcuts

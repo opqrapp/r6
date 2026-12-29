@@ -137,5 +137,11 @@ func checkFocusMotion(in window: CaretWindow) throws {
     view.allowsMotion = false
     view.focusOutRow(nil)
     precondition(view.focusID == nil && surface() == nil)
+    window.displayIfNeeded()
+    guard let restored = view.visibleRows().first(where: { $0.id == target }) else {
+        preconditionFailure("줌아웃 후 진입한 행이 보이지 않음")
+    }
+    let position = restored.top - view.visibleRect.minY
+    precondition(abs(position - (before.top - oldViewport.minY)) <= 1, "줌아웃 후 진입 행의 세로 위치가 바뀜")
     print("집중 진입·복귀, 접힌 자식 노출, 연속 전환과 스크롤 위치 검사 통과")
 }

@@ -7,6 +7,7 @@ func checkCommandBindings() {
         checkChordChanges()
         checkRecordableKeys()
         checkNewDefaults()
+        checkFocusBindings()
         try checkShortcutListBinding()
         try checkSavedStrokes()
     } catch {
@@ -193,6 +194,24 @@ private func checkNewDefaults() {
             precondition(previous.shortcut(for: added.id) == shortcut && !previous.isCustomized(a.id))
         }
     }
+}
+
+private func checkFocusBindings() {
+    let out = DesktopCommand.focusOut
+    let parent = DesktopCommand.focusParent
+    let saved = Data("""
+    [
+      {"command":"-outline.focusOut","key":"cmd+alt+left"},
+      {"command":"outline.focusOut","key":"cmd+j","when":"canEdit"}
+    ]
+    """.utf8)
+    var keys = CommandBindings(commands: [out, parent], configurable: [out.id, parent.id], data: saved)
+    precondition(!keys.recovered && keys.encoded() == saved && keys.shortcut(for: parent.id) == nil)
+    let resolver = ShortcutResolver(keys)
+    precondition(resolver.menu[out.id] == nil && resolver.resolve(CommandStroke("j"), context: [:]) == nil)
+    precondition(resolver.resolve(CommandStroke("j"), context: ["canEdit": "true"]) == .single(out.id))
+    precondition(keys.set(out.shortcut, for: parent.id) == nil)
+    precondition(ShortcutResolver(keys).menu[parent.id] == out.shortcut && keys.reset(out.id) != nil)
 }
 
 private func checkShortcutListBinding() throws {

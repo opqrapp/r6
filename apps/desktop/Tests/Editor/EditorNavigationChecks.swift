@@ -68,10 +68,81 @@ func checkEditorNavigation() throws {
     let redone = try editor.workspaceRows()
     precondition(redone == committed && changes == [other.id, nil, branch.id, nil])
     try checkAncestorNavigation(in: editor)
+    try checkZoomHistory(in: editor)
     try checkCenteredRow()
     try checkScrollPastEnd()
     try checkPointerWhileScrolling()
     print("워크스페이스 가지 집중, 접힘 복원, 조합과 실행 취소 통과")
+}
+
+@MainActor
+private func checkZoomHistory(in editor: OutlineEditor) throws {
+    let path = ["출시", "검수", "공지문"].enumerated().map {
+        WorkspaceRow(depth: $0.offset, content: [.init(type: .text, text: $0.element)])
+    }
+    let other = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "기타")])
+    try editor.loadWorkspace(path + [other])
+    let caret = NSRange(location: editor.lines[2].start + 2, length: 0)
+    editor.setSelectedRange(caret)
+    editor.focusInRow(nil)
+    precondition(editor.focusedPath == path && editor.string == "공지문")
+    let split = OutlineEditor(frame: editor.frame)
+    split.openPane(from: editor)
+    split.focusOutRow(nil)
+    precondition(split.focusID == nil && split.selectedRange() == caret && editor.focusedPath == path)
+
+    // A sibling inserted above the path changes every local ID but no workspace ID.
+    let updated = OutlineEditor(frame: editor.frame)
+    try updated.loadWorkspace([other] + path)
+    updated.restoreAfterRefresh(from: editor, row: 3, selection: .init(updated.outline.rows[3].id, 0))
+    updated.focusOutRow(nil)
+    precondition(updated.focusID == nil && updated.workspaceRowID == path[2].id && updated.selection().start == 2)
+
+    editor.focusInRow(nil)
+    editor.focusOutRow(nil)
+    precondition(editor.focusID == nil && editor.selectedRange() == caret)
+
+    editor.focus(on: 0)
+    editor.focus(on: 2)
+    editor.focusOutRow(nil)
+    precondition(editor.focusedWorkspaceRow == path[0] && editor.workspaceRowID == path[2].id)
+    editor.focusOutRow(nil)
+    precondition(editor.focusID == nil && editor.workspaceRowID == path[0].id)
+
+    // Going up explicitly shortens the jump and replaces its return anchor.
+    editor.setSelectedRange(caret)
+    editor.focusInRow(nil)
+    editor.focusParentRow(nil)
+    precondition(editor.focusedWorkspaceRow == path[1] && editor.workspaceRowID == path[2].id)
+    editor.focusOutRow(nil)
+    precondition(editor.focusID == nil && editor.workspaceRowID == path[1].id)
+    precondition(editor.selectedRange() == NSRange(location: editor.lines[1].start, length: 0))
+    editor.focus(on: 2)
+    editor.returnToAncestor(path[1].id)
+    editor.fold(true, at: 0)
+    editor.focusOutRow(nil)
+    precondition(editor.focusID == nil && editor.workspaceRowID == path[1].id)
+    precondition(editor.string == "출시\n검수\n기타")
+    editor.expandRow(nil)
+
+    // An external visit to the same row must not inherit a previous jump.
+    editor.focus(on: 2)
+    try editor.navigate(to: path[2].id)
+    editor.focusOutRow(nil)
+    precondition(editor.focusedWorkspaceRow == path[1])
+    editor.goHome(nil)
+    precondition(editor.window?.undoManager?.canUndo == false)
+
+    editor.setSelectedRange(editor.textRange(3...3))
+    editor.focus(on: 2)
+    editor.focusOutRow(nil)
+    let start = NSRange(location: editor.lines[2].start, length: 0)
+    precondition(editor.selectedRanges == [NSValue(range: start)])
+    editor.setSelectedRange(caret)
+    editor.focusInRow(nil)
+    editor.insertText("긴급 ", replacementRange: NSRange(location: NSNotFound, length: 0))
+    editor.focusOutRow(nil)
+    precondition(editor.string == "출시\n검수\n긴급 공지문\n기타" && editor.selectedRange() == start)
 }
 
 @MainActor
