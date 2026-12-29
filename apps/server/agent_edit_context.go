@@ -30,6 +30,8 @@ func (a *agentTask) prepareEdits(input *agentInput) {
 	}
 }
 
+const truncatedRows = "{\"truncated\":true}\n"
+
 // A row becomes addressable only if the complete record fits the read budget.
 // JSON lines keep user text containing newlines separate from row references.
 func (a *agentTask) writeRow(out *strings.Builder, id string, depth int, text string) (bool, error) {
@@ -52,9 +54,8 @@ func (a *agentTask) writeRow(out *strings.Builder, id string, depth int, text st
 	if err != nil {
 		return false, err
 	}
-	const marker = "{\"truncated\":true}\n"
-	if len(line) > readBytes-out.Len()-len(marker)-1 {
-		out.WriteString(marker)
+	if len(line) > readBytes-out.Len()-len(truncatedRows)-1 {
+		out.WriteString(truncatedRows)
 		return false, nil
 	}
 	out.Write(line)

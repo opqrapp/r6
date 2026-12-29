@@ -129,7 +129,8 @@ func TestEditableRowReadBudgetAndEscaping(t *testing.T) {
 
 func TestEditableFileRequiresFullDirectRead(t *testing.T) {
 	h, a := mentionFixture(t)
-	data := []string{"본문", "텍스트\x00아님", strings.Repeat("x", readBytes+1)}
+	atLimit := strings.Repeat("x", readBytes-len("본문")) + "본문"
+	data := []string{atLimit, "텍스트\x00아님", atLimit + "x"}
 	row := line(20, 0, "선택")
 	var entries []string
 	for i, content := range data {
@@ -148,6 +149,9 @@ func TestEditableFileRequiresFullDirectRead(t *testing.T) {
 	}
 	var direct string
 	for _, resource := range in.Resources[3:] {
+		if resource.Label == "Text file: 파일2.txt" && resource.Editable {
+			t.Error("oversized linked file advertised as editable")
+		}
 		edit := []agents.Edit{{Kind: "update_file", Target: resource.Link, Text: "바꿈"}}
 		if err := task.captureEdits(edit); !errors.Is(err, agents.ErrModel) {
 			t.Fatal("accepted an unread file", resource, err)

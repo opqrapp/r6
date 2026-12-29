@@ -59,7 +59,7 @@ func TestAgentOutlineOrder(t *testing.T) {
 	for i := range 96 {
 		add(100+i, uid(23), fmt.Sprintf("a%02x1", i), "child")
 	}
-	check("start", "A\n  A1\n    A1a\n"+strings.Repeat("    child\n", 93))
+	check("start", "A\n  A1\n    A1a\n"+strings.Repeat("    child\n", 93)+"[truncated]")
 }
 
 func TestAgentReadByteLimit(t *testing.T) {
@@ -87,5 +87,51 @@ func TestAgentReadByteLimit(t *testing.T) {
 		if got, err := task.readRows(t.Context(), tx, "start"); err != nil || got != want {
 			t.Errorf("outline %d bytes: got %d, want %d, err %v", size, len(got), len(want), err)
 		}
+	}
+}
+
+func TestAgentOutlineReadLimits(t *testing.T) {
+	for _, limit := range []string{"rows", "depth"} {
+		t.Run(limit, func(t *testing.T) {
+			task, tx := agentRows(t)
+			add := func(id int, parent any, text string) {
+				t.Helper()
+				_, err := tx.Exec(`INSERT INTO rows(id,document,parent,rank,content) VALUES(?,?,?,?,?)`,
+					uid(id), task.run.Document, parent, legacyRank(int64(id)), fmt.Sprintf(`[{"type":"text","text":%q}]`, text))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			add(20, nil, "root")
+			parent, visible := 20, 96
+			if limit == "depth" {
+				visible = 17
+			}
+			for i := 1; i < visible; i++ {
+				add(20+i, uid(parent), "child")
+				if limit == "depth" {
+					parent = 20 + i
+				}
+			}
+			for _, clipped := range []bool{false, true} {
+				if clipped {
+					add(200, uid(parent), "omitted")
+				}
+				for _, resource := range []string{"branch", "start"} {
+					task.targets = nil
+					text, err := task.readRows(t.Context(), tx, resource)
+					if err != nil || strings.Count(text, "\n") != visible || strings.Contains(text, "omitted") ||
+						strings.HasSuffix(text, "[truncated]") != clipped {
+						t.Errorf("%s plain clipped=%t: %q, %v", resource, clipped, text, err)
+					}
+					task.targets = map[string]comments.Segment{"cursor": {RowID: task.cursor}}
+					text, err = task.readRows(t.Context(), tx, resource)
+					if err != nil || len(task.targets) != visible || strings.Contains(text, "omitted") ||
+						strings.HasSuffix(text, "{\"truncated\":true}\n") != clipped {
+						t.Errorf("%s edit clipped=%t: %d refs, %v", resource, clipped, len(task.targets), err)
+					}
+				}
+			}
+		})
 	}
 }
