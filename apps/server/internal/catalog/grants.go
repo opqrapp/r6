@@ -20,19 +20,22 @@ type Collaborator struct {
 	Inherited bool   `json:"inherited"`
 }
 
-// Collaborators uses an authorized source workspace, never a client-supplied
-// organization. A document roster includes the people who can open its parent.
-func (s *Store) Collaborators(ctx context.Context, source, document string) ([]Collaborator, error) {
-	rows, err := s.db.QueryContext(ctx, `WITH roster(user_id,role,inherited) AS (
-        SELECT m.user_id,`+membershipAccess+`,m.role='member' OR ?2<>''
+// A document roster includes the people who can open its parent. The scope
+// identifies the membership or invitation that currently grants access.
+const collaboratorRoster = `WITH roster(user_id,role,inherited,scope) AS (
+        SELECT m.user_id,` + membershipAccess + `,m.role='member' OR ?2<>'','org:'||m.organization_id
         FROM memberships m JOIN workspaces w ON m.organization_id=w.organization_id
         WHERE w.id=?1
         UNION ALL
-        SELECT g.user_id,g.role,g.document<>?2
+        SELECT g.user_id,g.role,g.document<>?2,'grant:'||g.id
         FROM grants g JOIN workspaces w ON w.id=g.workspace_id
         WHERE g.workspace_id=?1 AND (g.document=?2 OR g.document='')
           AND NOT EXISTS(SELECT 1 FROM memberships m WHERE m.user_id=g.user_id AND m.organization_id=w.organization_id)
-    ) SELECT u.id,`+publicEmail+`,r.role,r.inherited
+    ) `
+
+// Collaborators uses an authorized source workspace, never a client-supplied organization.
+func (s *Store) Collaborators(ctx context.Context, source, document string) ([]Collaborator, error) {
+	rows, err := s.db.QueryContext(ctx, collaboratorRoster+`SELECT u.id,`+publicEmail+`,r.role,r.inherited
         FROM roster r JOIN users u ON u.id=r.user_id
         ORDER BY r.role='owner' DESC,r.inherited DESC,2,1 LIMIT ?3`, source, document, MaxGrants+MaxMembers+1)
 	if err != nil {

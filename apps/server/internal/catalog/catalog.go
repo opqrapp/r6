@@ -114,6 +114,9 @@ func migrate(db *sql.DB) error {
 	if _, err = tx.Exec(publicRoutes); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(documentViews); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
