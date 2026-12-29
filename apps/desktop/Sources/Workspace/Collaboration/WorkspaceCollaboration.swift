@@ -62,11 +62,15 @@ final class WorkspaceCollaboration {
                     if let here = ui.snapshot(for: owner, anchored: supportsAnchors && collaborating),
                        here != last || now - lastSent >= heartbeat {
                         let revision = library.accessRevision
-                        let page = try await api.presence(here, in: workspace)
+                        // A find preview may temporarily activate even an existing tab.
+                        let active = here.activity != .idle && owner.finding.tabs == nil && owner.finding.preview == nil
+                        let request = ui.visit.request(active: active, canEdit: access?.canEdit == true, now: now)
+                        let page = try await api.presence(here, in: workspace, view: request)
                         try Task.checkCancellation()
                         supportsAnchors = page.supportsAnchors == true
-                        if owner.currentID == here.documentID {
-                            receivePresence(page, since: revision)
+                        if owner.currentID == here.documentID, owner.current?.isPrivateTab != true {
+                            if let request { ui.visit.acknowledged(request, now: now) }
+                            receivePresence(page, since: revision, requestedViews: request != nil)
                             lastSent = now
                             last = here
                         }
@@ -77,7 +81,8 @@ final class WorkspaceCollaboration {
                     }
                 } catch {
                     guard !Task.isCancelled else { return }
-                    ui.update(peers: [], in: owner)
+                    ui.visit.refreshList()
+                    ui.update(peers: [], viewers: [], in: owner)
                     if error as? AccountError == .authentication { return }
                     // A new document can be open before its first change reaches the server.
                     // Only a workspace check or the ordered change stream can revoke access.
@@ -94,11 +99,21 @@ final class WorkspaceCollaboration {
         }
     }
 
-    func receivePresence(_ page: PresencePage, since revision: UInt64) {
+    func receivePresence(_ page: PresencePage, since revision: UInt64, requestedViews: Bool = false) {
         guard let owner, let library else { return }
         // Peer locations remain useful even when a newer grant supersedes the role.
-        if revision == library.accessRevision { changeRole(page.role, inherited: page.inherited) }
-        owner.detail.presence.update(peers: page.participants, in: owner)
+        let current = revision == library.accessRevision
+        if current { changeRole(page.role, inherited: page.inherited) }
+        let ui = owner.detail.presence
+        var viewers: [DocumentViewer]?
+        if current {
+            viewers = page.viewers
+            if requestedViews && viewers == nil { viewers = [] } // Older servers ignore the header.
+        } else if requestedViews {
+            // A catalog refresh can supersede an otherwise valid response. Check again next heartbeat.
+            ui.visit.refreshList()
+        }
+        ui.update(peers: page.participants, viewers: viewers, in: owner)
         if page.seq != lastSequence, !owner.store.hasPendingWrite, let cursor = try? owner.store.syncCursor() {
             lastSequence = page.seq
             if page.seq > cursor { owner.syncUI.requestChanges() }
@@ -148,7 +163,8 @@ final class WorkspaceCollaboration {
         self.polling = nil
         guard let owner, let workspace, let api = library?.api else { return }
         let id = owner.detail.presence.clientID
-        owner.detail.presence.update(peers: [], in: owner)
+        owner.detail.presence.visit.refreshList()
+        owner.detail.presence.update(peers: [], viewers: [], in: owner)
         // A failed goodbye is covered by the server lease timeout.
         Task {
             await polling.value

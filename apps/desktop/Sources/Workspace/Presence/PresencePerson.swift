@@ -1,17 +1,6 @@
 import AppKit
 
-struct PresencePerson: Equatable {
-    let clientID: String
-    let userID: String
-    let email: String
-    let role: String?
-
-    var name: String {
-        let local = email.prefix { $0 != "@" }
-        return String((local.isEmpty ? email[...] : local).prefix(22))
-    }
-
-    var initial: String { String(name.prefix(1)).uppercased() }
+extension PresencePerson {
     var roleTitle: String { role.flatMap(CollaborationRole.init(rawValue:))?.title ?? "참여자" }
     private static let palette = [0x2563D7, 0xAD328F, 0x027D65, 0x8143C3, 0xB95110, 0x006F9F,
                                   0xC33550, 0x497820, 0x5849C0, 0x965277, 0x167472, 0xA34460]
@@ -67,6 +56,15 @@ extension PresencePeer {
 }
 
 extension WorkspacePresence {
+    func tooltip(for badge: PresenceBadge) -> String {
+        let person = badge.person
+        let duplicate = account?.name == person.name || badges.contains {
+            $0.person.userID != person.userID && $0.person.name == person.name
+        }
+        let label = person.userID == account?.userID ? "내 다른 창" : (duplicate ? person.email : person.name)
+        return badge.tooltip(name: label)
+    }
+
     func memberColors() -> [String: NSColor] {
         var result = [String: NSColor]()
         if let account { result[account.userID] = color(for: clientID) }

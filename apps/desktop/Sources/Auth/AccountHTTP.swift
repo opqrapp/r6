@@ -66,7 +66,8 @@ enum AccountHTTP {
     }
 
     static func send(_ method: String, server: String, path: String, token: String? = nil,
-                     query: [URLQueryItem] = [], body: Data? = nil) async throws -> Data {
+                     query: [URLQueryItem] = [], body: Data? = nil,
+                     view: DocumentViewRequest? = nil) async throws -> Data {
         try Task.checkCancellation()
         guard AppChannel.current.allows(server: server), let base = URL(string: server) else {
             throw AccountError.invalid
@@ -74,6 +75,7 @@ enum AccountHTTP {
         let url = base.appending(path: "v1/" + path)
         var request = URLRequest(url: query.isEmpty ? url : url.appending(queryItems: query))
         request.httpMethod = method
+        if let view { request.setValue(view.rawValue, forHTTPHeaderField: "X-R6-View") }
         // Older clients only understand admin and guest in the profile.
         if path == "me" { request.setValue("1", forHTTPHeaderField: "X-R6-Organization-Roles") }
         if let profile = WorktreeProfile.current {

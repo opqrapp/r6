@@ -31,11 +31,6 @@ struct PresenceLocation: Codable, Equatable, Sendable {
 
     var hasSelection: Bool { outline || rowID != endRowID || offset != endOffset }
 
-    func sameBadge(as other: PresenceLocation) -> Bool {
-        activity == other.activity && viewport == other.viewport && rowID == other.rowID
-            && endRowID == other.endRowID && pointerRowID == other.pointerRowID && hasSelection == other.hasSelection
-    }
-
     var valid: Bool {
         let offsets = 0...SyncOperation.maxBytes
         let ids = [clientID, documentID, rowID, endRowID, viewport, pointerRowID].compactMap { $0 }
