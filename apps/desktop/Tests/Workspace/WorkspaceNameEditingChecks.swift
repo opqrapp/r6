@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 func checkEntryNameEditing(_ directory: URL) async throws {
     try checkSaveBeforeCreating(directory)
+    try checkDraftEntryEditing(directory)
     let store = try WorkspaceStore(url: directory.appendingPathComponent("인라인.r6workspace"), create: true)
     defer { clearNavigationHistory(store) }
     let folder = try store.create(.folder, name: "회의", parent: nil)

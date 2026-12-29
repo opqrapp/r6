@@ -3,9 +3,12 @@ package main
 import (
 	"encoding/json/v2"
 	"errors"
+	"math"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode"
 
 	"r6/server/internal/privatetabs"
 )
@@ -29,6 +32,17 @@ func (in *tabRequest) read(w http.ResponseWriter, r *http.Request) bool {
 		if !uuid.MatchString(in.views.ClientID) || in.views.Open == nil || len(in.views.Open) > privatetabs.MaxTabs {
 			fault(w, errInvalid)
 			return false
+		}
+		if folder := in.views.Folder; folder != nil {
+			if !uuid.MatchString(folder.ID) || (folder.Parent != "" && (!uuid.MatchString(folder.Parent) || folder.Parent == folder.ID)) ||
+				folder.Revision < 0 || folder.Revision == math.MaxInt64 ||
+				strings.TrimSpace(folder.Name) == "" || len(folder.Name) > 1024 || folder.Name == "." || folder.Name == ".." ||
+				strings.ContainsAny(folder.Name, "/\\") || strings.IndexFunc(folder.Name, func(r rune) bool {
+				return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+			}) >= 0 {
+				fault(w, errInvalid)
+				return false
+			}
 		}
 		for _, id := range in.views.Open {
 			if !uuid.MatchString(id) {

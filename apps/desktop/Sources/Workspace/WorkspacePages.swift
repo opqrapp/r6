@@ -2,7 +2,8 @@ import AppKit
 
 extension WorkspaceWindow {
     func configurePageCommand(in view: OutlineEditor, space: PaneWorkspace) {
-        guard view.documentSession?.isPrivateTab != true, space.access?.canOrganize != false else {
+        guard let session = view.documentSession, !session.isPrivateTab || space.draft(session.id) != nil,
+              space.access?.canOrganize != false else {
             view.onCreatePage = nil
             return
         }
@@ -30,6 +31,7 @@ extension WorkspaceWindow {
 
     func createPage(named name: String, replacing range: NSRange) throws {
         guard canOrganize, !importing, let source = activeEntry, let session = current,
+              !session.privateActionPending, session.isPrivateTab == source.isPrivateEntry,
               let editor, editor.canFollow, editor.isEditable, let content = editor.workspace,
               let length = editor.textStorage?.length, (0..<length).contains(range.location),
               range.length > 0, range.length <= length - range.location else {
@@ -44,19 +46,26 @@ extension WorkspaceWindow {
         guard name.count <= 255, !name.contains(where: \.isNewline) else {
             throw WorkspaceIssue("제목은 한 줄로 255자 이내로 입력해 주세요.")
         }
-        try WorkspaceStore.validateName(name, parent: source.parent, in: entries)
-        let page = WorkspaceEntry(id: UUID().uuidString, parent: source.parent, name: name,
-                                  kind: .document, revision: 1)
+        let items = try store.explorerEntries()
+        guard items.contains(where: {
+            $0.id == source.id && $0.parent == source.parent && $0.isPrivateEntry == source.isPrivateEntry
+        }) else { throw WorkspaceIssue("원본 문서의 위치가 바뀌었습니다. 다시 선택해 주세요.") }
+        try WorkspaceStore.validateName(name, parent: source.parent, in: items)
+        // The private store keeps its parent metadata separately from the document rows.
+        let page = WorkspaceEntry(id: UUID().uuidString, parent: source.isPrivateEntry ? nil : source.parent,
+                                  name: name, kind: .document, revision: 1,
+                                  visibility: source.isPrivateEntry ? .draft : .workspace)
         try content.withPageLink(to: page.id) { token in
             let tree = try editor.outline.copying()
             try tree.setText(row.text.replacingCharacters(in: command, with: token), at: line.row)
             let caret = OutlineEditor.Selection(row.id, local.location + token.utf16.count)
-            try session.linkPage(page, in: store, tree: tree, row: line.row, caret: caret)
+            try session.linkPage(page, in: editingStore, tree: tree, row: line.row, caret: caret)
         }
         saves.cancel(source.id)
         didSave(session)
         // The link and title have already committed. Opening the page must not offer to submit again.
         editor.inlinePanel?.close(refocus: false)
+        if source.isPrivateEntry { space.privateTabUpdates() }
         do {
             try openDocument(page.id)
             let caret = NSRange(location: name.utf16.count, length: 0)

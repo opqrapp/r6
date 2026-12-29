@@ -21,7 +21,9 @@ func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
         guard session.api == api, session.api?.googleProfile == google, session.hasOpenEditors?() == true,
               first.detail.account.badge?.name == "이하늘", first.detail.account.badge?.initial == "이",
               first.detail.account.photo == nil,
-              first.store.name == "나의 워크스페이스", first.activeEntry?.name == "제목 없음",
+              first.store.name == "내 작업 공간", first.activeEntry?.name == "제목 없음",
+              first.space.draftEntries.count == 1, let folder = first.space.draftEntries.first,
+              folder.kind == .folder, folder.parent == nil, folder.name == "초안",
               let documentID = first.currentID, let editor = first.editor, editor.string.isEmpty,
               first.window?.firstResponder === editor,
               let binding = try WorkspaceStore.connection(at: first.store.url),
@@ -47,6 +49,7 @@ func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
         }
         let restored = try await waitForPersonalWindow()
         guard restored.store.url == first.store.url, restored.store.id == first.store.id,
+              restored.space.draftEntries.map(\.id) == [folder.id],
               try WorkspaceStore.connection(at: restored.store.url) == binding,
               restored.currentID == documentID, let reopened = restored.editor,
               reopened.string == text, reopened.selectedRange() == caret, restored.window?.firstResponder === reopened else {

@@ -109,7 +109,9 @@ extension WorkspaceLibrary {
         return try store.db.transaction(write: false) {
             guard store.url.path == copy.path, store.id == copy.localID,
                   try WorkspaceStore.readBinding(store.db) == binding else { throw WorkspaceStoreError.conflict }
-            return try store.entries()
+            let entries = try store.entries()
+            guard copy.isRecovery != true, copy.organizationID == profile.personalOrganizationID else { return entries }
+            return try entries + store.draftEntries(among: entries)
         }
     }
 }

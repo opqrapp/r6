@@ -30,7 +30,7 @@ extension WorkspaceApplication {
                     throw WorkspaceIssue("탭을 닫은 뒤 새 문서를 만들어 주세요.")
                 }
                 try owner.saveCurrent()
-                let added = try space.store.create(.document, name: name, parent: edit.parent)
+                let added = try space.createExplorerDocument(name: name, parent: edit.parent)
                 owner.sidebar.finishEditing(draft)
                 do { try openTab(added.id, in: space, from: owner, preview: false, library: library) }
                 catch { owner.showError(error) }
@@ -46,7 +46,7 @@ extension WorkspaceApplication {
             try target.commitName(edit, name: name) { owner.sidebar.finishEditing(draft) }
             if target !== owner {
                 owner.previews.collapse(latest)
-                owner.sidebar.setPreview(target.entries, for: choice.id)
+                owner.sidebar.setPreview(target.space.explorerEntries, for: choice.id)
                 target.window?.makeKeyAndOrderFront(nil)
             }
             updateExplorers(library)

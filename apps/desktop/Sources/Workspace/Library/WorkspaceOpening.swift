@@ -7,6 +7,27 @@ struct OpenWorkspace {
 }
 
 extension WorkspaceLibrary {
+    var personalDefault: WorkspaceChoice? {
+        choices.first {
+            $0.isDefault && $0.organizationID == profile.personalOrganizationID &&
+                $0.copy?.isRecovery != true && ($0.remote != nil || $0.copy?.remoteID != nil)
+        }
+    }
+
+    func installDefaultCopy(_ remote: AccountWorkspace) async throws -> OpenWorkspace {
+        let target = try binding(for: remote)
+        let url = try destination(remote.name)
+        if target.account?.localOnly == true {
+            let store = try WorkspaceStore(url: url, create: true)
+            _ = try store.create(.document, name: "제목 없음", parent: nil)
+            try store.enableSync(server: api.server, workspace: remote.id, publish: true, account: target.account)
+        } else {
+            guard remote.published else { throw AccountError.invalid }
+            try await SyncDownload.save(SyncEndpoint(api: api, binding: target), to: url)
+        }
+        return try await open(url, asDefault: remote, confirm: { _ in true })
+    }
+
     nonisolated static func isValidName(_ name: String) -> Bool {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         // A combining mark can join a separator into a single Swift Character.
@@ -20,6 +41,16 @@ extension WorkspaceLibrary {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.isValidName(title), profile.managedOrganization(organizationID) != nil else {
             throw WorkspaceStoreError.invalidEntry
+        }
+        // Opening a file or a shared link can bypass the usual first-login window.
+        if !profile.personalOrganizationID.isEmpty, personalDefault == nil {
+            let primary = try await openDefault()
+            try Task.checkCancellation()
+            guard profile.managedOrganization(organizationID) != nil else { throw AccountError.notFound }
+            if organizationID == profile.personalOrganizationID, personalDefault?.name.workspaceNameKey == title.workspaceNameKey {
+                guard source == nil else { throw WorkspaceStoreError.conflict }
+                return primary
+            }
         }
         let url = try destination(title)
         let store: WorkspaceStore
@@ -92,6 +123,7 @@ extension WorkspaceLibrary {
         let known = copies.first { $0.path == url.path && $0.remoteID == existing.workspace }
         var title = remoteDefault?.name ?? known?.name
         var access = remoteDefault?.access ?? known?.access
+        var isDefault = remoteDefault != nil || known?.isDefault == true
         // A download can finish after reconnecting, before the catalog notices.
         let downloaded = downloadedAsRecovery != nil
         let target: SyncBinding
@@ -109,6 +141,7 @@ extension WorkspaceLibrary {
             target = try binding(for: remote)
             title = remote.name
             access = remote.access
+            isDefault = remote.isDefault ?? isDefault
             if existing.account == nil {
                 guard remote.published, remote.canMigrateLocalV2 else {
                     throw WorkspaceIssue("이 사본의 이전 계정을 확인할 수 없습니다. 미전송 편집은 보존됩니다.")
@@ -138,10 +171,15 @@ extension WorkspaceLibrary {
         let recovery = downloadedAsRecovery ?? known?.isRecovery ?? copies.contains {
             $0.remoteID == existing.workspace && $0.path != url.path && $0.isRecovery != true
         }
+        isDefault = isDefault && !recovery && account.organizationID == profile.personalOrganizationID
+        if isDefault {
+            guard account.documentID == nil, access == nil || access?.role == .owner else { throw AccountError.notFound }
+            try store.prepareDraftFolder()
+        }
         try remember(WorkspaceCopy(name: title ?? store.name, path: store.url.path, localID: store.id,
                                    organizationID: account.organizationID, requestID: known?.requestID ?? UUID().uuidString,
-                                   remoteID: existing.workspace, isDefault: remoteDefault == nil ? known?.isDefault : true,
-                                   isRecovery: remoteDefault == nil ? recovery : false, access: access))
+                                   remoteID: existing.workspace, isDefault: isDefault ? true : nil,
+                                   isRecovery: recovery, access: access))
         return OpenWorkspace(store: store, lease: lease, binding: target)
     }
 }

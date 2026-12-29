@@ -35,7 +35,7 @@ extension WorkspacePaneView {
                 else if session.dirty { title += "저장 대기 · " }
                 title += owner.panePath(id)
                 add(menu, title, .selectTab(id), selected: id == group.active)
-                if session.isPrivateTab { menu.items.last?.image = PrivateTabIcon.image }
+                if content.visibility == .draft { menu.items.last?.image = PrivateTabIcon.image }
             }
         }
         return menu
@@ -56,10 +56,12 @@ extension WorkspacePaneView {
         }
         let title = menu.addItem(withTitle: owner.panePath(group.active), action: nil, keyEquivalent: "")
         menu.addItem(.separator())
-        if owner.current?.isPrivateTab == true {
+        if owner.panes.contents[group.active]?.visibility == .draft {
             title.image = PrivateTabIcon.image
-            command("저장…", symbol: "square.and.arrow.down", action: #selector(owner.saveWorkspace(_:)))
-        } else {
+            command(owner.activeEntry == nil ? "저장…" : "저장", symbol: "square.and.arrow.down",
+                    action: #selector(owner.saveWorkspace(_:)))
+        }
+        if owner.current?.isPrivateTab != true || owner.activeEntry != nil {
             let pinned = owner.currentTarget.map(owner.navigation.pins.contains) == true
             command(pinned ? "즐겨찾기에서 제거" : "즐겨찾기에 추가",
                     symbol: pinned ? "star.fill" : "star", action: #selector(owner.toggleCurrentPin(_:)))

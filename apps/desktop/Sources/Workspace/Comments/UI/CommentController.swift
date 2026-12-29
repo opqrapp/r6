@@ -74,12 +74,12 @@ final class CommentController: NSObject {
     }
 
     func showDocument() {
-        let switched = drafts.workspace != owner.store.id
+        let switched = panes.switchLog(to: comments) || drafts.workspace != owner.store.id
         if switched || document != owner.currentID || activeTab != owner.paneLayout.activeTab?.id {
             panes.remember(activeTab, panel: panel, screen: screen)
             if switched {
                 inbox.update(threads: [], names: [:], error: nil)
-                threads = owner.space.sync.commentThreads
+                threads = owner.space.cachedThreads(privateTab: owner.current?.isPrivateTab == true)
             }
             hide()
             activeTab = owner.paneLayout.activeTab?.id
@@ -149,7 +149,7 @@ final class CommentController: NSObject {
             changes = .all
             readError = error.localizedDescription
         }
-        owner.space.sync.publishThreads(threads)
+        owner.space.publishThreads(threads, privateTab: owner.current?.isPrivateTab == true)
         if let id = screen.threadID, readError == nil, !screen.hasTarget(in: threads.first { $0.id == id }) {
             if isPopupOpen { hide() }
             drafts.show(.list)

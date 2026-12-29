@@ -94,13 +94,14 @@ struct CommentStore {
         }
     }
 
-    func write(_ operation: CommentOperation, author: CommentMember) throws {
+    @discardableResult
+    func write(_ operation: CommentOperation, author: CommentMember) throws -> Int64? {
         try operation.validate()
         try checkScope(operation)
         guard author.userID == userID, author.isValid, isLocal || binding?.account != nil else {
             throw SyncFailure.authentication
         }
-        try db.transaction {
+        return try db.transaction {
             try ensureCurrent()
             if let anchor = operation.anchor {
                 for segment in anchor.segments {
@@ -118,6 +119,11 @@ struct CommentStore {
             try install()
             let event = CommentEvent(operation: operation, author: author)
             try insert(event, delivery: isLocal ? .sent : .pending)
+            guard isLocal, try store.isPrivateRepository else { return nil }
+            guard let revision = try store.privateRevision(operation.documentID) else {
+                throw WorkspaceStoreError.invalidEntry
+            }
+            return try store.advance(operation.documentID, revision)
         }
     }
 
@@ -279,5 +285,40 @@ struct CommentStore {
             }
             guard db.changed() else { throw WorkspaceStoreError.conflict }
         }
+    }
+}
+
+extension CommentStore {
+    func draftComments(_ document: String) throws -> [DraftComment]? {
+        guard try store.isPrivateRepository, try installed() else { return nil }
+        let result = try db.query("SELECT event FROM comment_log WHERE scope=? AND document=? ORDER BY rowid",
+                                  [scope, document]) { row in
+            let event = try JSONDecoder().decode(CommentEvent.self, from: Data(row.string(0).utf8))
+            guard event.authorID == userID, event.operation.documentID == document else { throw SyncFailure.invalid }
+            return DraftComment(operation: event.operation, createdAt: event.createdAt)
+        }
+        return result.isEmpty ? nil : result
+    }
+
+    func removeDraftComments(_ document: String) throws {
+        guard try store.isPrivateRepository, try installed() else { return }
+        try db.run("DELETE FROM comment_log WHERE scope=? AND document=?", [scope, document])
+    }
+
+    func installDraftComments(_ comments: [DraftComment]?, in document: String) throws {
+        guard try store.isPrivateRepository, isLocal else { throw SyncFailure.invalid }
+        try removeDraftComments(document)
+        guard let comments else { return }
+        try install()
+        let author = CommentMember(userID: userID, email: "")
+        for comment in comments {
+            let operation = comment.operation
+            try operation.validate()
+            guard operation.documentID == document, operation.mentions.isEmpty else { throw SyncFailure.invalid }
+            let event = CommentEvent(operation: operation, author: author, createdAt: comment.createdAt)
+            try insert(event, delivery: .sent)
+        }
+        // Reject missing threads or reply targets before committing the new snapshot.
+        _ = try threads(documentID: document)
     }
 }

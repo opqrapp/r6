@@ -25,11 +25,15 @@ extension WorkspaceApplication {
         }
         let opened = try await library.openChoice(latest)
         try requireCurrent(library)
-        guard !openSpaces.contains(where: { $0.store.id == opened.store.id }),
-              opened.binding.account?.organizationID == latest.organizationID,
+        guard opened.binding.account?.organizationID == latest.organizationID,
               latest.copy?.remoteID == nil || opened.binding.workspace == latest.id else {
             throw WorkspaceStoreError.conflict
         }
+        return try documentSpace(opened, library: library)
+    }
+
+    func documentSpace(_ opened: OpenWorkspace, library: WorkspaceLibrary) throws -> PaneWorkspace {
+        guard !openSpaces.contains(where: { $0.store.id == opened.store.id }) else { throw WorkspaceStoreError.conflict }
         let name = library.displayName(for: opened.store.url) ?? opened.store.name
         let space = PaneWorkspace(opened, name: name)
         space.publish(try opened.store.entries())

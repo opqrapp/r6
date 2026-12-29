@@ -13,11 +13,15 @@ enum PrivateTabAction: String, Codable {
 }
 
 extension SyncEndpoint {
-    private struct ListedTabs: Decodable { let tabs: [PrivateTabHead] }
+    struct ListedTabs: Decodable, Sendable {
+        let tabs: [PrivateTabHead]
+        let folder: DraftFolder?
+    }
 
     private struct Presence: Encodable {
         let clientID: String
         let open: [String]
+        let folder: DraftFolder?
     }
 
     private struct Mutation: Encodable {
@@ -56,16 +60,21 @@ extension SyncEndpoint {
     }
 
     func privateTabIndex(clientID: String, open: [String]) async throws -> [PrivateTabHead] {
-        guard open.count <= 256 else { throw SyncFailure.size }
-        let post = try privatePost("private-tabs", Presence(clientID: clientID, open: open))
+        try await privateTabListing(clientID: clientID, open: open, folder: nil).tabs
+    }
+
+    func privateTabListing(clientID: String, open: [String], folder: DraftFolder?) async throws -> ListedTabs {
+        guard open.count <= WorkspaceStore.maxPrivateTabs else { throw SyncFailure.size }
+        let post = try privatePost("private-tabs", Presence(clientID: clientID, open: open, folder: folder))
         let result: ListedTabs = try await privateResponse(post, maximum: 128 << 10)
         var ids = Set<String>()
-        guard result.tabs.count <= 256 else { throw SyncFailure.invalid }
+        guard result.tabs.count <= WorkspaceStore.maxPrivateTabs else { throw SyncFailure.invalid }
         for item in result.tabs {
             guard UUID(uuidString: item.id)?.uuidString == item.id, ids.insert(item.id).inserted,
                   item.revision > 0, !item.sealedByMe || item.sealed else { throw SyncFailure.invalid }
         }
-        return result.tabs
+        try result.folder?.validate()
+        return result
     }
 
     func privateTabContent(_ id: String) async throws -> PrivateTabContent {

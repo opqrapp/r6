@@ -32,7 +32,7 @@ func TestPersonalWorkspaceConcurrentCreation(t *testing.T) {
 	}
 	first := defaultResult(t, <-responses)
 	second := defaultResult(t, <-responses)
-	if first != second || !first.Published || first.Name != "나의 워크스페이스" || first.OrganizationID != a.PersonalOrganizationID || first.ID == ws || first.ID == other {
+	if first != second || !first.Published || first.Name != "내 작업 공간" || first.OrganizationID != a.PersonalOrganizationID || first.ID == ws || first.ID == other {
 		t.Fatalf("wrong default: %+v / %+v", first, second)
 	}
 	var count int
@@ -93,9 +93,10 @@ func TestPersonalWorkspaceReusesFirstPublished(t *testing.T) {
 	b := login(t, h, "b", otherToken)
 	db := fixtureDB(t, h)
 	sqlExec(t, db, "INSERT INTO memberships VALUES(?,?,'admin')", b.UserID, a.PersonalOrganizationID)
+	sqlExec(t, db, "UPDATE workspaces SET name=? WHERE id=?", "나의 워크스페이스", other)
 	path := strings.Replace(changes, ws, other, 1)
 	expect(t, call(h, "POST", path, strings.ReplaceAll(seed, ws, other)), 200)
-	if got := defaultResult(t, call(h, "POST", defaultPath, "")); got.ID != other || !got.Published {
+	if got := defaultResult(t, call(h, "POST", defaultPath, "")); got.ID != other || !got.Published || got.Name != "나의 워크스페이스" {
 		t.Fatal(got)
 	}
 	if len(events(t, h, 0).Events) != 0 {
@@ -140,7 +141,7 @@ func TestLocalDefaultDoesNotPublish(t *testing.T) {
 	b := login(t, h, "b", otherToken)
 	first := defaultResult(t, requestAs(local, otherToken, "POST", defaultPath, ""))
 	second := defaultResult(t, requestAs(local, otherToken, "POST", defaultPath, ""))
-	if first != second || first.Published || first.OrganizationID != b.PersonalOrganizationID {
+	if first != second || first.Published || first.Name != "내 작업 공간" || first.OrganizationID != b.PersonalOrganizationID {
 		t.Fatalf("invalid local default %+v / %+v", first, second)
 	}
 	expect(t, requestAs(local, otherToken, "GET", spaces+"/"+first.ID+"/changes", ""), 404)

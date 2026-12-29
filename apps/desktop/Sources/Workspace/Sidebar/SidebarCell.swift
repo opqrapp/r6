@@ -136,12 +136,14 @@ class SidebarCell: NSTableCellView {
             else if type?.conforms(to: .audio) == true { symbol = "waveform" }
             else { symbol = "doc" }
         }
-        imageView?.image = Self.icon(symbol)
+        imageView?.image = entry.isDraft && entry.kind == .document ? PrivateTabIcon.image : Self.icon(symbol)
         imageView?.contentTintColor = current ? .padoInk : .padoSecondary
         textField?.stringValue = entry.name
         textField?.lineBreakMode = .byTruncatingTail
         textField?.font = .r6Font(ofSize: 13, weight: current ? .semibold : .regular)
-        toolTip = entry.name
-        setAccessibilityLabel(current ? "\(entry.name), 현재 문서" : entry.name)
+        let help = entry.kind == .document ? PrivateTabIcon.help(for: entry.visibility) : nil
+        let label = [entry.name, help].compactMap { $0 }.joined(separator: " · ")
+        toolTip = label
+        setAccessibilityLabel(current ? "\(label), 현재 문서" : label)
     }
 }

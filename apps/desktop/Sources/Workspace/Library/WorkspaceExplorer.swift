@@ -237,7 +237,7 @@ private extension WorkspaceWindow {
         guard remoteID == choice.id, panel.activeOrganizationID == choice.organizationID,
               !importing, window?.attachedSheet == nil else { NSSound.beep(); return }
         if let entry {
-            guard let current = entries.first(where: { $0.id == entry.id && $0.kind == entry.kind }) else {
+            guard let current = space.explorerEntries.first(where: { $0.id == entry.id && $0.kind == entry.kind }) else {
                 showError(WorkspaceIssue("선택한 항목을 찾을 수 없습니다. 탐색기를 새로 고쳐 주세요."))
                 return
             }

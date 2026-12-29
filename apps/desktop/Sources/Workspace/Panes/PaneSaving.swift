@@ -85,9 +85,12 @@ extension WorkspaceWindow {
         } else if current.dirty {
             let symbol = saves.delayed.contains(current.id) ? "clock" : "internaldrive"
             status.show("저장 대기 중", symbol: symbol, for: current, name: name, help: "지금 저장 (⌘S)")
-        } else if current.isPrivateTab {
+        } else if current.isPrivateTab && activeEntry == nil {
             status.show("나만 볼 수 있음", symbol: "internaldrive", for: current, name: name,
                         help: "워크스페이스 최상위에 저장… (⌘S)")
+        } else if current.isPrivateTab && activeEntry?.isDraft == true {
+            status.show("초안 자동 저장됨", symbol: "internaldrive", for: current, name: name,
+                        help: "나만 보는 일반 문서로 저장 (⌘S)")
         } else if canEdit {
             status.show("이 Mac에 저장됨", symbol: "internaldrive", for: current, name: name, help: "지금 저장 (⌘S)")
         } else {

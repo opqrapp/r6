@@ -76,7 +76,7 @@ macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
 
 ### 기본 워크스페이스
 
-[서버](../apps/server/default.go)는 기본 공간 전용 등록 요청 ID와 동일한 초기 작업을 사용해 동시 요청과 재시도에도 ‘나의 워크스페이스’와 ‘제목 없음’이 한 번만 생성되도록 한다. 다른 미게시 공간은 그대로 보존한다. [앱](../apps/desktop/Sources/Workspace/Library/WorkspaceLibrary.swift)은 확인된 기본 사본을 다시 열거나 처음 쓰는 기기에 내려받는다. 네트워크 오류가 발생해도 새 공간을 임의로 만들지 않는다.
+[서버](../apps/server/default.go)는 기본 공간 전용 등록 요청 ID와 동일한 초기 작업을 사용해 동시 요청과 재시도에도 ‘내 작업 공간’과 ‘제목 없음’이 한 번만 생성되도록 한다. 다른 미게시 공간은 그대로 보존한다. [앱](../apps/desktop/Sources/Workspace/Library/WorkspaceLibrary.swift)은 확인된 기본 사본을 다시 열거나 처음 쓰는 기기에 내려받는다. 네트워크 오류가 발생해도 새 공간을 임의로 만들지 않는다.
 
 ### 기존 자료 가져오기와 동기화 순서
 

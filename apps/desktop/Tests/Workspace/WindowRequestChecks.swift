@@ -84,6 +84,20 @@ private func checkCrossWindowTabs(_ app: WorkspaceApplication, from home: Worksp
     }
     home.performPaneAction(.closeTab(preview))
     guard home.paneLayout == before, app.windows.count == 2 else { throw SyncFailure.invalid }
+
+    let otherStore = other.store
+    let pane = other.paneLayout.activePane
+    other.paneView.tabBar.addDocument.performClick(nil)
+    await app.operation?.value
+    guard home.paneLayout == before, other.paneLayout.activePane == pane,
+          other.paneLayout.tabIDs.first == otherTab, other.space === home.space,
+          let id = other.currentID, other.current?.isPrivateTab == true,
+          let draft = other.space.draft(id), let folder = draft.parent.flatMap(other.space.draft),
+          folder.kind == .folder, folder.name == "초안", other.sidebar.selection?.id == id,
+          other.window?.firstResponder === other.editor, try otherStore.existingPrivateTabStore()?.privateRevision(id) == nil else {
+        throw WorkspaceIssue("다른 창에서 생성한 초안이 현재 패널과 개인 기본 공간에 열리지 않았습니다.")
+    }
+    other.activateTab(otherTab)
 }
 
 @MainActor

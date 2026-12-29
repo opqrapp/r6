@@ -29,12 +29,17 @@ extension String {
 
 struct WorkspaceEntry: Equatable {
     enum Kind: String { case folder, document, file }
+    enum Visibility: Sendable { case workspace, draft, personal }
     let id: String
     let parent: String?
     var name: String
     let kind: Kind
     var revision: Int64 = 0
     var assetID: String? = nil
+    // Both drafts and saved personal documents use the owner's private store.
+    var visibility: Visibility = .workspace
+    var isPrivateEntry: Bool { visibility != .workspace }
+    var isDraft: Bool { visibility == .draft }
 }
 
 struct WorkspacePart: Codable, Equatable {
@@ -90,7 +95,7 @@ struct WorkspaceSnapshot {
 }
 
 enum WorkspaceAction {
-    case newDocument, newFolder, addFile, importOutline
+    case newDocument, newFolder, addFile, importOutline, deleteDraftFolder
     case open, keepOpen, togglePin, rename, move, replaceFile, attach, link
 
     var opensEntry: Bool { self == .open || self == .keepOpen }

@@ -21,6 +21,7 @@ final class PrivateTabSync {
     private var generation = UUID()
     private var sleeping = false
     private var requested = false
+    private var supportsFolders = true
     private var active = Set<String>()
     private var commands = Set<String>()
     private var oversized: [String: Int64] = [:]
@@ -38,6 +39,7 @@ final class PrivateTabSync {
         task?.cancel()
         task = nil
         generation = UUID()
+        supportsFolders = true
         endpoint = nil
         requested = false
         sleeping = false
@@ -53,6 +55,38 @@ final class PrivateTabSync {
         }
         task?.cancel()
         schedule(after: .zero)
+    }
+
+    // Capture before detach. Once stop() cancels the poll, let its request settle before
+    // rereading the ledger. A switch must not start a second poll or pull unrelated drafts.
+    func pendingUpload() throws -> (@MainActor () async throws -> Void)? {
+        guard let space = owner, let endpoint, let store = try space.store.existingPrivateTabStore() else { return nil }
+        guard try store.draftFolder()?.pending == true
+                || store.privateTabVersions().values.contains(where: \.pendingClose)
+                || !store.pendingSavedDocuments().isEmpty else { return nil }
+        return { [self, task] in
+            await task?.value
+            try Task.checkCancellation()
+            guard self.endpoint == nil, active.isEmpty, commands.isEmpty else { throw SyncFailure.busy }
+            let transfer = try replica(space, endpoint)
+            for (id, version) in try transfer.store.privateTabVersions() where version.pendingClose {
+                try transfer.check()
+                try await transfer.flush(id, version: version)
+            }
+            try transfer.check()
+            if try transfer.store.draftFolder()?.pending == true {
+                _ = try await refreshIndex(transfer, space: space)
+            }
+            for item in try transfer.store.pendingSavedDocuments() {
+                try transfer.check()
+                _ = try await transfer.push(item.id, local: item.revision)
+            }
+        }
+    }
+
+    // The folder transaction runs without suspension on the same actor as transfers.
+    func requireIdle(_ ids: Set<String>) throws {
+        guard active.isDisjoint(with: ids), commands.isDisjoint(with: ids) else { throw SyncFailure.busy }
     }
 
     private func schedule(after delay: Duration) {
@@ -114,7 +148,7 @@ final class PrivateTabSync {
     func synchronize() async throws {
         guard let space = owner, let endpoint else { throw PrivateTabSyncError.unavailable }
         let transfer = try replica(space, endpoint)
-        let list = try await endpoint.privateTabIndex(clientID: transfer.client, open: openIDs(space))
+        let list = try await refreshIndex(transfer, space: space)
         try transfer.check()
         let heads = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
         let entries = try transfer.store.entries()
@@ -143,6 +177,28 @@ final class PrivateTabSync {
         }
         if let failure { throw failure }
         if !oversized.isEmpty { throw SyncFailure.size }
+    }
+
+    private func refreshIndex(_ transfer: PrivateTabTransfer, space: PaneWorkspace) async throws -> [PrivateTabHead] {
+        let open = openIDs(space)
+        let current = try transfer.store.draftFolder()
+        let update = supportsFolders && current?.pending == true ? current : nil
+        let index: SyncEndpoint.ListedTabs
+        do {
+            index = try await transfer.endpoint.privateTabListing(clientID: transfer.client, open: open, folder: update)
+        } catch SyncFailure.rejected(400) where update != nil {
+            // An older server rejects unknown request fields. Keep the pending folder and sync documents.
+            try transfer.check()
+            supportsFolders = false
+            return try await transfer.endpoint.privateTabIndex(clientID: transfer.client, open: open)
+        }
+        try transfer.check()
+        if let current, let remote = index.folder, remote.revision > current.revision,
+           try space.store.acceptDraftFolder(remote, replacing: current) {
+            space.privateTabUpdates()
+            if try transfer.store.draftFolder()?.pending == true { requested = true }
+        }
+        return index.tabs
     }
 
     private func replica(_ space: PaneWorkspace, _ endpoint: SyncEndpoint) throws -> PrivateTabTransfer {
@@ -181,10 +237,12 @@ final class PrivateTabSync {
         try await transfer.pull(id)
     }
 
-    func close(_ id: String, force: Bool = false) async throws {
+    func close(_ id: String, force: Bool = false, expecting revision: Int64? = nil) async throws {
         let space = try await claim(id)
         defer { commands.remove(id); wake() }
         let store = try space.store.privateTabStore()
+        if let revision, try store.privateRevision(id) != revision { throw PrivateTabSyncError.changed }
+        guard try !store.savedDocumentIDs().contains(id) else { throw PrivateTabSyncError.changed }
         guard try space.store.syncBinding() != nil else { return try store.removePrivateTab(id) }
         guard let endpoint else {
             guard force else { throw PrivateTabSyncError.confirmationRequired }

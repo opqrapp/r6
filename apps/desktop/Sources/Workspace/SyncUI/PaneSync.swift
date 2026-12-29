@@ -31,7 +31,9 @@ final class PaneSync {
         comments.open(space.store)
         comments.onChange = { [weak space] change in
             guard let space else { return }
-            for peer in space.selectedWindows { peer.commentUI.commentsChanged(change) }
+            for peer in space.selectedWindows where peer.current?.isPrivateTab != true {
+                peer.commentUI.commentsChanged(change)
+            }
             guard change != .status else { return }
             space.windows.first?.findContentChanged(in: space)
             space.sync.refreshInactiveThreads()
@@ -57,7 +59,8 @@ final class PaneSync {
             guard let space else { return }
             await space.store.waitForPendingWrite()
             space.sync.refreshingThreads = false
-            guard !space.windows.isEmpty, space.selectedWindows.isEmpty else { return }
+            guard !space.windows.isEmpty,
+                  space.selectedWindows.allSatisfy({ $0.current?.isPrivateTab == true }) else { return }
             do { space.sync.publishThreads(try space.sync.comments.threads()) }
             catch {
                 space.sync.publishThreads([])

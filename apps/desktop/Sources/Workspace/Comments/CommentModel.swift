@@ -240,13 +240,13 @@ struct CommentEvent: Codable, Sendable {
     let isAgent: Bool
     let createdAt: Date
 
-    init(operation: CommentOperation, author: CommentMember) {
+    init(operation: CommentOperation, author: CommentMember, createdAt: Date = Date()) {
         self.operation = operation
         seq = 0
         authorID = author.userID
         authorEmail = author.email
         isAgent = false
-        createdAt = Date()
+        self.createdAt = createdAt
     }
 
     mutating func confirm(_ pending: CommentOperation) throws {

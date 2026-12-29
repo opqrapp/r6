@@ -8,17 +8,46 @@ final class PaneWorkspace {
     let saves = PaneSaves()
     lazy var privateSync = PrivateTabSync(space: self)
     private(set) var privateEntries = [WorkspaceEntry]()
+    private(set) var draftEntries = [WorkspaceEntry]()
+    // Keep private rows out of byID, the ordinary sync stream and document grants.
+    var explorerEntries: [WorkspaceEntry] { draftEntries.isEmpty ? entries : entries + draftEntries }
+
+    func draft(_ id: String) -> WorkspaceEntry? {
+        draftEntries.first { $0.id == id }
+    }
+
+    func explorerPath(_ id: String?) -> String {
+        guard let id, let entry = draft(id) else { return byID.navigationPath(id) }
+        let folder = entry.parent.flatMap(draft)
+        let prefix = byID.navigationPath(folder?.parent ?? entry.parent)
+        return [prefix, folder?.name, entry.name].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ›  ")
+    }
+
     func isPrivateTab(_ id: String) -> Bool { privateEntries.contains { $0.id == id } }
 
     func reloadPrivateEntries() throws {
         let all = try store.existingPrivateTabStore()?.entries() ?? []
+        draftEntries = try store.draftEntries(among: entries)
         let ordinary = Set(entries.map(\.id))
         let next = all.filter { !ordinary.contains($0.id) }
         for item in privateEntries where !ordinary.contains(item.id) { names[item.id] = nil }
-        for item in next { names[item.id] = item.name }
+        let titles = Dictionary(uniqueKeysWithValues: draftEntries.map { ($0.id, $0.name) })
+        for item in next { names[item.id] = titles[item.id] ?? item.name }
+        if !draftEntries.isEmpty, let personal = try store.existingPrivateTabStore(),
+           draftComments.userID != personal.id {
+            draftComments.open(try store.privateTabStore())
+        }
+        let changed = next != privateEntries
         privateEntries = next
+        if changed {
+            for session in sessions {
+                for editor in session.editors { editor.refreshPageTitles(names) }
+            }
+        }
     }
 
+    lazy var draftComments = makeDraftComments()
+    var draftThreads = [CommentThread]()
     lazy var sync = PaneSync(space: self)
     var lease: WorkspaceLease?
     var remoteID: String?
@@ -63,7 +92,7 @@ final class PaneWorkspace {
         entries = list
         byID = Dictionary(uniqueKeysWithValues: list.lazy.map { ($0.id, $0) })
         names = Dictionary(uniqueKeysWithValues: list.lazy.filter { $0.kind == .document }.map { ($0.id, $0.name) })
-        for item in privateEntries where byID[item.id] == nil { names[item.id] = item.name }
+        for item in privateEntries where byID[item.id] == nil { names[item.id] = draft(item.id)?.name ?? item.name }
         for session in sessions {
             for editor in session.editors { editor.refreshPageTitles(names) }
         }
@@ -71,6 +100,9 @@ final class PaneWorkspace {
 
     func recordRevision(_ session: DocumentSession) {
         if session.isPrivateTab {
+            if let index = draftEntries.firstIndex(where: { $0.id == session.id }) {
+                draftEntries[index].revision = session.revision
+            }
             if let index = privateEntries.firstIndex(where: { $0.id == session.id }) {
                 privateEntries[index].revision = session.revision
             }

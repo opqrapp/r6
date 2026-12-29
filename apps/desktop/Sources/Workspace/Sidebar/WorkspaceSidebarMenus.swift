@@ -72,8 +72,10 @@ extension WorkspaceSidebar {
         guard canOrganize(space) else { return menu }
         if entry == nil || entry?.kind == .folder {
             add("새 문서…", "square.and.pencil", .newDocument)
-            add("새 폴더…", "folder.badge.plus", .newFolder)
-            add("파일 추가…", "plus.rectangle.on.folder", .addFile)
+            if entry?.isDraft != true {
+                add("새 폴더…", "folder.badge.plus", .newFolder)
+                add("파일 추가…", "plus.rectangle.on.folder", .addFile)
+            }
             add("문서 가져오기…", "square.and.arrow.down", .importOutline)
         } else if entry?.kind == .file {
             add("파일 교체…", "arrow.triangle.2.circlepath", .replaceFile)
@@ -87,6 +89,9 @@ extension WorkspaceSidebar {
             menu.addItem(.separator())
             add("이름 변경…", "pencil", .rename)
             add("이동…", "folder", .move)
+            if entry?.kind == .folder && entry?.isDraft == true {
+                add("폴더 삭제…", "trash", .deleteDraftFolder)
+            }
         }
         return menu
     }

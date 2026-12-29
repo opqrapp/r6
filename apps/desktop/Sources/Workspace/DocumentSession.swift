@@ -237,6 +237,12 @@ final class DocumentSession {
         if let title = saved.title { onPageRename?(title) }
     }
 
+    // A metadata-only write leaves the open editor, selection and undo history intact.
+    func recordDraftRevision(_ next: Int64) {
+        guard isPrivateTab, !dirty, next > revision, next == revision + 1 else { return }
+        revision = next
+    }
+
     // Publish the replacement to every pane and to undo only after both writes succeed.
     func linkPage(_ page: WorkspaceEntry, in store: WorkspaceStore, tree: Outline,
                   row: Int, caret: OutlineEditor.Selection) throws {

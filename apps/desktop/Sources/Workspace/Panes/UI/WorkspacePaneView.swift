@@ -246,8 +246,9 @@ final class PaneTile: NSView {
         header.showPane(active: layout.activePane == group.id, singlePane: layout.groups.count == 1)
         if let editor = owner.panes.contents[group.active]?.editor { completedRows.update(from: editor) }
         refreshPath(in: owner)
-        let session = owner.panes.contents[group.active]?.session
-        star.isHidden = session?.isPrivateTab == true
+        let content = owner.panes.contents[group.active]
+        let session = content?.session
+        star.isHidden = content.map { $0.session.isPrivateTab && $0.space.draft($0.session.id) == nil } ?? false
         let form = session?.privateForm
         let active = form?.editor === owner.panes.contents[group.active]?.editor ? form : nil
         if privateForm !== active {

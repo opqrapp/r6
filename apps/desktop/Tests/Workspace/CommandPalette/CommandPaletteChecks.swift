@@ -147,6 +147,7 @@ func checkCommandPalette(_ documents: AuthDocumentController) async throws {
     owner.openKeyboardShortcuts(using: center)
     precondition(owner.commandPalette == nil && owner.shortcutEditor == nil && field.hasMarkedText())
     field.unmarkText()
+    try await checkDraftSaveShortcut(owner, menu: menus.main, center: center)
     print("명령 팔레트의 입력·실행·취소·원래 선택과 포커스 보호 통과")
 }
 

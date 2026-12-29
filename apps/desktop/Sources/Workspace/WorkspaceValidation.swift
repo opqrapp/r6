@@ -15,10 +15,13 @@ extension WorkspaceWindow: NSMenuItemValidation {
         if let pane = item as? PaneMenuItem { return pane.isAvailable(in: self) }
         if current?.isPrivateTab == true {
             switch item.action {
-            case #selector(shareWorkspace(_:)), #selector(addComment(_:)), #selector(toggleComments(_:)),
-                 #selector(toggleBranchPin(_:)), #selector(duplicateDocument(_:)), #selector(moveBranch(_:)),
-                 #selector(copyBranch(_:)), #selector(revealCurrentDocument(_:)):
+            case #selector(shareWorkspace(_:)):
                 return false
+            case #selector(addComment(_:)), #selector(toggleComments(_:)):
+                if activeEntry == nil { return false }
+            case #selector(toggleBranchPin(_:)), #selector(duplicateDocument(_:)), #selector(moveBranch(_:)),
+                 #selector(copyBranch(_:)), #selector(revealCurrentDocument(_:)):
+                if activeEntry == nil { return false }
             default: break
             }
         }
@@ -39,8 +42,9 @@ extension WorkspaceWindow: NSMenuItemValidation {
             return currentID != nil
         case #selector(toggleInbox(_:)):
             item.title = isPanelVisible(.comments) ? "인박스 가리기" : "인박스 보기"
-        case #selector(newWorkspaceDocument(_:)), #selector(newWorkspaceFolder(_:)),
-             #selector(addFile(_:)), #selector(importOutline(_:)):
+        case #selector(newWorkspaceFolder(_:)), #selector(addFile(_:)):
+            return canAddToSelection && sidebar.selection?.isPrivateEntry != true
+        case #selector(newWorkspaceDocument(_:)), #selector(importOutline(_:)):
             return canAddToSelection
         case #selector(duplicateDocument(_:)), #selector(moveBranch(_:)), #selector(copyBranch(_:)):
             return canOrganize && currentID != nil

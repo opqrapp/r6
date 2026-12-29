@@ -15,6 +15,7 @@ const (
 type Views struct {
 	ClientID string   `json:"clientID"`
 	Open     []string `json:"open"`
+	Folder   *Folder  `json:"folder,omitzero"`
 }
 
 type Header struct {
@@ -26,7 +27,8 @@ type Header struct {
 }
 
 type Index struct {
-	Tabs []Header `json:"tabs"`
+	Tabs   []Header `json:"tabs"`
+	Folder *Folder  `json:"folder,omitzero"`
 }
 
 func ensureLeasePrecision(ctx context.Context, tx *sql.Tx) error {
@@ -74,7 +76,7 @@ func (scope Scope) open(ctx context.Context, tx *sql.Tx, client string, ids []st
 // transaction that excludes concurrent close requests.
 func (scope Scope) List(ctx context.Context, db *sql.DB, views Views, now time.Time) (Index, error) {
 	var result Index
-	if ok, err := exists(ctx, db); err != nil || !ok {
+	if ok, err := exists(ctx, db); err != nil || (!ok && views.Folder == nil) {
 		return result, err
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -82,7 +84,15 @@ func (scope Scope) List(ctx context.Context, db *sql.DB, views Views, now time.T
 		return result, err
 	}
 	defer tx.Rollback()
-	if err = ensureLeasePrecision(ctx, tx); err != nil {
+	if views.Folder != nil {
+		if err = ensureSchema(ctx, tx); err != nil {
+			return result, err
+		}
+	} else if err = ensureLeasePrecision(ctx, tx); err != nil {
+		return result, err
+	}
+	result.Folder, err = scope.folder(ctx, tx, views.Folder)
+	if err != nil {
 		return result, err
 	}
 	if err = scope.open(ctx, tx, views.ClientID, views.Open, now, true); err != nil {

@@ -6,7 +6,9 @@ final class WorkspaceSyncUI: NSObject {
     let button = WorkspaceStatusButton(.sync)
     private unowned let owner: WorkspaceWindow
     private var sync: PaneSync { owner.space.sync }
-    var comments: WorkspaceComments { sync.comments }
+    var comments: WorkspaceComments {
+        owner.current?.isPrivateTab == true ? owner.space.draftComments : sync.comments
+    }
     var paused: Bool { sync.paused }
     var binding: SyncBinding? { sync.binding }
     var onAccessFailure: ((SyncFailure) -> Void)? {

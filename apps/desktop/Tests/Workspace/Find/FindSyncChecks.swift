@@ -65,6 +65,7 @@ func checkFindSync() async throws {
     defer { window.stopFinding(); window.close() }
     try window.start()
     window.panel.configureExplorer(library: library, currentID: current.binding.workspace)
+    let copies = library.copies
     var results: [FindItem]?
     window.startFinding { items, status in
         if status == nil { results = items }
@@ -72,7 +73,7 @@ func checkFindSync() async throws {
     for _ in 0..<200 where results == nil {
         try await Task.sleep(for: .milliseconds(50))
     }
-    guard let results, library.copies.count == 1, window.store === current.store,
+    guard let results, library.copies == copies, window.store === current.store,
           results.filter({ $0.id.workspaceID == choice.id }).count == more.count + 1 else {
         throw WorkspaceIssue("미열람 공간의 찾기 결과를 끝까지 가져오지 못했습니다.")
     }

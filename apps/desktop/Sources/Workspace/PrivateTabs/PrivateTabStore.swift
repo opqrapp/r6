@@ -2,6 +2,8 @@ import CryptoKit
 import Foundation
 
 extension WorkspaceStore {
+    static let maxPrivateTabs = 256
+
     // A copied/exported workspace must not carry a second user's unsettled documents.
     private func privateTabURL() throws -> URL {
         let binding = try Self.readBinding(db)
@@ -25,6 +27,7 @@ extension WorkspaceStore {
         let other = try WorkspaceStore(url: path, create: !FileManager.default.fileExists(atPath: path.path))
         guard try Self.readBinding(other.db) == nil else { throw WorkspaceStoreError.corrupt }
         _ = try other.privateTabClient()
+        try other.installDraftSchema()
         privateCopy = other
         return other
     }
@@ -45,6 +48,7 @@ extension WorkspaceStore {
         guard try isPrivateRepository, try Self.readBinding(db) == nil else {
             throw WorkspaceStoreError.invalidEntry
         }
+        try CommentStore(self).removeDraftComments(id)
         try db.run("DELETE FROM rows WHERE document_id=?", [id])
         try db.run("DELETE FROM entries WHERE id=? AND kind='document'", [id])
     }
@@ -52,18 +56,24 @@ extension WorkspaceStore {
     func newPrivateTab() throws -> WorkspaceEntry {
         let personal = try privateTabStore()
         let entries = try personal.entries()
-        guard entries.count < 256 else { throw WorkspaceIssue("사용하지 않는 탭을 닫고 다시 시도하세요.") }
+        guard entries.count < Self.maxPrivateTabs else { throw WorkspaceIssue("사용하지 않는 탭을 닫고 다시 시도하세요.") }
         let names = Set(entries.map(\.name))
-        guard let number = (1...256).first(where: { !names.contains("제목 없음 \($0)") }) else {
+        guard let number = (1...Self.maxPrivateTabs).first(where: { !names.contains("제목 없음 \($0)") }) else {
             throw WorkspaceStoreError.invalidEntry
         }
-        return try personal.create(.document, name: "제목 없음 \(number)", parent: nil)
+        let name = "제목 없음 \(number)"
+        guard let folder = try personal.draftFolder() else {
+            return try personal.create(.document, name: name, parent: nil)
+        }
+        return try createDraft(name: name, parent: folder.id)
     }
 
     // Preserve the document and row identities so panes, selection and undo remain valid.
     func promotePrivateTab(_ id: String, revision: Int64, name: String, tracking assets: Set<String>) throws
         -> [String: String] {
         let personal = try privateTabStore()
+        // Only legacy temporary tabs can be explicitly saved to a shared root.
+        guard try personal.draftFolder() == nil else { throw WorkspaceStoreError.invalidEntry }
         let snapshot = try personal.load(id)
         guard snapshot.revision == revision else { throw WorkspaceStoreError.conflict }
         let entry = WorkspaceEntry(id: id, parent: nil, name: name, kind: .document, revision: 1)

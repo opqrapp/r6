@@ -55,6 +55,10 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     func pageRenamed(_ session: DocumentSession, to title: String) {
         let target = workspace(for: session)
+        if session.isPrivateTab {
+            target.privateTabUpdates()
+            return
+        }
         var list = target.entries
         guard let index = list.firstIndex(where: { $0.id == session.id }) else { return }
         list[index].name = title
@@ -63,7 +67,9 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     }
 
     private var lastDocumentKey: String { "r6.document." + store.id }
-    var activeEntry: WorkspaceEntry? { entries.first { $0.id == currentID } }
+    var activeEntry: WorkspaceEntry? {
+        currentID.flatMap { space.byID[$0] ?? space.draft($0) }
+    }
 
     init(store: WorkspaceStore, sharing source: WorkspaceWindow? = nil) {
         assert(source == nil || source?.store === store)
@@ -148,6 +154,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     func refresh(selectID: String? = nil) throws {
         publishEntries(try store.entries())
+        try space.reloadPrivateEntries()
         refreshChrome(selectID: selectID)
     }
 
@@ -170,7 +177,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         if selectID != nil { panel.list.deselectAll(nil) }
         if !store.hasPendingWrite { updateNavigation() }
         findContentChanged()
-        sidebar.reload(entries, currentID: currentID, selectID: selectID)
+        sidebar.reload(space.explorerEntries, currentID: currentID, selectID: selectID)
     }
 
     func openDocument(_ id: String, in destination: PaneWorkspace? = nil, reload: Bool = false,
@@ -292,10 +299,11 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         guard let session = current, let original = activeEntry else { return }
         session.editor.finishComposition()
         saves.cancel(session.id)
-        do { try session.joinWrite(in: store) }
+        do { try session.joinWrite(in: editingStore) }
         catch WorkspaceStoreError.conflict { /* The copy preserves the conflicting edits. */ }
         let rows = try session.editor.workspaceRows().map { WorkspaceRow(depth: $0.depth, content: $0.content) }
-        let copy = try store.create(.document, name: name, parent: original.parent, rows: rows)
+        let copy = try space.createExplorerDocument(name: name, parent: original.parent, rows: rows,
+                                                    privateCopy: session.isPrivateTab)
         let list = try store.entries()
         let next = try document(copy.id, in: store, entries: list)
         if session.dirty {
