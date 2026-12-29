@@ -62,17 +62,26 @@ extension WorkspaceStore {
 }
 
 extension WorkspaceStore {
+    func pendingSavedDocuments() throws -> [WorkspaceEntry] {
+        let saved = try savedDocumentIDs()
+        guard !saved.isEmpty else { return [] }
+        let versions = try privateTabVersions()
+        return try entries().filter { saved.contains($0.id) && versions[$0.id]?.local != $0.revision }
+    }
+
     func privateTabVersion(_ id: String) throws -> PrivateTabVersion {
         try privateTabVersions(matching: id)[id] ?? PrivateTabVersion()
     }
 
     func queuePrivateClose(_ id: String, action: PrivateTabAction) throws {
+        try db.transaction { try recordPrivateClose(id, action: action) }
+    }
+
+    func recordPrivateClose(_ id: String, action: PrivateTabAction) throws {
         assert(action == .close || action == .finish)
-        try db.transaction {
-            var version = try privateTabVersion(id)
-            version.pending = action
-            try recordPrivateTab(id, version)
-            try deletePrivateRows(id)
-        }
+        var version = try privateTabVersion(id)
+        version.pending = action
+        try recordPrivateTab(id, version)
+        try deletePrivateRows(id)
     }
 }

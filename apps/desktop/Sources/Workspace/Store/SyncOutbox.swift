@@ -117,8 +117,17 @@ extension WorkspaceStore {
         let result = try db.transaction {
             var edits: [LocalEdit] = []
             let creation = try page.map { item in
-                guard item.kind == .document, item.revision == 1, try !Self.hasDocumentScope(db) else {
+                guard item.kind == .document, item.revision == 1, try !Self.hasDocumentScope(db),
+                      try isPrivateRepository == item.isPrivateEntry else {
                     throw WorkspaceStoreError.invalidEntry
+                }
+                if item.isPrivateEntry {
+                    guard item.isDraft, item.parent == nil, item.name.utf8.count <= 1024, try draftFolder() != nil else {
+                        throw WorkspaceStoreError.invalidEntry
+                    }
+                    guard try entries().count < Self.maxPrivateTabs else {
+                        throw WorkspaceIssue("사용하지 않는 탭을 닫고 다시 시도하세요.")
+                    }
                 }
                 let title = WorkspaceRow(depth: 0, content: [.init(type: .text, text: item.name)])
                 return try insert(item, rows: [title])
@@ -129,6 +138,7 @@ extension WorkspaceStore {
                       source.rows.contains(where: { $0.content.contains { $0.fileID == creation.id } }) else {
                     throw WorkspaceStoreError.invalidRows
                 }
+                if page?.isDraft == true { try copyDraftParent(from: source.id, to: creation.id) }
             }
             if !edits.isEmpty, let binding = try syncBinding() {
                 // An older client may have connected a local package since this window opened.
