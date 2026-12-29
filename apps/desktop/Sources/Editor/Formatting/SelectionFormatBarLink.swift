@@ -1,6 +1,6 @@
 import AppKit
 
-final class SelectionFormatLink: SelectionFormatSurface, NSTextFieldDelegate {
+final class SelectionFormatLink: SelectionFormatPopoverSurface, NSTextFieldDelegate {
     let field = InlineTextField(placeholder: "https://")
     private let back = SelectionFormatButton("back", "돌아가기", "chevron.left")
     private let unlink = SelectionFormatButton("unlink", "링크 해제", "link.badge.minus")
@@ -24,12 +24,14 @@ final class SelectionFormatLink: SelectionFormatSurface, NSTextFieldDelegate {
 
     override func layout() {
         super.layout()
-        back.frame = NSRect(x: 4, y: 4, width: 32, height: 32)
-        apply.frame = NSRect(x: bounds.maxX - 36, y: 4, width: 32, height: 32)
-        unlink.frame = apply.frame.offsetBy(dx: -34, dy: 0)
+        let side = SelectionFormatLayout.side
+        back.frame = NSRect(x: 4, y: 4, width: side, height: side)
+        apply.frame = NSRect(x: bounds.maxX - side - 4, y: 4, width: side, height: side)
+        unlink.frame = apply.frame.offsetBy(dx: -side, dy: 0)
+        let left = back.frame.maxX + 4
         let right = unlink.isHidden ? apply.frame.minX : unlink.frame.minX
         let height = field.fittingSize.height
-        field.frame = NSRect(x: 40, y: (bounds.height - height) / 2, width: max(0, right - 44), height: height)
+        field.frame = NSRect(x: left, y: (bounds.height - height) / 2, width: max(0, right - left - 4), height: height)
     }
 
     func begin(_ value: String?, canUnlink: Bool, detected: String?) {
