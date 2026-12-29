@@ -112,10 +112,12 @@ extension WorkspaceStore {
     }
 
     // All user writes pass here. The signal is dispensable, the durable edit is not.
-    func localWrite<T>(creating page: WorkspaceEntry? = nil, _ write: (inout [LocalEdit]) throws -> T) throws -> T {
+    func localWrite<T>(creating page: WorkspaceEntry? = nil, parent: String? = nil,
+                       _ write: (inout [LocalEdit]) throws -> T) throws -> T {
         var queued = false
         let result = try db.transaction {
             var edits: [LocalEdit] = []
+            let folder = try ensureDraftParent(parent)
             let creation = try page.map { item in
                 guard item.kind == .document, item.revision == 1, try !Self.hasDocumentScope(db),
                       try isPrivateRepository == item.isPrivateEntry else {
@@ -133,6 +135,7 @@ extension WorkspaceStore {
                 return try insert(item, rows: [title])
             }
             let result = try write(&edits)
+            if folder != nil && edits.count != 1 { throw WorkspaceStoreError.invalidEntry }
             if let creation {
                 guard edits.count == 1, let source = edits.first,
                       source.rows.contains(where: { $0.content.contains { $0.fileID == creation.id } }) else {
@@ -148,6 +151,9 @@ extension WorkspaceStore {
                 // The link and its target commit together locally. Only the source has a
                 // predecessor, so queue it separately for replay against concurrent edits.
                 if let creation { try enqueue([creation], workspace: binding.workspace, seed: false) }
+                // Two devices can create the same parent offline. Keep its receipt independent
+                // of each child, including a document move that may need to replay text edits.
+                if let folder { try enqueue([folder], workspace: binding.workspace, seed: false) }
                 try enqueue(edits, workspace: binding.workspace, seed: false)
                 queued = true
             }

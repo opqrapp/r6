@@ -58,7 +58,8 @@ struct FindSource: Sendable {
                 result.pendingMessages = try log.unpublishedMessages()
             }
             let entries = try store.entries()
-            let paths = try paths(entries + store.draftEntries(among: entries))
+            let visible = try WorkspaceStore.mergingDrafts(store.draftEntries(among: entries), into: entries)
+            let paths = try paths(visible)
             var headings = FindRowHeadings()
             for entry in entries where entry.kind == .document {
                 try Task.checkCancellation()

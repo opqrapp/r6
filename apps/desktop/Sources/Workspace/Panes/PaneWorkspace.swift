@@ -10,17 +10,14 @@ final class PaneWorkspace {
     private(set) var privateEntries = [WorkspaceEntry]()
     private(set) var draftEntries = [WorkspaceEntry]()
     // Keep private rows out of byID, the ordinary sync stream and document grants.
-    var explorerEntries: [WorkspaceEntry] { draftEntries.isEmpty ? entries : entries + draftEntries }
+    var explorerEntries: [WorkspaceEntry] { WorkspaceStore.mergingDrafts(draftEntries, into: entries) }
 
     func draft(_ id: String) -> WorkspaceEntry? {
         draftEntries.first { $0.id == id }
     }
 
     func explorerPath(_ id: String?) -> String {
-        guard let id, let entry = draft(id) else { return byID.navigationPath(id) }
-        let folder = entry.parent.flatMap(draft)
-        let prefix = byID.navigationPath(folder?.parent ?? entry.parent)
-        return [prefix, folder?.name, entry.name].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ›  ")
+        byID.navigationPath(id, drafts: draftEntries)
     }
 
     func isPrivateTab(_ id: String) -> Bool { privateEntries.contains { $0.id == id } }

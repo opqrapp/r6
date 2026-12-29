@@ -112,7 +112,10 @@ struct PrivateTabTransfer {
                 if let local, version.local != local { backup = try store.copyPrivateConflict(id) }
                 let rows = try content.install(in: store, staged: staged, installed: &installed)
                 let next: Int64
-                let name = try store.availablePrivateName(content.name, excluding: id)
+                // With draft locations, two documents in different folders can share a title.
+                let name = try store.draftFolder() == nil
+                    ? store.availablePrivateName(content.name, excluding: id)
+                    : content.name
                 if let local {
                     try store.db.run("UPDATE entries SET name=? WHERE id=?", [name, id])
                     _ = try store.writeRows(id, rows: rows)

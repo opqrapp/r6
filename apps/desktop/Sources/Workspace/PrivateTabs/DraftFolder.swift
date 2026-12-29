@@ -30,6 +30,9 @@ struct DraftLocation: Codable, Sendable {
 
 extension WorkspaceStore {
     func installDraftSchema() throws {
+        guard try isPrivateRepository, try Self.readBinding(db) == nil else { throw WorkspaceStoreError.invalidEntry }
+        // A private document's parent is in draft_locations. All entries.parent values
+        // are NULL, so the workspace's sibling index would compare unrelated folders.
         try db.execute("""
             CREATE TABLE IF NOT EXISTS draft_folder (
                 slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL, name TEXT NOT NULL,
@@ -42,6 +45,7 @@ extension WorkspaceStore {
             CREATE TABLE IF NOT EXISTS saved_private_documents (
                 id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE
             ) STRICT;
+            DROP INDEX IF EXISTS sibling_names;
             """)
     }
 
@@ -85,8 +89,8 @@ extension WorkspaceStore {
 
     func setDraftParent(_ id: String, parent: String?) throws {
         guard let folder = try draftFolder() else { throw WorkspaceStoreError.invalidEntry }
-        if parent == folder.id {
-            guard !folder.deleted else { throw WorkspaceStoreError.invalidEntry }
+        // After deletion an ordinary folder with this ID can still be a real destination.
+        if parent == folder.id && !folder.deleted {
             try db.run("DELETE FROM draft_locations WHERE id=?", [id])
         } else {
             try db.run("INSERT OR REPLACE INTO draft_locations VALUES(?,?)", [id, parent])

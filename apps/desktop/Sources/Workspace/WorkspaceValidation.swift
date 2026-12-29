@@ -42,9 +42,8 @@ extension WorkspaceWindow: NSMenuItemValidation {
             return currentID != nil
         case #selector(toggleInbox(_:)):
             item.title = isPanelVisible(.comments) ? "인박스 가리기" : "인박스 보기"
-        case #selector(newWorkspaceFolder(_:)), #selector(addFile(_:)):
-            return canAddToSelection && sidebar.selection?.isPrivateEntry != true
-        case #selector(newWorkspaceDocument(_:)), #selector(importOutline(_:)):
+        case #selector(newWorkspaceFolder(_:)), #selector(addFile(_:)),
+             #selector(newWorkspaceDocument(_:)), #selector(importOutline(_:)):
             return canAddToSelection
         case #selector(duplicateDocument(_:)), #selector(moveBranch(_:)), #selector(copyBranch(_:)):
             return canOrganize && currentID != nil
