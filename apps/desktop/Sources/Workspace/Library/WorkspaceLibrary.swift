@@ -110,20 +110,23 @@ final class WorkspaceLibrary {
     func openDefault() async throws -> OpenWorkspace {
         let org = profile.personalOrganizationID
         guard !org.isEmpty else { throw AccountError.notFound }
-        let cached = copies.first { $0.isDefault == true && $0.organizationID == org && $0.remoteID != nil }
+        let cached = personalDefault?.copy
         if offline, let cached { return try await resume(cached) }
 
+        let revision = accessRevision
         let remote: AccountWorkspace
         do {
             remote = try await api.defaultWorkspace(organizationID: org)
             try Task.checkCancellation()
+            guard revision == accessRevision else { throw CancellationError() }
             offline = false
             denied.remove(remote.id)
         } catch let error as URLError where AuthSession.connectionLost(error) {
-            guard let cached else { throw error }
+            guard let cached, revision == accessRevision else { throw error }
             offline = true
             return try await resume(cached)
         } catch AccountError.notFound, AccountError.rejected(403) {
+            guard revision == accessRevision else { throw CancellationError() }
             if let id = cached?.remoteID { revoke(id) }
             throw AccountError.notFound
         }
@@ -136,17 +139,7 @@ final class WorkspaceLibrary {
             return try await open(existing.url, asDefault: remote, confirm: { _ in false })
         }
 
-        let target = try binding(for: remote)
-        let url = try destination(remote.name)
-        if target.account?.localOnly == true {
-            let store = try WorkspaceStore(url: url, create: true)
-            _ = try store.create(.document, name: "제목 없음", parent: nil)
-            try store.enableSync(server: api.server, workspace: remote.id, publish: true, account: target.account)
-        } else {
-            guard remote.published else { throw AccountError.invalid }
-            try await SyncDownload.save(SyncEndpoint(api: api, binding: target), to: url)
-        }
-        return try await open(url, asDefault: remote, confirm: { _ in true })
+        return try await installDefaultCopy(remote)
     }
 
     private func refreshProfile(at revision: UInt64) async throws -> Bool {
