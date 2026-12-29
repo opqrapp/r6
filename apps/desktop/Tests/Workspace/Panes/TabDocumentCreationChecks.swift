@@ -36,6 +36,20 @@ func checkTabDocumentCreation(_ store: WorkspaceStore, asset: String) throws {
         _ = try store.promotePrivateTab(first.id, revision: first.revision, name: "지난 판", tracking: [])
         preconditionFailure("이미 바뀐 글을 저장했습니다.")
     } catch WorkspaceStoreError.conflict {}
+    // A same-size damaged file must not replace the intact attachment when reusing its ID.
+    let bytes = try Data(contentsOf: original)
+    var damaged = bytes
+    precondition(!damaged.isEmpty)
+    damaged[0] ^= 1
+    try damaged.write(to: original)
+    do {
+        _ = try store.promotePrivateTab(first.id, revision: revision, name: "여름 워크숍", tracking: [])
+        throw WorkspaceIssue("손상된 첨부를 재사용했습니다.")
+    } catch WorkspaceStoreError.missingAsset {}
+    let retained = try Data(contentsOf: personal.assetURL(copy))
+    let afterFailure = try store.entries()
+    precondition(retained == bytes && afterFailure == before)
+    try bytes.write(to: original)
     let originalRows = try personal.load(first.id).rows
     precondition(originalRows == rows)
     let mapping = try store.promotePrivateTab(first.id, revision: revision, name: "여름 워크숍", tracking: [copy])

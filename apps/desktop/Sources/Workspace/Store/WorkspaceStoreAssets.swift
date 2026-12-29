@@ -217,7 +217,9 @@ extension WorkspaceStore {
         var ids: [String: String] = [:]
         for asset in assets {
             if let existing = try syncAssetID(asset) {
-                _ = try assetURL(existing)
+                let local = try assetURL(existing)
+                // Without a staged copy, WorkspaceSync already verified this file before applying the event.
+                if files[asset.hash] != nil { try asset.verify(local) }
                 ids[asset.hash] = existing
                 continue
             }
