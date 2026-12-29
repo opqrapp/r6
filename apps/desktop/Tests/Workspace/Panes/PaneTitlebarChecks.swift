@@ -237,13 +237,23 @@ func checkDocumentButtons(in tile: PaneTile, visibleCount: Int?) {
     let path = tile.header.breadcrumb!
     precondition(tile.convert(path.bounds, from: path).maxX <= star.minX && star.maxX <= completed.minX)
     let comments = tile.commentButton
+    let last: CGRect
     if let visibleCount {
         let bubble = frame(comments)
         precondition(tile.commentHost.isHidden && comments.title == (visibleCount == 0 ? "" : String(visibleCount)))
-        precondition(completed.maxX <= bubble.minX && bubble.maxX >= header.maxX - 16)
+        precondition(completed.maxX <= bubble.minX)
+        last = bubble
         precondition(comments.accessibilityLabel()?.contains("토의") == true)
     } else {
-        precondition(comments.isHidden && completed.maxX >= header.maxX - 16)
+        precondition(comments.isHidden)
+        last = completed
+    }
+    if tile.publication.isHidden {
+        precondition(last.maxX >= header.maxX - 16)
+    } else {
+        let publish = frame(tile.publication)
+        precondition(last.maxX <= publish.minX && publish.maxX >= header.maxX - 16)
+        precondition(tile.publication.accessibilityLabel()?.contains("게시") == true)
     }
 }
 

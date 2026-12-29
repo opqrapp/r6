@@ -150,6 +150,10 @@ final class PaneHeader: NSView {
             let gap = OutlineEditor.workspaceVerticalInset
             var row = CGRect(x: leading, y: gap, width: max(0, bounds.width - leading - 6),
                              height: max(0, bounds.height - gap))
+            if !tile.publication.isHidden {
+                let width = tile.publication.width(compact: row.width < 335)
+                (tile.publication.frame, row) = row.divided(atDistance: width, from: .maxXEdge)
+            }
             if !tile.commentButton.isHidden {
                 let width = ceil(tile.commentButton.fittingSize.width) + 12
                 (tile.commentButton.frame, row) = row.divided(atDistance: width, from: .maxXEdge)

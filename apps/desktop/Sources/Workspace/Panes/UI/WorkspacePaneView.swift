@@ -140,6 +140,7 @@ final class PaneTile: NSView {
         self?.activate()?.toggleCompletedRows(nil)
     }, showRows: { [weak self] in self?.showCompletedRows() })
     let commentButton = WorkspaceButton()
+    let publication = PublicationButton()
     let commentHost = NSView()
     private let divider = NSBox()
     private weak var privateForm: PrivateTabForm?
@@ -166,6 +167,9 @@ final class PaneTile: NSView {
         commentButton.target = self
         commentButton.action = #selector(openComments)
         header.addSubview(commentButton)
+        publication.target = self
+        publication.action = #selector(openPublication)
+        header.addSubview(publication)
         commentHost.isHidden = true
         addSubview(commentHost)
         divider.boxType = .separator
@@ -199,6 +203,12 @@ final class PaneTile: NSView {
         // Activation can refresh the count from another workspace.
         guard !commentButton.isHidden else { return }
         owner.commentUI.showList()
+    }
+
+    @objc private func openPublication() {
+        guard !publication.isHidden, header.host?.owner?.editor?.hasMarkedText() != true,
+              header.host?.owner?.commentUI.isComposing != true, let owner = activate() else { return }
+        publication.present(in: owner)
     }
 
     private var showsDraft = false
