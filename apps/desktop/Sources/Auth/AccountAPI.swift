@@ -56,8 +56,16 @@ struct AccountAPI: Sendable, Equatable {
     let server: String
     let userID: String
     let sessionToken: String
+    let googleProfile: GoogleProfile?
     var onProfile: (@MainActor @Sendable (AccountAPI, AccountProfile) async throws -> Void)?
     var onUnauthorized: (@MainActor @Sendable (AccountAPI) -> Void)?
+
+    init(server: String, userID: String, sessionToken: String, googleProfile: GoogleProfile? = nil) {
+        self.server = server
+        self.userID = userID
+        self.sessionToken = sessionToken
+        self.googleProfile = googleProfile
+    }
 
     static func == (lhs: AccountAPI, rhs: AccountAPI) -> Bool {
         lhs.server == rhs.server && lhs.userID == rhs.userID && lhs.sessionToken == rhs.sessionToken

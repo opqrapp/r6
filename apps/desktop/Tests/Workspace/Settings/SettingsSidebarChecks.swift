@@ -109,10 +109,12 @@ private func checkDisplaySettings(_ settings: SettingsSidebar, editor: OutlineEd
     let motion = AppSettings.editorMotion
     let systemScrollbars = AppSettings.useSystemScrollbars
     let original = NSApp.appearance
+    let savedAppearance = defaults.object(forKey: "r6.appearanceMode")
     let savedNight = defaults.object(forKey: "r6.nightTheme")
     let savedMotion = defaults.object(forKey: "r6.editor.motion")
     let savedScrollbars = defaults.object(forKey: "r6.useSystemScrollbars")
     defer {
+        defaults.set(savedAppearance, forKey: "r6.appearanceMode")
         AppSettings.nightTheme = night
         AppSettings.editorMotion = motion
         AppSettings.useSystemScrollbars = systemScrollbars
@@ -130,6 +132,7 @@ private func checkDisplaySettings(_ settings: SettingsSidebar, editor: OutlineEd
     precondition(editor.backgroundColor == editor.enclosingScrollView?.backgroundColor)
     settings.night.performClick(nil)
     precondition(editor.backgroundColor == initial && AppSettings.nightTheme == night)
+    checkAppearanceMode(settings, other: other, editor: editor)
     for _ in 0..<2 {
         settings.motion.performClick(nil)
         let enabled = settings.motion.state == .on
@@ -145,6 +148,31 @@ private func checkDisplaySettings(_ settings: SettingsSidebar, editor: OutlineEd
         precondition(editor.enclosingScrollView?.scrollerStyle == (enabled ? NSScroller.preferredScrollerStyle : .overlay))
     }
     precondition(!settings.popover.isShown)
+}
+
+@MainActor
+private func checkAppearanceMode(_ settings: SettingsSidebar, other: SettingsSidebar, editor: OutlineEditor) {
+    let key = "r6.appearanceMode"
+    let defaults = UserDefaults.standard
+    AppSettings.appearanceMode = .light
+    precondition(NSApp.appearance?.name == .aqua && defaults.string(forKey: key) == "light")
+    settings.night.performClick(nil)
+    precondition(AppSettings.appearanceMode == .dark && NSApp.appearance?.name == .darkAqua)
+    precondition(defaults.string(forKey: key) == "light" && other.night.state == .on)
+    let nightPaper = editor.backgroundColor
+    settings.night.performClick(nil)
+    precondition(AppSettings.appearanceMode == .light && NSApp.appearance?.name == .aqua)
+
+    // Selecting plain dark mode must also remove the green writing surface.
+    settings.night.performClick(nil)
+    AppSettings.appearanceMode = .dark
+    precondition(NSApp.appearance?.name == .darkAqua && defaults.string(forKey: key) == "dark")
+    precondition(!AppSettings.nightTheme && settings.night.state == .off && other.night.state == .off)
+    precondition(editor.backgroundColor != nightPaper && editor.enclosingScrollView?.backgroundColor == editor.backgroundColor)
+
+    AppSettings.appearanceMode = .system
+    precondition(NSApp.appearance == nil && defaults.object(forKey: key) == nil)
+    precondition(AppSettings.appearanceMode == .system)
 }
 
 @MainActor

@@ -28,6 +28,15 @@ func checkWorkspacePresence() throws {
     editor.textLayoutManager?.textViewportLayoutController.layoutViewport()
     precondition(!ui.avatars.isHidden && !ui.share.isHidden && ui.share.target === host)
     precondition(ui.share.action == #selector(host.shareWorkspace(_:)))
+    func visibleButtons() -> [NSButton] {
+        host.window?.contentView?.layoutSubtreeIfNeeded()
+        return ui.avatars.subviews.compactMap { $0 as? NSButton }.filter { !$0.isHidden }
+    }
+    let solo = visibleButtons()
+    precondition(solo.count == 1 && solo[0].image != nil && solo[0].toolTip == "참여자 1명 보기")
+    precondition(ui.avatars.intrinsicContentSize.width == 26 && solo[0].frame.width >= 26)
+    let ownRole = "a@example.invalid · 나 · " + ui.account!.roleTitle
+    precondition(ui.avatars.participantMenu()?.items.map(\.title) == [ownRole])
 
     let now = ProcessInfo.processInfo.systemUptime
     precondition(ui.activity(active: true, now: now) == .viewing)
@@ -77,6 +86,7 @@ func checkWorkspacePresence() throws {
                             email: group + peer.userID.prefix(8) + "@example.invalid", role: peer.role)
     }
     ui.update(peers: separate, in: host)
+    precondition(visibleButtons().contains { $0.title == "+2" })
     let labels = separate.map { ui.name(for: $0) }
     precondition(Set(labels).count == 5 && labels[0].prefix(2) != labels[2].prefix(2))
     ui.update(peers: separate.reversed(), in: host)
@@ -100,7 +110,12 @@ func checkWorkspacePresence() throws {
     host.window?.contentView?.layoutSubtreeIfNeeded()
     let image = editor.bitmapImageRepForCachingDisplay(in: editor.visibleRect)!
     editor.cacheDisplay(in: editor.visibleRect, to: image)
-    precondition(ui.avatars.subviews.contains { $0.toolTip?.contains("따라가기") == true })
+    let controls = visibleButtons()
+    precondition(controls.count == 4 && controls.contains { $0.toolTip?.contains("내 다른 창") == true })
+    precondition(controls.filter { $0.toolTip?.contains("따라가기") == true }.count == 3)
+    let roster = ui.avatars.participantMenu()!
+    precondition(roster.items.first?.title == ownRole)
+    precondition(roster.items.compactMap { $0.representedObject as? String } == ui.peers.map(\.clientID))
     if let window = host.window, let view = window.contentView {
         let previous = view.bounds.size
         window.setContentSize(window.contentMinSize)
@@ -134,6 +149,7 @@ func checkWorkspacePresence() throws {
     precondition(editor.visibleRect.minY < 45)
     ui.update(peers: [], in: host)
     precondition(ui.peers.isEmpty && ui.followingID == nil && overlay.superview == nil)
+    precondition(visibleButtons() == solo)
     precondition(ui.memberColors()[me] == ui.account?.color && ui.memberColors()[remote] == nil)
 
     let here = NSRange(location: NSNotFound, length: 0)
@@ -167,6 +183,7 @@ func checkWorkspacePresence() throws {
     try checkPeerCarets(in: host)
     ui.configure(email: nil, role: nil)
     precondition(ui.memberColors().isEmpty)
+    precondition(ui.avatars.participantMenu() == nil)
     precondition(ui.snapshot(for: host) == nil && ui.share.isHidden && ui.avatars.isHidden)
     print("협업자 표시, 한글 조합·행 선택, 다른 창, 따라가기와 문서 전환 검사 통과")
 }

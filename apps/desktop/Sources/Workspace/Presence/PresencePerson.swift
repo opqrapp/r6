@@ -18,7 +18,8 @@ struct PresencePerson: Equatable {
     private var slot: Int { userID.utf8.reduce(0) { ($0 + Int($1)) % Self.palette.count } }
     var color: NSColor { Self.color(at: slot) }
 
-    func drawBadge(in badge: NSRect, color: NSColor? = nil) {
+    func drawBadge(in badge: NSRect, color: NSColor? = nil, initial: String? = nil) {
+        let initial = initial ?? self.initial
         (color ?? self.color).setFill()
         NSBezierPath(ovalIn: badge).fill()
         let style: [NSAttributedString.Key: Any] = [.font: NSFont.r6Font(ofSize: 13, weight: .semibold),

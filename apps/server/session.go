@@ -121,9 +121,10 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 }
 
 type sessionResponse struct {
-	UserID       string    `json:"userID"`
-	SessionToken string    `json:"sessionToken"`
-	ExpiresAt    time.Time `json:"expiresAt"`
+	UserID        string             `json:"userID"`
+	SessionToken  string             `json:"sessionToken"`
+	ExpiresAt     time.Time          `json:"expiresAt"`
+	GoogleProfile auth.GoogleProfile `json:"googleProfile,omitzero"`
 }
 
 func (s *server) finish(w http.ResponseWriter, r *http.Request) {
@@ -156,7 +157,7 @@ func (s *server) issueSession(w http.ResponseWriter, r *http.Request, identity a
 		fault(w, err)
 		return
 	}
-	writeJSON(w, 200, sessionResponse{user, token, expiry})
+	writeJSON(w, 200, sessionResponse{UserID: user, SessionToken: token, ExpiresAt: expiry, GoogleProfile: identity.Profile})
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {

@@ -14,6 +14,7 @@ enum WorkspaceExplorerAction {
 extension NavigationSidebar {
     func configureExplorer(library: WorkspaceLibrary, currentID: String) {
         explorerLibrary = library
+        controller?.detail.account.refresh()
         updateShares(library.choices)
         let groups = library.profile.organizations
         activeOrganizationID = library.available.first { $0.id == currentID }?.organizationID

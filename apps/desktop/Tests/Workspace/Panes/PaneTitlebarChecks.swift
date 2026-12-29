@@ -21,8 +21,7 @@ func checkExplorerPosition(_ owner: WorkspaceWindow, tab: UUID) {
         let area = root.convert(owner.detail.bounds, from: owner.detail)
         precondition(area.minX == detail.minX && (area.width > detail.width) == collapsed)
         precondition(root.convert(owner.rail.right.bounds, from: owner.rail.right) == rail)
-        let extent = toolbar.convert(area, from: root)
-        precondition(strip.frame.maxX == min(extent.maxX, toolbar.tabArea.maxX))
+        precondition(strip.frame == toolbar.tabArea && toolbar.bounds.width == area.width)
         precondition(strip.tabs[tab]!.frame == tabFrame)
         precondition((strip.dropBounds.width > dropBounds.width) == collapsed)
     }
@@ -115,6 +114,101 @@ func checkTitlebarResizing() throws {
     owner.performPaneAction(.close(first))
     root.layoutSubtreeIfNeeded()
     precondition(left.tabBar.superview == nil && bar.frame == toolbar.tabArea)
+    checkFullHeightSidebars(owner)
+}
+
+@MainActor
+private func checkFullHeightSidebars(_ owner: WorkspaceWindow) {
+    let key = SidebarLayoutModel.defaultsKey
+    let saved = UserDefaults.standard.object(forKey: key)
+    defer { UserDefaults.standard.set(saved, forKey: key) }
+    let window = owner.window!
+    let root = window.contentView!
+    let host = owner.paneView
+    let toolbar = host.toolbar
+    let line = toolbar.superview!.subviews.compactMap { $0 as? NSBox }.first { $0.boxType == .separator }!
+    let tools = toolbar.subviews.compactMap { $0 as? NSStackView }.first!
+    let editor = owner.editor!
+    let selection = editor.selectedRange()
+    window.subtitle = "문서 저장 알림"
+    func frame(_ view: NSView) -> CGRect { view.convert(view.bounds, to: nil) }
+    func checkAccount(right: Bool) {
+        let account = owner.detail.account
+        let box = frame(account)
+        let point = CGPoint(x: box.midX, y: box.midY)
+        precondition(box.size == CGSize(width: 34, height: 34))
+        precondition(box.maxX == frame(root).maxX - 5 && box.midY == frame(toolbar).midY)
+        precondition(frame(tools).maxX == (right ? frame(toolbar).maxX - 10 : box.minX - 6))
+        precondition(root.hitTest(root.superview!.convert(point, from: nil)) === account)
+        precondition(host.dropBar(at: point) == nil)
+    }
+    func check(left: Bool, right: Bool) {
+        root.layoutSubtreeIfNeeded()
+        checkAccount(right: right)
+        let bounds = frame(root)
+        let detail = frame(owner.detail)
+        let title = frame(toolbar)
+        let bottom = line.superview!.convert(line.alignmentRect(forFrame: line.frame), to: nil)
+        precondition(title.maxY == bounds.maxY && title.minY == detail.maxY)
+        precondition(title.minX == detail.minX && title.maxX == detail.maxX)
+        precondition(bottom.minX == detail.minX && bottom.maxX == detail.maxX)
+        precondition(bottom.maxY == detail.minY && bottom.minY == bounds.minY + 28)
+        precondition(frame(owner.detail.notice).minX >= detail.minX && frame(owner.syncUI.button).maxX <= detail.maxX)
+        precondition(host.tabBar.superview === toolbar && host.tabBar.frame == toolbar.tabArea)
+        precondition(toolbar.tabArea.minX == (left ? 0 : 88))
+        let first = CGPoint(x: frame(host.tabBar).minX + 5, y: title.midY)
+        precondition(host.dropBar(at: first)?.0 === host.tabBar)
+        precondition(owner.editor === editor && editor.selectedRange() == selection)
+
+        for side in SidebarSide.allCases {
+            let item = side == .left ? owner.dock.leftItem! : owner.sidebarItem!
+            let shown = side == .left ? left : right
+            precondition(item.isCollapsed == !shown)
+            guard shown else {
+                precondition(side == .left ? detail.minX == bounds.minX : detail.maxX == bounds.maxX)
+                continue
+            }
+            let column = frame(item.viewController.view)
+            let tools = frame(side == .left ? owner.rail.left : owner.rail.right)
+            let panel = frame(owner.dock.column(side))
+            precondition(column.minY == bounds.minY && column.maxY == bounds.maxY)
+            precondition(column.contains(tools) && tools.minY == bounds.minY)
+            precondition(panel.minY == detail.minY && panel.maxY == detail.maxY)
+            precondition(panel.minX == column.minX && panel.maxX == column.maxX)
+            precondition(side == .left ? column.maxX <= detail.minX : column.minX >= detail.maxX)
+            let dragPoint = CGPoint(x: column.midX, y: title.midY)
+            precondition(host.dropBar(at: dragPoint) == nil)
+            precondition(root.hitTest(root.superview!.convert(dragPoint, from: nil)) is WorkspaceTitlebar)
+        }
+    }
+    owner.showPanel(.pins)
+    check(left: false, right: true)
+    owner.movePanel(.favorites, to: .full(.left))
+    check(left: true, right: true)
+    let rails = [owner.rail.left, owner.rail.right]
+    let positions = rails.map { frame($0) }
+    for visible in [false, true] {
+        owner.toggleNavigation(nil)
+        check(left: visible, right: visible)
+        precondition(rails.map { frame($0) } == positions)
+    }
+    owner.rail.explorer.performClick(nil)
+    check(left: true, right: false)
+
+    // With the account over the narrowest document column, collaboration controls still fit.
+    let presence = owner.detail.presence
+    presence.configure(email: "me@example.invalid", role: "owner")
+    window.setContentSize(window.contentMinSize)
+    root.layoutSubtreeIfNeeded()
+    let split = (window.contentViewController!.children[0] as! NSSplitViewController).splitView
+    split.setPosition(split.bounds.width - split.dividerThickness - 320, ofDividerAt: 0)
+    root.layoutSubtreeIfNeeded()
+    precondition(toolbar.bounds.width == 320 && host.tabBar.superview !== toolbar)
+    precondition(presence.avatars.bounds.width >= 26 && frame(presence.share).width >= 26)
+    let share = frame(presence.share)
+    let point = CGPoint(x: share.midX, y: share.midY)
+    precondition(root.hitTest(root.superview!.convert(point, from: nil)) === presence.share)
+    checkAccount(right: false)
 }
 
 @MainActor

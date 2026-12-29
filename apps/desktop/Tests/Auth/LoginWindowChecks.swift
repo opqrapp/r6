@@ -7,7 +7,9 @@ func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
     let token = UUID().uuidString
     let account = try SyncServerFixture.seed(directory: directory, token: token, account: "C")
     let api = AccountAPI(server: server, userID: account.userID, sessionToken: token)
-    let saved = AccountCredentials(userID: api.userID, sessionToken: token, expiresAt: Date().addingTimeInterval(300))
+    let google = GoogleProfile(name: "이하늘", picture: nil)
+    let saved = AccountCredentials(userID: api.userID, sessionToken: token,
+                                   expiresAt: Date().addingTimeInterval(300), googleProfile: google)
     let keychain = AuthKeychain(server: server)
     let key = "r6.activeAccount." + server
     let application = WorkspaceApplication(session: session, documents: documents)
@@ -16,7 +18,9 @@ func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
         UserDefaults.standard.set(api.userID, forKey: key)
         session.showLogin()
         let first = try await waitForPersonalWindow()
-        guard session.api == api, session.hasOpenEditors?() == true,
+        guard session.api == api, session.api?.googleProfile == google, session.hasOpenEditors?() == true,
+              first.detail.account.badge?.name == "이하늘", first.detail.account.badge?.initial == "이",
+              first.detail.account.photo == nil,
               first.store.name == "나의 워크스페이스", first.activeEntry?.name == "제목 없음",
               let documentID = first.currentID, let editor = first.editor, editor.string.isEmpty,
               first.window?.firstResponder === editor,
@@ -51,6 +55,10 @@ func checkLoginWindow(session: AuthSession, documents: AuthDocumentController,
 
         try await checkWorkspaceExplorer(application, first: restored)
         try await checkOrganizationSidebar(application, owner: restored, peer: peer)
+        guard session.api?.googleProfile == google,
+              try await keychain.read(api.userID)?.credentials.googleProfile == google else {
+            throw WorkspaceIssue("조직 목록을 새로 고친 뒤 Google 프로필이 사라졌습니다.")
+        }
         try await checkWindowRequests(application)
         if WorktreeProfile.current?.isSync == true {
             try await checkCancelledLogout(application, documents: documents)
@@ -127,7 +135,7 @@ func checkLocalLogin(session: AuthSession, documents: AuthDocumentController, re
     }
 
     let window = try await waitForPersonalWindow()
-    guard application.windows.count == 1, let profile = session.profile,
+    guard application.windows.count == 1, let profile = session.profile, session.api?.googleProfile == nil,
           let binding = try WorkspaceStore.connection(at: window.store.url),
           binding.account?.localOnly == true, binding.account?.userID == profile.userID,
           binding.account?.organizationID == profile.personalOrganizationID,

@@ -30,8 +30,13 @@ extension WorkspaceWindow {
     }
 
     func selectPanel(_ mode: SidebarMode) {
-        if mode == .search { quickMove(nil); return }
+        if mode == .search, panel.search.input.hasMarkedText() {
+            // The on/off button already changed state. Leave the composition intact.
+            rail.search.showSelection(isPanelVisible(mode))
+            return
+        }
         if isPanelVisible(mode) { hidePanel(mode); return }
+        if mode == .search { quickMove(nil); return }
         editor?.finishComposition()
         window?.makeFirstResponder(editor)
         showPanel(mode)
@@ -43,11 +48,11 @@ extension WorkspaceWindow {
         guard isPanelVisible(mode) else { return }
         // Closing a group can hide a focused sibling.
         let host = panelHost(mode)
-        if let responder = window?.firstResponder as? NSView,
-           responder === host || responder.isDescendant(of: host) {
-            window?.makeFirstResponder(editor)
-        }
+        let responder = window?.firstResponder as? NSView
+        let returnFocus = responder === host || responder?.isDescendant(of: host) == true
         dock.hide(mode)
+        // Closing a temporary search preview can change which editor is active.
+        if returnFocus { window?.makeFirstResponder(editor) }
     }
 
     func panelRestorer(for mode: SidebarMode) -> () -> Void { dock.restorer(for: mode) }

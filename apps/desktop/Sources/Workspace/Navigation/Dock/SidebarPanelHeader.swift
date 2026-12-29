@@ -84,7 +84,7 @@ final class SidebarPanelHeader: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.padoChrome.setFill()
+        NSColor.padoSidebar.setFill()
         bounds.fill()
     }
 }

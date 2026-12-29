@@ -54,7 +54,8 @@ private func checkAccountDecoding() throws {
     let result = try AccountHTTP.decode(GoogleLogin.Attempt.self, from: attempt)
     let data = Data(#"{"userID":"u","sessionToken":"t","expiresAt":"2026-01-01T00:00:00.123456Z"}"#.utf8)
     let credentials = try AccountHTTP.decode(AccountCredentials.self, from: data)
-    precondition(credentials.expiresAt > result.expiresAt)
+    precondition(credentials.expiresAt > result.expiresAt && credentials.googleProfile == nil)
+    try checkGoogleProfile(profile)
 
     let capacity = Data(#"{"error":"workspace-limit"}"#.utf8)
     let storage = Data(#"{"error":"storage-limit"}"#.utf8)
@@ -65,6 +66,28 @@ private func checkAccountDecoding() throws {
     precondition(AccountHTTP.serverError(status: 507, data: Data()) == .rejected(507))
     precondition(AccountHTTP.serverError(status: 503, data: google) == .configuration)
     precondition(AccountHTTP.serverError(status: 503, data: capacity) == .rejected(503))
+}
+
+private func checkGoogleProfile(_ account: AccountProfile) throws {
+    let response = Data("""
+    {"userID":"\(account.userID)","sessionToken":"test","expiresAt":"2026-01-01T00:00:00Z",
+     "googleProfile":{"name":"홍길동","picture":"https://example.invalid/avatar"}}
+    """.utf8)
+    let credentials = try AccountHTTP.decode(AccountCredentials.self, from: response)
+    let expected = GoogleProfile(name: "홍길동", picture: "https://example.invalid/avatar")
+    precondition(credentials.googleProfile == expected)
+    let nameOnly = try AccountHTTP.decode(GoogleProfile.self, from: Data(#"{"name":"홍길동"}"#.utf8))
+    precondition(nameOnly.name == expected.name && nameOnly.picture == nil)
+
+    // Old Keychain records were encoded without a googleProfile key.
+    for googleProfile in [expected, nil] {
+        let saved = AccountCredentials(userID: account.userID, sessionToken: credentials.sessionToken,
+                                       expiresAt: credentials.expiresAt, googleProfile: googleProfile)
+        let data = try JSONEncoder().encode(SavedAccount(credentials: saved, profile: account))
+        let restored = try JSONDecoder().decode(SavedAccount.self, from: data)
+        try restored.validate(for: account.userID)
+        precondition(restored.credentials.googleProfile == googleProfile)
+    }
 }
 
 @MainActor
@@ -83,7 +106,7 @@ private func checkBrowserReturn() async throws {
     let items = URLComponents(url: browser, resolvingAgainstBaseURL: false)?.queryItems ?? []
     precondition(browser.scheme == "https" && browser.host == "accounts.google.com")
     precondition(items.contains(URLQueryItem(name: "code_challenge_method", value: "S256")))
-    precondition(items.contains(URLQueryItem(name: "scope", value: "openid email")))
+    precondition(items.contains(URLQueryItem(name: "scope", value: "openid email profile")))
     precondition(!browser.absoluteString.contains(login.verifier))
     precondition(AuthSession.connectionLost(URLError(.notConnectedToInternet)))
     precondition(!AuthSession.connectionLost(URLError(.serverCertificateUntrusted)))
@@ -125,12 +148,13 @@ private func checkAccountKeychain() async throws {
     let profile = AccountProfile(userID: user, email: "test@example.org", personalOrganizationID: org,
                                  organizations: [.init(id: org, name: "개인", role: "admin")])
     do {
-        for _ in 0..<2 {
+        for googleProfile in [GoogleProfile(name: "김하늘", picture: nil), nil] {
             let credentials = AccountCredentials(userID: user, sessionToken: UUID().uuidString,
-                                                  expiresAt: Date().addingTimeInterval(60))
+                                                 expiresAt: Date().addingTimeInterval(60), googleProfile: googleProfile)
             try await keychain.save(SavedAccount(credentials: credentials, profile: profile))
             guard let result = try await keychain.read(user), result.profile == profile,
                   result.credentials.sessionToken == credentials.sessionToken,
+                  result.credentials.googleProfile == googleProfile,
                   try await keychain.read(UUID().uuidString) == nil else { throw AccountError.invalid }
         }
     } catch {

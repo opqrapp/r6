@@ -24,7 +24,7 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     init() {
         super.init(frame: .zero)
         setAccessibilityLabel("설정")
-        night.toolTip = "끄면 macOS의 화면 모드를 따릅니다."
+        night.toolTip = "짙은 녹색 배경에서 글을 씁니다. 끄면 이전 화면 모드로 돌아갑니다."
         motion.toolTip = "커서와 행을 부드럽게 이동합니다. macOS의 동작 줄이기가 우선합니다."
         systemScrollbars.setAccessibilityLabel("스크롤 막대에 macOS 설정 사용")
         systemScrollbars.toolTip = "켜면 앱 전체에서 macOS 설정을 따릅니다. 끄면 스크롤을 멈춘 뒤 막대가 사라집니다."

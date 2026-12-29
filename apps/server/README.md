@@ -63,7 +63,7 @@ R2 백업 목록의 `comments`에는 댓글이 있는 공간별로 마지막 댓
 | 메서드와 경로 | 동작 |
 | --- | --- |
 | `POST /v1/auth/google/start` | 앱이 임시 루프백 주소 `http://127.0.0.1:<포트>/callback`과 PKCE S256 challenge를 `redirectURI`, `codeChallenge`로 전송합니다. 응답은 `attemptID`, `clientID`, `nonce`, `expiresAt`입니다. |
-| `POST /v1/auth/google/finish` | 시스템 브라우저에서 로그인한 뒤 앱이 `state`를 확인하고 `attemptID`, `code`, `verifier`를 전송합니다. 서버가 코드를 교환하고 검증하면 `userID`, `sessionToken`, `expiresAt`을 반환합니다. |
+| `POST /v1/auth/google/finish` | 시스템 브라우저에서 로그인한 뒤 앱이 `state`를 확인하고 `attemptID`, `code`, `verifier`를 전송합니다. 서버가 코드를 교환하고 검증하면 `userID`, `sessionToken`, `expiresAt`을 반환합니다. 검증한 Google ID 토큰에 이름이나 사진 주소가 있으면 이 응답에만 `googleProfile`을 추가합니다. `name`과 `picture`는 각각 생략할 수 있으며 서버에 저장하지 않습니다. |
 | `GET /v1/me?sharing=1` | `X-R6-Organization-Roles: 1` 헤더를 보내면 내 계정, 개인 조직 ID, 소속 조직별 역할(`admin`, `member`)과 직접 공유만 받은 조직(`guest`)을 반환합니다. 구버전 호환을 위해 헤더를 생략하면 `member`도 `guest`로 표시하고, 쿼리를 생략하면 `admin` 조직만 반환합니다. |
 | `DELETE /v1/session` | 요청한 기기의 세션만 폐기합니다. |
 | `POST /v1/workspaces/default` | 현재 사용자의 개인 조직에서 기본 공간을 찾습니다. 기존 기본 공간이 없으면 등록순으로 첫 게시 공간을 엽니다. 게시된 공간도 없으면 ‘나의 워크스페이스’와 ‘제목 없음’ 문서를 한 번만 만듭니다. 본문과 쿼리는 받지 않습니다. |

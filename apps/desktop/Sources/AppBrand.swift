@@ -6,6 +6,7 @@ extension NSColor {
     static let padoPaper = pado(light: 0xFFFEFB, dark: 0x242122, contrast: .textBackgroundColor)
     static let padoChrome = pado(light: 0xEEE9DD, dark: 0x342F30, contrast: .windowBackgroundColor)
     static let padoSidebar = pado(light: 0xF6F3EB, dark: 0x2D2929, contrast: .windowBackgroundColor)
+    static let padoPopover = pado(light: 0xFFFCF7, dark: 0x393435, contrast: .windowBackgroundColor)
     static let padoSelection = pado(light: 0xE7E0D1, dark: 0x534C48, contrast: .unemphasizedSelectedContentBackgroundColor)
     static let padoSecondary = pado(light: 0x6C655E, dark: 0xC6BDB0, contrast: .secondaryLabelColor)
     static let padoSeparator = pado(light: 0xE3DDD0, dark: 0x554D49, contrast: .separatorColor)

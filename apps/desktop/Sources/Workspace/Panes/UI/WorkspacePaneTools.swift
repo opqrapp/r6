@@ -1,15 +1,26 @@
 import AppKit
 
-final class WorkspacePaneTools: NSView {
+/// The empty title area moves the window in every column.
+class WorkspaceTitlebar: NSView {
+    static let height: CGFloat = 40
+    override var isFlipped: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 { window?.performZoom(nil) }
+        else { window?.performDrag(with: event) }
+    }
+}
+
+final class WorkspacePaneTools: WorkspaceTitlebar {
     private weak var owner: WorkspaceWindow?
     let emptyBar = WorkspaceTabBar()
     var tabArea: CGRect { emptyBar.frame }
     private let tools = NSStackView()
+    private lazy var toolsTrailing = tools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10)
     private(set) lazy var list = PaneButton("chevron.down", "탭 및 패널 목록") { [weak self] in
         self?.owner?.paneView.showList()
     }
     private lazy var more = PaneButton("ellipsis", "더 보기") { [weak self] in self?.showMore() }
-    override var isFlipped: Bool { true }
 
     init() {
         super.init(frame: .zero)
@@ -45,13 +56,21 @@ final class WorkspacePaneTools: NSView {
             tools.addArrangedSubview(view)
         }
         tools.translatesAutoresizingMaskIntoConstraints = false
+        // A narrow document column still needs room for the share button and avatars.
+        let preferredWidth = tools.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.36)
+        preferredWidth.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 40),
+            heightAnchor.constraint(equalToConstant: Self.height),
             tools.centerYAnchor.constraint(equalTo: centerYAnchor),
-            tools.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            tools.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.36)
+            toolsTrailing,
+            preferredWidth
         ])
         render(in: owner)
+    }
+
+    func updateSidebarInsets(accountSpace: CGFloat) {
+        toolsTrailing.constant = -max(10, accountSpace + 6)
+        needsLayout = true
     }
 
     func render(in owner: WorkspaceWindow) {
@@ -72,7 +91,8 @@ final class WorkspacePaneTools: NSView {
 
     override func layout() {
         super.layout()
-        let start: CGFloat = 88 // Window controls.
+        // The left sidebar already occupies the space behind the window controls.
+        let start: CGFloat = owner?.sidebarModes(.left).isEmpty == false ? 0 : 88
         let width = max(0, tools.frame.minX - start - 6)
         let area = CGRect(x: start, y: 0, width: width, height: bounds.height)
         if area != tabArea {
@@ -86,10 +106,5 @@ final class WorkspacePaneTools: NSView {
         bounds.fill()
         NSColor.padoSeparator.setFill()
         CGRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { window?.performZoom(nil) }
-        else { window?.performDrag(with: event) }
     }
 }

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -135,7 +136,24 @@ func (g *Google) consume(in Finish, now time.Time) (attempt, error) {
 	return a, nil
 }
 
-type Identity struct{ Subject, Email string }
+type GoogleProfile struct {
+	Name    string `json:"name,omitzero"`
+	Picture string `json:"picture,omitzero"`
+}
+
+type Identity struct {
+	Subject, Email string
+	Profile        GoogleProfile
+}
+
+// Optional display claims must not affect account verification or each other.
+func profileText(raw jsontext.Value, limit int) string {
+	var text string
+	if len(raw) == 0 || json.Unmarshal(raw, &text) != nil || len(text) > limit || strings.IndexFunc(text, unicode.IsControl) >= 0 {
+		return ""
+	}
+	return strings.TrimSpace(text)
+}
 
 func (g *Google) Finish(ctx context.Context, in Finish, now time.Time) (Identity, error) {
 	a, err := g.consume(in, now)
@@ -163,9 +181,11 @@ func (g *Google) Finish(ctx context.Context, in Finish, now time.Time) (Identity
 		return Identity{}, ErrRejected
 	}
 	var claims struct {
-		Email    string `json:"email"`
-		Verified bool   `json:"email_verified"`
-		Party    string `json:"azp"`
+		Email    string         `json:"email"`
+		Verified bool           `json:"email_verified"`
+		Party    string         `json:"azp"`
+		Name     jsontext.Value `json:"name"`
+		Picture  jsontext.Value `json:"picture"`
 	}
 	if token.Claims(&claims) != nil || len(claims.Email) > 512 || (claims.Party != "" && claims.Party != cfg.ClientID) {
 		return Identity{}, ErrRejected
@@ -173,5 +193,6 @@ func (g *Google) Finish(ctx context.Context, in Finish, now time.Time) (Identity
 	if !claims.Verified || strings.IndexFunc(claims.Email, unicode.IsControl) >= 0 {
 		claims.Email = ""
 	}
-	return Identity{Subject: token.Subject, Email: claims.Email}, nil
+	profile := GoogleProfile{Name: profileText(claims.Name, 512), Picture: profileText(claims.Picture, 2048)}
+	return Identity{Subject: token.Subject, Email: claims.Email, Profile: profile}, nil
 }

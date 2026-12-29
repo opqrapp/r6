@@ -5,6 +5,7 @@ final class WorkspaceStatusButton: WorkspaceButton {
     enum Activity { case save, sync }
     static let iconConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
 
+    private static let iconWidth: CGFloat = 25
     private let activity: Activity
     private var lastEvent: ContinuousClock.Instant?
     private var resetTint: Task<Void, Never>?
@@ -17,6 +18,8 @@ final class WorkspaceStatusButton: WorkspaceButton {
         symbolConfiguration = Self.iconConfiguration
         font = .r6Font(ofSize: NSFont.smallSystemFontSize, weight: .medium)
         lineBreakMode = .byTruncatingTail
+        // Leave both warning icons clickable when their labels compete for space.
+        widthAnchor.constraint(greaterThanOrEqualToConstant: Self.iconWidth).isActive = true
     }
 
     required init?(coder: NSCoder) { nil }
@@ -25,7 +28,7 @@ final class WorkspaceStatusButton: WorkspaceButton {
     override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
 
     override var intrinsicContentSize: NSSize {
-        let width = imagePosition == .imageOnly ? 25 : super.intrinsicContentSize.width + 8
+        let width = imagePosition == .imageOnly ? Self.iconWidth : super.intrinsicContentSize.width + 8
         return NSSize(width: width, height: 22)
     }
 
