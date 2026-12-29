@@ -54,6 +54,8 @@ type server struct {
 	presence              presenceRegistry
 	quota                 quota
 	mux                   *http.ServeMux
+	publicReader          http.ServeMux
+	readerSlots           chan struct{}
 	requests              chan struct{}
 	slots                 chan struct{}
 	stopping              chan struct{}
@@ -184,12 +186,14 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	if localOnly {
 		return s, nil
 	}
+	s.registerPublicReader()
 	const prefix = "/v1/workspaces/{workspace}/"
 	s.mux.HandleFunc("POST "+prefix+"private-tabs", s.privateTabs)
 	s.mux.HandleFunc("GET "+prefix+"private-tabs/{tab}", s.privateTabs)
 	s.mux.HandleFunc("POST "+prefix+"private-tabs/{tab}", s.privateTabs)
 	s.mux.HandleFunc(presencePattern, s.exchangePresence)
 	s.mux.HandleFunc(leavePresencePattern, s.leavePresence)
+	s.registerPublications(prefix)
 	s.mux.HandleFunc("GET "+prefix+"entries", s.entries)
 	s.mux.HandleFunc("GET "+prefix+"search-text", s.searchText)
 	s.mux.HandleFunc("GET "+prefix+"members", s.members)
@@ -215,7 +219,8 @@ func newHandler(root string, localOnly bool) (*server, error) {
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if s.worktreeKey != "" && (len(r.Header.Values("X-R6-Worktree")) != 1 ||
+	reader := !s.localOnly && strings.HasPrefix(r.URL.Path, "/p/")
+	if !reader && s.worktreeKey != "" && (len(r.Header.Values("X-R6-Worktree")) != 1 ||
 		subtle.ConstantTimeCompare([]byte(r.Header.Get("X-R6-Worktree")), []byte(s.worktreeKey)) != 1) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		fail(w, http.StatusUnauthorized, "unauthorized")
@@ -230,6 +235,10 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer func() { <-s.requests }()
 	default:
 		fail(w, http.StatusServiceUnavailable, "busy")
+		return
+	}
+	if reader {
+		s.publicReader.ServeHTTP(w, r)
 		return
 	}
 	worktreeLogin := r.Method == http.MethodPost && r.URL.Path == "/v1/auth/worktree" &&

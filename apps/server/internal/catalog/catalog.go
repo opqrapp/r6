@@ -111,6 +111,9 @@ func migrate(db *sql.DB) error {
 	default:
 		return errors.New("unsupported catalog version")
 	}
+	if _, err = tx.Exec(publicRoutes); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

@@ -77,6 +77,9 @@ def check_catalog(db):
 def revoke_restored_access(db):
     # A later logout, cancellation or decline may be missing in this backup.
     db.execute("DELETE FROM sessions")
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='public_routes'").fetchone():
+        db.execute("DELETE FROM public_routes")
+        require(db.execute("SELECT 1 FROM public_routes LIMIT 1").fetchone() is None, "웹 게시 링크 폐기 실패")
     if db.execute("PRAGMA user_version").fetchone()[0] >= 6:
         db.execute("DELETE FROM organization_invitations")
         require(db.execute("SELECT 1 FROM organization_invitations LIMIT 1").fetchone() is None, "초대 폐기 실패")
@@ -187,6 +190,8 @@ def check_space(folder, *, published, sharing=None, minimum_comments=0, restorin
         for name, size in db.execute("SELECT hash,size FROM assets"):
             require(HASH.fullmatch(name) and (assets / name).stat().st_size == size, "원본 누락 또는 크기 오류")
         rows, = db.execute("SELECT count(*) FROM rows").fetchone()
+        if restoring and db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='web_publications'").fetchone():
+            db.execute("DELETE FROM web_publications")
         # A provider may already have billed requests that were pending at backup time.
         # Only the requester can start them again, and only on the restored copy.
         if restoring and db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='agent_runs'").fetchone():

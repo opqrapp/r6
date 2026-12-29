@@ -64,6 +64,7 @@ final class WorkspaceTabBar: NSView {
 
     func updateDocumentLabel() {
         guard let owner, let pane else { return }
+        owner.paneView.tiles[pane]?.publication.configure(owner: owner, pane: pane)
         let label = owner.tabDocumentLabel(in: pane)
         if addDocument.toolTip != label { addDocument.show("plus", label) }
     }
