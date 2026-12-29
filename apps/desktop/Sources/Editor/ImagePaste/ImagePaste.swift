@@ -13,8 +13,8 @@ extension OutlineEditor {
               let window, window.firstResponder === self, window.attachedSheet == nil,
               !window.isExcludedFromWindowsMenu, let owner = window.windowController as? WorkspaceWindow,
               owner.canEdit, !owner.importing, !owner.panes.switching, owner.editor === self,
-              let session = documentSession, owner.current === session, owner.store.id == workspaceID,
-              owner.paneEntries[session.id]?.kind == .document else { return nil }
+              let session = documentSession, owner.current === session, owner.editingStore.id == workspaceID,
+              session.isPrivateTab || owner.paneEntries[session.id]?.kind == .document else { return nil }
         return owner
     }
 
@@ -31,12 +31,12 @@ extension OutlineEditor {
         }
 
         pageCommand = nil
-        let store = owner.store
+        let store = owner.editingStore
         let ranges = selectedRanges
         let mode = isOutlineMode
         let target = { @MainActor [weak self, weak owner, weak documentSession] in
             guard let self, let documentSession, self.documentSession === documentSession,
-                  let owner, self.imagePasteOwner === owner, owner.store === store,
+                  let owner, self.imagePasteOwner === owner, owner.editingStore === store,
                   self.canFollow, self.isOutlineMode == mode,
                   self.selectedRanges == ranges else { return false }
             return true

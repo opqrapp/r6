@@ -39,6 +39,7 @@ final class PaneHeader: NSView {
     private var tabDescription = ""
     private var tabStatus = PaneTabStatus.normal
     private let tabClose: PaneTabCloseButton?
+    private var privateIcon: NSImageView?
     private var origin: CGPoint?
     private var cancelMonitor: Any?
     private var tabDrag: PaneTabDrag?
@@ -77,11 +78,23 @@ final class PaneHeader: NSView {
         let group = owner.paneLayout.group(for: id)
         let preview = group?.previewTabID == id || owner.finding.tabs?.temporary == id
         tabDescription = label.path
+        if label.isPrivateTab { tabDescription += " · " + PrivateTabIcon.help }
         if preview { tabDescription += " · 임시 탭" }
+        let closeHelp = owner.tabCloseHelp(id)
+        tabClose?.toolTip = closeHelp
+        tabClose?.setAccessibilityLabel(closeHelp)
         title.lineBreakMode = label.lineBreak
         selectedTab = group?.active == id
         activePane = group?.id == owner.paneLayout.activePane
         title.textColor = selectedTab ? .padoInk : .padoSecondary
+        if label.isPrivateTab, privateIcon == nil {
+            let icon = NSImageView(image: PrivateTabIcon.image)
+            icon.setAccessibilityElement(false)
+            addSubview(icon)
+            privateIcon = icon
+        }
+        privateIcon?.isHidden = !label.isPrivateTab
+        privateIcon?.contentTintColor = title.textColor
         let font = NSFont.r6Font(ofSize: 13, weight: selectedTab ? .semibold : .regular)
         // The system italic face leaves Hangul fallback glyphs upright.
         var slant = CGAffineTransform(a: 1, b: 0, c: 0.22, d: 1, tx: 0, ty: 0)
@@ -122,7 +135,12 @@ final class PaneHeader: NSView {
             let frame = PaneTabFrame(bounds: bounds)
             tabClose.isHidden = !(selectedTab || hover) || bounds.width < 85
             tabClose.frame = frame.close
-            title.frame = frame.title
+            var area = frame.title
+            if let icon = privateIcon, !icon.isHidden {
+                icon.frame = NSRect(x: area.minX, y: area.midY - 8, width: 16, height: 16)
+                area = area.divided(atDistance: 18, from: .minXEdge).remainder
+            }
+            title.frame = area
         } else if let breadcrumb, let tile = superview as? PaneTile {
             let leading = OutlineEditor.horizontalInset
             // Match the editor's inset below the path with the same gap above it.
@@ -155,7 +173,7 @@ final class PaneHeader: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let view = super.hitTest(point) else { return nil }
-        return view === title || view === breadcrumb ? self : view
+        return view === title || view === breadcrumb || view === privateIcon ? self : view
     }
 
     override var mouseDownCanMoveWindow: Bool { false }

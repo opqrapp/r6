@@ -70,7 +70,8 @@ extension WorkspaceWindow {
     }
 
     private func splitDocument(in pane: UUID, toward direction: PaneDirection) throws {
-        guard let group = paneLayout.group(pane), let source = panes.contents[group.active] else { return }
+        guard let group = paneLayout.group(pane), let source = panes.contents[group.active],
+              !source.session.privateActionPending else { return }
         var layout = paneLayout
         let tab = UUID()
         guard layout.split(pane, adding: tab, toward: direction, in: paneView.paneBounds) else {
@@ -154,6 +155,20 @@ extension WorkspaceWindow {
 
     private func closeTab(_ id: UUID) throws {
         guard let content = panes.contents[id], paneLayout.group(for: id) != nil else { return }
+        if content.session.isPrivateTab {
+            guard !content.session.privateActionPending else { return }
+            if finding.tabs?.temporary == id { previewFindHit(nil); return }
+            for peer in content.space.windows {
+                if let preview = peer.finding.tabs?.temporary, peer.panes.contents[preview]?.session === content.session {
+                    peer.previewFindHit(nil)
+                }
+            }
+            if !content.session.hasMultipleViews {
+                content.editor.finishComposition()
+                try closePrivateTab(id, content: content)
+                return
+            }
+        }
         if paneLayout.tabs.count == 1 {
             window?.performClose(nil)
             return
@@ -162,8 +177,10 @@ extension WorkspaceWindow {
         if !content.session.hasMultipleViews { try saveSession(content.session) }
         var next = paneLayout
         guard next.closeTab(id) else { return }
-        closedPanes.append(ClosedPanes(layout: paneLayout, tab: id, content: content))
-        if closedPanes.count > 12 { closedPanes.removeFirst() }
+        if !content.session.isPrivateTab {
+            closedPanes.append(ClosedPanes(layout: paneLayout, tab: id, content: content))
+            if closedPanes.count > 12 { closedPanes.removeFirst() }
+        }
         let removedActive = paneLayout.activeTab?.id == id
         if removedActive {
             clearFindHighlight()
@@ -177,29 +194,56 @@ extension WorkspaceWindow {
 extension WorkspaceWindow {
     private func chooseTabDocument() {
         let bar = paneView.tabBar
-        let menu = NSMenu.r6Menu()
-        func add(_ title: String, _ id: String?, symbol: String) {
-            let item = menu.addItem(withTitle: title, action: #selector(pickTabDocument(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = id
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        }
-        for entry in entries where entry.kind == .document {
-            add(path(entry), entry.id, symbol: "doc.text")
-        }
-        if canAddToSelection {
-            if !menu.items.isEmpty { menu.addItem(.separator()) }
-            add("새 문서…", nil, symbol: "plus")
-        }
+        let menu = tabDocumentMenu()
         guard !menu.items.isEmpty else { return }
         let anchor = bar.newTabAnchor
         menu.popUp(positioning: nil, at: CGPoint(x: anchor.minX, y: anchor.maxY), in: bar)
     }
 
+    func tabDocumentMenu() -> NSMenu {
+        let menu = NSMenu.r6Menu()
+        func add(_ title: String, _ id: String?, image: NSImage?) {
+            let item = menu.addItem(withTitle: title, action: #selector(pickTabDocument(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = id.map { (space.store.id, $0) }
+            item.image = image
+        }
+        for entry in entries where entry.kind == .document {
+            add(path(entry), entry.id, image: NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil))
+        }
+        if !space.privateEntries.isEmpty {
+            let personal = try? store.existingPrivateTabStore()
+            for entry in space.privateEntries where entry.kind == .document {
+                let title = privateTabMenuTitle(entry, personal: personal)
+                add(title, entry.id, image: PrivateTabIcon.image)
+            }
+        }
+        if canAddToSelection {
+            if !menu.items.isEmpty { menu.addItem(.separator()) }
+            add("새 문서…", nil, image: NSImage(systemSymbolName: "plus", accessibilityDescription: nil))
+        }
+        return menu
+    }
+
+    private func privateTabMenuTitle(_ entry: WorkspaceEntry, personal: WorkspaceStore?) -> String {
+        let row: WorkspaceRow?
+        if let editor = panes.session(for: entry.id, in: space)?.editor, let first = editor.outline.rows.first {
+            row = try? editor.workspace?.export.row(first)
+        } else {
+            row = try? personal?.privateTabHeading(entry.id)
+        }
+        guard let row, !row.content.isEmpty else { return entry.name }
+        let text = row.content.lazy.compactMap { $0.text ?? $0.caption ?? $0.name }.joined()
+        let excerpt = String(text.prefix(48).prefix { !$0.isNewline }).trimmingCharacters(in: .whitespaces)
+        return excerpt.isEmpty ? entry.name : entry.name + " · " + excerpt
+    }
+
     @objc private func pickTabDocument(_ item: NSMenuItem) {
         guard !importing, window?.attachedSheet == nil, !panes.switching else { return }
         do {
-            if let document = item.representedObject as? String {
+            if let (workspace, document) = item.representedObject as? (String, String) {
+                guard store.id == workspace,
+                      space.byID[document]?.kind == .document || space.isPrivateTab(document) else { return }
                 try openPaneTab(document)
             } else if item.representedObject == nil, canAddToSelection {
                 editEntryName(.document(sidebar.selection))

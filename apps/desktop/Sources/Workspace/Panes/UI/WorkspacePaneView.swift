@@ -142,6 +142,7 @@ final class PaneTile: NSView {
     let commentButton = WorkspaceButton()
     let commentHost = NSView()
     private let divider = NSBox()
+    private weak var privateForm: PrivateTabForm?
     private weak var scroll: NSScrollView?
     override var isFlipped: Bool { true }
 
@@ -245,6 +246,15 @@ final class PaneTile: NSView {
         header.showPane(active: layout.activePane == group.id, singlePane: layout.groups.count == 1)
         if let editor = owner.panes.contents[group.active]?.editor { completedRows.update(from: editor) }
         refreshPath(in: owner)
+        let session = owner.panes.contents[group.active]?.session
+        star.isHidden = session?.isPrivateTab == true
+        let form = session?.privateForm
+        let active = form?.editor === owner.panes.contents[group.active]?.editor ? form : nil
+        if privateForm !== active {
+            if privateForm?.superview === self { privateForm?.removeFromSuperview() }
+            privateForm = active
+            if let active { addSubview(active) }
+        }
         if scroll !== view {
             scroll = view
             addSubview(view, positioned: .below, relativeTo: header)
@@ -261,7 +271,8 @@ final class PaneTile: NSView {
         guard !rest.isEmpty else { return }
         let document = commentHost.isHidden ? rest : placeComments(in: rest)
         let covered = !commentHost.isHidden && commentHost.frame == rest
-        let (top, editor) = document.divided(atDistance: Self.pathHeight, from: .minYEdge)
+        let (top, body) = document.divided(atDistance: Self.pathHeight, from: .minYEdge)
+        let editor = privateForm?.place(in: body) ?? body
         header.isHidden = covered
         header.frame = top
         divider.isHidden = commentHost.isHidden || covered

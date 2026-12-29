@@ -9,7 +9,7 @@ struct PaneContent {
     let scroll: NSScrollView
 
     init(_ session: DocumentSession, space: PaneWorkspace, copying source: PaneContent? = nil) throws {
-        precondition(session.editor.workspaceID == space.store.id)
+        precondition(session.editor.workspaceID == (session.privateStore ?? space.store).id)
         self.space = space
         self.session = session
         if let source {
@@ -66,7 +66,7 @@ final class WorkspacePanes {
         contents[id] = nil
         let session = previous.session
         session.releaseView(previous.editor)
-        if !session.dirty && !contents.values.contains(where: { $0.session === session }) {
+        if !session.isPrivateTab && !session.dirty && !contents.values.contains(where: { $0.session === session }) {
             idle.append(session)
             if idle.count > 8 { idle.removeFirst() }
         }
@@ -122,8 +122,8 @@ extension WorkspaceWindow {
         panes.install(content, at: id)
         let view = content.editor
         let session = content.session
-        view.trackSharedEdits = content.space.sync.binding != nil
-        view.isEditable = content.space.access?.canEdit ?? true
+        view.trackSharedEdits = !session.isPrivateTab && content.space.sync.binding != nil
+        view.isEditable = session.isPrivateTab ? !session.privateActionPending : (content.space.access?.canEdit ?? true)
         view.onPaneActivate = { [weak self, weak view] in
             guard let self, !panes.switching, paneLayout.activeTab?.id != id,
                   panes.contents[id]?.editor === view else { return }
@@ -141,7 +141,7 @@ extension WorkspaceWindow {
             for owner in paneWindows where owner.current === session {
                 owner.clearFindHighlight()
                 if let editor = owner.editor { owner.commentUI.panel.refreshQuotes(in: editor, change: change) }
-                owner.detail.presence.edited(change)
+                if !session.isPrivateTab { owner.detail.presence.edited(change) }
             }
             findContentChanged(in: workspace(for: session))
             scheduleAutosave(session)
@@ -224,6 +224,7 @@ extension WorkspaceWindow {
         paneLayout = layout
         if switched { selectWorkspace(content.space) }
         reconcileSpaces()
+        if content.session.isPrivateTab { content.space.privateSync.wake() }
         if !findPreview && finding.tabs == nil { paneHistory.visit(id) }
         content.session.activate(content.editor)
         if paneView.superview == nil {

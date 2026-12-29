@@ -53,6 +53,7 @@ extension WorkspaceWindow {
     }
 
     var currentTarget: SidebarTarget? {
+        guard current?.isPrivateTab != true else { return nil }
         if let editor, let focus = editor.focusID, let id = editor.workspace?.ids[focus] { return .branch(id) }
         return currentID.map(SidebarTarget.document)
     }
@@ -97,6 +98,7 @@ extension WorkspaceWindow {
     }
 
     @objc func toggleBranchPin(_ sender: Any?) {
+        guard current?.isPrivateTab != true else { return }
         editor?.finishComposition()
         if let id = editor?.workspaceRowID { togglePin(.branch(id)) }
     }

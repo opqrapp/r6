@@ -5,6 +5,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
     var space: PaneWorkspace
     var hostedSpaces = [String: PaneWorkspace]()
     var store: WorkspaceStore { space.store }
+    var editingStore: WorkspaceStore { current?.privateStore ?? store }
     var lease: WorkspaceLease? {
         get { space.lease }
         set { space.lease = newValue }
@@ -106,6 +107,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     func start() throws {
         space.publish(try store.entries())
+        try space.reloadPrivateEntries()
         syncUI.start(in: self)
         if restorePaneArchive() { return }
         let preferred = UserDefaults.standard.string(forKey: lastDocumentKey)
@@ -185,6 +187,14 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
 
     func document(_ id: String, in store: WorkspaceStore, entries: [WorkspaceEntry],
                   reload: Bool = false) throws -> DocumentSession {
+        if !entries.contains(where: { $0.id == id }),
+           let personal = try store.existingPrivateTabStore(),
+           try personal.entries().contains(where: { $0.id == id }) {
+            let source = try store.privateTabStore()
+            let next = try DocumentSession(id: id, snapshot: source.load(id), store: source)
+            next.privateStore = source
+            return next
+        }
         guard let entry = entries.first(where: { $0.id == id && $0.kind == .document }) else {
             throw WorkspaceIssue("문서를 찾을 수 없습니다.")
         }
@@ -253,6 +263,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         space = PaneWorkspace(opened, name: name)
         reconcileSpaces()
         space.publish(list)
+        try space.reloadPrivateEntries()
         updateName(name)
         window?.subtitle = ""
         syncUI.start(in: self)
@@ -293,7 +304,7 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         for id in paneLayout.tabIDs {
             guard let content = panes.contents[id] else { continue }
             let editor = content.editor
-            let canEdit = content.space.access?.canEdit ?? true
+            let canEdit = content.session.isPrivateTab ? !content.session.privateActionPending : (content.space.access?.canEdit ?? true)
             if editor.isEditable != canEdit {
                 editor.clearImageControls()
                 if !canEdit {

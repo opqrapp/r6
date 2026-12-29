@@ -2,7 +2,7 @@ import AppKit
 
 extension WorkspaceWindow {
     func configurePageCommand(in view: OutlineEditor, space: PaneWorkspace) {
-        guard space.access?.canOrganize != false else {
+        guard view.documentSession?.isPrivateTab != true, space.access?.canOrganize != false else {
             view.onCreatePage = nil
             return
         }

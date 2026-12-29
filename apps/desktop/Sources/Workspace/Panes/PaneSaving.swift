@@ -58,7 +58,7 @@ extension WorkspaceWindow {
                 return
             }
             var failure: Error?
-            do { try await session.autosave(to: space.store) }
+            do { try await session.autosave(to: session.privateStore ?? space.store) }
             catch { failure = error }
             guard !Task.isCancelled else { return }
             space.saves.tasks[id] = nil
@@ -85,6 +85,9 @@ extension WorkspaceWindow {
         } else if current.dirty {
             let symbol = saves.delayed.contains(current.id) ? "clock" : "internaldrive"
             status.show("저장 대기 중", symbol: symbol, for: current, name: name, help: "지금 저장 (⌘S)")
+        } else if current.isPrivateTab {
+            status.show("나만 볼 수 있음", symbol: "internaldrive", for: current, name: name,
+                        help: "워크스페이스 최상위에 저장… (⌘S)")
         } else if canEdit {
             status.show("이 Mac에 저장됨", symbol: "internaldrive", for: current, name: name, help: "지금 저장 (⌘S)")
         } else {
@@ -112,7 +115,7 @@ extension WorkspaceWindow {
         space.saves.cancel(session.id)
         guard session.dirty else { return }
         do {
-            try session.save(to: space.store)
+            try session.save(to: session.privateStore ?? space.store)
             didSave(session)
         } catch {
             recordFailure(error, id: session.id, in: space)
@@ -135,6 +138,7 @@ extension WorkspaceWindow {
     func didSave(_ session: DocumentSession) {
         let space = workspace(for: session)
         space.recordRevision(session)
+        if session.isPrivateTab { space.privateSync.wake() }
         let saves = space.saves
         if !session.dirty { saves.clearDelay(session.id) }
         let recovered = saves.failures.removeValue(forKey: session.id) != nil
@@ -143,7 +147,7 @@ extension WorkspaceWindow {
             owner.updateStatus()
             if owner.current === session {
                 if !session.dirty { owner.detail.status.pulse() }
-                owner.detail.presence.committed()
+                if !session.isPrivateTab { owner.detail.presence.committed() }
             }
             if owner.space === space && !space.store.hasPendingWrite { owner.updateNavigation() }
         }

@@ -70,7 +70,7 @@ extension WorkspaceWindow {
                 return
             }
             if finding.opening != request { return }
-            if attempt == 30 || destination.sync.paused || library.offline { break }
+            if hit.item.isPrivateTab || attempt == 30 || destination.sync.paused || library.offline { break }
             if attempt == 0 {
                 try app.authorize(destination, library: library)
                 destination.sync.requestChanges()
@@ -93,6 +93,9 @@ extension WorkspaceWindow {
               window?.isExcludedFromWindowsMenu == false, !importing, !panes.switching,
               window?.attachedSheet == nil, editor?.canFollow != false else { return false }
         let id = hit.item.id.documentID
+        if hit.item.isPrivateTab {
+            guard destination.isPrivateTab(id), destination.byID[id] == nil else { return false }
+        } else if destination.byID[id]?.kind != .document { return false }
         let existing = destination.owner(of: id, preferring: self)
         let sameTab = existing?.window === self && existing?.tab == paneLayout.activeTab?.id
         // Keep the preview viewport on success. A stale match must still restore the original viewport.
@@ -124,7 +127,6 @@ extension WorkspaceWindow {
             }
             source = content
         }
-        guard destination.byID[id]?.kind == .document else { return false }
         let selection = commit || panel.search.currentEditor() == nil ? nil : panel.search.input.selectedRange()
         defer {
             if let selection, panel.isSearching, panel.search.currentEditor() == nil,
@@ -141,7 +143,7 @@ extension WorkspaceWindow {
         try showFindTab(id, in: destination, existing: localTab, copying: source)
         guard request == finding.opening, try highlightFindHit(hit, commit: commit) else { return false }
         if commit {
-            detail.presence.interact()
+            if !hit.item.isPrivateTab { detail.presence.interact() }
             window?.makeKeyAndOrderFront(nil)
             window?.makeFirstResponder(editor)
         }
@@ -174,7 +176,17 @@ extension WorkspaceApplication {
             }
             try checkRequest()
         }
-        try await ensureDocument(hit.item.id.documentID, in: destination, library: library)
+        let document = hit.item.id.documentID
+        if hit.item.isPrivateTab {
+            guard destination.byID[document] == nil else { throw PrivateTabSyncError.changed }
+            if !library.offline, !destination.sync.paused, let binding = destination.sync.binding {
+                let endpoint = try SyncEndpoint(api: library.api, binding: binding, accessChecks: library.workspaceChecks)
+                try await destination.privateSync.fetch(document, endpoint: endpoint, revision: hit.item.privateRevision)
+            }
+            guard destination.isPrivateTab(document) else { throw PrivateTabSyncError.changed }
+        } else {
+            try await ensureDocument(document, in: destination, library: library)
+        }
         try checkRequest()
         return destination
     }

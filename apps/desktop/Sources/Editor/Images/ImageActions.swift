@@ -14,8 +14,8 @@ extension OutlineEditor {
     private var imageOwner: WorkspaceWindow? {
         guard let window, let owner = window.windowController as? WorkspaceWindow,
               !window.isExcludedFromWindowsMenu, !owner.panes.switching, owner.editor === self,
-              owner.store.id == workspaceID, let session = documentSession, owner.current === session,
-              owner.paneEntries[session.id]?.kind == .document else { return nil }
+              owner.editingStore.id == workspaceID, let session = documentSession, owner.current === session,
+              session.isPrivateTab || owner.paneEntries[session.id]?.kind == .document else { return nil }
         return owner
     }
 

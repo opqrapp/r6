@@ -88,9 +88,12 @@ extension WorkspaceWindow {
                 try importDocument(source, named: name, parent: parent)
             case .attach, .link:
                 guard let entry, let asset = entry.assetID else { return }
-                let part = action == .link ? WorkspacePart(type: .link, fileID: entry.id, name: entry.name)
-                    : Self.attachment(asset, name: entry.name)
-                try insert(part)
+                if action == .link {
+                    try insert(WorkspacePart(type: .link, fileID: entry.id, name: entry.name))
+                } else {
+                    let id = try current?.privateStore?.privateAttachment(asset, from: store) ?? asset
+                    try insert(Self.attachment(id, name: entry.name))
+                }
             }
         } catch {
             sidebar.reload(entries, currentID: currentID, selectID: currentID)
@@ -200,13 +203,13 @@ extension WorkspaceWindow {
     @objc func attachFile(_ sender: Any?) {
         guard canEdit, editor != nil, let source = chooseFile("파일 첨부") else { return }
         editor?.finishComposition()
-        importAsset(source) { [self] asset in
+        importAsset(source, into: editingStore) { [self] asset in
             try insert(Self.attachment(asset, name: source.lastPathComponent))
         }
     }
 
     // Keep the insertion point stable while copying a large file off the main thread.
-    private func importAsset(_ source: URL, apply: @escaping (String) throws -> Void) {
+    private func importAsset(_ source: URL, into target: WorkspaceStore? = nil, apply: @escaping (String) throws -> Void) {
         guard let window, !importing else { return }
         importing = true
         let sheet = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 360, height: 84),
@@ -221,7 +224,7 @@ extension WorkspaceWindow {
         window.beginSheet(sheet)
         Task {
             let result: Result<String, Error>
-            do { result = .success(try await store.importAssetInBackground(source)) }
+            do { result = .success(try await (target ?? store).importAssetInBackground(source)) }
             catch { result = .failure(error) }
             window.endSheet(sheet)
             guard finishAssetImport() else { return }
@@ -249,11 +252,12 @@ extension WorkspaceWindow {
 
 extension WorkspaceWindow {
     @objc(saveDocument:) func saveWorkspace(_ sender: Any?) {
+        if current?.isPrivateTab == true { beginPrivateSave(); return }
         do { try saveCurrent() } catch { showError(error) }
     }
 
     func prepareToClose() -> Bool {
-        guard !importing else { return false }
+        guard !importing, !panes.sessions.contains(where: \.privateActionPending) else { return false }
         do {
             try saveForClose()
             return true
@@ -264,7 +268,7 @@ extension WorkspaceWindow {
     }
 
     var serverSwitchIssue: WorkspaceIssue? {
-        if importing || window?.attachedSheet != nil {
+        if importing || window?.attachedSheet != nil || panes.sessions.contains(where: \.privateActionPending) {
             return WorkspaceIssue("가져오기나 편집 작업을 마친 뒤 다시 시도하세요.")
         }
         if sidebar.editing != nil || panel.organizations.draft != nil {
