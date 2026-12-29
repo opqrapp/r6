@@ -28,6 +28,7 @@ func checkWorktreeCredentials(library: WorkspaceLibrary, directory: URL) async t
 
     var opened: OpenWorkspace? = try await library.create(name: "시험 공간", organizationID: firstOrg)
     guard let copy = library.copies.first, let store = opened?.store,
+          let home = library.personalDefault?.copy, let homeID = home.remoteID, home.localID != copy.localID,
           let doc = try store.entries().first else { throw SyncFailure.invalid }
     let window = WorkspaceWindow(store: store)
     try window.start()
@@ -38,7 +39,7 @@ func checkWorktreeCredentials(library: WorkspaceLibrary, directory: URL) async t
     try await library.refresh()
     guard library.choices.contains(where: { $0.copy == copy }) else { throw SyncFailure.invalid }
     if profile.isSync {
-        guard library.available.isEmpty else { throw SyncFailure.invalid }
+        guard library.available.map(\.id) == [homeID] else { throw SyncFailure.invalid }
     } else {
         guard library.available.contains(where: { $0.id == copy.remoteID && !$0.published }) else {
             throw SyncFailure.invalid
@@ -57,21 +58,21 @@ func checkWorktreeCredentials(library: WorkspaceLibrary, directory: URL) async t
         try await sender.synchronize()
         try await library.refresh()
         try await invitee.refresh()
-        guard library.available.count == 1, invitee.available.isEmpty,
-              let published = library.available.first, published.id == restored.binding.workspace else {
+        guard library.available.count == 2, invitee.available.isEmpty,
+              let published = library.available.first(where: { $0.id == restored.binding.workspace }) else {
             throw SyncFailure.invalid
         }
         library.revoke(published.id)
         let offline = try WorkspaceLibrary(api: firstAPI, profile: library.profile, offline: true)
-        guard library.available.isEmpty, library.copies.isEmpty, offline.copies.isEmpty else {
+        guard library.available.map(\.id) == [homeID], library.copies == [home], offline.copies == [home] else {
             throw SyncFailure.invalid
         }
         try await library.refresh()
-        guard library.copies == [copy] else { throw SyncFailure.invalid }
+        guard library.copies == [copy, home] else { throw SyncFailure.invalid }
         let target = try library.destination("사본")
         let downloaded = try await library.download(published, to: target)
         guard downloaded.store.id != store.id, downloaded.binding == restored.binding,
-              library.choices.count == 1, library.choices.first?.copy == copy else {
+              library.choices.count == 2, library.choices.first(where: { $0.id == published.id })?.copy == copy else {
             throw SyncFailure.invalid
         }
         try await checkWorktreeResume(downloaded.store, sender: sender, document: doc.id)
@@ -97,7 +98,7 @@ private func checkDefaultCopy(_ library: WorkspaceLibrary, sync: Bool) async thr
     let org = profile.personalOrganizationID
     let api = library.api
     let remote = try await api.defaultWorkspace(organizationID: org)
-    guard library.copies.isEmpty, remote.published == sync else { throw SyncFailure.invalid }
+    guard library.copies.isEmpty, remote.published == sync, remote.name == "내 작업 공간" else { throw SyncFailure.invalid }
     if sync {
         try await library.refresh()
         guard let remoteOnly = library.choices.first(where: { $0.id == remote.id }),
@@ -109,10 +110,13 @@ private func checkDefaultCopy(_ library: WorkspaceLibrary, sync: Bool) async thr
     }
     let primary = try await library.openDefault().store
     guard let document = try primary.entries().first, document.name == "제목 없음",
+          let folder = try primary.existingPrivateTabStore()?.draftFolder(), folder.name == "초안", !folder.deleted,
           try WorkspaceStore.connection(at: primary.url)?.workspace == remote.id else { throw SyncFailure.invalid }
     if sync {
         let copy = try await library.download(remote, to: library.destination("비교용 사본"))
-        guard copy.store.id != primary.id else { throw SyncFailure.invalid }
+        guard copy.store.id != primary.id, try copy.store.existingPrivateTabStore()?.draftFolder() == nil else {
+            throw SyncFailure.invalid
+        }
     }
     try await checkWorkspaceManagement(library, sync: sync, primary: primary)
     guard library.copies.first?.localID != primary.id else { throw SyncFailure.invalid }
@@ -120,6 +124,7 @@ private func checkDefaultCopy(_ library: WorkspaceLibrary, sync: Bool) async thr
         let fresh = try WorkspaceLibrary(api: api, profile: profile, offline: offline)
         let opened = try await fresh.openDefault()
         guard opened.store.id == primary.id, opened.binding.workspace == remote.id,
+              try opened.store.existingPrivateTabStore()?.draftFolder()?.id == folder.id,
               try opened.store.entries().first?.id == document.id else {
             throw WorkspaceIssue("최근에 연 다른 공간이나 비교용 사본이 기본 공간을 대신했습니다.")
         }

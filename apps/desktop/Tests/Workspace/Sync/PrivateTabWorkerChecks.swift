@@ -61,3 +61,59 @@ func checkPrivateWorker() async throws {
     }
     print("개인 탭 백그라운드 시작·정지, 다른 기기에서 종료한 후 별도 사본 보존, 저장 후 강제 종료 복구 통과")
 }
+
+@MainActor
+func checkOutgoingDrafts(_ sender: PrivateTabTransfer) async throws {
+    let outgoing = WorkspaceOutgoing()
+    let space = sender.space
+    let workspace = space.store
+    try space.sync.prepare()
+    defer { outgoing.cancelAll(); space.sync.stop() }
+    func leave() throws {
+        space.lease = try WorkspaceLease(url: workspace.url)
+        try space.sync.authorize(sender.endpoint)
+        try outgoing.leave(space) { _ in preconditionFailure("초안 전송 권한 오류") }
+        space.lease = nil
+        guard !space.sync.running else { throw SyncFailure.invalid }
+    }
+
+    // The last draft closes in a window whose remaining tabs belong to a different workspace.
+    let draft = try workspace.newPrivateTab()
+    try await sender.reconcile(draft.id, head: nil)
+    try sender.store.queuePrivateClose(draft.id, action: .close)
+    guard try workspace.pendingSync() == nil, try sender.store.draftFolder()?.pending == false else {
+        throw SyncFailure.invalid
+    }
+    try leave()
+    outgoing.cancel(path: workspace.url.path)
+    guard try sender.store.privateTabVersion(draft.id).pendingClose else { throw SyncFailure.invalid }
+    try leave()
+    try await waitForTabSync { try sender.store.privateTabVersions()[draft.id] == nil }
+    guard try await sender.endpoint.privateTabIndex(clientID: sender.client, open: []).isEmpty else {
+        throw SyncFailure.invalid
+    }
+
+    // Saving and immediately closing the last personal tab must upload the retained document.
+    let kept = try workspace.newPrivateTab()
+    let saved = try workspace.saveDraft(kept.id, revision: kept.revision)
+    try leave()
+    try await waitForTabSync { try sender.store.privateTabVersion(kept.id).local == saved }
+    let snapshot = try await sender.endpoint.privateTabContent(kept.id)
+    guard snapshot.isSaved, snapshot.name == kept.name else { throw SyncFailure.invalid }
+
+    // A folder deletion and a regular edit must both finish under the same package lease.
+    let next = try workspace.newPrivateTab()
+    try await sender.reconcile(next.id, head: nil)
+    guard let folder = next.parent else { throw SyncFailure.invalid }
+    try workspace.deleteDraftFolder(workspace.draftFolderContents(folder))
+    _ = try workspace.create(.document, name: "전환 중 편집", parent: nil)
+    try leave()
+    try await waitForTabSync {
+        try workspace.pendingSync() == nil && sender.store.privateTabVersions()[next.id] == nil &&
+            sender.store.privateTabVersions()[kept.id] == nil && sender.store.draftFolder()?.pending == false
+    }
+    let final = try await sender.endpoint.privateTabListing(clientID: sender.client, open: [], folder: nil)
+    guard final.tabs.isEmpty, final.folder?.deleted == true, final.folder?.id == folder else { throw SyncFailure.invalid }
+    _ = try WorkspaceLease(url: workspace.url)
+    print("공간 전환 중 초안 닫기 취소·재시도, 폴더 삭제와 일반 편집 동시 전송 통과")
+}
