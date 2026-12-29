@@ -91,7 +91,8 @@ func checkTabDocumentGestures() async throws {
     precondition(owner.paneView.tabs[owner.paneLayout.activeTab!.id]?.title.stringValue == "제목 없음 2")
     editor.setSelectedRange(NSRange(location: 0, length: 2))
     owner.saveWorkspace(nil)
-    guard let form = second.privateForm, let name = form.name else { throw WorkspaceStoreError.invalidEntry }
+    guard let form = second.privateForm else { throw WorkspaceStoreError.invalidEntry }
+    let name = form.name
     precondition(name.field.stringValue == "여름 워크숍")
     name.cancel()
     precondition(second.privateForm == nil && owner.current === second && window.firstResponder === editor)
@@ -103,8 +104,9 @@ func checkTabDocumentGestures() async throws {
     more.performActionForItem(at: more.indexOfItem(withTitle: "오른쪽으로 분할"))
     precondition(second.hasMultipleViews)
     owner.performPaneAction(.closeTab(owner.paneLayout.activeTab!.id))
-    precondition(!second.hasMultipleViews && active.isPrivateTab(second.id))
-    owner.performPaneAction(.closeTab(tab))
+    precondition(window.attachedSheet == nil && !second.hasMultipleViews && active.isPrivateTab(second.id))
+    owner.activateTab(tab)
+    try await checkPrivateTabClose(owner)
     precondition(!active.isPrivateTab(second.id) && owner.closedPanes.isEmpty)
     owner.activateTab(firstTab)
     let first = owner.current!
@@ -120,11 +122,66 @@ func checkTabDocumentGestures() async throws {
     precondition(owner.current === first && first.editor === originalEditor && !first.isPrivateTab)
     precondition(owner.paneLayout.activeTab?.id == firstTab && !active.isPrivateTab(first.id))
     precondition(originalEditor.isEditable && originalEditor.selectedRange() == NSRange(location: 2, length: 0))
+    window.closePaneOrWindow(nil)
+    precondition(window.attachedSheet == nil && owner.panes.contents[firstTab] == nil)
+    let saved = try store.load(first.id)
+    precondition(saved.rows.first?.content.first?.text == "워크숍 회의록")
     owner.activateTab(recent)
     target.updateAccess(CollaborationAccess(role: .viewer, documentID: note.id))
     bar.addDocument.performClick(nil)
     precondition(owner.current?.isPrivateTab == true && owner.editor?.isEditable == true)
     precondition(!owner.canOrganize && !owner.canComment)
     precondition(!owner.validateMenuItem(WorkspaceMenuCommand.addComment.menuItem()))
-    print("패널별 개인 탭·검색 미리보기 분리·인라인 저장 취소·분할 및 닫기 통과")
+    print("패널별 개인 탭·검색 미리보기 분리·인라인 저장 취소·분할 및 초안 삭제 확인 통과")
+}
+
+@MainActor
+private func checkPrivateTabClose(_ owner: WorkspaceWindow) async throws {
+    let window = owner.window!
+    let tab = owner.paneLayout.activeTab!.id
+    let session = owner.current!
+    let editor = owner.editor!
+    let store = session.privateStore!
+    let selection = NSRange(location: 0, length: 2)
+    window.alphaValue = 0
+    window.orderFront(nil)
+    editor.setSelectedRange(selection)
+
+    func controls(_ view: NSView) -> [NSControl] {
+        view.subviews.compactMap { $0 as? NSControl } + view.subviews.flatMap { controls($0) }
+    }
+    func confirmation() async throws -> (sheet: NSWindow, delete: NSButton) {
+        try await eventuallyShared("초안 삭제 확인 열기") { window.attachedSheet?.isVisible == true }
+        guard let sheet = window.attachedSheet, sheet.sheetParent === window, let content = sheet.contentView else {
+            throw WorkspaceIssue("초안 삭제 확인창이 문서 창에 연결되지 않았습니다.")
+        }
+        let items = controls(content)
+        let buttons = items.compactMap { $0 as? NSButton }.filter { !$0.title.isEmpty }
+        guard buttons.count == 2, buttons.contains(where: { $0.title == "취소" && !$0.hasDestructiveAction }),
+              let delete = buttons.first(where: { $0.title == "삭제하고 닫기" && $0.hasDestructiveAction }) else {
+            throw WorkspaceIssue("초안 삭제 확인창의 취소와 삭제 버튼을 확인하세요.")
+        }
+        let labels = items.compactMap { ($0 as? NSTextField)?.stringValue }
+        precondition(labels.contains { $0.contains("제목 없음 2") })
+        precondition(labels.contains { $0.contains("이 Mac") && $0.contains("복원할 수 없") })
+        let draft = try store.load(session.id)
+        precondition(draft.rows.first?.content.first?.text == "여름 워크숍" && owner.current === session)
+        return (sheet, delete)
+    }
+
+    window.closePaneOrWindow(nil)
+    let prompt = try await confirmation()
+    let escape = prompt.sheet.shortcutKey(53, "\u{1b}")
+    if !prompt.sheet.performKeyEquivalent(with: escape) { prompt.sheet.sendEvent(escape) }
+    try await eventuallyShared("초안 삭제 취소") { window.attachedSheet == nil && !session.privateActionPending }
+    precondition(owner.paneLayout.activeTab?.id == tab && owner.editor === editor && window.firstResponder === editor)
+    precondition(editor.isEditable && editor.selectedRange() == selection && editor.string == "여름 워크숍")
+
+    let close = owner.paneView.tabs[tab]!.subviews.compactMap { $0 as? PaneTabCloseButton }.first!
+    close.performClick(nil)
+    let retry = try await confirmation()
+    retry.delete.performClick(nil)
+    try await eventuallyShared("확인한 초안만 삭제") { window.attachedSheet == nil && owner.panes.contents[tab] == nil }
+    let removed = try store.privateRevision(session.id)
+    precondition(removed == nil)
 }
