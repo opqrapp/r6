@@ -42,7 +42,8 @@ final class ShortcutList: NSTableView {
         } else if flags == .command, event.keyCode == 51 || event.keyCode == 117 {
             action = .remove
         } else if commandKey == "c" {
-            action = .copy
+            // Keep Copy from reaching the document while the table has focus.
+            return true
         } else if flags == .shift, event.keyCode == 109 {
             guard !event.isARepeat, let command = owner.selected else { return true }
             let rect = rect(ofRow: selectedRow)
@@ -59,7 +60,7 @@ final class ShortcutList: NSTableView {
 
 extension ShortcutTable {
     enum Action {
-        case copy, copyID, copyTitle, edit, add, remove, reset, changeWhen, showSame
+        case copyID, copyTitle, edit, add, remove, reset, changeWhen, showSame
     }
 
     private struct Request {
@@ -78,7 +79,6 @@ extension ShortcutTable {
             if action == .edit { item.keyEquivalentModifierMask = [] }
             if action == .add { item.keyEquivalentModifierMask = .shift }
         }
-        add("복사", .copy, key: "c")
         add("명령 ID 복사", .copyID)
         add("명령 제목 복사", .copyTitle)
         if center.isConfigurable(command.id) {
@@ -96,7 +96,7 @@ extension ShortcutTable {
 
     private func allows(_ action: Action, for command: DesktopCommand) -> Bool {
         switch action {
-        case .copy, .copyID, .copyTitle: return true
+        case .copyID, .copyTitle: return true
         case .showSame: return command.shortcut != nil
         case .edit, .add: return center.isConfigurable(command.id)
         case .remove, .changeWhen: return center.isConfigurable(command.id) && command.shortcut != nil
@@ -124,12 +124,6 @@ extension ShortcutTable {
         case .showSame: onShowSame?(command)
         case .copyID: copyText(command.id)
         case .copyTitle: copyText(command.shortcutTitle)
-        case .copy:
-            let entry = command.shortcut.map { ShortcutRule(command.id, $0, when: command.when).fields }
-                ?? ["command": command.id, "key": ""]
-            guard let data = try? JSONSerialization.data(withJSONObject: entry, options: [.prettyPrinted, .sortedKeys])
-            else { NSSound.beep(); return }
-            copyText(String(decoding: data, as: UTF8.self))
         }
     }
 

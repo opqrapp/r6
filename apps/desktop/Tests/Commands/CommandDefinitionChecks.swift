@@ -1,7 +1,7 @@
 import AppKit
 
 let builtInCommandDefinitions = PaneTabCommands.all + PaneSplitCommand.all.map(\.command) + [
-    .settings, .keyboardShortcuts, .keybindingsJSON, .palette, .inbox, .focusIn, .focusOut, .focusParent,
+    .settings, .keyboardShortcuts, .palette, .inbox, .focusIn, .focusOut, .focusParent,
     CommentCommands.add, FindCommands.open, FindCommands.current, CompletedRowsCommands.toggle, WebLinkCommands.edit
 ]
 

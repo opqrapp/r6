@@ -245,9 +245,6 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         guard !importing, window?.attachedSheet == nil else {
             throw WorkspaceIssue("가져오기나 편집 작업을 마친 뒤 다시 시도하세요.")
         }
-        guard shortcutEditor?.canLeaveWorkspace() != false else {
-            throw WorkspaceIssue("단축키 JSON 편집을 마친 뒤 다시 시도하세요.")
-        }
         let destination = opened.store
         let list = try destination.entries()
         if let entry, !list.contains(where: { $0.id == entry.id && $0.kind == entry.kind }) {

@@ -5,7 +5,7 @@ mkdir -p .build
 src=apps/desktop/Sources
 workspace="$src/Workspace"
 xcrun swiftc -swift-version 6 -target arm64-apple-macos15.0 \
-    "$src"/Commands/{DesktopCommand,CommonCommands,CommandConflict,CommandBindings,CommandShortcutInput,ShortcutValidation,ShortcutRulesJSON,ShortcutComments,ShortcutResolver}.swift \
+    "$src"/Commands/{DesktopCommand,CommonCommands,CommandConflict,CommandBindings,CommandShortcutInput,ShortcutValidation,ShortcutRule,ShortcutResolver}.swift \
     "$src"/Commands/CommandWhen*.swift \
     "$src"/Editor/Formatting/WebLinks/WebLinkCommands.swift \
     "$workspace"/Panes/Layout/PaneDirection.swift \

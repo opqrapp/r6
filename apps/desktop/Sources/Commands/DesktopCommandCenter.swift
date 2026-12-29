@@ -5,7 +5,8 @@ import AppKit
 final class DesktopCommandCenter: NSObject {
     static let shared = DesktopCommandCenter(defaults: .standard)
     static let didChange = Notification.Name("r6.commandBindingsChanged")
-    private static let storageKey = "r6.commandBindings.v2"
+    private static let storageKey = "r6.commandBindings.v3"
+    private static let previousKey = "r6.commandBindings.v2"
     private static let legacyKey = "r6.commandBindings.v1"
 
     private let defaults: UserDefaults
@@ -16,7 +17,6 @@ final class DesktopCommandCenter: NSObject {
     private(set) var editorCommands = [DesktopCommand]()
     private(set) var resolver = ShortcutResolver(CommandBindings(commands: [], configurable: []))
     private(set) var revision = 0
-    var keybindingsJSON: String { bindings.json }
     var needsRepair: Bool { bindings.recovered }
 
     init(defaults: UserDefaults) {
@@ -38,7 +38,8 @@ final class DesktopCommandCenter: NSObject {
             DesktopCommand(id: entry.id, title: entry.title, shortcut: entry.shortcut,
                            category: items[entry.id]?.menu?.title ?? entry.category)
         }
-        let saved = defaults.data(forKey: Self.storageKey) ?? defaults.data(forKey: Self.legacyKey)
+        let saved = defaults.data(forKey: Self.storageKey) ?? defaults.data(forKey: Self.previousKey)
+            ?? defaults.data(forKey: Self.legacyKey)
         bindings = CommandBindings(commands: definitions, configurable: Set(items.keys), data: saved)
         refresh()
     }
@@ -70,23 +71,14 @@ final class DesktopCommandCenter: NSObject {
         return preview ? nil : commit(next)
     }
 
-    func replaceKeybindingsJSON(_ text: String, expected: String) -> String? {
-        guard keybindingsJSON.utf8.elementsEqual(expected.utf8) else {
-            return "다른 창에서 단축키를 변경했습니다. JSON을 다시 열어 주세요."
-        }
-        var next = bindings
-        do { try next.replaceJSON(text) }
-        catch { return error.localizedDescription }
-        return commit(next)
-    }
-
     private func commit(_ next: CommandBindings) -> String? {
-        if bindings.json.utf8.elementsEqual(next.json.utf8) && !bindings.recovered { return nil }
+        if bindings.edits == next.edits { return nil }
         if let data = next.encoded() {
             defaults.set(data, forKey: Self.storageKey)
         } else {
             defaults.removeObject(forKey: Self.storageKey)
         }
+        defaults.removeObject(forKey: Self.previousKey)
         defaults.removeObject(forKey: Self.legacyKey)
         bindings = next
         refresh()

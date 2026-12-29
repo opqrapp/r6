@@ -5,7 +5,7 @@ func checkShortcutRuleEditor(_ owner: WorkspaceWindow, center: DesktopCommandCen
     let window = owner.window!
     let editor = owner.editor!
     let selection = editor.selectedRange()
-    let original = center.keybindingsJSON
+    let original = center.editorCommands
     let id = CompletedRowsCommands.toggle.id
     let condition = "editorTextFocus && editorHasSelection"
     precondition(owner.shortcutContext["editorTextFocus"] == "true")
@@ -16,14 +16,13 @@ func checkShortcutRuleEditor(_ owner: WorkspaceWindow, center: DesktopCommandCen
     let body = page.settings
     let table = body.table
     let enter = page.shortcutKey(36, "\r")
-    let save = page.shortcutKey(1, "s", .command)
     let escape = page.shortcutKey(53, "\u{1b}")
     precondition(page.firstResponder === table.list && table.selectedID == id)
     precondition(page.handle(enter) && page.handle(page.shortcutKey(38, "j", .command)))
     let recording = body.bindingEditor!
     NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: page)
     precondition(recording.proposed == CommandShortcut("j") && !recording.resumeButton.isHidden)
-    precondition(!recording.saveButton.isEnabled && center.keybindingsJSON == original)
+    precondition(!recording.saveButton.isEnabled && center.editorCommands == original)
     recording.resumeButton.performClick(nil)
     precondition(page.firstResponder === recording.recorder && recording.saveButton.isEnabled)
     precondition(page.handle(enter))
@@ -52,26 +51,6 @@ func checkShortcutRuleEditor(_ owner: WorkspaceWindow, center: DesktopCommandCen
     precondition(!table.editingWhen && table.selected?.when == condition)
     table.perform(.remove, on: extra)
     precondition(table.items.count == 1 && table.items[0].when == condition)
-    let updated = center.keybindingsJSON
-
-    body.jsonButton.performClick(nil)
-    let json = body.jsonEditor!
-    precondition(page.firstResponder === json.input && json.input.string == updated)
-    json.input.string = "["
-    let draftSelection = NSRange(location: 0, length: 1)
-    json.input.setSelectedRange(draftSelection)
-    precondition(page.handle(save) && json.hasChanges && center.keybindingsJSON == updated)
-    precondition(json.message.textColor == .systemRed && json.input.string == "[")
-    precondition(json.input.selectedRange() == draftSelection)
-    precondition(!owner.prepareToClose() && json.confirmingClose)
-    precondition(page.handle(escape) && !json.confirmingClose)
-    precondition(page.handle(page.shortcutKey(13, "w", .command)) && json.confirmingClose)
-    precondition(window.attachedSheet === page && json.input.string == "[" && page.firstResponder === json.input)
-    precondition(page.handle(escape) && !json.confirmingClose)
-    precondition(json.input.selectedRange() == draftSelection)
-    json.input.string = "// 주석 보존\n" + updated
-    precondition(page.handle(save) && !json.hasChanges && center.keybindingsJSON == json.input.string)
-    precondition(page.handle(escape) && body.jsonEditor == nil && table.items.count == 1)
     page.requestClose()
     try await waitForShortcutSheet(owner, attached: false)
     precondition(window.firstResponder === editor && editor.selectedRange() == selection)
@@ -86,19 +65,6 @@ func checkShortcutRuleEditor(_ owner: WorkspaceWindow, center: DesktopCommandCen
     precondition(!chord.handle(alias, in: owner, using: center) && editor.hidesCompletedRows == hides)
     editor.setSelectedRange(selection)
 
-    owner.openKeyboardShortcuts(using: center)
-    try await waitForShortcutSheet(owner, attached: true)
-    let settings = owner.shortcutEditor!.settings
-    settings.openJSON()
-    let stale = settings.jsonEditor!
-    stale.input.string = "[]"
-    precondition(center.replaceKeybindingsJSON(original, expected: center.keybindingsJSON) == nil)
-    stale.save()
-    precondition(stale.hasChanges && stale.message.textColor == .systemRed && center.keybindingsJSON == original)
-    stale.requestClose()
-    stale.discard.performClick(nil)
-    precondition(settings.jsonEditor == nil)
-    owner.shortcutEditor?.requestClose()
-    try await waitForShortcutSheet(owner, attached: false)
+    precondition(center.resetShortcut(for: id) == nil && center.editorCommands == original)
     precondition(window.firstResponder === editor && editor.selectedRange() == selection)
 }

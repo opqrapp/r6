@@ -5,13 +5,11 @@ final class ShortcutSettings: NSView {
     let table: ShortcutTable
     let center: DesktopCommandCenter
     private let title = NSTextField.r6Label("키보드 단축키")
-    let jsonButton = WorkspaceButton("JSON")
-    private(set) var jsonEditor: ShortcutJSONEditor?
     private let close = WorkspaceButton("닫기")
     private let status = NSTextField.r6Label("")
     private let scope = NSTextField.r6Label("변경한 단축키는 이 Mac의 모든 \(AppChannel.productName) 창에 적용됩니다.")
     private(set) var bindingEditor: ShortcutBindingEditor?
-    private var listViews: [NSView] { [title, jsonButton, close, toolbar, table, status, scope] }
+    private var listViews: [NSView] { [title, close, toolbar, table, status, scope] }
     var onClose: (() -> Void)?
     override var isFlipped: Bool { true }
 
@@ -22,12 +20,6 @@ final class ShortcutSettings: NSView {
         setAccessibilityRole(.group)
         setAccessibilityLabel(title.stringValue)
         title.font = .r6Font(ofSize: 17, weight: .semibold)
-        jsonButton.target = self
-        jsonButton.action = #selector(openJSON)
-        jsonButton.toolTip = "키보드 단축키 열기 (JSON)"
-        jsonButton.setAccessibilityLabel("단축키 JSON 직접 편집")
-        jsonButton.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
-        jsonButton.refusesFirstResponder = true
         close.target = self
         close.action = #selector(done)
         close.bezelStyle = .rounded
@@ -65,8 +57,7 @@ final class ShortcutSettings: NSView {
         super.layout()
         let width = bounds.width
         let footer = bounds.height - 62
-        title.frame = NSRect(x: 20, y: 17, width: width - 128, height: 24)
-        jsonButton.frame = NSRect(x: width - 88, y: 13, width: 68, height: 30)
+        title.frame = NSRect(x: 20, y: 17, width: width - 40, height: 24)
         toolbar.frame = NSRect(x: 20, y: 52, width: width - 40, height: 32)
         table.frame = NSRect(x: 20, y: 96, width: width - 40, height: max(0, footer - 96))
         status.frame = NSRect(x: 20, y: footer + 11, width: width - 144, height: 18)
@@ -74,19 +65,9 @@ final class ShortcutSettings: NSView {
         close.frame = NSRect(x: width - 108, y: footer + 16, width: 88, height: 30)
     }
 
-    private func showEditor(_ editor: NSView) {
-        assert((bindingEditor == nil) != (jsonEditor == nil))
-        for view in listViews { view.isHidden = true }
-        editor.frame = bounds
-        editor.autoresizingMask = [.width, .height]
-        addSubview(editor)
-    }
-
     private func showList(restoring rule: DesktopCommand? = nil, matching shortcut: CommandShortcut? = nil) {
         bindingEditor?.removeFromSuperview()
         bindingEditor = nil
-        jsonEditor?.removeFromSuperview()
-        jsonEditor = nil
         for view in listViews { view.isHidden = false }
         if let shortcut { showSame(shortcut); return }
         reload(restoring: rule)
@@ -94,25 +75,13 @@ final class ShortcutSettings: NSView {
         else { toolbar.focus() }
     }
 
-    @objc func openJSON() {
-        guard bindingEditor == nil, jsonEditor == nil, !toolbar.composing, table.whenCell?.composing != true else { return }
-        toolbar.stopRecording()
-        if let cell = table.whenCell { table.pauseWhen(cell) }
-        let rule = window?.firstResponder === table.list ? table.selected : nil
-        let editor = ShortcutJSONEditor(center: center)
-        editor.onClose = { [weak self] in self?.showList(restoring: rule) }
-        jsonEditor = editor
-        showEditor(editor)
-        editor.focus()
-    }
-
     @objc private func done() {
-        guard bindingEditor == nil, jsonEditor == nil, !toolbar.composing, table.whenCell?.composing != true else { return }
+        guard bindingEditor == nil, !toolbar.composing, table.whenCell?.composing != true else { return }
         onClose?()
     }
 
     @objc private func bindingsChanged() {
-        guard bindingEditor == nil, jsonEditor == nil, !table.editingWhen else { return }
+        guard bindingEditor == nil, !table.editingWhen else { return }
         let restore = window?.firstResponder === table.list
         reload()
         if restore && table.selectedID == nil { toolbar.focus() }
@@ -131,7 +100,7 @@ final class ShortcutSettings: NSView {
     private func updateStatus() {
         if center.needsRepair {
             status.textColor = .systemRed
-            status.stringValue = "일부 규칙을 적용하지 못했습니다. JSON을 열어 수정하세요."
+            status.stringValue = "이전 단축키 설정 일부를 적용하지 못했습니다."
             return
         }
         status.textColor = .padoSecondary
@@ -146,7 +115,7 @@ final class ShortcutSettings: NSView {
     }
 
     private func change(_ command: DesktopCommand, reset: Bool) {
-        guard bindingEditor == nil, jsonEditor == nil, center.editorCommands.contains(command) else { return }
+        guard bindingEditor == nil, center.editorCommands.contains(command) else { return }
         let error = reset ? center.resetShortcut(for: command.id) : center.change(command, shortcut: nil, when: "")
         if let error {
             status.textColor = .systemRed
@@ -158,8 +127,7 @@ final class ShortcutSettings: NSView {
     }
 
     func edit(_ command: DesktopCommand, adding: Bool = false) {
-        guard let window, bindingEditor == nil, jsonEditor == nil, !toolbar.composing,
-              table.whenCell?.composing != true,
+        guard let window, bindingEditor == nil, !toolbar.composing, table.whenCell?.composing != true,
               center.isConfigurable(command.id), center.editorCommands.contains(command) else { return }
         toolbar.stopRecording()
         let capture = ShortcutBindingEditor(command: command, center: center, adding: adding)
@@ -169,7 +137,10 @@ final class ShortcutSettings: NSView {
         }
         capture.onShowMatches = { [weak self] shortcut in self?.showList(matching: shortcut) }
         bindingEditor = capture
-        showEditor(capture)
+        for view in listViews { view.isHidden = true }
+        capture.frame = bounds
+        capture.autoresizingMask = [.width, .height]
+        addSubview(capture)
         if !window.makeFirstResponder(capture.recorder) { showList(restoring: command) }
     }
 }

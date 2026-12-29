@@ -23,11 +23,11 @@ func checkMainMenu(_ documents: AuthDocumentController) {
         let link = entries.first { $0.identifier?.rawValue == WebLinkCommands.edit.id }!
         precondition(link.menu?.title == "편집" && link.target == nil)
         precondition(link.action == #selector(OutlineEditor.editWebLink(_:)))
+        precondition(commands.filter { $0.title.hasPrefix("키보드 단축키") } == [.keyboardShortcuts])
         for definition in builtInCommandDefinitions {
             precondition(commands.contains(definition), "메뉴와 다른 명령 정의 \(definition.id)")
         }
         let actions: [String: Selector] = [
-            "app.keybindingsJSON": #selector(WorkspaceWindow.showKeybindingsJSON(_:)),
             "app.keyboardShortcuts": #selector(WorkspaceWindow.showKeyboardShortcuts(_:)),
             "view.commandPalette": #selector(WorkspaceWindow.showCommandPalette(_:)),
             "comment.add": #selector(WorkspaceWindow.addComment(_:)),
@@ -74,15 +74,21 @@ private func checkCommandModules(_ workspace: WorkspaceApplication) {
     precondition(group.title == "선택" && group.items.last === items[0])
     precondition(group.items.filter(\.isSeparatorItem).count == 2)
     precondition(!menu.mainMenuCommands.contains(conflict))
+    let previous = Data(#"[{"command":"test.select","key":"ctrl+j"}]"#.utf8)
+    defaults.set(previous, forKey: "r6.commandBindings.v2")
     let center = DesktopCommandCenter(defaults: defaults)
     center.install(in: menu)
     precondition(center.isConfigurable(WebLinkCommands.edit.id))
     precondition(center.commands.contains { $0.id == test.id && $0.category == "선택" })
+    precondition(center.resolver.menu[test.id] == CommandShortcut("j", .control))
     precondition(center.setShortcut(CommandShortcut("c"), for: test.id)?.contains("복사하기") == true)
+    precondition(defaults.data(forKey: "r6.commandBindings.v2") == previous)
     let copy = center.editorCommands.first { $0.shortcut == CommandShortcut("c") }!
     precondition(!center.isConfigurable(copy.id) && !center.commands.contains(copy))
     let chord = CommandShortcut(first: CommandStroke("j"), second: CommandStroke("x", []))
     precondition(center.setShortcut(chord, for: test.id) == nil)
+    precondition(defaults.data(forKey: "r6.commandBindings.v2") == nil)
+    precondition(defaults.data(forKey: "r6.commandBindings.v3")?.starts(with: "bplist".utf8) == true)
     precondition(items[0].keyEquivalent.isEmpty && menu.mainMenuCommands.contains { $0.shortcut == chord })
     precondition(center.resolver.resolve(chord.first, context: [:]) == .chord([chord.second!: test.id]))
     precondition(center.setShortcut(CommandShortcut("j"), for: test.id) == nil)

@@ -3,12 +3,6 @@ import AppKit
 extension WorkspaceWindow {
     @objc func showKeyboardShortcuts(_ sender: Any?) { openKeyboardShortcuts(using: .shared) }
 
-    @objc func showKeybindingsJSON(_ sender: Any?) {
-        guard shortcutEditor == nil else { return }
-        openKeyboardShortcuts(using: .shared)
-        shortcutEditor?.settings.openJSON()
-    }
-
     func openKeyboardShortcuts(using center: DesktopCommandCenter, commandID: String? = nil) {
         guard canShowCommandPalette, let window else { return }
         commandChord.cancel()
@@ -64,17 +58,9 @@ final class ShortcutEditor: NSPanel {
 
     func requestClose() {
         guard !ending, (firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return }
-        if let json = settings.jsonEditor { json.requestClose(); return }
         if let editor = settings.bindingEditor { editor.cancel(); return }
         if settings.table.editingWhen { settings.table.cancelWhen(); return }
         dismiss(restoringFocus: true)
-    }
-
-    func canLeaveWorkspace() -> Bool {
-        guard let json = settings.jsonEditor, json.hasChanges else { return true }
-        makeKeyAndOrderFront(nil)
-        json.requestClose()
-        return false
     }
 
     func dismiss(restoringFocus: Bool = false) {
@@ -89,7 +75,6 @@ final class ShortcutEditor: NSPanel {
     func handle(_ event: NSEvent) -> Bool {
         guard event.window === self, event.type == .keyDown, isKeyWindow else { return false }
         guard !ending else { return true }
-        if let json = settings.jsonEditor { return json.handle(event) }
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
         if let recorder = firstResponder as? ShortcutRecorder, !recorder.isHiddenOrHasHiddenAncestor {
             if let editor = settings.bindingEditor, flags == .shift && event.keyCode == 48 {
