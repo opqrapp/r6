@@ -9,6 +9,7 @@ fi
 Tests/WorktreeDev/run.sh
 Tests/WorktreeDev/sign_checks.sh
 Tests/DesktopCommands/run.sh
+Tests/DesktopUpdates/run.sh
 Tests/UIVM/payload.sh
 python3 -m unittest discover -s Tests/UIVM
 mkdir -p .build

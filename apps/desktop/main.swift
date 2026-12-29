@@ -18,14 +18,27 @@ final class R6Application: NSApplication {
     }
 
     override func terminate(_ sender: Any?) {
-        guard workspaceApp.prepareToQuit() else { return }
+        let updates = AppUpdates.shared.session
+        // A draft can appear between confirming the restart and Sparkle sending its quit event.
+        if updates.phase == .restarting, workspaceApp.updateRestartIssue() != nil {
+            updates.restartCancelled()
+            return
+        }
+        guard workspaceApp.prepareToQuit() else {
+            if updates.phase == .restarting { updates.restartCancelled() }
+            return
+        }
         // AppKit checks for unsaved edits before calling applicationShouldTerminate.
         let pending = DispatchGroup()
         for case let document as OutlineDocument in NSDocumentController.shared.documents {
             pending.enter()
             document.afterCommittingInput { pending.leave() }
         }
-        pending.notify(queue: .main) { super.terminate(sender) }
+        pending.notify(queue: .main) {
+            super.terminate(sender)
+            // AppKit may return control if a standalone document cancels the quit request.
+            updates.restartCancelled()
+        }
     }
 }
 
@@ -61,6 +74,7 @@ let session = AuthSession()
 let documents = AuthDocumentController(session: session)
 let workspaceApp = WorkspaceApplication(session: session, documents: documents)
 app.delegate = workspaceApp
+AppUpdates.shared.session.restartIssue = { workspaceApp.updateRestartIssue() }
 app.setActivationPolicy(.regular)
 precondition(NSDocumentController.shared === documents)
 documents.autosavingDelay = 2
