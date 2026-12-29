@@ -21,7 +21,7 @@ func (s *Store) PersonalWorkspace(ctx context.Context, user string, localOnly bo
 	if err != nil || id != "" {
 		return id, seed, err
 	}
-	id, err = s.Register(ctx, user, Registration{OrganizationID: org, Name: "나의 워크스페이스", RequestID: defaultRequest})
+	id, err = s.Register(ctx, user, Registration{OrganizationID: org, Name: "내 작업 공간", RequestID: defaultRequest})
 	return id, !localOnly, err
 }
 
