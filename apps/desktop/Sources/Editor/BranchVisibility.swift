@@ -109,7 +109,7 @@ extension OutlineEditor {
 
     func reveal(_ id: UInt64) {
         guard !visibility.folded.isEmpty, let index = outline.rows.index(ofID: id) else { return }
-        if hidesCompletedRows, completedBranch(containing: index) != nil { return }
+        if hiddenCompletedBranch(containing: index) != nil { return }
         var depth = outline.rows[index].depth
         for row in outline.rows[..<index].reversed() {
             if depth == 0 { break }

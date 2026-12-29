@@ -96,6 +96,7 @@ func checkCaret() throws {
     checkCaretClicks(in: view, window: window, layer: layer)
     try checkWrappedFocus(in: view)
     try checkRowMotion(in: view, caret: layer)
+    try checkCompletedTasks(in: view)
     try checkEmptyRows(in: view)
     try checkRowDrag(in: view)
     window.makeFirstResponder(nil)
