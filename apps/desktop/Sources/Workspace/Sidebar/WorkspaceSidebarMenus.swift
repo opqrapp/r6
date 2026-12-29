@@ -42,9 +42,10 @@ extension WorkspaceSidebar {
         let activeID: String?
     }
 
-    private func canOrganize(_ space: SidebarSpace) -> Bool {
+    func canOrganize(_ space: SidebarSpace) -> Bool {
         if space === active { return canOrganize && activeSpaceVisible }
-        guard let choice = space.choice, choice.copy?.remoteID != nil || choice.remote?.published == true else {
+        guard let choice = space.choice, spaces[choice.id] === space,
+              choice.copy?.remoteID != nil || choice.remote?.published == true else {
             return false
         }
         return (choice.remote?.access ?? choice.copy?.access)?.canOrganize ?? true
@@ -83,7 +84,7 @@ extension WorkspaceSidebar {
                 add("최신 파일 링크 삽입", "link", .link, enabled: canAttach)
             }
         }
-        if space === active { addFileCommands(to: menu, entry: entry) }
+        addFileCommands(to: menu, in: space, entry: entry)
         if entry != nil {
             menu.addItem(.separator())
             add("이름 변경…", "pencil", .rename)

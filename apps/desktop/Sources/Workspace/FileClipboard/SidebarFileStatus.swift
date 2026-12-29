@@ -20,9 +20,10 @@ final class SidebarFileStatus: NSTextField {
 
     required init?(coder: NSCoder) { nil }
 
-    func update(_ transfer: WorkspaceFileTransfer?) {
+    func update(_ entries: [WorkspaceEntry], move: Bool) {
         dismissal?.cancel()
-        pending = transfer.map { $0.source.name + ($0.move ? " · 이동 대기" : " · 복사됨") } ?? ""
+        let name = entries.count > 1 ? "\(entries.count)개 항목" : entries.first?.name ?? ""
+        pending = entries.isEmpty ? "" : name + (move ? " · 이동 대기" : " · 복사됨")
         display(pending)
     }
 
@@ -46,7 +47,11 @@ final class SidebarFileStatus: NSTextField {
 
 extension WorkspaceSidebar {
     func displayFileClipboard(_ transfer: WorkspaceFileTransfer?) {
-        showCutFile(transfer?.move == true ? transfer?.source.id : nil)
-        fileStatus.update(transfer)
+        let source = pendingClipboard?.origin(in: self)
+        if source == nil { pendingClipboard = nil }
+        let entries = pendingClipboard?.entries ?? transfer.map { [$0.source] } ?? []
+        let move = pendingClipboard?.move ?? transfer?.move ?? false
+        showCutFiles(move ? Set(entries.map(\.id)) : [], in: source ?? active)
+        fileStatus.update(entries, move: move)
     }
 }

@@ -8,9 +8,11 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     var onWorkspaceMenu: ((WorkspaceChoice) -> NSMenu)?
     var onAction: ((WorkspaceAction, WorkspaceEntry?) -> Void)?
     var onMove: ((WorkspaceEntry, String?) -> Void)?
-    var onFileCommand: ((SidebarFileCommand, WorkspaceEntry?) -> Void)?
-    var canFileCommand: ((SidebarFileCommand, WorkspaceEntry?) -> Bool)?
-    private var cutFileID: String?
+    var onFileCommand: ((SidebarFileRequest, Bool) -> Bool)?
+    var onTransfer: ((SidebarTransfer, @escaping (Bool) -> Void) -> Void)?
+    var pendingClipboard: WorkspaceFileClipboard?
+    private weak var cutSpace: SidebarSpace?
+    private var cutIDs: Set<String> = []
     var canOrganize = true
     var isPinned: ((String) -> Bool)?
     var onSelect: (() -> Void)?
@@ -54,7 +56,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         tree.dataSource = self
         tree.delegate = self
         tree.registerForDraggedTypes([Self.dragType])
-        tree.setDraggingSourceOperationMask(.move, forLocal: true)
+        tree.setDraggingSourceOperationMask([.move, .copy], forLocal: true)
         tree.setDraggingSourceOperationMask([], forLocal: false)
     }
 
@@ -90,21 +92,23 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         }
     }
 
-    func showCutFile(_ id: String?) {
-        // A new window can receive the clipboard before its first tree reload.
-        guard cutFileID != id else { return }
-        let previous = cutFileID
-        cutFileID = id
-        updateVisibleItem(previous)
-        updateVisibleItem(id)
+    func showCutFiles(_ ids: Set<String>, in space: SidebarSpace) {
+        let previous = cutSpace
+        let old = cutIDs
+        cutSpace = space
+        cutIDs = ids
+        if let previous {
+            for id in old { updateVisibleItem(id, in: previous) }
+        }
+        for id in ids { updateVisibleItem(id, in: space) }
     }
 
-    private func updateVisibleItem(_ id: String?) {
-        guard let id, let item = active.items[id] else { return }
+    private func updateVisibleItem(_ id: String?, in space: SidebarSpace? = nil) {
+        guard let id, let item = (space ?? active).items[id] else { return }
         let index = tree.row(forItem: item)
         guard index >= 0, let row = tree.rowView(atRow: index, makeIfNecessary: false) as? SidebarRowView else { return }
-        row.current = currentID == id
-        row.sidebarCell?.show(item.entry, current: row.current, cut: cutFileID == id)
+        row.current = item.space === active && currentID == id
+        row.sidebarCell?.show(item.entry, current: row.current, cut: item.space === cutSpace && cutIDs.contains(id))
     }
 
     func reload(_ entries: [WorkspaceEntry], currentID: String?, selectID: String?) {
@@ -119,9 +123,9 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     func reloadTree(selectID: String?, expandRoot: Bool = false) {
         let restore = prepareEditorForReload()
         defer { restore?() }
-        let selected: Any?
-        if let selectID, activeSpaceVisible { selected = active.items[selectID] }
-        else { selected = node(at: tree.selectedRow) }
+        let selected: [Any]
+        if let selectID, activeSpaceVisible { selected = active.items[selectID].map { [$0] } ?? [] }
+        else { selected = tree.selectedRowIndexes.compactMap(node(at:)) }
         let origin = scroll.documentVisibleRect.origin
         restoringSelection = true
         defer {
@@ -135,18 +139,12 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
                 tree.expandItem(organization)
                 tree.expandItem(active)
             }
-            if selectID != nil, let item = selected as? SidebarItem, item.space === active {
+            if selectID != nil, let item = selected.first as? SidebarItem, item.space === active {
                 expandPath(in: active, parent: item.entry.parent)
             }
         }
-        guard let selected else { tree.deselectAll(nil); return }
-        let row = tree.row(forItem: selected)
-        guard row >= 0 else {
-            tree.deselectAll(nil)
-            return
-        }
-        tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        if selectID != nil { tree.revealName(at: row) }
+        restoreSelection(selected)
+        if selectID != nil, tree.selectedRow >= 0 { tree.revealName(at: tree.selectedRow) }
     }
 
     private func item(at row: Int) -> SidebarItem? { node(at: row) as? SidebarItem }
@@ -205,7 +203,7 @@ final class WorkspaceSidebar: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         } else if let item = item as? SidebarItem {
             let isActive = item.space === active
             cell.show(item.entry, current: isActive && currentID == item.entry.id,
-                      cut: isActive && cutFileID == item.entry.id)
+                      cut: item.space === cutSpace && cutIDs.contains(item.entry.id))
         }
         if hasMenu(item) {
             cell.setMenu { [weak self] sender in
@@ -324,12 +322,16 @@ extension WorkspaceSidebar {
         guard let group = spaces[id], group !== active, tree.isItemExpanded(group) else { return }
         let restore = prepareEditorForReload()
         defer { restore?() }
+        let selected = tree.selectedRowIndexes.compactMap(node(at:))
         group.update(entries, message: error ?? "빈 워크스페이스", failed: error != nil)
         let origin = scroll.documentVisibleRect.origin
         tree.changeBranches {
             tree.reloadContents(of: group)
             tree.restoreExpansion(of: group)
         }
+        restoringSelection = true
+        restoreSelection(selected)
+        restoringSelection = false
         tree.scroll(origin)
     }
 
