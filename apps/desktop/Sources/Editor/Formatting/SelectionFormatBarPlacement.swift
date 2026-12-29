@@ -1,42 +1,57 @@
 import CoreGraphics
 
-/// Size the bar around its visible controls. Hiding comments must not change
-/// the five formatting targets or force the row label into compact mode.
+/// Inline tools, optional comment, recent row styles and the row menu.
 struct SelectionFormatLayout {
-    static let side: CGFloat = 32
+    static let side: CGFloat = 36
     static let toolCount = 5
     static let inset: CGFloat = 2
-    let compact: Bool
     let width: CGFloat
+    let maximumWidth: CGFloat
     let toggle: CGRect
     let leadingDivider: CGRect
     let trailingDivider: CGRect
     let comment: CGRect
+    let recents: [CGRect]
     private let firstTool: CGRect
 
-    init(available: CGFloat, canComment: Bool) {
+    init(available: CGFloat, canComment: Bool, recentCount: Int) {
+        assert((0...2).contains(recentCount))
         let padding: CGFloat = 4
-        let rowLabel: CGFloat = 79
-        let commentLabel: CGFloat = 61
-        let separator: CGFloat = 11
-        let regular = 2 * padding + rowLabel + separator + CGFloat(Self.toolCount) * Self.side
-            + (canComment ? separator + commentLabel : 0)
-        compact = available < regular
-        let divider = compact ? 3 : separator
-        let gap = (divider - 1) / 2
-        let height = Self.side + 2 * padding
-        toggle = CGRect(x: padding, y: padding, width: compact ? 42 : rowLabel, height: Self.side)
-        leadingDivider = CGRect(x: toggle.maxX + gap, y: 0, width: 1, height: height)
-        let start = toggle.maxX + divider
-        let count = CGFloat(Self.toolCount)
-        let room = available - start - padding - (canComment ? divider : 0)
-        let side = compact ? min(Self.side, (room / (count + (canComment ? 1 : 0))).rounded(.down)) : Self.side
+        let toggleWidth: CGFloat = 48
+        let toolCount = CGFloat(Self.toolCount)
+        let required = toolCount + (canComment ? 1 : 0)
+        let separators: CGFloat = canComment ? 2 : 1
+        let fixed = 2 * padding + toggleWidth
+        let room = available - fixed
+        let fullDivider: CGFloat = 11
+        // Rounding can make a single shortcut slightly wider than two.
+        let fullWidth = fixed + separators * fullDivider + (required + 2) * Self.side
+        maximumWidth = min(available.rounded(.down), fullWidth)
+        // Sacrifice older shortcuts before shrinking any target below 32 points.
+        let minimum: CGFloat = 32
+        let capacity = ((room - separators * 3) / minimum).rounded(.down) - required
+        let visible = Int(max(0, min(CGFloat(recentCount), capacity)))
+        let count = required + CGFloat(visible)
+        let divider = min(fullDivider, max(3, ((room - count * minimum) / separators).rounded(.down)))
+        let side = min(Self.side, ((room - separators * divider) / count).rounded(.down))
+        let gap = ((divider - 1) / 2).rounded(.down)
+        let height = SelectionFormatPlacement.height
         let y = (height - side) / 2
-        firstTool = CGRect(x: start, y: y, width: side, height: side)
-        let end = start + count * side
-        trailingDivider = CGRect(x: end + gap, y: 0, width: 1, height: height)
-        comment = CGRect(x: end + divider, y: y, width: compact ? side : commentLabel, height: side)
-        width = (canComment ? comment.maxX : end) + padding
+        firstTool = CGRect(x: padding, y: y, width: side, height: side)
+        let end = padding + toolCount * side
+        let dividerHeight: CGFloat = 22
+        let dividerY = (height - dividerHeight) / 2
+        leadingDivider = canComment ? CGRect(x: end + gap, y: dividerY, width: 1, height: dividerHeight) : .zero
+        comment = canComment ? CGRect(x: end + divider, y: y, width: side, height: side) : .zero
+        let group = canComment ? comment.maxX : end
+        trailingDivider = CGRect(x: group + gap, y: dividerY, width: 1, height: dividerHeight)
+        let start = group + divider
+        recents = (0..<visible).map { index in
+            CGRect(x: start + CGFloat(index) * side, y: y, width: side, height: side)
+        }
+        toggle = CGRect(x: start + CGFloat(visible) * side, y: padding, width: toggleWidth, height: Self.side)
+        width = toggle.maxX + padding
+        assert(width <= maximumWidth && side > 0)
     }
 
     func tool(at index: Int) -> CGRect {
@@ -46,23 +61,26 @@ struct SelectionFormatLayout {
 
 /// Coordinates are in the unflipped parent of the active editor pane.
 struct SelectionFormatPlacement {
-    static let height: CGFloat = 40
-    static let menuHeight: CGFloat = 124
-    let bar: CGRect
-    let controls: SelectionFormatLayout
+    static let height = SelectionFormatLayout.side + 8
+    private(set) var bar: CGRect
+    private(set) var controls: SelectionFormatLayout
     let above: Bool
     private let area: CGRect
 
-    init?(area: CGRect, target: CGRect, selection: CGRect, canComment: Bool, pinned: Self?) {
+    init?(area: CGRect, target: CGRect, selection: CGRect, canComment: Bool, recentCount: Int, pinned: Self?) {
         let anchor = target.intersection(area)
         guard !anchor.isEmpty, area.width >= 180, area.height >= Self.height else { return nil }
         self.area = area
         let height = Self.height
-        controls = SelectionFormatLayout(available: area.width - 12, canComment: canComment)
+        controls = SelectionFormatLayout(available: area.width - 12, canComment: canComment, recentCount: recentCount)
         let width = controls.width
+        // Leave room on the left for shortcuts before the first menu click.
+        let minimumRight = area.minX + 6 + controls.maximumWidth
+        let maximumRight = area.maxX - 6
         // A heading can make the vertical scroller appear while the menu is open.
-        if let pinned, pinned.bar.width == width, area.insetBy(dx: 6, dy: 0).contains(pinned.bar) {
-            bar = pinned.bar
+        if let pinned, pinned.bar.minY >= area.minY, pinned.bar.maxY <= area.maxY {
+            let right = min(maximumRight, max(minimumRight, pinned.bar.maxX))
+            bar = CGRect(x: right - width, y: pinned.bar.minY, width: width, height: height)
             above = pinned.above
             return
         }
@@ -70,31 +88,33 @@ struct SelectionFormatPlacement {
         let rect = max(area.maxY - selected.maxY, selected.minY - area.minY) >= height + 4 ? selected : anchor
         let upper = area.maxY - rect.maxY
         let lower = rect.minY - area.minY
-        // Choose a side before the first click, so opening the grid keeps
-        // the row button under the pointer even near the top of the pane.
-        let fullHeight = height + 8 + Self.menuHeight
-        above = upper >= fullHeight + 8 || upper >= lower
-        let gap = min(13, max(4, (above ? upper : lower) - fullHeight - 4))
-        let left = max(area.minX + 6, min(area.maxX - width - 6, anchor.midX - width / 2))
+        // Prefer the toolbar above the selection, except near the top of the pane.
+        above = upper >= lower || upper >= max(height + 4, area.height / 3)
+        let gap = min(13, max(4, (above ? upper : lower) - height))
+        let right = min(maximumRight, max(minimumRight, (anchor.midX + width / 2).rounded()))
         let bottom = above ? rect.maxY + gap : rect.minY - gap - height
         let y = min(area.maxY - height, max(area.minY, bottom.rounded()))
-        bar = CGRect(x: left.rounded(), y: y, width: width, height: height)
+        bar = CGRect(x: right - width, y: y, width: width, height: height)
     }
 
-    // Keep the menu on the button's side of the selection even on short splits.
-    // The list scrolls when the available height only fits part of the grid.
-    func frames(extra requested: CGFloat, gap: CGFloat) -> (base: CGRect, extra: CGRect) {
-        guard requested > 0 else { return (bar, .zero) }
-        let gap = min(gap, area.height - bar.height)
-        let height = min(requested, area.height - gap - bar.height)
+    // Keep both the open menu and the toggle stationary while applying a style.
+    func replacingRecents(count: Int) -> Self {
+        var next = self
+        next.controls = SelectionFormatLayout(available: area.width - 12, canComment: !controls.comment.isEmpty,
+                                              recentCount: count)
+        next.bar.size.width = next.controls.width
+        next.bar.origin.x = bar.maxX - next.bar.width
+        return next
+    }
+
+    func frames(showLinkError: Bool) -> (base: CGRect, error: CGRect) {
+        guard showLinkError else { return (bar, .zero) }
+        let gap = min(2, area.height - bar.height)
+        let height = min(24, area.height - gap - bar.height)
         let space = above ? area.maxY - bar.maxY : bar.minY - area.minY
-        let extra = min(height, max(min(40, height), space - gap - 4))
-        let move = max(0, extra + gap - space)
+        let move = max(0, height + gap - space)
         let base = bar.offsetBy(dx: 0, dy: above ? -move : move)
-        let y = above ? base.maxY + gap : base.minY - gap - extra
-        // A shorter bar still needs enough space for the three labeled columns.
-        let width = requested == Self.menuHeight ? min(274, area.width - 12) : min(274, base.width)
-        let x = min(base.minX, area.maxX - width - 6)
-        return (base, CGRect(x: x, y: y, width: width, height: extra))
+        let y = above ? base.maxY + gap : base.minY - gap - height
+        return (base, CGRect(x: base.minX, y: y, width: base.width, height: height))
     }
 }

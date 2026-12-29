@@ -20,7 +20,7 @@ final class SelectionFormatController: NSObject {
     init(owner: WorkspaceWindow? = nil) {
         self.owner = owner
         super.init()
-        bar.onAction = { [weak self] action in self?.perform(action) }
+        bar.onAction = { [weak self] action in self?.perform(action) ?? false }
         bar.onRowsChange = { [weak self] _ in self?.editor?.needsDisplay = true }
         bar.detectLink = { [weak self] in
             guard let self, let editor, displayedTree === editor.outline, range == editor.selectedRange() else { return nil }
@@ -86,11 +86,18 @@ final class SelectionFormatController: NSObject {
         monitor = nil
     }
 
-    private func watchOutsideClicks() {
+    private func watchSelectionEvents() {
         guard monitor == nil, !isHidden else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
-            [weak self] event in
-            guard let self, !isHidden, event.window === bar.window,
+        let events: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]
+        monitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+            guard let self, !isHidden else { return event }
+            if event.type == .keyDown {
+                // AppKit may route keys to the popover instead of the editor window.
+                guard bar.rowsOpen, let window = event.window,
+                      window === bar.rowPopover.contentViewController?.view.window else { return event }
+                return bar.handle(event) ? nil : event
+            }
+            guard event.window === bar.window,
                   let parent = bar.superview,
                   bar.hitTest(parent.convert(event.locationInWindow, from: nil)) == nil else { return event }
             if bar.editingLink {
@@ -103,7 +110,8 @@ final class SelectionFormatController: NSObject {
 
     private func configure(_ selection: SelectionFormatting, in editor: OutlineEditor) {
         bar.update(row: selection.rowStyle, states: selection.states, disabled: selection.disabled,
-                   link: selection.link, canComment: canComment && editor.selectedCommentAnchor != nil)
+                   link: selection.link, canComment: canComment && editor.selectedCommentAnchor != nil,
+                   motionEnabled: editor.motionEnabled)
     }
 
     func reposition() {
@@ -128,7 +136,7 @@ final class SelectionFormatController: NSObject {
             return
         }
         let reflow = displayedTree !== editor.outline
-        let pinned = range != nil && (reflow || scrollOrigin == clip.bounds.origin) && (bar.rowsOpen || bar.editingLink)
+        let pinned = range != nil && (reflow || scrollOrigin == clip.bounds.origin) && bar.pinsPosition
         guard let selection = SelectionFormatting(editor) else { dismiss(); return }
         range = selection.range
         displayedTree = editor.outline
@@ -136,24 +144,28 @@ final class SelectionFormatController: NSObject {
         scrollOrigin = clip.bounds.origin
         bar.place(in: area, target: body.convert(geometry.first, from: editor),
                   selection: body.convert(geometry.all, from: editor), pinned: pinned)
-        watchOutsideClicks()
+        watchSelectionEvents()
     }
 
-    private func perform(_ action: SelectionFormatBar.Action) {
+    private func perform(_ action: SelectionFormatBar.Action) -> Bool {
         guard let editor, editor.window?.firstResponder === editor, !isHidden,
               range == editor.selectedRange(), let current = SelectionFormatting(editor),
-              current.disabled[action] == nil else { dismiss(); return }
+              current.disabled[action] == nil else { dismiss(); return false }
         if action == .comment {
-            guard let owner, owner.editor === editor, owner.canComment, editor.selectedCommentAnchor != nil else { return }
+            guard let owner, owner.editor === editor, owner.canComment, editor.selectedCommentAnchor != nil else { return false }
             dismiss()
             owner.addComment(nil)
-            return
+            return true
         }
         do {
             try current.applying(action, to: editor)
             if let updated = SelectionFormatting(editor) { configure(updated, in: editor) }
             schedule()
-        } catch { editor.presentError(error) }
+            return true
+        } catch {
+            editor.presentError(error)
+            return false
+        }
     }
 
     private func submit(_ href: String?) -> String? {

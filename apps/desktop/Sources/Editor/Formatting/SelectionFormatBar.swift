@@ -1,23 +1,28 @@
 import AppKit
 
 /// The bar owns only transient controls. The editor validates and applies each command.
-final class SelectionFormatBar: NSView {
+final class SelectionFormatBar: NSView, NSPopoverDelegate {
     enum Action: Hashable {
         case row(RowStyle), bold, italic, strike, code, link, comment
     }
 
-    var onAction: ((Action) -> Void)?
+    var onAction: ((Action) -> Bool)?
     var detectLink: (() -> String?)?
     var onLink: ((String?) -> String?)?
     var onRowsChange: ((Bool) -> Void)?
     var onReturnFocus: (() -> Void)?
 
-    private let main = SelectionFormatSurface()
+    private let main = SelectionFormatPopoverSurface()
     private let rows = SelectionFormatRowMenu()
+    let rowPopover = NSPopover()
     private let linkEditor = SelectionFormatLink()
     private let errorLabel = NSTextField.r6Label("")
-    private let toggle = SelectionFormatButton("rows", "행 서식", "chevron.down", title: "행 서식")
-    private let comment = SelectionFormatButton("comment", "댓글 추가 (⇧⌘M)", "bubble.left", title: "댓글")
+    private let toggle = SelectionFormatButton("rows", "행 서식")
+    private let comment = SelectionFormatButton("comment", "댓글 추가 (⇧⌘M)", "bubble.left")
+    private var recent = RecentRowStyles()
+    private var appliedRow = false
+    private let shortcuts = SelectionFormatRecents()
+    private var motionEnabled = false
     private let tools: [(Action, SelectionFormatButton)] = [
         (.bold, SelectionFormatButton("bold", "굵게", "bold")),
         (.italic, SelectionFormatButton("italic", "기울임", "italic")),
@@ -25,50 +30,57 @@ final class SelectionFormatBar: NSView {
         (.code, SelectionFormatButton("code", "인라인 코드", "chevron.left.forwardslash.chevron.right")),
         (.link, SelectionFormatButton("link", "링크", "link"))
     ]
-    private let dividers = [NSView(), NSView()]
+    private let dividers = [NSBox(), NSBox()]
     private var placement: SelectionFormatPlacement?
-    private var expanded = false
+    private var reopenRowsAfterLink = false
     private var href: String?
     private var canUnlink = false
     private var linkDraft: String?
     private(set) var editingLink = false
-    var rowsOpen: Bool { expanded && !editingLink }
+    var rowsOpen: Bool { rowPopover.isShown }
+    var pinsPosition: Bool { rowsOpen || editingLink || appliedRow }
     var hasLinkDraft: Bool { linkDraft != nil }
     var linkField: NSTextField { linkEditor.field }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         isHidden = true
-        appearance = NSAppearance(named: .darkAqua)
         setAccessibilityLabel("텍스트 서식")
         addSubview(main)
-        addSubview(rows)
+        rowPopover.delegate = self
+        rowPopover.behavior = .transient
+        rowPopover.animates = false
+        rowPopover.contentViewController = SettingsDetail("행 서식", body: rows, popover: rowPopover)
         addSubview(linkEditor)
         errorLabel.font = .r6Font(ofSize: 12)
-        errorLabel.textColor = NSColor(srgbRed: 1, green: 0.86, blue: 0.81, alpha: 1)
-        errorLabel.backgroundColor = SelectionFormatSurface.fill
+        errorLabel.textColor = .systemRed
+        errorLabel.backgroundColor = .windowBackgroundColor
         errorLabel.drawsBackground = true
         errorLabel.alignment = .center
         errorLabel.lineBreakMode = .byTruncatingTail
         addSubview(errorLabel)
-        toggle.imagePosition = .imageTrailing
-        toggle.invoke = { [weak self] in self?.toggleRows() }
-        main.addSubview(toggle)
         for (action, button) in tools {
             button.invoke = { [weak self] in
                 if action == .link { self?.beginLink() }
-                else { self?.onAction?(action) }
+                else { _ = self?.onAction?(action) }
             }
             main.addSubview(button)
         }
-        comment.invoke = { [weak self] in self?.onAction?(.comment) }
+        comment.invoke = { [weak self] in _ = self?.onAction?(.comment) }
         main.addSubview(comment)
+        shortcuts.onSelect = { [weak self] in self?.select($0, fromMenu: false) }
+        main.addSubview(shortcuts)
+        toggle.imagePosition = .imageOnly
+        toggle.invoke = { [weak self] in
+            guard let self, !closeRows() else { return }
+            showRows()
+        }
+        main.addSubview(toggle)
         for divider in dividers {
-            divider.wantsLayer = true
-            divider.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.14).cgColor
+            divider.boxType = .separator
             main.addSubview(divider)
         }
-        rows.onSelect = { [weak self] in self?.onAction?(.row($0)) }
+        rows.onSelect = { [weak self] in self?.select($0, fromMenu: true) }
         linkEditor.onSubmit = { [weak self] in self?.submit($0) }
         linkEditor.onCancel = { [weak self] in self?.finishLink() }
         linkEditor.clearError = { [weak self] in
@@ -80,8 +92,18 @@ final class SelectionFormatBar: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    private func select(_ style: RowStyle, fromMenu: Bool) {
+        guard onAction?(.row(style)) == true else { return }
+        appliedRow = true
+        guard recent.record(style, fromMenu: fromMenu) else { return }
+        placement = placement?.replacingRecents(count: recent.displayed.count)
+        arrange(slideRecents: motionEnabled)
+    }
+
     func update(row: RowStyle?, states: [Action: NSControl.StateValue], disabled: [Action: String],
-                link: String?, canComment: Bool) {
+                link: String?, canComment: Bool, motionEnabled: Bool) {
+        self.motionEnabled = motionEnabled
+        if !motionEnabled { shortcuts.stopSliding() }
         href = link
         // AppKit can cycle the button's mixed state before dispatching its action.
         canUnlink = link != nil || states[.link] == .mixed
@@ -103,42 +125,59 @@ final class SelectionFormatBar: NSView {
             button.setAccessibilityHelp(help)
         }
         comment.isHidden = !canComment
-        dividers[1].isHidden = !canComment
+        dividers[0].isHidden = !canComment
         layoutButtons()
     }
 
     func place(in area: NSRect, target: NSRect, selection: NSRect, pinned: Bool) {
         placement = SelectionFormatPlacement(area: area, target: target, selection: selection,
-                                            canComment: !comment.isHidden, pinned: pinned ? placement : nil)
+                                            canComment: !comment.isHidden, recentCount: recent.displayed.count,
+                                            pinned: pinned ? placement : nil)
         isHidden = placement == nil
+        if isHidden { closeRows() }
         arrange()
     }
 
     func reset() {
-        let notify = rowsOpen
+        shortcuts.stopSliding()
+        closeRows()
         placement = nil
-        expanded = false
+        appliedRow = false
+        recent.refresh()
+        reopenRowsAfterLink = false
         editingLink = false
         linkDraft = nil
         isHidden = true
-        rows.clearCursor()
         linkField.abortEditing()
         linkField.stringValue = ""
-        if notify { onRowsChange?(false) }
     }
 
-    private func toggleRows() {
-        expanded.toggle()
-        rows.clearCursor()
-        arrange()
-        if rowsOpen { rows.begin() }
+    private func showRows() {
+        guard let placement, !editingLink, !isHidden, let window, window.isVisible else { return }
+        let edge: NSRectEdge = placement.above != toggle.isFlipped ? .maxY : .minY
+        rowPopover.appearance = window.effectiveAppearance
+        rowPopover.show(relativeTo: toggle.bounds, of: toggle, preferredEdge: edge)
+        layoutButtons()
         onRowsChange?(rowsOpen)
+    }
+
+    // The toolbar and its popover are a single interaction, including the link editor.
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        guard let event = NSApp.currentEvent, event.window === window,
+              event.type == .leftMouseDown || event.type == .leftMouseUp else { return true }
+        return !bounds.contains(convert(event.locationInWindow, from: nil))
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        rows.clearCursor()
+        layoutButtons()
+        onRowsChange?(false)
     }
 
     @discardableResult
     func closeRows() -> Bool {
         guard rowsOpen else { return false }
-        toggleRows()
+        rowPopover.close()
         return true
     }
 
@@ -152,10 +191,11 @@ final class SelectionFormatBar: NSView {
     func beginLink() {
         guard !isHidden, !editingLink, let button = tools.first(where: { $0.0 == .link })?.1,
               button.isEnabled else { return }
+        shortcuts.stopSliding()
+        reopenRowsAfterLink = closeRows()
         editingLink = true
         errorLabel.stringValue = ""
         arrange()
-        if expanded { onRowsChange?(false) }
         linkEditor.begin(linkDraft ?? href, canUnlink: canUnlink, detected: detectLink?())
     }
 
@@ -164,8 +204,7 @@ final class SelectionFormatBar: NSView {
         guard editingLink else { return }
         linkDraft = linkField.currentEditor()?.string ?? linkField.stringValue
         editingLink = false
-        expanded = false
-        rows.clearCursor()
+        reopenRowsAfterLink = false
         arrange()
     }
 
@@ -187,56 +226,38 @@ final class SelectionFormatBar: NSView {
         linkDraft = nil
         onReturnFocus?()
         arrange()
-        if rowsOpen { onRowsChange?(true) }
+        if reopenRowsAfterLink { showRows() }
+        reopenRowsAfterLink = false
     }
 
-    private func arrange() {
+    private func arrange(slideRecents: Bool = false) {
         guard let placement else { return }
         main.isHidden = editingLink
         linkEditor.isHidden = !editingLink
-        rows.isHidden = !rowsOpen
         errorLabel.isHidden = !editingLink || errorLabel.stringValue.isEmpty
-        let extra = rowsOpen ? SelectionFormatPlacement.menuHeight : (errorLabel.isHidden ? 0 : 24)
-        let (base, extensionRect) = placement.frames(extra: extra, gap: rowsOpen ? 8 : 2)
-        frame = extra > 0 ? base.union(extensionRect) : base
+        let (base, error) = placement.frames(showLinkError: !errorLabel.isHidden)
+        frame = errorLabel.isHidden ? base : base.union(error)
         main.frame = base.offsetBy(dx: -frame.minX, dy: -frame.minY)
         linkEditor.frame = main.frame
-        let attached = extensionRect.offsetBy(dx: -frame.minX, dy: -frame.minY)
-        if rowsOpen { rows.frame = attached }
-        if !errorLabel.isHidden { errorLabel.frame = attached }
-        layoutButtons()
+        if !errorLabel.isHidden { errorLabel.frame = error.offsetBy(dx: -frame.minX, dy: -frame.minY) }
+        layoutButtons(slideRecents: slideRecents)
         needsDisplay = true
     }
 
-    private func layoutButtons() {
+    private func layoutButtons(slideRecents: Bool = false) {
         guard let layout = placement?.controls else { return }
         assert(tools.count == SelectionFormatLayout.toolCount)
-        let small = layout.compact
-        toggle.title = small ? "행" : "행 서식"
         toggle.state = rowsOpen ? .on : .off
         toggle.setAccessibilityExpanded(rowsOpen)
-        toggle.image = NSImage(systemSymbolName: rowsOpen ? "chevron.up" : "chevron.down", accessibilityDescription: nil)
+        toggle.image = rowsOpen ? SelectionFormatButton.rowsExpanded : SelectionFormatButton.rowsCollapsed
         toggle.frame = layout.toggle
-        comment.title = small ? "" : "댓글"
-        comment.imagePosition = small ? .imageOnly : .imageLeading
         comment.frame = layout.comment
+        shortcuts.update(frames: layout.recents, styles: recent.displayed, menu: rows, animate: slideRecents)
         dividers[0].frame = layout.leadingDivider
         dividers[1].frame = layout.trailingDivider
         for (index, entry) in tools.enumerated() {
             entry.1.frame = layout.tool(at: index)
         }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard rowsOpen, let placement else { return }
-        let x = main.frame.minX + toggle.frame.midX
-        let y = placement.above ? rows.frame.minY : rows.frame.maxY
-        let triangle = NSBezierPath()
-        triangle.move(to: NSPoint(x: x - 7, y: y))
-        triangle.line(to: NSPoint(x: x, y: y + (placement.above ? -6 : 6)))
-        triangle.line(to: NSPoint(x: x + 7, y: y))
-        SelectionFormatSurface.fill.setFill()
-        triangle.fill()
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
