@@ -288,7 +288,7 @@ extension OutlineEditor {
         let target = outline.rows[row]
         guard target.id != focusID else { return }
         followParents(of: row)
-        present(outline, at: Selection(target.id, 0), motion: .focus, reuse: .matching)
+        present(outline, at: Selection(target.id, 0), motion: .focus(target.id, entering: true), reuse: .matching)
     }
 
     private func followParents(of row: Int) {
@@ -331,6 +331,6 @@ extension OutlineEditor {
         assert(visibility.focusPath.indices.contains(level))
         let child = visibility.focusPath[level].id
         while visibility.focusPath.count > level { visibility.leaveFocus() }
-        present(outline, at: Selection(child, 0), motion: .focus, reuse: .matching)
+        present(outline, at: Selection(child, 0), motion: .focus(child, entering: false), reuse: .matching)
     }
 }

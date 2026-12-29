@@ -7,7 +7,7 @@ final class RowMotion {
         case move
         case drop(UInt64)
         case fold(UInt64, collapse: Bool)
-        case focus
+        case focus(UInt64, entering: Bool)
         case lineBreak(UInt64)
 
         var dropID: UInt64? {
@@ -21,11 +21,14 @@ final class RowMotion {
     private let padding: CGFloat
     private var starts: [UInt64: CGPoint] = [:]
     private var sprites: [UInt64: CALayer] = [:]
+    private var focus: FocusMotion?
+    var blocksFocusClick: Bool { focus?.blocksClick == true }
     private var caretStart: CGPoint?
     private var aboveBreak: UInt64?
     private weak var caret: CALayer?
     private var caretZ: CGFloat = 0
     private let duration: CFTimeInterval
+    private var timing = CAMediaTimingFunction(controlPoints: 0.22, 0.62, 0.29, 1)
     private var begin: CFTimeInterval = 0
 
     init?(editor: OutlineEditor, change: Change, previous: RowMotion?) {
@@ -39,6 +42,10 @@ final class RowMotion {
             if let layer = editor.insertionLayer {
                 caretStart = layer.presentation()?.position ?? layer.position
             }
+        } else if case .focus = change {
+            padding = 0
+            duration = previous == nil ? 0.330 : 0.135
+            if previous == nil { timing = CAMediaTimingFunction(controlPoints: 0.30, 0.42, 0.12, 1) }
         } else {
             padding = 0
             duration = previous == nil ? 0.19 : 0.135
@@ -54,14 +61,17 @@ final class RowMotion {
         surface.name = "r6.rows"
         for row in rows {
             let original = CGPoint(x: row.first.minX, y: row.top)
-            if let previous, let layer = previous.sprites[row.id], let visible = layer.presentation(),
-               let root = previous.surface.presentation() {
-                let position = visible.convert(visible.bounds.origin, to: root)
-                starts[row.id] = CGPoint(x: original.x + position.x - layer.frame.minX,
-                                         y: original.y + position.y - layer.frame.minY)
+            if let previous, let delta = previous.displacement(of: row.id) {
+                starts[row.id] = CGPoint(x: original.x + delta.x, y: original.y + delta.y)
             } else {
                 starts[row.id] = original
             }
+        }
+        if case let .focus(id, entering) = change {
+            guard let transition = FocusMotion(id: id, entering: entering, rows: rows,
+                                               viewport: viewport, scale: host.contentsScale,
+                                               previous: previous?.focus) else { return nil }
+            focus = transition
         }
         // A quick reversal can bring back children that are still sliding out of sight.
         if let previous, case .fold(_, false) = change {
@@ -88,6 +98,16 @@ final class RowMotion {
         }
     }
 
+    private func displacement(of id: UInt64) -> CGPoint? {
+        guard let layer = sprites[id] else { return nil }
+        if let visible = layer.presentation(), let root = surface.presentation() {
+            let position = visible.convert(visible.bounds.origin, to: root)
+            return CGPoint(x: position.x - layer.frame.minX, y: position.y - layer.frame.minY)
+        }
+        // Two commands may arrive before Core Animation presents the first frame.
+        return focus?.offsets[id]
+    }
+
     private func children(of id: UInt64, in rows: [RowLayout]) -> ArraySlice<RowLayout> {
         guard let i = rows.firstIndex(where: { $0.id == id }) else { return [] }
         return rows[(i + 1)...].prefix { $0.depth > rows[i].depth }
@@ -96,6 +116,17 @@ final class RowMotion {
     func play(in editor: OutlineEditor, selection: UInt64, completion: @escaping @MainActor () -> Void) -> Bool {
         guard let host = editor.layer else { return false }
         let viewport = editor.visibleRect
+        if let focus {
+            guard focus.id == selection,
+                  focus.prepare(rows: editor.visibleRows(), viewport: viewport, starts: starts,
+                                surface: surface, scale: host.contentsScale),
+                  let offset = focus.offsets[selection] else { return false }
+            sprites = focus.sprites
+            start(in: host, completion: completion)
+            focus.animate(using: self)
+            finish(in: editor, offset: offset)
+            return true
+        }
         let scroll = viewport.minY - surface.bounds.minY
         if surface.bounds != viewport {
             guard case .lineBreak = change else { return false }
@@ -169,12 +200,7 @@ final class RowMotion {
             }
             (incoming.contains(row.id) ? reveal : surface).addSublayer(sprite)
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        // Clean up on the actual last frame, including when the render server starts late.
-        CATransaction.setCompletionBlock { DispatchQueue.main.async(execute: completion) }
-        host.addSublayer(surface)
-        begin = CACurrentMediaTime()
+        start(in: host, completion: completion)
         slide(reveal, from: CGPoint(x: 0, y: revealOffset))
         for (id, sprite) in sprites {
             if let offset = offsets[id] {
@@ -187,7 +213,21 @@ final class RowMotion {
                 slide(sprite, from: CGPoint(x: 0, y: y - sprite.frame.minY - revealOffset))
             }
         }
-        if let layer = editor.insertionLayer, let offset = offsets[selection] {
+        finish(in: editor, offset: offsets[selection])
+        return true
+    }
+
+    private func start(in host: CALayer, completion: @escaping @MainActor () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // Clean up on the actual last frame, including when the render server starts late.
+        CATransaction.setCompletionBlock { DispatchQueue.main.async(execute: completion) }
+        host.addSublayer(surface)
+        begin = CACurrentMediaTime()
+    }
+
+    private func finish(in editor: OutlineEditor, offset: CGPoint?) {
+        if let layer = editor.insertionLayer, let offset {
             caret = layer
             caretZ = layer.zPosition
             layer.zPosition = surface.zPosition + 1
@@ -195,20 +235,23 @@ final class RowMotion {
             slide(layer, from: delta ?? offset)
         }
         CATransaction.commit()
-        return true
     }
 
-    private func slide(_ layer: CALayer, from offset: CGPoint) {
+    func slide(_ layer: CALayer, from offset: CGPoint) {
         guard offset != .zero else { return }
-        let animation = CABasicAnimation(keyPath: "position")
-        animation.isAdditive = true
+        animate(layer, key: "r6.branch", path: "position", from: offset, to: CGPoint.zero)
+    }
+
+    func animate(_ layer: CALayer, key: String, path: String, from: Any, to: Any) {
+        let animation = CABasicAnimation(keyPath: path)
+        animation.isAdditive = path == "position"
         animation.beginTime = layer.convertTime(begin, from: nil)
         animation.fillMode = .backwards
-        animation.fromValue = offset
-        animation.toValue = CGPoint.zero
+        animation.fromValue = from
+        animation.toValue = to
         animation.duration = duration
-        animation.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.62, 0.29, 1)
-        layer.add(animation, forKey: "r6.branch")
+        animation.timingFunction = timing
+        layer.add(animation, forKey: key)
     }
 
     func stop() {
