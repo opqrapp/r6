@@ -287,3 +287,73 @@ func TestPrivateTabLimit(t *testing.T) {
 	expect(t, call(h, "POST", tabsPath+"/"+ids[0], tabChange(1, 1, "close", "")), 200)
 	expect(t, call(h, "POST", path, tabChange(1, 0, "write", "a")), 200)
 }
+
+func TestPrivateTabWriteReceiptSurvivesPeerSeal(t *testing.T) {
+	h := serve(t, t.TempDir())
+	expect(t, call(h, "POST", changes, seed), 200)
+	path, locked := tabsPath+"/"+uid(40), tabsPath+"/"+uid(41)
+	write := tabChange(1, 0, "write", "original")
+	peer := tabChange(2, 0, "write", "original")
+	expect(t, call(h, "POST", path, write), 200)
+	expect(t, call(h, "POST", locked, write), 200)
+	expect(t, call(h, "POST", locked, tabChange(2, 1, "seal", "")), 200)
+
+	// Upgrade one open and one sealed tab from the original schema.
+	db, err := existingDB(t.Context(), filepath.Join(h.root, ws))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	sqlExec(t, db, "ALTER TABLE private_tabs DROP COLUMN writer")
+	expect(t, call(h, "POST", path, write), 200)
+	expect(t, call(h, "POST", locked, tabChange(1, 1, "release", "")), 423)
+	expect(t, call(h, "POST", locked, tabChange(2, 1, "release", "")), 200)
+	expect(t, call(h, "POST", locked, peer), 409)
+
+	expect(t, call(h, "POST", path, tabChange(2, 1, "seal", "")), 200)
+	expect(t, call(h, "POST", path, write), 200)
+	expect(t, call(h, "POST", path, peer), 409)
+	expect(t, call(h, "POST", path, tabChange(2, 1, "release", "")), 200)
+	expect(t, call(h, "POST", path, write), 200)
+	expect(t, call(h, "POST", path, peer), 409)
+	next := tabChange(2, 1, "write", "next")
+	expect(t, call(h, "POST", path, next), 200)
+	expect(t, call(h, "POST", path, next), 200)
+	expect(t, call(h, "POST", path, tabChange(1, 1, "write", "next")), 409)
+}
+
+func TestPrivateTabLeaseKeepsFullThirtySeconds(t *testing.T) {
+	h := serve(t, t.TempDir())
+	author := login(t, h, "a", testToken)
+	expect(t, call(h, "POST", changes, seed), 200)
+	id := uid(42)
+	path := tabsPath + "/" + id
+	expect(t, call(h, "POST", path, tabChange(1, 0, "write", "draft")), 200)
+	db, err := existingDB(t.Context(), filepath.Join(h.root, ws))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	scope := privatetabs.Scope{Workspace: ws, Author: author.UserID}
+	check := func(at time.Time, client int, otherOpen bool, ids ...string) {
+		t.Helper()
+		index, err := scope.List(t.Context(), db, privatetabs.Views{ClientID: uid(client), Open: ids}, at)
+		if err != nil || len(index.Tabs) != 1 || index.Tabs[0].OtherOpen != otherOpen {
+			t.Fatalf("lease at %v: %+v, %v", at, index, err)
+		}
+	}
+	start := time.Now().Add(time.Minute).Truncate(time.Second)
+	renewed := start.Add(875 * time.Millisecond)
+	check(start, 1, false, id)
+	check(renewed, 1, false, id)
+	check(renewed.Add(30*time.Second-time.Nanosecond), 2, true)
+	check(renewed.Add(30*time.Second), 2, false)
+
+	// Both close and list can be the first request after an upgrade.
+	legacy := renewed.Add(time.Minute)
+	check(legacy, 1, false, id)
+	sqlExec(t, db, "ALTER TABLE private_tab_views DROP COLUMN expires_nanos")
+	expect(t, call(h, "POST", path, tabChange(2, 1, "close", "")), 423)
+	check(legacy.Add(30*time.Second), 2, true)
+	check(legacy.Add(31*time.Second), 2, false)
+}

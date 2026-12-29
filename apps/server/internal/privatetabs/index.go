@@ -29,9 +29,22 @@ type Index struct {
 	Tabs []Header `json:"tabs"`
 }
 
+func ensureLeasePrecision(ctx context.Context, tx *sql.Tx) error {
+	var precise bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('private_tab_views')
+		WHERE name='expires_nanos')`).Scan(&precise)
+	if err != nil || precise {
+		return err
+	}
+	// Older servers dropped the fractional second. Protect those views through that second.
+	_, err = tx.ExecContext(ctx, "ALTER TABLE private_tab_views ADD COLUMN expires_nanos INTEGER NOT NULL DEFAULT 999999999")
+	return err
+}
+
 func (scope Scope) open(ctx context.Context, tx *sql.Tx, client string, ids []string, now time.Time, replace bool) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM private_tab_views WHERE workspace=? AND author=? AND (expires<=? OR (? AND client=?))`,
-		scope.Workspace, scope.Author, now.Unix(), replace, client); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM private_tab_views WHERE workspace=? AND author=?
+		AND ((expires,expires_nanos)<=(?,?) OR (? AND client=?))`,
+		scope.Workspace, scope.Author, now.Unix(), now.Nanosecond(), replace, client); err != nil {
 		return err
 	}
 	if len(ids) == 0 {
@@ -49,10 +62,11 @@ func (scope Scope) open(ctx context.Context, tx *sql.Tx, client string, ids []st
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO private_tab_views(workspace,author,id,client,expires)
-		SELECT workspace,author,id,?,? FROM private_tabs
+	expires := now.Add(lease)
+	_, err = tx.ExecContext(ctx, `INSERT OR REPLACE INTO private_tab_views(workspace,author,id,client,expires,expires_nanos)
+		SELECT workspace,author,id,?,?,? FROM private_tabs
 		WHERE workspace=? AND author=? AND data IS NOT NULL AND id IN (SELECT value FROM json_each(?))`,
-		client, now.Add(lease).Unix(), scope.Workspace, scope.Author, string(data))
+		client, expires.Unix(), expires.Nanosecond(), scope.Workspace, scope.Author, string(data))
 	return err
 }
 
@@ -68,6 +82,9 @@ func (scope Scope) List(ctx context.Context, db *sql.DB, views Views, now time.T
 		return result, err
 	}
 	defer tx.Rollback()
+	if err = ensureLeasePrecision(ctx, tx); err != nil {
+		return result, err
+	}
 	if err = scope.open(ctx, tx, views.ClientID, views.Open, now, true); err != nil {
 		return result, err
 	}

@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS private_tabs (
 	workspace TEXT NOT NULL, author TEXT NOT NULL, id TEXT NOT NULL,
 	revision INTEGER NOT NULL CHECK(revision >= 0),
 	state TEXT NOT NULL CHECK(state IN ('write','seal','close','finish')),
-	client TEXT NOT NULL, data BLOB,
+	client TEXT NOT NULL, data BLOB, writer TEXT,
 	PRIMARY KEY(workspace,author,id),
 	CHECK((state IN ('close','finish')) = (data IS NULL)),
 	CHECK(data IS NULL OR (revision > 0 AND length(data) BETWEEN 1 AND 67108864))
@@ -42,10 +42,28 @@ CREATE TABLE IF NOT EXISTS private_tabs (
 CREATE INDEX IF NOT EXISTS private_tabs_live ON private_tabs(workspace,author,id) WHERE data IS NOT NULL;
 CREATE TABLE IF NOT EXISTS private_tab_views (
 	workspace TEXT NOT NULL, author TEXT NOT NULL, id TEXT NOT NULL,
-	client TEXT NOT NULL, expires INTEGER NOT NULL,
+	client TEXT NOT NULL, expires INTEGER NOT NULL, expires_nanos INTEGER NOT NULL DEFAULT 999999999,
 	PRIMARY KEY(workspace,author,id,client),
 	FOREIGN KEY(workspace,author,id) REFERENCES private_tabs(workspace,author,id)
 ) STRICT;`
+
+func ensureSchema(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, schema); err != nil {
+		return err
+	}
+	if err := ensureLeasePrecision(ctx, tx); err != nil {
+		return err
+	}
+	var hasWriter bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('private_tabs')
+		WHERE name='writer')`).Scan(&hasWriter)
+	if err != nil || hasWriter {
+		return err
+	}
+	// Avoid rewriting every snapshot to backfill a device ID.
+	_, err = tx.ExecContext(ctx, "ALTER TABLE private_tabs ADD COLUMN writer TEXT")
+	return err
+}
 
 func exists(ctx context.Context, db *sql.DB) (bool, error) {
 	var ok bool
@@ -121,7 +139,7 @@ func (scope Scope) Apply(ctx context.Context, db *sql.DB, id string, m Mutation,
 		return result, 0, err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, schema); err != nil {
+	if err = ensureSchema(ctx, tx); err != nil {
 		return result, 0, err
 	}
 	delta, err := scope.change(ctx, tx, &result, m, budget)
@@ -138,10 +156,14 @@ func (scope Scope) Apply(ctx context.Context, db *sql.DB, id string, m Mutation,
 }
 
 func (scope Scope) change(ctx context.Context, tx *sql.Tx, tab *Snapshot, m Mutation, budget int64) (int64, error) {
-	var state, client string
+	var state, client, writer string
 	var size int64
-	err := tx.QueryRowContext(ctx, "SELECT revision,state,client,coalesce(length(data),0) FROM private_tabs WHERE "+key,
-		scope.Workspace, scope.Author, tab.ID).Scan(&tab.Revision, &state, &client, &size)
+	// Legacy seals recorded only the publishing client. Preserve an unknown
+	// writer as '' on release so the publisher cannot claim the write receipt.
+	err := tx.QueryRowContext(ctx, `SELECT revision,state,client,
+		coalesce(writer,CASE WHEN state='write' THEN client ELSE '' END),
+		coalesce(length(data),0) FROM private_tabs WHERE `+key,
+		scope.Workspace, scope.Author, tab.ID).Scan(&tab.Revision, &state, &client, &writer, &size)
 	if errors.Is(err, sql.ErrNoRows) {
 		return scope.create(ctx, tx, tab, m, budget)
 	}
@@ -154,8 +176,8 @@ func (scope Scope) change(ctx context.Context, tx *sql.Tx, tab *Snapshot, m Muta
 		}
 		return 0, ErrGone
 	}
-	// Only acknowledge a lost write response when the exact bytes still match.
-	if m.Action == "write" && *m.Base == tab.Revision-1 && client == m.ClientID {
+	// A peer can seal and release the revision without owning its write receipt.
+	if m.Action == "write" && *m.Base == tab.Revision-1 && writer == m.ClientID {
 		var equal bool
 		if err := tx.QueryRowContext(ctx, "SELECT data=? FROM private_tabs WHERE "+key, m.Data,
 			scope.Workspace, scope.Author, tab.ID).Scan(&equal); err != nil {
@@ -177,8 +199,8 @@ func (scope Scope) change(ctx context.Context, tx *sql.Tx, tab *Snapshot, m Muta
 			return 0, ErrFull
 		}
 		tab.Revision++ // Valid bounds the matching base below MaxInt64.
-		_, err = tx.ExecContext(ctx, "UPDATE private_tabs SET revision=?,data=?,client=? WHERE "+key,
-			tab.Revision, m.Data, m.ClientID, scope.Workspace, scope.Author, tab.ID)
+		_, err = tx.ExecContext(ctx, "UPDATE private_tabs SET revision=?,data=?,client=?,writer=? WHERE "+key,
+			tab.Revision, m.Data, m.ClientID, m.ClientID, scope.Workspace, scope.Author, tab.ID)
 		if err == nil {
 			err = scope.open(ctx, tx, m.ClientID, []string{tab.ID}, time.Now(), false)
 		}
@@ -191,8 +213,8 @@ func (scope Scope) change(ctx context.Context, tx *sql.Tx, tab *Snapshot, m Muta
 		if state == next {
 			return 0, nil
 		}
-		_, err = tx.ExecContext(ctx, "UPDATE private_tabs SET state=?,client=? WHERE "+key,
-			next, m.ClientID, scope.Workspace, scope.Author, tab.ID)
+		_, err = tx.ExecContext(ctx, "UPDATE private_tabs SET state=?,client=?,writer=? WHERE "+key,
+			next, m.ClientID, writer, scope.Workspace, scope.Author, tab.ID)
 		return 0, err
 	case "finish":
 		if state != "seal" {
@@ -201,8 +223,10 @@ func (scope Scope) change(ctx context.Context, tx *sql.Tx, tab *Snapshot, m Muta
 	case "close":
 		if !m.Force {
 			var other bool
-			if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM private_tab_views WHERE "+key+" AND client<>? AND expires>?)",
-				scope.Workspace, scope.Author, tab.ID, m.ClientID, time.Now().Unix()).Scan(&other); err != nil {
+			now := time.Now()
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM private_tab_views WHERE `+key+`
+				AND client<>? AND (expires,expires_nanos)>(?,?))`,
+				scope.Workspace, scope.Author, tab.ID, m.ClientID, now.Unix(), now.Nanosecond()).Scan(&other); err != nil {
 				return 0, err
 			}
 			if other {
@@ -215,7 +239,7 @@ func (scope Scope) change(ctx context.Context, tx *sql.Tx, tab *Snapshot, m Muta
 	if _, err = tx.ExecContext(ctx, "DELETE FROM private_tab_views WHERE "+key, scope.Workspace, scope.Author, tab.ID); err != nil {
 		return 0, err
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE private_tabs SET data=NULL,state=?,client=? WHERE "+key,
+	_, err = tx.ExecContext(ctx, "UPDATE private_tabs SET data=NULL,writer=NULL,state=?,client=? WHERE "+key,
 		m.Action, m.ClientID, scope.Workspace, scope.Author, tab.ID)
 	return -size, err
 }
@@ -227,6 +251,7 @@ func (scope Scope) create(ctx context.Context, tx *sql.Tx, tab *Snapshot, m Muta
 	if ReceiptBytes+int64(len(m.Data)) > budget {
 		return 0, ErrFull
 	}
+	var writer *string
 	if m.Action == "write" {
 		var count int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM private_tabs WHERE workspace=? AND author=? AND data IS NOT NULL`,
@@ -237,9 +262,11 @@ func (scope Scope) create(ctx context.Context, tx *sql.Tx, tab *Snapshot, m Muta
 			return 0, ErrFull
 		}
 		tab.Revision = 1
+		writer = &m.ClientID
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO private_tabs(workspace,author,id,revision,state,client,data) VALUES(?,?,?,?,?,?,?)`,
-		scope.Workspace, scope.Author, tab.ID, tab.Revision, m.Action, m.ClientID, m.Data)
+	_, err := tx.ExecContext(ctx, `INSERT INTO private_tabs(workspace,author,id,revision,state,client,data,writer)
+		VALUES(?,?,?,?,?,?,?,?)`,
+		scope.Workspace, scope.Author, tab.ID, tab.Revision, m.Action, m.ClientID, m.Data, writer)
 	if err == nil && m.Action == "write" {
 		err = scope.open(ctx, tx, m.ClientID, []string{tab.ID}, time.Now(), false)
 	}
