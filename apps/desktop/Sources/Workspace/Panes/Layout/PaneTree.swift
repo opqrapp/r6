@@ -1,13 +1,6 @@
 import CoreGraphics
 import Foundation
 
-enum PaneDirection: CaseIterable {
-    case left, right, up, down
-
-    var verticalDivider: Bool { self == .left || self == .right }
-    var before: Bool { self == .left || self == .up }
-}
-
 struct PaneCut: Equatable, Codable {
     let id: UUID
     let vertical: Bool
