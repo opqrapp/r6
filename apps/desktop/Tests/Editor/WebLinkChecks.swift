@@ -19,6 +19,65 @@ func checkEditorWebLinks() throws {
         }
         return result
     }
+
+    // Keep the arrow in place while extending a host, but never open an earlier prefix.
+    try editor.load(Outline().data())
+    let typed = "https://www.google.co.kr"
+    let incomplete = ["https://www.google.", "https://www.google.c", "https://www.google.co.", "https://www.google.co.k"]
+    var prefix = ""
+    for character in typed {
+        prefix.append(character)
+        type(String(character))
+        precondition(editor.string == prefix && editor.selectedRange() == NSRange(location: storage.length, length: 0))
+        let shown = buttons()
+        guard prefix.hasPrefix("https://www.go") else {
+            precondition(link(0) == nil && shown.isEmpty)
+            continue
+        }
+        let expected: String? = incomplete.contains(prefix) ? nil : prefix
+        let last = storage.length.advanced(by: -1)
+        precondition(link(0) == expected && link(last) == expected)
+        precondition(storage.attribute(.foregroundColor, at: last, effectiveRange: nil) as? NSColor == NSColor.linkColor)
+        precondition(shown.count == 1 && shown[0].href == expected)
+        let frame = shown[0].frame
+        let point = NSPoint(x: frame.midX, y: frame.midY)
+        if let expected {
+            precondition(editor.webLinkButton(at: point)?.href == expected)
+        } else {
+            precondition(!frame.isEmpty && editor.webLinkButton(at: point) == nil)
+            precondition(editor.webLink(at: point) == nil && editor.webLinkMenuItems(at: point).isEmpty)
+            precondition(storage.attribute(.toolTip, at: 0, effectiveRange: nil) == nil)
+        }
+    }
+    type(" ")
+    precondition(link(0) == typed && link(typed.utf16.count) == nil && buttons().map(\.href) == [typed])
+    let second = storage.length
+    for character in base {
+        type(String(character))
+        precondition(link(0) == typed)
+    }
+    precondition(link(second) == base && buttons().map(\.href) == [typed, base])
+    editor.setSelectedRange(NSRange(location: 0, length: 0))
+    precondition(link(second) == base && buttons().map(\.href) == [typed, base])
+
+    try editor.load(Outline().data())
+    for character in typed { type(String(character)) }
+    editor.deleteBackward(nil)
+    precondition(link(0) == nil && buttons().map(\.href) == [nil])
+    type("r")
+    precondition(editor.string == typed && link(0) == typed && buttons().map(\.href) == [typed])
+    editor.insertNewline(nil)
+    let nextRow = NSRange(location: storage.length, length: 0)
+    precondition(editor.string == typed + "\n" && editor.selectedRange() == nextRow)
+    precondition(buttons().map(\.href) == [typed])
+    type("다음")
+    precondition(editor.string == typed + "\n다음" && link(nextRow.location) == nil)
+    editor.undo(nil)
+    precondition(editor.string == typed + "\n" && editor.selectedRange() == nextRow && link(0) == typed)
+    for character in typed.dropLast() { type(String(character)) }
+    type(" ")
+    precondition(link(nextRow.location) == nil && buttons().map(\.href) == [typed])
+
     try editor.load(Outline().data())
     type("https://e")
     precondition(link(0) == nil)

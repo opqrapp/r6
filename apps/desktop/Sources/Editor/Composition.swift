@@ -148,6 +148,10 @@ extension OutlineEditor {
     }
 
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting flag: Bool) {
+        if let link = webLinkPreview, composition.depth == 0, composition.pending == nil,
+           ranges.count != 1 || ranges.first?.rangeValue != link.caret {
+            clearWebLinkPreview()
+        }
         if pendingReplacement != nil, ranges != selectedRanges { pendingReplacement = nil }
         if isPreparingImagePaste, ranges != selectedRanges {
             cancelImagePaste("선택이 바뀌어 이미지 붙여넣기를 취소했습니다.")
@@ -214,7 +218,11 @@ extension OutlineEditor {
         }
         if lastRow == line.row && (code || !text.contains(where: \.isNewline)) {
             composition.pending = nil
-            changeText(text, at: line.row, before: before, typing: typing, replacing: range)
+            // Backspacing a suffix can leave a partial address without starting an Undo group.
+            let deleting = affected.length > 0 && before.start == before.end
+                && end - line.start == outline.rows[line.row].text.utf16.count - affected.length
+            changeText(text, at: line.row, before: before, typing: typing, replacing: range,
+                       deletingAt: deleting ? affected.location - line.start : nil)
             if let pageCommand { updatePageCommand(at: pageCommand.start) }
             highlighting.committed(line, in: self)
             commentHighlights.committed(line, in: self)

@@ -6,7 +6,8 @@ func checkWorkspaceInlineStyles() throws {
     defer { try? FileManager.default.removeItem(at: root) }
     let store = try WorkspaceStore(url: root, create: true)
     let href = "https://example.org/notes"
-    let text = "정리 👩🏽‍💻 일정"
+    let address = "www.example.org"
+    let text = "정리 👩🏽‍💻 일정 \(address)"
     let target = (text as NSString).range(of: "👩🏽‍💻")
     let original = WorkspaceRow(depth: 0, content: [.init(type: .text, text: text)])
     let id = try store.create(.document, name: "글자 서식", parent: nil, rows: [original]).id
@@ -14,13 +15,17 @@ func checkWorkspaceInlineStyles() throws {
     let workspace = WorkspaceContent()
     let tree = try workspace.load(snapshot.rows)
     let style = InlineStyle(marks: InlineStyle.bold | InlineStyle.strike, href: href)
-    let runs = [InlineRun(range: target, style: style)]
+    let runs = [
+        InlineRun(range: target, style: style),
+        InlineRun(range: (text as NSString).range(of: address), style: InlineStyle(marks: InlineStyle.noAutoLink))
+    ]
     try tree.setRuns(runs, at: 0)
     try tree.setStyle(.heading3, at: 0)
     let styled = try workspace.rows(tree.rows)
     precondition(styled[0].content == [
         .init(type: .style, style: .heading3), .init(type: .text, text: "정리 "),
-        .init(type: .text, text: "👩🏽‍💻", marks: style.marks, href: href), .init(type: .text, text: " 일정")
+        .init(type: .text, text: "👩🏽‍💻", marks: style.marks, href: href), .init(type: .text, text: " 일정 "),
+        .init(type: .text, text: address, marks: 16)
     ])
     _ = try store.save(id, revision: snapshot.revision, rows: styled)
     let reopened = try WorkspaceStore(url: root, create: false).load(id)
@@ -46,7 +51,8 @@ func checkWorkspaceInlineStyles() throws {
     precondition(exported[2] == WorkspacePart(type: .text, text: "가", marks: style.marks, href: href))
     precondition(exported.inlineRuns == withPage.rows[0].runs)
 
-    for invalid in [WorkspacePart(type: .text, text: "글", marks: 16),
+    precondition(WorkspacePart(type: .text, text: "글", marks: 31, href: href).validInlineStyle)
+    for invalid in [WorkspacePart(type: .text, text: "글", marks: 32),
                     .init(type: .text, text: "글", href: "file:///etc/hosts"),
                     .init(type: .link, marks: 1, fileID: page.fileID)] {
         do {

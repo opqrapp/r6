@@ -18,7 +18,7 @@ func TestInlineFormatting(t *testing.T) {
 		`{"type":"link","file_id":"` + uid(10) + `","href":"https://example.org"}`,
 		`{"type":"text","text":"","marks":2}`,
 		`{"type":"text","text":"가","marks":0}`,
-		`{"type":"text","text":"가","marks":16}`,
+		`{"type":"text","text":"가","marks":32}`,
 		`{"type":"text","text":"가","marks":1.5}`,
 	} {
 		expect(t, call(h, "POST", changes, operation(invalid)), 400)
@@ -33,9 +33,10 @@ func TestInlineFormatting(t *testing.T) {
 		expect(t, call(h, "POST", changes, operation(part)), 400)
 	}
 	payload := operation(`{"type":"style","style":2},{"type":"text","text":"서식","marks":15},` +
-		`{"type":"text","text":"링크","marks":1,"href":"https://example.org/주소?q=hello%20world"},` +
+		`{"type":"text","text":"www.a.co","marks":16},` +
+		`{"type":"text","text":"링크","marks":31,"href":"https://example.org/주소?q=hello%20world"},` +
 		`{"type":"text","text":"별도","href":"http://example.org:80"}`)
-	payload = strings.Replace(payload, `"position":0`, `"rank":"8","crdt":[{"prefix":"8","start":0,"count":6}]`, 1)
+	payload = strings.Replace(payload, `"position":0`, `"rank":"8","crdt":[{"prefix":"8","start":0,"count":14}]`, 1)
 	expect(t, call(h, "POST", changes, payload), 200)
 	body := expect(t, call(h, "GET", searchPath, ""), 200)
 	if strings.Contains(body, "example.org") || !strings.Contains(body, "링크") {

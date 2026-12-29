@@ -5,7 +5,8 @@ struct InlineStyle: Codable, Equatable, Sendable {
     static let italic = 2
     static let strike = 4
     static let code = 8
-    static let mask = bold | italic | strike | code
+    static let noAutoLink = 16
+    static let mask = bold | italic | strike | code | noAutoLink
 
     var marks: Int = 0
     var href: String?
@@ -62,19 +63,32 @@ extension Row {
     }
 
     func styling(_ range: NSRange, _ transform: (InlineStyle) -> InlineStyle) -> [InlineRun] {
+        styling([range], transform)
+    }
+
+    // Walk ordered, disjoint selections and style runs together, including unstyled gaps.
+    func styling(_ ranges: [NSRange], _ transform: (InlineStyle) -> InlineStyle) -> [InlineRun] {
+        guard !ranges.isEmpty else { return runs }
         let source = text as NSString
-        guard range.length > 0, source.containsInlineRange(range) else { return runs }
+        var previousEnd = 0
+        for range in ranges {
+            guard range.location >= previousEnd, range.length > 0, source.containsInlineRange(range) else { return runs }
+            previousEnd = NSMaxRange(range)
+        }
+        var remaining = ranges[...]
         var result: [InlineRun] = []
         func visit(_ start: Int, _ end: Int, _ style: InlineStyle) {
-            let left = max(start, range.location)
-            let right = min(end, NSMaxRange(range))
-            guard left < right else {
-                result.appendRun(from: start, to: end, style)
-                return
+            var cursor = start
+            while cursor < end, let range = remaining.first, range.location < end {
+                let left = max(cursor, range.location)
+                let right = min(end, NSMaxRange(range))
+                result.appendRun(from: cursor, to: left, style)
+                result.appendRun(from: left, to: right, transform(style))
+                cursor = right
+                if right < NSMaxRange(range) { break }
+                remaining = remaining.dropFirst()
             }
-            result.appendRun(from: start, to: left, style)
-            result.appendRun(from: left, to: right, transform(style))
-            result.appendRun(from: right, to: end, style)
+            result.appendRun(from: cursor, to: end, style)
         }
         var offset = 0
         for run in runs {

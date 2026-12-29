@@ -35,6 +35,7 @@ final class SelectionFormatBar: NSView, NSPopoverDelegate {
     private var reopenRowsAfterLink = false
     private var href: String?
     private var canUnlink = false
+    private var offersLinkChoices = false
     private var linkDraft: String?
     private(set) var editingLink = false
     var rowsOpen: Bool { rowPopover.isShown }
@@ -60,8 +61,10 @@ final class SelectionFormatBar: NSView, NSPopoverDelegate {
         errorLabel.lineBreakMode = .byTruncatingTail
         addSubview(errorLabel)
         for (action, button) in tools {
-            button.invoke = { [weak self] in
-                if action == .link { self?.beginLink() }
+            button.invoke = { [weak self, weak button] in
+                if action == .link, let button, self?.offersLinkChoices == true {
+                    self?.linkScopeMenu().popUp(positioning: nil, at: .zero, in: button)
+                } else if action == .link { self?.beginLink() }
                 else { _ = self?.onAction?(action) }
             }
             main.addSubview(button)
@@ -85,11 +88,7 @@ final class SelectionFormatBar: NSView, NSPopoverDelegate {
         rows.onSelect = { [weak self] in self?.select($0, fromMenu: true) }
         linkEditor.onSubmit = { [weak self] in self?.submit($0) }
         linkEditor.onCancel = { [weak self] in self?.finishLink() }
-        linkEditor.clearError = { [weak self] in
-            guard let self, !errorLabel.stringValue.isEmpty else { return }
-            errorLabel.stringValue = ""
-            arrange()
-        }
+        linkEditor.onChange = { [weak self] in self?.setLinkError(nil) }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -103,10 +102,11 @@ final class SelectionFormatBar: NSView, NSPopoverDelegate {
     }
 
     func update(row: RowStyle?, states: [Action: NSControl.StateValue], disabled: [Action: String],
-                link: String?, canComment: Bool, motionEnabled: Bool) {
+                link: String?, canComment: Bool, motionEnabled: Bool, linkChoices: Bool) {
         self.motionEnabled = motionEnabled
         if !motionEnabled { shortcuts.stopSliding() }
         href = link
+        offersLinkChoices = linkChoices
         // AppKit can cycle the button's mixed state before dispatching its action.
         canUnlink = link != nil || states[.link] == .mixed
         rows.update(row: row, disabled: disabled)
@@ -119,9 +119,14 @@ final class SelectionFormatBar: NSView, NSPopoverDelegate {
                 case .bold where row.map({ (1...6).contains($0.rawValue) }) == true:
                     help = "굵게 · 제목 굵기 유지"
                 case .strike where row == .checked: help = "취소선 · 완료 표시 유지"
+                case .link where linkChoices: help = "링크 주소 편집 또는 선택한 글자에 링크 적용"
                 case .link where link != nil: help = "링크 편집"
                 default: break
                 }
+            }
+            if action == .link {
+                button.title = linkChoices ? "▾" : ""
+                button.imagePosition = linkChoices ? .imageLeading : .imageOnly
             }
             button.toolTip = help ?? button.accessibilityLabel()
             button.setAccessibilityHelp(help)
@@ -195,15 +200,23 @@ final class SelectionFormatBar: NSView, NSPopoverDelegate {
         return rows.handle(event.keyCode)
     }
 
-    func beginLink() {
+    func beginLink(value: String? = nil, automatic: Bool = false) {
         guard !isHidden, !editingLink, let button = tools.first(where: { $0.0 == .link })?.1,
               button.isEnabled else { return }
         shortcuts.stopSliding()
         reopenRowsAfterLink = closeRows()
         editingLink = true
-        errorLabel.stringValue = ""
+        let address = value ?? linkDraft ?? href ?? (canUnlink ? nil : detectLink?())
+        linkEditor.prepare(address, canUnlink: canUnlink || automatic)
+        setLinkError(nil)
+        linkEditor.focus()
+    }
+
+    private func setLinkError(_ error: String?) {
+        errorLabel.stringValue = error ?? ""
+        errorLabel.toolTip = error
+        linkField.setAccessibilityHelp(error)
         arrange()
-        linkEditor.begin(linkDraft ?? href, canUnlink: canUnlink, detected: detectLink?())
     }
 
     // The owner calls reset() when the selection changes, including a pane switch.
@@ -218,9 +231,7 @@ final class SelectionFormatBar: NSView, NSPopoverDelegate {
     private func submit(_ value: String?) {
         guard editingLink, let onLink else { return }
         if let error = onLink(value) {
-            errorLabel.stringValue = error
-            errorLabel.toolTip = error
-            arrange()
+            setLinkError(error)
             window?.makeFirstResponder(linkField)
             return
         }
@@ -242,7 +253,8 @@ final class SelectionFormatBar: NSView, NSPopoverDelegate {
         main.isHidden = editingLink
         linkEditor.isHidden = !editingLink
         errorLabel.isHidden = !editingLink || errorLabel.stringValue.isEmpty
-        let (base, error) = placement.frames(showLinkError: !errorLabel.isHidden)
+        let (base, error) = placement.frames(showLinkError: !errorLabel.isHidden,
+                                             linkWidth: editingLink ? linkEditor.preferredWidth : nil)
         frame = errorLabel.isHidden ? base : base.union(error)
         main.frame = base.offsetBy(dx: -frame.minX, dy: -frame.minY)
         linkEditor.frame = main.frame

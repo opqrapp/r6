@@ -16,10 +16,10 @@ struct SelectionFormatting {
     let range: NSRange
     private var spans: [(row: Int, range: NSRange)] = []
 
-    init?(_ editor: OutlineEditor) {
+    init?(_ editor: OutlineEditor, target: NSRange? = nil) {
         guard editor.canEditVisibleRows, editor.canFollow, !editor.isOutlineMode,
               editor.selectedRanges.count == 1, let storage = editor.textStorage else { return nil }
-        let selection = editor.selectedRange()
+        let selection = target ?? editor.selectedRange()
         guard selection.length > 0, editor.validSelection([selection], in: storage.mutableString) else { return nil }
         range = selection
         let lines = editor.lineRange(selection)
@@ -41,7 +41,7 @@ struct SelectionFormatting {
                         disabled[.row(style)] = "여러 줄 코드 블록은 행을 나눈 뒤 변경하세요."
                     }
                 }
-            } else if !row.runs.isEmpty {
+            } else if row.runs.contains(where: { $0.style.href != nil || $0.style.marks != InlineStyle.noAutoLink }) {
                 disabled[.row(.code)] = "이 행의 글자 서식을 먼저 해제하세요."
             }
             let overlap = NSIntersectionRange(selection, editor.textRange(i...i))
@@ -82,17 +82,27 @@ struct SelectionFormatting {
         disabled[.link] = blockReason
     }
 
+    // A partial selection can change just the selected style or the whole destination.
+    // On an automatic address these actions also differ for a full selection.
+    func offersLinkChoices(in editor: OutlineEditor) -> Bool {
+        guard disabled[.link] == nil, spans.count == 1, let storage = editor.textStorage,
+              storage.attribute(.webLink, at: range.location, effectiveRange: nil) != nil else { return false }
+        var extent = NSRange()
+        let line = editor.line(at: range.location)
+        _ = storage.attribute(.webLink, at: range.location, longestEffectiveRange: &extent,
+                              in: editor.textRange(line...line))
+        guard NSMaxRange(range) <= NSMaxRange(extent) else { return false }
+        return link == nil || extent != range
+    }
+
     // Scan the row so a selected URL prefix never looks like a complete address.
     func automaticLink(in editor: OutlineEditor) -> String? {
         guard disabled[.link] == nil, spans.count == 1, let span = spans.first,
               span.range.length == range.length else { return nil }
         let row = editor.outline.rows[span.row]
-        let runs = states[.link] == .off ? row.runs : row.styling(span.range) { InlineStyle(marks: $0.marks) }
+        // Explicitly selecting a previously unlinked address lets the user link it again.
+        let runs = row.styling(span.range) { InlineStyle(marks: $0.marks & ~InlineStyle.noAutoLink) }
         let links = DetectedWebLink.detect(in: row.text, excluding: runs)
-        // Removing a manual link on part of a URL can restore the whole URL.
-        if states[.link] == .on {
-            return links.first { NSIntersectionRange($0.range, span.range) == span.range }?.href
-        }
         return links.first { $0.range == span.range }?.href
     }
 
@@ -108,21 +118,25 @@ struct SelectionFormatting {
                 guard row.style != style else { continue }
                 try tree.setStyle(style, at: span.row)
             } else {
-                let runs = row.styling(span.range) { old in
-                    var style = old
-                    if let bit = Self.bits[action] {
+                let runs: [InlineRun]
+                if action == .link {
+                    runs = row.settingWebLink(href, in: span.range)
+                } else if let bit = Self.bits[action] {
+                    runs = row.styling(span.range) { old in
+                        var style = old
                         if states[action] == .on { style.marks &= ~bit }
                         else { style.marks |= bit }
-                    } else if action == .link { style.href = href }
-                    return style
-                }
+                        return style
+                    }
+                } else { continue }
                 guard runs != row.runs else { continue }
                 try tree.setRuns(runs, at: span.row)
             }
             changed = true
         }
         guard changed else { return }
-        let name = if case .row = action { "행 서식" } else { "글자 서식" }
+        let name = if case .row = action { "행 서식" } else if action == .link && href == nil { "링크 해제" }
+            else { "글자 서식" }
         editor.replaceTree(tree, at: editor.selection(), name: name, scrollToCaret: false,
                            contentRow: spans.count == 1 ? spans.first?.row : nil)
     }

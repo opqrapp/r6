@@ -7,6 +7,7 @@ workspace="$src/Workspace"
 xcrun swiftc -swift-version 6 -target arm64-apple-macos15.0 \
     "$src"/Commands/{DesktopCommand,CommonCommands,CommandConflict,CommandBindings,CommandShortcutInput,ShortcutValidation,ShortcutRulesJSON,ShortcutComments,ShortcutResolver}.swift \
     "$src"/Commands/CommandWhen*.swift \
+    "$src"/Editor/Formatting/WebLinks/WebLinkCommands.swift \
     "$workspace"/Panes/Layout/PaneDirection.swift \
     "$workspace"/Panes/UI/{PaneSplitCommand,PaneTabCommands,CompletedRowsCommands}.swift \
     "$workspace"/Comments/UI/CommentCommands.swift "$workspace"/Navigation/FindCommands.swift \

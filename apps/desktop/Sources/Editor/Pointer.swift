@@ -124,7 +124,9 @@ extension OutlineEditor {
     override func menu(for event: NSEvent) -> NSMenu? {
         guard !finishMovingFocus() else { return nil }
         activateClickedPane()
-        guard let (hit, part) = attachment(at: convert(event.locationInWindow, from: nil)) else {
+        let point = convert(event.locationInWindow, from: nil)
+        guard let (hit, part) = attachment(at: point) else {
+            let links = webLinkMenuItems(at: point)
             let menu = super.menu(for: event) ?? NSMenu()
             menu.font = .r6Font(ofSize: menu.font.pointSize)
             if let controller = window?.windowController as? WorkspaceWindow, controller.commentUI.anchor != nil {
@@ -134,6 +136,7 @@ extension OutlineEditor {
                 item.target = controller
                 menu.insertItem(item, at: 0)
             }
+            for link in links.reversed() { menu.insertItem(link, at: 0) }
             return menu
         }
         guard let index = finishComposition(mapping: NSRange(location: hit, length: 1))?.location,
@@ -189,8 +192,8 @@ extension OutlineEditor {
         rowDrag = nil
         let point = convert(event.locationInWindow, from: nil)
         let singleClick = event.clickCount == 1 && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
-        if singleClick || event.modifierFlags.contains(.command), let button = webLinkButton(at: point),
-           InlineStyle(href: button.href).isValid, let url = URL(string: button.href) {
+        if singleClick || event.modifierFlags.contains(.command), let href = webLinkButton(at: point)?.href,
+           InlineStyle(href: href).isValid, let url = URL(string: href) {
             NSWorkspace.shared.open(url)
             return
         }

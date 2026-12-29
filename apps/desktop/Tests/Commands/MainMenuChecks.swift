@@ -10,7 +10,7 @@ func checkMainMenu(_ documents: AuthDocumentController) {
             preconditionFailure("주 메뉴 명령 충돌 \(conflict)")
         }
         let shortcuts = commands.compactMap(\.shortcut)
-        precondition(shortcuts.count == (sync ? 51 : 50))
+        precondition(shortcuts.count == (sync ? 52 : 51))
         precondition(shortcuts.contains(CommandShortcut("/")))
         precondition(shortcuts.contains(CommandShortcut("O")) == sync)
         let entries = menus.main.commandItems
@@ -20,6 +20,9 @@ func checkMainMenu(_ documents: AuthDocumentController) {
         precondition(registered.contains("file.chooseDocumentLink") == sync)
         precondition(registered.contains("outline.duplicateRows"))
         precondition(registered.contains("pane.resize.right"))
+        let link = entries.first { $0.identifier?.rawValue == WebLinkCommands.edit.id }!
+        precondition(link.menu?.title == "편집" && link.target == nil)
+        precondition(link.action == #selector(OutlineEditor.editWebLink(_:)))
         for definition in builtInCommandDefinitions {
             precondition(commands.contains(definition), "메뉴와 다른 명령 정의 \(definition.id)")
         }
@@ -73,6 +76,7 @@ private func checkCommandModules(_ workspace: WorkspaceApplication) {
     precondition(!menu.mainMenuCommands.contains(conflict))
     let center = DesktopCommandCenter(defaults: defaults)
     center.install(in: menu)
+    precondition(center.isConfigurable(WebLinkCommands.edit.id))
     precondition(center.commands.contains { $0.id == test.id && $0.category == "선택" })
     precondition(center.setShortcut(CommandShortcut("c"), for: test.id)?.contains("복사하기") == true)
     let copy = center.editorCommands.first { $0.shortcut == CommandShortcut("c") }!
