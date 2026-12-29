@@ -4,6 +4,8 @@ final class SidebarTree: SidebarOutline {
     // Even with legacy scrollers, leave room for a disclosure, icon and a readable name.
     private static let revealWidth: CGFloat = 130
     weak var sidebar: WorkspaceSidebar?
+    var dragOrigin: NSPoint?
+    var fileDrag: (sequence: Int, active: SidebarSpace, selection: SidebarFileDrag?)?
     private(set) var reloadingItems = false
     private var changingBranches = false
     // Only expanded branches participate in sizing, even when thousands of siblings are visible.
@@ -14,6 +16,8 @@ final class SidebarTree: SidebarOutline {
         scroll.autoresizingMask = [.width, .height]
         scroll.hasHorizontalScroller = true
         install(in: scroll, columnID: "entry", label: "파일 탐색기")
+        allowsMultipleSelection = true
+        verticalMotionCanBeginDrag = true
         owner.addSubview(scroll)
     }
 
@@ -129,6 +133,9 @@ final class SidebarTree: SidebarOutline {
             if let node = node(at: row), !(node is SidebarNotice), sidebar?.nameEdit?.displays(node) != true {
                 // Leaving an inline editor can remove a temporary row above the click.
                 guard window?.makeFirstResponder(self) == true else { return }
+                // AppKit has already extended or toggled the selection for a modified click.
+                if let event = NSApp.currentEvent, event.window === window,
+                   !event.modifierFlags.intersection([.command, .shift]).isEmpty { return }
                 row = self.row(forItem: node)
                 guard row >= 0 else { return }
                 if selectedRow != row { selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }

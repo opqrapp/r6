@@ -188,6 +188,8 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	}
 	s.registerPublicReader()
 	const prefix = "/v1/workspaces/{workspace}/"
+	s.mux.HandleFunc("GET "+prefix+"transfer-approvals", s.transferApprovals)
+	s.mux.HandleFunc("POST "+prefix+"transfer-approvals", s.transferApprovals)
 	s.mux.HandleFunc("POST "+prefix+"private-tabs", s.privateTabs)
 	s.mux.HandleFunc("GET "+prefix+"private-tabs/{tab}", s.privateTabs)
 	s.mux.HandleFunc("POST "+prefix+"private-tabs/{tab}", s.privateTabs)
@@ -195,6 +197,7 @@ func newHandler(root string, localOnly bool) (*server, error) {
 	s.mux.HandleFunc(leavePresencePattern, s.leavePresence)
 	s.registerPublications(prefix)
 	s.mux.HandleFunc("GET "+prefix+"entries", s.entries)
+	s.mux.HandleFunc("POST "+prefix+"transfers", s.transfer)
 	s.mux.HandleFunc("GET "+prefix+"search-text", s.searchText)
 	s.mux.HandleFunc("GET "+prefix+"members", s.members)
 	s.mux.HandleFunc("GET "+prefix+"agent-runs", s.agentRuns)

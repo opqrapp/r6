@@ -102,9 +102,20 @@ final class CommentDrafts {
     }
 
     var hasUnsubmittedChanges: Bool {
+        hasUnsubmittedChanges(workspace: nil, documents: nil)
+    }
+
+    func hasUnsubmittedChanges(workspace target: String?, documents: Set<String>?) -> Bool {
+        func affected(_ space: String, _ id: String?) -> Bool {
+            guard let target, let documents else { return true }
+            return space == target && id.map(documents.contains) == true
+        }
         // The editor supersedes any older saved draft for this same reply.
-        if entries.contains(where: { !current($0) || $0.screen != screen }) { return true }
-        guard screen != .list else { return false }
+        if entries.contains(where: { affected($0.workspace, $0.document) && (!current($0) || $0.screen != screen) }) {
+            return true
+        }
+        guard affected(workspace, document), screen != .list else { return false }
+        if composer.input.hasMarkedText() { return true }
         let input = composer.draft
         return !input.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && hasChanges(input)
     }

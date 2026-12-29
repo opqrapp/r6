@@ -53,7 +53,7 @@ extension WorkspaceWindow {
     }
 
     /// Remote completion and explicit close share the same history-free removal path.
-    func detachPrivateTab(_ id: UUID) {
+    func detachRetiredTab(_ id: UUID) {
         guard let content = panes.contents[id], paneLayout.group(for: id) != nil else { return }
         if finding.tabs?.temporary == id { restoreFindTabs(); return }
         let active = paneLayout.activeTab?.id == id
@@ -88,7 +88,7 @@ extension PaneWorkspace {
                             peer.panes.contents[$0]?.session === session
                         }) { peer.previewFindHit(nil) }
                         for tab in peer.paneLayout.tabIDs where peer.panes.contents[tab]?.session === session {
-                            peer.detachPrivateTab(tab)
+                            peer.detachRetiredTab(tab)
                         }
                     }
                 } else if item?.revision != session.revision, let (peer, _) = owner(of: session.id) {

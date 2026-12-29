@@ -13,7 +13,9 @@ class SidebarColumn: NSView {
     private var frames: [SidebarMode: CGRect] = [:]
     private var previewHeights: [CGFloat]?
     private var side: SidebarSide = .right
-    override var isFlipped: Bool { true }
+
+    // AppKit reads this constant concurrently while positioning multi-item drag images.
+    nonisolated override var isFlipped: Bool { true }
 
     private static func minimum(_ mode: SidebarMode) -> CGFloat {
         switch mode {

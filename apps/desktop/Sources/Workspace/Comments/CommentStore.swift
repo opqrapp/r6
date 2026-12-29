@@ -163,6 +163,14 @@ struct CommentStore {
         return Set(ids)
     }
 
+    func hasUnpublishedComments(in documents: Set<String>) throws -> Bool {
+        guard !isLocal, try installed() else { return false }
+        let pending = try db.query("SELECT DISTINCT document FROM comment_log WHERE scope=? AND seq=0", [scope]) {
+            try $0.string(0)
+        }
+        return !documents.isDisjoint(with: pending)
+    }
+
     func pending(readyOnly: Bool = false) throws -> CommentOperation? {
         try ensureCurrent()
         guard !isLocal, let account = binding?.account, try installed() else { return nil }

@@ -3,6 +3,7 @@ import Foundation
 enum AccountError: LocalizedError, Equatable {
     case authentication, notFound, invalid, size, configuration, browser, timeout, differentUser
     case workspaceLimit, storageLimit
+    case transfer(String)
     case rejected(Int)
 
     var errorDescription: String? {
@@ -19,6 +20,13 @@ enum AccountError: LocalizedError, Equatable {
         case .rejected(429): "요청이 너무 많습니다. 잠시 후 다시 시도하세요."
         case .workspaceLimit: "조직에서 만들 수 있는 워크스페이스 수가 한도에 도달했습니다."
         case .storageLimit: "서버의 저장 공간이 부족합니다."
+        case .transfer("transfer-guest"): "공간 전체를 외부인과 공유 중이라 옮길 수 없어요."
+        case .transfer("transfer-shared"): "개별 공유 중인 문서가 있어요. 공유를 해제한 뒤 다시 시도하세요."
+        case .transfer("transfer-published"): "웹에 게시 중인 문서가 있어요. 게시를 중단한 뒤 다시 시도하세요."
+        case .transfer("transfer-comments"): "댓글이 있는 문서는 옮길 수 없어요."
+        case .transfer("transfer-unpublished"): "첫 동기화를 마친 뒤 다시 시도하세요."
+        case .transfer("transfer-referenced"): "다른 문서에서 연결한 항목이에요. 함께 선택하거나 복사하세요."
+        case .transfer: "파일이나 접근 권한이 바뀌었어요. 다시 선택하세요."
         case .rejected(let status): "서버에서 요청을 처리하지 못했습니다 (\(status))."
         }
     }
@@ -61,6 +69,7 @@ enum AccountHTTP {
         case (503, "google-not-configured"): return .configuration
         case (507, "workspace-limit"): return .workspaceLimit
         case (507, "storage-limit"): return .storageLimit
+        case (409, let code?) where code.hasPrefix("transfer-"): return .transfer(code)
         default: return .rejected(status)
         }
     }
@@ -98,6 +107,7 @@ enum AccountHTTP {
         case 401: throw AccountError.authentication
         case 404: throw AccountError.notFound
         case 200...299, 503, 507: break
+        case 409 where path.hasSuffix("/transfers"): break
         default: throw AccountError.rejected(http.statusCode)
         }
         let data = try await read(bytes, response: response)

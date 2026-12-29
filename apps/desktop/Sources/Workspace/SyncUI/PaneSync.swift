@@ -124,6 +124,11 @@ final class PaneSync {
         next.canApply = { current()?.space.canApplyRemote($0, saving: true) == true }
         var transitions = [String: RemoteEdit]()
         next.willApply = { operation, targets in
+            if operation.changes.first?.kind == "removed" {
+                try current()?.space.checkTransferDrafts(targets)
+                transitions = [:]
+                return
+            }
             transitions = try current()?.space.captureRemote(operation, targets: targets) ?? [:]
         }
         next.onApplied = { ids, textRow in

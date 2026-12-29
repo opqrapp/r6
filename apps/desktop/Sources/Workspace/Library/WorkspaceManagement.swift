@@ -54,6 +54,9 @@ extension NavigationSidebar {
         let remove = addExplorerItem(menu, "휴지통으로 이동…", "trash", #selector(confirmTrash(_:)),
                                      choice, enabled: canManage && !choice.isDefault)
         if choice.isDefault { remove.toolTip = "기본 워크스페이스는 휴지통으로 옮길 수 없습니다." }
+        if let library = explorerLibrary, transferReviewer(for: choice, library: library) != nil {
+            addExplorerItem(menu, "이동·복사 요청…", "tray", #selector(showTransferApprovals(_:)), choice, enabled: true)
+        }
         return menu
     }
 
