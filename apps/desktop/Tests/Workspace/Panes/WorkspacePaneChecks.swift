@@ -9,6 +9,7 @@ func checkWorkspacePanes() async throws {
     try checkPaneViews()
     try checkPaneBreadcrumbs()
     try checkPaneTabLabels()
+    try checkPaneTabWheel()
     try checkPaneTabDragging()
     try await checkPaneWindowTransfers()
     try checkPaneWindowSync()

@@ -187,6 +187,10 @@ extension WorkspaceWindow {
         var layout = paneLayout
         guard layout.selectTab(id) else { return }
         applyLayout(layout, focusEditor: focusEditor)
+        // The tab list can reselect the current document after its tab scrolled out of view.
+        if focusEditor, paneLayout.activeTab?.id == id, paneView.tabBar.tabs[id]?.isHidden == true {
+            paneView.tabBar.positionTabs(revealSelection: true)
+        }
     }
 
     func activatePane(_ id: UUID, focusEditor: Bool = true) {
