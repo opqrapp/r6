@@ -91,11 +91,17 @@ func (s *server) sendComments(w http.ResponseWriter, r *http.Request, ws catalog
 		s.transfers.Add(1)
 		defer s.transfers.Add(-1)
 	}
+	writeCommentPage(w, batch)
+	return true
+}
+
+func writeCommentPage(w http.ResponseWriter, batch comments.Page) {
 	batch.SupportsMentionRanges = true
 	batch.SupportsAgents = true
 	batch.SupportsAgentEdits = true
+	batch.SupportsAssignments = true
+	batch.SupportsRowMentions = true
 	writeJSON(w, http.StatusOK, batch)
-	return true
 }
 
 // JSON null normally decodes to zero, a valid start or recipient index.
@@ -159,11 +165,11 @@ func (s *server) appendComment(r *http.Request, ws catalog.Workspace, post comme
 	if err != nil {
 		return 0, err
 	}
-	emails := make(map[string]string, len(members))
+	roster := make(map[string]catalog.Collaborator, len(members))
 	for _, m := range members {
-		emails[m.UserID] = m.Email
+		roster[m.UserID] = m
 	}
-	author, ok := emails[current(r)]
+	author, ok := roster[current(r)]
 	if !ok {
 		return 0, sql.ErrNoRows
 	}
@@ -209,12 +215,17 @@ func (s *server) appendComment(r *http.Request, ws catalog.Workspace, post comme
 		}
 	}
 	for _, id := range post.Mentions {
-		if _, ok := emails[id]; !ok && names[id] == "" {
+		m, found := roster[id]
+		if post.Assignment && (id == author.UserID || (m.Role != "owner" && m.Role != "editor")) {
+			limit = errConflict
+			break
+		}
+		if !found && names[id] == "" {
 			limit = errConflict
 			break
 		}
 	}
-	seq, added, err := post.Commit(r.Context(), db, string(payload), current(r), author, commentProjection(ws), limit, names)
+	seq, added, err := post.Commit(r.Context(), db, string(payload), author.UserID, author.Email, commentProjection(ws), limit, names)
 	if release != nil {
 		if !added {
 			size = 0

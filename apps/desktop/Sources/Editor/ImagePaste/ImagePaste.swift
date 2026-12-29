@@ -30,7 +30,7 @@ extension OutlineEditor {
                   !protect(selectedRange()) else { return }
         }
 
-        pageCommand = nil
+        dismissInputCommands()
         let store = owner.editingStore
         let ranges = selectedRanges
         let mode = isOutlineMode

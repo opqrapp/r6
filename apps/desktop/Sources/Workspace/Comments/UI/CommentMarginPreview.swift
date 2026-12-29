@@ -17,6 +17,10 @@ final class CommentMarginPreview: WorkspaceButton {
         target = self
         action = #selector(open)
         identifier = NSUserInterfaceItemIdentifier("comment-margin-" + thread.id)
+        if let id = thread.assigneeID, let message = thread.messages.first {
+            showAssignment(id, message: message, rows: rows)
+            return
+        }
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -48,6 +52,27 @@ final class CommentMarginPreview: WorkspaceButton {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    private func showAssignment(_ id: String, message: CommentMessage, rows: CommentRows) {
+        let name: String
+        if let mark = message.mentionRanges?.first, let range = Range(mark.range, in: message.body) {
+            name = String(message.body[range])
+        } else if let member = rows.members.first(where: { $0.userID == id }) {
+            name = "@" + member.accountLabel(in: rows.members)
+        } else {
+            name = "담당자"
+        }
+        let status = message.delivery == .failed ? " · 전송 실패" : (message.delivery == .pending ? " · 전송 중" : "")
+        let label = NSTextField(labelWithString: name + status)
+        label.font = .r6Font(ofSize: 12, weight: .medium)
+        label.textColor = message.delivery == .failed ? .systemRed : .controlAccentColor
+        label.lineBreakMode = .byTruncatingMiddle
+        frame.size = NSSize(width: min(200, ceil(label.fittingSize.width) + 16), height: 21)
+        label.frame = bounds.insetBy(dx: 8, dy: 2)
+        addSubview(label)
+        toolTip = name + "에게 할당" + status
+        setAccessibilityLabel(toolTip)
+    }
 
     func place(in editor: OutlineEditor, at frame: NSRect, phrase: NSRect) {
         if self.frame != frame { self.frame = frame }

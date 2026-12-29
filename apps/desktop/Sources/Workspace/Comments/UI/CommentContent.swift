@@ -16,10 +16,12 @@ struct CommentContent {
         let failed = here.contains { $0.delivery == .failed && !$0.deleted }
         let error = readError ?? comments.syncError ?? (failed ? "댓글 전송 실패" : nil)
         panel.composer.setMembers(members, userID: comments.userID, local: comments.isLocal)
-        if case .new(let anchor) = drafts.screen {
+        if case .new(let anchor, let agent) = drafts.screen {
             panel.endReading()
             let content = panel.isPopup ? [] : [quote(rows, anchor)]
-            panel.show("새 댓글", resolved: nil, canEdit: owner.canComment, error: error, content: content)
+            let title = agent.map { "AI · \($0.token)에게 요청" } ?? "새 댓글"
+            panel.show(title, resolved: nil, canEdit: owner.canComment, error: error, content: content)
+            if agent != nil && readError != nil { panel.retry.isHidden = true }
             return
         }
         if !panel.isPopup {

@@ -107,7 +107,7 @@ extension WorkspaceWindow {
                 commentUI.revealMatch(hit, thread: thread.id)
                 return true
             }
-            let target = editor.commentHighlights.target(for: thread.anchor, in: editor)
+            let target = editor.commentHighlights.target(for: thread.anchor.displayAnchor, in: editor)
             detail.findComment.show(hit, anchored: target != nil)
             guard let target else {
                 window?.contentView?.layoutSubtreeIfNeeded()

@@ -55,6 +55,7 @@ extension OutlineEditor {
     }
 
     var selectedLines: ClosedRange<Int> { lineRange(selectedRange()) }
+    var workspaceRowID: String? { workspace?.ids[outline.rows[lines[selectedLines.lowerBound].row].id] }
 
     // Merge adjacent selections, never the intervening unselected rows.
     var selectedLineGroups: [ClosedRange<Int>] {

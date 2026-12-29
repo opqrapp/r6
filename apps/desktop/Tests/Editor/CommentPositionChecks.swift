@@ -113,5 +113,19 @@ func checkCommentPositions(in view: OutlineEditor, window: CaretWindow) throws {
     let moved = view.commentRects(for: anchor, near: start)!
     precondition(moved.target.midY == character(at: shifted).midY && moved.target.midY > wide.target.midY)
     view.setCommentHighlights([:])
+
+    let prefix = "제품 출시 일정 "
+    let tag = "@에디터"
+    let tagged = prefix + tag + " " + text
+    try view.loadWorkspace([WorkspaceRow(depth: 0, content: [.init(type: .text, text: tagged)])])
+    view.setSelectedRange(NSRange(location: 0, length: tagged.utf16.count))
+    layout()
+    var request = view.selectedCommentAnchor!
+    let tagRange = NSRange(location: prefix.utf16.count, length: tag.utf16.count)
+    request.rowMention = tagRange
+    let prompt = view.commentRects(for: request, near: nil)!
+    precondition(prompt.target.minX == character(at: tagRange.location).minX)
+    precondition(prompt.selection.maxX == character(at: NSMaxRange(tagRange) - 1).maxX)
+    precondition(prompt.row.maxY > prompt.selection.maxY)
     print("댓글 팝업의 여러 행·줄바꿈·클릭·커서·스크롤·창 크기·행 이동 검사 통과")
 }

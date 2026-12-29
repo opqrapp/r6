@@ -102,27 +102,37 @@ final class CommentPopup: NSObject {
         guard let source, !panel.isHidden, let editor = owner.editor,
               !editor.restoringTree, editor.composition.pending == nil, !editor.hasMarkedText() else { return }
         let detail = owner.detail
-        var rects = editor.commentRects(for: source.anchor, near: source.position)
+        let prompt = panel.composer.agent != nil
+        let position = prompt ? nil : source.position
+        var rects = editor.commentRects(for: source.anchor, near: position)
         // A replacement editor may not have drawn its first frame when the scheduled check runs.
-        if afterLayout, rects == nil, editor.visibleRows().isEmpty {
+        if afterLayout, rects == nil, prompt || editor.visibleRows().isEmpty {
             editor.textLayoutManager?.textViewportLayoutController.layoutViewport()
-            rects = editor.commentRects(for: source.anchor, near: source.position)
+            rects = editor.commentRects(for: source.anchor, near: position)
         }
         guard let rects else {
             // A remote refresh installs the editor before restoring the viewport.
             if !afterLayout { schedule() }
-            else if owner.window?.isVisible == true { onDismiss?() }
+            else if owner.window?.isVisible == true {
+                if prompt && !editor.hasCommentTarget(source.anchor.displayAnchor) {
+                    // Keep the same input and its selection available when a collaborator removes the row.
+                    owner.commentUI.expand()
+                } else { onDismiss?() }
+            }
             return
         }
         let clip = editor.enclosingScrollView?.contentView
-        let visible = clip.map { detail.convert($0.bounds, from: $0) } ?? detail.body.frame
+        let visible = clip.map { detail.convert($0.bounds, from: $0).intersection(detail.body.frame) } ?? detail.body.frame
         // A very short split has no room for the quote and the reply field together.
-        let fits = visible.width >= CommentPanel.width && visible.height >= 300
+        let tagged = source.anchor.rowMention != nil
+        let enoughWidth = tagged ? CommentPlacement.width(in: visible) >= CommentPanel.minimumWidth
+                                 : visible.width >= CommentPanel.width
+        let fits = prompt || (enoughWidth && visible.height >= 300)
         let area = fits ? visible : detail.body.frame
         let viewport = editor.visibleRect
         var side: NSRect?
-        if !owner.commentUI.isDocumentOpen && viewport.width >= CommentMarginPlacement.minimumViewport &&
-            owner.paneLayout.groups.count == 1 {
+        if !prompt, !owner.commentUI.isDocumentOpen,
+           viewport.width >= CommentMarginPlacement.minimumViewport, owner.paneLayout.groups.count == 1 {
             let height = min(panel.preferredPopupHeight, CommentPlacement.maximumHeight)
             side = CommentMarginPlacement.frame(in: viewport, mark: rects.target, height: height,
                                                 below: viewport.minY, occupied: editor.commentMarginObstacles(),
@@ -139,11 +149,20 @@ final class CommentPopup: NSObject {
                 }
             }
         }
+        let height = prompt ? panel.promptHeight(for: CommentPlacement.width(in: area)) : panel.preferredPopupHeight
+        let selection = tagged && !prompt ? rects.row.union(rects.selection) : rects.selection
         let frame = side.map { detail.convert($0, from: editor) } ??
             CommentPlacement.frame(in: area, target: detail.convert(rects.target, from: editor),
-                                   selection: detail.convert(rects.selection, from: editor),
+                                   selection: detail.convert(selection, from: editor),
                                    line: detail.convert(rects.line, from: editor),
-                                   height: panel.preferredPopupHeight, compactMinimum: panel.compactPopupHeight)
+                                   height: height, compactMinimum: panel.compactPopupHeight,
+                                   promptRow: prompt ? detail.convert(rects.row, from: editor) : nil)
+        if prompt && frame.isEmpty {
+            // Wait out a split resize before moving the same editor into the document panel.
+            if afterLayout { owner.commentUI.expand() }
+            else { schedule() }
+            return
+        }
         if !frame.isEmpty, panel.frame != frame { panel.frame = frame }
     }
 }

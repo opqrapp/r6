@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -38,6 +39,8 @@ type Anchor struct {
 	WithoutSelection bool      `json:"withoutSelection,omitzero"`
 	// Keep the display label nonempty so older readers can decode this event.
 	EmptyRow bool `json:"emptyRow,omitzero"`
+	// UTF-16 start and length of the picked @token within the quoted row.
+	RowMention *[2]int `json:"rowMention,omitzero"`
 }
 
 // The first message's ID is the thread ID. Every reply or status change
@@ -55,6 +58,7 @@ type Post struct {
 	// Each picked occurrence is [UTF-16 start, UTF-16 length, index in Mentions].
 	MentionRanges  [][3]int          `json:"mentionRanges,omitempty"`
 	AgentRevisions map[string]string `json:"agentRevisions,omitempty"`
+	Assignment     bool              `json:"assignment,omitzero"`
 	// Only clients that can review an exact proposal opt in to editing tools.
 	AgentEdits bool `json:"agentEdits,omitzero"`
 	// Set by the server only for generated replies.
@@ -75,6 +79,8 @@ type Page struct {
 	SupportsAgents        bool    `json:"supportsAgents"`
 	SupportsAgentEdits    bool    `json:"supportsAgentEdits"`
 	SupportsMentionRanges bool    `json:"supportsMentionRanges"`
+	SupportsAssignments   bool    `json:"supportsAssignments"`
+	SupportsRowMentions   bool    `json:"supportsRowMentions"`
 }
 
 func validID(id string) bool {
@@ -106,6 +112,11 @@ func (p Post) Validate() error {
 	}
 	if len(p.Mentions) > 16 {
 		return ErrTooLarge
+	}
+	if p.Assignment && (p.Anchor == nil || p.Anchor.EmptyRow || len(p.Anchor.Segments) != 1 ||
+		strings.TrimFunc(p.Anchor.Segments[0].Quote, commentSpace) == "" ||
+		len(p.Mentions) != 1 || p.IsAgent || len(p.AgentRevisions) != 0) {
+		return ErrInvalid
 	}
 	if p.AgentEdits && (p.IsAgent || p.TargetID != nil || len(p.AgentRevisions) == 0) {
 		return ErrInvalid
@@ -142,9 +153,60 @@ func (p Post) Validate() error {
 		return ErrInvalid
 	}
 	if p.Anchor != nil {
-		return p.Anchor.validate()
+		if err := p.Anchor.validate(); err != nil {
+			return err
+		}
+		if p.Anchor.RowMention != nil && !p.validRowMention() {
+			return ErrInvalid
+		}
 	}
 	return nil
+}
+
+func validMentionToken(text []uint16, start, length int) bool {
+	if start < 0 || length < 2 || length > 513 || start > len(text)-length || text[start] != '@' {
+		return false
+	}
+	end := start + length
+	// The opening @ is a scalar boundary. Do not end inside a surrogate pair.
+	if end < len(text) && utf16.DecodeRune(rune(text[end-1]), rune(text[end])) != unicode.ReplacementChar {
+		return false
+	}
+	for _, unit := range text[start:end] {
+		if commentSpace(rune(unit)) {
+			return false
+		}
+	}
+	return true
+}
+
+// A row mention identifies one occurrence in the editor and the matching
+// recipient in the first comment. Keep the entire row as the model's quote.
+func (p Post) validRowMention() bool {
+	a := p.Anchor
+	if len(a.Segments) != 1 || a.EmptyRow || a.WithoutSelection || p.IsAgent ||
+		len(p.Mentions) != 1 || len(p.MentionRanges) != 1 || (!p.Assignment && len(p.AgentRevisions) != 1) {
+		return false
+	}
+	row := a.Segments[0]
+	start, length := a.RowMention[0], a.RowMention[1]
+	if row.Start == nil || *row.Start != 0 || row.Prefix != "" || row.Suffix != "" ||
+		p.MentionRanges[0] != [3]int{0, length, 0} {
+		return false
+	}
+	text := utf16.Encode([]rune(row.Quote))
+	if !validMentionToken(text, start, length) {
+		return false
+	}
+	// CommentSegment.capture requires complete characters, including combining marks.
+	offset := len(string(utf16.Decode(text[:start])))
+	token := string(utf16.Decode(text[start : start+length]))
+	if !wholeGraphemes(row.Quote, offset, offset+1, offset+len(token)) {
+		return false
+	}
+	rest, found := strings.CutPrefix(p.Body, token)
+	next, _ := utf8.DecodeRuneInString(rest)
+	return found && (rest == "" || commentSpace(next))
 }
 
 func (p Post) validMentionRanges() bool {
@@ -153,20 +215,10 @@ func (p Post) validMentionRanges() bool {
 	end := 0
 	for _, span := range p.MentionRanges {
 		start, length, index := span[0], span[1], span[2]
-		if start < end || length < 2 || length > 513 || start > len(text)-length ||
-			index < 0 || index >= len(used) || text[start] != '@' {
+		if start < end || index < 0 || index >= len(used) || !validMentionToken(text, start, length) {
 			return false
 		}
 		end = start + length
-		// The opening @ is a scalar boundary. Do not end inside a surrogate pair.
-		if end < len(text) && utf16.DecodeRune(rune(text[end-1]), rune(text[end])) != unicode.ReplacementChar {
-			return false
-		}
-		for _, unit := range text[start:end] {
-			if commentSpace(rune(unit)) {
-				return false
-			}
-		}
 		used[index] = true
 	}
 	return !slices.Contains(used, false)

@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 func checkPageCommand() throws {
+    try checkRowRequests()
     let frame = NSRect(x: 0, y: 0, width: 320, height: 156)
     let window = NSWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
     let editor = TestEditor(frame: frame)

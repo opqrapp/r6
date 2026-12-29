@@ -1,6 +1,11 @@
 import AppKit
 
 extension OutlineEditor {
+    func dismissInputCommands() {
+        pageCommand = nil
+        rowRequests.close()
+    }
+
     struct Composition {
         fileprivate(set) var pending: (line: Line, lastRow: Int, suffix: Int, before: Selection, typing: Bool, affected: NSRange)?
         fileprivate(set) var depth = 0
@@ -127,6 +132,7 @@ extension OutlineEditor {
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         guard let replacementRange = replacementRangeForInput(replacementRange) else { return }
         pageCommand = nil
+        rowRequests.suspend()
         withInput {
             super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
         }
@@ -135,9 +141,11 @@ extension OutlineEditor {
     override func insertText(_ string: Any, replacementRange: NSRange) {
         let shortcut = inputShortcut(in: string, replacing: replacementRange)
         let slash = pageCommandStart(in: string, replacing: replacementRange)
+        let mention = rowRequests.start(in: self, input: string, replacing: replacementRange)
         guard let replacementRange = replacementRangeForInput(replacementRange) else { return }
         withInput { super.insertText(string, replacementRange: replacementRange) }
         if let slash { updatePageCommand(at: slash) }
+        if let mention { rowRequests.open(in: self, at: mention) }
         // Commit the literal trigger first so Undo can restore the entire shortcut.
         if let shortcut { applyShortcut(shortcut) }
     }
@@ -156,8 +164,9 @@ extension OutlineEditor {
         if isPreparingImagePaste, ranges != selectedRanges {
             cancelImagePaste("선택이 바뀌어 이미지 붙여넣기를 취소했습니다.")
         }
-        if pageCommand != nil, composition.depth == 0, composition.pending == nil, ranges != selectedRanges {
-            pageCommand = nil
+        if (pageCommand != nil || rowRequests.isOpen), composition.depth == 0,
+           composition.pending == nil, ranges != selectedRanges {
+            dismissInputCommands()
         }
         guard composition.pending != nil, composition.depth == 0, hasMarkedText() else {
             super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: flag)
@@ -224,6 +233,7 @@ extension OutlineEditor {
             changeText(text, at: line.row, before: before, typing: typing, replacing: range,
                        deletingAt: deleting ? affected.location - line.start : nil)
             if let pageCommand { updatePageCommand(at: pageCommand.start) }
+            rowRequests.update()
             highlighting.committed(line, in: self)
             commentHighlights.committed(line, in: self)
             if suffix == 0, text.isEmpty, selectedRange() == NSRange(location: storage.length, length: 0) {

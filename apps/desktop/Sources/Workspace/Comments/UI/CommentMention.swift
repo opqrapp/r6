@@ -1,7 +1,7 @@
 import Foundation
 
 /// Only an explicit pick from the directory can notify a person or call an agent.
-struct CommentMention {
+struct CommentMention: Equatable {
     let member: CommentMember
     let token: String
 
@@ -63,18 +63,23 @@ struct CommentMention {
         return NSRange(start..<caret, in: text)
     }
 
+    static func isToken(_ range: Range<String.Index>, in text: String) -> Bool {
+        let end = range.upperBound
+        guard range.lowerBound == text.startIndex || text[text.index(before: range.lowerBound)].isWhitespace,
+              end == text.endIndex || text[end].isWhitespace || ".,!?…:)]}".contains(text[end])
+        else { return false }
+        // A departed @min.kim must not turn into a mention of @min.
+        if end < text.endIndex, text[end] == ".", let next = text[text.index(after: end)...].first,
+           next.isLetter || next.isNumber || "_+-".contains(next) { return false }
+        return true
+    }
+
     func matches(in text: String) -> [NSRange] {
         var ranges = [NSRange]()
         var cursor = text.startIndex
         while cursor < text.endIndex, let range = text.range(of: token, options: .literal, range: cursor..<text.endIndex) {
             cursor = range.upperBound
-            guard range.lowerBound == text.startIndex || text[text.index(before: range.lowerBound)].isWhitespace,
-                  cursor == text.endIndex || text[cursor].isWhitespace || ".,!?…:)]}".contains(text[cursor])
-            else { continue }
-            // A departed @min.kim must not turn into a mention of @min.
-            if cursor < text.endIndex, text[cursor] == ".",
-               let next = text[text.index(after: cursor)...].first,
-               next.isLetter || next.isNumber || "_+-".contains(next) { continue }
+            guard Self.isToken(range, in: text) else { continue }
             ranges.append(NSRange(range, in: text))
         }
         return ranges
@@ -141,6 +146,16 @@ struct CommentDraft {
         // A short label can also be the beginning of this person's longer label.
         let token = (text.string as NSString).substring(with: range)
         text.addAttribute(mention, value: [id, token, revision ?? ""], range: range)
+    }
+
+    // Only the directory pick is a mention, even when the instruction repeats its spelling.
+    init(recipient: CommentMention, text: String) {
+        let member = recipient.member
+        let range = NSRange(location: 0, length: recipient.token.utf16.count)
+        body = recipient.token + " " + text
+        recipients = [recipient]
+        mentions = [member.userID]
+        marks = [(member.userID, range, member.agentRevision)]
     }
 
     init(body: String = "", recipients: [CommentMention] = [], storage: NSAttributedString? = nil) {

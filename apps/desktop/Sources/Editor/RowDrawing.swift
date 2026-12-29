@@ -76,6 +76,7 @@ extension OutlineEditor {
                        height: row.bottom - row.top).intersection(rect).fill()
             }
         }
+        drawAgentTags(in: rect)
         drawFindMatches(in: rect)
         if let range = selectionTools?.linkHighlight, canFollow {
             NSColor.controlAccentColor.withAlphaComponent(0.18).setFill()

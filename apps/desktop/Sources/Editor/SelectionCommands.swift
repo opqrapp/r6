@@ -110,6 +110,8 @@ extension OutlineEditor {
         if cancelImageResize() { return }
         if rowDrag != nil { rowDrag = nil }
         else if hasMarkedText() { super.cancelOperation(sender) }
+        else if rowRequests.handlingMarkedKey { return }
+        else if rowRequests.isOpen { rowRequests.close() }
         else if cancelImagePaste() { return }
         else if selectionTools?.bar.closeRows() == true { return }
         else if pageCommand != nil { pageCommand = nil }
@@ -133,10 +135,12 @@ extension OutlineEditor {
     }
 
     override func moveUp(_ sender: Any?) {
+        if rowRequests.step(up: true) { return }
         if isOutlineMode { navigateRows(up: true, extend: false) } else { super.moveUp(sender) }
     }
 
     override func moveDown(_ sender: Any?) {
+        if rowRequests.step(up: false) { return }
         if isOutlineMode { navigateRows(up: false, extend: false) } else { super.moveDown(sender) }
     }
 
@@ -171,6 +175,10 @@ extension OutlineEditor {
     override func keyDown(with event: NSEvent) {
         if event.isARepeat && protectedKey == event.keyCode { return }
         protectedKey = nil
+        if rowRequests.isOpen, hasMarkedText() {
+            rowRequests.handleMarkedKey { super.keyDown(with: event) }
+            return
+        }
         if canFollow, selectionTools?.bar.handle(event) == true { return }
         let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
         if event.keyCode == 53, flags.isEmpty, !hasMarkedText() {

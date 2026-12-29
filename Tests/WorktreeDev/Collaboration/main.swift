@@ -3,11 +3,11 @@ import AppKit
 /// A separate test target. Regular app builds never contain fixture credentials or a login bypass.
 @MainActor
 final class CollaborationDemo: NSObject, NSApplicationDelegate {
+    let requests = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String == RequestDemo.title
     private var libraries = [WorkspaceLibrary]()
     private var controllers = [WorkspaceWindow]()
     private var starting = true
-    private var invitation: (guest: WorkspaceLibrary, workspace: String, document: String)?
-    private weak var guestWindow: WorkspaceWindow?
+    private var invitation: (workspace: String, document: String)?
     private var opening = false
     private var initialLink: DocumentLink?
 
@@ -33,21 +33,27 @@ final class CollaborationDemo: NSObject, NSApplicationDelegate {
     }
 
     @objc func chooseLink(_ sender: Any?) {
-        do {
-            if let link = try DocumentLink.prompt() { visit(link) }
-        } catch { NSAlert(error: error).runModal() }
+        guard let owner = NSApp.mainWindow?.windowController as? WorkspaceWindow else { return }
+        owner.editDocumentLink { [weak self, weak owner] link, completion in
+            guard let self, let owner else { return }
+            visit(link, in: owner, completion: completion)
+        }
     }
 
-    private func visit(_ link: DocumentLink) {
-        guard let target = (NSApp.mainWindow?.windowController as? WorkspaceWindow) ?? controllers.first,
-              let user = target.syncUI.binding?.account?.userID,
-              let library = libraries.first(where: { $0.api.userID == user }) else { return }
+    private func visit(_ link: DocumentLink, in owner: WorkspaceWindow? = nil,
+                       completion: ((Error?) -> Void)? = nil) {
         Task {
             do {
+                guard let target = owner ?? (NSApp.mainWindow?.windowController as? WorkspaceWindow) ?? controllers.first,
+                      let user = target.syncUI.binding?.account?.userID,
+                      let library = libraries.first(where: { $0.api.userID == user }) else { throw AccountError.notFound }
                 let choice = try await library.resolve(link)
                 guard choice.id == target.remoteID else { throw AccountError.notFound }
                 try await target.visit(link)
-            } catch { NSAlert(error: error).runModal() }
+                completion?(nil)
+            } catch {
+                if let completion { completion(error) } else { NSAlert(error: error).runModal() }
+            }
         }
     }
 
@@ -60,7 +66,7 @@ final class CollaborationDemo: NSObject, NSApplicationDelegate {
         WorktreeProfile.current?.server?.stop()
     }
 
-    private func account(_ name: String, profile: WorktreeProfile) async throws -> WorkspaceLibrary {
+    private func addAccount(_ name: String, profile: WorktreeProfile) async throws {
         guard profile.isSync, let server = profile.server else { throw AccountError.invalid }
         let token = UUID().uuidString
         let directory = profile.workspaceDirectory.deletingLastPathComponent().appending(component: "Server")
@@ -70,19 +76,22 @@ final class CollaborationDemo: NSObject, NSApplicationDelegate {
         let library = try WorkspaceLibrary(api: api, profile: user, offline: false)
         try await library.refresh()
         libraries.append(library)
-        return library
     }
 
     private func start() async throws {
-        guard let profile = try WorktreeProfile.startup.get(), profile.name == "파도파도 협업 데모" else {
+        guard let profile = try WorktreeProfile.startup.get(), requests || profile.name == "파도파도 협업 데모" else {
             throw AccountError.configuration
         }
-        let owner = try await account("mina", profile: profile)
-        let guest = try await account("jun", profile: profile)
+        for name in requests ? RequestDemo.people : ["mina", "jun"] {
+            try await addAccount(name, profile: profile)
+        }
+        let owner = libraries[0]
         let workspace: OpenWorkspace
         let document: String
-        let fresh = owner.choices.isEmpty
-        if let existing = owner.choices.first {
+        let fresh = !requests && owner.choices.isEmpty
+        if requests {
+            (workspace, document) = try await RequestDemo.open(owner: owner, teammates: Array(libraries.dropFirst()))
+        } else if let existing = owner.choices.first {
             workspace = try await owner.openChoice(existing)
             guard let first = try workspace.store.entries().first(where: { $0.kind == .document }) else {
                 throw SyncFailure.invalid
@@ -100,32 +109,38 @@ final class CollaborationDemo: NSObject, NSApplicationDelegate {
         try await WorkspaceSync(store: workspace.store, endpoint: endpoint).synchronize()
         let scope = ShareScope(workspace: workspace.binding.workspace, document: document)
         if fresh {
-            _ = try await owner.api.share(scope, with: guest.profile.email, as: .editor)
+            _ = try await owner.api.share(scope, with: libraries[1].profile.email, as: .editor)
         }
-        invitation = (guest, workspace.binding.workspace, document)
+        invitation = (workspace.binding.workspace, document)
         let left = try show(workspace, library: owner, document: document, right: false)
-        try await openInvitation()
+        try await openAccount(at: 1)
         starting = false
         left.window?.makeKeyAndOrderFront(nil)
+        if requests { left.window?.makeFirstResponder(left.editor) }
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    @objc func showGuest(_ sender: Any?) {
+    @objc func showAccount(_ sender: NSMenuItem) {
         Task {
-            do { try await openInvitation() }
+            do { try await openAccount(at: sender.tag) }
             catch { NSAlert(error: error).runModal() }
         }
     }
 
-    private func openInvitation() async throws {
-        guard !opening, let (guest, workspace, document) = invitation else { return }
-        if let guestWindow { guestWindow.window?.makeKeyAndOrderFront(nil); return }
+    private func openAccount(at index: Int) async throws {
+        guard !opening, let (workspace, document) = invitation, libraries.indices.contains(index) else { return }
+        let guest = libraries[index]
+        if let current = controllers.first(where: { $0.syncUI.binding?.account?.userID == guest.api.userID }) {
+            current.window?.makeKeyAndOrderFront(nil)
+            return
+        }
         opening = true
         defer { opening = false }
         try await guest.refresh()
         guard let choice = guest.choices.first(where: {
             $0.remote?.documentID == document || $0.id == workspace
         }) else {
+            if requests { throw WorkspaceIssue("\(guest.profile.email) 계정에는 문서 접근 권한이 없습니다.") }
             let alert = NSAlert()
             alert.messageText = "준의 계정이 초대되지 않았습니다."
             alert.informativeText = "공유하기에서 jun@example.invalid를 초대하고 파일 메뉴에서 준의 창을 다시 여세요."
@@ -133,7 +148,7 @@ final class CollaborationDemo: NSObject, NSApplicationDelegate {
             return
         }
         let shared = try await guest.openChoice(choice)
-        guestWindow = try show(shared, library: guest, document: document, right: true)
+        _ = try show(shared, library: guest, document: document, right: index != 0)
     }
 
     private static let sample: [WorkspaceRow] = [
@@ -168,12 +183,11 @@ final class CollaborationDemo: NSObject, NSApplicationDelegate {
             controller?.close()
         }
         controller.onClose = { [weak self, weak controller] in
-            if self?.guestWindow === controller { self?.guestWindow = nil }
             self?.controllers.removeAll { $0 === controller }
         }
         controllers.append(controller)
         guard let window = controller.window, let screen = NSScreen.main else { throw SyncFailure.invalid }
-        window.title = library.profile.email + "  ·  파도파도 협업 데모"
+        window.title = library.profile.email + "  ·  " + AppChannel.current.name
         let bounds = screen.visibleFrame.insetBy(dx: 8, dy: 24)
         let width = max(630, min(920, floor(bounds.width / 2) - 4))
         let height = min(700, bounds.height)
@@ -181,10 +195,11 @@ final class CollaborationDemo: NSObject, NSApplicationDelegate {
         controller.sidebarItem?.isCollapsed = true
         window.setFrame(NSRect(x: x, y: bounds.midY - height / 2, width: width, height: height), display: true)
         controller.showWindow(nil)
+        if requests && right { controller.showPanel(.comments) }
         if let editor = controller.editor, !editor.lines.isEmpty {
             let line = editor.lines[editor.lines.count > 2 ? 2 : 0]
             let text = editor.outline.rows[line.row].text
-            let column = right ? text.prefix(3).utf16.count : text.utf16.count
+            let column = requests ? 0 : (right ? text.prefix(3).utf16.count : text.utf16.count)
             editor.setSelectedRange(NSRange(location: line.start + column, length: 0))
         }
         return controller
@@ -201,7 +216,15 @@ menus.addItem(withTitle: "협업 데모", action: nil, keyEquivalent: "").submen
 application.addItem(withTitle: "협업 데모 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 let file = NSMenu(title: "파일")
 menus.addItem(withTitle: "파일", action: nil, keyEquivalent: "").submenu = file
-file.addItem(withTitle: "준의 창 열기", action: #selector(CollaborationDemo.showGuest(_:)), keyEquivalent: "j").target = demo
+let accounts = demo.requests ? ["미나", "준", "유나", "태"] : ["미나", "준"]
+for (index, name) in accounts.enumerated() where demo.requests || index == 1 {
+    let key = demo.requests ? String(index + 1) : "j"
+    let item = file.addItem(withTitle: "\(name)의 창 열기", action: #selector(CollaborationDemo.showAccount(_:)),
+                            keyEquivalent: key)
+    item.tag = index
+    item.target = demo
+}
+if demo.requests { file.addItem(DesktopCommand.inbox.menuItem(action: #selector(WorkspaceWindow.toggleInbox(_:)))) }
 file.addItem(withTitle: "문서 링크 열기…", action: #selector(CollaborationDemo.chooseLink(_:)), keyEquivalent: "O").target = demo
 file.addItem(withTitle: "저장", action: #selector(WorkspaceWindow.saveWorkspace(_:)), keyEquivalent: "s")
 file.addItem(withTitle: "공유하기…", action: #selector(WorkspaceWindow.shareWorkspace(_:)), keyEquivalent: "")

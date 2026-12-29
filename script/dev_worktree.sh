@@ -10,6 +10,7 @@ worktree_dev_id() (
   set -e
   file="$dev_git_dir/r6-dev-id"
   if [[ ${1:-} == demo ]]; then file="$dev_git_dir/r6-demo-id"; fi
+  if [[ ${1:-} == requests ]]; then file="$dev_git_dir/r6-requests-id"; fi
   if [[ ! -e "$file" ]]; then
     # Concurrent first builds must agree on a single, complete UUID.
     candidate=$(mktemp "$file.XXXXXXXX")

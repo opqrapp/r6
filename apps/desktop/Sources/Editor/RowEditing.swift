@@ -193,6 +193,7 @@ extension OutlineEditor {
     }
 
     override func insertTab(_ sender: Any?) {
+        if rowRequests.pick() { return }
         if !indentCode(outdent: false) { indentRow(sender) }
     }
 

@@ -1,5 +1,86 @@
 import AppKit
 
+func checkAgentInstruction() throws {
+    let agent = CommentMember(userID: UUID().uuidString, email: "검토 봇", agentRevision: UUID().uuidString)
+    let pick = CommentMention(member: agent, token: "@검토-봇")
+    try checkRowMention(pick)
+    let row = CommentSegment(rowID: UUID().uuidString, start: 0, quote: "일정", prefix: "", suffix: "")
+    let request = CommentScreen.new(CommentAnchor(segments: [row]), agent: pick)
+    let input = CommentDraft(body: "  @검토-봇 이름과 @jun 설명을 고쳐 줘\n")
+    let post = try request.submission(input, members: [agent])
+    let mark = CommentMentionRange(range: NSRange(location: 0, length: pick.token.utf16.count), recipient: 0)
+    precondition(post.body == "@검토-봇 @검토-봇 이름과 @jun 설명을 고쳐 줘")
+    precondition(post.mentions == [agent.userID] && post.submittedRanges == [mark])
+    let versions = try post.selectedAgents()
+    precondition(versions?[agent.userID] == agent.agentRevision)
+
+    var changed = agent
+    changed.agentRevision = UUID().uuidString
+    let caret = CommentScreen.new(CommentAnchor(segments: [row], withoutSelection: true), agent: pick)
+    let full = String(repeating: "x", count: (16 << 10) - (pick.token + " ").utf8.count)
+    _ = try request.submission(CommentDraft(body: full), members: [agent])
+    for (screen, draft, members) in [(request, input, [changed]), (request, input, []), (caret, input, [agent]),
+                                     (request, CommentDraft(body: " \n"), [agent]),
+                                     (request, CommentDraft(body: full + "x"), [agent])] {
+        do {
+            _ = try screen.submission(draft, members: members)
+            throw SyncFailure.invalid
+        } catch is WorkspaceIssue {}
+    }
+}
+
+private func checkRowMention(_ pick: CommentMention) throws {
+    let text = "\(pick.token) 안건 👩🏽‍💻 \(pick.token) 확인"
+    let selected = (text as NSString).range(of: pick.token, options: .backwards)
+    guard let anchor = pick.rowAnchor(rowID: UUID().uuidString, text: text, range: selected),
+          let tag = anchor.displayAnchor.segments.first else { throw SyncFailure.invalid }
+    precondition(tag.range(in: text) == selected && tag.quote == pick.token && anchor.quote == text)
+    let decoded = try JSONDecoder().decode(CommentAnchor.self, from: JSONEncoder().encode(anchor))
+    precondition(decoded == anchor && decoded.displayAnchor == anchor.displayAnchor)
+    precondition(CommentMention.uniqueAgents(in: [pick, pick]).isEmpty)
+    precondition(CommentMention.uniqueAgents(in: [pick]) == [pick])
+    // A lone surviving copy cannot identify which of the two occurrences was removed.
+    precondition(tag.range(in: "회의 " + pick.token + ".") == nil)
+    let only = NSRange(location: 0, length: pick.token.utf16.count)
+    guard let single = pick.rowAnchor(rowID: tag.rowID, text: pick.token, range: only)?.mentionSegment
+    else { throw SyncFailure.invalid }
+    precondition(single.range(in: pick.token + "2") == nil)
+    precondition(single.range(in: "회의 " + pick.token + ".") != nil)
+    for range in [NSRange(location: Int.max, length: 2), NSRange(location: 0, length: Int.max),
+                  NSRange(location: -1, length: 3), NSRange(location: 0, length: selected.length + 1)] {
+        var invalid = anchor
+        invalid.rowMention = range
+        precondition(!invalid.isValid)
+    }
+}
+
+@MainActor
+private func checkAgentInstructionDraft(_ composer: CommentComposer, people: [CommentMember], me: String) {
+    guard let pick = CommentMention.choices(people, excluding: me).first(where: { $0.member.isAgent }) else {
+        preconditionFailure("검사할 에이전트가 없습니다.")
+    }
+    let row = CommentSegment(rowID: UUID().uuidString, start: 0, quote: "본문", prefix: "", suffix: "")
+    let anchor = CommentAnchor(segments: [row])
+    let request = CommentScreen.new(anchor, agent: pick)
+    let drafts = CommentDrafts(composer: composer)
+    drafts.visit(workspace: UUID().uuidString, document: UUID().uuidString)
+    drafts.show(request)
+    precondition(!composer.send.isEnabled && !drafts.hasUnsubmittedChanges)
+    composer.input.insertText("@jun", replacementRange: NSRange(location: NSNotFound, length: 0))
+    precondition(!composer.hasSuggestions && composer.send.isEnabled && composer.draft.mentions.isEmpty)
+    let range = NSRange(location: 1, length: 3)
+    composer.input.setSelectedRange(range)
+    drafts.show(.new(anchor))
+    precondition(composer.agent == nil && composer.input.string.isEmpty)
+    precondition(drafts.newComments.first?.1 == pick)
+    drafts.show(request)
+    precondition(composer.agent == pick && composer.input.string == "@jun" && composer.input.selectedRange() == range)
+    composer.setMembers([], userID: me, local: false)
+    precondition(!composer.send.isEnabled)
+    drafts.show(.list, discardCurrent: true)
+    precondition(!drafts.hasUnsubmittedChanges)
+}
+
 @MainActor
 func checkAgentSuggestionRefresh(_ composer: CommentComposer, seed: UInt64) throws {
     var random = EditRandom(state: seed)
@@ -27,6 +108,7 @@ func checkAgentSuggestionRefresh(_ composer: CommentComposer, seed: UInt64) thro
 
 @MainActor
 func checkCommentAgentSelection(_ composer: CommentComposer) throws {
+    try checkAgentInstruction()
     let me = UUID().uuidString
     let other = UUID().uuidString
     let agent = UUID().uuidString
@@ -38,6 +120,8 @@ func checkCommentAgentSelection(_ composer: CommentComposer) throws {
         """.utf8)
     let people = try JSONDecoder().decode(CommentDirectory.self, from: directory).choices(userID: me)
     precondition(people.map(\.userID) == [me, other, agent] && people.last?.agentRevision == revision)
+    composer.setMembers(people, userID: me, local: false)
+    checkAgentInstructionDraft(composer, people: people, me: me)
     composer.restore(CommentDraft(), reply: false)
     composer.setMembers(people, userID: me, local: false)
     let here = NSRange(location: NSNotFound, length: 0)

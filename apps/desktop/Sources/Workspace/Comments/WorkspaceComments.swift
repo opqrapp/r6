@@ -127,6 +127,24 @@ final class WorkspaceComments {
         worker?.wake(refreshMembers: true)
     }
 
+    func rowRecipients(for document: String) -> [CommentMention] {
+        guard canPost, !isLocal else { return [] }
+        return CommentMention.choices(members(for: document), excluding: userID).filter { $0.member.role != .viewer }
+    }
+
+    @discardableResult
+    func assign(_ person: CommentMention, anchor: CommentAnchor, document: String) throws -> String {
+        guard !person.member.isAgent, rowRecipients(for: document).contains(person) else {
+            throw WorkspaceIssue("이 문서를 편집할 수 있는 사람을 다시 선택하세요.")
+        }
+        let draft = CommentDraft(recipient: person, text: "이 항목을 할당했습니다.")
+        let id = UUID().uuidString
+        try save(CommentOperation(id: id, threadID: id, documentID: document, anchor: anchor,
+                                  body: draft.body, mentions: draft.mentions,
+                                  mentionRanges: draft.submittedRanges, assignment: true))
+        return id
+    }
+
     private func storage() throws -> CommentStore {
         guard let log else { throw WorkspaceIssue(syncError ?? "토의를 불러올 수 없습니다.") }
         return log

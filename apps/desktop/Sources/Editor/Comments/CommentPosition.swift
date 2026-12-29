@@ -41,7 +41,7 @@ extension OutlineEditor {
     }
 
     func commentRects(for anchor: CommentAnchor, near position: CommentPosition?) ->
-        (target: NSRect, selection: NSRect, line: NSRect)? {
+        (target: NSRect, selection: NSRect, line: NSRect, row: NSRect)? {
         var chosen: (NSRect, RowLayout)?
         var selection = NSRect.null
         visibleCommentPieces(for: anchor) { piece, row in
@@ -51,7 +51,8 @@ extension OutlineEditor {
         }
         guard let (target, row) = chosen else { return nil }
         assert(selection.contains(target))
-        return (target, selection, commentLine(containing: target, in: row))
+        let paragraph = NSRect(x: visibleRect.minX, y: row.top, width: visibleRect.width, height: row.bottom - row.top)
+        return (target, selection, commentLine(containing: target, in: row), paragraph.intersection(visibleRect))
     }
 
     // Leave the rest of the clicked visual line readable without laying out
@@ -66,7 +67,8 @@ extension OutlineEditor {
         return target.union(bounds.intersection(visibleRect))
     }
 
-    private func visibleCommentPieces(for anchor: CommentAnchor, _ visit: (CommentPiece, RowLayout) -> Bool) {
+    private func visibleCommentPieces(for source: CommentAnchor, _ visit: (CommentPiece, RowLayout) -> Bool) {
+        let anchor = source.displayAnchor
         guard let workspace, !restoringTree, composition.pending == nil, !hasMarkedText(),
               anchor.isValid, anchor.emptyRow != true else { return }
         let clip = visibleRect

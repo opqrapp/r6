@@ -9,11 +9,15 @@ enum CommentPlacement {
     static let maximumHeight: CGFloat = 430
     private static let minimumConversation: CGFloat = 250
 
+    static func width(in body: NSRect) -> CGFloat {
+        max(0, min(CommentPanel.width, body.width - 2 * margin))
+    }
+
     static func frame(in body: NSRect, target: NSRect, selection: NSRect, line: NSRect,
-                      height: CGFloat, compactMinimum: CGFloat? = nil) -> NSRect {
+                      height: CGFloat, compactMinimum: CGFloat? = nil, promptRow: NSRect? = nil) -> NSRect {
         let area = body.insetBy(dx: margin, dy: margin)
         guard !area.isEmpty, !target.isEmpty, height > 0 else { return .zero }
-        let width = min(CommentPanel.width, area.width)
+        let width = Self.width(in: body)
         let preferred = min(height, maximumHeight, area.height)
         let minimum = min(preferred, minimumConversation)
 
@@ -42,6 +46,12 @@ enum CommentPlacement {
             return NSRect(x: x, y: area.maxY - above, width: width, height: min(above, preferred))
         }
 
+        if let promptRow {
+            // On a tall wrapped paragraph, protect all visible parts of the tag before falling back to the panel.
+            guard let compactMinimum, width >= CommentPanel.minimumWidth, preferred >= compactMinimum else { return .zero }
+            return vertical(promptRow.union(selection), minimumHeight: compactMinimum)
+                ?? vertical(selection, minimumHeight: compactMinimum) ?? .zero
+        }
         if let fit = vertical(selection, minimumHeight: minimum) ?? vertical(target, minimumHeight: minimum) {
             return fit
         }
