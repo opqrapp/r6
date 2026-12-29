@@ -58,7 +58,7 @@ struct FindSource: Sendable {
                 result.pendingMessages = try log.unpublishedMessages()
             }
             let entries = try store.entries()
-            let paths = try paths(entries)
+            let paths = try paths(entries + store.draftEntries(among: entries))
             var headings = FindRowHeadings()
             for entry in entries where entry.kind == .document {
                 try Task.checkCancellation()
@@ -84,7 +84,8 @@ struct FindSource: Sendable {
             let documents = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.name) })
             try headings.apply(to: &result.items, documents: documents)
             if let personal = try store.existingPrivateTabStore() {
-                result.privateTabs = try privateTabs(in: personal, editing: editing, excluding: Set(documents.keys))
+                result.privateTabs = try privateTabs(in: personal, editing: editing, paths: paths,
+                                                      excluding: Set(documents.keys))
             }
             return result
         }

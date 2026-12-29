@@ -46,19 +46,19 @@ extension WorkspaceWindow {
         sidebar.onMove = { [weak self] entry, parent in
             guard let self, self.canOrganize else { return }
             do {
-                try self.store.update(entry.id, name: entry.name, parent: parent)
-                try self.refresh(selectID: entry.id)
+                try self.moveEntry(entry, to: parent)
             } catch { self.showError(error) }
         }
     }
 
     var currentTarget: SidebarTarget? {
-        guard current?.isPrivateTab != true else { return nil }
+        guard current?.isPrivateTab != true || activeEntry != nil else { return nil }
         if let editor, let focus = editor.focusID, let id = editor.workspace?.ids[focus] { return .branch(id) }
         return currentID.map(SidebarTarget.document)
     }
 
     func path(_ entry: WorkspaceEntry) -> String {
+        let entries = space.explorerEntries
         var parts = [entry.name]
         var parent = entry.parent
         while let id = parent, parts.count <= entries.count, let folder = entries.first(where: { $0.id == id }) {
@@ -70,7 +70,7 @@ extension WorkspaceWindow {
 
     func updateNavigation() {
         do {
-            panel.update(try navigation.destinations(entries: entries))
+            panel.update(try navigation.destinations(entries: space.explorerEntries))
             paneView.refreshNavigation()
             panel.render()
         } catch {
@@ -98,7 +98,7 @@ extension WorkspaceWindow {
     }
 
     @objc func toggleBranchPin(_ sender: Any?) {
-        guard current?.isPrivateTab != true else { return }
+        guard current?.isPrivateTab != true || activeEntry != nil else { return }
         editor?.finishComposition()
         if let id = editor?.workspaceRowID { togglePin(.branch(id)) }
     }
@@ -122,7 +122,7 @@ extension WorkspaceWindow {
         }
         if case .branch(let row) = destination.target {
             try saveCurrent()
-            guard let header = try store.branchHeader(row) else {
+            guard let header = try navigation.branchHeader(row) else {
                 updateNavigation()
                 throw WorkspaceIssue("즐겨찾기에 추가한 항목을 찾을 수 없습니다.")
             }
@@ -145,7 +145,7 @@ extension WorkspaceWindow {
         showPanel(.pins)
         panel.list.deselectAll(nil)
         panelHost(.pins).layoutSubtreeIfNeeded()
-        sidebar.reload(entries, currentID: currentID, selectID: id)
+        sidebar.reload(space.explorerEntries, currentID: currentID, selectID: id)
         window?.makeFirstResponder(editor)
     }
 

@@ -19,6 +19,13 @@ final class DocumentCommentPanes {
         self.owner = owner
     }
 
+    private weak var displayedLog: WorkspaceComments?
+
+    func switchLog(to log: WorkspaceComments) -> Bool {
+        defer { displayedLog = log }
+        return displayedLog !== log
+    }
+
     var current: Reading? {
         guard let tab = owner.paneLayout.activeTab?.id, let value = expanded[tab],
               value.document == owner.currentID else { return nil }
@@ -78,7 +85,8 @@ final class DocumentCommentPanes {
             let id = group.active
             guard let tile = owner.paneView.tiles[group.id], let content = owner.panes.contents[id] else { continue }
             let document = content.session.id
-            let source = content.space === owner.space ? threads : content.space.sync.commentThreads
+            let sameLog = content.space === owner.space && content.session.isPrivateTab == owner.current?.isPrivateTab
+            let source = sameLog ? threads : content.space.cachedThreads(privateTab: content.session.isPrivateTab)
             let here = source.filter { $0.documentID == document }
             var anchors = [String: CommentAnchor]()
             for thread in here where !thread.resolved && !thread.deleted { anchors[thread.id] = thread.anchor }

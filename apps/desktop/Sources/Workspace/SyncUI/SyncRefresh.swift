@@ -28,11 +28,12 @@ extension PaneWorkspace {
         }
         let editingComment = windows.filter { $0.window?.firstResponder === $0.commentUI.panel.composer.input }
         publish(try store.entries())
+        try reloadPrivateEntries()
         for peer in windows {
             if peer.space === self { peer.refreshPaneChrome() }
             else {
                 peer.paneView.render(in: peer)
-                if let remoteID { peer.sidebar.setPreview(entries, for: remoteID) }
+                if let remoteID { peer.sidebar.setPreview(explorerEntries, for: remoteID) }
             }
         }
         if selectedWindows.isEmpty { windows.first?.findContentChanged(in: self) }

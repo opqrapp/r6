@@ -39,7 +39,7 @@ final class FindCell: NSTableCellView {
         case .attachment: (symbol, type) = ("paperclip", "첨부")
         case .comment: (symbol, type) = ("bubble.left", FindTarget.comment.rawValue)
         }
-        icon.image = hit.item.isPrivateTab ? PrivateTabIcon.image :
+        icon.image = hit.item.visibility == .draft ? PrivateTabIcon.image :
             NSImage(systemSymbolName: symbol, accessibilityDescription: type)
         fullPath = label.path
         compactPath = label.compact
@@ -48,7 +48,7 @@ final class FindCell: NSTableCellView {
         path.stringValue = fullPath
         fullWidth = ceil(path.intrinsicContentSize.width)
         excerpts = hit.excerpts(ordinal: label.ordinal)
-        let privacy = hit.item.isPrivateTab ? PrivateTabIcon.help : nil
+        let privacy = PrivateTabIcon.help(for: hit.item.visibility)
         toolTip = [type, privacy, label.ordinal, hit.item.text, hit.item.fullPath].compactMap { $0 }.joined(separator: " · ")
         setAccessibilityLabel(toolTip)
         needsLayout = true

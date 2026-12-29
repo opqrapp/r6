@@ -34,7 +34,8 @@ struct FindItem: Equatable, Sendable {
     var anchor: Anchor?
     var documentTitle: String?
     var parentTitle: String?
-    var isPrivateTab = false
+    var visibility: WorkspaceEntry.Visibility = .workspace
+    var isPrivateTab: Bool { visibility != .workspace }
     var privateRevision: Int64?
 
     var documentName: String { documentTitle ?? path.components(separatedBy: " › ").last ?? path }

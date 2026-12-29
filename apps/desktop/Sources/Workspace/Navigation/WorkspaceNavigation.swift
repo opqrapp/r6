@@ -106,6 +106,10 @@ final class WorkspaceNavigation {
         defaults.set(pins.map(\.preference), forKey: pinKey)
     }
 
+    func branchHeader(_ id: String) throws -> (documentID: String, row: WorkspaceRow)? {
+        try store.branchHeader(id) ?? store.existingPrivateTabStore()?.branchHeader(id)
+    }
+
     func destinations(entries: [WorkspaceEntry]) throws -> [SidebarDestination] {
         guard !pins.isEmpty else { return [] }
         let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
@@ -116,7 +120,7 @@ final class WorkspaceNavigation {
                 return byID.document(id) ?? missing
             case .branch(let id):
                 do {
-                    guard let header = try store.branchHeader(id),
+                    guard let header = try branchHeader(id),
                           let document = byID[header.documentID], document.kind == .document else { return missing }
                     return SidebarDestination(target: target, documentID: header.documentID,
                                               title: header.row.navigationTitle, path: byID.navigationPath(document.id),

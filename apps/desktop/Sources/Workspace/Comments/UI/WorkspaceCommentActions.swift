@@ -1,7 +1,10 @@
 import AppKit
 
 extension WorkspaceWindow {
-    var canComment: Bool { current?.isPrivateTab != true && canEdit && syncUI.comments.canPost }
+    var canComment: Bool {
+        if let current, current.isPrivateTab, activeEntry == nil || current.privateActionPending { return false }
+        return canEdit && syncUI.comments.canPost
+    }
     var canAddComment: Bool { window?.firstResponder === editor && commentUI.anchor != nil }
 
     func checkAgentProposal(_ proposal: CommentAgentProposal, thread id: String, document: String,

@@ -12,6 +12,8 @@ final class WorkspaceComments {
     private(set) var canPost = true
     private(set) var members: [CommentMember] = []
     private(set) var syncError: String?
+    var beforeDraftComment: ((String) throws -> Void)?
+    var didWriteDraftComment: ((String, Int64) -> Void)?
     var onChange: ((CommentChange) -> Void)?
     var userID: String { log?.userID ?? "" }
     var isLocal: Bool { log?.isLocal ?? true }
@@ -230,7 +232,10 @@ final class WorkspaceComments {
             throw WorkspaceIssue("멘션한 사용자가 이 공간에 있는지 확인하세요.")
         }
         let author = members.first(where: { $0.userID == userID }) ?? CommentMember(userID: userID, email: "")
-        try log.write(operation, author: author)
+        try beforeDraftComment?(operation.documentID)
+        if let revision = try log.write(operation, author: author) {
+            didWriteDraftComment?(operation.documentID, revision)
+        }
         worker?.wake()
         onChange?(.thread(operation.threadID))
     }
