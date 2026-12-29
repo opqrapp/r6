@@ -11,6 +11,8 @@
 
 | 변경하려는 동작 | 구현 | 검사 |
 | --- | --- | --- |
+| 메뉴 명령과 기본 단축키 | [명령 정의와 메뉴 조립](../apps/desktop/Sources/Commands), [패널 메뉴](../apps/desktop/Sources/Workspace/Panes/UI/PaneCommands.swift) | [명령 검사](../apps/desktop/Tests/Commands) |
+| 사용자 단축키와 명령 팔레트 | [설정](../apps/desktop/Sources/Workspace/Settings/Shortcuts), [설정 저장과 메뉴 실행](../apps/desktop/Sources/Commands/DesktopCommandCenter.swift), [팔레트](../apps/desktop/Sources/Workspace/CommandPalette) | [단축키 설정](../apps/desktop/Tests/Workspace/Settings/ShortcutSettingsChecks.swift), [팔레트](../apps/desktop/Tests/Workspace/CommandPalette/CommandPaletteChecks.swift) |
 | 한글 조합과 선택 위치 복원 | [입력 조합](../apps/desktop/Sources/Editor/Composition.swift), [선택 범위](../apps/desktop/Sources/Editor/Selection.swift) | [입력 검사](../apps/desktop/Tests/EditingAudit/InputChecks.swift) |
 | 행 이동과 접기 | [행 편집](../apps/desktop/Sources/Editor/RowEditing.swift), [표시할 가지](../apps/desktop/Sources/Editor/BranchVisibility.swift) | [편집기 검사](../apps/desktop/Tests/Editor) |
 | 사이드바 분할과 아이콘 이동 | [상태바 아이콘](../apps/desktop/Sources/Workspace/Navigation/NavigationRail.swift), [사이드바 배치와 드래그](../apps/desktop/Sources/Workspace/Navigation/Dock) | [배치 복원·드래그·본문 분리 검사](../apps/desktop/Tests/Workspace/Navigation) |
@@ -20,6 +22,16 @@
 | 조직 관리와 멤버 권한 | [조직 패널과 계정 API](../apps/desktop/Sources/Workspace/Organizations), [서버 멤버십](../apps/server/internal/catalog/membership.go) | [패널 검사](../apps/desktop/Tests/Workspace/Organizations), [조직 권한 검사](../apps/server/organization_access_test.go) |
 | 선택 댓글과 멘션 | [인용 위치와 강조](../apps/desktop/Sources/Editor/Comments), [댓글 패널과 동기화](../apps/desktop/Sources/Workspace/Comments), [서버 댓글 이력](../apps/server/internal/comments) | [인용 검사](../apps/desktop/Tests/Editor/CommentAnchorChecks.swift), [대화와 공유 검사](../apps/desktop/Tests/Workspace/Comments) |
 | 댓글로 아웃라인과 파일 편집 | [변경안 검토](../apps/desktop/Sources/Workspace/Comments/UI/CommentAgentActivity.swift), [모델 도구](../apps/server/internal/agents/edits.go), [변경안 생성](../apps/server/agent_plan.go), [승인과 저장](../apps/server/agent_decision.go) | [댓글 전송과 변경안](../apps/desktop/Tests/Workspace/Comments/CommentAgentProposalChecks.swift), [승인 후 동기화](../apps/server/agent_decision_test.go), [권한 변경과 충돌](../apps/server/agent_protection_test.go) |
+
+## 메뉴 명령을 추가할 때
+
+1. [댓글 추가](../apps/desktop/Sources/Workspace/Comments/UI/CommentCommands.swift)처럼 기능 폴더에 `DesktopCommand`로 ID, 제목과 기본 키를 선언한다. ID는 제목이 달라져도 유지한다. 보조 메뉴와 도움말은 `command.current`로 사용자가 지정한 값을 읽고, 계속 노출되는 버튼은 `DesktopCommandCenter.didChange` 알림에서 도움말을 갱신한다.
+2. 내장 편집 명령은 [행 편집](../apps/desktop/Sources/Editor/RowMenuCommands.swift)처럼 명령과 selector를 묶어 [EditorCommandModule.builtIns](../apps/desktop/Sources/Editor/EditorCommandModule.swift)에 원하는 순서로 등록한다. 각 묶음은 선택 또는 개요 메뉴의 한 구역이다. ID나 키가 중복되면 해당 묶음의 등록을 건너뛰고 기록한다. 새 쓰기 동작은 [메뉴 검증](../apps/desktop/Sources/Editor/Clipboard.swift)과 실행 함수에서 모두 편집 권한을 확인한다.
+3. 워크스페이스 창 대상은 [찾기](../apps/desktop/Sources/Workspace/Navigation/WorkspaceWindowNavigation.swift)처럼 `WorkspaceMenuCommand`에 selector와 검증을 연결하고 [해당 메뉴 배열](../apps/desktop/Sources/Commands/WorkspaceMenuCommand.swift)에 배치한다. [패널 분할](../apps/desktop/Sources/Workspace/Panes/UI/PaneCommands.swift)은 주 메뉴에서 실행할 때 활성 패널을 찾고 [보조 메뉴](../apps/desktop/Sources/Workspace/Panes/UI/PaneContextMenus.swift)와 버튼에서는 지정한 패널을 사용한다.
+4. 앱이 주 메뉴를 조립한 뒤 `DesktopCommandCenter`에 한 번 등록한다. 명시적 ID를 부여한 `CommandMenuItem`은 단축키를 바꿀 수 있다. 팔레트는 창의 현재 응답자가 실행할 수 있는 항목을 보여 준다. 실행 직전에는 기존 선택과 대상을 복원하고 메뉴를 다시 검증한다. 시스템 메뉴의 키는 설정에 고정으로 표시하고 충돌 검사에 포함한다. 본문 전용 별칭과 한글 조합, Return, Esc, Tab처럼 입력 위치에 따라 의미가 달라지는 키는 해당 입력기가 처리한다.
+5. [단축키 표와 JSON 편집기](../apps/desktop/Sources/Workspace/Settings/Shortcuts)는 [같은 규칙 모델](../apps/desktop/Sources/Commands/CommandBindings.swift)에 변경을 제출한다. 명령 ID 하나에 여러 행이 있을 수 있으므로 편집할 때는 키와 조건, 출처까지 확인한다. 사용자 규칙과 기본 키 제거 항목은 순서가 있는 JSON 배열로 `r6.commandBindings.v2`에 저장한다. v1 사전은 처음 읽을 때 변환하고 저장에 성공하면 제거한다.
+6. [키 해석기](../apps/desktop/Sources/Commands/ShortcutResolver.swift)는 조건 없는 단일 키 중 다른 규칙과 첫 키를 공유하지 않는 하나만 AppKit 메뉴에 맡긴다. 나머지는 [창별 입력 처리](../apps/desktop/Sources/Commands/CommandChord.swift)에서 [현재 창의 조건](../apps/desktop/Sources/Commands/ShortcutContext.swift)을 사용자 규칙 끝부터 평가한다. 두 번째 키를 받을 때는 조건, 선택, 규칙 버전과 실행 대상을 다시 확인한다. 조건 키 추가 시 `CommandWhen.keys`와 창에서 제공하는 값을 함께 갱신한다.
+7. [명령 정의 검사](../apps/desktop/Tests/Commands/CommandDefinitionChecks.swift)에 공유 정의를 추가하고 해당 파일을 [비UI 검사 빌드](../Tests/DesktopCommands/run.sh)에 포함한다. `./script/test.sh --no-ui`는 값의 중복, 변경·해제·복원, 충돌 복구와 검색을 검사하고 네이티브 검사 프로그램을 컴파일한다. 실제 로컬·동기화 메뉴와 모듈 등록은 [주 메뉴 검사](../apps/desktop/Tests/Commands/MainMenuChecks.swift)에서 대조한다.
 
 ## 파일을 나눌 때
 
