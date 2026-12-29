@@ -23,6 +23,7 @@ private func eventually(_ predicate: () throws -> Bool) async throws {
 
 @MainActor
 func checkSyncRoundTrip() async throws {
+    try await checkPublicationRoundTrip()
     try await checkPrivateTabSync()
     try await checkPrivateWorker()
     try await checkCRDTProjection()
