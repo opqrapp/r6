@@ -46,17 +46,22 @@ enum EntryNameEdit {
     }
 
     func validate(_ name: String, in store: WorkspaceStore) throws {
-        let entries = try store.entries()
+        let entries = try store.explorerEntries()
         let stale = SidebarNameFailure.unavailable("대상이나 위치가 바뀌었습니다. 입력을 취소한 뒤 탐색기에서 위치를 다시 선택해 주세요.")
         if let parent, !entries.contains(where: { $0.id == parent && $0.kind == .folder }) { throw stale }
         switch self {
         case .rename(let entry), .copy(let entry):
             guard let current = entries.first(where: { $0.id == entry.id }),
                   current.kind == entry.kind, current.parent == entry.parent,
-                  current.name == entry.name else { throw stale }
+                  current.name == entry.name, current.isPrivateEntry == entry.isPrivateEntry else { throw stale }
         case .folder(let entry), .document(let entry):
-            if let entry, entry.kind == .folder,
-               !entries.contains(where: { $0.id == entry.id && $0.parent == entry.parent }) { throw stale }
+            if let entry, !entries.contains(where: {
+                $0.id == entry.id && $0.parent == entry.parent && $0.kind == entry.kind
+                    && $0.isPrivateEntry == entry.isPrivateEntry
+            }) { throw stale }
+            if case .folder = self, entries.contains(where: { $0.id == parent && $0.isPrivateEntry }) {
+                throw SidebarNameFailure.unavailable("초안 폴더에는 문서만 만들 수 있습니다.")
+            }
         }
         do { try WorkspaceStore.validateName(name, parent: parent, excluding: replacing?.id, in: entries) }
         catch let issue as WorkspaceIssue { throw SidebarNameFailure.invalidName(issue.localizedDescription) }
@@ -133,13 +138,17 @@ extension WorkspaceWindow {
         }
         switch edit {
         case .rename(let entry):
-            if entry.name != name { try store.update(entry.id, name: name, parent: entry.parent) }
+            if entry.name != name { try updateExplorerEntry(entry, name: name, parent: entry.parent) }
             selected = entry.id
         case .copy(let entry):
-            let rows = try store.load(entry.id).rows.map { WorkspaceRow(depth: $0.depth, content: $0.content) }
-            selected = try store.create(.document, name: name, parent: edit.parent, rows: rows).id
-        case .folder, .document:
-            selected = try store.create(openTab ? .document : .folder, name: name, parent: edit.parent).id
+            let source = entry.isPrivateEntry ? try store.privateTabStore() : store
+            let rows = try source.load(entry.id).rows.map { WorkspaceRow(depth: $0.depth, content: $0.content) }
+            selected = try space.createExplorerDocument(name: name, parent: edit.parent, rows: rows,
+                                                        privateCopy: entry.isPrivateEntry).id
+        case .document:
+            selected = try space.createExplorerDocument(name: name, parent: edit.parent).id
+        case .folder:
+            selected = try store.create(.folder, name: name, parent: edit.parent).id
         }
 
         // A subsequent failure to open a tab must never offer to submit the same write twice.
@@ -153,7 +162,7 @@ extension WorkspaceWindow {
     }
 
     private func saveBeforeCreating(_ session: DocumentSession) throws {
-        do { try saveSession(session) }
+        do { try saveExplorerSession(session) }
         catch { throw SidebarNameFailure.save(self, session, error) }
     }
 }

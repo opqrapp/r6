@@ -155,7 +155,7 @@ extension WorkspaceWindow {
 
     private func closeTab(_ id: UUID) throws {
         guard let content = panes.contents[id], paneLayout.group(for: id) != nil else { return }
-        if content.session.isPrivateTab {
+        if content.visibility == .draft {
             guard !content.session.privateActionPending else { return }
             if finding.tabs?.temporary == id { previewFindHit(nil); return }
             for peer in content.space.windows {
@@ -177,7 +177,7 @@ extension WorkspaceWindow {
         if !content.session.hasMultipleViews { try saveSession(content.session) }
         var next = paneLayout
         guard next.closeTab(id) else { return }
-        if !content.session.isPrivateTab {
+        if content.visibility != .draft {
             closedPanes.append(ClosedPanes(layout: paneLayout, tab: id, content: content))
             if closedPanes.count > 12 { closedPanes.removeFirst() }
         }
@@ -208,12 +208,12 @@ extension WorkspaceWindow {
             item.representedObject = id.map { (space.store.id, $0) }
             item.image = image
         }
-        for entry in entries where entry.kind == .document {
+        for entry in space.explorerEntries where entry.kind == .document && !entry.isDraft {
             add(path(entry), entry.id, image: NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil))
         }
         if !space.privateEntries.isEmpty {
             let personal = try? store.existingPrivateTabStore()
-            for entry in space.privateEntries where entry.kind == .document {
+            for entry in space.privateEntries where space.draft(entry.id)?.isDraft != false {
                 let title = privateTabMenuTitle(entry, personal: personal)
                 add(title, entry.id, image: PrivateTabIcon.image)
             }

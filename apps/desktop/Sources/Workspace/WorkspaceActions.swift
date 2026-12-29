@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 extension WorkspaceWindow {
     func suggested(_ base: String, parent: String?) -> String {
-        let existing = Set(entries.lazy.filter { $0.parent == parent }.map { $0.name.workspaceNameKey })
+        let existing = Set(space.explorerEntries.lazy.filter { $0.parent == parent }.map { $0.name.workspaceNameKey })
         return WorkspaceStore.availableName(base, excluding: existing)
     }
 
@@ -69,10 +69,16 @@ extension WorkspaceWindow {
                 if let entry, entry.kind == .document { togglePin(.document(entry.id)) }
             case .move:
                 if let entry { try move(entry) }
+            case .deleteDraftFolder:
+                if let entry { try confirmDraftFolderDeletion(entry) }
             case .addFile, .replaceFile:
+                guard entry?.isPrivateEntry != true else { throw WorkspaceIssue("초안 폴더에는 문서만 만들 수 있습니다.") }
+                let target = space
                 guard let source = chooseFile(action == .addFile ? "파일 추가" : "파일 교체") else { return }
+                guard space === target, canOrganize else { throw AccountError.rejected(403) }
                 try saveCurrent()
                 importAsset(source) { [self] asset in
+                    guard space === target, canOrganize else { throw AccountError.rejected(403) }
                     if action == .replaceFile, let entry {
                         try store.replaceFile(entry.id, assetID: asset)
                         try refresh(selectID: entry.id)
@@ -83,8 +89,11 @@ extension WorkspaceWindow {
                     }
                 }
             case .importOutline:
+                let target = space
                 guard let source = chooseFile("개요 가져오기", outlineOnly: true) else { return }
+                guard space === target, canOrganize else { throw AccountError.rejected(403) }
                 let name = suggested(source.deletingPathExtension().lastPathComponent, parent: parent)
+                try EntryNameEdit.document(entry).validate(name, in: store)
                 try importDocument(source, named: name, parent: parent)
             case .attach, .link:
                 guard let entry, let asset = entry.assetID else { return }
@@ -96,15 +105,18 @@ extension WorkspaceWindow {
                 }
             }
         } catch {
-            sidebar.reload(entries, currentID: currentID, selectID: currentID)
+            sidebar.reload(space.explorerEntries, currentID: currentID, selectID: currentID)
             showError(error)
         }
     }
 
     private func move(_ entry: WorkspaceEntry) throws {
+        let target = space
+        let entries = target.explorerEntries
         let parents = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.parent) })
         let folders = entries.filter { item in
-            guard item.kind == .folder, item.id != entry.parent else { return false }
+            guard item.kind == .folder, item.id != entry.parent,
+                  entry.isPrivateEntry || !item.isPrivateEntry else { return false }
             var next: String? = item.id
             while let id = next {
                 if id == entry.id { return false }
@@ -120,8 +132,8 @@ extension WorkspaceWindow {
         }
         guard !options.isEmpty else { throw WorkspaceIssue("옮길 수 있는 다른 폴더가 없습니다.") }
         guard let selected = choose("‘\(entry.name)’ 이동", options: options, button: "이동") else { return }
-        try store.update(entry.id, name: entry.name, parent: ids[selected])
-        try refresh(selectID: entry.id)
+        guard space === target else { throw WorkspaceStoreError.invalidEntry }
+        try moveEntry(entry, to: ids[selected])
     }
 
     func importDocument(_ source: URL, named name: String, parent: String?) throws {
@@ -130,7 +142,7 @@ extension WorkspaceWindow {
         let outline = try Outline(data: Data(contentsOf: source))
         let rows = outline.rows.map { WorkspaceRow(row: $0, parts: [.init(type: .text, text: $0.storedText)]) }
         try saveCurrent()
-        let added = try store.create(.document, name: name, parent: parent, rows: rows)
+        let added = try space.createExplorerDocument(name: name, parent: parent, rows: rows)
         try openDocument(added.id)
     }
 
@@ -143,13 +155,16 @@ extension WorkspaceWindow {
     @objc func copyBranch(_ sender: Any?) { chooseTarget(copy: true) }
 
     private func chooseTarget(copy: Bool) {
-        guard canOrganize else { return }
-        let documents = entries.filter { $0.kind == .document && $0.id != currentID }
+        guard canOrganize, let source = current, let entry = activeEntry else { return }
+        let documents = space.explorerEntries.filter {
+            $0.kind == .document && $0.id != entry.id && $0.isPrivateEntry == entry.isPrivateEntry
+        }
         let verb = copy ? "복사" : "이동"
         do {
             guard !documents.isEmpty else { throw WorkspaceIssue("먼저 대상 문서를 만들어 주세요.") }
             guard let index = choose("현재 행과 하위 행을 다른 문서 끝으로 " + verb,
                                      options: documents.map(path), button: verb) else { return }
+            guard current === source else { throw WorkspaceStoreError.invalidEntry }
             try transferBranch(to: documents[index], copy: copy)
         } catch {
             do { try refresh() } catch { showError(error) }
@@ -159,14 +174,21 @@ extension WorkspaceWindow {
 
     func transferBranch(to target: WorkspaceEntry, copy: Bool) throws {
         guard canOrganize else { throw AccountError.rejected(403) }
+        guard let current, !current.privateActionPending, current.isPrivateTab == target.isPrivateEntry,
+              activeEntry?.isPrivateEntry == target.isPrivateEntry, target.kind == .document,
+              try store.explorerEntries().contains(where: {
+                  $0.id == target.id && $0.isPrivateEntry == target.isPrivateEntry && $0.kind == .document
+                      && $0.parent == target.parent && $0.name == target.name
+              }) else { throw WorkspaceStoreError.invalidEntry }
         try saveCurrent()
         guard let source = currentID, let revision = currentRevision, let row = editor?.workspaceRowID else {
             throw WorkspaceIssue("옮길 행을 선택해 주세요.")
         }
         let destination = panes.session(for: target.id, in: space)
-        if let destination { try saveSession(destination) }
-        let inserted = try store.transfer(row: row, from: source, revision: revision, to: target.id,
-                                          targetRevision: destination?.revision ?? target.revision, copy: copy) { rows in
+        if let destination { try saveExplorerSession(destination) }
+        let inserted = try editingStore.transfer(row: row, from: source, revision: revision, to: target.id,
+                                                 targetRevision: destination?.revision ?? target.revision,
+                                                 copy: copy) { rows in
             // Check the editor's attachment and outline limits before removing the source.
             _ = try WorkspaceContent().load(rows)
         }
@@ -176,8 +198,14 @@ extension WorkspaceWindow {
             owner.keepPreview(for: target.id)
         }
         // Never replay pre-transfer undo operations against another document's rows.
-        if !copy { try openDocument(source, reload: true) }
-        try openDocument(target.id, reload: true)
+        if target.isPrivateEntry {
+            space.privateTabUpdates()
+            space.privateSync.wake()
+            try openDocument(target.id)
+        } else {
+            if !copy { try openDocument(source, reload: true) }
+            try openDocument(target.id, reload: true)
+        }
         // Scrolling alone would leave the caret on the destination's first row.
         guard let editor = panes.session(for: target.id, in: space)?.editor, let ids = editor.workspace?.ids,
               let root = editor.lines.last(where: { ids[editor.outline.rows[$0.row].id] == inserted }) else { return }
@@ -252,8 +280,18 @@ extension WorkspaceWindow {
 
 extension WorkspaceWindow {
     @objc(saveDocument:) func saveWorkspace(_ sender: Any?) {
-        if current?.isPrivateTab == true { beginPrivateSave(); return }
-        do { try saveCurrent() } catch { showError(error) }
+        guard let session = current, !session.privateActionPending else { return }
+        do {
+            if session.isPrivateTab, activeEntry == nil {
+                guard try !store.isDraftWorkspace else { throw WorkspaceStoreError.invalidEntry }
+                return beginPrivateSave()
+            }
+            try saveSession(session)
+            // An autosave can already have flushed the text. Only an explicit save keeps the file on close.
+            if session.isPrivateTab, activeEntry?.isDraft == true {
+                try keepDraft(session)
+            }
+        } catch { showError(error) }
     }
 
     func prepareToClose() -> Bool {

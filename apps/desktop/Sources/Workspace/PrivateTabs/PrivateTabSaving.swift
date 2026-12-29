@@ -1,11 +1,23 @@
 import AppKit
 
 extension WorkspaceWindow {
+    func keepDraft(_ session: DocumentSession) throws {
+        guard current === session, !session.dirty, !importing, window?.attachedSheet == nil,
+              session.editors.allSatisfy({ $0.canFollow && !$0.isPreparingImagePaste }) else {
+            throw SyncFailure.busy
+        }
+        let revision = try store.saveDraft(session.id, revision: session.revision)
+        session.recordDraftRevision(revision)
+        space.privateTabUpdates()
+        space.privateSync.wake()
+        detail.status.pulse()
+    }
+
     func beginPrivateSave() {
         guard let session = current, session.isPrivateTab, let editor, !session.privateActionPending,
               !importing, window?.attachedSheet == nil, !editor.hasMarkedText() else { return }
         if let form = session.privateForm {
-            if form.editor === editor { form.name?.focus(); return }
+            if form.editor === editor { form.name.focus(); return }
             form.dismiss()
         }
         if let panel = editor.inlinePanel { panel.focus(); return }
@@ -34,7 +46,8 @@ extension WorkspaceWindow {
 
     private func commitPrivateTab(_ session: DocumentSession, form: PrivateTabForm,
                                   title: String, destination: String) {
-        guard let name = form.name, !session.privateActionPending, session.isPrivateTab,
+        let name = form.name
+        guard !session.privateActionPending, session.isPrivateTab,
               !importing, window?.attachedSheet == nil else { return }
         let target = space
         do {

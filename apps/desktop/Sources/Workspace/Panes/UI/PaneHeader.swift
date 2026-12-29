@@ -78,7 +78,7 @@ final class PaneHeader: NSView {
         let group = owner.paneLayout.group(for: id)
         let preview = group?.previewTabID == id || owner.finding.tabs?.temporary == id
         tabDescription = label.path
-        if label.isPrivateTab { tabDescription += " · " + PrivateTabIcon.help }
+        if let help = PrivateTabIcon.help(for: label.visibility) { tabDescription += " · " + help }
         if preview { tabDescription += " · 임시 탭" }
         let closeHelp = owner.tabCloseHelp(id)
         tabClose?.toolTip = closeHelp
@@ -87,13 +87,13 @@ final class PaneHeader: NSView {
         selectedTab = group?.active == id
         activePane = group?.id == owner.paneLayout.activePane
         title.textColor = selectedTab ? .padoInk : .padoSecondary
-        if label.isPrivateTab, privateIcon == nil {
+        if label.visibility == .draft, privateIcon == nil {
             let icon = NSImageView(image: PrivateTabIcon.image)
             icon.setAccessibilityElement(false)
             addSubview(icon)
             privateIcon = icon
         }
-        privateIcon?.isHidden = !label.isPrivateTab
+        privateIcon?.isHidden = label.visibility != .draft
         privateIcon?.contentTintColor = title.textColor
         let font = NSFont.r6Font(ofSize: 13, weight: selectedTab ? .semibold : .regular)
         // The system italic face leaves Hangul fallback glyphs upright.

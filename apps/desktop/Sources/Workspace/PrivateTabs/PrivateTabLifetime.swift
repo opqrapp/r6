@@ -1,44 +1,53 @@
 import AppKit
 
 extension WorkspaceWindow {
-    func closePrivateTab(_ tab: UUID, content: PaneContent, force: Bool = false) throws {
+    func closePrivateTab(_ tab: UUID, content: PaneContent) throws {
         let session = content.session
         let target = content.space
-        guard !session.privateActionPending, session.isPrivateTab,
-              !session.hasMultipleViews, panes.contents[tab]?.session === session else { return }
-        try saveSession(session)
-        guard session.editor.canFollow, !session.editor.isPreparingImagePaste else { throw SyncFailure.busy }
-        if try target.store.syncBinding() == nil {
-            try target.store.privateTabStore().removePrivateTab(session.id)
+        guard let window, window.attachedSheet == nil, !session.privateActionPending,
+              content.visibility == .draft, !session.hasMultipleViews,
+              panes.contents[tab]?.session === session else { return }
+        guard try session.privateStore?.savedDocumentIDs().contains(session.id) == false else {
             target.privateTabUpdates()
-            return
+            throw PrivateTabSyncError.changed
         }
+        try saveSession(session)
+        guard content.editor.canFollow, !content.editor.isPreparingImagePaste else { throw SyncFailure.busy }
+
+        let name = duplicateTabTitles()[tab] ?? target.names[session.id] ?? "제목 없음"
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "‘\(name)’ 초안을 삭제하고 닫을까요?"
+        alert.informativeText = try target.store.syncBinding() == nil
+            ? "이 초안은 이 Mac에서 영구 삭제되며 복원할 수 없습니다."
+            : "이 초안은 내 모든 기기에서 영구 삭제되며 복원할 수 없습니다. 오프라인인 기기에는 연결 후 반영됩니다."
+        alert.configureDraftDeletion("삭제하고 닫기")
+
         let revision = session.revision
+        let refocus = window.firstResponder === content.editor
         session.privateActionPending = true
-        Task { [session] in
-            defer { session.privateActionPending = false }
-            do {
-                try await target.privateSync.close(session.id, force: force)
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .alertSecondButtonReturn else {
+                session.privateActionPending = false
+                if refocus, self?.editor === content.editor { self?.window?.makeFirstResponder(content.editor) }
+                return
+            }
+            Task {
+                do {
+                    guard self.panes.contents[tab]?.session === session, content.visibility == .draft,
+                          !session.hasMultipleViews, !session.dirty, session.revision == revision,
+                          content.editor.canFollow, !content.editor.isPreparingImagePaste,
+                          try session.privateStore?.privateRevision(session.id) == revision else {
+                        throw PrivateTabSyncError.changed
+                    }
+                    try await target.privateSync.close(session.id, force: true, expecting: revision)
+                } catch {
+                    session.privateActionPending = false
+                    self.window?.subtitle = error.localizedDescription
+                    return
+                }
                 session.privateActionPending = false
                 target.privateTabUpdates()
-            } catch PrivateTabSyncError.confirmationRequired {
-                guard let (host, id) = target.owner(of: session.id, preferring: self) else { return }
-                host.activateTab(id)
-                let name = target.names[session.id] ?? "제목 없음"
-                let form = PrivateTabForm(editor: content.editor,
-                    message: "‘\(name)’을 닫으면 내 모든 기기에서 사라집니다. 연결되지 않은 기기에는 나중에 반영됩니다.")
-                form.onDiscard = { [weak session, weak host] in
-                    guard let host, let session, let item = host.panes.contents[id], item.session === session else { return }
-                    guard !session.dirty, session.revision == revision else {
-                        host.window?.subtitle = PrivateTabSyncError.changed.localizedDescription
-                        return
-                    }
-                    do { try host.closePrivateTab(id, content: item, force: true) }
-                    catch { host.window?.subtitle = error.localizedDescription }
-                }
-                form.present()
-            } catch {
-                window?.subtitle = error.localizedDescription
             }
         }
     }
@@ -70,6 +79,7 @@ extension PaneWorkspace {
             let ordinary = try store.entries()
             if ordinary != entries { publish(ordinary) }
             try reloadPrivateEntries()
+            if !draftComments.userID.isEmpty { draftComments.onChange?(.all) }
             for session in sessions where session.isPrivateTab && !session.dirty && !session.privateActionPending {
                 let item = privateEntries.first { $0.id == session.id }
                 if item == nil && byID[session.id] == nil {
@@ -88,7 +98,10 @@ extension PaneWorkspace {
             }
             for peer in windows {
                 if peer.space === self { peer.refreshPaneChrome() }
-                else { peer.paneView.render(in: peer) }
+                else {
+                    peer.paneView.render(in: peer)
+                    if let remoteID { peer.sidebar.setPreview(explorerEntries, for: remoteID) }
+                }
             }
             windows.first?.privateTabsChanged(in: self)
             if privateEntries.isEmpty { try store.privateCopy?.clearUnusedPrivateAssets() }

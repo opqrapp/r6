@@ -8,6 +8,12 @@ struct PaneContent {
     let editor: OutlineEditor
     let scroll: NSScrollView
 
+    var visibility: WorkspaceEntry.Visibility {
+        guard session.isPrivateTab else { return .workspace }
+        // Legacy temporary tabs have no explorer entry.
+        return space.draft(session.id)?.visibility ?? .draft
+    }
+
     init(_ session: DocumentSession, space: PaneWorkspace, copying source: PaneContent? = nil) throws {
         precondition(session.editor.workspaceID == (session.privateStore ?? space.store).id)
         self.space = space
