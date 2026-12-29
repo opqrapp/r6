@@ -1,6 +1,6 @@
 import Foundation
 
-/// Both editors submit a whole candidate. Validate it before replacing any live rules.
+/// Validate and encode the entire candidate before replacing live bindings.
 struct CommandBindings {
     private let commands: [DesktopCommand]
     private let definitions: [String: DesktopCommand]
@@ -8,7 +8,7 @@ struct CommandBindings {
     private(set) var edits: [ShortcutRule] = []
     private(set) var rows: [DesktopCommand]
     private(set) var conditions: [String: CommandWhen] = [:]
-    private(set) var json = "[]"
+    private var archive: Data?
     private(set) var recovered = false
 
     init(commands: [DesktopCommand], configurable: Set<String>, data: Data? = nil) {
@@ -23,12 +23,7 @@ struct CommandBindings {
 
     func isCustomized(_ id: String) -> Bool { edits.contains { $0.id == id } }
 
-    func encoded() -> Data? { json == "[]" ? nil : Data(json.utf8) }
-
-    mutating func replaceJSON(_ text: String) throws {
-        let rules = try ShortcutRulesJSON.parse(text)
-        try install(rules, source: text)
-    }
+    func encoded() -> Data? { archive }
 
     /// Replace all bindings for a command. Individual table actions use change(_:...) instead.
     mutating func set(_ shortcut: CommandShortcut?, for id: String) -> String? {
@@ -58,7 +53,7 @@ struct CommandBindings {
         }
         // Reconfirming an explicit binding must not demote it to a lower-priority default.
         if !adding, row.shortcut == shortcut, row.when == when.trimmingCharacters(in: .whitespacesAndNewlines) {
-            return apply(edits)
+            return nil
         }
         var rules = edits
         var index = rules.endIndex
@@ -93,7 +88,6 @@ struct CommandBindings {
     }
 
     private mutating func apply(_ rules: [ShortcutRule]) -> String? {
-        guard !recovered else { return "이전 설정에 적용할 수 없는 규칙이 있습니다. JSON을 열어 수정하세요." }
         if rules == edits { return nil }
         do { try install(rules); return nil }
         catch { return error.localizedDescription }
@@ -101,19 +95,18 @@ struct CommandBindings {
 
     private struct InvalidRule: LocalizedError {
         let id: String
-        let index: Int
         let message: String
-        var errorDescription: String? { "\(index + 1)번째 규칙 · \(message)" }
+        var errorDescription: String? { message }
     }
 
-    private mutating func install(_ rules: [ShortcutRule], source: String? = nil, restoring: Bool = false) throws {
-        guard rules.count <= ShortcutRulesJSON.maxRules else {
-            throw BindingIssue("사용자 규칙은 \(ShortcutRulesJSON.maxRules)개까지 저장할 수 있습니다.")
+    private mutating func install(_ rules: [ShortcutRule], restoring: Bool = false) throws {
+        guard rules.count <= ShortcutRule.maxRules else {
+            throw BindingIssue("사용자 규칙은 \(ShortcutRule.maxRules)개까지 저장할 수 있습니다.")
         }
         var removed = Set<String>()
         var compiled = [String: CommandWhen]()
-        for (index, rule) in rules.enumerated() {
-            func invalid(_ message: String) -> InvalidRule { InvalidRule(id: rule.id, index: index, message: message) }
+        for rule in rules {
+            func invalid(_ message: String) -> InvalidRule { InvalidRule(id: rule.id, message: message) }
             guard let definition = definitions[rule.id], configurable.contains(rule.id) else {
                 throw invalid("‘\(rule.id)’은 없거나 변경할 수 없는 명령입니다.")
             }
@@ -134,7 +127,7 @@ struct CommandBindings {
 
         // Defaults precede user rules. Later matching conditions have higher priority.
         var active = commands.filter { $0.shortcut != nil && !removed.contains($0.id) }
-        // Keep pre-existing ⌘/ bindings and chord prefixes without rewriting the user's JSON.
+        // Keep pre-existing ⌘/ bindings and chord prefixes when restoring older settings.
         // New assignments and explicit resets still go through normal conflict validation.
         let listID = DesktopCommand.keyboardShortcuts.id
         if let key = definitions[listID]?.shortcut, configurable.contains(listID),
@@ -145,7 +138,7 @@ struct CommandBindings {
             active.removeAll { $0.id == listID }
         }
         var prefixes = Dictionary(grouping: active, by: { $0.shortcut!.first })
-        for (index, rule) in rules.enumerated() where !rule.removal {
+        for rule in rules where !rule.removal {
             let key = rule.shortcut
             if let conflict = prefixes[key.first]?.first(where: {
                 $0.shortcut?.conflicts(with: key) == true &&
@@ -154,7 +147,7 @@ struct CommandBindings {
                 let title = definitions[rule.id]!.title
                 let message = conflict.shortcut == key ? "‘\(title)’과 ‘\(conflict.title)’의 단축키와 조건이 같습니다."
                     : "‘\(title)’의 첫 번째 키가 ‘\(conflict.title)’ 단축키와 겹칩니다."
-                throw InvalidRule(id: rule.id, index: index, message: message)
+                throw InvalidRule(id: rule.id, message: message)
             }
             let base = definitions[rule.id]!
             let row = DesktopCommand(id: rule.id, title: base.title, shortcut: key, category: base.category,
@@ -167,50 +160,43 @@ struct CommandBindings {
             active.append(DesktopCommand(id: base.id, title: base.title, category: base.category,
                                          isUserBinding: removed.contains(base.id)))
         }
-        let text = try source ?? ShortcutRulesJSON.format(rules, replacing: edits, in: json)
-        guard text.utf8.count <= ShortcutRulesJSON.maxBytes else { throw BindingIssue("설정이 256 KB를 초과했습니다.") }
+        archive = try ShortcutRule.encode(rules)
         edits = rules
         rows = active
         conditions = compiled
-        json = text
         recovered = false
     }
 
     private mutating func restore(_ data: Data) {
-        guard data.count <= ShortcutRulesJSON.maxBytes, let text = String(data: data, encoding: .utf8) else { return }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let legacy = trimmed.first == "{"
+        guard data.count <= ShortcutRule.maxBytes else { recovered = true; return }
+        let legacy = String(data: data, encoding: .utf8)?.first(where: { !$0.isWhitespace }) == "{"
         var rules: [ShortcutRule]
-        if legacy {
-            rules = migrate(data)
-        } else {
-            guard let decoded = try? ShortcutRulesJSON.parse(text) else {
-                if trimmed.hasPrefix("[") || trimmed.hasPrefix("//") || trimmed.hasPrefix("/*") {
-                    json = text
-                    recovered = true
-                }
-                return
-            }
-            rules = decoded
+        do {
+            rules = try legacy ? migrate(data) : ShortcutRule.decode(data)
+        } catch {
+            recovered = true
+            return
         }
         // A future default can invalidate an override. Restore that command, then recheck its old key.
         var repaired = false
         for _ in 0...rules.count {
             do {
-                try install(rules, source: legacy ? nil : text, restoring: true)
+                try install(rules, restoring: true)
                 recovered = repaired && !legacy
                 return
             } catch let error as InvalidRule {
                 rules.removeAll { $0.id == error.id }
                 repaired = true
-            } catch { return }
+            } catch { recovered = true; return }
         }
     }
 
     /// The old dictionary distinguishes a removed binding (null) from an unchanged default.
-    private func migrate(_ data: Data) -> [ShortcutRule] {
+    private func migrate(_ data: Data) throws -> [ShortcutRule] {
         guard data.count <= 64 * 1024,
-              let saved = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+              let saved = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw BindingIssue("이전 단축키 설정을 읽을 수 없습니다.")
+        }
         var rules = [ShortcutRule]()
         for command in commands where configurable.contains(command.id) {
             guard let value = saved[command.id] else { continue }
