@@ -43,7 +43,9 @@ extension WorkspaceWindow {
         case .activate(let id):
             activatePane(id)
             return
-        case .selectTab(let id): changed = layout.selectTab(id)
+        case .selectTab(let id):
+            activateTab(id)
+            return
         case .nextTab(let forward):
             guard let tabs = layout.activeGroup?.tabs else { return }
             guard let i = tabs.firstIndex(where: { $0.id == layout.activeTab?.id }) else { return }

@@ -20,6 +20,8 @@ final class WorkspaceTabBar: NSView {
     private(set) var newTabAnchor = CGRect(x: 4, y: 6, width: 26, height: 26)
     private var trailingSpace = CGRect.zero
     private var firstSpaceClick: TimeInterval?
+    private var viewport = PaneTabViewport()
+    private let scrollIndicator = PaneTabScrollIndicator(frame: .zero)
 
     private lazy var splitRight = splitButton("rectangle.split.2x1", .right)
     private lazy var splitDown = splitButton("rectangle.split.1x2", .down)
@@ -39,6 +41,7 @@ final class WorkspaceTabBar: NSView {
             addSubview(splitRight)
             addSubview(splitDown)
             addSubview(addDocument)
+            addSubview(scrollIndicator)
         }
         addSubview(preview)
     }
@@ -96,7 +99,7 @@ final class WorkspaceTabBar: NSView {
         positionTabs()
     }
 
-    func positionTabs() {
+    func positionTabs(revealSelection: Bool = false) {
         guard let pane, let group = owner?.paneLayout.group(pane), bounds.width > 0 else { return }
         let inset = Self.inset
         let size = Self.buttonSize
@@ -108,17 +111,22 @@ final class WorkspaceTabBar: NSView {
         let space = max(0, right - 2 * inset - grip)
         // Keep both tabs reachable at the minimum pane width, including their close buttons.
         let count = min(group.tabs.count, max(space >= 2 * Self.minimumTabWidth ? 2 : 1, Int(space / 110)))
-        let selected = group.tabs.firstIndex { $0.id == group.active } ?? 0
-        let start = max(0, min(selected - count / 2, group.tabs.count - count))
+        let previous = viewport
+        viewport.layout(group, count: count, revealSelection: revealSelection)
         let width = min(166, floor(space / CGFloat(max(1, count))))
         let top = PaneTabFrame.topInset
         var x = inset
         for (index, tab) in group.tabs.enumerated() {
             guard let header = tabs[tab.id] else { continue }
-            header.isHidden = !(start..<(start + count)).contains(index)
+            header.isHidden = !viewport.visible.contains(index)
             guard !header.isHidden else { continue }
             header.frame = CGRect(x: x, y: top, width: width, height: max(0, bounds.height - top))
             x += width
+        }
+        let track = CGRect(x: inset, y: 0, width: x - inset, height: top)
+        if previous != viewport || scrollIndicator.frame != track || revealSelection {
+            scrollIndicator.dismiss()
+            scrollIndicator.frame = track
         }
         // Keep the tab insertion marker and ⌘T menu next to the last visible tab.
         newTabAnchor = CGRect(x: x + inset, y: splitRight.frame.minY, width: size, height: size)
@@ -148,6 +156,28 @@ final class WorkspaceTabBar: NSView {
         if let toolbar = superview as? WorkspacePaneTools { toolbar.mouseDown(with: event) }
         else if let pane { owner?.performPaneAction(.activate(pane)) }
         else { super.mouseDown(with: event) }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let delta = PaneTabViewport.wheelDelta(x: event.scrollingDeltaX, y: event.scrollingDeltaY,
+                                              shift: event.modifierFlags.contains(.shift))
+        guard delta != 0, !event.hasPreciseScrollingDeltas, event.phase.isEmpty, event.momentumPhase.isEmpty,
+              NSEvent.pressedMouseButtons == 0,
+              let window, let pane, let group = owner?.paneLayout.group(pane) else {
+            super.scrollWheel(with: event)
+            return
+        }
+        let location = event.window == nil ? window.convertPoint(fromScreen: event.locationInWindow)
+                                           : event.locationInWindow
+        let point = convert(location, from: nil)
+        let track = scrollIndicator.frame
+        guard bounds.contains(point), point.x >= track.minX, point.x < track.maxX,
+              viewport.scroll(in: group, forward: delta < 0) else {
+            super.scrollWheel(with: event)
+            return
+        }
+        positionTabs()
+        scrollIndicator.show(visible: viewport.visible, total: viewport.total)
     }
 
     override func swipe(with event: NSEvent) {
