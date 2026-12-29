@@ -37,6 +37,8 @@ final class ShortcutList: NSTableView {
         let action: ShortcutTable.Action
         if flags.isEmpty, [36, 49, 76].contains(event.keyCode) {
             action = .edit
+        } else if flags == .shift, [36, 76].contains(event.keyCode) {
+            action = owner.selected?.shortcut == nil ? .edit : .add
         } else if flags == .command, event.keyCode == 51 || event.keyCode == 117 {
             action = .remove
         } else if commandKey == "c" {
@@ -74,6 +76,7 @@ extension ShortcutTable {
             item.representedObject = Request(action: action, command: command)
             item.isEnabled = allows(action, for: command)
             if action == .edit { item.keyEquivalentModifierMask = [] }
+            if action == .add { item.keyEquivalentModifierMask = .shift }
         }
         add("복사", .copy, key: "c")
         add("명령 ID 복사", .copyID)
@@ -81,7 +84,7 @@ extension ShortcutTable {
         if center.isConfigurable(command.id) {
             menu.addItem(.separator())
             add(command.shortcut == nil ? "단축키 추가…" : "단축키 변경…", .edit, key: "\r")
-            if command.shortcut != nil { add("단축키 추가…", .add) }
+            if command.shortcut != nil { add("단축키 추가…", .add, key: "\r") }
             add("단축키 제거", .remove, key: "\u{8}")
             add("명령 기본값 복원", .reset)
             add("when 조건 변경…", .changeWhen)

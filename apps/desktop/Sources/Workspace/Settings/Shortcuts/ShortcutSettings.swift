@@ -121,7 +121,7 @@ final class ShortcutSettings: NSView {
             return
         }
         status.textColor = .padoSecondary
-        let hint = toolbar.recording ? "키 기록 중 · Esc로 종료" : "더블클릭하거나 Return을 눌러 변경"
+        let hint = toolbar.recording ? "키 기록 중 · Esc로 종료" : "더블클릭 또는 Return으로 변경 · ⇧Return으로 추가"
         status.stringValue = "\(table.items.count)개 항목   ·   \(hint)"
         status.toolTip = nil
     }

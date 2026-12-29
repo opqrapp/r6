@@ -26,7 +26,9 @@ func checkShortcutRuleEditor(_ owner: WorkspaceWindow, center: DesktopCommandCen
     precondition(page.handle(enter) && page.handle(alias) && page.handle(enter))
     let first = table.selected!
     precondition(first.id == id && first.shortcut == CommandShortcut("j"))
-    table.perform(.add, on: first)
+    let add = table.menu(for: first).item(withTitle: "단축키 추가…")
+    precondition(add?.keyEquivalent == "\r" && add?.keyEquivalentModifierMask == .shift)
+    precondition(page.handle(key(36, "\r", .shift)) && body.overlay != nil)
     precondition(page.handle(key(38, "j", [.command, .option])))
     precondition(page.handle(key(48, "\t", .shift)))
     let input = body.overlay!.condition.currentEditor() as! NSTextView

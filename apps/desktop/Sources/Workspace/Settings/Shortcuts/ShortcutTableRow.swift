@@ -4,7 +4,7 @@ final class ShortcutTableRow: NSTableRowView {
     private var hovering = false
     override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
     override var isSelected: Bool {
-        didSet { refreshButton() }
+        didSet { refreshButtons() }
     }
 
     override init(frame: NSRect) {
@@ -22,12 +22,12 @@ final class ShortcutTableRow: NSTableRowView {
 
     override func mouseEntered(with event: NSEvent) {
         hovering = true
-        refreshButton()
+        refreshButtons()
     }
 
     override func mouseExited(with event: NSEvent) {
         hovering = false
-        refreshButton()
+        refreshButtons()
     }
 
     func restoreHover() {
@@ -37,12 +37,12 @@ final class ShortcutTableRow: NSTableRowView {
         } else {
             hovering = false
         }
-        refreshButton()
+        refreshButtons()
     }
 
-    private func refreshButton() {
+    private func refreshButtons() {
         if numberOfColumns > 0, let cell = view(atColumn: 0) as? ShortcutEditCell {
-            cell.button.isHidden = !cell.button.isEnabled || (!isSelected && !hovering)
+            cell.showButtons(isSelected || hovering)
         }
         needsDisplay = true
     }
@@ -67,15 +67,21 @@ final class ShortcutTableRow: NSTableRowView {
 
 final class ShortcutEditCell: NSTableCellView {
     let button = ExplorerHeader.makeButton()
+    let addButton = ExplorerHeader.makeButton()
     private weak var owner: ShortcutTable?
     private var command: DesktopCommand?
 
     init() {
         super.init(frame: .zero)
-        button.target = self
+        for control in [button, addButton] {
+            control.target = self
+            control.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+            addSubview(control)
+        }
         button.action = #selector(edit)
-        button.symbolConfiguration = .init(pointSize: 13, weight: .medium)
-        addSubview(button)
+        addButton.action = #selector(add)
+        addButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+        addButton.toolTip = "단축키 추가 (⇧Return)"
     }
 
     required init?(coder: NSCoder) { nil }
@@ -88,16 +94,31 @@ final class ShortcutEditCell: NSTableCellView {
         button.toolTip = adding ? "단축키 추가 (Return)" : "단축키 변경 (Return)"
         button.setAccessibilityLabel(command.title + (adding ? " 단축키 추가" : " 단축키 변경"))
         button.isEnabled = owner.center.isConfigurable(command.id)
-        button.isHidden = true
+        addButton.setAccessibilityLabel(command.title + " 단축키 추가")
+        addButton.isEnabled = button.isEnabled && !adding
+        showButtons(false)
+        needsLayout = true
+    }
+
+    func showButtons(_ visible: Bool) {
+        button.isHidden = !visible || !button.isEnabled
+        addButton.isHidden = !visible || !addButton.isEnabled
     }
 
     override func layout() {
         super.layout()
-        button.frame = NSRect(x: bounds.midX - 14, y: bounds.midY - 12, width: 28, height: 24)
+        let width = floor(bounds.width / 2)
+        let x = addButton.isEnabled ? bounds.midX - width : bounds.midX - width / 2
+        button.frame = NSRect(x: x, y: bounds.midY - 12, width: width, height: 24)
+        addButton.frame = NSRect(x: bounds.midX, y: bounds.midY - 12, width: width, height: 24)
     }
 
     @objc private func edit() {
         if let command { owner?.editAfterClick(command) }
+    }
+
+    @objc private func add() {
+        if let command { owner?.editAfterClick(command, action: .add) }
     }
 }
 

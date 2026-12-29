@@ -61,7 +61,7 @@ final class ShortcutTable: NSView, NSTableViewDataSource, NSTableViewDelegate {
         list.target = self
         list.doubleAction = #selector(doubleClick)
         list.setAccessibilityLabel("키보드 단축키")
-        list.setAccessibilityHelp("화살표로 행을 선택하고 Return으로 단축키를 변경합니다. 조건은 행 메뉴에서 변경합니다.")
+        list.setAccessibilityHelp("화살표로 행을 선택하고 Return으로 단축키를 변경하거나 ⇧Return으로 추가합니다. 조건은 행 메뉴에서 변경합니다.")
         scroll.documentView = list
         addSubview(scroll)
         empty.textColor = .secondaryLabelColor
@@ -75,7 +75,7 @@ final class ShortcutTable: NSView, NSTableViewDataSource, NSTableViewDelegate {
         super.layout()
         scroll.frame = bounds.divided(atDistance: headerHeight, from: .minYEdge).remainder
         let width = scroll.contentSize.width
-        action.width = width < 650 ? 32 : 40
+        action.width = width < 650 ? 48 : 56
         shortcut.width = min(218, floor(width * 0.27))
         let conditionWidth = floor(width * 0.24)
         if condition.width != conditionWidth {
