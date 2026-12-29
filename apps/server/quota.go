@@ -141,6 +141,16 @@ func (s *server) countBytes(ctx context.Context, org string) (int64, error) {
 				return 0, errStorage
 			}
 			used += private
+			receipts, err := transferBytes(ctx, db)
+			if err != nil {
+				db.Close()
+				return 0, err
+			}
+			if receipts < 0 || receipts > maxOrganizationBytes-used {
+				db.Close()
+				return 0, errStorage
+			}
+			used += receipts
 			route, err := s.catalog.PublicRoute(ctx, id, false)
 			if err == nil {
 				_, err = publications.Prune(ctx, db, route == "")

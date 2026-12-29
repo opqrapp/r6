@@ -1,8 +1,14 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json/v2"
+	"errors"
+	"net/http"
+	"path/filepath"
 	"strings"
+	"sync"
 
 	guuid "github.com/google/uuid"
 
@@ -54,6 +60,50 @@ type transferBlock string
 
 func (e transferBlock) Error() string { return string(e) }
 
+func (s *server) transfer(w http.ResponseWriter, r *http.Request) {
+	var request transferRequest
+	if !readRequest(w, r, &request) {
+		return
+	}
+	source := r.PathValue("workspace")
+	if r.URL.RawQuery != "" || !request.valid(source) {
+		fault(w, errInvalid)
+		return
+	}
+	if !s.reserve(w, r) {
+		return
+	}
+	defer s.release()
+	s.transfers.Add(1)
+	defer s.transfers.Add(-1)
+	// A preview need not block other edits. Rebuild it exclusively at the
+	// final comparison, before consuming a grant or writing either stream.
+	var gate sync.Locker = &s.workspaceWrites
+	if request.Preview {
+		gate = s.workspaceWrites.RLocker()
+	}
+	gate.Lock()
+	if s.session(w, r) != current(r) {
+		gate.Unlock()
+		return
+	}
+	p := &transferPlan{
+		User: current(r), Request: request,
+		Result: transferResult{Names: map[string]string{}, IDs: map[string]string{}},
+	}
+	err := s.runTransfer(r, p)
+	gate.Unlock()
+	if blocked, ok := errors.AsType[transferBlock](err); ok {
+		fail(w, http.StatusConflict, blocked.Error())
+	} else if errors.Is(err, errConflict) {
+		fail(w, http.StatusConflict, "transfer-conflict")
+	} else if err != nil {
+		fault(w, err)
+	} else {
+		writeJSON(w, http.StatusOK, p.Result)
+	}
+}
+
 func (in transferRequest) valid(source string) bool {
 	if !uuid.MatchString(in.RequestID) || !uuid.MatchString(in.Destination) ||
 		source == in.Destination || !validID(in.Parent) || len(in.Entries) == 0 ||
@@ -75,6 +125,139 @@ func (in transferRequest) valid(source string) bool {
 		}
 	}
 	return true
+}
+
+func (s *server) runTransfer(r *http.Request, p *transferPlan) error {
+	ctx := r.Context()
+	in := p.Request
+	var err error
+	for _, pair := range []struct {
+		id     string
+		target *catalog.Workspace
+	}{{r.PathValue("workspace"), &p.Source}, {in.Destination, &p.Destination}} {
+		space, err := s.workspace(r, pair.id, true)
+		if err != nil {
+			return err
+		}
+		if space.DocumentID != "" || (!space.CanManage && (!space.Inherited || space.Role != "editor")) {
+			return errReadOnly
+		}
+		if !space.Published {
+			return transferBlock("transfer-unpublished")
+		}
+		*pair.target = space
+	}
+	if len(in.Private) > 0 {
+		if err := s.catalog.CheckPersonalOrganization(ctx, p.User, p.Source.OrganizationID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return errReadOnly
+			}
+			return err
+		}
+	}
+	p.SourceDB, err = existingDB(ctx, filepath.Join(s.root, p.Source.ID))
+	if err != nil {
+		return err
+	}
+	defer p.SourceDB.Close()
+	p.DestinationDB, err = existingDB(ctx, filepath.Join(s.root, p.Destination.ID))
+	if err != nil {
+		return err
+	}
+	defer p.DestinationDB.Close()
+	if !in.Preview && in.Approval == "" {
+		if done, err := p.receipt(ctx); done || err != nil {
+			return err
+		}
+	}
+	if err := s.checkTransfer(ctx, p); err != nil {
+		return err
+	}
+	if !in.Preview && in.Token != p.Result.Token {
+		return errConflict
+	}
+	if p.needsApproval {
+		if err := s.approveTransfer(ctx, p); err != nil {
+			return err
+		}
+	} else if in.Approval != "" {
+		return errInvalid
+	}
+	if in.Preview || in.Approval != "" {
+		return nil
+	}
+	return s.saveTransfer(ctx, p)
+}
+
+// The membership check must also catch a guest who can edit an entire space.
+// Bind the preview to identities and roles, not just to collaborator counts.
+func (s *server) checkTransfer(ctx context.Context, p *transferPlan) error {
+	source, err := s.catalog.Collaborators(ctx, p.Source.ID, "")
+	if err != nil {
+		return err
+	}
+	destination, err := s.catalog.Collaborators(ctx, p.Destination.ID, "")
+	if err != nil {
+		return err
+	}
+	for _, member := range source {
+		if member.Role != "owner" && !member.Inherited {
+			p.Result.SourceShared = true
+			break
+		}
+	}
+	p.needsApproval = !p.Source.CanManage && (p.Source.OrganizationID != p.Destination.OrganizationID ||
+		(p.Request.Move && p.Result.SourceShared))
+	for _, member := range destination {
+		if member.Role != "owner" && !member.Inherited {
+			return transferBlock("transfer-guest")
+		}
+	}
+	for _, check := range []struct {
+		db  *sql.DB
+		seq *int64
+	}{{p.SourceDB, p.Request.SourceSeq}, {p.DestinationDB, p.Request.DestinationSeq}} {
+		if check.seq == nil {
+			continue
+		}
+		var latest int64
+		if err := check.db.QueryRowContext(ctx, "SELECT max(seq) FROM events").Scan(&latest); err != nil {
+			return err
+		}
+		if latest != *check.seq {
+			return errConflict
+		}
+	}
+	if p.Request.Move {
+		if err := s.prunePublications(ctx, p.SourceDB, p.Source.OrganizationID, false); err != nil {
+			return err
+		}
+	}
+	if err := p.build(ctx); err != nil {
+		return err
+	}
+	// A new request UUID after approval does not change what was approved.
+	in := p.Request
+	in.Token, in.Approval, in.RequestID = "", "", ""
+	in.SourceSeq, in.DestinationSeq, in.Preview = nil, nil, false
+	basis := []any{p.User, p.Source, p.Destination, source, destination, in, p.Result.Names, p.pathVersions}
+	for _, id := range p.selected {
+		basis = append(basis, id, p.Entries[id].Base)
+	}
+	raw, err := json.Marshal(basis, json.Deterministic(true))
+	if err != nil {
+		return err
+	}
+	p.Result.Token = contentHash(raw)
+	// Leave room for an approval ID in AccountHTTP's two-MiB response.
+	response, err := json.Marshal(p.Result)
+	if err != nil {
+		return err
+	}
+	if len(response) > (2<<20)-256 {
+		return errTooLarge
+	}
+	return nil
 }
 
 // Stable IDs keep a preview and its retry aligned without a server-side draft.

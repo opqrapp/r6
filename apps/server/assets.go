@@ -145,11 +145,15 @@ func (s *server) storeAsset(w http.ResponseWriter, r *http.Request, ws catalog.W
 }
 
 func (s *server) download(w http.ResponseWriter, r *http.Request) {
+	// A transfer may be rolling back an attachment whose event failed.
+	s.workspaceWrites.RLock()
 	_, path := s.assetPath(w, r)
 	if path == "" {
+		s.workspaceWrites.RUnlock()
 		return
 	}
 	f, err := os.Open(path)
+	s.workspaceWrites.RUnlock()
 	if errors.Is(err, os.ErrNotExist) {
 		fail(w, http.StatusNotFound, "missing-asset")
 		return
