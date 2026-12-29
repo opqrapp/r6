@@ -65,6 +65,13 @@ func checkShortcutSearch() {
                                      when: "editorTextFocus && canEdit", isUserBinding: true)
     precondition(matches("@source:user editorTextFocus", conditional, user: true))
     precondition(!matches("@source:user editorTextFocus", plain))
+    let sidebar = DesktopCommand(id: conditional.id, title: conditional.title, shortcut: conditional.shortcut,
+                                 when: "sideBarFocus", isUserBinding: true)
+    let rows = [plain, sidebar, conditional]
+    precondition(ShortcutSearch.selectedRow(in: rows, previous: plain, restoring: conditional) == 2)
+    precondition(ShortcutSearch.selectedRow(in: [sidebar], previous: conditional, restoring: conditional) == nil)
+    precondition(ShortcutSearch.selectedRow(in: [sidebar], previous: conditional, restoring: nil) == 0)
+    precondition(ShortcutSearch.selectedRow(in: rows, previous: nil, restoring: nil) == nil)
     checkShortcutNames()
     let tied = DesktopCommand(id: "test.tie", title: plain.title, shortcut: CommandShortcut("e"),
                               category: plain.category)

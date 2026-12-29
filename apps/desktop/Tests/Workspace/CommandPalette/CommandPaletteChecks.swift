@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-func checkCommandPalette(_ documents: AuthDocumentController) throws {
+func checkCommandPalette(_ documents: AuthDocumentController) async throws {
     let suite = "r6.test.palette." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -60,19 +60,28 @@ func checkCommandPalette(_ documents: AuthDocumentController) throws {
         return palette
     }
 
-    checkShortcutSettings(owner, center: center)
-    checkShortcutRuleEditor(owner, center: center)
+    try await checkShortcutSettings(owner, center: center)
+    try await checkShortcutRuleEditor(owner, center: center)
     let shortcuts = try open("키보드 단축키 보기")
     precondition(shortcuts.results.selection?.command.id == DesktopCommand.keyboardShortcuts.id)
     precondition(shortcuts.results.selection?.command.shortcut == CommandShortcut("/"))
     shortcuts.chooseSelection()
-    precondition(owner.commandPalette == nil && owner.shortcutEditor != nil)
-    owner.shortcutEditor?.close()
+    try await waitForShortcutSheet(owner, attached: true)
+    let sheet = owner.shortcutEditor!
+    precondition(owner.commandPalette == nil && sheet.firstResponder === sheet.settings.toolbar.search.currentEditor())
+    let newDocument = menus.main.commandItems.first { $0.identifier?.rawValue == "file.newDocumentHere" }!
+    precondition(!workspace.validateMenuItem(newDocument))
+    sheet.closePaneOrWindow(nil)
+    try await waitForShortcutSheet(owner, attached: false)
     precondition(window.firstResponder === editor && editor.selectedRange() == selection)
     let configure = try open("pane.splitRight")
     configure.results.selection?.configure.performClick(nil)
-    precondition(owner.commandPalette == nil && owner.shortcutEditor?.settings.table.selectedID == "pane.splitRight")
-    owner.shortcutEditor?.close()
+    try await waitForShortcutSheet(owner, attached: true)
+    let configured = owner.shortcutEditor!
+    precondition(owner.commandPalette == nil && configured.settings.table.selectedID == "pane.splitRight")
+    precondition(configured.firstResponder === configured.settings.table.list)
+    precondition(configured.handle(configured.shortcutKey(53, "\u{1b}")))
+    try await waitForShortcutSheet(owner, attached: false)
     precondition(window.firstResponder === editor && owner.paneLayout.groups.count == 1)
 
     let palette = try open()
@@ -123,6 +132,15 @@ func checkCommandPalette(_ documents: AuthDocumentController) throws {
     field.setSelectedRange(NSRange(location: 1, length: 0))
     let fromField = try open()
     fromField.cancel()
+    precondition(window.firstResponder === field && field.selectedRange() == NSRange(location: 1, length: 0))
+    owner.showKeybindingsJSON(nil)
+    try await waitForShortcutSheet(owner, attached: true)
+    let jsonSheet = owner.shortcutEditor!
+    precondition(jsonSheet.firstResponder === jsonSheet.settings.jsonEditor?.input)
+    jsonSheet.requestClose()
+    precondition(jsonSheet.settings.jsonEditor == nil && window.attachedSheet === jsonSheet)
+    jsonSheet.requestClose()
+    try await waitForShortcutSheet(owner, attached: false)
     precondition(window.firstResponder === field && field.selectedRange() == NSRange(location: 1, length: 0))
     field.setMarkedText("영", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
     owner.openCommandPalette(using: center)

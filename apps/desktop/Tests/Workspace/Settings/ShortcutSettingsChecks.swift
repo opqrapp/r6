@@ -1,39 +1,67 @@
 import AppKit
 
 @MainActor
-func checkShortcutSettings(_ owner: WorkspaceWindow, center: DesktopCommandCenter) {
+func waitForShortcutSheet(_ owner: WorkspaceWindow, attached: Bool) async throws {
     let window = owner.window!
-    func event(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+    try await eventuallyShared(attached ? "단축키 시트 열기" : "단축키 시트 닫기") {
+        // The checks run a main run loop without NSApplication.run().
+        if let event = NSApp.nextEvent(matching: .appKitDefined, until: .distantPast, inMode: .default, dequeue: true) {
+            NSApp.sendEvent(event)
+        }
+        if attached {
+            guard let sheet = owner.shortcutEditor else { return false }
+            return window.attachedSheet === sheet && sheet.sheetParent === window && sheet.isKeyWindow
+        }
+        return owner.shortcutEditor == nil && window.attachedSheet == nil && window.isKeyWindow
+    }
+}
+
+extension NSWindow {
+    func shortcutKey(_ code: UInt16, _ text: String, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
         NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-                         windowNumber: window.windowNumber, context: nil, characters: text,
+                         windowNumber: windowNumber, context: nil, characters: text,
                          charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
     }
-    let escape = event(53, "\u{1b}")
-    let enter = event(36, "\r")
-    let prefix = event(38, "j", .command)
-    let second = event(1, "s", .command)
+}
+
+@MainActor
+func checkShortcutSettings(_ owner: WorkspaceWindow, center: DesktopCommandCenter) async throws {
+    let window = owner.window!
     let binding = CommandShortcut(first: CommandStroke("j"), second: CommandStroke("s"))
     let id = CompletedRowsCommands.toggle.id
     let editor = owner.editor!
     let selection = editor.selectedRange()
     owner.openKeyboardShortcuts(using: center)
+    try await waitForShortcutSheet(owner, attached: true)
     let page = owner.shortcutEditor!
+    let escape = page.shortcutKey(53, "\u{1b}")
+    let enter = page.shortcutKey(36, "\r")
+    let prefix = page.shortcutKey(38, "j", .command)
+    let second = page.shortcutKey(1, "s", .command)
     let panel = page.settings
     let table = panel.table
     let bar = panel.toolbar
     let input = bar.search.currentEditor() as! NSTextView
-    precondition(window.firstResponder === input && !owner.canShowCommandPalette)
+    precondition(page.firstResponder === input && !owner.canShowCommandPalette)
+    precondition(!page.handle(window.shortcutKey(13, "w", .command)))
+    owner.openKeyboardShortcuts(using: center, commandID: id)
+    owner.showKeybindingsJSON(nil)
+    precondition(owner.shortcutEditor === page && window.sheets.count == 1 && panel.jsonEditor == nil)
+    precondition(bar.query.isEmpty && !center.perform("pane.splitRight", in: owner))
     input.insertText("댓글", replacementRange: input.selectedRange())
     let comment = table.items.first { $0.id == CommentCommands.add.id }!
     let here = NSRange(location: NSNotFound, length: 0)
     input.setMarkedText("추", selectedRange: NSRange(location: 1, length: 0), replacementRange: here)
     precondition(!bar.control(bar.search, textView: input, doCommandBy: #selector(NSResponder.insertNewline(_:))))
+    precondition(!page.handle(escape) && input.hasMarkedText())
     panel.edit(comment)
-    precondition(window.firstResponder === input && panel.overlay == nil)
+    page.requestClose()
+    precondition(page.firstResponder === input && input.hasMarkedText() && panel.bindingEditor == nil)
     input.insertText(" 추가", replacementRange: input.markedRange())
+    precondition(page.handle(escape) && bar.query.isEmpty && window.attachedSheet === page)
 
-    precondition(page.handle(event(40, "k", [.command, .option])) && bar.recording)
-    precondition(page.handle(event(8, "c", .command)))
+    precondition(page.handle(page.shortcutKey(40, "k", [.command, .option])) && bar.recording)
+    precondition(page.handle(page.shortcutKey(8, "c", .command)))
     precondition(bar.query == "\"cmd+c\"" && table.items.count == 1)
     precondition(page.handle(escape) && !bar.recording)
     table.focusSelection()
@@ -48,47 +76,65 @@ func checkShortcutSettings(_ owner: WorkspaceWindow, center: DesktopCommandCente
     precondition(!cell.button.isHidden && !cell.addButton.isHidden)
     cell.showButtons(false)
     precondition(cell.button.isHidden && cell.addButton.isHidden)
-    precondition(page.handle(enter) && panel.overlay == nil)
-    precondition(page.handle(event(36, "\r", .shift)) && panel.overlay == nil)
-    precondition(page.handle(event(3, "f", .command)) && window.firstResponder === input)
+    precondition(page.handle(enter) && panel.bindingEditor == nil)
+    precondition(page.handle(page.shortcutKey(36, "\r", .shift)) && panel.bindingEditor == nil)
+    precondition(page.handle(page.shortcutKey(3, "f", .command)) && page.firstResponder === input)
 
     bar.filter("@command:" + id)
     input.doCommand(by: #selector(NSResponder.moveDown(_:)))
-    precondition(window.firstResponder === table.list && table.selectedID == id)
+    precondition(page.firstResponder === table.list && table.selectedID == id)
     precondition(page.handle(enter))
-    let conflict = panel.overlay!
+    let conflict = panel.bindingEditor!
+    precondition(table.isHiddenOrHasHiddenAncestor && page.firstResponder === conflict.recorder)
+    precondition(page.handle(page.shortcutKey(13, "w", .command)) && conflict.proposed == CommandShortcut("w"))
+    precondition(page.handle(escape) && conflict.proposed == nil && panel.bindingEditor === conflict)
     precondition(page.handle(second) && page.handle(enter))
     precondition(!center.isCustomized(id) && conflict.message.textColor == .systemRed && !conflict.existing.isHidden)
     conflict.existing.performClick(nil)
-    precondition(panel.overlay == nil && bar.query == "\"cmd+s\"" && table.selected?.shortcut == CommandShortcut("s"))
+    precondition(panel.bindingEditor == nil && bar.query == "\"cmd+s\"" && table.selected?.shortcut == CommandShortcut("s"))
 
     bar.filter("@command:" + id)
     table.perform(.edit, on: table.items[0])
-    precondition(page.handle(prefix) && page.handle(escape) && panel.overlay?.proposed == nil)
-    precondition(page.handle(escape) && panel.overlay == nil && window.firstResponder === table.list)
-    precondition(page.handle(event(49, " ")) && page.handle(prefix) && page.handle(second))
-    precondition(panel.overlay?.proposed == binding && !center.isCustomized(id))
-    precondition(page.handle(enter) && panel.overlay == nil && table.selected?.shortcut == binding)
+    precondition(page.handle(prefix) && page.handle(escape) && panel.bindingEditor?.proposed == nil)
+    precondition(page.handle(escape) && panel.bindingEditor == nil && page.firstResponder === table.list)
+    precondition(!table.isHiddenOrHasHiddenAncestor && bar.query == "@command:" + id)
+    precondition(page.handle(page.shortcutKey(49, " ")) && page.handle(prefix) && page.handle(second))
+    precondition(panel.bindingEditor?.proposed == binding && !center.isCustomized(id))
+    precondition(page.handle(enter) && panel.bindingEditor == nil && table.selected?.shortcut == binding)
     table.perform(.showSame, on: table.selected!)
     precondition(bar.query == "\"cmd+j cmd+s\"" && table.items.count == 1)
     bar.filter("@source:user")
     precondition(table.items.contains { $0.id == id })
     bar.filter("@command:" + id)
     table.focusSelection()
-    precondition(page.handle(event(51, "\u{7f}", .command)) && table.selected?.shortcut == nil)
+    precondition(page.handle(page.shortcutKey(51, "\u{7f}", .command)) && table.selected?.shortcut == nil)
     cell.show(table.selected!, in: table)
     cell.showButtons(true)
     precondition(!cell.button.isHidden && cell.addButton.isHidden)
     table.perform(.edit, on: table.selected!)
     precondition(page.handle(prefix) && center.setShortcut(binding, for: id) == nil)
-    precondition(page.handle(enter) && panel.overlay?.message.textColor == .systemRed)
+    precondition(page.handle(enter) && panel.bindingEditor?.message.textColor == .systemRed)
     precondition(page.handle(escape) && page.handle(escape))
-    precondition(table.selected?.shortcut == binding)
-    table.perform(.reset, on: table.selected!)
+    precondition(table.selected == nil && page.firstResponder === bar.search.currentEditor())
+    precondition(table.items.count == 1 && table.items[0].shortcut == binding)
+    table.perform(.reset, on: table.items[0])
     precondition(!center.isCustomized(id))
-    page.close()
+    precondition(page.handle(page.shortcutKey(13, "w", .command)))
+    try await waitForShortcutSheet(owner, attached: false)
     precondition(window.firstResponder === editor && editor.selectedRange() == selection)
 
+    checkShortcutChord(owner, center: center, binding: binding)
+}
+
+@MainActor
+private func checkShortcutChord(_ owner: WorkspaceWindow, center: DesktopCommandCenter, binding: CommandShortcut) {
+    let window = owner.window!
+    let editor = owner.editor!
+    let selection = editor.selectedRange()
+    let id = CompletedRowsCommands.toggle.id
+    let prefix = window.shortcutKey(38, "j", .command)
+    let second = window.shortcutKey(1, "s", .command)
+    let escape = window.shortcutKey(53, "\u{1b}")
     let chord = owner.commandChord
     func send(_ key: NSEvent) -> Bool { chord.handle(key, in: owner, using: center) }
     let original = editor.hidesCompletedRows

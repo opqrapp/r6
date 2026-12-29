@@ -33,7 +33,7 @@ func checkWorkspaceNavigationWindow(_ documents: AuthDocumentController) async t
         }
         defer { NSApp.setActivationPolicy(activation) }
         NSApp.finishLaunching()
-        try checkCommandPalette(documents)
+        try await checkCommandPalette(documents)
         try await checkFindPanel(directory)
         try await checkDetachedFindPanel(directory)
     }
