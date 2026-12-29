@@ -114,7 +114,8 @@ final class AuthSession {
         try Task.checkCancellation()
         let userID = credentials.userID
         guard credentials.expiresAt > Date() else { throw AccountError.authentication }
-        var next = AccountAPI(server: server, userID: userID, sessionToken: credentials.sessionToken)
+        var next = AccountAPI(server: server, userID: userID, sessionToken: credentials.sessionToken,
+                              googleProfile: credentials.googleProfile)
         guard lockedUserID == nil || lockedUserID == userID else {
             Task { try? await next.logout() }
             throw AccountError.differentUser
@@ -151,14 +152,17 @@ final class AuthSession {
     }
 
     private func refresh(_ api: AccountAPI, account: AccountProfile) async throws {
-        guard self.api == api else { throw CancellationError() }
+        guard let current = self.api, current == api else { throw CancellationError() }
+        guard account.userID == current.userID else { throw AccountError.invalid }
         isOffline = false
         guard profile != account else { return }
         profile = account
         guard !usesLocalAccount else { return }
         // Never restore a stale membership snapshot if persisting the new one fails.
         UserDefaults.standard.removeObject(forKey: recentUserKey)
-        let credentials = AccountCredentials(userID: api.userID, sessionToken: api.sessionToken, expiresAt: expiresAt)
+        // Membership refreshes do not include the Google profile returned at sign-in.
+        let credentials = AccountCredentials(userID: current.userID, sessionToken: current.sessionToken,
+                                             expiresAt: expiresAt, googleProfile: current.googleProfile)
         try await keychain.save(SavedAccount(credentials: credentials, profile: account))
         guard self.api == api else { throw CancellationError() }
         UserDefaults.standard.set(api.userID, forKey: recentUserKey)

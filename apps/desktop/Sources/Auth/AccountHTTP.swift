@@ -98,6 +98,22 @@ enum AccountHTTP {
         case 200...299, 503, 507: break
         default: throw AccountError.rejected(http.statusCode)
         }
+        let data = try await read(bytes, response: response)
+        if http.statusCode >= 400 { throw serverError(status: http.statusCode, data: data) }
+        return data
+    }
+
+    // The image host never receives the app session or worktree headers.
+    static func photo(_ picture: GoogleProfilePicture) async throws -> Data {
+        let request = URLRequest(url: picture.url, timeoutInterval: 8)
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.value(forHTTPHeaderField: "Content-Type")?.lowercased().hasPrefix("image/") == true
+        else { throw AccountError.invalid }
+        return try await read(bytes, response: response)
+    }
+
+    private static func read(_ bytes: URLSession.AsyncBytes, response: URLResponse) async throws -> Data {
         guard response.expectedContentLength <= limit else { throw AccountError.size }
         var data = Data()
         for try await byte in bytes {
@@ -105,7 +121,6 @@ enum AccountHTTP {
             data.append(byte)
         }
         try Task.checkCancellation()
-        if http.statusCode >= 400 { throw serverError(status: http.statusCode, data: data) }
         return data
     }
 }

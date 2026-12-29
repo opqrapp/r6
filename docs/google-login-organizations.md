@@ -90,7 +90,8 @@ macOS 앱과 Go 동기화 서버 · 설계 기준 커밋 `cc4921e`
 
 ### Google과 r6 세션
 
-- dev·beta·prod의 Google 프로젝트와 Desktop OAuth 클라이언트를 분리한다. 외부 가입을 받는 채널은 External 공개 상태, 동의 화면과 홈페이지·개인정보처리방침, 필요한 브랜드 검증을 확인한다. `openid email`만 요청한다. [Google 운영 준비](https://developers.google.com/identity/protocols/oauth2/production-readiness/policy-compliance)와 [브랜드 설정](https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification)을 따른다.
+- dev·beta·prod의 Google 프로젝트와 Desktop OAuth 클라이언트를 분리한다. 외부 가입을 받는 채널은 External 공개 상태, 동의 화면과 홈페이지·개인정보처리방침, 필요한 브랜드 검증을 확인한다. 데스크톱 앱은 `openid email profile`을 요청한다. [Google 운영 준비](https://developers.google.com/identity/protocols/oauth2/production-readiness/policy-compliance)와 [브랜드 설정](https://developers.google.com/identity/protocols/oauth2/production-readiness/brand-verification)을 따른다.
+- 서버는 검증한 ID 토큰에 [이름과 사진 주소](https://developers.google.com/identity/openid-connect/openid-connect)가 있으면 로그인 응답의 `googleProfile`에 담는다. 두 값은 계정 식별과 권한 검사에 사용하지 않으며 서버 DB에 저장하지 않는다. 맥앱은 키체인의 해당 세션에 함께 보관한다. 사진은 Google 이미지 호스트에서 앱 인증 정보 없이 내려받아 메모리에만 보관한다. 사진을 표시할 수 없으면 표시 이름의 첫 글자를 쓴다.
 - 현재 [Swift 직접 빌드](../script/desktop/build.sh)에 맞춰 [Desktop OAuth](https://developers.google.com/identity/protocols/oauth2/native-app)와 [네이티브 앱 권고](https://www.rfc-editor.org/rfc/rfc8252.html)를 적용한다. 앱이 임시 루프백 포트를 먼저 확보하고 매번 새 `state`와 PKCE S256 값을 만든다. 서버는 허용한 루프백 주소·경로와 포트, challenge, nonce, 만료를 일회용 시도에 연결한다.
 - 앱은 시스템 브라우저에서 Google 계정을 선택하게 하고, 콜백 경로와 `state`를 확인한 뒤 코드와 verifier를 서버에 보낸다. 성공·취소·시간 초과 시 리스너를 닫는다. 서버는 verifier와 저장된 challenge가 일치할 때만 시도를 원자적으로 한 번 소비하고 같은 반환 주소로 코드를 교환한다. 응답을 잃으면 새 로그인 시도를 시작한다.
 - `apps/server/internal/auth/`에서 검증된 Go OIDC 라이브러리로 서명, 발급자, 해당 채널의 대상 클라이언트, 만료, nonce, `sub`를 검증한다. [Google 계정 식별 규칙](https://developers.google.com/identity/openid-connect/openid-connect)에 따라 이메일 변경으로 사용자가 중복 생성되지 않게 한다. Google 통신은 DB 쓰기 트랜잭션 밖에서 처리하고 발급받은 Google 토큰은 저장하지 않는다.

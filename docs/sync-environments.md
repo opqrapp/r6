@@ -23,7 +23,7 @@
 
 추가 워크트리의 로컬 편집용 앱을 제외한 모든 앱에서 Google 로그인이 필요합니다. 로그인 성공 시 파도파도의 기기 세션을 발급합니다. 처음 가입하면 개인 조직과 멤버십을 만듭니다. 로그인 후 개인 조직의 기본 워크스페이스를 바로 열고 처음 쓰는 계정에는 빈 문서를 준비합니다. 로그인만으로 기존 Mac의 자료를 서버에 올리지 않습니다. [앱 사용법](../apps/desktop/README.md)과 [서버 API](../apps/server/README.md#http-계약)를 참고하세요.
 
-- Google 프로젝트와 **Desktop app** OAuth 클라이언트를 dev·beta·prod별로 구분합니다. `openid email`만 요청합니다. 모든 Google 계정으로 가입할 수 있게 하려면 베타와 운영의 대상 사용자를 외부로 설정하고 [공개 전 준비 사항](https://developers.google.com/identity/protocols/oauth2/production-readiness/policy-compliance)을 확인하세요. 테스트 상태에서는 Google이 허용한 계정만 로그인할 수 있습니다.
+- Google 프로젝트와 **Desktop app** OAuth 클라이언트를 dev·beta·prod별로 구분합니다. 맥앱은 로그인을 위해 `openid email`을, 사용자 이름과 사진 표시를 위해 `profile`을 요청합니다. 모든 Google 계정으로 가입할 수 있게 하려면 베타와 운영의 대상 사용자를 외부로 설정하고 [공개 전 준비 사항](https://developers.google.com/identity/protocols/oauth2/production-readiness/policy-compliance)을 확인하세요. 테스트 상태에서는 Google이 허용한 계정만 로그인할 수 있습니다.
 - 개발용 Desktop OAuth JSON은 Mac의 `~/.config/r6/google-oauth-dev.json`에 두고 소유자만 읽도록 설정합니다. 저장소·앱 번들·로그·백업에는 넣지 않습니다. 원본 체크아웃에서는 `./script/server.sh dev run`으로 시작하고 Control-C로 종료합니다.
 - 각 VM에는 해당 채널의 Desktop OAuth JSON을 `/etc/r6-google-oauth.json`에 별도로 설치합니다. 소유자는 root, 모드는 0600입니다. [서비스](../apps/server/deploy/r6-sync.service)는 systemd의 `LoadCredential`로 이 파일을 읽습니다. Google 로그인 코드를 교환하는 동안 서버가 Google에 HTTPS로 접속할 수 있어야 합니다.
 

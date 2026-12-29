@@ -2,10 +2,16 @@ import AppKit
 import CryptoKit
 import Security
 
+struct GoogleProfile: Codable, Equatable, Sendable {
+    let name: String?
+    let picture: String?
+}
+
 struct AccountCredentials: Codable, Sendable {
     let userID: String
     let sessionToken: String
     let expiresAt: Date
+    let googleProfile: GoogleProfile?
 }
 
 struct GoogleLogin {
@@ -48,7 +54,7 @@ struct GoogleLogin {
             URLQueryItem(name: "client_id", value: attempt.clientID),
             URLQueryItem(name: "redirect_uri", value: redirectURI),
             URLQueryItem(name: "response_type", value: "code"),
-            URLQueryItem(name: "scope", value: "openid email"),
+            URLQueryItem(name: "scope", value: "openid email profile"),
             URLQueryItem(name: "prompt", value: "select_account"),
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "nonce", value: attempt.nonce),
