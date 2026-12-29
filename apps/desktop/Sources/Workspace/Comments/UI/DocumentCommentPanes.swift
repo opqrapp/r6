@@ -11,7 +11,7 @@ final class DocumentCommentPanes {
     struct Reading {
         let document: String
         var thread: String?
-        var newAnchor: CommentAnchor?
+        var composing: CommentScreen?
         var inboxMessage: String?
     }
 
@@ -32,16 +32,16 @@ final class DocumentCommentPanes {
         if let id = reading.thread, threads.contains(where: { $0.id == id && $0.documentID == drafts.document }) {
             panel.inboxMessage = reading.inboxMessage
             drafts.show(.thread(id))
-        } else if let anchor = reading.newAnchor, owner.canComment {
-            drafts.show(.new(anchor))
+        } else if let composing = reading.composing, owner.canComment {
+            drafts.show(composing)
         }
     }
 
     func remember(_ tab: UUID?, panel: CommentPanel, screen: CommentScreen) {
         guard let tab, !panel.isHidden, !panel.isPopup else { return }
         expanded[tab]?.thread = screen.threadID
-        if case .new(let anchor) = screen { expanded[tab]?.newAnchor = anchor }
-        else { expanded[tab]?.newAnchor = nil }
+        if case .new = screen { expanded[tab]?.composing = screen }
+        else { expanded[tab]?.composing = nil }
         expanded[tab]?.inboxMessage = panel.inboxMessage
     }
 
@@ -81,11 +81,13 @@ final class DocumentCommentPanes {
             let source = content.space === owner.space ? threads : content.space.sync.commentThreads
             let here = source.filter { $0.documentID == document }
             var anchors = [String: CommentAnchor]()
-            for thread in here where !thread.resolved && !thread.deleted { anchors[thread.id] = thread.anchor }
+            for thread in here where !thread.resolved && !thread.deleted {
+                anchors[thread.id] = thread.anchor.displayAnchor
+            }
             let draft = drafts.hasDraft(workspace: content.space.store.id, document: document)
             tile.showComments(count: anchors.count, expanded: expanded[id] != nil, draft: draft)
             let focused = id == selected && id == active
-            if focused, case .new(let anchor) = screen { anchors["draft"] = anchor }
+            if focused, case .new(let anchor, _) = screen { anchors["draft"] = anchor.displayAnchor }
             content.editor.setCommentHighlights(anchors, active: focused ? screen.threadID ?? "draft" : nil)
             guard expanded[id] != nil else { continue }
             let host = tile.commentHost

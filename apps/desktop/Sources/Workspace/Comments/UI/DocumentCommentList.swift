@@ -132,8 +132,11 @@ struct DocumentCommentList {
                 items.append(rows.unsentDraft(draft.body, editing: draft.editing))
             }
         }
-        for (anchor, body) in drafts.newComments {
-            items.append(rows.draft(anchor, body: body) { [weak owner] in owner?.commentUI.resume(anchor) })
+        for (anchor, agent, body) in drafts.newComments {
+            let preview = agent.map { $0.token + " " + body } ?? body
+            items.append(rows.draft(anchor, body: preview) { [weak owner] in
+                owner?.commentUI.resume(anchor, agent: agent)
+            })
         }
     }
 }

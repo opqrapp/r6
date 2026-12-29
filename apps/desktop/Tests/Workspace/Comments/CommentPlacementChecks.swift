@@ -5,6 +5,7 @@ func checkCommentPlacement() throws {
     checkDiscussionReading()
     checkCommentComposerLayout()
     checkCommentMarginPlacement()
+    checkPromptPlacement()
     let body = NSRect(x: 0, y: 0, width: 780, height: 620)
     let short = NSRect(x: 92, y: 540, width: 120, height: 24)
     let line = NSRect(x: 42, y: 540, width: 262, height: 24)
@@ -50,6 +51,34 @@ func checkCommentPlacement() throws {
     try checkFlatDiscussions()
     try checkCommentTracking()
     print("댓글 팝업 위치, 창 크기, 스크롤 추적, 바깥 클릭과 Esc 검사 통과")
+}
+
+@MainActor
+private func checkPromptPlacement() {
+    // A narrow split can start midway across the detail view.
+    let pane = NSRect(x: 461, y: 76, width: 260, height: 360)
+    let row = NSRect(x: 470, y: 261, width: 236, height: 116)
+    let tag = NSRect(x: 583, y: 320, width: 60, height: 22)
+    func prompt(_ area: NSRect, _ row: NSRect, _ tag: NSRect, height: CGFloat = 132) -> NSRect {
+        CommentPlacement.frame(in: area, target: tag, selection: tag, line: row,
+                               height: height, compactMinimum: 88, promptRow: row)
+    }
+    let below = prompt(pane, row, tag)
+    precondition(pane.contains(below) && below.maxY < row.minY && below.height == 132)
+    precondition(below.width == CommentPlacement.width(in: pane) && below.minX > pane.minX)
+    let bottom = row.offsetBy(dx: 0, dy: -170)
+    let above = prompt(pane, bottom, tag.offsetBy(dx: 0, dy: -170))
+    precondition(pane.contains(above) && above.minY > bottom.maxY)
+    let wide = NSRect(x: 430, y: 76, width: 720, height: 360)
+    let aligned = prompt(wide, row, tag)
+    precondition(aligned.minX == tag.minX && aligned.maxY < row.minY)
+    let long = prompt(pane, row, tag, height: 223)
+    precondition((88..<223).contains(long.height) && long.maxY < row.minY)
+    let wrapped = prompt(pane, pane, tag)
+    precondition(!wrapped.isEmpty && !wrapped.intersects(tag))
+    let short = pane.insetBy(dx: 0, dy: 110)
+    let middle = NSRect(x: 490, y: short.midY - 11, width: 72, height: 22)
+    precondition(prompt(short, middle, middle).isEmpty)
 }
 
 @MainActor
@@ -224,7 +253,7 @@ private func checkCommentTracking() throws {
         owner.toggleComments(nil)
         layout()
     }
-    guard case .new(let quote) = ui.screen, quote.segments.count == 24,
+    guard case .new(let quote, nil) = ui.screen, quote.segments.count == 24,
           let citation = commentLabel(in: document, lines: 4, text: quote.quote) else { throw SyncFailure.invalid }
     let citationFits = fitsPreview(citation)
     input.insertText(multiline, replacementRange: NSRange(location: NSNotFound, length: 0))

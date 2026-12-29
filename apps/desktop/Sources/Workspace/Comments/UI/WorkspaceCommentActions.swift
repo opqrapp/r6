@@ -1,5 +1,12 @@
 import AppKit
 
+extension CommentController {
+    func compose() {
+        guard let anchor else { NSSound.beep(); return }
+        resume(anchor)
+    }
+}
+
 extension WorkspaceWindow {
     var canComment: Bool { current?.isPrivateTab != true && canEdit && syncUI.comments.canPost }
     var canAddComment: Bool { window?.firstResponder === editor && commentUI.anchor != nil }
@@ -50,8 +57,9 @@ extension WorkspaceWindow {
         } catch { showError(error) }
     }
 
-    func submitComment(_ draft: CommentDraft, for screen: CommentScreen, document: String, changed: Bool) throws -> String {
+    func submitComment(_ input: CommentDraft, for screen: CommentScreen, document: String, changed: Bool) throws -> String {
         let comments = syncUI.comments
+        let draft = try screen.submission(input, members: comments.members(for: document))
         let body = draft.body.trimmingCharacters(in: .whitespacesAndNewlines)
         let agents = try draft.selectedAgents()
         if agents != nil, editor?.hasMarkedText() == true {
@@ -60,10 +68,15 @@ extension WorkspaceWindow {
         let id: String
         switch screen {
         case .list: throw WorkspaceIssue("토의를 선택하세요.")
-        case .new(let anchor):
-            try saveCurrent()
-            guard editor?.hasCommentTarget(anchor, requireAll: true) == true else {
-                throw WorkspaceIssue("원문이 바뀌어 위치를 찾지 못했습니다. 본문에서 다시 선택해 주세요.")
+        case .new(let anchor, let agent):
+            try saveCommentTarget(anchor)
+            if agent != nil {
+                // A normal comment may follow an edited quote. An AI request needs the exact approved row.
+                guard let editor, let workspace = editor.workspace,
+                      let target = editor.commentHighlights.target(for: anchor, in: editor),
+                      workspace.commentText(editor.outline.rows[target.row]).utf8.elementsEqual(anchor.quote.utf8) else {
+                    throw WorkspaceIssue("행이 바뀌었습니다. 본문에서 다시 요청하세요.")
+                }
             }
             id = try comments.add(documentID: document, anchor: anchor, body: body,
                                   mentions: draft.mentions, mentionRanges: draft.submittedRanges, agentRevisions: agents)

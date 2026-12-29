@@ -24,6 +24,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     private var lastHeight: CGFloat = 0
     private var lastCompact: CGFloat?
     private var editing = false
+    private(set) var agent: CommentMention?
     private var directory: [CommentMember]?
     private var userID = ""
     var onSubmit: (() -> Void)?
@@ -146,7 +147,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         placeholder.isHidden = preview || !input.string.isEmpty
         scope.isHidden = !focused
         send.isHidden = !focused
-        mention.isHidden = !focused || local
+        mention.isHidden = !focused || local || agent != nil
         needsDisplay = true
         needsLayout = true
         let height = preferredHeight
@@ -194,8 +195,9 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         outline.stroke()
     }
 
-    func restore(_ draft: CommentDraft, reply: Bool, editing: Bool = false) {
+    func restore(_ draft: CommentDraft, reply: Bool, editing: Bool = false, agent: CommentMention? = nil) {
         if input.hasMarkedText() { input.unmarkText() }
+        self.agent = agent
         self.editing = editing
         replying = reply && !editing
         input.string = draft.body
@@ -214,6 +216,11 @@ final class CommentComposer: NSView, NSTextViewDelegate {
         placeholder.stringValue = editing ? "댓글 수정…" : "댓글…"
         input.setAccessibilityLabel(editing ? "댓글 수정" : (reply ? "토의에 댓글 남기기" : "새 댓글"))
         send.toolTip = editing ? "수정 저장 (Return)" : "전송 (Return)"
+        if let agent {
+            placeholder.stringValue = "지시문 입력…"
+            input.setAccessibilityLabel("\(agent.token)에게 요청할 내용")
+            send.toolTip = "요청 보내기 (Return)"
+        }
         send.image = NSImage(systemSymbolName: editing ? "checkmark.circle.fill" : "arrow.up.circle.fill",
                              accessibilityDescription: nil)
         send.setAccessibilityLabel(send.toolTip)
@@ -248,13 +255,16 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     private func updateButtons() {
         let body = input.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let tooLarge = body.utf8.count > 16 << 10
+        let error = agent?.instructionError(body, members: local ? [] : directory ?? [])
         let mentionsAgent = !tooLarge && chosen.contains { $0.member.isAgent }
             && draft.recipients.contains { $0.member.isAgent }
         // A partially typed name isn't a mention until a member has been chosen.
-        send.isEnabled = !body.isEmpty && !tooLarge && query == nil
+        send.isEnabled = !body.isEmpty && !tooLarge && query == nil && error == nil
         textWidth = input.singleLineWidth
-        hint.textColor = tooLarge ? .systemRed : .secondaryLabelColor
-        if tooLarge { hint.stringValue = "16 KiB를 초과했습니다" }
+        hint.textColor = tooLarge || error != nil ? .systemRed : .secondaryLabelColor
+        if let error { hint.stringValue = error }
+        else if tooLarge { hint.stringValue = "16 KiB를 초과했습니다" }
+        else if agent != nil { hint.stringValue = "이 행만 인용 · 답변 공유" }
         else if hasSuggestions && index < 0 { hint.stringValue = "멤버가 바뀌었습니다. ↑↓로 다시 선택" }
         else if hasSuggestions { hint.stringValue = "\(index + 1) / \(matches.count)" }
         else if query != nil { hint.stringValue = people.isEmpty ? "다른 멤버 없음 · Esc 닫기" : "일치하는 멤버 없음 · Esc 닫기" }
@@ -291,7 +301,7 @@ final class CommentComposer: NSView, NSTextViewDelegate {
     }
 
     private func updateSuggestions(typing: Bool = false) {
-        guard !local, !input.hasMarkedText(),
+        guard agent == nil, !local, !input.hasMarkedText(),
               let next = CommentMention.query(in: input.string, selection: input.selectedRange()),
               let range = Range(next, in: input.string) else { dismissSuggestions(); return }
         let term = String(input.string[range].dropFirst())

@@ -2,7 +2,7 @@ import Foundation
 
 enum CommentScreen: Equatable {
     case list
-    case new(CommentAnchor)
+    case new(CommentAnchor, agent: CommentMention? = nil)
     case thread(String)
     case edit(thread: String, message: String)
 
@@ -27,6 +27,27 @@ enum CommentScreen: Equatable {
             return thread.messages.contains { $0.id == message && !$0.deleted }
         }
         return true
+    }
+
+    // Keep the recipient out of editable text. Only this explicit pick is a mention.
+    func submission(_ input: CommentDraft, members: [CommentMember]) throws -> CommentDraft {
+        guard case .new(let anchor, let agent?) = self else { return input }
+        guard anchor.withoutSelection != true, anchor.segments.count == 1, anchor.emptyRow != true else {
+            throw WorkspaceIssue("에이전트에게 보낼 행을 다시 선택하세요.")
+        }
+        let instruction = input.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !instruction.isEmpty else { throw WorkspaceIssue("지시문을 입력하세요.") }
+        if let error = agent.instructionError(instruction, members: members) { throw WorkspaceIssue(error) }
+        return CommentDraft(recipient: agent, text: instruction)
+    }
+}
+
+extension CommentMention {
+    func instructionError(_ instruction: String, members: [CommentMember]) -> String? {
+        guard member.isAgent, members.contains(member) else { return "본문에서 에이전트를 다시 선택하세요" }
+        // Reserve one byte for the space between the picked token and the instruction.
+        let (bytes, overflow) = instruction.utf8.count.addingReportingOverflow(token.utf8.count)
+        return overflow || bytes >= 16 << 10 ? "멘션을 포함해 16 KiB를 초과했습니다" : nil
     }
 }
 
@@ -60,10 +81,10 @@ final class CommentDrafts {
         entry.workspace == workspace && entry.document == document
     }
 
-    var newComments: [(CommentAnchor, String)] {
+    var newComments: [(CommentAnchor, CommentMention?, String)] {
         entries.compactMap { entry in
-            guard current(entry), case .new(let anchor) = entry.screen else { return nil }
-            return (anchor, entry.input.body)
+            guard current(entry), case .new(let anchor, let agent) = entry.screen else { return nil }
+            return (anchor, agent, entry.input.body)
         }
     }
 
@@ -168,7 +189,8 @@ final class CommentDrafts {
         case .edit:
             editSource = initial
             composer.restore(draft, reply: false, editing: true)
-        case .new, .list: composer.restore(draft, reply: false)
+        case .new(_, let agent): composer.restore(draft, reply: false, agent: agent)
+        case .list: composer.restore(draft, reply: false)
         }
         if let selection = saved?.selection, NSMaxRange(selection) <= draft.body.utf16.count {
             composer.input.setSelectedRange(selection)

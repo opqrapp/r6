@@ -91,6 +91,7 @@ final class CommentController: NSObject {
         }
         shortcut.canComment = owner.canComment
         shortcut.observe(owner.editor, in: owner.detail.body)
+        owner.configureRowRequests()
         popup.observeEditor()
         owner.editor?.onOpenComment = { [weak self] hit in
             // Overlapping underlines need the full list so every discussion is reachable.
@@ -107,6 +108,7 @@ final class CommentController: NSObject {
     }
 
     func editingAccessChanged() {
+        owner.configureRowRequests()
         guard drafts.workspace == owner.store.id, shortcut.canComment != owner.canComment else { return }
         shortcut.canComment = owner.canComment
         shortcut.reposition()
@@ -212,7 +214,7 @@ final class CommentController: NSObject {
         updateTiles()
     }
 
-    @objc private func expand() {
+    @objc func expand() {
         guard isPopupOpen else { return }
         let typing = owner.window?.firstResponder === panel.composer.input
         panel.list.transfer(panel)
@@ -256,17 +258,14 @@ final class CommentController: NSObject {
         reload()
     }
 
-    func compose() {
-        guard let anchor else { NSSound.beep(); return }
-        resume(anchor)
-    }
-
-    func resume(_ anchor: CommentAnchor) {
+    func resume(_ anchor: CommentAnchor, agent: CommentMention? = nil) {
         guard owner.canComment, document != nil, let editor = owner.editor else { return }
-        if !editor.isHiddenOrHasHiddenAncestor && screen != .new(anchor) {
-            popup.start(anchor, in: editor, selected: self.anchor == anchor)
+        let next = CommentScreen.new(anchor, agent: agent)
+        if !editor.isHiddenOrHasHiddenAncestor && (screen != next || agent != nil) {
+            // A row request quotes the caret's row without granting the context of a caret-only comment.
+            popup.start(anchor, in: editor, selected: self.anchor?.segments == anchor.segments)
         }
-        display(.new(anchor))
+        display(next)
     }
 
     func revealMatch(_ hit: FindHit, thread: String) {
@@ -316,6 +315,8 @@ final class CommentController: NSObject {
             if isPopupOpen && isDocumentOpen { popup.detach() }
             owner.window?.makeFirstResponder(isPopupOpen ? owner.editor : panel)
             reload(scrollToEnd: true)
+        } catch let error as WorkspaceIssue where panel.composer.agent != nil {
+            render(warning: error.localizedDescription)
         } catch { owner.showError(error) }
     }
 

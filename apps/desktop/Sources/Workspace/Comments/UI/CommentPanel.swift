@@ -68,7 +68,7 @@ final class CommentPanel: NSView {
         let margin: CGFloat = isPopup ? 16 : 12
         return NSEdgeInsets(top: 10, left: margin, bottom: isPopup ? 6 : 14, right: margin)
     }
-    private var headerHeight: CGFloat { isPopup && !editing ? 0 : 34 }
+    private var headerHeight: CGFloat { isPopup && !editing && composer.agent == nil ? 0 : 34 }
     var readingPosition: CGFloat { scroll.contentView.bounds.minY }
 
     func restorePosition(_ position: CGFloat) {
@@ -87,11 +87,20 @@ final class CommentPanel: NSView {
         return ceil(headerHeight + messages + warningHeight + input)
     }
     private var minimumMessages: CGFloat { scroll.isHidden ? 0 : min(40, list.bounds.height) }
+    func promptHeight(for width: CGFloat) -> CGFloat {
+        ceil(headerHeight + warningHeight + composer.preferredHeight(for: width))
+    }
+
     var compactPopupHeight: CGFloat? {
+        if isPopup && composer.agent != nil { return headerHeight + warningHeight + composer.compactPaneHeight }
         guard isPopup, warning.isHidden, !composer.isHidden, let input = composer.compactPopupHeight else { return nil }
         return ceil(headerHeight + minimumMessages + input + bottomInset)
     }
     private var inputHeight: CGFloat {
+        if composer.agent != nil {
+            // Keep the header and any error in place while a long instruction scrolls inside its field.
+            return max(0, bounds.height - headerHeight - warningHeight)
+        }
         if isPopup, warning.isHidden, let compact = composer.compactPopupHeight,
            bounds.height < headerHeight + minimumMessages + composer.preferredHeight + bottomInset {
             let room = bounds.height - headerHeight - bottomInset - minimumMessages
@@ -282,6 +291,7 @@ final class CommentPanel: NSView {
         updating = true
         defer { updating = false }
         heading.stringValue = selectedRow != nil && !editing ? "토의" : title
+        heading.toolTip = composer.agent == nil ? nil : title
         heading.lineBreakMode = listing ? .byTruncatingHead : .byTruncatingTail
         self.listing = listing
         self.editing = editing
