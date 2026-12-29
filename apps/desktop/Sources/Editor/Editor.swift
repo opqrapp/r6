@@ -85,7 +85,8 @@ class OutlineEditor: NSTextView {
     let commentHighlights = CommentHighlights()
     private var typingEnd: (row: Int, offset: Int, time: TimeInterval)?
     private(set) var restoringTree = false
-    private var rowMotion: RowMotion?
+    private(set) var rowMotion: RowMotion?
+    var consumedFocusPress = false
     private(set) lazy var hoverArea = NSTrackingArea(rect: .zero, options: [
         .inVisibleRect, .activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate
     ], owner: self, userInfo: nil)

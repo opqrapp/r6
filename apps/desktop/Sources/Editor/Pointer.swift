@@ -35,7 +35,7 @@ extension OutlineEditor {
     private func updateHover(at location: NSPoint) -> NSCursor? {
         let point = convert(location, from: nil)
         if imageResize != nil { return .resizeLeftRight }
-        let inside = rowDrag == nil && visibleRect.contains(point)
+        let inside = rowDrag == nil && visibleRect.contains(point) && rowMotion?.blocksFocusClick != true
         let hit = inside ? attachment(at: point) : nil
         updateImageControls(hover: hit, pointer: point)
         guard inside else {
@@ -109,7 +109,20 @@ extension OutlineEditor {
             .offsetBy(dx: origin.x + textContainerOrigin.x, dy: origin.y + textContainerOrigin.y)
     }
 
+    // TextKit already hit-tests the destination while the branch is still moving.
+    private func finishMovingFocus() -> Bool {
+        guard rowMotion?.blocksFocusClick == true else { return false }
+        stopMotion()
+        return true
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard !finishMovingFocus() else { return }
+        super.rightMouseDown(with: event)
+    }
+
     override func menu(for event: NSEvent) -> NSMenu? {
+        guard !finishMovingFocus() else { return nil }
         activateClickedPane()
         guard let (hit, part) = attachment(at: convert(event.locationInWindow, from: nil)) else {
             let menu = super.menu(for: event) ?? NSMenu()
@@ -165,6 +178,8 @@ extension OutlineEditor {
     }
 
     override func mouseDown(with event: NSEvent) {
+        consumedFocusPress = finishMovingFocus()
+        guard !consumedFocusPress else { return }
         pendingReplacement = nil
         cancelImageResize()
         activateClickedPane()
@@ -259,6 +274,7 @@ extension OutlineEditor {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard !consumedFocusPress else { return }
         if imageResize != nil {
             dragImage(to: event.locationInWindow.x)
             return
@@ -302,6 +318,10 @@ extension OutlineEditor {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if consumedFocusPress {
+            consumedFocusPress = false
+            return
+        }
         if imageResize != nil {
             finishImageResize(at: event.locationInWindow.x)
             updateHover(at: event.locationInWindow)

@@ -51,8 +51,25 @@ func checkRowDrag(in view: OutlineEditor) throws {
         let down = event(.leftMouseDown, point)
         window.pendingMouseUp = event(.leftMouseUp, point)
         view.mouseDown(with: down)
-        precondition(window.pendingMouseUp == nil)
+        precondition(window.pendingMouseUp == nil && !view.consumedFocusPress)
         precondition(view.focusID == focus && view.selectedRange() == NSRange(location: end, length: 0))
+    }
+    func finishFocusPress(at point: NSPoint, release: Bool = true) {
+        let focus = view.focusID
+        let selection = view.selectedRanges
+        let down = event(.leftMouseDown, point)
+        guard view.rowMotion?.blocksFocusClick == true else {
+            view.stopMotion()
+            return
+        }
+        view.mouseDown(with: down)
+        precondition(view.consumedFocusPress && view.rowMotion == nil && view.rowDrag == nil)
+        if release {
+            view.mouseDragged(with: event(.leftMouseDragged, .zero))
+            view.mouseUp(with: event(.leftMouseUp, point))
+            precondition(!view.consumedFocusPress)
+        }
+        precondition(view.focusID == focus && view.selectedRanges == selection)
     }
     func click(_ point: NSPoint, releaseAt end: NSPoint? = nil) {
         view.mouseDown(with: event(.leftMouseDown, point))
@@ -216,6 +233,8 @@ func checkRowDrag(in view: OutlineEditor) throws {
     click(bulletEdge, releaseAt: symbol)
     try unchanged("B\nC\nD")
     precondition(view.focusID == 2)
+    // The final child handle is already live beneath the moving parent.
+    finishFocusPress(at: handle(3))
     checkTextEnd(row(2))
     checkTextEnd(row(3))
     click(handle(2))
@@ -228,6 +247,8 @@ func checkRowDrag(in view: OutlineEditor) throws {
     view.mouseMoved(with: event(.mouseMoved, handle(3)))
     precondition(view.hoveredRow == nil)
     precondition(view.focusID == 3)
+    // A missing mouseUp must not consume the next text click.
+    finishFocusPress(at: handle(3), release: false)
     checkTextEnd(row(3))
     view.focusOutRow(nil)
     try unchanged("B\nC\nD")
@@ -235,6 +256,9 @@ func checkRowDrag(in view: OutlineEditor) throws {
     view.focusOutRow(nil)
     try unchanged("A\nB\nE")
     precondition(view.focusID == nil && row(2).collapsed)
+    if view.rowMotion?.blocksFocusClick == true {
+        precondition(view.menu(for: event(.rightMouseDown, parent)) == nil && view.rowMotion == nil)
+    }
 
     // Once a drag begins, returning to the bullet must not turn it back into a click.
     view.mouseDown(with: event(.leftMouseDown, parent))
@@ -255,6 +279,7 @@ func checkRowDrag(in view: OutlineEditor) throws {
     try view.load(original)
     view.setSelectedRange(NSRange(location: 2, length: 0))
     view.focusInRow(nil)
+    view.stopMotion()
     drag(3, to: before(2))
     try unchanged("B\nC\nD")
     drag(2, to: handle(4))
