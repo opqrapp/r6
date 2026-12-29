@@ -5,7 +5,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 extension WorkspaceStore {
-    private func assetPath(_ id: String) throws -> URL {
+    func assetPath(_ id: String) throws -> URL {
         let directory = url.appendingPathComponent("assets", isDirectory: true)
         guard UUID(uuidString: id)?.uuidString == id, try Self.isDirectory(url),
               try Self.isDirectory(directory) else { throw WorkspaceStoreError.missingAsset }
@@ -43,6 +43,11 @@ extension WorkspaceStore {
             size = next
         }
         return (size, hasher.finalize().map { String(format: "%02x", $0) }.joined())
+    }
+
+    static func verifiedPrivateAsset(_ file: URL, matches asset: SyncAsset) throws -> Bool {
+        let copy = try digest(file)
+        return copy.size == asset.size && copy.hash == asset.hash
     }
 
     private struct PreparedAsset: Sendable {

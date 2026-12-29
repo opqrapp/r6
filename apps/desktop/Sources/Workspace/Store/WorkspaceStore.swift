@@ -10,6 +10,7 @@ final class WorkspaceStore {
     // Sample headings are presentation-only. They never become searchable outline rows.
     @MainActor var findExampleTitles: [String: String]?
     #endif
+    var privateCopy: WorkspaceStore?
     private let connection: WorkspaceSQL
     private lazy var writer = WorkspaceWriter()
     private var pendingWrite: WorkspaceCommit?

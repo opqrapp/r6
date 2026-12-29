@@ -40,7 +40,7 @@ extension WorkspaceStore {
         return "\(base) \(index)"
     }
 
-    private static func pageTitle(_ parts: [WorkspacePart]) -> String {
+    static func pageTitle(_ parts: [WorkspacePart]) -> String {
         // Bound the name copied into each future sync operation, even for a whole code block.
         let text = parts.lazy.compactMap(\.text).joined().prefix(255).prefix { !$0.isNewline }
         var title = ""
