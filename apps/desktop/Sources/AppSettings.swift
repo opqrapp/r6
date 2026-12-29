@@ -4,6 +4,7 @@ import AppKit
 enum AppSettings {
     static let changed = Notification.Name("r6.appSettingsChanged")
     static let editorFontChanged = Notification.Name("r6.editorFontChanged")
+    private static let appearanceKey = "r6.appearanceMode"
     private static let nightKey = "r6.nightTheme"
     private static let motionKey = "r6.editor.motion"
     private static let systemScrollbarsKey = "r6.useSystemScrollbars"
@@ -45,11 +46,41 @@ enum AppSettings {
         }
     }
 
+    enum AppearanceMode: String, CaseIterable {
+        case system, light, dark
+
+        var title: String {
+            switch self {
+            case .system: "시스템"
+            case .light: "라이트"
+            case .dark: "다크"
+            }
+        }
+    }
+
+    // Night writing overrides the appearance without replacing the user's previous mode.
+    static var appearanceMode: AppearanceMode {
+        get {
+            if nightTheme { return .dark }
+            let stored = UserDefaults.standard.string(forKey: appearanceKey)
+            return stored.flatMap(AppearanceMode.init(rawValue:)) ?? .system
+        }
+        set {
+            guard nightTheme || newValue != appearanceMode else { return }
+            if newValue == .system {
+                UserDefaults.standard.removeObject(forKey: appearanceKey)
+            } else {
+                UserDefaults.standard.set(newValue.rawValue, forKey: appearanceKey)
+            }
+            if nightTheme { nightTheme = false }
+            else { appearanceChanged() }
+        }
+    }
+
     static var nightTheme = UserDefaults.standard.bool(forKey: nightKey) {
         didSet {
             UserDefaults.standard.set(nightTheme, forKey: nightKey)
-            applyAppearance()
-            NotificationCenter.default.post(name: changed, object: nil)
+            appearanceChanged()
         }
     }
 
@@ -70,6 +101,15 @@ enum AppSettings {
     }
 
     static func applyAppearance() {
-        NSApp.appearance = nightTheme ? NSAppearance(named: .darkAqua) : nil
+        switch appearanceMode {
+        case .system: NSApp.appearance = nil
+        case .light: NSApp.appearance = NSAppearance(named: .aqua)
+        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    private static func appearanceChanged() {
+        applyAppearance()
+        NotificationCenter.default.post(name: changed, object: nil)
     }
 }
