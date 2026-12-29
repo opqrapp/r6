@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{if .Title}}{{.Title}} · {{end}}파도파도</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: #fffefb; --ink: #342f30; --sub: #6c655e; --line: #e3ddd0;
+  --muted: #f6f3eb; --accent: #111d39; --link: #245889; --warning: #a83122;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #242122; --ink: #eee9dd; --sub: #c6bdb0; --line: #554d49;
+    --muted: #2d2929; --accent: #86c4ff; --link: #86c4ff; --warning: #ffad9f;
+  }
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.7 system-ui, sans-serif; word-break: keep-all; overflow-wrap: anywhere }
+main { width: min(92%, 48rem); margin: clamp(2rem, 8vh, 6rem) auto }
+.brand { display: flex; align-items: center; gap: .45rem; font-weight: 750; color: var(--accent); font-size: .95rem }
+svg { width: 1.4rem }
+h1 { margin: 1.3rem 0 .6rem; font-size: clamp(1.6rem, 5vw, 2.2rem); line-height: 1.35; letter-spacing: -.03em }
+header { padding-bottom: 1.4rem; border-bottom: 1px solid var(--line); margin-bottom: 1.6rem }
+.meta { display: flex; gap: .15rem 1.2rem; flex-wrap: wrap; color: var(--sub); font-size: .85rem }
+.row { display: flex; align-items: baseline; gap: .65rem; padding: .2rem 0; margin-left: min(32%, calc(var(--depth) * 1.55rem)) }
+.marker { width: 1.35rem; text-align: right; flex: none; color: var(--sub); font-size: .9rem }
+.body { min-width: 0; white-space: pre-wrap; tab-size: 4 }
+.head { margin-top: .9rem; font-weight: 700; line-height: 1.5 }
+.s1 { font-size: 1.55rem } .s2 { font-size: 1.35rem } .s3 { font-size: 1.23rem }
+.s4 { font-size: 1.15rem } .s5 { font-size: 1.1rem }
+.s7 .body { border-left: 3px solid var(--line); padding-left: .8rem; color: var(--sub) }
+.s10 .body { text-decoration: line-through; color: var(--sub) }
+.s11 .body, code { background: var(--muted); font: .94em/1.6 ui-monospace, monospace; border-radius: .25rem; padding: .1em .25em }
+.s11 .body { flex: 1; padding: .9rem 1.2rem }
+a { color: var(--link); text-underline-offset: .2em }
+.file { display: inline-block; max-width: 100%; font-size: .9rem; vertical-align: middle }
+.file img { display: block; max-width: 100%; height: auto; margin-block: .55rem; border-radius: .35rem }
+.file small, .internal { color: var(--sub); font-size: .85rem }
+.gate { width: min(88%, 23rem); margin-top: 18vh }
+.gate h1 { font-size: 1.6rem; margin-bottom: 1.35rem }
+label { font-size: .9rem; font-weight: 600 }
+input, button { display: block; width: 100%; font: inherit; border-radius: .6rem; padding: .68rem .9rem }
+input { border: 1px solid var(--line); background: var(--paper); color: var(--ink); margin-top: .35rem }
+button { background: var(--accent); color: var(--paper); margin-top: 1rem; cursor: pointer; border: none; font-weight: 650 }
+:focus-visible { outline: 2px solid var(--link); outline-offset: .18rem }
+[role=alert] { color: var(--warning); font-size: .9rem; margin: .7rem 0 }
+@media (max-width: 34rem) {
+  .row { gap: .45rem; margin-left: min(25%, calc(var(--depth) * 1rem)) }
+}
+</style>
+</head>
+<body>
+<main{{if not .Rows}} class="gate"{{end}}>
+<div class="brand">
+  <svg viewBox="0 0 128 128" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" aria-hidden="true">
+    <path d="M16 48 C56 6 72 90 112 48 M16 80 C56 38 72 122 112 80"/>
+  </svg>파도파도
+</div>
+{{if .Locked}}
+<h1>암호로 보호된 문서</h1>
+<form method="post">
+  <label for="password">게시 암호</label>
+  <input type="password" name="password" id="password" autocomplete="current-password" maxlength="256" required autofocus>
+  {{if .Message}}<p role="alert">{{.Message}}</p>{{end}}
+  <button type="submit">문서 열기</button>
+</form>
+{{else if .Message}}
+<h1>{{.Message}}</h1>
+{{else}}
+<header>
+  <h1>{{.Title}}</h1>
+  <div class="meta"><span>읽기 전용</span><span>{{.Published}} 게시</span><span>{{if .Expiry}}{{.Expiry}} 만료{{else}}기한 없음{{end}}</span></div>
+</header>
+<section aria-label="문서 본문">
+{{range $i, $row := .Rows}}
+  {{$heading := and (ge .Style 1) (le .Style 6)}}
+  <div class="row s{{.Style}}{{if $heading}} head{{end}}" style="--depth:{{.Depth}}">
+    <span class="marker">{{if .Marker}}{{.Marker}}{{else if eq .Style 9}}<span role="img" aria-label="할 일">☐</span>{{else if eq .Style 10}}<span role="img" aria-label="완료">☑</span>{{else}}<span aria-hidden="true">•</span>{{end}}</span>
+    <div class="body"{{if $heading}} role="heading" aria-level="{{.Style}}"{{end}}>
+      {{- range $j, $p := .Content -}}
+        {{- if eq .Type "text" -}}
+          {{- if link .}}<a href="{{.Href}}" rel="noreferrer nofollow noopener">{{end -}}
+          {{- if marked . 1}}<strong>{{end}}{{if marked . 2}}<em>{{end}}{{if marked . 4}}<s>{{end}}{{if marked . 8}}<code>{{end -}}
+          {{- .Text -}}
+          {{- if marked . 8}}</code>{{end}}{{if marked . 4}}</s>{{end}}{{if marked . 2}}</em>{{end}}{{if marked . 1}}</strong>{{end -}}
+          {{- if link .}}</a>{{end -}}
+        {{- else if eq .Type "link" -}}
+          <span class="internal">[내부 링크]</span>
+        {{- else if .Asset -}}
+          {{- $url := printf "%s/%d/%d" $.Assets $i $j -}}
+          <span class="file">
+          {{- if eq .Type "image"}}<img loading="lazy" src="{{$url}}?preview=1" alt="{{filename .}}"{{if .Width}} width="{{.Width}}"{{end}}>{{end -}}
+          <a href="{{$url}}" download>{{filename .}} ↓</a>{{with .Caption}} <small>{{.}}</small>{{end -}}
+          </span>
+        {{- end -}}
+      {{- end -}}
+    </div>
+  </div>
+{{end}}
+</section>
+{{end}}
+</main>
+</body>
+</html>
