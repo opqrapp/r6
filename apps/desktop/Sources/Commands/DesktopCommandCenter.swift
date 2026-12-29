@@ -112,6 +112,43 @@ final class DesktopCommandCenter: NSObject {
                                   shortcut: native ?? rows.last?.shortcut, category: definition.category)
         }
     }
+
+    func availableCommands(in owner: WorkspaceWindow) -> [DesktopCommand] {
+        guard owner.canShowCommandPalette else { return [] }
+        // AppKit resolves the responder chain and runs the same validators as the menu.
+        let active = resolver.activeKeys(in: editorCommands, context: owner.shortcutContext)
+        var updated = Set<ObjectIdentifier>()
+        return commands.compactMap { command in
+            guard command.id != DesktopCommand.palette.id, let item = items[command.id],
+                  let menu = item.menu else { return nil }
+            if updated.insert(ObjectIdentifier(menu)).inserted { menu.update() }
+            guard target(for: item, in: owner) != nil else { return nil }
+            let keys = active[command.id] ?? []
+            return DesktopCommand(id: command.id, title: item.title, shortcut: keys.first,
+                                  category: command.category, alternateShortcuts: Array(keys.dropFirst()))
+        }
+    }
+
+    @discardableResult
+    func perform(_ id: String, in owner: WorkspaceWindow) -> Bool {
+        guard owner.canShowCommandPalette,
+              let item = items[id], let menu = item.menu else { return false }
+        menu.update()
+        guard let action = item.action, let target = target(for: item, in: owner) else { return false }
+        // Keep the original sender. Pane commands carry their operation on the menu item.
+        return NSApp.sendAction(action, to: target, from: item)
+    }
+
+    private func target(for item: NSMenuItem, in owner: WorkspaceWindow) -> AnyObject? {
+        guard let action = item.action, item.isEnabled, !item.isHiddenOrHasHiddenAncestor,
+              let target = NSApp.target(forAction: action, to: item.target, from: item) as AnyObject? else {
+            return nil
+        }
+        if let workspace = target as? WorkspaceWindow, workspace !== owner { return nil }
+        if let view = target as? NSView, view.window !== owner.window { return nil }
+        if let window = target as? NSWindow, window !== owner.window { return nil }
+        return target
+    }
 }
 
 extension DesktopCommand {

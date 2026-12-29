@@ -11,6 +11,9 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         set { space.lease = newValue }
     }
     let finding = FindSession()
+    var commandPalette: CommandPalette?
+    var shortcutEditor: ShortcutEditor?
+    let commandChord = CommandChord()
     let previews = WorkspacePreviews()
     var remoteID: String? {
         get { space.remoteID }
@@ -235,6 +238,9 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         guard !importing, window?.attachedSheet == nil else {
             throw WorkspaceIssue("가져오기나 편집 작업을 마친 뒤 다시 시도하세요.")
         }
+        guard shortcutEditor?.canLeaveWorkspace() != false else {
+            throw WorkspaceIssue("단축키 JSON 편집을 마친 뒤 다시 시도하세요.")
+        }
         let destination = opened.store
         let list = try destination.entries()
         if let entry, !list.contains(where: { $0.id == entry.id && $0.kind == entry.kind }) {
@@ -246,6 +252,9 @@ final class WorkspaceWindow: NSWindowController, NSWindowDelegate {
         let selected = documents.first { $0.id == preferred } ?? documents.first
         let next = try selected.map { try document($0.id, in: destination, entries: list) }
         try saveForClose()
+        commandPalette?.dismiss()
+        shortcutEditor?.dismiss()
+        commandChord.cancel()
         if space.windows.count == 1 { try leaving() }
         window?.makeFirstResponder(nil)
         if leavePaneWindows() {

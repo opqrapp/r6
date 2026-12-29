@@ -129,6 +129,8 @@ extension WorkspaceApplication: NSMenuItemValidation {
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem is CommandMenuItem, let owner = NSApp.keyWindow?.windowController as? WorkspaceWindow,
+           owner.shortcutEditor != nil || owner.commandPalette != nil { return false }
         if menuItem.action == #selector(newDocumentHere(_:)),
            let workspace = NSApp.mainWindow?.windowController as? WorkspaceWindow {
             return current != nil && workspace.canAddToSelection

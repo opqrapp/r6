@@ -257,6 +257,7 @@ extension WorkspaceWindow {
     }
 
     func prepareToClose() -> Bool {
+        guard shortcutEditor?.canLeaveWorkspace() != false else { return false }
         guard !importing, !panes.sessions.contains(where: \.privateActionPending) else { return false }
         do {
             try saveForClose()
@@ -286,6 +287,9 @@ extension WorkspaceWindow {
     func windowShouldClose(_ sender: NSWindow) -> Bool { prepareToClose() }
 
     func windowWillClose(_ notification: Notification) {
+        commandPalette?.dismiss()
+        shortcutEditor?.dismiss()
+        commandChord.cancel()
         editor?.cancelImagePaste()
         // Programmatic close can bypass windowShouldClose.
         // The last tab can move while its autosave is still in flight.
