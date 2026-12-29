@@ -136,7 +136,7 @@ class OutlineEditor: NSTextView {
         isAutomaticTextReplacementEnabled = false
         setAccessibilityLabel("개요 편집기")
         addTrackingArea(hoverArea)
-        setAccessibilityHelp("왼쪽 점을 클릭하거나 Option Command 오른쪽 화살표로 해당 행에 집중합니다. Option Command 왼쪽 화살표로 한 단계 돌아갑니다. 점을 끌거나 Control Command 위아래 화살표로 가지를 옮깁니다. Escape로 행을 선택하고 Shift 위아래 화살표로 선택을 늘립니다. Command 9로 접고 Command 0으로 펼칩니다.")
+        setAccessibilityHelp("왼쪽 점을 클릭하거나 Option Command 오른쪽 화살표로 해당 행에 집중합니다. Option Command 왼쪽 화살표로 집중하기 전 위치로 돌아갑니다. 바로 위 부모로 이동하려면 개요 메뉴에서 한 단계 위로를 선택합니다. 점을 끌거나 Control Command 위아래 화살표로 가지를 옮깁니다. Escape로 행을 선택하고 Shift 위아래 화살표로 선택을 늘립니다. Command 9로 접고 Command 0으로 펼칩니다.")
         useTypingStyle(of: lines[0])
         NotificationCenter.default.addObserver(self, selector: #selector(refreshFonts),
                                                name: AppSettings.editorFontChanged, object: nil)
@@ -297,6 +297,7 @@ class OutlineEditor: NSTextView {
         highlighting.refresh(in: self)
         commentHighlights.refresh(in: self)
         finishLayout(scrollToCaret: scrollToCaret && motion?.dropID == nil)
+        if case let .focus(id, _, offset?) = motion, id == caret.first { restoreZoomOffset(offset) }
         if let transition {
             let started = transition.play(in: self, selection: caret.first) { [weak self, weak transition] in
                 guard let self, let transition, self.rowMotion === transition else { return }

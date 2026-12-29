@@ -9,6 +9,7 @@ extension OutlineEditor {
         let end: Int
         let outline: Bool
         let reversed: Bool?
+        var affinity: NSSelectionAffinity?
         var additional: [Selection] = []
 
         init(_ id: UInt64, _ offset: Int, through last: UInt64? = nil, end: Int? = nil,
@@ -104,7 +105,9 @@ extension OutlineEditor {
             return NSRange(location: min(start, end), length: abs(end - start))
         }
         guard let primary = range(for: caret) else { return }
-        if caret.additional.isEmpty {
+        if let affinity = caret.affinity, primary.length == 0, caret.additional.isEmpty {
+            setSelectedRange(primary, affinity: affinity, stillSelecting: false)
+        } else if caret.additional.isEmpty {
             setSelectedRange(primary)
         } else {
             // A dragged endpoint may also reorder or overlap disjoint text selections.

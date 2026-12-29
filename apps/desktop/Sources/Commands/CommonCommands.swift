@@ -8,6 +8,9 @@ extension DesktopCommand {
     static let keybindingsJSON = Self(id: "app.keybindingsJSON", title: "키보드 단축키 열기 (JSON)…")
     static let settings = Self(id: "app.settings", title: "설정…", shortcut: CommandShortcut(","))
     static let inbox = Self(id: "view.toggleInbox", title: "인박스 보기")
-    static let focusOut = Self(id: "outline.focusOut", title: "한 단계 위로",
+    static let focusIn = Self(id: "outline.focusInRow", title: "이 가지에 집중",
+                              shortcut: CommandShortcut("\u{f703}", [.option, .command]))
+    static let focusOut = Self(id: "outline.focusOut", title: "줌아웃",
                                shortcut: CommandShortcut("\u{f702}", [.option, .command]))
+    static let focusParent = Self(id: "outline.focusParent", title: "한 단계 위로")
 }

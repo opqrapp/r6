@@ -231,6 +231,41 @@ extension OutlineEditor {
         keepCaretOnLiveResize = false
     }
 
+    func zoomReturnPoint(at row: Int, depth: Int) -> FocusPath.ReturnPoint? {
+        guard let line = lines.index(ofRow: row) else { return nil }
+        let start = lines[line].start
+        var point = FocusPath.ReturnPoint(depth: depth)
+        let range = selectedRange()
+        // A bullet click may start with a selection on an unrelated row.
+        if !isOutlineMode, selectedRanges.count == 1, range.length == 0,
+           self.line(at: range.location) == line, range.location > start {
+            point.column = start.distance(to: range.location)
+            point.text = outline.rows[row].text
+            point.upstream = selectionAffinity == .upstream
+        }
+        let position = start.advanced(by: point.column)
+        if enclosingScrollView != nil,
+           let rect = presenceCaret(at: position, affinity: point.upstream ? .upstream : .downstream),
+           visibleRect.intersects(rect) {
+            point.offset = rect.midY - visibleRect.minY
+        }
+        return point
+    }
+
+    func restoreZoomOffset(_ offset: CGFloat) {
+        // Re-measure after revealing paragraphs whose heights TextKit had estimated.
+        for pass in 0..<2 {
+            guard let rect = presenceCaret(at: selectedRange().location, affinity: selectionAffinity) else { return }
+            // The caret beside an image can be taller than the viewport.
+            let first = rect.height / 2, last = visibleRect.height - first
+            let target = min(max(min(first, last), offset), max(first, last))
+            let y = max(0, rect.midY - target)
+            guard abs(visibleRect.minY - y) > 0.5 else { return }
+            scroll(NSPoint(x: visibleRect.minX, y: y))
+            if pass == 0 { textLayoutManager?.textViewportLayoutController.layoutViewport() }
+        }
+    }
+
     func finishLayout(scrollToCaret: Bool) {
         // After a deletion TextKit can loop estimating a wrapped paragraph from a stale viewport.
         if let manager = textLayoutManager,

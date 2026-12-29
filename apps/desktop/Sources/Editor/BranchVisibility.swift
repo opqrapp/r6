@@ -5,11 +5,11 @@ extension OutlineEditor {
         fileprivate(set) var folded: Set<UInt64> = []
         var hidesCompletedRows = false
         var completionScopeIsEmpty = false
-        fileprivate var focusPath: [(id: UInt64, wasFolded: Bool)] = []
+        fileprivate var focus = FocusPath()
 
         mutating func restoreBranches(from source: Self) {
             folded = source.folded
-            focusPath = source.focusPath
+            focus = source.focus
         }
 
         mutating func copyFold(from source: UInt64, to copy: UInt64) {
@@ -36,20 +36,21 @@ extension OutlineEditor {
             folded.formUnion(ids)
         }
 
-        fileprivate mutating func enterFocus(_ id: UInt64) {
-            focusPath.append((id, folded.remove(id) != nil))
+        fileprivate mutating func follow(_ path: [UInt64], back: FocusPath.ReturnPoint?) {
+            focus.follow(fromLeaf: path, folded: &folded, back: back)
         }
 
-        fileprivate mutating func leaveFocus() {
-            if let level = focusPath.popLast(), level.wasFolded { folded.insert(level.id) }
+        fileprivate mutating func truncate(to depth: Int) {
+            focus.truncate(to: depth, folded: &folded)
         }
 
-        fileprivate mutating func leaveAllFocus() {
-            while !focusPath.isEmpty { leaveFocus() }
+        fileprivate mutating func ascend(to depth: Int) {
+            focus.ascend(to: depth, folded: &folded)
         }
     }
 
-    var focusID: UInt64? { visibility.focusPath.last?.id }
+    private var focusPath: [FocusPath.Level] { visibility.focus.levels }
+    var focusID: UInt64? { focusPath.last?.id }
 
     var focusedWorkspaceRow: WorkspaceRow? {
         guard let focusID, let index = outline.rows.index(ofID: focusID) else { return nil }
@@ -59,8 +60,8 @@ extension OutlineEditor {
     var focusedPath: [WorkspaceRow] {
         guard workspace != nil else { return [] }
         var path = [WorkspaceRow]()
-        path.reserveCapacity(visibility.focusPath.count)
-        for level in visibility.focusPath {
+        path.reserveCapacity(focusPath.count)
+        for level in focusPath {
             guard let index = outline.rows.index(ofID: level.id), let row = workspaceRow(at: index) else { return [] }
             path.append(row)
         }
@@ -80,16 +81,16 @@ extension OutlineEditor {
             throw WorkspaceIssue("이 문서에서 해당 행을 찾을 수 없습니다.")
         }
         showCompletedTarget(at: row)
-        visibility.leaveAllFocus()
-        focus(on: row)
+        visibility.truncate(to: 0)
+        focus(on: row, recording: false)
         assert(workspaceRowID == rowID)
     }
 
     func scope(containing caret: Selection) -> Range<Int> {
         let rows = outline.rows
         // Undo may remove the focused row or restore a selection outside it.
-        while let focusID {
-            if let root = rows.index(ofID: focusID), rows[root].depth == visibility.focusPath.count - 1 {
+        while let last = focusPath.indices.last {
+            if let root = rows.index(ofID: focusPath[last].id), rows[root].depth == last {
                 let range = branch(root)
                 func contains(_ part: Selection) -> Bool {
                     guard let first = rows.index(ofID: part.first), range.contains(first) else { return false }
@@ -101,7 +102,7 @@ extension OutlineEditor {
                     return range
                 }
             }
-            visibility.leaveFocus()
+            visibility.truncate(to: last)
         }
         return rows.indices
     }
@@ -196,14 +197,16 @@ extension OutlineEditor {
         let folds: Set<String>
         let focus: String?
         let collapsed: Bool
+        var history: [(id: String?, back: FocusPath.ReturnPoint?)] = []
     }
 
     var branchState: BranchState {
         var previous = visibility
-        previous.leaveAllFocus()
+        previous.truncate(to: 0)
         return BranchState(folds: Set(previous.folded.compactMap { workspace?.ids[$0] }),
                            focus: focusID.flatMap { workspace?.ids[$0] },
-                           collapsed: focusID.map(visibility.folded.contains) == true)
+                           collapsed: focusID.map(visibility.folded.contains) == true,
+                           history: focusPath.map { (workspace?.ids[$0.id], $0.back) })
     }
 
     func restoreVisibility(_ previous: BranchState, at row: Int, selection: Selection) -> Selection {
@@ -221,6 +224,7 @@ extension OutlineEditor {
         visibility.restoreFolds(collapsed)
         if let root, branch(root).contains(row) {
             followParents(of: root)
+            visibility.focus.restore(previous.history, id: { ids[$0] })
             if hasChildren(root), previous.collapsed {
                 visibility.restoreFolds([outline.rows[root].id])
             }
@@ -284,14 +288,15 @@ extension OutlineEditor {
         focus(on: lines[line(at: selectedRange().location)].row)
     }
 
-    func focus(on row: Int) {
+    func focus(on row: Int, recording: Bool = true) {
         let target = outline.rows[row]
         guard target.id != focusID else { return }
-        followParents(of: row)
+        let back = recording ? zoomReturnPoint(at: row, depth: focusPath.count) : nil
+        followParents(of: row, back: back)
         present(outline, at: Selection(target.id, 0), motion: .focus(target.id, entering: true), reuse: .matching)
     }
 
-    private func followParents(of row: Int) {
+    private func followParents(of row: Int, back: FocusPath.ReturnPoint? = nil) {
         var path = [outline.rows[row].id]
         var depth = outline.rows[row].depth
         for parent in outline.rows[..<row].reversed() {
@@ -301,36 +306,47 @@ extension OutlineEditor {
                 depth = parent.depth
             }
         }
-        let common = zip(visibility.focusPath, path.reversed()).prefix { $0.id == $1 }.count
-        while visibility.focusPath.count > common { visibility.leaveFocus() }
-        for id in path.reversed().dropFirst(common) { visibility.enterFocus(id) }
+        visibility.follow(path, back: back)
     }
 
     @objc func focusOutRow(_ sender: Any?) {
         finishComposition()
-        guard let last = visibility.focusPath.indices.last else { return }
+        guard let last = focusPath.indices.last else { return }
+        let back = focusPath[last].back
+        leaveFocus(from: back?.depth ?? last, returning: back)
+    }
+
+    @objc func focusParentRow(_ sender: Any?) {
+        finishComposition()
+        guard let last = focusPath.indices.last else { return }
         leaveFocus(from: last)
     }
 
     func returnToAncestor(_ rowID: String) {
         finishComposition()
-        guard let workspace, let ancestor = visibility.focusPath.dropLast().firstIndex(where: {
+        guard let workspace, let ancestor = focusPath.dropLast().firstIndex(where: {
             workspace.ids[$0.id] == rowID
         }) else { return }
-        leaveFocus(from: visibility.focusPath.index(after: ancestor))
+        leaveFocus(from: focusPath.index(after: ancestor))
     }
 
     @objc func goHome(_ sender: Any?) {
         finishComposition()
-        guard let first = visibility.focusPath.indices.first else { return }
+        guard let first = focusPath.indices.first else { return }
         leaveFocus(from: first)
     }
 
-    // Select the child we came from, restoring its original fold even across a multi-level jump.
-    private func leaveFocus(from level: Int) {
-        assert(visibility.focusPath.indices.contains(level))
-        let child = visibility.focusPath[level].id
-        while visibility.focusPath.count > level { visibility.leaveFocus() }
-        present(outline, at: Selection(child, 0), motion: .focus(child, entering: false), reuse: .matching)
+    private func leaveFocus(from level: Int, returning back: FocusPath.ReturnPoint? = nil) {
+        assert(focusPath.indices.contains(level))
+        let child = focusPath[level].id
+        var caret = Selection(child, 0)
+        var offset: CGFloat?
+        if let back, let target = focusID, let row = outline.rows.index(ofID: target) {
+            caret = Selection(target, back.column(in: outline.rows[row].text))
+            if caret.start > 0 { caret.affinity = back.upstream ? .upstream : .downstream }
+            offset = back.offset
+        }
+        visibility.ascend(to: level)
+        present(outline, at: caret, motion: .focus(caret.first, entering: false, offset: offset), reuse: .matching)
     }
 }

@@ -7,7 +7,7 @@ final class RowMotion {
         case move
         case drop(UInt64)
         case fold(UInt64, collapse: Bool)
-        case focus(UInt64, entering: Bool)
+        case focus(UInt64, entering: Bool, offset: CGFloat? = nil)
         case lineBreak(UInt64)
 
         var dropID: UInt64? {
@@ -67,7 +67,7 @@ final class RowMotion {
                 starts[row.id] = original
             }
         }
-        if case let .focus(id, entering) = change {
+        if case let .focus(id, entering, _) = change {
             guard let transition = FocusMotion(id: id, entering: entering, rows: rows,
                                                viewport: viewport, scale: host.contentsScale,
                                                previous: previous?.focus) else { return nil }

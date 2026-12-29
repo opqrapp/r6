@@ -83,12 +83,14 @@ extension OutlineEditor {
         return position
     }
 
-    func presenceCaret(at position: Int) -> NSRect? {
+    func presenceCaret(at position: Int, affinity: NSSelectionAffinity = .downstream) -> NSRect? {
         guard let manager = textLayoutManager, let storage = textStorage, (0...storage.length).contains(position),
               let anchor = manager.location(manager.documentRange.location, offsetBy: position) else { return nil }
         var result: NSRect?
+        var options: NSTextLayoutManager.SegmentOptions = .rangeNotRequired
+        if affinity == .upstream { options.insert(.upstreamAffinity) }
         manager.enumerateTextSegments(in: NSTextRange(location: anchor), type: .selection,
-                                      options: .rangeNotRequired) { _, rect, _, _ in
+                                      options: options) { _, rect, _, _ in
             var caret = rect.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y)
             caret.size.width = max(1, caret.width)
             result = caret

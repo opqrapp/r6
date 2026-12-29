@@ -140,7 +140,7 @@ extension OutlineEditor {
         let row = outline.rows[index]
         guard canEditVisibleRows else { return }
         guard focusID != row.id else {
-            warn("여러 행으로 나누려면 먼저 ‘\(DesktopCommand.focusOut.current.toolTip)’를 실행하세요.")
+            warn("여러 행으로 나누려면 먼저 ‘\(DesktopCommand.focusOut.current.toolTip)’ 명령을 실행하세요.")
             return
         }
         do {

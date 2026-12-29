@@ -13,9 +13,9 @@ extension EditorCommandModule {
     ])
 
     static let focus = Self(menu: .outline, entries: [
-        (.init(id: "outline.focusInRow", title: "이 가지에 집중", shortcut: CommandShortcut("\u{f703}", [.option, .command])),
-         #selector(OutlineEditor.focusInRow(_:))),
+        (.focusIn, #selector(OutlineEditor.focusInRow(_:))),
         (.focusOut, #selector(OutlineEditor.focusOutRow(_:))),
+        (.focusParent, #selector(OutlineEditor.focusParentRow(_:))),
         (.init(id: "outline.goHome", title: "전체 개요 보기"),
          #selector(OutlineEditor.goHome(_:)))
     ])
