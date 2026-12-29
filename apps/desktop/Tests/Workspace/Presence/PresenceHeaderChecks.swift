@@ -61,10 +61,12 @@ func checkSplitPresence(in owner: WorkspaceWindow) throws {
         let parent = path.subviews.compactMap { $0 as? NSButton }.first { !$0.isHidden && $0.title == "봄" }!
         precondition(parent.frame.width > 0 && parent.frame.maxX <= tile.header.title.frame.minX)
         precondition(!path.ancestorMenu().items.isEmpty)
-        precondition(buttons.count == 2 && buttons.contains { $0.image != nil })
+        precondition(buttons.contains { $0.image != nil })
         return buttons
     }
-    precondition(compactButtons().contains { $0.title == "2" })
+    precondition(Set(compactButtons().map(\.title)).isSuperset(of: ["민", "서"]))
+    checkViewHistory(in: owner, peers: peers)
+    _ = compactButtons()
     let menu = ui.avatars.participantMenu()!
     let index = menu.items.firstIndex { $0.representedObject as? String == peers[0].clientID }!
     menu.performActionForItem(at: index)
@@ -72,7 +74,7 @@ func checkSplitPresence(in owner: WorkspaceWindow) throws {
     let stop = compactButtons().first { $0.toolTip?.contains("중단 (Esc)") == true }!
     precondition(stop.title == "민×" && stop.toolTip?.contains("민지") == true)
     stop.performClick(nil)
-    precondition(ui.followingID == nil && compactButtons().contains { $0.title == "2" })
+    precondition(ui.followingID == nil && compactButtons().count == 3)
 
     // The empty root path has room for both peers at the very same pane width.
     path.root.performClick(nil)
@@ -86,4 +88,51 @@ func checkSplitPresence(in owner: WorkspaceWindow) throws {
     precondition(owner.current?.isPrivateTab == true && ui.avatars.isHidden)
     owner.activateTab(tab)
     precondition(owner.editor === editor && checkPresenceButtons(in: owner).count == 1)
+}
+
+@MainActor
+private func checkViewHistory(in owner: WorkspaceWindow, peers: [PresencePeer]) {
+    let ui = owner.detail.presence
+    let root = owner.window!.contentView!
+    let editor = owner.editor!
+    let selection = editor.selectedRange()
+    let focus = owner.window!.firstResponder
+    let time = Int64(Date().timeIntervalSince1970) - 300
+    let history = (1...12).map { index in
+        DocumentViewer(userID: UUID().uuidString, email: "열람자\(index)@example.invalid", openedAt: time)
+    }
+    let viewer = DocumentViewer(userID: peers[0].userID, email: peers[0].email, openedAt: time)
+    ui.update(peers: peers, viewers: [viewer] + history, in: owner)
+    let collapsed = checkPresenceButtons(in: owner)
+    let overflow = collapsed.first { $0.title == "+13" } as! PresenceAvatar
+    let position = root.convert(overflow.bounds, from: overflow)
+    let width = ui.avatars.frame.width
+    ui.avatars.enter(overflow)
+    let expanded = checkPresenceButtons(in: owner)
+    precondition(ui.avatars.frame.width > width && root.convert(overflow.bounds, from: overflow) == position)
+    let live = expanded.first { $0.title == "민" }!
+    precondition(live.accessibilityLabel()!.contains("지금 참여 중") && live.accessibilityLabel()!.contains("열람"))
+    let past = expanded.first { $0.title == "열" } as! PresenceAvatar
+    precondition(past.accessibilityLabel()!.contains("열람자1") && !past.accessibilityLabel()!.contains("따라가기"))
+    ui.avatars.enter(past)
+    let hint = root.subviews.first { $0 is PresenceAvatarHint }!
+    precondition(hint.hitTest(CGPoint(x: hint.frame.midX, y: hint.frame.midY)) == nil)
+    past.performClick(nil)
+    precondition(ui.followingID == nil && editor.selectedRange() == selection && owner.window!.firstResponder === focus)
+    ui.avatars.enter(overflow)
+    precondition(hint.superview == nil)
+    var seen = Set<String>()
+    for _ in 0..<ui.badges.count {
+        let faces = checkPresenceButtons(in: owner).compactMap { ($0 as? PresenceAvatar)?.person?.userID }
+        if seen.isSuperset(of: faces) { break }
+        seen.formUnion(faces)
+        overflow.performClick(nil)
+    }
+    precondition(seen == Set(ui.badges.map { $0.person.userID }))
+    ui.update(peers: [], viewers: history, in: owner)
+    let lone = checkPresenceButtons(in: owner).first { $0.title == "열" } as! PresenceAvatar
+    ui.avatars.enter(lone)
+    precondition(hint.superview === root)
+    ui.update(peers: peers, viewers: [], in: owner)
+    precondition(checkPresenceButtons(in: owner).count == 3 && hint.superview == nil)
 }

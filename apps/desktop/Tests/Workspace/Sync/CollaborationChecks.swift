@@ -57,6 +57,17 @@ func checkCollaboration(library: WorkspaceLibrary, directory: URL) async throws 
         host.detail.presence.peers.first?.userID == guest.userID &&
             client.detail.presence.peers.first?.userID == account.userID
     }
+    let opened = PresenceLocation(clientID: client.detail.presence.clientID, documentID: doc.id,
+                                  rowID: rows[0].id, offset: 0, endRowID: rows[0].id, endOffset: 0,
+                                  outline: false, viewport: nil, activity: .viewing)
+    let viewerPage = try await second.presence(opened, in: choice.id, view: .open)
+    guard viewerPage.viewers == nil, let here = host.detail.presence.snapshot(for: host) else {
+        throw WorkspaceIssue("보기 전용 응답에 열람 기록이 노출됐습니다.")
+    }
+    let history = try await library.api.presence(here, in: scope.workspace, view: .list)
+    guard history.viewers?.map(\.userID) == [guest.userID] else {
+        throw WorkspaceIssue("공유 문서를 연 계정의 기록을 찾을 수 없습니다.")
+    }
     let link = try await checkDocumentLinks(library, invited, in: client, workspace: scope.workspace,
                                             document: doc.id, row: rows[1].id)
     remote.setSelectedRange(NSRange(location: 1, length: 2))
@@ -80,12 +91,13 @@ func checkCollaboration(library: WorkspaceLibrary, directory: URL) async throws 
     try await checkConcurrentCollaborators(host, client, owner: library, scope: scope, directory: directory)
     guard let location = client.detail.presence.snapshot(for: client) else { throw SyncFailure.invalid }
     let revision = invited.accessRevision
-    let pending = try await second.presence(location, in: choice.id)
-    guard pending.role == .editor else { throw SyncFailure.invalid }
+    let pending = try await second.presence(location, in: choice.id, view: .list)
+    guard pending.role == .editor, pending.viewers != nil else { throw SyncFailure.invalid }
     _ = try await library.api.share(scope, with: member.email, as: .viewer, existing: member.userID)
     try await eventuallyShared("편집 중 권한 회수") { !remote.isEditable && !client.syncUI.comments.canPost }
     client.collaboration.receivePresence(pending, since: revision)
-    guard !remote.isEditable, !client.canEdit, !client.syncUI.comments.canPost else {
+    guard !remote.isEditable, !client.canEdit, !client.syncUI.comments.canPost,
+          client.detail.presence.badges.allSatisfy({ $0.live && $0.openedAt == nil }) else {
         throw WorkspaceIssue("늦게 도착한 접속 상태가 회수된 편집 권한을 되살렸습니다.")
     }
     let beforeConfirmation = invited.accessRevision

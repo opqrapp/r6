@@ -26,6 +26,7 @@ struct ShareScope: Equatable, Sendable {
 
 struct PresencePage: Decodable, Sendable {
     let participants: [PresencePeer]
+    let viewers: [DocumentViewer]?
     let role: CollaborationRole
     let inherited: Bool?
     let seq: Int64
@@ -85,16 +86,25 @@ extension AccountAPI {
         _ = try await send("DELETE", path: access.membersPath + "/" + userID)
     }
 
-    func presence(_ location: PresenceLocation, in workspace: String) async throws -> PresencePage {
+    func presence(_ location: PresenceLocation, in workspace: String,
+                  view: DocumentViewRequest? = nil) async throws -> PresencePage {
         guard location.valid, UUID(uuidString: workspace)?.uuidString == workspace else { throw AccountError.invalid }
         let body = try JSONEncoder().encode(location)
-        let result = try await send("POST", path: "workspaces/" + workspace + "/presence", body: body)
+        let result = try await send("POST", path: "workspaces/" + workspace + "/presence", body: body, view: view)
         let page = try AccountHTTP.decode(PresencePage.self, from: result)
         guard page.seq >= 0, page.inherited != true || page.role == .editor, page.participants.count <= 128,
               Set(page.participants.map(\.clientID)).count == page.participants.count,
               page.participants.allSatisfy({
                   $0.location.documentID == location.documentID && $0.clientID != location.clientID
               }) else { throw AccountError.invalid }
+        if let viewers = page.viewers {
+            guard view != nil, page.role != .viewer, viewers.count <= DocumentViewer.limit,
+                  Set(viewers.map(\.userID)).count == viewers.count,
+                  viewers.allSatisfy({
+                      $0.userID != userID && Self.validMember(userID: $0.userID, email: $0.email)
+                          && (1...253_402_300_799).contains($0.openedAt)
+                  }) else { throw AccountError.invalid }
+        }
         return page
     }
 

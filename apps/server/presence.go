@@ -7,6 +7,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"r6/server/internal/catalog"
 )
 
 const (
@@ -80,11 +82,12 @@ type participant struct {
 }
 
 type presencePage struct {
-	Participants    []participant `json:"participants"`
-	Role            string        `json:"role"`
-	Inherited       bool          `json:"inherited,omitzero"`
-	Seq             int64         `json:"seq"`
-	SupportsAnchors bool          `json:"supportsAnchors"`
+	Participants    []participant            `json:"participants"`
+	Viewers         []catalog.DocumentViewer `json:"viewers,omitzero"`
+	Role            string                   `json:"role"`
+	Inherited       bool                     `json:"inherited,omitzero"`
+	Seq             int64                    `json:"seq"`
+	SupportsAnchors bool                     `json:"supportsAnchors"`
 }
 
 type windowKey struct {
@@ -168,7 +171,9 @@ func (s *server) exchangePresence(w http.ResponseWriter, r *http.Request) {
 	if !readRequest(w, r, &here) {
 		return
 	}
-	if r.URL.RawQuery != "" || !here.valid() {
+	view := r.Header.Get("X-R6-View")
+	if r.URL.RawQuery != "" || !here.valid() || len(r.Header.Values("X-R6-View")) > 1 ||
+		(view != "" && view != "open" && view != "list") {
 		fault(w, errInvalid)
 		return
 	}
@@ -177,7 +182,7 @@ func (s *server) exchangePresence(w http.ResponseWriter, r *http.Request) {
 		s.workspaceWrites.RUnlock()
 		return
 	}
-	page, err := s.recordPresence(r, here)
+	page, err := s.recordPresence(r, here, view)
 	s.workspaceWrites.RUnlock()
 	if errors.Is(err, errPresenceFull) {
 		limited(w)
@@ -190,7 +195,7 @@ func (s *server) exchangePresence(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, page)
 }
 
-func (s *server) recordPresence(r *http.Request, here location) (presencePage, error) {
+func (s *server) recordPresence(r *http.Request, here location, view string) (presencePage, error) {
 	page := presencePage{SupportsAnchors: true}
 	ws, db, err := s.openDocument(r, here.DocumentID)
 	if err != nil {
@@ -213,6 +218,10 @@ func (s *server) recordPresence(r *http.Request, here location) (presencePage, e
 	}
 	self := participant{here, current(r), ws.Email, ws.Role}
 	page.Participants, err = s.presence.exchange(ws.SourceID, bearer(r), self, time.Now())
+	if err == nil && view != "" {
+		opened := view == "open" && here.Activity != "idle"
+		page.Viewers, err = s.catalog.DocumentViewers(ctx, ws, here.DocumentID, self.UserID, opened)
+	}
 	return page, err
 }
 
