@@ -12,6 +12,18 @@ func checkSelectionFormatPlacement() {
     let invalid = above.frames(showLinkError: true)
     precondition(invalid.base == above.bar && invalid.error.minY == above.bar.maxY + 2)
     precondition(invalid.error.height == 24 && invalid.error.width == above.bar.width)
+    let shortLink = above.frames(showLinkError: false, linkWidth: 140)
+    precondition(shortLink.base.width == 380 && shortLink.base.midX == above.bar.midX)
+    let longer = above.frames(showLinkError: true, linkWidth: 523.5)
+    precondition(longer.base.width == 524 && longer.base.midX == above.bar.midX)
+    precondition(longer.error.width == longer.base.width && longer.error.minX == longer.base.minX)
+    let longest = above.frames(showLinkError: false, linkWidth: 2_048)
+    precondition(longest.base.width == 760 && longest.base.minX == pane.minX + 6)
+    precondition(above.frames(showLinkError: false).base == opened.base)
+    let edge = first.offsetBy(dx: pane.maxX - first.maxX, dy: 0)
+    let right = Placement(area: pane, target: edge, selection: edge,
+                          canComment: false, recentCount: 0, pinned: nil)!
+    precondition(right.frames(showLinkError: false, linkWidth: 540).base.maxX == pane.maxX - 6)
     var scrolled = pane
     scrolled.size.width -= 17
     let shifted = first.offsetBy(dx: 80, dy: -10)
@@ -56,6 +68,9 @@ func checkSelectionFormatPlacement() {
         let invalid = split.frames(showLinkError: true)
         precondition(narrow.contains(invalid.base) && narrow.contains(invalid.error))
         precondition(!invalid.base.intersects(invalid.error) && invalid.error.height == 24)
+        let clipped = split.frames(showLinkError: true, linkWidth: 600)
+        precondition(clipped.base.minX == narrow.minX + 6 && clipped.base.maxX == narrow.maxX - 6)
+        precondition(clipped.error.width == clipped.base.width && clipped.base.minY == invalid.base.minY)
     }
     for height: CGFloat in [44, 45, 56, 70] {
         let short = CGRect(x: 0, y: 0, width: 180, height: height)

@@ -2,7 +2,7 @@ import AppKit
 
 let builtInCommandDefinitions = PaneTabCommands.all + PaneSplitCommand.all.map(\.command) + [
     .settings, .keyboardShortcuts, .keybindingsJSON, .palette, .inbox, .focusIn, .focusOut, .focusParent,
-    CommentCommands.add, FindCommands.open, FindCommands.current, CompletedRowsCommands.toggle
+    CommentCommands.add, FindCommands.open, FindCommands.current, CompletedRowsCommands.toggle, WebLinkCommands.edit
 ]
 
 func checkCommandDefinitions() {
@@ -18,6 +18,9 @@ func checkCommandDefinitions() {
     }
     precondition(DesktopCommand.palette.toolTip == "명령 팔레트 (⇧⌘P)")
     precondition(FindCommands.open.toolTip == "찾기 (⌘K)")
+    let link = WebLinkCommands.edit
+    precondition(link.id == "edit.editWebLink" && link.toolTip == "링크 주소 편집 (⌘L)")
+    precondition(CommandPaletteSearch.matches("⌘L", in: definitions) == [link])
     let settings = DesktopCommand.keyboardShortcuts
     precondition(settings.id == "app.keyboardShortcuts" && settings.title == "키보드 단축키 보기…")
     precondition(settings.shortcut == CommandShortcut("/") && settings.toolTip == "키보드 단축키 보기 (⌘/)")
