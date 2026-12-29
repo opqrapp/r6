@@ -5,7 +5,6 @@ extension NSAlert {
         let cancel = addButton(withTitle: "취소")
         addButton(withTitle: title).hasDestructiveAction = true
         cancel.keyEquivalent = "\u{1b}"
-        window.defaultButtonCell = cancel.cell as? NSButtonCell
     }
 }
 

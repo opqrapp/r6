@@ -157,8 +157,11 @@ private func checkPrivateTabClose(_ owner: WorkspaceWindow) async throws {
         }
         let items = controls(content)
         let buttons = items.compactMap { $0 as? NSButton }.filter { !$0.title.isEmpty }
-        guard buttons.count == 2, buttons.contains(where: { $0.title == "취소" && !$0.hasDestructiveAction }),
-              let delete = buttons.first(where: { $0.title == "삭제하고 닫기" && $0.hasDestructiveAction }) else {
+        guard buttons.count == 2,
+              let cancel = buttons.first(where: { $0.title == "취소" && !$0.hasDestructiveAction }),
+              cancel.keyEquivalent == "\u{1b}",
+              let delete = buttons.first(where: { $0.title == "삭제하고 닫기" && $0.hasDestructiveAction }),
+              delete.keyEquivalent != "\r", delete.keyEquivalent != "\u{1b}" else {
             throw WorkspaceIssue("초안 삭제 확인창의 취소와 삭제 버튼을 확인하세요.")
         }
         let labels = items.compactMap { ($0 as? NSTextField)?.stringValue }
