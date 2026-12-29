@@ -35,6 +35,12 @@ struct CommandBindings {
         guard let definition = definitions[id], configurable.contains(id) else {
             return "이 명령의 단축키는 변경할 수 없습니다."
         }
+        // Reset must not discard the user's alternate key if another command owns the default.
+        if let shortcut, shortcut == definition.shortcut, let owner = rows.first(where: {
+            $0.id != id && $0.when.isEmpty && $0.shortcut?.conflicts(with: shortcut) == true
+        }) {
+            return "‘\(owner.title)’ 명령과 기본 단축키 \(shortcut.label)이 겹칩니다."
+        }
         var rules = edits.filter { $0.id != id }
         if shortcut != definition.shortcut {
             if let old = definition.shortcut { rules.append(ShortcutRule(id, old, removal: true)) }
@@ -63,6 +69,11 @@ struct CommandBindings {
                 }
                 index = oldIndex
                 rules.remove(at: oldIndex)
+                // A user binding may predate an identical default. Don't revive it on edit or delete.
+                if row.when.isEmpty, let key = definition.shortcut, old.conflicts(with: key) {
+                    let removal = ShortcutRule(row.id, key, removal: true)
+                    if !rules.contains(removal) { rules.append(removal) }
+                }
             } else {
                 rules.append(ShortcutRule(row.id, old, removal: true))
                 index = rules.endIndex
@@ -95,7 +106,7 @@ struct CommandBindings {
         var errorDescription: String? { "\(index + 1)번째 규칙 · \(message)" }
     }
 
-    private mutating func install(_ rules: [ShortcutRule], source: String? = nil) throws {
+    private mutating func install(_ rules: [ShortcutRule], source: String? = nil, restoring: Bool = false) throws {
         guard rules.count <= ShortcutRulesJSON.maxRules else {
             throw BindingIssue("사용자 규칙은 \(ShortcutRulesJSON.maxRules)개까지 저장할 수 있습니다.")
         }
@@ -123,6 +134,16 @@ struct CommandBindings {
 
         // Defaults precede user rules. Later matching conditions have higher priority.
         var active = commands.filter { $0.shortcut != nil && !removed.contains($0.id) }
+        // Keep pre-existing ⌘/ bindings and chord prefixes without rewriting the user's JSON.
+        // New assignments and explicit resets still go through normal conflict validation.
+        let listID = DesktopCommand.keyboardShortcuts.id
+        if let key = definitions[listID]?.shortcut, configurable.contains(listID),
+           !edits.contains(ShortcutRule(listID, key, removal: true)),
+           rules.contains(where: {
+               !$0.removal && $0.when.isEmpty && $0.shortcut.conflicts(with: key) && (restoring || edits.contains($0))
+           }) {
+            active.removeAll { $0.id == listID }
+        }
         var prefixes = Dictionary(grouping: active, by: { $0.shortcut!.first })
         for (index, rule) in rules.enumerated() where !rule.removal {
             let key = rule.shortcut
@@ -176,7 +197,7 @@ struct CommandBindings {
         var repaired = false
         for _ in 0...rules.count {
             do {
-                try install(rules, source: legacy ? nil : text)
+                try install(rules, source: legacy ? nil : text, restoring: true)
                 recovered = repaired && !legacy
                 return
             } catch let error as InvalidRule {

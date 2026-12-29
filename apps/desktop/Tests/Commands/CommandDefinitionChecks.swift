@@ -14,8 +14,10 @@ func checkCommandDefinitions() {
     precondition(DesktopCommand.palette.toolTip == "명령 팔레트 (⇧⌘P)")
     precondition(FindCommands.open.toolTip == "찾기 (⌘K)")
     let settings = DesktopCommand.keyboardShortcuts
-    precondition(settings.id == "app.keyboardShortcuts" && settings.shortcut == nil)
-    precondition(settings.toolTip == "키보드 단축키")
+    precondition(settings.id == "app.keyboardShortcuts" && settings.title == "키보드 단축키 보기…")
+    precondition(settings.shortcut == CommandShortcut("/") && settings.toolTip == "키보드 단축키 보기 (⌘/)")
+    precondition(CommandPaletteSearch.matches("⌘/", in: definitions) == [settings])
+    precondition(ShortcutSearch("@keybinding:cmd+/").matches(settings, customized: false))
     precondition(PaneTabCommands.previousTab.toolTip == "이전 탭 (⌃⇧Tab)")
     precondition(PaneSplitCommand.down.command.toolTip == "아래로 분할")
     precondition(CompletedRowsCommands.title(hiding: true) == "완료된 항목 보기")

@@ -7,6 +7,7 @@ func checkCommandBindings() {
         checkChordChanges()
         checkRecordableKeys()
         checkNewDefaults()
+        try checkShortcutListBinding()
         try checkSavedStrokes()
     } catch {
         preconditionFailure("단축키 설정 저장 검사 실패 \(error)")
@@ -192,6 +193,59 @@ private func checkNewDefaults() {
             precondition(previous.shortcut(for: added.id) == shortcut && !previous.isCustomized(a.id))
         }
     }
+}
+
+private func checkShortcutListBinding() throws {
+    let list = DesktopCommand.keyboardShortcuts
+    let inbox = DesktopCommand.inbox
+    let slash = CommandShortcut("/")
+    let alternate = CommandShortcut(",", [.command, .option])
+    func loaded(_ data: Data? = nil) -> CommandBindings {
+        CommandBindings(commands: [list, inbox], configurable: [list.id, inbox.id], data: data)
+    }
+
+    var keys = loaded()
+    precondition(ShortcutResolver(keys).menu[list.id] == slash)
+    precondition(keys.set(slash, for: inbox.id)?.contains(list.title) == true)
+    precondition(keys.change(list, shortcut: alternate, when: "", adding: true) == nil)
+    keys = loaded(keys.encoded())
+    let resolver = ShortcutResolver(keys)
+    precondition(resolver.menu[list.id] == alternate && resolver.resolve(slash.first, context: [:]) == .single(list.id))
+    precondition(resolver.activeKeys(in: keys.rows, context: [:])[list.id] == [alternate, slash])
+
+    for name in ["cmd+/", "cmd+/ cmd+s"] {
+        let saved = Data("""
+        [ /* keep */ {"command":"view.toggleInbox","key":"\(name)"} ]
+        """.utf8)
+        keys = loaded(saved)
+        precondition(!keys.recovered && keys.encoded() == saved)
+        precondition(keys.shortcut(for: list.id) == nil && keys.shortcut(for: inbox.id) == CommandShortcut(settings: name))
+        let empty = keys.rows.first { $0.id == list.id }!
+        precondition(keys.change(empty, shortcut: alternate, when: "") == nil)
+        keys = loaded(keys.encoded())
+        precondition(keys.json.contains("/* keep */") && keys.shortcut(for: list.id) == alternate)
+        precondition(keys.reset(list.id)?.contains(inbox.title) == true)
+        precondition(keys.shortcut(for: list.id) == alternate)
+        precondition(keys.reset(inbox.id) == nil && keys.rows.contains(list))
+    }
+
+    let assigned = #"[{"command":"app.keyboardShortcuts","key":"cmd+/"}]"#
+    keys = loaded(Data(assigned.utf8))
+    let row = keys.rows.first { $0.id == list.id }!
+    precondition(!keys.recovered && row.isUserBinding && row.shortcut == slash)
+    precondition(keys.change(row, shortcut: nil, when: "") == nil)
+    keys = loaded(keys.encoded())
+    precondition(keys.shortcut(for: list.id) == nil && keys.set(slash, for: inbox.id) == nil)
+    precondition(keys.reset(list.id)?.contains(inbox.title) == true)
+
+    let conditional = #"[{"command":"view.toggleInbox","key":"cmd+/","when":"canEdit"}]"#
+    let context = ShortcutResolver(loaded(Data(conditional.utf8)))
+    precondition(context.resolve(slash.first, context: [:]) == .single(list.id))
+    precondition(context.resolve(slash.first, context: ["canEdit": "true"]) == .single(inbox.id))
+
+    let old: [String: Any] = [inbox.id: ["key": "/", "modifiers": NSEvent.ModifierFlags.command.rawValue]]
+    keys = loaded(try JSONSerialization.data(withJSONObject: old))
+    precondition(keys.shortcut(for: inbox.id) == slash && keys.shortcut(for: list.id) == nil)
 }
 
 private func checkSavedStrokes() throws {

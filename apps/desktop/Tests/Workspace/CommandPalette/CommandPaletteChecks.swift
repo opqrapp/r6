@@ -62,6 +62,12 @@ func checkCommandPalette(_ documents: AuthDocumentController) throws {
 
     checkShortcutSettings(owner, center: center)
     checkShortcutRuleEditor(owner, center: center)
+    let shortcuts = try open("키보드 단축키 보기")
+    precondition(shortcuts.results.selection?.command.id == DesktopCommand.keyboardShortcuts.id)
+    precondition(shortcuts.results.selection?.command.shortcut == CommandShortcut("/"))
+    shortcuts.chooseSelection()
+    precondition(owner.commandPalette == nil && owner.shortcutEditor != nil)
+    owner.shortcutEditor?.close()
     precondition(window.firstResponder === editor && editor.selectedRange() == selection)
     let configure = try open("pane.splitRight")
     configure.results.selection?.configure.performClick(nil)

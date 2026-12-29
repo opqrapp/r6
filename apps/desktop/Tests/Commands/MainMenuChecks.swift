@@ -10,7 +10,8 @@ func checkMainMenu(_ documents: AuthDocumentController) {
             preconditionFailure("주 메뉴 명령 충돌 \(conflict)")
         }
         let shortcuts = commands.compactMap(\.shortcut)
-        precondition(shortcuts.count == (sync ? 50 : 49))
+        precondition(shortcuts.count == (sync ? 51 : 50))
+        precondition(shortcuts.contains(CommandShortcut("/")))
         precondition(shortcuts.contains(CommandShortcut("O")) == sync)
         let entries = menus.main.commandItems
         let registered = entries.compactMap { $0.identifier?.rawValue }

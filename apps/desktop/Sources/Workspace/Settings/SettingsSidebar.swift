@@ -62,9 +62,16 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
         popover.animates = false
         NotificationCenter.default.addObserver(self, selector: #selector(refresh),
                                                name: AppSettings.changed, object: nil)
+        updateShortcut()
+        NotificationCenter.default.addObserver(self, selector: #selector(updateShortcut),
+                                               name: DesktopCommandCenter.didChange, object: DesktopCommandCenter.shared)
     }
 
     required init?(coder: NSCoder) { nil }
+
+    @objc private func updateShortcut() {
+        shortcuts.toolTip = DesktopCommand.keyboardShortcuts.current.toolTip
+    }
 
     @objc func refresh() {
         night.state = AppSettings.nightTheme ? .on : .off

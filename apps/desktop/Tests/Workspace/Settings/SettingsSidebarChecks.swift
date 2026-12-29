@@ -34,6 +34,7 @@ func checkSettingsSidebar(in directory: URL) throws {
     checkEditorFontSettings(settings)
     checkInputReplacementSettings(settings)
     precondition(settings.shortcuts.target === settings && settings.shortcuts.action != nil)
+    precondition(settings.shortcuts.toolTip == DesktopCommand.keyboardShortcuts.current.toolTip)
 
     func openExplorer(on side: SidebarSide = .right) {
         settings.explorer.performClick(nil)
