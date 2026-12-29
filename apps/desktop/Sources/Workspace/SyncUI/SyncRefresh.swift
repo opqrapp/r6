@@ -1,6 +1,33 @@
 import AppKit
 
 extension PaneWorkspace {
+    func checkTransferDrafts(_ ids: Set<String>) throws {
+        if windows.contains(where: { $0.commentUI.hasDrafts(workspace: store.id, documents: ids) }) {
+            throw WorkspaceIssue("작성 중인 댓글이 있어요. 댓글을 정리한 뒤 다시 시도하세요.")
+        }
+    }
+
+    func refreshTransferredEntries(_ ids: Set<String>) {
+        privateTabUpdates()
+        detachTransferredEntries(ids)
+    }
+
+    private func detachTransferredEntries(_ ids: Set<String>) {
+        let removed = ids.filter { byID[$0] == nil && draft($0) == nil }
+        guard !removed.isEmpty else { return }
+        for peer in windows {
+            peer.closedPanes.removeAll { $0.localID == store.id && removed.contains($0.location.document) }
+            func missing(_ id: UUID) -> Bool {
+                guard let content = peer.panes.contents[id], content.space === self else { return false }
+                return removed.contains(content.session.id) && !content.session.dirty
+            }
+            if peer.finding.tabs != nil, peer.paneLayout.tabIDs.contains(where: missing) {
+                peer.previewFindHit(nil)
+            }
+            for id in peer.paneLayout.tabIDs where missing(id) { peer.detachRetiredTab(id) }
+        }
+    }
+
     func canApplyRemote(_ targets: Set<String>, saving: Bool = false) -> Bool {
         guard NSApp.modalWindow == nil else { return false }
         for owner in windows {
@@ -11,7 +38,7 @@ extension PaneWorkspace {
             }
         }
         for session in sessions where !session.isPrivateTab && targets.contains(session.id) {
-            guard session.editors.allSatisfy({ $0.canFollow }) else { return false }
+            guard session.editors.allSatisfy({ $0.canFollow && !$0.isPreparingImagePaste }) else { return false }
             if saving && session.dirty {
                 do { try owner(of: session.id)?.window.saveSession(session, commitInput: false) } catch { return false }
             }
@@ -29,6 +56,7 @@ extension PaneWorkspace {
         let editingComment = windows.filter { $0.window?.firstResponder === $0.commentUI.panel.composer.input }
         publish(try store.entries())
         try reloadPrivateEntries()
+        detachTransferredEntries(targets)
         for peer in windows {
             if peer.space === self { peer.refreshPaneChrome() }
             else {

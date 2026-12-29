@@ -14,6 +14,11 @@ extension WorkspaceWindow {
     }
     var canAddComment: Bool { window?.firstResponder === editor && commentUI.anchor != nil }
 
+    var currentCommentAnchor: CommentAnchor? {
+        guard canComment else { return nil }
+        return editor?.selectedCommentAnchor ?? editor?.currentRowCommentAnchor
+    }
+
     func checkAgentProposal(_ proposal: CommentAgentProposal, thread id: String, document: String,
                             applying: Bool) throws {
         let comments = syncUI.comments

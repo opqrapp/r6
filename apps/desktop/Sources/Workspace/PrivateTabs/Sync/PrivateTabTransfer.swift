@@ -142,8 +142,9 @@ struct PrivateTabTransfer {
         publish(backup)
     }
 
-    private func retire(_ id: String) throws {
+    func retire(_ id: String) throws {
         try ensureEditable(id, automatic: true)
+        try space.checkTransferDrafts([id])
         let version = try store.privateTabVersion(id)
         let backup = try store.db.transaction {
             var name: String?

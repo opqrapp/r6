@@ -41,6 +41,10 @@ extension WorkspaceStore {
                                    [operation.operation]) { try $0.number(0) }
         guard duplicate == 0 else { throw WorkspaceStoreError.conflict }
         guard operation.changes.count <= SyncOperation.maxEntries else { throw SyncFailure.size }
+        if operation.changes.contains(where: { $0.kind == "removed" }) {
+            try receiveTransferredEntries(operation)
+            return nil
+        }
         if try acceptMatchingDraftParent(operation) { return nil }
 
         let ids = try installSyncAssets(operation.assets, files: files, installed: &installed)
@@ -109,6 +113,33 @@ extension WorkspaceStore {
             if !seen.contains(id) { _ = try advance(id, stored.revision) }
         }
         return nil
+    }
+
+    // A transfer retires a whole set of entries. Never rebase offline edits onto a removed ID.
+    private func receiveTransferredEntries(_ operation: SyncOperation) throws {
+        guard !operation.seed, operation.assets.isEmpty else { throw SyncFailure.invalid }
+        let plan = try rebasePlan(operation)
+        guard plan.positions.isEmpty, try !CommentStore(self).hasUnpublishedComments(in: plan.entries) else {
+            throw WorkspaceStoreError.conflict
+        }
+        try db.execute("PRAGMA defer_foreign_keys=ON")
+        for change in operation.changes {
+            guard change.kind == "removed", let base = change.base, base != operation.operation,
+                  UUID(uuidString: change.id)?.uuidString == change.id,
+                  change.asset == nil, change.parent == nil, change.rows.isEmpty, change.removed.isEmpty else {
+                throw SyncFailure.invalid
+            }
+            guard try syncVersion(change.id) == base else { throw WorkspaceStoreError.conflict }
+            try db.run("DELETE FROM sync_crdt WHERE row IN (SELECT id FROM rows WHERE document_id=?)", [change.id])
+            try db.run("DELETE FROM rows WHERE document_id=?", [change.id])
+            try db.run("DELETE FROM sync_versions WHERE entry=?", [change.id])
+            try db.run("DELETE FROM entries WHERE id=?", [change.id])
+            guard db.changed() else { throw WorkspaceStoreError.conflict }
+        }
+        // A pending link or new child in another document can also depend on a removed entry.
+        guard try db.one("SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)", [], { try $0.number(0) }) == 0 else {
+            throw WorkspaceStoreError.conflict
+        }
     }
 
     private func applyEntry(_ change: SyncChange, asset: String?) throws {

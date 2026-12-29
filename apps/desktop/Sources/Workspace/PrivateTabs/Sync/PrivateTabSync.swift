@@ -237,6 +237,26 @@ final class PrivateTabSync {
         try await transfer.pull(id)
     }
 
+    func transferVersion(_ item: WorkspaceEntry, endpoint: SyncEndpoint) async throws -> Int64 {
+        let space = try await claim(item.id)
+        defer { commands.remove(item.id) }
+        let transfer = try replica(space, endpoint)
+        try transfer.ensureEditable(item.id, automatic: true)
+        guard try transfer.store.privateRevision(item.id) == item.revision else { throw PrivateTabSyncError.changed }
+        let state = try await transfer.push(item.id, local: item.revision)
+        guard state.local == item.revision, state.remote > 0 else { throw PrivateTabSyncError.changed }
+        return state.remote
+    }
+
+    // The server has already closed this document as part of a workspace transfer.
+    func retireTransferred(_ id: String, endpoint: SyncEndpoint) async throws {
+        let space = try await claim(id)
+        defer { commands.remove(id); wake() }
+        let transfer = try replica(space, endpoint)
+        guard try transfer.store.privateRevision(id) != nil else { return }
+        try transfer.retire(id)
+    }
+
     func close(_ id: String, force: Bool = false, expecting revision: Int64? = nil) async throws {
         let space = try await claim(id)
         defer { commands.remove(id); wake() }
