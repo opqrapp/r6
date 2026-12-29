@@ -40,7 +40,7 @@ extension OutlineEditor {
     }
 
     func changeStyle(_ style: RowStyle, at row: Int, removing prefix: Range<String.Index>? = nil,
-                     scrollToCaret: Bool = true) {
+                     checkboxClick: Bool = false) {
         guard canEditVisibleRows, composition.pending == nil, !hasMarkedText() else { return }
         do {
             let tree = try outline.copying()
@@ -51,7 +51,10 @@ extension OutlineEditor {
             }
             try tree.setStyle(style, at: row)
             let caret = prefix == nil ? selection() : Selection(original.id, 0)
-            replaceTree(tree, at: caret, name: "행 서식", scrollToCaret: scrollToCaret, contentRow: row)
+            if checkboxClick, style == .checked, hidesCompletedRows {
+                delayHidingCompletion(original.id)
+            }
+            replaceTree(tree, at: caret, name: "행 서식", scrollToCaret: !checkboxClick, contentRow: row)
         } catch {
             presentError(error)
         }
@@ -59,8 +62,8 @@ extension OutlineEditor {
 
     func toggleTask(at row: Int) {
         switch outline.rows[row].style {
-        case .checked: changeStyle(.unchecked, at: row, scrollToCaret: false)
-        case .unchecked: changeStyle(.checked, at: row, scrollToCaret: false)
+        case .checked: changeStyle(.unchecked, at: row, checkboxClick: true)
+        case .unchecked: changeStyle(.checked, at: row, checkboxClick: true)
         default: break
         }
     }

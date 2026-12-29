@@ -5,8 +5,8 @@ extension OutlineEditor {
 
     func containsHiddenCompletedRows(in range: ClosedRange<Int>) -> Bool {
         guard hidesCompletedRows, outline.rows.hasChecked else { return false }
-        return completedBranch(containing: range.lowerBound) != nil ||
-            outline.rows[range].contains { $0.style == .checked }
+        return hiddenCompletedBranch(containing: range.lowerBound) != nil ||
+            outline.rows[range].contains { isHiddenCompletion($0) }
     }
 
     func protectCompletedRows(in range: ClosedRange<Int>) -> Bool {
@@ -22,12 +22,12 @@ extension OutlineEditor {
         guard containsHiddenCompletedRows(in: range) else { return [range] }
         var visible: [ClosedRange<Int>] = []
         var start = range.lowerBound
-        if let completed = completedBranch(containing: start) {
+        if let completed = hiddenCompletedBranch(containing: start) {
             start = branch(completed).upperBound
         }
         var index = start
         while index <= range.upperBound {
-            if outline.rows[index].style == .checked {
+            if isHiddenCompletion(outline.rows[index]) {
                 if start < index { visible.append(start...(index - 1)) }
                 index = branch(index).upperBound
                 start = index
@@ -52,7 +52,7 @@ extension OutlineEditor {
         // A text outdent also makes the remaining siblings children of the lifted row.
         guard outdenting, depth > 0 else { return false }
         while end < rows.count, rows[end].depth == depth {
-            if rows[end].style == .checked { return protectCompletedRows(in: end...end) }
+            if isHiddenCompletion(rows[end]) { return protectCompletedRows(in: end...end) }
             end = branch(end).upperBound
         }
         return false

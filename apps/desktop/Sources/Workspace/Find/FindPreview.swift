@@ -133,7 +133,7 @@ extension WorkspaceWindow {
         window?.contentView?.layoutSubtreeIfNeeded()
         if commit {
             editor.showCompletedTarget(at: position.row)
-        } else if editor.hidesCompletedRows, editor.completedBranch(containing: position.row) != nil {
+        } else if editor.hiddenCompletedBranch(containing: position.row) != nil {
             editor.findRanges = []
             return true
         } else {

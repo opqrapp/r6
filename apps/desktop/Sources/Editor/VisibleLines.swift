@@ -92,20 +92,36 @@ extension OutlineEditor {
         }
     }
 
+    func isHiddenCompletion(_ row: Row) -> Bool {
+        hidesCompletedRows && row.style == .checked && !isPendingCompletion(row.id)
+    }
+
     func completedBranch(containing row: Int) -> Int? {
+        completionRoots(containing: row).checked
+    }
+
+    func hiddenCompletedBranch(containing row: Int) -> Int? {
+        guard hidesCompletedRows else { return nil }
+        return completionRoots(containing: row).hidden
+    }
+
+    // A pending parent dims its visible children, but an already hidden child stays hidden.
+    private func completionRoots(containing row: Int) -> (checked: Int?, hidden: Int?) {
         let rows = outline.rows
         assert(rows.indices.contains(row))
-        guard rows.hasChecked else { return nil }
+        guard rows.hasChecked else { return (nil, nil) }
         let item = rows[row]
-        var completed = item.style == .checked ? row : nil
+        var checked = item.style == .checked ? row : nil
+        var hidden = isHiddenCompletion(item) ? row : nil
         var index = row, depth = item.depth
         while depth > 0, let parent = rows.previousBoundary(before: index, depth: depth - 1) {
             let item = rows[parent]
-            if item.style == .checked { completed = parent }
+            if item.style == .checked { checked = parent }
+            if isHiddenCompletion(item) { hidden = parent }
             index = parent
             depth = item.depth
         }
-        return completed
+        return (checked, hidden)
     }
 
     func visibleLines(in range: Range<Int>, base: Int, emptyAnchor: Int) -> (VisibleLines, Int) {
@@ -124,17 +140,18 @@ extension OutlineEditor {
         var numbers = ListNumbers(rows: rows, startingAt: range.lowerBound)
         var offset = 0
         var i = range.lowerBound
-        let completedRoot = completedBranch(containing: i)
         // The focused row can inherit completion from a parent outside the current scope.
-        var completedEnd = completedRoot.map { $0 < i } == true ? range.upperBound : i
+        let roots = completionRoots(containing: i)
+        var completedEnd = roots.checked.map { $0 < i } == true ? range.upperBound : i
+        if let hidden = roots.hidden, hidden < i { i = range.upperBound }
         var iterator = rows.makeIterator(startingAt: i)
         var current = iterator.next()
         while i < range.upperBound, let row = current {
             current = iterator.next()
             let inheritedCompletion = i < completedEnd
             let number = numbers.next(row.style, depth: row.depth - base)
-            if hidesCompleted && (inheritedCompletion || row.style == .checked) {
-                i = inheritedCompletion ? completedEnd : rows.boundary(from: i + 1, depth: row.depth)
+            if isHiddenCompletion(row) {
+                i = rows.boundary(from: rows.index(after: i), depth: row.depth)
                 iterator = rows.makeIterator(startingAt: i)
                 current = iterator.next()
                 continue

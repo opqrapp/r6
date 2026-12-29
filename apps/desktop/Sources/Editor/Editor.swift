@@ -45,6 +45,7 @@ class OutlineEditor: NSTextView {
     var keepCaretOnLiveResize = false
     private(set) var deepestLevel = 0
     var visibility = BranchVisibility()
+    var pendingCompletions: [UInt64: Task<Void, Never>] = [:]
     var findMatches: FindMatches? {
         didSet { if oldValue != nil || findMatches != nil { needsDisplay = true } }
     }
@@ -167,10 +168,10 @@ class OutlineEditor: NSTextView {
         let line = source.lines[source.line(at: endpoint)]
         let row = source.outline.rows[line.row]
         let caret = Selection(row.id, row.collaborationColumn(endpoint - line.start))
-        // The split starts with the same visible rows. Reuse their offsets and
-        // attributed text, but give each TextKit stack its own editable storage.
-        guard let body = source.textStorage, let storage = textStorage else {
+        // Only the clicked pane keeps completed rows visible during the delay.
+        guard source.pendingCompletions.isEmpty, let body = source.textStorage, let storage = textStorage else {
             present(source.outline, at: caret, scrollToCaret: false)
+            scroll(source.visibleRect.origin)
             return
         }
         outline = source.outline
@@ -211,6 +212,7 @@ class OutlineEditor: NSTextView {
     var editingPasteboard: NSPasteboard { .general }
 
     func stopMotion() {
+        stopCompletionFade()
         rowMotion?.stop()
         rowMotion = nil
     }
@@ -242,6 +244,7 @@ class OutlineEditor: NSTextView {
         let previousFocus = presentedFocusID
         let previousEmpty = completionScopeIsEmpty, previousInherited = focusHasCompletedAncestor
         let branches = content == nil ? nil : branchState
+        reconcileCompletions(in: new.rows, refreshing: content)
         outline = new
         var caret = selection
         if let content, let branches, let row = new.rows.index(ofID: selection.first) {
@@ -336,6 +339,11 @@ class OutlineEditor: NSTextView {
         typingEnd = nil
     }
 
+    func activeTypingRow(at time: TimeInterval) -> Int? {
+        guard let typingEnd, time - typingEnd.time < 1 else { return nil }
+        return typingEnd.row
+    }
+
     func changeText(_ text: String, at row: Int, before: Selection, typing: Bool = false,
                     restore caret: Selection? = nil, replacing range: NSRange? = nil,
                     restoringRuns: [InlineRun]? = nil, deletingAt: Int? = nil) {
@@ -357,8 +365,7 @@ class OutlineEditor: NSTextView {
             pendingCut = nil
             let delta = text.utf16.count - old.utf16.count
             let now = ProcessInfo.processInfo.systemUptime
-            let continues = typing && typingEnd?.row == row && typingEnd?.offset == before.start
-                && now - (typingEnd?.time ?? 0) < 1
+            let continues = typing && activeTypingRow(at: now) == row && typingEnd?.offset == before.start
             if !continues {
                 let ticket = history.flatMap { sharedUndo.save($0, at: before, in: self, row: row, replacing: range) }
                 recordInput(prior, at: row, selection: before, replacing: range, ticket: ticket)
