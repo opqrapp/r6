@@ -70,7 +70,7 @@ struct CommentQuote {
         if case .content(let index, _) = change, let editor,
            let id = editor.workspace?.ids[editor.outline.rows[index].id],
            !anchor.segments.contains(where: { $0.rowID == id }) { return }
-        let found = editor?.hasCommentTarget(anchor) == true
+        let found = editor?.hasCommentTarget(anchor.displayAnchor) == true
         let title = found ? "본문으로 이동 ↗" : "원문 위치를 찾을 수 없음"
         guard status.stringValue != title else { return }
         status.stringValue = title

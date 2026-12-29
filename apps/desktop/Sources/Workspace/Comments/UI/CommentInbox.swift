@@ -35,7 +35,7 @@ final class CommentInbox: NSView {
             let items = threads.compactMap { names[$0.documentID] == nil ? nil : $0.inboxItem }
             list.show(items.sorted { $0.latest.order > $1.latest.order }, names: names)
         }
-        let empty = "아직 멘션이나 답글이 없습니다."
+        let empty = "아직 할당된 일이나 멘션, 답글이 없습니다."
         let text = error ?? (list.items.isEmpty ? empty : "")
         status.textColor = error == nil ? .secondaryLabelColor : .systemRed
         guard status.stringValue != text else { return }
@@ -170,7 +170,7 @@ private final class InboxCell: NSTableCellView {
     required init?(coder: NSCoder) { nil }
 
     func show(_ item: CommentInboxItem, document: String) {
-        let kind = item.mention ? "@멘션" : "답글"
+        let kind = item.assignedQuote != nil ? "내게 할당" : (item.mention ? "@멘션" : "답글")
         let label = item.resolved ? kind + " · 해결됨" : kind
         reason.stringValue = item.unread ? "● " + label : label
         reason.textColor = item.unread ? .controlAccentColor : .secondaryLabelColor
@@ -182,9 +182,9 @@ private final class InboxCell: NSTableCellView {
         let message = item.message
         let name = message.authorEmail.isEmpty ? "멤버" : message.authorEmail
         author.stringValue = message.isAgent ? "AI · " + name : name
-        preview.stringValue = message.body
+        preview.stringValue = message.id == item.threadID ? item.assignedQuote ?? message.body : message.body
         let status = item.unread ? "읽지 않음 · " + label : label
-        toolTip = [status, document, author.stringValue, message.body].joined(separator: " · ")
+        toolTip = [status, document, author.stringValue, preview.stringValue].joined(separator: " · ")
         setAccessibilityLabel(toolTip)
         needsLayout = true
     }

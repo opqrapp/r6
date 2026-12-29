@@ -6,6 +6,8 @@ struct CommentPage: Decodable, Sendable {
     let supportsMentionRanges: Bool?
     let supportsAgents: Bool?
     var supportsAgentEdits: Bool?
+    var supportsAssignments: Bool?
+    var supportsRowMentions: Bool?
 
     func submission(_ operation: CommentOperation) throws -> CommentOperation {
         var outgoing = operation
@@ -13,6 +15,8 @@ struct CommentPage: Decodable, Sendable {
             throw WorkspaceStoreError.conflict
         }
         if supportsMentionRanges != true { outgoing.mentionRanges = nil }
+        if supportsAssignments != true { outgoing.assignment = nil }
+        if supportsRowMentions != true { outgoing.anchor?.rowMention = nil }
         if supportsAgents != true {
             guard outgoing.agentRevisions == nil else { throw WorkspaceStoreError.conflict }
             outgoing.anchor?.withoutSelection = nil

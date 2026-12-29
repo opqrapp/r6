@@ -27,7 +27,8 @@ func checkCommentRoundTrip() async throws {
     let other = AccountAPI(server: server, userID: guest.userID, sessionToken: guestToken)
     let a = WorkspaceAccount(userID: owner.userID, organizationID: owner.personalOrganizationID, localOnly: false)
     let sender = try SyncEndpoint(server: server, workspace: first.id, token: fixture.token, account: a)
-    let row = WorkspaceRow(depth: 0, content: [.init(type: .text, text: "예산 👩🏽‍💻 확인")])
+    let tagged = "예산 👩🏽‍💻 확인 @" + guest.email.prefix { $0 != "@" }
+    let row = WorkspaceRow(depth: 0, content: [.init(type: .text, text: String(tagged))])
     let doc = try first.create(.document, name: "계획", parent: nil, rows: [row])
     try first.enableSync(server: server, workspace: first.id, publish: true, account: a)
     try await WorkspaceSync(store: first, endpoint: sender).synchronize()
@@ -140,6 +141,7 @@ func checkCommentRoundTrip() async throws {
           try bob.threads().first?.unread == false else { throw SyncFailure.invalid }
     print("워크스페이스로 초대한 두 계정의 선택 댓글·멘션·답글과 해결/재개, 권한, 중복 전송, 실패 복구 통과")
     try await checkCommentEdits(alice, bob, id: id, sender: sender, receiver: receiver, store: reopened)
+    try await checkRowAssignment(alice, bob, document: doc.id, row: row.id, store: first)
     let thread = try alice.add(documentID: doc.id, anchor: anchor, body: "기존 문서의 질문")
     try await awaitComment { try alice.threads().first?.delivery == .sent && bob.threads().first?.id == thread }
     let newRow = WorkspaceRow(depth: 0, content: row.content)

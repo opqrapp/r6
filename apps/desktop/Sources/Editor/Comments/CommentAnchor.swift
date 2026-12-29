@@ -10,6 +10,8 @@ struct CommentAnchor: Codable, Equatable, Sendable {
     var withoutSelection: Bool?
     // Keep a nonempty label for readers that predate empty anchors. It is never source text.
     var emptyRow: Bool?
+    // UTF-16 in the quoted row. Keep the whole task for the inbox and model, and mark only the name.
+    var rowMention: NSRange?
     private static let emptyLabel = "빈 행"
 
     static func blank(rowID: String) -> Self {
@@ -35,7 +37,7 @@ struct CommentAnchor: Codable, Equatable, Sendable {
             }
             remaining -= part.quote.utf8.count
         }
-        return true
+        return rowMention == nil || mentionSegment != nil
     }
 }
 
@@ -48,6 +50,9 @@ struct CommentSegment: Codable, Equatable, Sendable {
     let quote: String
     let prefix: String
     let suffix: String
+    // Only a derived display segment is strict. Ordinary quoted prose can follow edits.
+    var isRowMention = false
+    private enum CodingKeys: String, CodingKey { case rowID, start, quote, prefix, suffix }
 
     fileprivate var isValid: Bool {
         UUID(uuidString: rowID)?.uuidString == rowID && (0...(64 << 20)).contains(start)
@@ -71,7 +76,10 @@ struct CommentSegment: Codable, Equatable, Sendable {
     }
 
     func range(in text: String) -> NSRange? {
-        guard isValid, let result = match(in: text), Self.characterRange(result, in: text) != nil else { return nil }
+        guard isValid, let result = match(in: text), let span = Self.characterRange(result, in: text) else { return nil }
+        if isRowMention {
+            guard text[span] == quote, CommentMention.isToken(span, in: text) else { return nil }
+        }
         return result
     }
 

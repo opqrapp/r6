@@ -61,6 +61,7 @@ struct CommentInboxItem: Equatable, Sendable {
     let resolved: Bool
     let message: CommentMessage
     let mention: Bool
+    let assignedQuote: String?
     let unread: Bool
     let latest: CommentActivity
 }
@@ -70,6 +71,12 @@ struct CommentThread: Equatable, Sendable {
     let documentID: String
     let anchor: CommentAnchor
     private(set) var messages: [CommentMessage] = []
+    private var originalAssignee: String?
+    var assigneeID: String? {
+        guard let originalAssignee, let first = messages.first, !first.deleted,
+              first.mentions == [originalAssignee], first.agentRevisions == nil else { return nil }
+        return originalAssignee
+    }
     private(set) var resolved = false
     private(set) var delivery = CommentDelivery.sent
     private(set) var retryableIDs: [String] = []
@@ -121,6 +128,7 @@ struct CommentThread: Equatable, Sendable {
         guard let preview, let latest else { return nil }
         return CommentInboxItem(threadID: id, documentID: documentID, resolved: resolved,
                                 message: preview.message, mention: preview.mention,
+                                assignedQuote: assigneeID == userID ? anchor.quote : nil,
                                 unread: preview.rank.0 > 0, latest: latest)
     }
 
@@ -174,6 +182,7 @@ struct CommentThread: Equatable, Sendable {
     private mutating func append(_ event: CommentEvent, delivery: CommentDelivery, seen: Bool) throws {
         let operation = event.operation
         guard let body = operation.body else { throw WorkspaceStoreError.corrupt }
+        if operation.assignment == true { originalAssignee = operation.mentions.first }
         if operation.targetID == nil { positions[operation.id] = messages.count }
         messages.append(CommentMessage(id: operation.id, authorID: event.authorID, authorEmail: event.authorEmail,
                                        isAgent: event.isAgent, createdAt: event.createdAt, sequence: event.seq,
@@ -194,6 +203,7 @@ struct CommentOperation: Codable, Equatable, Sendable {
     var mentions: [String] = []
     var mentionRanges: [CommentMentionRange]?
     var agentRevisions: [String: String]?
+    var assignment: Bool?
     var resolved: Bool?
     var targetID: String?
     var deleted: Bool?
@@ -208,6 +218,11 @@ struct CommentOperation: Codable, Equatable, Sendable {
                   anchor == nil, resolved == nil else { throw SyncFailure.invalid }
         }
         if let deleted, !deleted || targetID == nil { throw SyncFailure.invalid }
+        if let assignment {
+            guard assignment, let anchor, anchor.segments.count == 1, anchor.emptyRow != true,
+                  !anchor.quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  mentions.count == 1, agentRevisions == nil else { throw SyncFailure.invalid }
+        }
         if resolved != nil || deleted != nil {
             guard anchor == nil, body == nil, mentions.isEmpty, mentionRanges == nil,
                   agentRevisions == nil else { throw SyncFailure.invalid }
@@ -259,6 +274,8 @@ struct CommentEvent: Codable, Sendable {
         if operation.anchor?.withoutSelection == nil, pending.anchor?.withoutSelection == true {
             operation.anchor?.withoutSelection = true
         }
+        if operation.assignment == nil { operation.assignment = pending.assignment }
+        if operation.anchor?.rowMention == nil { operation.anchor?.rowMention = pending.anchor?.rowMention }
         guard operation == pending else { throw SyncFailure.invalid }
     }
 

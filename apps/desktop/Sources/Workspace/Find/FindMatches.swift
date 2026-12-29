@@ -31,7 +31,7 @@ struct FindMatches {
         if !comments.isEmpty {
             for thread in threads where thread.documentID == document.documentID {
                 guard let group = comments[thread.id],
-                      let anchor = editor.commentHighlights.target(for: thread.anchor, in: editor) else { continue }
+                      let anchor = editor.commentHighlights.target(for: thread.anchor.displayAnchor, in: editor) else { continue }
                 for hit in group { anchors[anchor.row, default: []].append((hit, anchor.range)) }
             }
         }

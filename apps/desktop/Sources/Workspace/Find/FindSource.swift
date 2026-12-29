@@ -75,7 +75,7 @@ struct FindSource: Sendable {
             for thread in try log.threads() {
                 try Task.checkCancellation()
                 guard let path = paths[thread.documentID] else { continue }
-                let anchor = thread.anchor.segments.first.map { FindItem.Anchor(row: $0.rowID, offset: $0.start) }
+                let anchor = thread.anchor.displayAnchor.segments.first.map { FindItem.Anchor(row: $0.rowID, offset: $0.start) }
                 for message in thread.messages where !message.deleted && !message.detachedEdit {
                     result.append(message.body, message: message.id, thread: thread.id, in: id,
                                   document: thread.documentID, path: path, anchor: anchor)
