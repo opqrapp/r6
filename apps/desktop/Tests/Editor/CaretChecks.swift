@@ -243,7 +243,20 @@ private func checkRowMotion(in view: OutlineEditor, caret: CALayer) throws {
     precondition(view.string == "보류\n결송정\n목요일 발송\n다음 주")
     print("가지·커서 동기화, 접기와 즉시 펼치기, 이동 중 한글 입력 통과")
 
+    // Reversing before the first frame can leave the caret exactly at its next destination.
+    // Step both the rows and the caret through the same intermediate frame before each edit.
+    let host = view.layer!
+    let speed = host.speed, offset = host.timeOffset
+    host.timeOffset = host.convertTime(CACurrentMediaTime(), from: nil)
+    host.speed = 0
+    defer {
+        host.speed = speed
+        host.timeOffset = offset
+    }
+
     func checkLineBreak(down: Bool, below: Int, _ edit: () -> Void) {
+        host.timeOffset += 0.050
+        CATransaction.flush()
         let start = (caret.presentation() ?? caret).position
         edit()
         if reduced {
