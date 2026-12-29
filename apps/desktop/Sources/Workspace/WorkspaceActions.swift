@@ -269,17 +269,21 @@ extension WorkspaceWindow {
     }
 
     var serverSwitchIssue: WorkspaceIssue? {
+        editingIssue(then: "서버를 전환하세요.").map(WorkspaceIssue.init)
+    }
+
+    func editingIssue(then action: String) -> String? {
         if importing || window?.attachedSheet != nil || panes.sessions.contains(where: \.privateActionPending) {
-            return WorkspaceIssue("가져오기나 편집 작업을 마친 뒤 다시 시도하세요.")
+            return "가져오기나 편집 작업을 마친 뒤 다시 시도하세요."
         }
         if sidebar.editing != nil || panel.organizations.draft != nil {
-            return WorkspaceIssue("‘\(displayName)’에서 탐색기나 조직의 입력을 확정하거나 취소한 뒤 서버를 전환하세요.")
+            return "‘\(displayName)’에서 탐색기나 조직의 입력을 확정하거나 취소한 뒤 \(action)"
         }
         if panes.contents.values.contains(where: { $0.editor.inlinePanel != nil }) {
-            return WorkspaceIssue("‘\(displayName)’에서 페이지 제목이나 첨부 설정 입력을 확정하거나 취소한 뒤 서버를 전환하세요.")
+            return "‘\(displayName)’에서 페이지 제목이나 첨부 설정 입력을 확정하거나 취소한 뒤 \(action)"
         }
         if commentUI.hasDrafts {
-            return WorkspaceIssue("‘\(displayName)’에서 작성 중인 댓글을 보내거나 초안을 지운 뒤 서버를 전환하세요.")
+            return "‘\(displayName)’에서 작성 중인 댓글을 보내거나 초안을 지운 뒤 \(action)"
         }
         return nil
     }

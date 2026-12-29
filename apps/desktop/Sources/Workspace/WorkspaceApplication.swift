@@ -364,6 +364,25 @@ final class WorkspaceApplication: NSObject, NSApplicationDelegate {
         }
     }
 
+    func updateRestartIssue() -> String? {
+        guard closing == nil, !session.changingAccount, !session.restarting, operation == nil else {
+            return "계정이나 워크스페이스 작업이 끝난 뒤 다시 시작하세요."
+        }
+        if current == nil, session.hasOpenEditors?() == true {
+            return "열린 문서를 저장하려면 먼저 현재 서버의 같은 계정으로 다시 로그인하세요."
+        }
+        if NSApp.modalWindow != nil || NSApp.windows.contains(where: { $0.attachedSheet != nil }) {
+            return "열려 있는 대화상자에서 작업을 마친 뒤 다시 시작하세요."
+        }
+        if NSApp.windows.contains(where: { ($0.firstResponder as? NSTextInputClient)?.hasMarkedText() == true }) {
+            return "조합 중인 글자 입력을 마친 뒤 다시 시작하세요."
+        }
+        for case let document as OutlineDocument in documents.documents {
+            if let issue = document.editor.updateRestartIssue { return issue }
+        }
+        return editorWindows.lazy.compactMap(\.updateRestartIssue).first
+    }
+
     func prepareToQuit() -> Bool {
         // Each window saves a merged archive. Write the frontmost window's selection last.
         let order = NSApp.orderedWindows

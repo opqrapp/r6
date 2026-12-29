@@ -20,6 +20,13 @@ final class SettingsSidebar: NSView, NSPopoverDelegate {
     private weak var syncDetails: SyncSettings?
     let popover = NSPopover()
 
+    var hasReplacementDraft: Bool {
+        if let body = (popover.contentViewController as? SettingsDetail)?.body as? InputReplacementSettings {
+            return body.draft != nil
+        }
+        return replacementDraft != nil
+    }
+
     override var isFlipped: Bool { true }
 
     init() {
