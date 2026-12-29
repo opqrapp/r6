@@ -146,22 +146,6 @@ class OutlineEditor: NSTextView {
                                                name: NSTextView.didChangeSelectionNotification, object: self)
     }
 
-    override func updateInsertionPointStateAndRestartTimer(_ restart: Bool) {
-        // Let TextKit place the real caret and IME anchor immediately. Animate only its visual offset.
-        let indicator = subviews.first { $0 is NSTextInsertionIndicator && !$0.isHidden }
-        let old = indicator?.layer?.position
-        super.updateInsertionPointStateAndRestartTimer(restart)
-        if let indicator, !indicator.isHidden, selectedRange().length == 0 {
-            let caret = webLinkCaret(indicator.frame, at: selectedRange().location)
-            if caret != indicator.frame { indicator.setFrameOrigin(caret.origin) }
-        }
-        if rowMotion != nil, old != indicator?.layer?.position || indicator?.isHidden != false || selectedRange().length > 0 {
-            stopMotion()
-        }
-        guard let indicator, indicator.superview === self, let layer = indicator.layer, let old else { return }
-        animateCaret(indicator, layer: layer, from: old)
-    }
-
     func loadWorkspace(_ rows: [WorkspaceRow]) throws {
         let content = WorkspaceContent()
         try install(content.load(rows), workspace: content)
