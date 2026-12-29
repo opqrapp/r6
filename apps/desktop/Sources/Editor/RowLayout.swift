@@ -9,6 +9,10 @@ struct RowLayout {
         let style: RowStyle
         let number: Int
         var inheritedCompletion = false
+        var hiddenCompletedChildCount = 0
+        var allChildrenHidden = false
+
+        var hasHiddenCompletedChildren: Bool { hiddenCompletedChildCount > 0 }
     }
 
     let index: Int
@@ -26,6 +30,7 @@ struct RowLayout {
     var parent: Bool { controls.parent }
     var collapsed: Bool { controls.collapsed }
     var focused: Bool { controls.focused }
+    private var showsDisclosure: Bool { parent && !controls.allChildrenHidden }
 
     var handle: CGRect { Self.handle(for: first.offsetBy(dx: -controls.markerWidth, dy: 0)) }
 
@@ -35,24 +40,24 @@ struct RowLayout {
 
     enum Grip { case bullet, disclosure }
 
-    private var hoverCircle: CGRect { handle.insetBy(dx: 2, dy: 2) }
+    var hoverCircle: CGRect { handle.insetBy(dx: 2, dy: 2) }
 
     var gripRect: CGRect? {
-        if focused && !parent { return nil }
-        return parent ? handle.union(handle.offsetBy(dx: -10, dy: 0)) : handle
+        if focused && !showsDisclosure { return nil }
+        return showsDisclosure ? handle.union(handle.offsetBy(dx: -10, dy: 0)) : handle
     }
 
     func grip(at point: CGPoint) -> Grip? {
         guard gripRect?.contains(point) == true else { return nil }
         // Clicking the focused parent's bullet also toggles its children.
-        if parent && (focused || point.x < hoverCircle.minX) { return .disclosure }
+        if showsDisclosure && (focused || point.x < hoverCircle.minX) { return .disclosure }
         return .bullet
     }
 
     func drawHover() {
         NSColor.padoInk.withAlphaComponent(0.14).setFill()
         NSBezierPath(ovalIn: hoverCircle).fill()
-        if parent { drawDisclosure(at: handle.midX - 15) }
+        if showsDisclosure { drawDisclosure(at: handle.midX - 15) }
     }
 
     private func drawDisclosure(at x: CGFloat) {
@@ -100,17 +105,19 @@ struct RowLayout {
             guides.move(to: CGPoint(x: column, y: top))
             guides.line(to: CGPoint(x: column, y: bottom))
         }
-        if parent && !collapsed {
+        if showsDisclosure && !collapsed {
             guides.move(to: CGPoint(x: x, y: y + 10))
             guides.line(to: CGPoint(x: x, y: bottom))
         }
         NSColor.padoSeparator.setStroke()
         guides.stroke()
 
-        if collapsed {
-            let width: CGFloat = 2
-            let ring = NSBezierPath(ovalIn: hoverCircle.insetBy(dx: width / 2, dy: width / 2))
-            ring.lineWidth = width
+        if collapsed || controls.hasHiddenCompletedChildren {
+            let ring = NSBezierPath(ovalIn: hoverCircle.insetBy(dx: 1, dy: 1))
+            ring.lineWidth = collapsed ? 2 : 1
+            if !collapsed {
+                ring.setLineDash([3, 2.6], count: 2, phase: 1.5)
+            }
             NSColor.secondaryLabelColor.setStroke()
             ring.stroke()
         }

@@ -166,14 +166,25 @@ private func checkEmptyRows(in view: OutlineEditor) throws {
                 precondition(bullet != normalBullet, "접힌 행의 글머리표 색이 바뀌지 않음")
                 guard let ring, ring != background else { preconditionFailure("접힌 행의 고리 누락") }
                 precondition(ring.usingColorSpace(.sRGB)!.saturationComponent < 0.15, "접힘 고리에 색이 들어감")
+            } else if row.controls.hasHiddenCompletedChildren {
+                var hasDash = false, hasGap = false
+                for step in 0..<72 {
+                    let angle = CGFloat(step) * .pi / 36
+                    let sampleY = Int(CGFloat(y) + 8 * sin(angle) * scale)
+                    guard let color = image.colorAt(x: sampleX(8 * cos(angle)), y: sampleY) else {
+                        preconditionFailure("점선 고리의 색상을 읽지 못함")
+                    }
+                    if color == background { hasGap = true } else { hasDash = true }
+                }
+                precondition(bullet == normalBullet && hasDash && hasGap, "숨겨진 자식의 점선 고리 누락")
             } else {
                 if normalBullet == nil { normalBullet = bullet }
                 precondition(bullet == normalBullet, "기본 글머리표 색이 복원되지 않음")
                 precondition(ring == background, "행 \(row.index)에 불필요한 접힘 표시")
             }
-            if row.focused && row.parent {
+            if row.parent {
                 let sign = CGPoint(x: row.handle.midX - 15, y: row.handle.midY)
-                precondition(row.grip(at: sign) == .disclosure)
+                precondition((row.grip(at: sign) == .disclosure) == !row.controls.allChildrenHidden)
             }
         }
     }
@@ -195,6 +206,17 @@ private func checkEmptyRows(in view: OutlineEditor) throws {
     checkBullets([0, 1, 1])
     view.focus(on: 2)
     checkBullets([0])
+
+    view.goHome(nil)
+    view.changeStyle(.checked, at: 1)
+    view.setHidesCompletedRows(true)
+    checkBullets([0, 1])
+    view.changeStyle(.checked, at: 2)
+    checkBullets([0])
+    view.fold(false, at: 0)
+    checkBullets([0])
+    view.setHidesCompletedRows(false)
+    checkBullets([0, 1, 1])
 }
 
 @MainActor

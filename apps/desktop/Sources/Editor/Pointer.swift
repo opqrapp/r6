@@ -34,7 +34,10 @@ extension OutlineEditor {
     @discardableResult
     private func updateHover(at location: NSPoint) -> NSCursor? {
         let point = convert(location, from: nil)
-        if imageResize != nil { return .resizeLeftRight }
+        if imageResize != nil {
+            setHoveredRow(nil)
+            return .resizeLeftRight
+        }
         let inside = rowDrag == nil && visibleRect.contains(point) && rowMotion?.blocksFocusClick != true
         if inside, let hit = rowMotion?.completionHit(at: point) {
             setHoveredRow(nil)
@@ -48,7 +51,10 @@ extension OutlineEditor {
             setHoveredRow(nil)
             return nil
         }
-        if imageControls?.grip.contains(point) == true { return .resizeLeftRight }
+        if imageControls?.grip.contains(point) == true {
+            setHoveredRow(nil)
+            return .resizeLeftRight
+        }
         if hit?.1.type == .image || imageControls?.toolbar.contains(point) == true {
             setHoveredRow(nil)
             return .pointingHand
@@ -63,7 +69,9 @@ extension OutlineEditor {
             return webLinkButton(at: point) != nil ? .pointingHand : nil
         }
         let rows = rows(in: fragment)
-        setHoveredRow(rows.first { $0.grip(at: point) != nil })
+        // A focused row with all children hidden still has a ring but no clickable grip.
+        let bullet = rows.first { $0.controls.hasHiddenCompletedChildren && $0.hoverCircle.contains(point) }
+        setHoveredRow(rows.first { $0.grip(at: point) != nil }, completionBullet: bullet)
         if webLinkButton(at: point, in: fragment) != nil { return .pointingHand }
         if NSEvent.modifierFlags.contains(.command), webLink(at: point) != nil { return .pointingHand }
         if let (_, part) = hit, workspace?.pageTitle(for: part) != nil { return .pointingHand }

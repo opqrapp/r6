@@ -144,6 +144,7 @@ private func checkCompletedProjection() throws {
     editor.fold(true, at: 7)
     editor.setHidesCompletedRows(true)
     precondition(editor.lines.map(\.row) == [0, 6, 7])
+    precondition(!editor.lines.contains(where: \.controls.hasHiddenCompletedChildren))
     precondition(editor.lines[1].controls.number == 1 && editor.lines[2].controls.collapsed)
     precondition(editor.string == "첫 항목\n다음 항목\n접힌 가지")
     editor.setHidesCompletedRows(false)
@@ -162,6 +163,31 @@ private func checkCompletedProjection() throws {
     precondition(editor.outline.rows[2].style == .unchecked && editor.outline.rows[4].style == .checked)
     editor.setHidesCompletedRows(true)
     precondition(editor.lines.map(\.row) == [0, 1, 2, 3, 6, 7])
+    precondition(editor.lines.filter(\.controls.hasHiddenCompletedChildren).map(\.row) == [1])
+    precondition(editor.lines[1].controls.hiddenCompletedChildCount == 1 && !editor.lines[1].controls.allChildrenHidden)
+
+    // The checked grandchild must not increase the count of two hidden direct children.
+    editor.changeStyle(.checked, at: 3)
+    editor.changeStyle(.checked, at: 2)
+    precondition(editor.lines.map(\.row) == [0, 1, 6, 7] && editor.lines[1].controls.allChildrenHidden)
+    precondition(editor.lines[1].controls.hiddenCompletedChildCount == 2)
+    editor.fold(true, at: 1)
+    precondition(editor.lines[1].controls.collapsed && editor.lines[1].controls.hiddenCompletedChildCount == 0)
+    editor.fold(false, at: 1)
+    precondition(editor.lines.map(\.row) == [0, 1, 6, 7] && editor.lines[1].controls.hiddenCompletedChildCount == 2)
+    editor.setHidesCompletedRows(false)
+    precondition(editor.lines.map(\.row) == Array(0...7))
+    precondition(editor.lines.allSatisfy { $0.controls.hiddenCompletedChildCount == 0 })
+
+    // A visible sibling after a hidden one keeps the parent's disclosure available.
+    editor.changeStyle(.unchecked, at: 4)
+    editor.setHidesCompletedRows(true)
+    precondition(editor.lines[1].controls.hiddenCompletedChildCount == 1 && !editor.lines[1].controls.allChildrenHidden)
+    editor.changeStyle(.unchecked, at: 2)
+    precondition(editor.lines.filter(\.controls.hasHiddenCompletedChildren).map(\.row) == [2])
+    editor.focus(on: 2)
+    precondition(editor.lines.count == 1 && editor.lines[0].controls.hiddenCompletedChildCount == 1)
+    editor.goHome(nil)
     editor.setHidesCompletedRows(false)
 }
 

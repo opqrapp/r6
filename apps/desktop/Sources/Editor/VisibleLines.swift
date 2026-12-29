@@ -4,7 +4,7 @@ extension OutlineEditor {
     struct Line {
         let row: Int
         fileprivate(set) var start: Int
-        let controls: RowLayout.Controls
+        fileprivate(set) var controls: RowLayout.Controls
     }
 
     // Without folds or focus, the visible and underlying row indices
@@ -136,6 +136,7 @@ extension OutlineEditor {
         var visible: [Line] = []
         let hidesCompleted = hidesCompletedRows && rows.hasChecked
         visible.reserveCapacity(folded.isEmpty && !hidesCompleted ? range.count : min(range.count, lines.count))
+        var parentLines: [Int] = []
         var deepest = 0
         var numbers = ListNumbers(rows: rows, startingAt: range.lowerBound)
         var offset = 0
@@ -149,18 +150,31 @@ extension OutlineEditor {
         while i < range.upperBound, let row = current {
             current = iterator.next()
             let inheritedCompletion = i < completedEnd
-            let number = numbers.next(row.style, depth: row.depth - base)
-            if isHiddenCompletion(row) {
+            let depth = row.depth - base
+            let number = numbers.next(row.style, depth: depth)
+            let hidden = isHiddenCompletion(row)
+            if hidesCompleted {
+                // Only the immediate parent gets a ring. Skipped subtrees never enter this path.
+                while parentLines.count > depth { parentLines.removeLast() }
+                assert(parentLines.count == depth)
+                if let parent = parentLines.last {
+                    if hidden { visible[parent].controls.hiddenCompletedChildCount += 1 }
+                    // Once a child is visible, the parent is no longer the last visible line.
+                    visible[parent].controls.allChildrenHidden = hidden && parent == visible.indices.last
+                }
+            }
+            if hidden {
                 i = rows.boundary(from: rows.index(after: i), depth: row.depth)
                 iterator = rows.makeIterator(startingAt: i)
                 current = iterator.next()
                 continue
             }
-            deepest = max(deepest, row.depth - base)
+            deepest = max(deepest, depth)
             let parent = (current?.depth ?? 0) > row.depth
             let controls = RowLayout.Controls(parent: parent, collapsed: parent && folded.contains(row.id),
                                               focused: row.id == focused, style: row.style,
                                               number: number, inheritedCompletion: inheritedCompletion)
+            if hidesCompleted && parent && !controls.collapsed { parentLines.append(visible.count) }
             visible.append(Line(row: i, start: offset, controls: controls))
             offset += row.text.utf16.count + 1
             i += 1
