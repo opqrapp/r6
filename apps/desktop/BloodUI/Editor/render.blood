@@ -1,0 +1,129 @@
+namespace outline
+
+// Composited AppKit label colors on the light and dark document surfaces.
+priv const EDITOR_SECONDARY: u64 = SYNTAX_PAIR | (0x9c9b9bu64 << 24) | 0x797878
+priv const BLOCK_SURFACE: u64 = SYNTAX_PAIR | (0x333031u64 << 24) | 0xeeedea
+priv const BLOCK_SECONDARY: u64 = SYNTAX_PAIR | (0xa3a2a2u64 << 24) | 0x71706f
+priv const BLOCK_INK: u64 = SYNTAX_PAIR | (0xffffffu64 << 24)
+
+priv fn row_font(base: f64, style: u64) -> f64 {
+    if style == CODE_STYLE { return 16.0 }
+    if style >= 1 && style <= 6 {
+        let points = [32.0f64, 28.0, 25.0, 22.0, 20.0, 18.0]
+        return std.f64.round(points[style - 1] * base * 16.0 / 18.0) / 16.0
+    }
+    base
+}
+
+priv fn line_height(size: f64) -> f64 { size * 24.0 / FONT_SIZE }
+
+priv fn text_face(style: u64, marks: u64) -> u64 {
+    if style == CODE_STYLE || (marks & 8) != 0 { return 4 }
+    if (marks & FALLBACK_FACE) != 0 {
+        if (marks & 1) != 0 || style == 1 || style == 2 { return 7 }
+        if style >= 3 && style <= 6 { return 6 }
+        return 5
+    }
+    let bold = (marks & 1) != 0 || style == 1 || style == 2
+    if (marks & 2) != 0 { return if bold { 3 } else { 2 } }
+    if bold { return 12 }
+    if style >= 3 && style <= 6 { return 1 }
+    0
+}
+
+priv fn draw_text_part(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64,
+                 style: u64, start: u64, end: u64, marks: u64, linked: bool, ink: u64) {
+    if start >= end { return }
+    let x = line.x + line.positions[start]
+    let w = std.f64.abs(line.positions[end] - line.positions[start])
+    let color = if (marks & MARKED_FACE) != 0 { BLOCK_INK }
+                else if linked { ACCENT } else if style == 10 { EDITOR_SECONDARY }
+                else if style == CODE_STYLE && ink == INK { BLOCK_INK } else { ink }
+    if (marks & 8) != 0 && style != CODE_STYLE {
+        out.push(Draw {
+            rect: area(x, y + 2.0, w, line.h - 4.0), color: CODE_BACKGROUND, radius: 3.0, body: true
+        })
+    }
+    let size = if (marks & 8) != 0 && style != CODE_STYLE { line.size * 0.9 } else { line.size }
+    let text = substring(line.text, Span { start, len: end - start }).clone()
+    let column = start
+    for part in text.split("\t") {
+        if !part.is_empty() {
+            let left = line.x + line.positions[column]
+            out.push(Draw {
+                rect: area(left, y + line.baseline, std.f64.max(1.0, width - left - 4.0), 0.0),
+                color, size, text: part.clone(), body: true, editor: true, face: text_face(style, marks)
+            })
+        }
+        column += units(part) + 1
+    }
+    if (marks & 4) != 0 || style == 10 {
+        out.push(Draw { rect: area(x, y + line.h * 0.52, w, 1.0), color, body: true })
+    }
+}
+
+priv fn draw_run(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64,
+                 style: u64, start: u64, end: u64, marks: u64, linked: bool, ink: u64) {
+    let cursor = start
+    for label in line.labels {
+        if label.at < start { continue }
+        if label.at >= end { break }
+        draw_text_part(mut out, line, width, y, style, cursor, label.at, marks, linked, ink)
+        cursor = label.at + 1
+        let x = line.x + line.positions[label.at]
+        let w = std.f64.abs(line.positions[cursor] - line.positions[label.at])
+        if label.image is .Some(image) {
+            draw_picture(mut out, label, image, x, y + line.h, w)
+            continue
+        }
+        if label.kind == 1 {
+            draw_page_link(mut out, label, x, y + line.h, w)
+        } else if label.kind != 4 {
+            draw_file_caption(mut out, label, x, y + line.h, w, label.title)
+        } else {
+            out.push(Draw {
+                rect: area(x, y + line.baseline, std.f64.max(1.0, w), 0.0),
+                color: INK, size: line.size, editor: true, face: text_face(style, marks),
+                text: label.title.clone(), body: true
+            })
+        }
+    }
+    draw_text_part(mut out, line, width, y, style, cursor, end, marks, linked, ink)
+}
+
+priv fn draw_fragment(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64, hovered: bool, last: bool) {
+    let style = line.style
+    if style == CODE_STYLE {
+        if line.first { draw_code_header(mut out, line, width, y) }
+        let w = std.f64.max(1.0, width - line.gutter.left - EDITOR_INSET)
+        let rect = area(line.gutter.left, y, w, line.h + if last { 1.0 } else { 0.0 })
+        out.push(Draw { rect, color: BLOCK_SURFACE, body: true })
+        if last {
+            out.push(Draw {
+                rect: area(rect.x, y + line.h - 7.0, w, 15.0), radius: 7.0, color: BLOCK_SURFACE, body: true
+            })
+        }
+    }
+    if style == 7 {
+        let top = if line.first { 0.0 } else { 1.5 }
+        let extra = if last { 0.0 } else { 1.5 }
+        out.push(Draw {
+            rect: area(line.gutter.left + 1.0, y - top, 3.0, line.h + top + extra),
+            color: SECONDARY, radius: 1.5, body: true
+        })
+    }
+    if line.first { draw_marker(mut out, line, y, hovered) }
+    draw_link_buttons(mut out, line, y)
+    let start = 0u64
+    for token in line.syntax {
+        draw_run(mut out, line, width, y, style, start, token.start, 0, false, INK)
+        start = token.start + token.len
+        draw_run(mut out, line, width, y, style, token.start, start, 0, false, token.color)
+    }
+    for run in line.runs {
+        draw_run(mut out, line, width, y, style, start, run.start, 0, false, INK)
+        start = run.start + run.len
+        draw_run(mut out, line, width, y, style, run.start, start, run.marks, !run.href.is_empty(), INK)
+    }
+    draw_run(mut out, line, width, y, style, start, line.range.len, 0, false, INK)
+}

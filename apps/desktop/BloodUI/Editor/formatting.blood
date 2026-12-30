@@ -1,0 +1,124 @@
+namespace outline
+
+// Keep sparse, sorted UTF-16 runs. Merge adjacent equal styles on every write.
+priv fn append_run(mut out: Vec<Run>, start: u64, end: u64, marks: u64, href: str) {
+    if start >= end || (marks == 0 && href.is_empty()) { return }
+    if !out.is_empty() {
+        let i = out.len() - 1
+        let edge = out[i].start + out[i].len
+        assert edge <= start
+        if edge == start && marks == out[i].marks && href == out[i].href {
+            out[i].len += end - start
+            return
+        }
+    }
+    out.push(Run { start, len: end - start, marks, href: href.clone() })
+}
+
+priv fn copy_runs(mut out: Vec<Run>, runs: Vec<Run>, start: u64, end: u64, dest: u64) {
+    for run in runs {
+        let left = std.num.max(start, run.start)
+        let right = std.num.min(end, run.start + run.len)
+        if right <= left { continue }
+        append_run(mut out, dest + (left - start), dest + (right - start), run.marks, run.href)
+    }
+}
+
+priv fn set_runs(mut runs: Map<u64, Vec<Run>>, id: u64, move values: Vec<Run>) {
+    if values.is_empty() { let _ = runs.remove(id) }
+    else { runs.insert(id, move values) }
+}
+
+priv fn apply_mark(mut out: Vec<Run>, start: u64, end: u64, marks: u64, old: str,
+                   bit: u64, clear: bool, href: str) {
+    if bit == 0 { return }
+    if bit == 16 {
+        let next = if href.is_empty() { marks | 16 } else { marks & 15 }
+        append_run(mut out, start, end, next, href)
+    } else {
+        let next = if clear { marks & (31 - bit) } else { marks | bit }
+        append_run(mut out, start, end, next, old)
+    }
+}
+
+priv fn apply_runs(runs: Vec<Run>, span: Span, bit: u64, clear: bool, href: str) -> Vec<Run> {
+    let out = Vec.new<Run>()
+    let at = span.start
+    let end = at + span.len
+    copy_runs(mut out, runs, 0, at, 0)
+    for run in runs {
+        let left = std.num.max(at, run.start)
+        let right = std.num.min(end, run.start + run.len)
+        if left >= right { continue }
+        if at < left { apply_mark(mut out, at, left, 0, "", bit, clear, href) }
+        apply_mark(mut out, left, right, run.marks, run.href, bit, clear, href)
+        at = right
+    }
+    if at < end { apply_mark(mut out, at, end, 0, "", bit, clear, href) }
+    copy_runs(mut out, runs, end, u64.MAX, end)
+    out
+}
+
+priv fn selection_in_row(s: Input, line: Line) -> Span {
+    let selection = s.saved.selection.span
+    let length = units(s.saved.tree.rows[line.index].text)
+    let start = std.num.max(line.start, selection.start)
+    let end = std.num.min(line.start + length, selection.start + selection.len)
+    if end <= start { return caret_at(0) }
+    Span { start: start - line.start, len: end - start }
+}
+
+priv fn selected_lines(s: Input) -> (u64, u64) {
+    let range = s.saved.selection.span
+    let first = line_at(s.base, range.start)
+    let last = line_at(s.base, range.start + range.len)
+    if last > first && s.base.lines[last].start == range.start + range.len { last -= 1 }
+    (first, last)
+}
+
+priv fn all_marked(runs: Vec<Run>, span: Span, bit: u64) -> bool {
+    let at = span.start
+    for run in runs {
+        if run.start > at { break }
+        let end = run.start + run.len
+        if end > at && (run.marks & bit) != 0 { at = end }
+    }
+    at >= span.start + span.len
+}
+
+priv fn inline_command(mut s: Input, bit: u64, href: str) -> bool {
+    if bit != 1 && bit != 2 && bit != 4 && bit != 8 && bit != 16 { return false }
+    if bit == 16 && !href.is_empty() && !web_address(href) { return false }
+    let (first, last) = selected_lines(s)
+    let at_link = bit == 16 && s.saved.selection.span.len == 0
+    let clear = true
+    for i in first..=last {
+        let line = s.base.lines[i]
+        if s.saved.tree.rows[line.index].style == CODE_STYLE { return false }
+        let span = if at_link { caret_link_span(s, line) } else { selection_in_row(s, line) }
+        if span.len == 0 { continue }
+        if has_tokens(substring(s.saved.tree.rows[line.index].text, span)) { return false }
+        if !all_marked(s.saved.runs.lookup(line.id) ?? [], span, bit) { clear = false }
+    }
+    let next = s.saved.clone()
+    let changed = false
+    for i in first..=last {
+        let line = s.base.lines[i]
+        let span = if at_link { caret_link_span(s, line) } else { selection_in_row(s, line) }
+        if span.len == 0 { continue }
+        let prior = s.saved.runs.lookup(line.id) ?? []
+        let result = apply_runs(prior, span, bit, clear, href)
+        if result == prior { continue }
+        set_runs(mut next.runs, line.id, move result)
+        changed = true
+    }
+    if !changed { return false }
+    let page = s.base.clone()
+    record_snapshot(mut s, move next, move page)
+    true
+}
+
+priv fn has_tokens(value: str) -> bool {
+    for c in value.chars() { if c >= 0xe000 && c <= 0xf8ff { return true } }
+    false
+}

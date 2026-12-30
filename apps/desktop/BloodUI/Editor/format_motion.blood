@@ -1,0 +1,19 @@
+namespace outline
+
+@derive(Copy)
+priv struct RecentSlide {
+    started: u64
+    document: u64
+    tab: u64
+    count: u64
+}
+
+// Only the icons slide. The separator, neighbours, hit rectangles and
+// accessibility frames stay at the final coordinates.
+priv fn slide_recent(mut frame: ShellFrame, first: u64, strip: Box, side: f64, age: f64) {
+    let dx = side * (1.0 - timing_curve(age / 160.0, 0.0, 0.0, 0.58, 1.0))
+    for j in first..frame.draws.len() {
+        frame.draws[j].rect.x -= dx
+        frame.draws[j].clip = .Some(strip)
+    }
+}
