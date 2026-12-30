@@ -18,23 +18,77 @@ priv struct LayoutResume {
     completed_end: u64 = 0
 }
 
+priv fn pane_request(app: Editor, input: Input, offset: f64, height: f64, through: u64) -> LayoutRequest {
+    if !app.peers.is_empty() || app.following.client != 0 || app.shell.attachment_form.is_some() ||
+       input.base.lines.len() < 256 { return LayoutRequest {} }
+    let bottom = std.f64.max(0.0, offset) + 2.0 * std.f64.max(128.0, height)
+    LayoutRequest { bottom, through }
+}
+
 priv fn initial_layout(app: Editor) -> LayoutRequest {
-    if app.active == 0 || !app.others.is_empty() || !app.peers.is_empty() || app.following.client != 0 ||
-       app.docs[app.active].input.base.lines.len() < 256 { return LayoutRequest {} }
-    let span = current_selection(app.docs[app.active].input).span
-    let bottom = std.f64.max(0.0, app.scroll) + 2.0 * std.f64.max(128.0, app.bounds.h)
-    LayoutRequest { bottom, through: span.start + span.len }
+    if app.active == 0 { return LayoutRequest {} }
+    let input: view Input = app.docs[app.active].input
+    let span = current_selection(input).span
+    pane_request(app, input, app.scroll, app.bounds.h, span.start + span.len)
+}
+
+// Scrolling back to the top leaves the caret at its previous row. Keep a warm
+// selection across focus changes without measuring a cold, offscreen caret.
+priv fn cached_selection(layout: Layout, input: Input, width: f64, font: f64) -> u64 {
+    if layout.width != width || layout.font != font || layout.lines.is_empty() ||
+       input.mark.is_some() { return 0 }
+    let span = input.saved.selection.span
+    let end = span.start + span.len
+    let tail = layout.lines[layout.lines.len() - 1].range
+    if end > tail.start + tail.len { return 0 }
+    let row = input.base.lines[line_at(input.base, end)]
+    if layout.cache.contains(row.id) { end } else { 0 }
+}
+
+priv fn layout_sheet(mut layout: Layout, app: Editor, input: Input, index: u64, rect: Box, offset: f64)
+    needs { GlyphMeasure } {
+    let through = cached_selection(layout, input, rect.w, app.shell.font)
+    let request = pane_request(app, input, offset, rect.h, through)
+    layout_region(mut layout, input, rect.w, app.shell.font, app.docs[index].tokens, request)
+}
+
+priv fn extend_request(layout: Layout, offset: f64, height: f64, through: u64) -> Option<LayoutRequest> {
+    if layout.resume.row == 0 { return .None }
+    let bottom = std.f64.max(0.0, offset) + std.f64.max(128.0, height)
+    let last = layout.lines[layout.lines.len() - 1].range
+    if bottom + layout.font < layout.resume.measured && through <= last.start + last.len { return .None }
+    .Some(LayoutRequest { bottom: bottom + std.f64.max(128.0, height), through, extend: true })
 }
 
 priv fn ensure_layout(mut app: Editor, offset: f64, through: u64) needs { GlyphMeasure } {
-    if app.layout.resume.row == 0 { return }
-    let bottom = std.f64.max(0.0, offset) + std.f64.max(128.0, app.bounds.h)
-    let last = app.layout.lines[app.layout.lines.len() - 1].range
-    if bottom + app.layout.font < app.layout.resume.measured && through <= last.start + last.len { return }
+    let .Some(request) = extend_request(app.layout, offset, app.bounds.h, through) else { return }
     let width = app.layout.width
     let size = app.layout.font
-    let request = LayoutRequest { bottom: bottom + std.f64.max(128.0, app.bounds.h), through, extend: true }
     let i = app.active
     app.layout.resize = app.resizing.clone()
     layout_region(mut app.layout, app.docs[i].input, width, size, app.docs[i].tokens, request)
+}
+
+// Extend against this tab's projection before clamping to the new measured height.
+priv fn scroll_sheet(mut sheet: Sheet, doc: Buffer, offset: f64) needs { GlyphMeasure } {
+    if extend_request(sheet.layout, offset, sheet.bounds.h, 0) is .Some(request) {
+        let width = sheet.layout.width
+        let size = sheet.layout.font
+        if sheet.local is .Some(input) {
+            layout_region(mut sheet.layout, input, width, size, doc.tokens, request)
+        } else {
+            layout_region(mut sheet.layout, doc.input, width, size, doc.tokens, request)
+        }
+    }
+    let limit = std.f64.max(0.0, sheet.layout.height - sheet.bounds.h)
+    sheet.scroll = std.f64.clamp(offset, 0.0, limit)
+}
+
+priv fn scroll_inactive(mut app: Editor, j: u64, delta: f64) needs { GlyphMeasure } {
+    let index = app.others[j].index
+    let offset = app.others[j].scroll - delta
+    scroll_sheet(mut app.others[j], app.docs[index], offset)
+    for state in mut app.views {
+        if state.tab == app.others[j].tab { state.offset = app.others[j].scroll; break }
+    }
 }

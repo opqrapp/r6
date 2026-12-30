@@ -92,7 +92,7 @@ priv fn tab_thumbnail(app: Editor, tab: u64) -> Vec<Draw> needs { GlyphMeasure }
     if tab == app.view_tab {
         let start = thumbnail_start(app.layout, app.scroll, input.base)
         thumbnail_body(mut f, input, start, height)
-    } else if inactive_projection(app, index, tab) is .Some(other) {
+    } else if inactive_projection(app, index, tab, false) is .Some(other) {
         let start = 0u64
         for sheet in app.others {
             if sheet.tab == tab { start = thumbnail_start(sheet.layout, sheet.scroll, other.base); break }

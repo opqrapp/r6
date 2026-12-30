@@ -1,7 +1,9 @@
 #import <CoreText/CoreText.h>
 #import <AppKit/AppKit.h>
+#include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 static CFDictionaryRef attribute(CFStringRef key, CFTypeRef value) {
     const void *keys[] = { key };
@@ -112,6 +114,42 @@ static CTFontRef systemFace(double size, uint64_t face, NSString *family) {
     return result;
 }
 
+// One layout pass has one family. Reuse CoreText's glyph metrics only within
+// that pass, so the next pass sees font changes and nested passes are isolated.
+enum { FaceCount = 13 };
+typedef struct {
+    CFStringRef family;
+    CTFontRef fonts[FaceCount];
+    double sizes[FaceCount];
+} MeasurementFonts;
+
+uint64_t hg_os_open_fonts(const uint8_t *name, size_t nameLength) {
+    MeasurementFonts *set = calloc(1, sizeof(*set));
+    if (!set) return 0;
+    set->family = (__bridge_retained CFStringRef)familyName(name, nameLength);
+    return (uintptr_t)set;
+}
+
+void hg_os_close_fonts(uint64_t handle) {
+    MeasurementFonts *set = (MeasurementFonts *)(uintptr_t)handle;
+    if (!set) return;
+    for (size_t i = 0; i < FaceCount; ++i) {
+        if (set->fonts[i]) CFRelease(set->fonts[i]);
+    }
+    if (set->family) CFRelease(set->family);
+    free(set);
+}
+
+static CTFontRef measureFace(MeasurementFonts *set, double size, uint64_t face) {
+    assert(face < FaceCount);
+    if (!set->fonts[face] || set->sizes[face] != size) {
+        if (set->fonts[face]) CFRelease(set->fonts[face]);
+        set->fonts[face] = systemFace(size, face, (__bridge NSString *)set->family);
+        set->sizes[face] = size;
+    }
+    return set->fonts[face];
+}
+
 // CoreText places the placeholder and wraps it as a unit. Blood decides
 // both the requested width and the final line height.
 static CGFloat imageWidth(void *context) { return (CGFloat)(uintptr_t)context; }
@@ -119,19 +157,20 @@ static CGFloat imageMetric(void *context) { (void)context; return 0; }
 static void imageRelease(void *context) { (void)context; }
 
 // Blood owns the typesetter only while measuring one non-empty paragraph.
-uint64_t hg_os_shape(const uint8_t *bytes, size_t count, double size, uint64_t face,
-                     const uint64_t *spans, size_t spanCount, const uint8_t *name, size_t nameLength,
+uint64_t hg_os_shape(uint64_t handle, const uint8_t *bytes, size_t count, double size, uint64_t face,
+                     const uint64_t *spans, size_t spanCount,
                      const uint64_t *images, size_t imageCount,
                      const uint64_t *gaps, size_t gapCount, double indent) {
     if (gapCount % 2 || (gapCount && !gaps) || !isfinite(indent) || indent < 0) return 0;
     if (imageCount % 2 || (imageCount && !images)) return 0;
-    NSString *family = familyName(name, nameLength);
+    MeasurementFonts *set = (MeasurementFonts *)(uintptr_t)handle;
+    if (!set) return 0;
     if ((face > 4 && face != 12) || spanCount % 3 != 0 || (spanCount && !spans)) return 0;
     if (!bytes || count == 0 || count > INTPTR_MAX || !(size > 0)) return 0;
     CFStringRef string = CFStringCreateWithBytes(NULL, bytes, (CFIndex)count,
                                                 kCFStringEncodingUTF8, false);
     if (!string) return 0;
-    CTFontRef font = systemFace(size, face, family);
+    CTFontRef font = measureFace(set, size, face);
     CFDictionaryRef attributes = attribute(kCTFontAttributeName, font);
     CFMutableAttributedStringRef text = CFAttributedStringCreateMutable(NULL, 0);
     CFAttributedStringReplaceString(text, CFRangeMake(0, 0), string);
@@ -141,10 +180,9 @@ uint64_t hg_os_shape(const uint8_t *bytes, size_t count, double size, uint64_t f
     for (size_t i = 0; i < spanCount; i += 3) {
         uint64_t start = spans[i], len = spans[i + 1], override = spans[i + 2];
         if (start > length || len > length - start || (override > 7 && override != 12)) goto cleanup;
-        CTFontRef variant = systemFace(override == 4 ? size * 0.9 : size, override, family);
+        CTFontRef variant = measureFace(set, override == 4 ? size * 0.9 : size, override);
         CFAttributedStringSetAttribute(text, CFRangeMake((CFIndex)start, (CFIndex)len),
                                        kCTFontAttributeName, variant);
-        CFRelease(variant);
     }
     for (size_t i = 0; i < gapCount; i += 2) {
         uint64_t offset = gaps[i], width = gaps[i + 1];
@@ -178,7 +216,6 @@ uint64_t hg_os_shape(const uint8_t *bytes, size_t count, double size, uint64_t f
 cleanup:
     CFRelease(text);
     CFRelease(attributes);
-    CFRelease(font);
     CFRelease(string);
     return (uintptr_t)typesetter;
 }

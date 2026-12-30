@@ -22,17 +22,20 @@ priv fn long_page() -> Editor needs { GlyphMeasure } {
 priv fn all_fragments(app: Editor) -> Layout needs { GlyphMeasure } {
     let full = empty_layout()
     layout_family(mut full, app.shell.family)
-    layout_buffer(mut full, app.docs[1], app.layout.width, app.shell.font)
+    layout_buffer(mut full, app.docs[app.active], app.layout.width, app.shell.font)
     full
 }
 
 priv fn compare_prefix(app: Editor, full: Layout) {
-    let visible: view Layout = app.layout
+    compare_viewport(app.layout, app.scroll, app.bounds.h, full)
+}
+
+priv fn compare_viewport(visible: Layout, scroll: f64, height: f64, full: Layout) {
     assert visible.length == full.length && visible.lines.len() <= full.lines.len()
     if visible.resume.row == 0 {
         assert visible.lines.len() == full.lines.len() && visible.height == full.height
     } else {
-        assert visible.resume.measured > app.scroll + app.bounds.h
+        assert visible.resume.measured > scroll + height
         assert visible.lines.len() < full.lines.len()
     }
     for i in 0..visible.lines.len() {
@@ -114,7 +117,7 @@ test "viewport layout resolves offscreen IME ranges without moving the viewport"
     }
 }
 
-test "viewport layout keeps vertical navigation local at a boundary and full split panes" {
+test "viewport layout keeps vertical navigation local at a boundary and in split panes" {
     provide { GlyphMeasure } {
         let app = long_page()
         let last = app.layout.lines[app.layout.lines.len() - 1].range.start
@@ -125,8 +128,9 @@ test "viewport layout keeps vertical navigation local at a boundary and full spl
         assert next > last && next < app.layout.length
         assert split_pane(mut app.shell, 0)
         reflow(mut app)
-        assert app.others.len() == 1 && app.others[0].layout.resume.row == 0
-        assert app.others[0].layout.cache.contains(320) && app.layout.cache.contains(320)
+        assert app.others.len() == 1 && app.others[0].layout.resume.row > 0
+        assert app.layout.resume.row > 0 && !app.layout.cache.contains(320)
+        assert !app.others[0].layout.cache.contains(320)
         compare_prefix(app, all_fragments(app))
     }
 }
@@ -154,5 +158,121 @@ test "splitting a row preserves the last measured neighbor for undo without grow
             assert app.layout.resume.row == boundary && app.layout.cache.contains(boundary)
         }
         compare_prefix(app, all_fragments(app))
+    }
+}
+
+test "viewport layout scrolls an inactive split using its own folds and restores it on activation" {
+    provide { GlyphMeasure } {
+        let app = long_page()
+        app.docs[1].input.saved.tree.rows[2].depth = 1
+        refresh_folds(mut app.docs[1].input, 0)
+        assert toggle_fold(mut app.docs[1].input, 2)
+        let first = app.view_tab
+        assert split_pane(mut app.shell, 0)
+        reflow(mut app)
+        assert toggle_fold(mut app.docs[1].input, 2)
+        reflow(mut app)
+        let .Some(input) = app.others[0].local else { assert false; return }
+        assert input.base.lines.len() == 319 && app.docs[1].input.base.lines.len() == 320
+        let rect = app.others[0].bounds
+        let full = empty_layout()
+        layout_family(mut full, app.shell.family)
+        layout_input(mut full, input, rect.w, app.shell.font)
+        let initial = app.others[0].layout.resume.row
+        scroll_inactive(mut app, 0, -4000.0)
+        assert app.others[0].scroll == 4000.0 && app.others[0].layout.resume.row > initial
+        assert app.scroll == 0.0 && app.view_tab != first
+        compare_viewport(app.others[0].layout, 4000.0, rect.h, full)
+        assert select_tab(mut app.shell, first)
+        reflow(mut app)
+        assert app.scroll == 4000.0 && app.docs[1].input.base.lines.len() == 319
+        compare_prefix(app, full)
+    }
+}
+
+test "viewport layout measures the active selection and falls back to complete panes for follow" {
+    provide { GlyphMeasure } {
+        let app = long_page()
+        assert split_pane(mut app.shell, 0)
+        reflow(mut app)
+        let end = app.layout.length
+        assert select_input(mut app.docs[1].input, caret_at(end))
+        reflow(mut app)
+        assert app.scroll == 0.0 && app.layout.resume.row == 0 && app.others[0].layout.resume.row > 0
+        assert caret_box(app.layout, end).y > app.bounds.h
+        assert select_input(mut app.docs[1].input, caret_at(0))
+        app.following = Follow { client: 1 }
+        reflow(mut app)
+        assert app.layout.resume.row == 0 && app.others[0].layout.resume.row == 0
+    }
+}
+
+test "viewport layout keeps a warm offscreen caret across focus but avoids cold measurement on resize" {
+    provide { GlyphMeasure } {
+        let app = long_page()
+        let first = app.view_tab
+        let end = app.layout.length
+        assert select_input(mut app.docs[1].input, caret_at(end))
+        assert split_pane(mut app.shell, 0)
+        reflow(mut app)
+        assert app.others[0].layout.resume.row > 0 && app.layout.resume.row == 0
+        reveal(mut app)
+        assert app.scroll > 0.0
+        set_scroll(mut app, 0.0)
+        let second = app.view_tab
+        assert select_tab(mut app.shell, first)
+        reflow(mut app)
+        assert app.others[0].tab == second && app.others[0].scroll == 0.0
+        assert app.others[0].layout.cache.contains(320)
+        assert select_tab(mut app.shell, second)
+        reflow(mut app)
+        assert app.scroll == 0.0 && app.layout.cache.contains(320)
+        compare_prefix(app, all_fragments(app))
+        app.width = 840.0
+        reflow(mut app)
+        assert app.others[0].layout.resume.row > 0 && !app.others[0].layout.cache.contains(320)
+    }
+}
+
+test "viewport layout limits paragraph selection to the last measured row" {
+    provide { GlyphMeasure } {
+        let app = long_page()
+        assert split_pane(mut app.shell, 0)
+        reflow(mut app)
+        let full = all_fragments(app)
+        let last = app.layout.lines.len() - 1
+        assert app.layout.resume.row > 0 && app.layout.lines[last].hard_break
+        let selected = paragraph(app.layout, last)
+        assert selected == paragraph(full, last)
+        assert selected.start + selected.len == full.lines[last + 1].range.start
+        assert selected.start + selected.len < app.layout.length
+    }
+}
+
+test "viewport layout restores the clicked row after activating another document" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.ready = true
+        app.shell = shell_fixture()
+        app.docs.push(deep_pane_document(2))
+        app.docs.push(deep_pane_document(3))
+        assert split_pane(mut app.shell, 0)
+        assert shell_command(mut app.shell, 100, 3, 0)
+        reflow(mut app)
+        assert app.views.is_empty() && app.active == 2
+        scroll_inactive(mut app, 0, -4000.0)
+        let tab = app.others[0].tab
+        let pane = app.others[0].pane
+        let rect = app.others[0].bounds
+        let offset = app.others[0].scroll
+        let target = hit(app.others[0].layout, 120.0, offset + 80.0)
+        // Reproduce command 102 and its reveal without the workspace service.
+        assert shell_command(mut app.shell, 102, pane, 0)
+        reflow(mut app)
+        reveal(mut app)
+        assert app.active == 1 && app.scroll != offset
+        restore_clicked_scroll(mut app, tab, offset)
+        assert pointer_down(mut app, marker_event(20, 0, rect.x + 120.0, rect.y + 80.0))
+        assert app.scroll == offset && app.docs[1].input.saved.selection.span == caret_at(target)
     }
 }

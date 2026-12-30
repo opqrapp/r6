@@ -9,7 +9,9 @@ priv extern service GlyphMeasure {
     fn boundary(bytes: [u8], start: u64, length: u64, sentences: bool, mut result: [u64]) -> bool = "hg_os_boundary";
     fn equivalent(a: [u8], b: [u8]) -> bool = "hg_os_equivalent";
     fn hangul(family: [u8]) -> bool = "hg_os_hangul";
-    fn create(bytes: [u8], size: f64, face: u64, spans: [u64], family: [u8],
+    fn open_fonts(family: [u8]) -> u64 = "hg_os_open_fonts";
+    fn close_fonts(fonts: u64) = "hg_os_close_fonts";
+    fn create(fonts: u64, bytes: [u8], size: f64, face: u64, spans: [u64],
               images: [u64], gaps: [u64], indent: f64) -> u64 = "hg_os_shape";
     fn suggest(handle: u64, start: u64, width: f64, code: bool) -> u64 = "hg_os_suggest";
     fn offsets(handle: u64, start: u64, mut positions: [f64]) -> bool = "hg_os_offsets";
@@ -144,6 +146,9 @@ priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
         if completed_ancestor(tree.rows, first_index) { completed_end = after(tree.rows, first_index) }
     }
     let keep_neighbor = !request.extend && layout.width == width && layout.font == font
+    let fonts = GlyphMeasure.open_fonts(std.bytes.of_str(next.family))
+    assert fonts != 0
+    defer GlyphMeasure.close_fonts(fonts)
     for i in resume.row..count {
         let row = page.lines[i]
         let style = tree.rows[row.index].style
@@ -174,7 +179,7 @@ priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
            !reuse_row(mut next, mut layout, row, x, text, style, runs, labels, language) {
             let shown = if style == CODE_STYLE { runs.clone() } else { automatic_links(text, runs) }
             if style != CODE_STYLE && next.hangul { shown = font_runs(text, shown) }
-            shape_row(mut next, row, x, text, style, shown, labels)
+            shape_row(mut next, fonts, row, x, text, style, shown, labels)
             if !language.is_empty() && runs.is_empty() { highlight_row(mut next, first, text, language) }
         }
         if style == CODE_STYLE {
