@@ -140,7 +140,8 @@ priv fn palette_actions() -> Vec<PanelRow> {
         PanelRow { title: "야간 집필 테마 전환", op: 118, a: 1 },
         PanelRow { title: "편집기 글자 작게", op: 118, a: 2 },
         PanelRow { title: "편집기 글자 크게", op: 118, a: 3 },
-        PanelRow { title: "편집기 글자 크기 기본값", op: 129 },
+        PanelRow { title: "본문 크기 100%", op: 118, a: 0 },
+        PanelRow { title: "편집기 글꼴과 크기 기본값", op: 129 },
         PanelRow { title: "입력 치환 전환", op: 118, a: 8 },
         PanelRow { title: "입력 치환 규칙 편집", op: 118, a: 9 }
     ]

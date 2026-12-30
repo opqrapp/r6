@@ -112,7 +112,7 @@ static void outlineMenu(NSMenu *outline) {
     modified(outline, @"아래로 이동", @"\uf701", 40, 15, control);
     [outline addItem:NSMenuItem.separatorItem];
     command(outline, @"접기", @"9", 43, 0);
-    command(outline, @"펼치기", @"0", 43, 1);
+    command(outline, @"펼치기", @"", 43, 1);
     modified(outline, @"하위 행까지 접기", @"9", 43, 2, option);
     modified(outline, @"하위 행까지 펼치기", @"0", 43, 3, option);
     [outline addItem:NSMenuItem.separatorItem];
@@ -191,6 +191,7 @@ static void extraMenu(NSMenu *extra, BOOL sync) {
     command(appearance, @"야간 집필", @"", 118, 1);
     command(extra, @"글자 크게", @"=", 118, 3);
     command(extra, @"글자 작게", @"-", 118, 2);
+    command(extra, @"본문 크기 100%", @"0", 118, 0);
     [extra addItem:NSMenuItem.separatorItem];
     NSMenu *style = submenu(extra, @"서식");
     command(style, @"굵게", @"b", 45, 1);

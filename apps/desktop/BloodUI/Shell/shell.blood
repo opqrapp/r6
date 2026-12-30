@@ -105,7 +105,7 @@ priv struct Shell {
     held: Option<Part> = .None
     controls: FocusScope = FocusScope {}
     pointer: ControlPointer = ControlPointer {}
-    font: f64 = 18.0
+    font: f64 = FONT_SIZE
     family: str = ""
     motion: bool = true
     system_scroll: bool = false
@@ -235,6 +235,7 @@ priv fn show_field(mut shell: Shell, op: u64, id: u64) -> bool {
 
 priv fn change_setting(mut shell: Shell, key: u64) -> bool {
     match key {
+        0 => shell.font = FONT_SIZE
         1 => toggle_writing(mut shell)
         2 => shell.font = std.f64.max(12.0, shell.font - 1.0)
         3 => shell.font = std.f64.min(24.0, shell.font + 1.0)
@@ -345,7 +346,7 @@ priv fn shell_command(mut shell: Shell, op: u64, a: u64, b: u64) -> bool {
         }
         126 => select_tab(mut shell, a)
         127 => move_tab(mut shell, a, b)
-        129 => font_setting(mut shell, 18.0, "")
+        129 => font_setting(mut shell, FONT_SIZE, "")
         _ => false
     }
 }
