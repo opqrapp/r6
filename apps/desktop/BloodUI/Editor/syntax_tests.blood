@@ -1,0 +1,120 @@
+namespace outline
+
+priv const COMMENT_INK: u64 = 0x19caab8586675
+priv const KEYWORD_INK: u64 = 0x1ff8ac69a246b
+priv const STRING_INK: u64 = 0x1ffa385a43725
+priv const NUMBER_INK: u64 = 0x1b2b9ff3645ac
+priv const INSERT_INK: u64 = 0x183dca015713a
+priv const DELETE_INK: u64 = 0x1ff949eaf252f
+
+test "known code examples return ordered and bounded UTF-16 source spans" {
+    provide { GlyphMeasure } {
+        let samples = [
+            ("bash", "echo \"hello\""), ("blood", "pub fn greet() {}"), ("c", "int i = 0;"),
+            ("cpp", "class Cat {};"), ("csharp", "public class X {}"), ("css", "p { color: red; }"),
+            ("diff", "-before\n+after\n"), ("docker", "FROM alpine"), ("go", "package main"),
+            ("graphql", "query { viewer { id } }"), ("html", "<b>안녕</b>"), ("java", "public class Test {}"),
+            ("javascript", "const answer = 42"), ("json", "{\"key\": true}"), ("jsx", "<App value={1} />"),
+            ("kotlin", "val name = 1"), ("lua", "local x = 1"), ("markdown", "# 제목"),
+            ("objectivec", "@interface Test"), ("python", "def greet():\n  pass"),
+            ("ruby", "def greet\nend"), ("rust", "fn main() {}"), ("sql", "SELECT * FROM tasks"),
+            ("swift", "let x = 1"), ("toml", "name = \"r6\""), ("typescript", "type T = number"),
+            ("tsx", "const a = <p>사과</p>"), ("xml", "<root />"), ("yaml", "enabled: true")
+        ]
+        for pair in samples {
+            let tokens = code_tokens(pair.1, pair.0)
+            assert !tokens.is_empty()
+            let end = 0u64
+            for token in tokens {
+                assert token.start >= end && token.len > 0
+                assert valid_span(pair.1, Span { start: token.start, len: token.len })
+                end = token.start + token.len
+                assert scene_rgb(token.color, true) != scene_rgb(token.color, false)
+            }
+        }
+        assert code_tokens("let a = 1", "js").is_empty()
+        assert code_tokens("SELECT *", "").is_empty()
+    }
+}
+
+test "code strings, escapes, comments, numbers and Korean stay in the original coordinate space" {
+    provide { GlyphMeasure } {
+        let text = "let text = \"한글🍏\" + String(42) // 결과"
+        let colors = Map.new<str, u64>()
+        for token in code_tokens(text, "swift") {
+            let range = Span { start: token.start, len: token.len }
+            colors.insert(substring(text, range).clone(), token.color)
+        }
+        assert colors.lookup("let") == .Some(KEYWORD_INK)
+        assert colors.lookup("\"한글🍏\"") == .Some(STRING_INK)
+        assert colors.lookup("42") == .Some(NUMBER_INK)
+        assert colors.lookup("// 결과") == .Some(COMMENT_INK)
+        let source = r#"let name = "a\"//한국어" /*한글*/"#
+        let tokens = code_tokens(source, "swift")
+        assert tokens.len() == 5 && tokens[1].color == STRING_INK && tokens[2].color == NUMBER_INK
+        assert tokens[3].color == STRING_INK && tokens[4].color == COMMENT_INK
+        assert scene_rgb(tokens[0].color, false) == 0x9a246b
+        assert scene_rgb(tokens[0].color, true) == 0xff8ac6
+        assert scene_rgb(tokens[4].color, false) == 0x586675
+        assert scene_rgb(tokens[4].color, true) == 0x9caab8
+        let diff = code_tokens("-이전\n+다음\n", "diff")
+        assert diff.len() == 2 && diff[0].color == DELETE_INK && diff[1].color == INSERT_INK
+    }
+}
+
+test "wrapped code reuses syntax while language changes and active IME invalidate the cache" {
+    provide { GlyphMeasure } {
+        let s = ready_input("")
+        assert edit_command(mut s, 41, CODE_STYLE, 0, "")
+        assert edit_command(mut s, 47, 0, 0, "swift")
+        let body = "/* 긴 한글 주석\n계속되는 주석 */"
+        assert insert_input(mut s, body, caret_at(0))
+        let saved = document_data(s)
+        let layout = empty_layout()
+        for _ in 0..2 {
+            layout_input(mut layout, s, 150.0, 18.0)
+            assert layout.lines.len() > 2
+            for line in layout.lines {
+                assert line.syntax.len() == 1 && line.syntax[0].color == COMMENT_INK
+                assert line.syntax[0].start == 0 && line.syntax[0].len == line.range.len
+                let draws = Vec.new<Draw>()
+                draw_fragment(mut draws, line, 150.0, 6.0, false, true)
+                let last = draws.len() - 1
+                assert draws[last].color == COMMENT_INK && draws[last].text == line.text
+            }
+        }
+        assert mark_input(mut s, "가", caret_at(1), caret_at(0))
+        layout_input(mut layout, s, 150.0, 18.0)
+        assert layout.lines[0].syntax.is_empty() && document_data(s) == saved
+        assert cancel_mark(mut s)
+        layout_input(mut layout, s, 150.0, 18.0)
+        assert !layout.lines[0].syntax.is_empty() && document_data(s) == saved
+        assert edit_command(mut s, 47, 0, 0, "future")
+        layout_input(mut layout, s, 150.0, 18.0)
+        assert layout.lines[0].syntax.is_empty() && s.base.text == body
+    }
+}
+
+test "grammar state propagates across edits and invalidates multiline comment spans" {
+    provide { GlyphMeasure } {
+        let source = "let a = 1\nlet b = 2\n*/\nlet c = 3\n"
+        let first = code_tokens(source, "swift")
+        assert first.len() == 6 && first[2].color == KEYWORD_INK
+        let comment = code_tokens("/*\nlet b = 2\n*/\nlet c = 3\n", "swift")
+        assert comment.len() == 5 && comment[1].color == COMMENT_INK && comment[1].len == 9
+        assert comment[3].start == 16 && comment[3].color == KEYWORD_INK
+        assert code_tokens(source, "swift") == first
+        assert code_tokens(source, "unknown").is_empty()
+        assert code_tokens(source, "swift") == first
+    }
+}
+
+test "original editor limits bound both code bytes and dense token output" {
+    provide { GlyphMeasure } {
+        let text = ""
+        for _ in 0..32769 { text.push("1 ") }
+        assert code_tokens(text, "swift").is_empty()
+        let longer = "$text$text"
+        assert code_tokens(longer, "swift").is_empty()
+    }
+}

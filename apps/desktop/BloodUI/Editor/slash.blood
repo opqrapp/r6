@@ -1,0 +1,39 @@
+namespace outline
+
+// Track the typed slash itself, so pasted paths or merely revisiting text
+// cannot turn an ordinary Return into a workspace operation.
+priv fn slash_span(s: Input) -> Option<Span> {
+    let .Some(start) = s.slash else { return .None }
+    let range = s.saved.selection.span
+    if s.mark.is_some() || range.len != 0 || start >= range.start || range.start - start > 5 {
+        return .None
+    }
+    let line = s.base.lines[line_at(s.base, range.start)]
+    if start < line.start || s.saved.tree.rows[line.index].style == CODE_STYLE { return .None }
+    let span = Span { start, len: range.start - start }
+    let .Some((left, right)) = page_bytes(s.base, span) else { return .None }
+    if left > 0 && !std.text.is_ascii_space(s.base.text.byte(left - 1)) { return .None }
+    let prefix = std.text.ascii_lower_str(s.base.text[left..right].clone())
+    if !"/page".starts_with(prefix) { return .None }
+    .Some(span)
+}
+
+priv fn select_page_command(mut s: Input) -> bool {
+    let .Some(span) = slash_span(s) else { return false }
+    s.slash = .None
+    select_input(mut s, span)
+}
+
+priv fn typed_input(mut s: Input, text: str, replacement: Span) -> bool {
+    let previous = std.mem.replace(mut s.slash, .None)
+    let selected = s.saved.selection.span
+    let typing = s.markdown && s.mark.is_none() && selected.len == 0 &&
+                 (replacement.start == u64.MAX || replacement == selected)
+    if markdown_input(mut s, text, replacement) { return true }
+    if !insert_input(mut s, text, replacement) { return false }
+    if typing {
+        s.slash = if text.starts_with("/") { .Some(selected.start) } else { previous }
+        if slash_span(s).is_none() { s.slash = .None }
+    }
+    true
+}

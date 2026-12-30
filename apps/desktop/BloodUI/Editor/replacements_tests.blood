@@ -1,0 +1,84 @@
+namespace outline
+
+test "replacement settings validate ranges, disabled prefixes, collisions and JSON" {
+    let rules = default_replacements()
+    assert valid_replacements(rules) && parse_replacements(std.json.encode(rules)) == .Some(rules.clone())
+    assert parse_replacements("{}").is_none()
+    for bad in ["가", "👩‍💻", "a b", "a\n", "a\u{fffc}", "a\u{e000}", "->", "-->", "abcdefghijklmnopq"] {
+        let invalid = rules.clone()
+        invalid.rules.push(ReplacementRule { from: bad.clone(), to: "★" })
+        assert !valid_replacements(invalid)
+    }
+    for bad in ["", "두글자", " ", "\u{200b}", "\u{fffc}", "\u{0301}"] {
+        let invalid = rules.clone()
+        invalid.rules[0].to = bad.clone()
+        assert !valid_replacements(invalid)
+    }
+    let accented = rules.clone()
+    accented.rules.push(ReplacementRule { from: "ao", to: "★" })
+    accented.rules.push(ReplacementRule { from: "ao\u{301}", to: "☆" })
+    assert valid_replacements(accented)
+    rules.rules[1].enabled = false
+    rules.rules.push(ReplacementRule { from: "-->", to: "⟶" })
+    assert valid_replacements(rules)
+}
+
+test "suffix matching honors canonical equivalents, longest literal and grapheme boundaries" {
+    provide { GlyphMeasure } {
+        let rules = default_replacements()
+        rules.rules.push(ReplacementRule { from: "==>", to: "⟹" })
+        rules.rules.push(ReplacementRule { from: "⭐️!", to: "👩‍💻" })
+        rules.rules.push(ReplacementRule { from: "곡@", to: "★" })
+        rules.rules.push(ReplacementRule { from: "~곡@", to: "☆" })
+        rules.rules.push(ReplacementRule { from: "o\u{301}!", to: "→" })
+        assert valid_replacements(rules)
+        assert replacement_match(rules, "==>", 3, ">") == .Some((Span { start: 0, len: 3 }, "⟹"))
+        assert replacement_match(rules, "앞⭐️!뒤", 4, "!") == .Some((Span { start: 1, len: 3 }, "👩‍💻"))
+        assert replacement_match(rules, "a~곡@b", 6, "@") == .Some((Span { start: 1, len: 5 }, "☆"))
+        assert replacement_match(rules, "앞ó!뒤", 3, "!") == .Some((Span { start: 1, len: 2 }, "→"))
+        assert replacement_match(rules, "->\u{301}", 2, ">").is_none()
+        rules.rules.push(ReplacementRule { from: "열곡", to: "★" })
+        assert replacement_match(rules, "열곡", 4, "곡") == .Some((Span { start: 0, len: 4 }, "★"))
+        rules.enabled = false
+        assert replacement_match(rules, "->", 2, ">").is_none()
+    }
+}
+
+test "literal restoration on Backspace keeps bold and replacement is independently undoable" {
+    provide { GlyphMeasure } {
+        let s = ready_input("-a")
+        let settings = default_replacements()
+        assert select_input(mut s, Span { start: 0, len: 2 })
+        assert edit_command(mut s, 45, 1, 0, "") && move_input(mut s, 1, 0)
+        assert type_with_rules(mut s, settings, ">", caret_at(u64.MAX)) && s.base.text == "→a"
+        assert restore_replacement(mut s) && s.base.text == "->a"
+        assert s.saved.selection.span == caret_at(2) && !restore_replacement(mut s)
+        let .Some(runs) = s.saved.runs.lookup(1) else { assert false; return }
+        assert runs.len() == 1 && runs[0].len == 3 && runs[0].marks == 1
+        assert history_step(mut s, false) && s.base.text == "→a"
+        assert history_step(mut s, false) && s.base.text == "->a"
+        assert history_step(mut s, true) && s.base.text == "→a"
+    }
+}
+
+test "IME commit, selection, bulk input, code and inline code stay literal" {
+    provide { GlyphMeasure } {
+        let settings = default_replacements()
+        settings.rules.push(ReplacementRule { from: "한글", to: "★" })
+        let here = caret_at(u64.MAX)
+        let s = ready_input("한")
+        assert move_input(mut s, 1, 0) && mark_input(mut s, "글", caret_at(1), here)
+        assert type_with_rules(mut s, settings, "글", here) && s.base.text == "한글"
+        assert type_with_rules(mut s, settings, "->", here) && s.base.text == "한글->"
+        assert select_input(mut s, Span { start: 3, len: 1 })
+        assert type_with_rules(mut s, settings, ">", here) && s.base.text == "한글->"
+        for block in [true, false] {
+            let code = ready_input("-a")
+            assert select_input(mut code, Span { start: 0, len: 2 })
+            if block { assert edit_command(mut code, 41, CODE_STYLE, 0, "") }
+            else { assert edit_command(mut code, 45, 8, 0, "") }
+            assert move_input(mut code, 1, 0)
+            assert type_with_rules(mut code, settings, ">", here) && code.base.text == "->a"
+        }
+    }
+}

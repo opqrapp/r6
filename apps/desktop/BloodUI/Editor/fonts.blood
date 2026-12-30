@@ -1,0 +1,49 @@
+namespace outline
+
+@derive(std.Json)
+priv struct EditorFont { font: f64, family: str = "" }
+
+priv fn font_setting(mut shell: Shell, size: f64, family: str) -> bool {
+    if size < 12.0 || size > 24.0 || family.len() > 512 || family.starts_with(".") ||
+       family.contains("/") || !valid_text(family, 0) { return false }
+    shell.family = family.clone()
+    shell.font = size
+    true
+}
+
+// The editor's fallback face is only used when the chosen font cannot
+// display Hangul. Split display spans without altering the document's marks.
+priv const FALLBACK_FACE: u64 = 32
+priv const MARKED_FACE: u64 = 64
+
+priv fn korean_glyph(c: u32) -> bool {
+    (c >= 0xac00 && c <= 0xd7a3) || (c >= 0x3131 && c <= 0x318e) ||
+    (c >= 0x1100 && c <= 0x11ff) || (c >= 0xa960 && c <= 0xa97f) ||
+    (c >= 0xd7b0 && c <= 0xd7ff)
+}
+
+priv fn font_runs(text: str, runs: Vec<Run>) -> Vec<Run> {
+    let parts = Vec.new<Run>()
+    let offset = 0u64
+    let index = 0u64
+    for c in text.chars() {
+        while index < runs.len() && runs[index].start + runs[index].len <= offset { index += 1 }
+        let end = offset + if c > 0xffff { 2 } else { 1 }
+        let bit = if korean_glyph(c) { FALLBACK_FACE } else { 0 }
+        if index < runs.len() && offset >= runs[index].start {
+            append_run(mut parts, offset, end, runs[index].marks | bit, runs[index].href)
+        } else if bit != 0 {
+            append_run(mut parts, offset, end, bit, "")
+        }
+        offset = end
+    }
+    parts
+}
+
+priv fn layout_family(mut layout: Layout, family: str) needs { GlyphMeasure } {
+    if layout.family == family && layout.font_ready { return }
+    layout.family = family.clone()
+    layout.font_ready = true
+    layout.hangul = GlyphMeasure.hangul(std.bytes.of_str(family))
+    layout.cache.clear()
+}

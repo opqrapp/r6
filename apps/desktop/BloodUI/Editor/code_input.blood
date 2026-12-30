@@ -1,0 +1,73 @@
+namespace outline
+
+priv fn code_line_break(mut s: Input, range: Span) -> bool {
+    let .Some(position) = page_byte(s.base, range.start) else { return false }
+    let start = position
+    while start > 0 && s.base.text.byte(start - 1) != 10 { start -= 1 }
+    let stop = start
+    while stop < position {
+        let byte = s.base.text.byte(stop)
+        if byte != 9 && byte != 32 { break }
+        stop += 1
+    }
+    let indent = s.base.text[start..stop]
+    let value = "\n${indent}"
+    insert_input(mut s, value, range)
+}
+
+priv fn indent_width(text: str) -> u64 {
+    if text.starts_with("\t") { return 1 }
+    let n = 0u64
+    while n < 4 && n < text.len() && text.byte(n) == 32 { n += 1 }
+    n
+}
+
+priv fn code_indent(mut s: Input, row: Line, back: bool) -> bool {
+    let range = s.saved.selection.span
+    if !back && range.len == 0 { return insert_input(mut s, "\t", range) }
+    let first = range.start - row.start
+    let last = first + range.len
+    let body = ""
+    let old = s.saved.runs.lookup(row.id) ?? []
+    let runs = Vec.new<Run>()
+    let before = 0u64
+    let dest = 0u64
+    let start = first
+    let end = last
+    for line in s.saved.tree.rows[row.index].text.split("\u{2028}") {
+        if before > 0 { body.push("\u{2028}") }
+        let stop = before + units(line)
+        let selected = first <= stop && (before < last || before == first)
+        let skip = if selected && back { indent_width(line) } else { 0 }
+        if selected && !back {
+            body.push("\t")
+            dest += 1
+        }
+        body.push(line[skip..line.len()])
+        let kept = before + skip
+        if before <= first && first <= stop { start = dest + (std.num.max(first, kept) - kept) }
+        if before <= last && last <= stop { end = dest + (std.num.max(last, kept) - kept) }
+        copy_runs(mut runs, old, kept, stop + 1, dest)
+        dest += stop - kept + 1
+        before = stop + 1
+    }
+    if body == s.saved.tree.rows[row.index].text { return true }
+    if last >= before { end = dest }
+    let next = s.saved.clone()
+    next.tree.rows[row.index].text = move body
+    set_runs(mut next.runs, row.id, move runs)
+    let span = Span { start: row.start + start, len: end - start }
+    next.selection = Selection { span }
+    let page = project_waiting(next.tree, next.folded, next.focus, next.hide_completed, next.waiting_rows)
+    record_snapshot(mut s, move next, move page)
+    true
+}
+
+priv fn tab_key(mut s: Input, back: bool) -> bool {
+    let (lo, hi) = selected_lines(s)
+    let row = s.base.lines[lo]
+    if lo == hi && s.saved.tree.rows[row.index].style == CODE_STYLE {
+        return code_indent(mut s, row, back)
+    }
+    change_indent(mut s, !back)
+}

@@ -1,0 +1,114 @@
+namespace outline
+
+priv const CODE_HEADER: f64 = 32.0
+
+@derive(std.Json)
+priv struct CodeLanguage { id: str, title: str }
+
+@derive(std.Json)
+priv struct CodeChoices {
+    document: u64
+    row: u64
+    current: str
+    items: Vec<CodeLanguage>
+    x: f64
+    y: f64
+}
+
+priv fn code_languages() -> Vec<CodeLanguage> needs { GlyphMeasure } {
+    let bytes = Vec.filled<u8>(8192, 0)
+    let count = GlyphMeasure.languages(mut bytes)
+    if count == 0 || count > bytes.len() { return [] }
+    bytes.truncate(count)
+    let .Ok(data) = try std.text.from_utf8_slice(bytes) else { return [] }
+    let .Ok(result) = try std.json.decode<Vec<CodeLanguage>>(data) else { return [] }
+    result
+}
+
+priv fn code_title(items: Vec<CodeLanguage>, id: str) -> str {
+    if id.is_empty() { return "일반 텍스트" }
+    for item in items { if item.id == id { return item.title.clone() } }
+    id.clone()
+}
+
+priv fn code_copy_box(x: f64, y: f64, width: f64) -> Box {
+    if width - EDITOR_INSET - x < 48.0 { return area(0.0, 0.0, 0.0, 0.0) }
+    area(width - EDITOR_INSET - 33.0, y - CODE_HEADER + 4.0, 26.0, 26.0)
+}
+
+priv fn code_language_box(line: Fragment, y: f64, width: f64) -> Box {
+    let left = line.gutter.left + 8.0
+    let copy = code_copy_box(line.x, y, width)
+    let right = if copy.w == 0.0 { width - EDITOR_INSET } else { copy.x }
+    let limit = right - left - 4.0
+    if limit < 44.0 { return area(0.0, 0.0, 0.0, 0.0) }
+    area(left, y - CODE_HEADER + 4.0, std.f64.min(limit, line.header_width + 30.0), 26.0)
+}
+
+priv fn draw_code_header(mut out: Vec<Draw>, line: Fragment, width: f64, y: f64) {
+    let w = std.f64.max(1.0, width - EDITOR_INSET - line.gutter.left)
+    let rect = area(line.gutter.left, y - CODE_HEADER, w, CODE_HEADER + 7.0)
+    out.push(Draw { rect, radius: 7.0, color: BLOCK_SURFACE, body: true })
+    let lang = code_language_box(line, y, width)
+    if lang.w > 0.0 {
+        out.push(Draw {
+            rect: area(lang.x + 6.0, lang.y + 17.5, lang.w - 24.0, 0.0),
+            text: line.header.clone(), size: 12.0, face: 14, color: BLOCK_SECONDARY, body: true
+        })
+        out.push(Draw {
+            rect: area(lang.x + lang.w - 15.0, lang.y + 8.0, 10.0, 10.0),
+            symbol: "chevron.down", color: BLOCK_SECONDARY, body: true
+        })
+    }
+    let copy = code_copy_box(line.x, y, width)
+    if copy.w > 0.0 {
+        out.push(Draw {
+            rect: area(copy.x + 6.0, copy.y + 6.0, 14.0, 14.0),
+            symbol: "doc.on.doc", color: BLOCK_SECONDARY, body: true
+        })
+    }
+}
+
+priv fn show_languages(mut app: Editor, id: u64) -> bool {
+    let i = app.active
+    if !app.writable || i == 0 || app.shell.field != 0 { return false }
+    let .Some(entry) = app.layout.cache.get_view(id) else { return false }
+    if entry.style != CODE_STYLE { return false }
+    let line: view Fragment = app.layout.lines[entry.first]
+    let button = code_language_box(line, line.y, app.bounds.w)
+    let request = CodeChoices {
+        document: app.docs[i].id, row: id, current: app.docs[i].input.saved.tree.rows[line.row.index].language.clone(),
+        items: app.layout.languages.clone(), x: app.bounds.x + button.x,
+        y: std.f64.clamp(app.bounds.y + button.y + button.h - app.scroll, app.bounds.y, app.bounds.y + app.bounds.h)
+    }
+    set_effect(mut app, 202, std.json.encode(request))
+}
+
+priv fn choose_language(mut app: Editor, doc: u64, row: u64, language: str) -> bool {
+    let i = app.active
+    if !app.writable || i == 0 || app.docs[i].id != doc || app.shell.field != 0 ||
+       app.docs[i].input.mark.is_some() || !app.layout.cache.contains(row) { return false }
+    let found = language.is_empty()
+    for item in app.layout.languages {
+        if item.id == language { found = true; break }
+    }
+    if !found { return false }
+    let .Some(index) = row_index(app.docs[i].input.saved.tree, row) else { return false }
+    if app.docs[i].input.saved.tree.rows[index].language == language { return true }
+    change_language_at(mut app.docs[i].input, index, language)
+}
+
+priv fn code_button(mut app: Editor, index: u64, x: f64, y: f64) -> bool {
+    let i = app.active
+    let row = app.layout.lines[index].row
+    let left = app.layout.lines[index].x
+    let top = app.layout.lines[index].y
+    if contains_point(code_language_box(app.layout.lines[index], top, app.bounds.w), x, y) {
+        return show_languages(mut app, row.id)
+    }
+    if !contains_point(code_copy_box(left, top, app.bounds.w), x, y) { return false }
+    let body = std.text.replace(app.docs[i].input.saved.tree.rows[row.index].text, "\u{2028}", "\n")
+    let plain = plain_captions(app.docs[i], body)
+    app.shell.message = "코드를 복사했습니다."
+    set_effect(mut app, 203, plain)
+}

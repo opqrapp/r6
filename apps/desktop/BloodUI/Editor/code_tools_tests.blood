@@ -1,0 +1,35 @@
+namespace outline
+
+test "code header targets its own row and copies original line breaks without moving the selection" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "머리" },
+            Row { id: 2, depth: 1, text: code_lines("let x = 1\n\n// 한글"), style: CODE_STYLE, language: "swift" }
+        ], caret_at(1), [])
+        app.docs.push(Buffer { id: 500, input: doc.input.clone() })
+        app.active = 1
+        app.writable = true
+        app.ready = true
+        app.bounds = area(100.0, 40.0, 450.0, 340.0)
+        layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
+        assert app.layout.languages.len() == 29 && app.layout.lines[1].header == "Swift"
+        let y = app.layout.lines[1].y - CODE_HEADER + 12.0
+        assert fragment_at_y(app.layout, y) == 1
+        assert pointer_down(mut app, marker_event(20, 0, 189.0, app.bounds.y + y))
+        let .Ok(menu) = try std.json.decode<CodeChoices>(app.payload) else { assert false; return }
+        assert app.effect == 202 && menu.document == 500 && menu.row == 2 && menu.current == "swift"
+        assert !choose_language(mut app, 501, 2, "blood")
+        assert !choose_language(mut app, 500, 2, "unknown")
+        assert choose_language(mut app, 500, 2, "blood")
+        assert app.docs[1].input.saved.selection.span == caret_at(1)
+        assert app.docs[1].input.saved.tree.rows[1].language == "blood"
+        assert history_step(mut app.docs[1].input, false)
+        assert app.docs[1].input.saved.tree.rows[1].language == "swift"
+        app.writable = false
+        assert !choose_language(mut app, 500, 2, "blood")
+        assert pointer_down(mut app, marker_event(20, 0, 479.0, app.bounds.y + y))
+        assert app.effect == 203 && app.payload == "let x = 1\n\n// 한글"
+        assert app.docs[1].input.saved.selection.span == caret_at(1)
+    }
+}

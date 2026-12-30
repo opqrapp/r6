@@ -1,0 +1,135 @@
+namespace outline
+
+@derive(std.Json, Eq)
+priv struct ReplacementRule { from: str, to: str, enabled: bool = true }
+
+@derive(std.Json, Eq)
+priv struct Replacements { enabled: bool, rules: Vec<ReplacementRule> }
+
+priv fn default_replacements() -> Replacements {
+    Replacements { enabled: true, rules: [
+        ReplacementRule { from: "->", to: "→" },
+        ReplacementRule { from: "--", to: "—" },
+        ReplacementRule { from: "=>", to: "⇒" },
+        ReplacementRule { from: "<-", to: "←" },
+        ReplacementRule { from: "<=", to: "⇐" }
+    ] }
+}
+
+priv fn replacement_literal(text: str) -> bool {
+    if !valid_text(text, 0) || has_tokens(text) { return false }
+    for c in text.chars() {
+        if std.text.is_whitespace(c) || c == 0xfffc || c >= 0xf0000 { return false }
+    }
+    true
+}
+
+priv fn same_literal(a: str, b: str) -> bool needs { GlyphMeasure } {
+    if a == b { return true }
+    if a.len() == 1 && b.len() == 1 { return false }
+    GlyphMeasure.equivalent(std.bytes.of_str(a), std.bytes.of_str(b))
+}
+
+priv fn rule_prefix(text: str, prefix: str) -> bool {
+    if !text.starts_with(prefix) { return false }
+    let last = std.text.prev_grapheme(prefix, prefix.len())
+    std.text.next_grapheme(text, last) == prefix.len()
+}
+
+priv fn valid_replacements(settings: Replacements) -> bool {
+    if settings.rules.len() > 64 { return false }
+    for i in 0..settings.rules.len() {
+        let rule: view ReplacementRule = settings.rules[i]
+        if units(rule.from) > 16 || std.text.grapheme_count(rule.from) < 2 ||
+           !replacement_literal(rule.from) { return false }
+        if units(rule.to) > 32 || std.text.grapheme_count(rule.to) != 1 ||
+           !replacement_literal(rule.to) || std.text.grapheme_width(rule.to) == 0 { return false }
+        let first = std.text.scalar_at(rule.to, 0)
+        if (first >= 0x300 && first <= 0x36f) || (first >= 0x200b && first <= 0x200f) { return false }
+        for j in 0..i {
+            let prior: view ReplacementRule = settings.rules[j]
+            if rule.from == prior.from { return false }
+            if rule.enabled && prior.enabled &&
+               (rule_prefix(rule.from, prior.from) || rule_prefix(prior.from, rule.from)) { return false }
+        }
+    }
+    true
+}
+
+priv fn parse_replacements(data: str) -> Option<Replacements> {
+    if data.len() > 24576 { return .None }
+    let .Ok(value) = try std.json.decode<Replacements>(data) else { return .None }
+    if !valid_replacements(value) { return .None }
+    .Some(move value)
+}
+
+// Compare only a complete suffix ending at the new caret. The host handles
+// canonical equivalence for NFC/NFD without normalizing the stored document.
+priv fn replacement_match(settings: Replacements, text: str, end: u64, typed: str)
+    -> Option<(Span, str)> needs { GlyphMeasure }
+{
+    if !settings.enabled || end == 0 { return .None }
+    let .Some((_, edge)) = byte_span(text, caret_at(end)) else { return .None }
+    if edge == 0 || std.text.next_grapheme(text, std.text.prev_grapheme(text, edge)) != edge {
+        return .None
+    }
+    let best = 0u64
+    let output = ""
+    for rule in settings.rules {
+        if !rule.enabled || rule.from.is_empty() { continue }
+        let last = std.text.prev_grapheme(rule.from, rule.from.len())
+        if !same_literal(rule.from[last..rule.from.len()], typed) { continue }
+        let start = edge
+        let n = std.text.grapheme_count(rule.from)
+        for _ in 0..n {
+            if start == 0 { break }
+            start = std.text.prev_grapheme(text, start)
+        }
+        let part = text[start..edge]
+        if !same_literal(part, rule.from) { continue }
+        let length = units(part)
+        if length > best {
+            best = length
+            output = rule.to.clone()
+        }
+    }
+    if best == 0 || best > end { return .None }
+    .Some((Span { start: end - best, len: best }, move output))
+}
+
+priv fn type_with_rules(mut s: Input, settings: Replacements, text: str, target: Span) -> bool
+    needs { GlyphMeasure }
+{
+    if !s.ready { return false }
+    let before = s.saved.selection.span
+    let eligible = s.mark.is_none() && settings.enabled && before.len == 0 &&
+                   (target.start == u64.MAX || target == before) && text != " " &&
+                   std.text.grapheme_count(text) == 1
+    if !typed_input(mut s, text, target) { return false }
+    let caret = s.saved.selection.span
+    if !eligible || caret.len != 0 || caret.start != before.start + units(text) { return true }
+    let line = s.base.lines[line_at(s.base, caret.start)]
+    if s.saved.tree.rows[line.index].style == CODE_STYLE { return true }
+    let end = caret.start - line.start
+    if text == "`" && end <= 3 { return true }
+    let .Some((span, value)) = replacement_match(settings, s.saved.tree.rows[line.index].text, end, text)
+        else { return true }
+    if s.saved.runs.lookup(line.id) is .Some(runs) {
+        for run in runs {
+            if (run.marks & 8) != 0 && run.start < end && run.start + run.len > span.start { return true }
+        }
+    }
+    let range = Span { start: line.start + span.start, len: span.len }
+    if insert_input(mut s, value, range) { s.replaced = true }
+    true
+}
+
+// A direct Backspace restores the literal text, caret and original inline
+// formatting. Moving the caret or beginning composition cancels this option.
+priv fn restore_replacement(mut s: Input) -> bool {
+    if !s.replaced || s.mark.is_some() || s.prior.is_empty() { return false }
+    let next = s.prior[s.prior.len() - 1].clone()
+    let page = project_waiting(next.tree, next.folded, next.focus, next.hide_completed, next.waiting_rows)
+    record_snapshot(mut s, move next, move page)
+    true
+}
