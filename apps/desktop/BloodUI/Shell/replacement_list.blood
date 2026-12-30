@@ -1,0 +1,176 @@
+namespace outline
+
+priv fn replace_rules(mut s: Shell, move value: Replacements) -> bool {
+    if !valid_replacements(value) {
+        s.message = "입력은 2~16글자, 결과는 한 글자입니다. 공백이나 다른 규칙과의 중복을 확인하세요."
+        return false
+    }
+    s.rule_draft = move value
+    s.message = ""
+    true
+}
+
+priv fn preset_input(rules: Replacements, index: u64) -> bool {
+    let presets = default_replacements()
+    index < presets.rules.len() && index < rules.rules.len() && presets.rules[index].from == rules.rules[index].from
+}
+
+// A new pair reaches the saved settings only after both strings validate.
+priv fn replacement_setting(mut s: Shell, op: u64, index: u64) -> bool {
+    if op == 8 {
+        if s.sidebar == 15 { s.rule_draft.enabled = !s.rule_draft.enabled }
+        else { s.replacements.enabled = !s.replacements.enabled }
+        return true
+    }
+    if op == 9 {
+        blur_field(mut s)
+        if !overlay_mode(s) { s.previous = s.sidebar }
+        s.rule_draft = s.replacements.clone()
+        s.message = ""
+        s.sidebar = 15
+        s.offset = 0
+        return true
+    }
+    if s.sidebar != 15 { return false }
+    let n = s.rule_draft.rules.len()
+    if op == 15 {
+        if s.field != 0 || !valid_replacements(s.rule_draft) { return false }
+        s.replacements = s.rule_draft.clone()
+        leave_modal(mut s)
+        s.message = "입력 치환 규칙을 저장했습니다."
+        return true
+    }
+    if op == 14 {
+        let reset = default_replacements()
+        reset.enabled = s.rule_draft.enabled
+        return replace_rules(mut s, move reset)
+    }
+    if op == 16 {
+        if preset_input(s.rule_draft, index) || index > n { return false }
+        if s.field == 193 && s.target != index { return false }
+        if index == n && s.field != 193 { return false }
+        if s.field == 193 { dismiss_field(mut s) }
+        if index < n { let _ = s.rule_draft.rules.try_remove(index) }
+        s.message = ""
+        return true
+    }
+    if op == 11 && preset_input(s.rule_draft, index) { return false }
+    if op == 13 && n >= 64 { s.message = "입력 치환 규칙은 64개까지 만들 수 있습니다."; return false }
+    if op != 13 && index >= n { return false }
+    if op == 10 {
+        let next = s.rule_draft.clone()
+        next.rules[index].enabled = !next.rules[index].enabled
+        return replace_rules(mut s, move next)
+    }
+    if op < 11 || op > 13 { return false }
+    blur_field(mut s)
+    s.message = ""
+    s.field = 193
+    s.target = if op == 13 { n } else { index }
+    s.rule_part = op
+    s.rule_source = ""
+    if op == 11 { s.query = s.rule_draft.rules[index].from.clone() }
+    if op == 12 { s.query = s.rule_draft.rules[index].to.clone() }
+    s.prompt = if op == 12 { "치환할 결과 한 글자" } else { "치환할 입력 · 공백 없이 2~16글자" }
+    true
+}
+
+priv fn submit_replacement(mut shell: Shell, text: str) -> bool {
+    if shell.field != 193 || shell.sidebar != 15 { return false }
+    let i = shell.target
+    let next = shell.rule_draft.clone()
+    if shell.rule_part == 13 {
+        if i != next.rules.len() { return false }
+        next.rules.push(ReplacementRule { from: text.clone(), to: "→" })
+        if !valid_replacements(next) {
+            shell.message = "입력이 짧거나 다른 규칙과 겹칩니다."
+            return false
+        }
+        shell.rule_source = text.clone()
+        shell.rule_part = 14
+        shell.query = ""
+        shell.prompt = "‘$text’ 대신 입력할 한 글자"
+        return true
+    }
+    if shell.rule_part == 14 {
+        if i != next.rules.len() || shell.rule_source.is_empty() { return false }
+        next.rules.push(ReplacementRule { from: shell.rule_source.clone(), to: text.clone() })
+    } else if i < next.rules.len() && shell.rule_part == 11 && !preset_input(next, i) {
+        next.rules[i].from = text.clone()
+    } else if i < next.rules.len() && shell.rule_part == 12 {
+        next.rules[i].to = text.clone()
+    } else { return false }
+    if !replace_rules(mut shell, move next) { return false }
+    dismiss_field(mut shell)
+    true
+}
+
+priv fn rule_check(mut f: ShellFrame, r: Box, label: str, selected: bool, op: u64, index: u64) {
+    let box = area(r.x, r.y + (r.h - 16.0) * 0.5, 16.0, 16.0)
+    fill_shell(mut f, box, TAB_CLOSE_HOVER, 4.0)
+    if selected { symbol(mut f, box, "checkmark", 12.0, INK) }
+    part(mut f, Hit { rect: r, op: 118, a: op, b: index }, label, BUTTON, selected, true)
+}
+
+priv fn rule_box(mut f: ShellFrame, r: Box, value: str, op: u64, i: u64, editing: bool, editable: bool) {
+    fill_shell(mut f, r, if editing { FOCUS } else { BORDER }, 7.0)
+    fill_shell(mut f, inset_box(r, if editing { 1.5 } else { 1.0 }), CANVAS, 6.0)
+    if editing { f.field = .Some(r); return }
+    caption(mut f, area(r.x + 7.0, r.y, r.w - 14.0, r.h), value, 13.0, INK, false, false)
+    let label = if op == 11 { "입력 $value" } else { "결과 $value" }
+    part(mut f, Hit { rect: r, op: 118, a: op, b: i }, label, BUTTON, false, editable)
+}
+
+priv fn draft_source(s: Shell) -> str { s.rule_source.clone() }
+
+priv fn replacement_list(mut f: ShellFrame, s: Shell, r: Box) {
+    detail_header(mut f, r, "입력 치환")
+    let x = r.x + 16.0
+    let y = r.y + 50.0
+    let title = "본문에서 입력 치환 사용"
+    rule_check(mut f, area(x, y, 256.0, 22.0), title, s.rule_draft.enabled, 8, 0)
+    caption(mut f, area(x + 22.0, y + 1.0, 310.0, 22.0), title, 13.0, INK, false, false)
+    if s.message.is_empty() {
+        caption(mut f, area(x + 2.0, y + 27.0, 360.0, 16.0), "두 글자 이상을 직접 입력하면 한 글자로 바뀝니다.", 12.0, SECONDARY, false, false)
+        caption(mut f, area(x + 2.0, y + 42.0, 360.0, 16.0), "치환 직후 Backspace를 누르면 원문으로 돌아갑니다.", 12.0, SECONDARY, false, false)
+    } else {
+        let red = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
+        caption(mut f, area(x, y + 27.0, 364.0, 32.0), s.message, 12.0, red, false, false)
+    }
+    caption(mut f, area(x + 12.0, y + 68.0, 122.0, 20.0), "입력", 12.0, INK, true, false)
+    caption(mut f, area(x + 186.0, y + 68.0, 68.0, 20.0), "결과", 12.0, INK, true, false)
+    caption(mut f, area(x + 271.0, y + 68.0, 63.0, 20.0), "사용", 12.0, INK, true, false)
+    let n = s.rule_draft.rules.len()
+    let adding = s.field == 193 && s.target == n
+    let total = n + flag(adding)
+    let count = std.num.min(total, std.f64.floor((r.h - 224.0) / 32.0).to_u64())
+    let start = std.num.min(s.offset, total - count)
+    if s.field == 193 {
+        if s.target < start { start = s.target }
+        if s.target >= start + count { start = s.target + 1 - count }
+    }
+    for i in start..start + count {
+        let line = y + 92.0 + (i - start).to_f64() * 32.0
+        let edit = s.field == 193 && s.target == i
+        let from = if i == n { draft_source(s) } else { s.rule_draft.rules[i].from.clone() }
+        let to = if i == n { "" } else { s.rule_draft.rules[i].to.clone() }
+        let first = s.rule_part == 11 || s.rule_part == 13
+        let editable = !preset_input(s.rule_draft, i)
+        rule_box(mut f, area(x + 3.0, line, 166.0, 26.0), from, 11, i, edit && first, editable)
+        rule_box(mut f, area(x + 177.0, line, 74.0, 26.0), to, 12, i, edit && !first, true)
+        if editable {
+            let remove = area(x + 306.0, line, 28.0, 26.0)
+            selection_surface(mut f, remove, false)
+            symbol(mut f, remove, "trash", 14.0, SECONDARY)
+            part(mut f, Hit { rect: remove, op: 118, a: 16, b: i }, "규칙 ${i + 1} 삭제", BUTTON, false, true)
+        }
+        if i < n {
+            rule_check(mut f, area(x + 272.0, line, 22.0, 26.0), "$from 사용", s.rule_draft.rules[i].enabled, 10, i)
+        }
+    }
+    let bottom = r.y + r.h - 44.0
+    dialog_button(mut f, Hit { rect: area(x - 5.0, bottom, 88.0, 30.0), op: 118, a: 13 }, "규칙 추가", true)
+    dialog_button(mut f, Hit { rect: area(x + 83.0, bottom, 118.0, 30.0), op: 118, a: 14 }, "기본 규칙 복원", true)
+    dialog_button(mut f, Hit { rect: area(x + 229.0, bottom, 70.0, 30.0), op: 114, b: 1 }, "취소", true)
+    dialog_button(mut f, Hit { rect: area(x + 299.0, bottom, 70.0, 30.0), op: 118, a: 15 }, "저장", true)
+}

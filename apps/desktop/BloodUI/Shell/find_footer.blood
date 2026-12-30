@@ -1,0 +1,51 @@
+namespace outline
+
+priv fn find_arrow(mut f: ShellFrame, r: Box, up: bool, enabled: bool) {
+    let icon = if up { "chevron.up" } else { "chevron.down" }
+    let label = if up { "이전 결과" } else { "다음 결과" }
+    let hit = Hit { rect: r, op: 514, a: if up { 121 } else { 122 } }
+    if enabled { selection_surface(mut f, r, false) }
+    symbol(mut f, r, icon, 12.0, if enabled { SECONDARY } else { MUTED })
+    part(mut f, hit, label, BUTTON, false, enabled)
+}
+
+priv fn find_footer(mut f: ShellFrame, s: Shell, r: Box) {
+    let cursor = if s.field == 112 { s.cursor } else { s.find.selection }
+    let rows: view Vec<PanelRow> = s.find.rows
+    let n = find_count(s.find)
+    let more = n > 0 && rows.len() > n
+    let position = if n == 0 { "0" } else if s.find.lost || cursor >= n { "–" } else { std.text.show(cursor + 1) }
+    let count = "$position/$n"
+    if more { count.push("+") }
+    // Reserve the widest ordinal to keep the path fixed between 9 and 10.
+    let digits = std.text.show(n).len()
+    let w = (digits * 2 + flag(more)).to_f64() * 6.5 + 6.0
+    fill_shell(mut f, area(r.x, r.y, r.w, 1.0), BORDER, 0.0)
+    caption(mut f, area(r.x + 2.0, r.y, w, r.h), count, 11.0, SECONDARY, false, false)
+    if !s.find.lost && cursor < n && r.w > w + 58.0 {
+        let row: view PanelRow = rows[cursor]
+        let path = if row.op == 510 { row.detail.clone() } else { row.title.clone() }
+        let rect = area(r.x + w + 5.0, r.y + 5.0, r.w - w - 58.0, 24.0)
+        selection_surface(mut f, rect, false)
+        caption(mut f, rect, path, 11.0, SECONDARY, false, false)
+        part(mut f, Hit { rect, op: row.op, a: row.a, b: row.b }, "$path 열기", BUTTON, false, true)
+    }
+    find_arrow(mut f, area(r.x + r.w - 48.0, r.y + 5.0, 24.0, 24.0), true, find_neighbor(s, false).is_some())
+    find_arrow(mut f, area(r.x + r.w - 24.0, r.y + 5.0, 24.0, 24.0), false, find_neighbor(s, true).is_some())
+}
+
+priv fn wheel_find(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
+    if app.docs[0].input.mark.is_some() || e.y == 0.0 { return false }
+    let down = e.y < 0.0
+    if find_neighbor(app.shell, down).is_none() { return false }
+    if e.a == 1 {
+        let distance = app.shell.find.wheel
+        if (distance < 0.0) != down { distance = 0.0 }
+        distance += e.y
+        if std.f64.abs(distance) < 27.0 { app.shell.find.wheel = distance; return true }
+        app.shell.find.wheel = distance - std.f64.floor(std.f64.abs(distance) / 27.0) * if down { -27.0 } else { 27.0 }
+    }
+    let changed = step_find(mut app, if down { 122 } else { 121 })
+    if changed { reflow(mut app) }
+    changed
+}

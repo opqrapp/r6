@@ -1,0 +1,20 @@
+namespace outline
+
+test "the command palette filters image and link actions using the originating editor" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    app.writable = true
+    let doc = sample("", "", [Row { id: 1, depth: 0, text: "테스트" }], caret_at(0), [])
+    app.docs.push(Buffer { id: 2, input: move doc.input })
+    app.shell.palette = palette_context(app)
+    assert app.shell.palette.attach && !app.shell.palette.link && !app.shell.palette.image
+    let rows = palette_matches(app.shell)
+    assert rows.len() >= 9 && rows[7].op == 186 && rows[8].op == 150
+    for row in rows { assert row.op != 113 && row.op != 621 && row.op != 622 && row.op != 148 }
+    app.shell.palette.paste = true
+    assert palette_matches(app.shell)[8].op == 622
+    app.shell.query = "분할"
+    let matches = palette_matches(app.shell)
+    assert matches.len() == 4
+    for i in 0..4 { assert matches[i].op == 103 && matches[i].a == i }
+}

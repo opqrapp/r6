@@ -1,0 +1,216 @@
+namespace outline
+
+@derive(std.Json)
+priv struct SearchOptions {
+    term: str = ""
+    flags: u64 = 0
+    kind: u64 = 0
+    limit: u64 = 500
+    occurrence: str = ""
+    offset: u64 = 0
+    document: u64 = 0
+}
+
+@derive(std.Json)
+priv struct SearchPage {
+    rows: Vec<PanelRow>
+    more: bool
+    notice: str
+    identities: Vec<str>
+    invalid: bool
+}
+
+priv struct SearchState {
+    peek: Option<FindPreview> = .None
+    wheel: f64 = 0.0
+    fetching: Option<u64> = .None
+    step: u64 = 0
+    options: SearchOptions = SearchOptions {}
+    recent: Vec<SearchOptions> = []
+    pins: Vec<SearchOptions> = []
+    rows: Vec<PanelRow> = []
+    identities: Vec<str> = []
+    lost: bool = false
+    invalid: bool = false
+    ticket: u64 = 0
+    pending: bool = false
+    commit: bool = false
+    history: bool = false
+    history_active: bool = false
+    selection: u64 = 0
+    notice: str = ""
+}
+
+priv fn same_search(a: SearchOptions, b: SearchOptions) -> bool {
+    if a.flags != b.flags || a.kind != b.kind { return false }
+    if (a.flags & 8) != 0 { a.term == b.term } else { a.term.trim() == b.term.trim() }
+}
+
+priv fn search_index(items: Vec<SearchOptions>, options: SearchOptions) -> Option<u64> {
+    for i in 0..items.len() {
+        if same_search(items[i], options) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn remember_query(mut state: SearchState) {
+    if state.options.term.trim().is_empty() || state.invalid { return }
+    if search_index(state.recent, state.options) is .Some(i) { let _ = state.recent.try_remove(i) }
+    let query = state.options.clone()
+    query.occurrence = ""
+    let .Ok(_) = try state.recent.insert(0, move query) else { return }
+    if state.recent.len() > 5 { state.recent.truncate(5) }
+}
+
+priv fn toggle_search_pin(mut state: SearchState) -> bool {
+    if state.options.term.trim().is_empty() { return false }
+    if search_index(state.pins, state.options) is .Some(i) {
+        let _ = state.pins.try_remove(i)
+    } else {
+        if state.pins.len() >= 64 { state.notice = "검색어는 64개까지 고정할 수 있습니다."; return false }
+        let query = state.options.clone()
+        state.pins.push(move query)
+    }
+    true
+}
+
+priv fn search_kind(n: u64) -> str {
+    match n {
+        1 => "본문"
+        2 => "댓글"
+        3 => "첨부"
+        _ => "전체"
+    }
+}
+
+priv fn history_rows(history: Vec<SearchOptions>, pinned: bool, mut rows: Vec<PanelRow>) {
+    for i in 0..history.len() {
+        let q: view SearchOptions = history[i]
+        let detail = find_filters(q)
+        if (q.flags & 1) != 0 {
+            detail = if detail.is_empty() { "현재 문서" } else { "현재 문서 · $detail" }
+        }
+        rows.push(PanelRow { title: q.term.clone(), detail, op: 513, a: i, b: flag(pinned) })
+    }
+}
+
+priv fn search_history(mut state: SearchState) {
+    let rows = Vec.new<PanelRow>()
+    history_rows(state.pins, true, mut rows)
+    history_rows(state.recent, false, mut rows)
+    state.rows = move rows
+    state.history = true
+    state.history_active = false
+    state.notice = ""
+}
+
+priv fn find_filters(q: SearchOptions) -> str {
+    let labels = Vec.new<str>()
+    if q.kind != 0 { labels.push(search_kind(q.kind)) }
+    if (q.flags & 2) != 0 { labels.push("Aa") }
+    if (q.flags & 4) != 0 { labels.push("단어") }
+    if (q.flags & 8) != 0 { labels.push("정규식") }
+    let text = ""
+    for label in labels {
+        if !text.is_empty() { text.push(" · ") }
+        text.push(label)
+    }
+    text
+}
+
+priv fn find_header(mut f: ShellFrame, s: Shell, r: Box, y: f64) -> f64 {
+    let q: view SearchOptions = s.find.options
+    let x = r.x + 10.0
+    let w = r.w - 20.0
+    let active = s.field == 112
+    let current = (q.flags & 1) != 0
+    let term = if active { s.query.clone() } else { q.term.clone() }
+    let field = area(x, y + 5.0, w, 24.0)
+    if active {
+        fill_shell(mut f, inset_box(field, -2.5), FOCUS, 8.5)
+        search_field(mut f, field, true, term)
+        if f.field is .Some(text) { f.field = .Some(area(text.x + 2.5, text.y, text.w - 2.5, text.h)) }
+    } else {
+        fill_shell(mut f, field, BORDER, 6.0)
+        fill_shell(mut f, inset_box(field, 1.0), CANVAS, 5.0)
+        let input = field
+        if !term.is_empty() {
+            input.w -= 23.0
+            icon_button(mut f, area(x + w - 22.0, field.y + 2.0, 20.0, 20.0), "xmark.circle.fill", 519, 0, false)
+            caption(mut f, inset_box(input, 4.0), term, 13.0, INK, false, false)
+        }
+        part(mut f, Hit { rect: input, op: 112 }, "검색어 입력", BUTTON, false, true)
+    }
+    if term.is_empty() {
+        let hint = if current { "현재 문서에서 찾기" } else { "모든 공간에서 찾기" }
+        caption(mut f, area(x + 8.0, y + 5.0, w - 16.0, 24.0), hint, 13.0, MUTED, false, false)
+    }
+    let next = y + 34.0
+    let label = if current { "현재 문서" } else if w < 165.0 { "모든 공간" } else { "모든 워크스페이스" }
+    let scope = area(x, next, w - 53.0, 24.0)
+    let arrow = if current || w < 165.0 { 54.0 } else { 97.0 }
+    caption(mut f, scope, label, 12.0, if over_control(f, scope) { INK } else { SECONDARY }, false, false)
+    symbol(mut f, area(x + arrow, next, 10.0, 24.0), "chevron.down", 10.0, SECONDARY)
+    part(mut f, Hit { rect: scope, op: 511, a: 10 }, "검색 범위, $label", BUTTON, false, true)
+    let pin = area(x + w - 48.0, next, 24.0, 24.0)
+    let pinned = search_index(s.find.pins, q).is_some()
+    let enabled = !q.term.trim().is_empty() && !s.find.pending && !s.find.invalid && (!current || s.catalog.selected != 0)
+    let ink = if !enabled { MUTED } else if pinned { ACCENT } else if over_control(f, pin) { INK } else { SECONDARY }
+    symbol(mut f, pin, if pinned { "pin.fill" } else { "pin" }, 16.0, ink)
+    part(mut f, Hit { rect: pin, op: 512 }, "검색어 고정", BUTTON, pinned, enabled)
+    let summary = find_filters(q)
+    let filters = area(x + w - 24.0, next, 24.0, 24.0)
+    symbol(mut f, filters, "slider.horizontal.3", 15.0, if summary.is_empty() { SECONDARY } else { ACCENT })
+    part(mut f, Hit { rect: filters, op: 511, a: 11 }, "검색 필터", BUTTON, false, true)
+    if summary.is_empty() { return y + 63.0 }
+    let clear = area(x, next + 24.0, w, 24.0)
+    caption(mut f, area(x, clear.y, w - 24.0, 24.0), summary, 12.0, SECONDARY, false, false)
+    symbol(mut f, area(x + w - 24.0, clear.y, 24.0, 24.0), "xmark.circle.fill", 13.0, SECONDARY)
+    part(mut f, Hit { rect: clear, op: 517 }, "검색 옵션 해제", BUTTON, false, true)
+    y + 87.0
+}
+
+priv fn find_list(mut f: ShellFrame, s: Shell, r: Box) {
+    let rect = r
+    if !s.find.history && (!s.find.options.term.trim().is_empty() || !s.find.rows.is_empty()) && r.h >= 128.0 {
+        rect.h -= 34.0
+        find_footer(mut f, s, area(r.x + 10.0, r.y + rect.h, r.w - 20.0, 34.0))
+    }
+    if !s.find.notice.is_empty() || s.find.pending {
+        let text = if s.find.pending { "검색 중…" } else { s.find.notice.clone() }
+        caption(mut f, area(r.x + 14.0, r.y, r.w - 28.0, 26.0), text, 12.0, SECONDARY, false, false)
+        rect.y += 26.0
+        rect.h -= 26.0
+        if rect.h <= 0.0 || s.find.rows.is_empty() { return }
+    }
+    if s.find.rows.is_empty() && !s.results.is_empty() {
+        panel_list(mut f, s, rect, shell_choices(s), 3)
+        return
+    }
+    if rect.h <= 0.0 { return }
+    if s.find.history { draw_history(mut f, s, rect) }
+    else { find_rows(mut f, s, rect) }
+}
+
+// Titles are already local. Keep an exact title actionable on Return even
+// while the asynchronous body, attachment and comment search is still running.
+priv fn find_titles(s: Shell) -> Vec<PanelRow> {
+    let q: view SearchOptions = s.find.options
+    let first = Vec.new<PanelRow>()
+    if q.kind != 0 || (q.flags & 12) != 0 || q.term.trim().is_empty() { return first }
+    let exact = (q.flags & 2) != 0
+    let term = if exact { q.term.trim().clone() } else { std.text.lower(q.term.trim()) }
+    let rest = Vec.new<PanelRow>()
+    for item in s.catalog.entries {
+        if item.kind == 2 || ((q.flags & 1) != 0 && item.id != s.catalog.selected) { continue }
+        let name = if exact { item.name.trim().clone() } else { std.text.lower(item.name) }
+        if !name.contains(term) { continue }
+        let op = if item.kind == 3 { 149u64 } else { 100u64 }
+        let row = PanelRow { title: document_name(s, item.id), op, a: item.id, detail: "이름" }
+        if name == term { first.push(move row) }
+        else if rest.len() < 50 { rest.push(move row) }
+        if first.len() >= 50 { break }
+    }
+    for row in move rest { first.push(move row) }
+    first
+}

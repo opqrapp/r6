@@ -1,0 +1,295 @@
+namespace outline
+
+test "titles remain available on Return and repeated locations stay separate" {
+    let s = shell_fixture()
+    assert show_field(mut s, 112, 0)
+    s.find.options.term = "읽을 책"
+    let names = find_titles(s)
+    assert names.len() == 1 && names[0].a == 3
+    s.find.rows = move names
+    let .Some(title) = shell_submit(s) else { assert false; return }
+    assert title.op == 100 && title.a == 3
+    s.find.rows = [
+        PanelRow { title: "한글", detail: "첫 번째", op: 510, a: 0, b: 22 },
+        PanelRow { title: "한글", detail: "두 번째", op: 510, a: 1, b: 22 }
+    ]
+    assert shell_command(mut s, 122, 0, 0)
+    let .Some(hit) = shell_submit(s) else { assert false; return }
+    assert hit.op == 510 && hit.a == 1 && hit.b == 22
+    let f = shell_frame(s, 1100.0, 740.0)
+    assert f.field.is_some()
+    let count = 0u64
+    for h in f.hits { if h.op == 511 { count += 1 } }
+    assert count == 2
+    let arrows = 0u64
+    for p in f.parts {
+        if p.op != 514 { continue }
+        if p.a == 121 { assert p.enabled }
+        if p.a == 122 { assert !p.enabled }
+        arrows += 1
+    }
+    assert arrows == 2
+}
+
+test "query pins retain filters and the five most recent conditions" {
+    let state = SearchState {}
+    state.options = SearchOptions { term: "한글", flags: 3, kind: 2 }
+    assert toggle_search_pin(mut state)
+    for i in 0..7 {
+        state.options.term = "한글 $i"
+        remember_query(mut state)
+    }
+    remember_query(mut state)
+    search_history(mut state)
+    assert state.recent.len() == 5 && state.rows.len() == 6
+    assert state.rows[0].b == 1 && state.rows[1].b == 0
+    assert state.pins[0].kind == 2 && state.pins[0].flags == 3
+    state.options.term = "한글 "
+    assert toggle_search_pin(mut state) && state.pins.is_empty()
+    state.options.flags = 8
+    assert toggle_search_pin(mut state)
+    state.options.term = "한글"
+    assert toggle_search_pin(mut state) && state.pins.len() == 2
+}
+
+test "find selection offsets use UTF-16 and reject a stale span" {
+    let input = field_input("한글 😀 한글")
+    select_find_hit(mut input, 1, 6, 2)
+    assert requested_text(input, true) == "한글"
+    assert input.saved.selection.span.start == 6
+    select_find_hit(mut input, 1, 7, 99)
+    assert input.saved.selection.span.len == 0
+}
+
+test "find previews retain every row, scroll independently and reject stale hit identities" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.shell = shell_fixture()
+        let origin = current_tab(app.shell)
+        assert move_icon(mut app.shell, 3, true, 0)
+        assert show_field(mut app.shell, 112, 0)
+        app.shell.find.ticket = 42
+        app.shell.find.rows = [
+            PanelRow { title: "첫 결과", op: 510, a: 0, b: 42 },
+            PanelRow { title: "다음 결과", op: 510, a: 1, b: 42 }
+        ]
+        assert selected_preview(app.shell, 0, 42)
+        assert !selected_preview(app.shell, 0, 41)
+        let rows = Vec.new<Row>()
+        for i in 1..34 { rows.push(Row { id: i, depth: if i == 1 { 0 } else { 1 }, text: "😀 한글" }) }
+        let page = PreviewPage {
+            title: "저장소", detail: "원문", document: 3, body: encode(Tree { rows, next_id: 34 }),
+            line: 17, start: 3, length: 2, tokens: [], marks: [
+                FindMark { row: 16, start: 3, length: 2, selected: true },
+                FindMark { row: 17, start: 3, length: 2, selected: false },
+                FindMark { row: 16, start: 2, length: u64.MAX, selected: false }
+            ]
+        }
+        assert show_find_page(mut app, std.json.encode(page))
+        assert displayed_document(app.shell) == 3 && app.shell.catalog.selected == 2
+        let frame = shell_frame(app.shell, 1120.0, 744.0)
+        let preview_selected = false
+        for p in frame.parts {
+            if p.group == 11 && p.op == 100 && p.selected { assert p.a == 3; preview_selected = true }
+        }
+        assert preview_selected
+        let bounds = area(310.0, 100.0, 420.0, 160.0)
+        layout_preview(mut app.shell, bounds)
+        if app.shell.find.peek is .Some(p) {
+            assert p.buffer.input.base.lines.len() == 33
+            assert p.selected.len() == 1 && p.matches.len() == 1 && p.scroll > 0.0
+            assert p.selected[0].start == 99 && p.matches[0].start == 105
+            let out = Vec.new<Draw>()
+            draw_find_page(mut out, p, bounds, true)
+            assert !out.is_empty()
+        } else { assert false }
+        assert scroll_preview(mut app.shell.find, bounds.h, 5000.0)
+        if app.shell.find.peek is .Some(p) { assert p.scroll == 0.0 }
+        app.shell.cursor = 1
+        assert !selected_preview(app.shell, 0, 42)
+        dismiss_field(mut app.shell)
+        assert app.shell.find.peek.is_none() && current_tab(app.shell) == origin
+        assert displayed_document(app.shell) == 2
+        assert !selected_preview(app.shell, 1, 42)
+    }
+}
+
+test "committing a hit reuses an existing pane and its tab without replacing matched text" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    app.docs.push(Buffer { id: 2, input: field_input("기준") })
+    app.docs.push(Buffer { id: 3, input: field_input("😀 한글") })
+    let first = current_tab(app.shell)
+    assert split_pane(mut app.shell, 0)
+    assert shell_command(mut app.shell, 100, 3, 0)
+    let target = current_tab(app.shell)
+    assert select_tab(mut app.shell, first)
+    let count = tab_count(app.shell)
+    assert commit_find_tab(mut app, 3)
+    select_find_hit(mut app.docs[2].input, 1, 3, 0)
+    assert current_tab(app.shell) == target && tab_count(app.shell) == count
+    assert app.docs[2].input.saved.selection.span == caret_at(3)
+}
+
+test "pinned hits survive reordering and never redirect Return to a stale list index" {
+    let s = shell_fixture()
+    s.find.options = SearchOptions { term: "메모" }
+    assert toggle_search_pin(mut s.find)
+    s.find.rows = [
+        PanelRow { title: "메모", op: 510, a: 0, b: 7 },
+        PanelRow { title: "메모", op: 510, a: 1, b: 7 }
+    ]
+    s.find.identities = ["첫 위치", "둘째 위치"]
+    s.cursor = 1
+    remember_find_position(mut s)
+    s.find.options = s.find.pins[0].clone()
+    s.find.identities = ["둘째 위치", "첫 위치"]
+    assert restore_find_position(mut s) && s.cursor == 0
+    s.find.options = s.find.pins[0].clone()
+    s.find.identities = ["세 번째", "첫 위치"]
+    assert !restore_find_position(mut s) && s.find.lost
+    reset_find_space(mut s)
+    assert s.find.pins.len() == 1 && s.find.rows.is_empty() && s.find.identities.is_empty()
+}
+
+test "find recovery removes invalid regex, filters, scope then query" {
+    let s = shell_fixture()
+    s.query = "괄호("
+    s.find.options = SearchOptions { term: "괄호(", kind: 2, flags: 11 }
+    for op in 516..520 {
+        let row = find_recovery(s.find.options, op == 516)
+        assert row.op == op
+        recover_find(mut s, op)
+    }
+    assert s.find.options.kind == 0 && s.find.options.flags == 0 && s.query.is_empty()
+}
+
+test "find previews preserve other folds and the completed filter until committing" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    let tree = Tree { next_id: 6, rows: [
+        Row { id: 1, depth: 0, text: "항목" },
+        Row { id: 2, depth: 1, text: "한글" },
+        Row { id: 3, depth: 0, text: "다른 항목" },
+        Row { id: 4, depth: 1, text: "한글" },
+        Row { id: 5, depth: 0, text: "한글", style: 10 }
+    ] }
+    let page = PreviewPage {
+        title: "접힌 문서", detail: "검색", document: 2, body: encode(tree),
+        line: 2, start: 0, length: 2, tokens: [], marks: [
+            FindMark { row: 1, start: 0, length: 2, selected: true },
+            FindMark { row: 3, start: 0, length: 2, selected: false },
+            FindMark { row: 4, start: 0, length: 2, selected: false }
+        ]
+    }
+    let .Some(input) = document_input(page.body) else { assert false; return }
+    assert fold_selection(mut input, 4)
+    assert set_completed_filter(mut input, true)
+    app.docs.push(Buffer { id: 2, input })
+    assert show_find_page(mut app, std.json.encode(page))
+    if app.shell.find.peek is .Some(p) {
+        assert p.buffer.input.base.lines.len() == 3
+        assert p.selected.len() == 1 && p.matches.is_empty()
+        assert p.folded.lookup(3) == .Some(1)
+    } else { assert false }
+    page.line = 5
+    assert show_find_page(mut app, std.json.encode(page))
+    if app.shell.find.peek is .Some(p) {
+        assert p.buffer.input.base.lines.len() == 2 && p.selected.is_empty()
+        assert p.detail.contains("완료 항목 숨김")
+    } else { assert false }
+    assert app.docs[1].input.base.lines.len() == 2 && app.docs[1].input.saved.folded.len() == 2
+}
+
+test "scope and filters occupy one compact toolbar above the measured results" {
+    let s = shell_fixture()
+    assert move_icon(mut s, 3, true, 0)
+    assert show_field(mut s, 112, 0)
+    s.query = "검색"
+    s.find.options.term = "검색"
+    s.find.ticket = 7
+    let excerpt = FindExcerpt { kind: 1, compact: "매우 긴 문서 이름입니다", matches: [3, 2] }
+    s.find.rows = [PanelRow { title: "😀 검색 범위", detail: "매우 긴 문서 이름입니다", excerpt, op: 510, b: 7 }]
+    let f = shell_frame(s, 1120.0, 744.0)
+    let .Some(scope) = shell_hit(f, 13.0, 110.0) else { assert false; return }
+    let .Some(filters) = shell_hit(f, 201.0, 110.0) else { assert false; return }
+    assert scope.op == 511 && scope.a == 10 && scope.rect.w == 159.0
+    assert filters.op == 511 && filters.a == 11
+    let .Some(result) = shell_hit(f, 55.0, 140.0) else { assert false; return }
+    assert result.op == 510 && result.rect.y == 127.0 && result.rect.h == 27.0
+    provide { GlyphMeasure } {
+        prepare_find_rows(mut s.find, f)
+        let item: view FindExcerpt = s.find.rows[0].excerpt
+        assert item.width == 232.0 && item.marks.len() == 2
+        assert item.marks[0] > 0.0 && item.marks[1] > 0.0
+        assert item.path.contains("…")
+    }
+    s.find.options.kind = 2
+    s.find.options.flags = 3
+    let menu = find_menu(s, false)
+    assert menu.len() == 8 && menu[2].checked && menu[5].checked
+    let filtered = shell_frame(s, 1120.0, 744.0)
+    let .Some(reset) = shell_hit(filtered, 55.0, 135.0) else { assert false; return }
+    assert reset.op == 517
+    recover_find(mut s, reset.op)
+    assert s.find.options.kind == 0 && s.find.options.flags == 1 && s.query == "검색"
+}
+
+test "find navigation stops at both ends, pages by identity and refuses stale clicks" {
+    let s = shell_fixture()
+    assert show_field(mut s, 112, 0)
+    s.find.ticket = 42
+    s.find.identities = ["first", "second"]
+    s.find.rows = [
+        PanelRow { title: "첫 결과", op: 510, a: 0, b: 42 },
+        PanelRow { title: "다음 결과", op: 510, a: 1, b: 42 }
+    ]
+    assert find_neighbor(s, false).is_none() && find_neighbor(s, true) == .Some(1)
+    assert find_occurrence(s, 1, 42) == .Some(1)
+    assert find_occurrence(s, 1, 41).is_none() && find_occurrence(s, 2, 42).is_none()
+    s.cursor = 1
+    assert find_neighbor(s, true).is_none() && find_neighbor(s, false) == .Some(0)
+    s.find.rows.push(PanelRow { title: "더 보기", op: 514 })
+    assert find_count(s.find) == 2 && find_neighbor(s, true) == .Some(2)
+    assert continue_find_page(mut s) && s.find.options.occurrence == "second"
+    s.find.rows = [PanelRow { title: "지우기", op: 519 }]
+    assert find_count(s.find) == 0 && find_neighbor(s, true).is_none()
+}
+
+test "find field retains a clear button after Return and clips at whole clusters" {
+    let s = shell_fixture()
+    assert move_icon(mut s, 3, true, 0)
+    assert show_field(mut s, 112, 0)
+    s.find.options.term = "검색"
+    s.query = "검색"
+    let focus = shell_frame(s, 1120.0, 744.0)
+    let ring = false
+    for d in focus.draws { if d.color == FOCUS && d.rect.w == 217.0 && d.rect.h == 29.0 { ring = true } }
+    assert ring
+    blur_field(mut s)
+    focus_tool(mut s, 3)
+    let f = shell_frame(s, 1120.0, 744.0)
+    let .Some(clear) = shell_hit(f, 209.0, 81.0) else { assert false; return }
+    assert clear.op == 519 && f.field.is_none()
+    provide { GlyphMeasure } {
+        assert find_passage("가😀한글", find_measure("가😀", 13.0)) == "가😀"
+    }
+}
+
+test "a preview preserves a separate selection only in the unchanged source tab" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    let original = sample("", "", [Row { id: 1, depth: 0, text: "검색 결과와 이전 선택" }],
+                          Span { start: 7, len: 4 }, [])
+    app.docs.push(Buffer { id: 2, input: move original.input })
+    let page = PreviewPage {
+        document: 2, title: "문서", detail: "", body: encode(app.docs[1].input.saved.tree),
+        line: 1, start: 0, length: 2, tokens: [], marks: []
+    }
+    assert show_find_page(mut app, std.json.encode(page))
+    let .Some(peek) = app.shell.find.peek else { assert false; return }
+    assert peek.selected.len() == 1 && peek.selected[0].start == 0
+    assert peek.buffer.input.saved.selection.span.start == 7 && peek.buffer.input.saved.selection.span.len == 4
+    assert preview_selection(app, 3, peek.buffer.input.base).is_none()
+    assert preview_selection(app, 2, field_input("변경됨").base).is_none()
+}

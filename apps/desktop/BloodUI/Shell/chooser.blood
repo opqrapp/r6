@@ -1,0 +1,39 @@
+namespace outline
+
+// Keep transient command choices apart from collaboration results arriving
+// asynchronously. Esc restores the previous sidebar, including an empty one.
+priv fn begin_chooser(mut s: Shell, mode: u64, move choices: Vec<PanelRow>) {
+    blur_field(mut s)
+    if s.sidebar != 19 { s.previous = s.sidebar }
+    s.choices = move choices
+    s.sidebar = mode
+    s.choice_owner = s.active
+    s.offset = 0
+}
+
+priv fn close_chooser(mut s: Shell) -> bool {
+    if s.sidebar != 19 { return false }
+    s.sidebar = s.previous
+    s.choices.clear()
+    s.offset = 0
+    true
+}
+
+priv fn choose_pane(mut s: Shell, action: u64, dest: u64, bounds: Box) -> bool {
+    if s.menu.owner != s.active || s.menu.tab != current_tab(s) || dest == s.active { return false }
+    if (action == 5 && s.menu.mode != 119) || (action < 5 && s.menu.mode != 603) { return false }
+    let .Some(i) = pane_index(s, s.active) else { return false }
+    let .Some(j) = pane_index(s, dest) else { return false }
+    let zoom = s.zoom
+    s.zoom = false
+    let tab = current_tab(s)
+    let ok = match action {
+        0 | 1 | 2 | 3 => shift_pane(mut s, dest, action, bounds)
+        4 => swap_panes(mut s, i, j)
+        5 => relocate_tab(mut s, tab, dest, 0)
+        _ => false
+    }
+    if !ok { s.zoom = zoom; return false }
+    close_pane_menu(mut s)
+    true
+}
