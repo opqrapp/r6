@@ -1,0 +1,394 @@
+#import <QuartzCore/QuartzCore.h>
+#import "InputView.h"
+#import "../Metal/HGCanvas.h"
+
+static uint64_t offset(NSUInteger index) {
+    return index == NSNotFound ? UINT64_MAX : index;
+}
+
+static NSString *plain(id value) {
+    if ([value isKindOfClass:NSAttributedString.class]) return [value string];
+    return [value isKindOfClass:NSString.class] ? value : nil;
+}
+
+@implementation HGInputView {
+    HGCanvas *_canvas;
+    NSTimer *_timer;
+    NSTimer *_completionTimer;
+    uint64_t _completionVersion;
+    uint64_t _completionTab;
+    uint64_t _completionDue;
+    BOOL _retryPending;
+    NSPoint _startPoint;
+    BOOL _tabDrag;
+    __weak HGInputView *_explorerTarget;
+    uint64_t _tabSpacePane;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame handle:(uint64_t)handle {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    _sessionHandle = handle;
+    CAMetalLayer *surface = [CAMetalLayer layer];
+    surface.frame = self.bounds;
+    _canvas = [[HGCanvas alloc] initWithLayer:surface];
+    if (!_canvas) return nil;
+    self.layer = surface;
+    self.wantsLayer = YES;
+    NSTrackingAreaOptions options = NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect |
+                                    NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingCursorUpdate;
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:options owner:self userInfo:nil]];
+    [self observeAppearance];
+    self.accessibilityElement = YES;
+    self.accessibilityRole = NSAccessibilityTextAreaRole;
+    self.accessibilityLabel = @"개요 편집기";
+    return self;
+}
+
+- (uint64_t)handle {
+    return _sessionHandle && hg_use_window(_sessionHandle, _workspaceID) ? _sessionHandle : 0;
+}
+
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)canBecomeKeyView { return YES; }
+
+- (BOOL)send:(HGEvent)e text:(NSString *)text {
+    NSAssert(NSThread.isMainThread, @"Only the AppKit thread may dispatch editor events");
+    BOOL fromIME = e.op == HGInsert || e.op == HGMark || e.op == HGFinish;
+    BOOL viewOnly = e.op == HGDragTick || e.op == 606 || e.op == HGBlink || e.op == HGScroll || e.op == HGResize || e.op == HGPoll || e.op == HGAutosave;
+    if (!viewOnly && e.op != 35 && [self cancelPicture] && (e.op == HGCancel || e.op == HGUndo)) return YES;
+    BOOL wasMarked = !viewOnly && !fromIME && self.hasMarkedText;
+    if (fromIME && e.op != HGFinish && !text) return NO;
+    NSData *bytes = [text dataUsingEncoding:NSUTF8StringEncoding];
+    if (text && !bytes) return NO;
+    const uint8_t *data = bytes.length ? bytes.bytes : (const uint8_t *)"";
+    [self advanceMotion];
+    HGInputView *previous = _explorerTarget;
+    if (e.op == HGDrag || e.op == HGMouseUp || (previous && e.op == HGDragTick)) {
+        _explorerTarget = explorerDestination(self, &e, _startPoint);
+    }
+    BOOL ok = hg_action(self.handle, e.op, e.a, e.b, e.c, e.d, e.x, e.y, data, bytes.length);
+    if (blood_last_trap_code()) {
+        NSLog(@"Blood input error: %s", blood_last_trap_msg());
+        return NO;
+    }
+    if (!self.handle) { syncWorkspaceWindows(self, e.op); return NO; }
+    if (ok && (e.op == 113 || e.op == 35) && hg_query(self.handle, HGField) == 113)
+        [self refreshPaletteImage];
+    if (previous || _explorerTarget) {
+        if (!hg_explorer_drag(self.handle)) _explorerTarget = nil;
+        if (previous != _explorerTarget && previous.window) [previous paint];
+        if (_explorerTarget.window && (ok || previous != _explorerTarget)) [_explorerTarget paint];
+        hg_use_window(self.sessionHandle, self.workspaceID);
+    }
+    if ((e.op == HGPoll || e.op == 35) && !ok) return NO;
+    [self scheduleMotion];
+    if (e.op == HGDragTick) {
+        if (ok) {
+            [self paint];
+            [self refreshDragCursor];
+        }
+        return ok;
+    }
+    if (wasMarked && !self.hasMarkedText) [self.inputContext discardMarkedText];
+    // A rejected edit can still unfold rows. Always refresh live IME geometry.
+    if (e.op != HGBlink) [self.inputContext invalidateCharacterCoordinates];
+    BOOL typed = fromIME || e.op == HGDeleteBackward || e.op == HGDeleteForward ||
+                 e.op == HGDeleteTo || e.op == HGPaste || e.op == HGNewline;
+    [self scheduleCompletionAfterTyping:ok && typed];
+    [self paint];
+    [self scheduleBlink];
+    [self updateMenus];
+    if (hg_query(self.handle, HGEffect)) [self runEffect];
+    syncWorkspaceWindows(self, e.op);
+    if (!viewOnly) {
+        NSAccessibilityPostNotification(self, NSAccessibilitySelectedTextChangedNotification);
+        if (wasMarked || (e.op != HGMove && e.op != HGVisualMove && e.op != HGSelect &&
+                          e.op != HGSelectAll && e.op != HGDrag && e.op != HGFocus && e.op != HGCopy)) {
+            NSAccessibilityPostNotification(self, NSAccessibilityValueChangedNotification);
+        }
+    }
+    return ok;
+}
+
+- (void)scheduleCompletionAfterTyping:(BOOL)typed {
+    uint64_t version = hg_query(self.handle, 75);
+    uint64_t tab = version ? hg_query(self.handle, 23) : 0;
+    uint64_t now = (uint64_t)(NSProcessInfo.processInfo.systemUptime * 1000);
+    uint64_t due = hg_completion_due(self.handle, now, typed);
+    if (version == _completionVersion && tab == _completionTab && due == _completionDue &&
+        _completionTimer.valid) return;
+    [_completionTimer invalidate];
+    _completionTimer = nil;
+    if (!due || !version || version == UINT64_MAX) return;
+    _completionDue = due;
+    _completionVersion = version;
+    _completionTab = tab;
+    __weak HGInputView *weak = self;
+    double delay = due > now ? (due - now) / 1000.0 : 0.001;
+    _completionTimer = [NSTimer scheduledTimerWithTimeInterval:delay repeats:NO block:^(NSTimer *timer) {
+        HGInputView *view = weak;
+        if (!view || view->_completionTimer != timer || !view.window || !view.handle) return;
+        view->_completionTimer = nil;
+        uint64_t tick = (uint64_t)(NSProcessInfo.processInfo.systemUptime * 1000);
+        BOOL animate = view.window.visible && !view.hiddenOrHasHiddenAncestor &&
+                       !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+        [view send:(HGEvent){.op = 606, .a = version, .b = tab, .c = tick, .d = animate} text:nil];
+    }];
+}
+
+- (void)scheduleBlink {
+    [_timer invalidate];
+    _timer = nil;
+    uint64_t delay = hg_query(self.handle, HGBlinkDelay);
+    if (!delay || delay == UINT64_MAX) return;
+    __weak HGInputView *weakView = self;
+    _timer = [NSTimer scheduledTimerWithTimeInterval:delay / 1000.0 repeats:NO block:^(__unused NSTimer *timer) {
+        [weakView send:(HGEvent){.op = HGBlink} text:nil];
+    }];
+}
+
+- (BOOL)present {
+    if (!_canvas || !self.window.visible || NSIsEmptyRect(self.bounds)) return YES;
+    uint64_t handle = self.handle;
+    if (!handle) return NO;
+    [self syncAppearance:handle];
+    self.layer.contentsScale = self.window.backingScaleFactor;
+    __block BOOL ok;
+    [self.effectiveAppearance performAsCurrentDrawingAppearance:^{
+        ok = hg_render(self.handle, (uintptr_t)(__bridge void *)self->_canvas);
+    }];
+    return ok;
+}
+
+- (void)paint {
+    if ([self present] || _retryPending) return;
+    _retryPending = YES;
+    __weak HGInputView *weakView = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        HGInputView *view = weakView;
+        if (!view) return;
+        view->_retryPending = NO;
+        if (![view present]) NSLog(@"Metal frame unavailable");
+    });
+}
+
+- (void)resize {
+    NSSize size = self.bounds.size;
+    if (!_canvas || !self.window || size.width < 1 || size.height < 1) return;
+    [self send:(HGEvent){.op = HGResize, .x = size.width, .y = size.height} text:nil];
+}
+
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (!self.window) [self stopMotion];
+    [_timer invalidate];
+    [self resize];
+}
+
+- (void)setFrameSize:(NSSize)size {
+    NSSize old = self.bounds.size;
+    [super setFrameSize:size];
+    if (!NSEqualSizes(old, self.bounds.size)) [self resize];
+}
+
+- (void)viewDidChangeBackingProperties {
+    [super viewDidChangeBackingProperties];
+    [self.inputContext invalidateCharacterCoordinates];
+    [self paint];
+}
+
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    [self paint];
+}
+
+- (void)refreshFocus {
+    BOOL focused = self.window.keyWindow && self.window.firstResponder == self;
+    if (!focused && _tabDrag) {
+        _tabDrag = NO;
+        [self previewTabDrag:nil];
+        [NSCursor.arrowCursor set];
+    }
+    [self send:(HGEvent){.op = HGFocus, .a = focused} text:nil];
+}
+
+- (BOOL)becomeFirstResponder {
+    [self send:(HGEvent){.op = HGFocus, .a = self.window.keyWindow} text:nil];
+    return YES;
+}
+
+- (BOOL)resignFirstResponder {
+    [self send:(HGEvent){.op = HGFocus} text:nil];
+    return YES;
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    [self.window makeFirstResponder:self];
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    uint64_t previousPane = _tabSpacePane;
+    uint64_t pane = hg_tab_space(self.handle, p.x, p.y);
+    _tabSpacePane = event.clickCount == 1 ? pane : 0;
+    if (pane && event.clickCount == 2) {
+        if (pane == previousPane) [self send:(HGEvent){.op = 106, .a = pane, .b = 1} text:nil];
+        return;
+    }
+    if (hg_title_drag(self.handle, p.x, p.y)) {
+        if (event.clickCount == 2) [self.window performZoom:nil];
+        else [self.window performWindowDragWithEvent:event];
+        return;
+    }
+    if (pane) {
+        [self send:(HGEvent){.op = 102, .a = pane} text:nil];
+        return;
+    }
+    hg_control_pointer(self.handle, p.x, p.y, true);
+    if (_tabDrag) [self previewTabDrag:nil];
+    _tabDrag = NO;
+    _startPoint = p;
+    HGEvent e = {.op = HGMouseDown, .a = event.clickCount, .b = ((event.modifierFlags & NSEventModifierFlagShift) ? 1 : 0) |
+                      ((event.modifierFlags & NSEventModifierFlagOption) ? 2 : 0) |
+                      ((event.modifierFlags & NSEventModifierFlagCommand) ? 4 : 0),
+                 .c = UINT64_MAX, .x = p.x, .y = p.y};
+    if (event.clickCount == 2) {
+        if (![self prepareWordQuery]) return;
+        uint64_t index = hg_hit(self.handle, p.x, p.y);
+        NSString *text = [self textForKey:0];
+        if (index < text.length) {
+            NSAttributedString *source = [[NSAttributedString alloc] initWithString:text];
+            NSRange word = [source doubleClickAtIndex:index];
+            e.c = offset(word.location);
+            e.d = word.length;
+        }
+    }
+    [self send:e text:nil];
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    if (hg_query(self.handle,26) && (_tabDrag || hypot(p.x - _startPoint.x, p.y - _startPoint.y) >= 4.0)) {
+        _tabDrag = YES;
+        [self previewTabDrag:event];
+        [NSCursor.closedHandCursor set];
+        return;
+    }
+    NSUInteger modifiers = ((event.modifierFlags & NSEventModifierFlagOption) ? 2 : 0) |
+                           ((event.modifierFlags & NSEventModifierFlagControl) ? 8 : 0);
+    [self send:(HGEvent){.op = HGDrag, .b = modifiers, .x = p.x, .y = p.y} text:nil];
+    [self cursorUpdate:event];
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    hg_control_pointer(self.handle, p.x, p.y, false);
+    if (_tabDrag) {
+        _tabDrag = NO;
+        [NSCursor.arrowCursor set];
+        if ([self finishTabDrag:event]) return;
+    }
+    NSUInteger modifiers = ((event.modifierFlags & NSEventModifierFlagOption) ? 2 : 0) |
+                           ((event.modifierFlags & NSEventModifierFlagControl) ? 8 : 0);
+    [self send:(HGEvent){.op = HGMouseUp, .a = event.clickCount, .b = modifiers, .x = p.x, .y = p.y} text:nil];
+    [self cursorUpdate:event];
+}
+
+- (void)keyDown:(NSEvent *)event {
+    if (_tabDrag && event.keyCode == 53) {
+        _tabDrag = NO;
+        [self previewTabDrag:nil];
+        [NSCursor.arrowCursor set];
+        [self send:(HGEvent){.op = HGCancel} text:nil];
+        return;
+    }
+    if (event.keyCode == 53 && hg_query(self.handle, 81) > 0) {
+        [self send:(HGEvent){.op = HGCancel} text:nil];
+        [self refreshDragCursor];
+        return;
+    }
+    // Deletion and Option-Return must reach the current input source first.
+    [self interpretKeyEvents:@[event]];
+}
+
+- (void)doCommandBySelector:(SEL)selector {
+    if (![self handleCommand:selector]) [super doCommandBySelector:selector];
+}
+
+- (BOOL)hasMarkedText { return hg_query(self.handle, HGMarkedStart) != UINT64_MAX; }
+
+- (NSRange)markedRange {
+    uint64_t start = hg_query(self.handle, HGMarkedStart);
+    if (start == UINT64_MAX) return NSMakeRange(NSNotFound, 0);
+    return NSMakeRange(start, hg_query(self.handle, HGMarkedLength));
+}
+
+- (NSRange)selectedRange {
+    return NSMakeRange(hg_query(self.handle, HGSelectionStart), hg_query(self.handle, HGSelectionLength));
+}
+
+- (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText { return @[]; }
+
+- (void)setMarkedText:(id)value selectedRange:(NSRange)selection replacementRange:(NSRange)range {
+    HGEvent e = {.op = HGMark, .a = offset(selection.location), .b = selection.length,
+                 .c = offset(range.location), .d = range.length};
+    if (![self send:e text:plain(value)]) NSBeep();
+}
+
+- (void)unmarkText {
+    if (self.hasMarkedText && ![self send:(HGEvent){.op = HGFinish} text:nil]) NSBeep();
+}
+
+- (void)insertText:(id)value {
+    [self insertText:value replacementRange:NSMakeRange(NSNotFound, 0)];
+}
+
+- (void)insertText:(id)value replacementRange:(NSRange)range {
+    HGEvent e = {.op = HGInsert, .c = offset(range.location), .d = range.length};
+    if (![self send:e text:plain(value)]) NSBeep();
+}
+
+- (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actual {
+    if (actual) *actual = NSMakeRange(NSNotFound, 0);
+    NSString *source = [self textForKey:0];
+    if (!source || range.location > source.length) return nil;
+    range.length = MIN(range.length, source.length - range.location);
+    if (range.length) range = [source rangeOfComposedCharacterSequencesForRange:range];
+    if (actual) *actual = range;
+    return [[NSAttributedString alloc] initWithString:[source substringWithRange:range]];
+}
+
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actual {
+    double rect[6];
+    if (!self.window || !hg_rect(self.handle, offset(range.location), range.length, rect, 6)) {
+        if (actual) *actual = NSMakeRange(NSNotFound, 0);
+        return NSZeroRect;
+    }
+    if (actual) *actual = NSMakeRange(rect[4], rect[5]);
+    NSRect local = NSMakeRect(rect[0], rect[1], rect[2], rect[3]);
+    return [self.window convertRectToScreen:[self convertRect:local toView:nil]];
+}
+
+- (NSUInteger)characterIndexForPoint:(NSPoint)point {
+    if (!self.window) return NSNotFound;
+    NSPoint local = [self convertPoint:[self.window convertPointFromScreen:point] fromView:nil];
+    uint64_t index = hg_hit(self.handle, local.x, local.y);
+    return index == UINT64_MAX ? NSNotFound : index;
+}
+
+- (id)accessibilityValue { return [self textForKey:0]; }
+- (NSString *)accessibilitySelectedText { return [self textForKey:1]; }
+- (NSRange)accessibilitySelectedTextRange { return self.selectedRange; }
+- (NSInteger)accessibilityNumberOfCharacters { return hg_query(self.handle, HGLength); }
+
+- (void)setAccessibilitySelectedTextRange:(NSRange)range {
+    [self send:(HGEvent){.op = HGSelect, .a = offset(range.location), .b = range.length} text:nil];
+}
+
+- (NSString *)accessibilityStringForRange:(NSRange)range {
+    return [self attributedSubstringForProposedRange:range actualRange:NULL].string;
+}
+
+- (NSRect)accessibilityFrameForRange:(NSRange)range {
+    return [self firstRectForCharacterRange:range actualRange:NULL];
+}
+@end
