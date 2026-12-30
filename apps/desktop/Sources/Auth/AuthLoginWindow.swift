@@ -109,7 +109,7 @@ final class AuthLoginWindow: NSObject, NSWindowDelegate, AuthPrompt {
     func update(_ message: String, busy: Bool = false, cancellable: Bool = true, local: Bool = false) {
         self.busy = busy
         server.isEnabled = !busy
-        status.stringValue = message.isEmpty ? "처음 로그인하면 개인 조직이 만들어집니다." : message
+        status.stringValue = message.isEmpty ? "처음 로그인하면 ‘개인’과 ‘내 회사’ 조직이 만들어집니다." : message
         button.isEnabled = !busy || cancellable
         button.image = local || (busy && cancellable) ? nil : signInImage
         button.isBordered = button.image == nil

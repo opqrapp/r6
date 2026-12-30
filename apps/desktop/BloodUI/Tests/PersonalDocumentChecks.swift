@@ -9,8 +9,21 @@ extension ServiceChecks {
         try check(fresh.explorerEntries().isEmpty && fresh.existingPrivateTabStore() == nil)
         try fresh.createWelcomeDocument()
         let initial = try fresh.explorerEntries()
-        try check(initial.count == 1 && initial[0].name == "스페이서 소개")
-        try check(fresh.load(initial[0].id).rows.map(\.depth) == [0, 1, 1, 0, 1, 1, 0])
+        try check(initial.map(\.name) == ["노트", "첫 노트", "스페이서 가이드", "스페이서 소개", "개요 작성하기", "회사에서 시작하기"])
+        try check(initial.filter { $0.kind == .folder }.map(\.id) == [initial[0].id, initial[2].id])
+        try check(initial[0].parent == nil && initial[2].parent == nil && initial[1].parent == initial[0].id)
+        try check(initial.dropFirst(3).allSatisfy { $0.parent == initial[2].id })
+        let note = try fresh.load(initial[1].id).rows
+        try check(note.count == 1 && note[0].content.first?.text == "")
+        try check(fresh.load(initial[3].id).rows.map(\.depth) == [0, 0, 1, 0, 1])
+        try check(fresh.load(initial[4].id).rows.map(\.depth) == [0, 1, 1, 0, 0, 0])
+        try check(fresh.load(initial[5].id).rows.map(\.depth) == [0, 1, 1, 0, 1, 1])
+        try fresh.update(initial[2].id, name: "도움말", parent: nil)
+        do {
+            try fresh.createWelcomeDocument()
+            throw WorkspaceStoreError.corrupt
+        } catch WorkspaceStoreError.conflict {}
+        try check(fresh.entries().map(\.id) == initial.map(\.id) && fresh.entries()[2].name == "도움말")
         let collection = try fresh.create(.folder, name: "기록", parent: nil)
         let body = [WorkspaceRow(depth: 0, content: [.init(type: .text, text: "이전 기기의 기록")])]
         let personal = try fresh.createDraft(name: "개인 문서", parent: collection.id, rows: body, saved: true)

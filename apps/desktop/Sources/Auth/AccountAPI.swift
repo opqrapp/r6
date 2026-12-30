@@ -40,6 +40,7 @@ struct AccountWorkspace: Decodable, Equatable, Sendable {
     var inherited: Bool?
     var documentID: String?
     var documentKey: String?
+    var starterCompanyID: String?
 
     func validate(organizationID: String?, inTrash: Bool = false) throws {
         guard UUID(uuidString: id)?.uuidString == id, UUID(uuidString: self.organizationID) != nil,
@@ -140,6 +141,9 @@ struct AccountAPI: Sendable, Equatable {
         let data = try await send("POST", path: "workspaces/default")
         let value = try AccountHTTP.decode(AccountWorkspace.self, from: data)
         try value.validate(organizationID: organizationID)
+        if let id = value.starterCompanyID {
+            guard UUID(uuidString: id)?.uuidString == id, id != value.id else { throw AccountError.invalid }
+        }
         return value
     }
 

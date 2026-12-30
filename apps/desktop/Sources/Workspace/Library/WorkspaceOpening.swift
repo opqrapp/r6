@@ -14,6 +14,25 @@ extension WorkspaceLibrary {
         }
     }
 
+    func refreshStartupCatalog(_ starterID: String?) async throws {
+        // Include remote spaces even when this account has no starter company.
+        try await refresh()
+        try Task.checkCancellation()
+        // Published workspaces are available for preview and download on demand.
+        guard let id = starterID, !offline, WorktreeProfile.current?.isSync == false,
+              let company = available.first(where: { $0.id == id }), !company.published,
+              company.organizationID != profile.personalOrganizationID,
+              profile.managedOrganization(company.organizationID) != nil,
+              !copies.contains(where: { $0.remoteID == id && $0.isRecovery != true }) else { return }
+        let target = try binding(for: company)
+        let store = try WorkspaceStore(url: destination(company.name), create: true)
+        try store.createWorkNote()
+        try store.enableSync(server: api.server, workspace: id, publish: true, account: target.account)
+        try remember(WorkspaceCopy(name: company.name, path: store.url.path, localID: store.id,
+                                   organizationID: company.organizationID, requestID: UUID().uuidString,
+                                   remoteID: id, isRecovery: false, access: company.access))
+    }
+
     func installDefaultCopy(_ remote: AccountWorkspace) async throws -> OpenWorkspace {
         let target = try binding(for: remote)
         let url = try destination(remote.name)
@@ -37,7 +56,11 @@ extension WorkspaceLibrary {
             title.rangeOfCharacter(from: .controlCharacters) == nil
     }
 
-    func create(name: String, organizationID: String, source: URL? = nil) async throws -> OpenWorkspace {
+    func create(name: String, organizationID: String, source: URL? = nil,
+                initialWorkNote: Bool = false) async throws -> OpenWorkspace {
+        guard !initialWorkNote || (source == nil && organizationID != profile.personalOrganizationID) else {
+            throw WorkspaceStoreError.invalidEntry
+        }
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Self.isValidName(title), profile.managedOrganization(organizationID) != nil else {
             throw WorkspaceStoreError.invalidEntry
@@ -66,6 +89,7 @@ extension WorkspaceLibrary {
             store = try WorkspaceStore(url: url, create: false)
         } else {
             store = try WorkspaceStore(url: url, create: true)
+            if initialWorkNote { try store.createWorkNote() }
         }
         if WorktreeProfile.current?.isSync != false { try store.checkSeedSize() }
         let item = WorkspaceCopy(name: title, path: store.url.path, localID: store.id, organizationID: organizationID,
@@ -199,21 +223,5 @@ extension WorkspaceLibrary {
         try await SyncDownload.save(endpoint, to: url)
         try Task.checkCancellation()
         return try await open(url, downloadedAsRecovery: asRecovery, confirm: { _ in true })
-    }
-}
-
-extension WorkspaceStore {
-    func createWelcomeDocument() throws {
-        let lines: [(Int, String)] = [
-            (0, "스페이서에 오신 것을 환영합니다."),
-            (1, "떠오른 생각을 한 줄씩 적어 보세요. Return을 누르면 다음 항목이 생깁니다."),
-            (1, "Tab으로 세부 내용을 넣고 Shift + Tab으로 한 단계 위로 옮길 수 있어요."),
-            (0, "이번 주에 해 보고 싶은 일"),
-            (1, "아침에 동네 한 바퀴 걷기"),
-            (1, "읽고 싶은 책 한 권 고르기"),
-            (0, "이 문서를 자유롭게 고쳐 보세요. 변경 내용은 자동으로 저장됩니다.")
-        ]
-        let rows = lines.map { WorkspaceRow(depth: $0.0, content: [.init(type: .text, text: $0.1)]) }
-        _ = try create(.document, name: "스페이서 소개", parent: nil, rows: rows)
     }
 }

@@ -37,6 +37,6 @@ final class DesktopLogin: AuthPrompt {
                         busy: busy, cancellable: cancellable, local: local,
                         branded: Self.signInImage != nil,
                         server: server.map { $0 == .beta ? 1 : 2 } ?? 0)
-        report?(message.isEmpty ? "처음 로그인하면 개인 조직이 만들어집니다." : message, busy)
+        report?(message.isEmpty ? "처음 로그인하면 ‘개인’과 ‘내 회사’ 조직이 만들어집니다." : message, busy)
     }
 }

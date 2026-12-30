@@ -8,7 +8,7 @@ enum TransferScenario: String {
     var sourceIsPersonal: Bool { self == .personal || self == .shared }
     var targetIsPersonal: Bool { self == .team || self == .approval }
     var targetName: String {
-        if targetIsPersonal { return "내 작업 공간" }
+        if targetIsPersonal { return "개인 작업공간" }
         switch self {
         case .shared: return "공유 자료"
         case .organizations, .sameTeam: return "제품"

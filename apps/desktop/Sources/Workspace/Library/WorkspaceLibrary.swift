@@ -26,6 +26,7 @@ final class WorkspaceLibrary {
     // A permission change from a live window takes precedence over an older catalog read.
     private(set) var accessRevision: UInt64 = 0
     let workspaceChecks = WorkspaceAccessChecks()
+    private(set) var starterCompanyID: String?
     private(set) var available: [AccountWorkspace] = []
     private(set) var trash: [AccountWorkspace] = []
     private(set) var offline: Bool
@@ -135,6 +136,9 @@ final class WorkspaceLibrary {
             if let id = cached?.remoteID { revoke(id) }
             throw AccountError.notFound
         }
+
+        try await refreshStartupCatalog(remote.starterCompanyID)
+        starterCompanyID = remote.starterCompanyID
 
         // A separately downloaded copy for conflict recovery must not replace the primary copy.
         let existing = cached?.remoteID == remote.id ? cached : copies.first {
