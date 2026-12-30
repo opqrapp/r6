@@ -3,6 +3,7 @@ namespace outline
 priv struct OrganizationSession {
     job: u64 = 0
     changing: bool = false
+    company: str = ""
     access: u64 = 0
     space: u64 = 0
     document: u64 = 0
@@ -14,6 +15,11 @@ priv struct OrganizationSession {
 
 priv fn organization_cancel(mut b: Backend) needs { Workers } {
     if b.auth.remote.job != 0 { worker_cancel(b.auth.remote.job) }
+    if !b.auth.remote.company.is_empty() && b.admin.worker != 0 && b.admin.query is .Some(query) && query.panel == 4 {
+        worker_cancel(b.admin.worker)
+        b.admin.worker = 0
+        b.admin.query = .None
+    }
     b.auth.remote = OrganizationSession {}
     transfer_cancel(mut b)
 }
@@ -119,12 +125,48 @@ priv fn publication_finish(mut b: Backend, space: Workspace, move reply: Publica
     remote_rows(std.mem.take(mut reply.rows))
 }
 
+priv fn company_open_error(name: str, issue: Issue) -> str {
+    let title = "‘$name’ 조직을 만들었지만 회사 작업공간을 열지 못했습니다."
+    remote_rows([PanelRow { title, detail: issue.message.clone() }, PanelRow { title: "조직 목록으로", op: 146 }])
+}
+
+// Creating the organization has already succeeded. Register its workspace
+// separately so an interrupted registration remains in the ordinary retry queue.
+priv fn start_company_workspace(mut b: Backend, group: AccountOrganization)
+        -> str needs { SQLite, Disk, Workers, RankEntropy, AuthHost } fails { Issue } {
+    if b.admin.worker != 0 || group.id == b.profile.personal || group.role != "admin" { fail invalid_account() }
+    if b.refresh != 0 { worker_cancel(b.refresh); b.refresh = 0 }
+    let profile = b.profile.clone()
+    let groups = Vec.new<AccountOrganization>()
+    for item in profile.organizations { if item.id != group.id { groups.push(item.clone()) } }
+    groups.push(group.clone())
+    profile.organizations = move groups
+    refresh_profile(mut b, profile)?
+    let name = "회사 작업공간"
+    let copy = registration_copy(mut b.library, b.api, b.profile, name, group.id, "", true)?
+    rebuild_choices(mut b)?
+    b.admin.document = b.auth.remote.document
+    b.admin.query = .Some(PanelRequest { panel: 4, command: 154, window: 0, text: group.name.clone(), target: 0, ranges: [] })
+    let task = LibraryTask { action: "register", api: b.api.clone(), profile: b.profile.clone(), name, item: .Some(copy) }
+    let pending = admin_pending(mut b, task)?
+    b.auth.remote.company = group.name.clone()
+    b.auth.remote.changing = true
+    pending
+}
+
 priv fn organization_accept(mut b: Backend, space: Workspace, move reply: OrganizationResult)
-        -> str needs { SQLite, Workers, AuthHost } fails { Issue } {
+        -> str needs { SQLite, Workers, AuthHost, RankEntropy, Disk } fails { Issue } {
     if reply.error is .Some(issue) {
         let error = remote_error(issue)
         if issue.code == 401 { account_expire(mut b, b.selected != 0) }
         return error
+    }
+    if reply.created is .Some(group) {
+        b.changed = true
+        return match try start_company_workspace(mut b, group) {
+            .Ok(data) => data
+            .Err(issue) => company_open_error(group.name, issue)
+        }
     }
     if reply.publication is .Some(result) { return publication_finish(mut b, space, result.clone())? }
     if reply.invitations is .Some(n) { b.auth.invitations = n }
@@ -150,8 +192,17 @@ priv fn organization_accept(mut b: Backend, space: Workspace, move reply: Organi
 }
 
 priv fn organization_poll(mut b: Backend, document: u64, panel: u64)
-        -> str needs { SQLite, Workers, AuthHost } fails { Issue } {
-    if b.auth.remote.job == 0 || b.auth.remote.document != document || b.auth.remote.panel != panel { return "" }
+        -> str needs { SQLite, Workers, AuthHost, RankEntropy, Disk, Defaults } fails { Issue } {
+    if b.auth.remote.document != document || b.auth.remote.panel != panel { return "" }
+    if !b.auth.remote.company.is_empty() {
+        let name = b.auth.remote.company.clone()
+        let result = try admin_poll(mut b, document)
+        if result is .Ok(data) { return data.clone() }
+        let .Err(issue) = result else { fail invalid_entry() }
+        organization_cancel(mut b)
+        return company_open_error(name, issue)
+    }
+    if b.auth.remote.job == 0 { return "" }
     let .Some(payload) = worker_collect(b.auth.remote.job, false)? else { return "" }
     b.auth.remote.job = 0
     b.auth.remote.changing = false

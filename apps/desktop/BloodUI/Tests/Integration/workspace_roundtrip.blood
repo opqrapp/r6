@@ -41,6 +41,38 @@ priv fn menu_action(mut b: Backend, command: u64, remote: str) -> u64 fails { Is
     fail Issue { message: "워크스페이스 명령을 찾지 못했습니다. $command" }
 }
 
+priv fn check_starter_spaces(mut b: Backend)
+    needs { Disk, SQLite, RankEntropy, Defaults, Workers, WorktreeFixture } fails { Issue } {
+    let home = current_space(b)?
+    let list = read_catalog(backend_catalog(mut b, 0)?)?
+    assert list.welcome && list.entries.len() == 6 && list.entries[1].name == "첫 노트"
+    assert list.selected == list.entries[1].id && list.workspace == "개인 작업공간"
+    assert list.starterCompany != 0 && list.starterCompany != home.key
+    let company = b.spaces[space_index(b, list.starterCompany)?].clone()
+    assert company.org != b.profile.personal && company.name == "회사 작업공간"
+    assert company.remote == b.library.starter_company && !company.default_space
+    assert company.root.is_empty() != b.api.local && company.published != b.api.local
+    let .Some(group) = managed_organization(b.profile, company.org) else { fail invalid_account() }
+    assert group.name == "내 회사"
+    let before = b.library.copies.clone()
+    prepare_starter_company(mut b)?
+    assert b.library.copies == before
+    let data = sidebar_preview(mut b, 644, company.key, 1)?
+    for _ in 0..1000 {
+        let .Ok(page) = try std.json.decode<SpacePreview>(data) else { fail invalid_entry() }
+        if !page.pending {
+            assert page.entries.len() == 2 && page.entries[0].name == "업무"
+            assert page.entries[1].name == "첫 업무 노트" && page.entries[1].parent == page.entries[0].id
+            assert b.active == home.key && b.library.copies == before
+            let _ = sidebar_preview(mut b, 646, company.key, 1)?
+            return
+        }
+        WorktreeFixture.pause()
+        data = sidebar_preview(mut b, 645, company.key, 1)?
+    }
+    fail worker_error()
+}
+
 priv fn verify_workspace_isolation(mut b: Backend)
     needs { Disk, SQLite, RankEntropy, Workers, AuthHost, Helper, Defaults, ChannelStorage, DocumentImages, FindText, WorktreeFixture } fails { Issue } {
     let first = current_space(b)?
@@ -49,8 +81,9 @@ priv fn verify_workspace_isolation(mut b: Backend)
     let _ = call_desktop(mut b, 2, original)?
     let _ = call_desktop(mut b, 3, original, 0, r#"{"version":1,"rows":[{"id":1,"parent":0,"text":"첫 공간"}]}"#)?
     let .Ok(menu) = try std.json.decode<PanelState>(call_desktop(mut b, 656, original)?) else { fail invalid_entry() }
-    assert menu.rows.len() == 1 && menu.rows[0].b == 1 && menu.rows[0].op == 546
-    let result = admin_request(mut b, 540, menu.rows[0].a, "  새 공간  ")?
+    assert menu.rows.len() == 2
+    let personal = for row in menu.rows { if row.b == 1 && row.op == 546 { break row.a } } else { fail invalid_entry() }
+    let result = admin_request(mut b, 540, personal, "  새 공간  ")?
     let second = current_space(b)?
     assert result.switched && first.key != second.key && first.id != second.id && first.root != second.root
     assert first.remote != second.remote && second.name == "새 공간" && primary_key(b) == first.key
@@ -129,6 +162,7 @@ priv fn exercise_workspace_service(local: bool)
         start_library(mut b, app)?
     }
     wait_for_catalog(mut b)?
+    check_starter_spaces(mut b)?
     verify_workspace_isolation(mut b)?
 }
 

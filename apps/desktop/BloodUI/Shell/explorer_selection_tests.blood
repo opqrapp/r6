@@ -69,3 +69,49 @@ test "the open document and keyboard focus remain distinct in the same tree" {
         assert d.rect.y != sibling.y + 5.0 || d.color != BROWSE_STRIPE
     }
 }
+
+test "the welcome tree opens both collections and leaves the first note active" {
+    let s = new_shell(Catalog { workspace: "개인 작업공간", selected: 2, welcome: true,
+        activeSpace: 11, starterCompany: 12, spaces: [
+            ExplorerSpace { id: 11, organization: 8, group: "개인", name: "개인 작업공간", canTransfer: true },
+            ExplorerSpace { id: 12, organization: 9, group: "내 회사", name: "회사 작업공간", canTransfer: true }
+        ], entries: [
+        Entry { id: 1, parent: 0, name: "노트", kind: 2 },
+        Entry { id: 2, parent: 1, name: "첫 노트", kind: 1 },
+        Entry { id: 3, parent: 0, name: "스페이서 가이드", kind: 2 },
+        Entry { id: 4, parent: 3, name: "스페이서 소개", kind: 1 },
+        Entry { id: 5, parent: 3, name: "개요 작성하기", kind: 1 },
+        Entry { id: 6, parent: 3, name: "회사에서 시작하기", kind: 1 }
+    ] })
+    assert s.collapsed.is_empty() && listed_entries(s).len() == 6
+    assert space_open(s, 12)
+    install_space_preview(mut s.spaceTree, 12, SpacePreview { pending: true })
+    let page = SpacePreview { entries: [
+        Entry { id: 7, parent: 0, name: "업무", kind: 2 },
+        Entry { id: 8, parent: 7, name: "첫 업무 노트", kind: 1 }
+    ] }
+    install_space_preview(mut s.spaceTree, 12, page.clone())
+    let f = shell_frame(s, 1100.0, 740.0)
+    assert tree_row(f, 664, 11).y < tree_row(f, 100, 2).y
+    assert tree_row(f, 100, 6).y < tree_row(f, 664, 12).y
+    assert tree_row(f, 664, 12).y < tree_row(f, 665, 7).y
+    assert tree_row(f, 665, 7).y < tree_row(f, 666, 8).y
+    assert toggle_space_folder(mut s, 12, 7)
+    install_space_preview(mut s.spaceTree, 12, move page)
+    assert preview_order(s, 12) == [7]
+    assert toggle_space(mut s, 12) && !space_open(s, 12)
+    assert s.catalog.selected == 2 && s.panes[0].document == 2 && s.field == 0
+    assert shell_command(mut s, 111, 3, 0) && listed_entries(s).len() == 3
+}
+
+test "custom company collections stay closed after the first successful preview" {
+    let tree = SpaceTree { pendingStarter: 12 }
+    let page = SpacePreview { entries: [
+        Entry { id: 7, parent: 0, name: "업무", kind: 2 },
+        Entry { id: 8, parent: 7, name: "회의록", kind: 1 }
+    ] }
+    install_space_preview(mut tree, 12, SpacePreview { error: "재시도" })
+    assert tree.pendingStarter == 12
+    install_space_preview(mut tree, 12, move page)
+    assert tree.pendingStarter == 0 && !tree.previewFolders.get_view(12).is_some()
+}

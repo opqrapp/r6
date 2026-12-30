@@ -25,12 +25,27 @@ priv fn fixture_command(state: PanelState, op: u64) -> PanelRow fails { Issue } 
 priv fn fixture_organization_panel(mut b: Backend)
         needs { HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
                 ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let original = current_space(b)?
     let initial = fixture_panel(mut b, 4, 0, 0, "")?
     let create = fixture_command(initial, 154)?
     let created = fixture_panel(mut b, 4, 154, create.a, "디자인")?
-    assert created.rows[0].title == "조직을 만들었습니다."
+    assert created.switched && created.rows.is_empty() && b.active != original.key
+    assert !b.auth.remote.changing && b.admin.worker == 0
+    let company = current_space(b)?
+    assert company.name == "회사 작업공간" && company.org != original.org
+    let .Some(owner) = managed_organization(b.profile, company.org) else { fail invalid_account() }
+    assert owner.name == "디자인"
+    let catalog = read_catalog(backend_catalog(mut b, 0)?)?
+    assert catalog.activeSpace == company.key && catalog.entries.len() == 2
+    assert catalog.entries[0].kind == 2 && catalog.entries[0].name == "업무" && catalog.entries[0].parent == 0
+    assert catalog.entries[1].parent == catalog.entries[0].id && catalog.entries[1].name == "첫 업무 노트"
+    assert catalog.selected == catalog.entries[1].id && !catalog.entries[1].personal
+    check_empty_note(company, backend_entry(b, company, catalog.selected)?)?
+    assert (try fixture_panel(mut b, 4, 154, create.a, "중복")) is .Err(_)
     let current = fixture_panel(mut b, 4, 0, 0, "")?
-    let invite = fixture_command(current, 156)?
+    let invite = for row in current.rows {
+        if row.op == 156 && row.detail == owner.name { break row.clone() }
+    } else { fail invalid_account() }
     let .Some(action) = b.auth.remote.actions.lookup(invite.a) else { fail invalid_account() }
     let .Some(group) = action.group else { fail invalid_account() }
     let email = "guest@example.invalid"
@@ -136,14 +151,56 @@ priv fn account_panel_checks()
     let doc = handle_for(mut b, space.key, item.id)
     b.selected = doc
     let _ = backend_open_document(mut b, doc, false)?
-    fixture_organization_panel(mut b)?
     fixture_publication_panel(mut b, item)?
     fixture_presence_panel(mut b, f, item, row.id)?
 }
 
-test "live account panel commands check organization targets, publication drafts and participant follow" {
+test "live account panel commands check publication drafts and participant follow" {
     provide { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
               ChannelStorage, DocumentImages, FindText } {
         if (try account_panel_checks()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+priv fn account_company_checks()
+        needs { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+                Helper, ChannelStorage, DocumentImages, FindText } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    fixture_start(mut f)?
+    let api = fixture_account(f, f.token, "Company")?
+    let suite = "com.opqrapp.r6.dev.${uuid()}.sync"
+    let app = AppPaths { support: disk_value(10, f.directory)?, bundle: suite.clone() }
+    let b = Backend { api: api.clone(), profile: account_me(api)?, next_id: fixture_worker(), phase: "opening",
+                      library: Library { app: app.clone() }, suite: suite.clone() }
+    defer { stop_backend(mut b); WorktreeFixture.clear(std.bytes.of_str(suite)) }
+    start_library(mut b, app)?
+    wait_for_catalog(mut b)?
+    fixture_organization_panel(mut b)?
+
+    // A rejected destination must leave the created organization visible,
+    // without switching the active workspace or submitting creation twice.
+    let current = b.active
+    let initial = fixture_panel(mut b, 4, 0, 0, "")?
+    let create = fixture_command(initial, 154)?
+    let directory = b.library.root.clone()
+    b.library.root = app.support.clone()
+    let partial = fixture_panel(mut b, 4, 154, create.a, "편집부")?
+    b.library.root = directory
+    assert !partial.switched && partial.rows.len() == 2 && b.active == current
+    assert partial.rows[0].title == "‘편집부’ 조직을 만들었지만 회사 작업공간을 열지 못했습니다."
+    assert !partial.rows[0].detail.is_empty() && partial.rows[1].op == 146
+    assert !b.auth.remote.changing && b.auth.remote.actions.is_empty() && b.admin.worker == 0
+    let refreshed = fixture_panel(mut b, 4, 0, 0, "")?
+    let visible = for row in refreshed.rows {
+        if row.title == "편집부" && row.detail == "관리자" { break true }
+    } else { false }
+    assert visible
+}
+
+test "live account panel creates a company workspace and opens its work note while preserving partial success" {
+    provide { ServerFixture, HTTP, WorktreeFixture, SQLite, Disk, RankEntropy, Workers, AuthHost, Defaults,
+              Helper, ChannelStorage, DocumentImages, FindText } {
+        if (try account_company_checks()) is .Err(issue) { std.test.fail_msg(issue.message) }
     }
 }

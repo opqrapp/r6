@@ -28,21 +28,19 @@ priv fn worktree_edit(mut b: Backend)
     let .Some(binding) = db_binding(space.db)? else { fail invalid_account() }
     let .Some(owner) = binding.account else { fail invalid_account() }
     if owner.user != b.api.user || owner.org != b.profile.personal { fail invalid_account() }
-    for item in db_entries(space.db)? {
-        if item.kind != "document" { continue }
-        let key = handle_for(mut b, space.key, item.id)
-        let _ = backend_open_document(mut b, key, false)?
-        let .Some(doc) = b.documents.lookup(key) else { fail invalid_entry() }
-        if doc.tree.rows.is_empty() { fail invalid_entry() }
-        let text = "첫 문서에 바로 입력한 메모"
-        doc.tree.rows[0].text = text.clone()
-        backend_save(mut b, key, document_body(doc), 0, false)?
-        let _ = backend_open_document(mut b, key, true)?
-        let .Some(reloaded) = b.documents.lookup(key) else { fail invalid_entry() }
-        if reloaded.tree.rows.is_empty() || reloaded.tree.rows[0].text != text { fail invalid_entry() }
-        return
-    }
-    fail invalid_entry()
+    let entries = db_explorer_entries(space)?
+    let .Some(initial) = welcome_order(entries) else { fail invalid_entry() }
+    if space.name != "개인 작업공간" || initial[1].name != "첫 노트" || space.personal_db != 0 { fail invalid_entry() }
+    let key = handle_for(mut b, space.key, initial[1].id)
+    let _ = backend_open_document(mut b, key, false)?
+    let .Some(doc) = b.documents.lookup(key) else { fail invalid_entry() }
+    if doc.tree.rows.len() != 1 || !doc.tree.rows[0].text.is_empty() { fail invalid_entry() }
+    let text = "첫 문서에 바로 입력한 메모"
+    doc.tree.rows[0].text = text.clone()
+    backend_save(mut b, key, document_body(doc), 0, false)?
+    let _ = backend_open_document(mut b, key, true)?
+    let .Some(reloaded) = b.documents.lookup(key) else { fail invalid_entry() }
+    if reloaded.tree.rows.is_empty() || reloaded.tree.rows[0].text != text { fail invalid_entry() }
 }
 
 priv fn worktree_logout(mut b: Backend)

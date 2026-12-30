@@ -154,6 +154,11 @@ priv fn poll_library(mut b: Backend)
     if remote.org != b.profile.personal || remote.document.is_some() || (remote.role.clone() ?? "owner") != "owner" {
         fail invalid_account()
     }
+    if b.startup_stage == "initial" {
+        apply_library_refresh(mut b, reply)?
+        b.library.starter_company = remote.starterCompanyID.clone() ?? ""
+        prepare_starter_company(mut b)?
+    }
     b.offline = false
     cache_remote(mut b, remote)?
     let id = remote_key(b, remote.id)?
@@ -168,5 +173,4 @@ priv fn poll_library(mut b: Backend)
     if !reply.path.is_empty() { install_download(mut b, id, reply.path)? }
     save_denied(b)?
     activate_choice(mut b, id)?
-    refresh_catalog(mut b)?
 }

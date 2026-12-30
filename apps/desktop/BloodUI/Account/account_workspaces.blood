@@ -11,6 +11,7 @@ priv fn check_account_workspace(value: AccountWorkspace, org: str, trash: bool) 
        (value.deleted ?? false) != trash || (value.revision ?? 0) < 0 || value.name.is_empty() {
         fail invalid_account()
     }
+    if value.starterCompanyID is .Some(id) && (!is_uuid(id) || id == value.id) { fail invalid_account() }
     if value.document is .Some(id) {
         if !is_uuid(id) || value.role.is_none() || value.role == .Some("owner") { fail invalid_account() }
     }

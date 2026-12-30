@@ -4,7 +4,11 @@
 
 ## 워크스페이스와 문서
 
-Google 로그인 후 [개인 조직의 기본 워크스페이스](../apps/desktop/BloodUI/Backend/library_refresh.blood)를 연다. 기본 공간이 아직 없으면 [서버](../apps/server/default.go)가 기존에 게시한 첫 공간을 사용한다. 게시된 공간도 없으면 ‘내 작업 공간’과 ‘스페이서 소개’ 문서를 만든다. 사용자가 **공간 → ＋**에서 [새로 만든 워크스페이스](../apps/desktop/BloodUI/Backend/library_packages.blood)는 빈 목록으로 시작한다.
+Google 로그인 후 [개인 조직의 기본 워크스페이스](../apps/desktop/BloodUI/Backend/library_refresh.blood)를 연다. 기본 공간이 아직 없으면 [서버](../apps/server/default.go)가 등록순으로 첫 게시 공간을 선택한다. 게시된 공간도 없으면 ‘개인 작업공간’을 만든다. ‘노트’ 컬렉션에 빈 ‘첫 노트’를, ‘스페이서 가이드’에 안내 문서 세 개를 넣고 ‘첫 노트’를 연다.
+
+개인 기본 공간을 새로 등록할 때 [등록 조건](google-login-organizations.md#기본-워크스페이스)에 따라 ‘내 회사’ 조직과 ‘회사 작업공간’도 함께 만든다. ‘회사 작업공간’에는 ‘업무’ 컬렉션과 빈 ‘첫 업무 노트’를 둔다. 동기화 공간은 서버의 첫 작업으로 초기화한다. 로컬 전용 공간은 [Mac에 새 사본을 만들 때](../apps/desktop/BloodUI/Storage/welcome_documents.blood) 한 트랜잭션으로 초기화한다. 기존 사본에는 기본 항목을 추가하지 않는다.
+
+앱의 **조직** 패널에서 직접 조직을 만들면 그 조직의 ‘회사 작업공간’에 ‘첫 업무 노트’를 만들어 연다. 초대로 참여하면 조직의 기존 공간을 사용한다. **공간 → ＋**에서 [직접 만든 워크스페이스](../apps/desktop/BloodUI/Backend/library_packages.blood)는 소속 조직에 관계없이 빈 목록으로 시작한다.
 
 기본 사본을 계정별 [`copies.json`](../apps/desktop/BloodUI/Backend/library_index.blood)의 `isDefault`로 표시한다. 기본 사본과 사본 목록은 `~/Library/Application Support/<번들 ID>/Workspaces/<서버와 계정의 해시>/` 아래에 둔다. [등록된 복구 사본을 직접 열어도](../apps/desktop/BloodUI/Tests/Integration/library_reopen.blood) 다음 실행 때는 기본 사본을 복원한다. 계정이나 로컬 ID를 확인할 수 없는 패키지는 자동 연결하지 않는다.
 

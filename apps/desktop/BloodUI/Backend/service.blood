@@ -27,6 +27,7 @@ priv fn backend_panel(mut b: Backend, op: u64, document: u64, panel: u64, data: 
         }
         if panel == 10 && !transfer_active(b) {
             if b.admin.worker == 0 { return "" }
+            if b.admin.query is .Some(query) && query.panel != panel { return "" }
             return admin_poll(mut b, document)?
         }
         return organization_panel(mut b, op, document, panel, data)?

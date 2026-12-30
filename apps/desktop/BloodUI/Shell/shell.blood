@@ -10,6 +10,8 @@ priv struct Entry {
 @derive(std.Json)
 priv struct Catalog {
     workspace: str, selected: u64, entries: Vec<Entry>
+    welcome: bool = false
+    starterCompany: u64 = 0
     activeSpace: u64 = 0, spaces: Vec<ExplorerSpace> = []
     synced: bool = false, account: str = "", badge: AccountBadge = AccountBadge {}
 }
@@ -147,7 +149,12 @@ priv fn new_shell(move catalog: Catalog) -> Shell {
     let selected = catalog.selected
     let shell = Shell { catalog, panes: [Pane { id: 1 }] }
     shell.catalog.selected = 0
-    initial_folders(mut shell, selected)
+    if !shell.catalog.welcome { initial_folders(mut shell, selected) }
+    let company = shell.catalog.starterCompany
+    if company != 0 && company != shell.catalog.activeSpace && known_space(shell, company) {
+        shell.spaceTree.openSpaces.push(company)
+        shell.spaceTree.pendingStarter = company
+    }
     if selected != 0 { let _ = open_tab(mut shell, selected, 1, false) }
     shell
 }

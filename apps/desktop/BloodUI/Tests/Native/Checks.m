@@ -62,7 +62,7 @@ static void checkPersonalCopy(HGInputView *view, BOOL restart) {
     NSString *text = @"개인 공간에 저장한 메모";
     assert(view.window.firstResponder == view && hg_query(view.handle, HGWritable));
     if (!restart) {
-        assert([[view textForKey:0] containsString:@"스페이서"]);
+        assert([view textForKey:0].length == 0);
         assert([view send:(HGEvent){.op = HGSelectAll} text:nil]);
         [view insertText:text replacementRange:NSMakeRange(NSNotFound, 0)];
         assert([view flushEdits]);

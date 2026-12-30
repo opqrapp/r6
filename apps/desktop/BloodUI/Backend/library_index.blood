@@ -21,6 +21,7 @@ priv struct Library {
     app: AppPaths = AppPaths { support: "", bundle: "" }
     root: str = ""
     denied_key: str = ""
+    starter_company: str = ""
     copies: Vec<WorkspaceCopy> = []
     denied: Set<str> = Set.new<str>()
 }

@@ -32,12 +32,12 @@ func TestPersonalWorkspaceConcurrentCreation(t *testing.T) {
 	}
 	first := defaultResult(t, <-responses)
 	second := defaultResult(t, <-responses)
-	if first != second || !first.Published || first.Name != "내 작업 공간" || first.OrganizationID != a.PersonalOrganizationID || first.ID == ws || first.ID == other {
+	if first != second || !first.Published || first.Name != "개인 작업공간" || first.OrganizationID != a.PersonalOrganizationID || first.ID == ws || first.ID == other {
 		t.Fatalf("wrong default: %+v / %+v", first, second)
 	}
 	var count int
-	if err := fixtureDB(t, h).QueryRow("SELECT count(*) FROM workspaces").Scan(&count); err != nil || count != 3 {
-		t.Fatalf("expected two original registrations and one new workspace, got %d: %v", count, err)
+	if err := fixtureDB(t, h).QueryRow("SELECT count(*) FROM workspaces").Scan(&count); err != nil || count != 4 {
+		t.Fatalf("expected two original registrations and two starter workspaces, got %d: %v", count, err)
 	}
 	path := spaces + "/" + first.ID + "/changes"
 	var events page
@@ -47,14 +47,36 @@ func TestPersonalWorkspaceConcurrentCreation(t *testing.T) {
 	}
 	e := events.Events[0]
 	op, err := parse([]byte(e.Payload), first.ID)
-	if err != nil || !*op.Seed || len(op.Changes) != 1 || e.Digest != checksum(e.Payload) {
+	if err != nil || !*op.Seed || len(op.Changes) != 6 || e.Digest != checksum(e.Payload) {
 		t.Fatal(raw)
 	}
-	doc := op.Changes[0]
-	if doc.Kind != "document" || doc.Name != "스페이서 소개" || len(doc.Rows) != 7 ||
-		doc.Rows[1].Parent == nil || *doc.Rows[1].Parent != doc.Rows[0].ID ||
-		!strings.Contains(string(doc.Rows[0].Content), "스페이서에 오신 것을 환영합니다.") {
+	notes, firstNote, guide := op.Changes[0], op.Changes[1], op.Changes[2]
+	if notes.Kind != "folder" || notes.Parent != nil || notes.Name != "노트" ||
+		guide.Kind != "folder" || guide.Parent != nil || guide.Name != "스페이서 가이드" ||
+		firstNote.Kind != "document" || firstNote.Name != "첫 노트" || firstNote.Parent == nil ||
+		*firstNote.Parent != notes.ID || len(firstNote.Rows) != 1 || firstNote.Rows[0].Parent != nil ||
+		!strings.Contains(string(firstNote.Rows[0].Content), `"text":""`) {
 		t.Fatal(raw)
+	}
+	for i, want := range []struct {
+		name    string
+		parents []int
+	}{
+		{"스페이서 소개", []int{-1, -1, 1, -1, 3}},
+		{"개요 작성하기", []int{-1, 0, 0, -1, -1, -1}},
+		{"회사에서 시작하기", []int{-1, 0, 0, -1, 3, 3}},
+	} {
+		doc := op.Changes[i+3]
+		if doc.Kind != "document" || doc.Name != want.name || doc.Parent == nil ||
+			*doc.Parent != guide.ID || len(doc.Rows) != len(want.parents) {
+			t.Fatal(doc)
+		}
+		for j, parent := range want.parents {
+			r := doc.Rows[j]
+			if (parent < 0 && r.Parent != nil) || (parent >= 0 && (r.Parent == nil || *r.Parent != doc.Rows[parent].ID)) {
+				t.Fatalf("wrong parent for %s row %d", doc.Name, j)
+			}
+		}
 	}
 	// A draft that existed before the default may still finish on another Mac.
 	expect(t, call(h, "POST", changes, seed), 200)
@@ -121,7 +143,7 @@ func TestPersonalWorkspaceRecoversInterruptedSeed(t *testing.T) {
 	h.quota.usage = map[string]*usage{a.PersonalOrganizationID: {used: maxOrganizationBytes}}
 	expect(t, call(h, "POST", defaultPath, ""), 507)
 	var id string
-	if err := fixtureDB(t, h).QueryRow("SELECT id FROM workspaces WHERE id NOT IN (?,?)", ws, other).Scan(&id); err != nil {
+	if err := fixtureDB(t, h).QueryRow("SELECT id FROM workspaces WHERE organization_id=? AND id NOT IN (?,?)", a.PersonalOrganizationID, ws, other).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	if got := defaultResult(t, call(serve(t, dir), "POST", defaultPath, "")); got.ID != id || !got.Published {
@@ -143,8 +165,77 @@ func TestLocalDefaultDoesNotPublish(t *testing.T) {
 	b := login(t, h, "b", otherToken)
 	first := defaultResult(t, requestAs(local, otherToken, "POST", defaultPath, ""))
 	second := defaultResult(t, requestAs(local, otherToken, "POST", defaultPath, ""))
-	if first != second || first.Published || first.Name != "내 작업 공간" || first.OrganizationID != b.PersonalOrganizationID {
+	if first != second || first.Published || first.Name != "개인 작업공간" || first.OrganizationID != b.PersonalOrganizationID {
 		t.Fatalf("invalid local default %+v / %+v", first, second)
 	}
-	expect(t, requestAs(local, otherToken, "GET", spaces+"/"+first.ID+"/changes", ""), 404)
+	company := starterID(t, requestAs(local, otherToken, "POST", defaultPath, ""))
+	if !uuid.MatchString(company) || company == first.ID {
+		t.Fatal(company)
+	}
+	for _, id := range []string{first.ID, company} {
+		expect(t, requestAs(local, otherToken, "GET", spaces+"/"+id+"/changes", ""), 404)
+	}
+}
+
+func starterID(t *testing.T, response *httptest.ResponseRecorder) string {
+	t.Helper()
+	var result struct {
+		Company string `json:"starterCompanyID"`
+	}
+	if err := json.Unmarshal([]byte(expect(t, response, 200)), &result); err != nil {
+		t.Fatal(err)
+	}
+	return result.Company
+}
+
+func TestStarterCompanyLifecycle(t *testing.T) {
+	dir := t.TempDir()
+	h := serve(t, dir)
+	user := login(t, h, "a", testToken)
+	// Simulate termination after registration but before either seed.
+	personal, _, err := h.catalog.PersonalWorkspace(t.Context(), user.UserID, false, func(string) (bool, error) {
+		return false, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := h.catalog.StarterCompany(t.Context(), user.UserID, personal)
+	if err != nil || !uuid.MatchString(id) {
+		t.Fatal(id, err)
+	}
+	company, err := h.catalog.Workspace(t.Context(), user.UserID, id)
+	if err != nil || company.Name != "회사 작업공간" || !company.CanManage || company.OrganizationID == user.PersonalOrganizationID {
+		t.Fatal(company, err)
+	}
+	h.quota.usage = map[string]*usage{company.OrganizationID: {used: maxOrganizationBytes}}
+	expect(t, call(h, "POST", defaultPath, ""), 507)
+	h = serve(t, dir)
+	for range 2 {
+		if got := starterID(t, call(h, "POST", defaultPath, "")); got != id {
+			t.Fatal(got)
+		}
+	}
+	path := spaces + "/" + id
+	var events page
+	raw := expect(t, call(h, "GET", path+"/changes", ""), 200)
+	if err := json.Unmarshal([]byte(raw), &events); err != nil || len(events.Events) != 1 {
+		t.Fatal(raw)
+	}
+	op, err := parse([]byte(events.Events[0].Payload), id)
+	if err != nil || !*op.Seed || len(op.Changes) != 2 {
+		t.Fatal(raw)
+	}
+	work, note := op.Changes[0], op.Changes[1]
+	if work.Kind != "folder" || work.Name != "업무" || work.Parent != nil ||
+		note.Kind != "document" || note.Name != "첫 업무 노트" || note.Parent == nil || *note.Parent != work.ID ||
+		len(note.Rows) != 1 || !strings.Contains(string(note.Rows[0].Content), `"text":""`) {
+		t.Fatal(raw)
+	}
+	expect(t, call(h, "PATCH", path, `{"revision":0,"deleted":true}`), 200)
+	if got := starterID(t, call(h, "POST", defaultPath, "")); got != "" {
+		t.Fatal(got)
+	}
+	if list := managementList(t, h, ""); len(list) != 1 || list[0].ID != personal {
+		t.Fatal(list)
+	}
 }

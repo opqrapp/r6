@@ -1,0 +1,92 @@
+namespace outline
+
+// Match apps/server/default.go. Folders have no rows. Even an empty note
+// has one editable text row.
+priv struct WelcomeItem {
+    name: str
+    lines: Vec<(u64, str)> = []
+}
+
+priv fn welcome_items() -> Vec<WelcomeItem> {
+    [
+        WelcomeItem { name: "노트" },
+        WelcomeItem { name: "첫 노트", lines: [(0, "")] },
+        WelcomeItem { name: "스페이서 가이드" },
+        WelcomeItem { name: "스페이서 소개", lines: [
+            (0, "스페이서에 오신 것을 환영합니다."),
+            (0, "조직은 함께 일하는 사람과 작업공간을 묶습니다."),
+            (1, "개인 조직의 ‘개인 작업공간’에서 시작합니다."),
+            (0, "워크스페이스 안에는 컬렉션이 있고, 컬렉션 안에는 문서가 있습니다."),
+            (1, "‘노트’에서 ‘첫 노트’를 열어 생각을 적어 보세요.")
+        ] },
+        WelcomeItem { name: "개요 작성하기", lines: [
+            (0, "이번 주에 해 보고 싶은 일"),
+            (1, "아침에 동네 한 바퀴 걷기"),
+            (1, "읽고 싶은 책 한 권 고르기"),
+            (0, "위 목록의 마지막 줄 끝에서 Return을 눌러 할 일을 추가해 보세요."),
+            (0, "Tab으로 들여쓰고 Shift + Tab으로 한 단계 위로 옮겨 보세요."),
+            (0, "첫 항목 옆의 화살표를 눌러 목록을 접고 펼쳐 보세요.")
+        ] },
+        WelcomeItem { name: "회사에서 시작하기", lines: [
+            (0, "초대를 받았다면"),
+            (1, "조직 관리에서 회사 이름을 확인하고 참여하세요."),
+            (1, "회사의 워크스페이스를 열어 업무를 기록하세요."),
+            (0, "내 회사에서 시작하려면"),
+            (1, "처음 만들어진 ‘내 회사’는 내가 관리하는 별도 조직입니다."),
+            (1, "‘회사 작업공간’의 ‘업무’ 컬렉션에서 ‘첫 업무 노트’를 열어 보세요.")
+        ] }
+    ]
+}
+
+// A synced copy can arrive with different IDs and insertion order. Restore
+// the starter order only while the entire public tree still matches.
+priv fn welcome_order(entries: Vec<WorkspaceEntry>) -> Option<Vec<WorkspaceEntry>> {
+    if entries.len() != 6 { return .None }
+    let ordered = Vec.with_capacity<WorkspaceEntry>(entries.len())
+    let parent: Option<str> = .None
+    for item in welcome_items() {
+        let folder = item.lines.is_empty()
+        let kind = if folder { "folder" } else { "document" }
+        if folder { parent = .None }
+        let found = for entry in entries {
+            if entry.name != item.name || entry.kind != kind || entry.parent != parent { continue }
+            if entry.personal || entry.draft { continue }
+            if folder { parent = .Some(entry.id.clone()) }
+            ordered.push(entry.clone())
+            break true
+        } else { false }
+        if !found { return .None }
+    }
+    .Some(move ordered)
+}
+
+priv fn seed_welcome(space: Workspace, items: Vec<WelcomeItem>) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    // No other writer can add a document or bind the copy between this
+    // check and the last insert. A failed insert rolls back the folders too.
+    db_exec(space.db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(space.db)
+    if !db_entries(space.db)?.is_empty() || db_binding(space.db)?.is_some() { fail revision_conflict() }
+    let parent: Option<str> = .None
+    for item in items {
+        let folder = item.lines.is_empty()
+        let entry = WorkspaceEntry { id: uuid(), name: item.name.clone(), kind: if folder { "folder" } else { "document" },
+                                     parent: if folder { .None } else { parent.clone() }, revision: if folder { 0 } else { 1 } }
+        let rows = Vec.with_capacity<WorkspaceRow>(item.lines.len())
+        for line in item.lines {
+            let row = workspace_text(line.1)
+            row.depth = line.0
+            rows.push(move row)
+        }
+        let _ = db_insert(space, entry, rows)?
+        if folder { parent = .Some(entry.id.clone()) }
+    }
+    db_exec(space.db, "COMMIT")?
+}
+
+priv fn welcome_document(space: Workspace) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    seed_welcome(space, welcome_items())?
+}
+
+priv fn create_work_note(space: Workspace) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    seed_welcome(space, [WelcomeItem { name: "업무" }, WelcomeItem { name: "첫 업무 노트", lines: [(0, "")] }])?
+}

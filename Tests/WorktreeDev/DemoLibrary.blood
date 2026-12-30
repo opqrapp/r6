@@ -85,6 +85,9 @@ priv fn demo_create(key: u64, mut b: Backend, name: str, org: str) -> Workspace
         needs { Workers, HTTP, Disk, SQLite, RankEntropy } fails { Issue } {
     if name.is_empty() {
         let remote = account_default_workspace(b.api, b.profile.personal)?
+        // Initial registration can also add the starter company to this account.
+        b.library.starter_company = remote.starterCompanyID.clone() ?? ""
+        demo_refresh(mut b)?
         cache_remote(mut b, remote)?
         return demo_open(key, mut b, remote.id)?
     }

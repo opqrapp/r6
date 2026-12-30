@@ -47,6 +47,7 @@ priv struct AccountWorkspace {
     deleted: Option<bool> = .None
     @std.Json(rename: "isDefault")
     primary: Option<bool> = .None
+    starterCompanyID: Option<str> = .None
     @std.Json(rename: "canManage")
     manage: Option<bool> = .None
     role: Option<str> = .None

@@ -1,24 +1,30 @@
 namespace outline
 
-priv fn welcome_document(space: Workspace) needs { SQLite, Disk, RankEntropy } fails { Issue } {
-    let lines: Vec<str> = [
-        "스페이서에 오신 것을 환영합니다.",
-        "떠오른 생각을 한 줄씩 적어 보세요. Return을 누르면 다음 항목이 생깁니다.",
-        "Tab으로 세부 내용을 넣고 Shift + Tab으로 한 단계 위로 옮길 수 있어요.",
-        "이번 주에 해 보고 싶은 일", "아침에 동네 한 바퀴 걷기", "읽고 싶은 책 한 권 고르기",
-        "이 문서를 자유롭게 고쳐 보세요. 변경 내용은 자동으로 저장됩니다."
-    ]
-    let rows = Vec.new<WorkspaceRow>()
-    for i in 0..lines.len() {
-        let row = workspace_text(lines[i])
-        if i != 0 && i != 3 && i != 6 { row.depth = 1 }
-        rows.push(move row)
+// Only the local-only server leaves the starter company unpublished.
+// Other spaces, including an empty user-created workspace, get no seed.
+priv fn prepare_starter_company(mut b: Backend) needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let id = b.library.starter_company.clone()
+    if !b.api.local || b.offline || id.is_empty() { return }
+    let .Ok(company) = try remote_detail(b.available, id) else { return }
+    if company.published || company.org == b.profile.personal || company.document.is_some() ||
+       managed_organization(b.profile, company.org).is_none() { return }
+    for item in b.library.copies {
+        if item.remoteID == .Some(id.clone()) && visible_copy(b.library, item, b.profile) { return }
     }
-    let _ = create_entry(space, "document", "스페이서 소개", .None, rows, .None)?
+    let binding = choose_binding(b.api, b.profile, company)?
+    let path = library_destination(b.library, company.name)?
+    let store = open_package(path, true, false)?
+    defer close_package(store)
+    create_work_note(store)?
+    enable_sync(store.db, binding, true)?
+    let copy = verified_copy(b.profile, b.api, company, path)?
+    remember_copy(mut b.library, copy)?
 }
 
 priv fn registration_copy(mut library: Library, api: AccountAPI, profile: AccountProfile, name: str,
-                          group: str, source: str) -> WorkspaceCopy needs { SQLite, Disk, RankEntropy } fails { Issue } {
+                          group: str, source: str, work_note: bool = false)
+    -> WorkspaceCopy needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    if work_note && (!source.is_empty() || group == profile.personal) { fail invalid_entry() }
     let title = name.trim()
     if !valid_space_name(title) || managed_organization(profile, group).is_none() { fail invalid_entry() }
     let path = library_destination(library, title)?
@@ -38,6 +44,7 @@ priv fn registration_copy(mut library: Library, api: AccountAPI, profile: Accoun
         store.id = uuid()
         let _ = db_apply(store.db, "UPDATE workspace SET id=?,name=?", [.Some(store.id.clone()), .Some(title.clone())])?
     }
+    if work_note { create_work_note(store)? }
     if !api.local { check_seed_size(store.db)? }
     let item = WorkspaceCopy { name: title.clone(), path: store.root.clone(), localID: store.id.clone(),
                                organizationID: group.clone(), requestID: uuid(), isRecovery: .Some(false) }

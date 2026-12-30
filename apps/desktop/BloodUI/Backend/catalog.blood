@@ -1,13 +1,18 @@
 namespace outline
 
 priv fn explorer_items(mut b: Backend, space: Workspace, move entries: Vec<WorkspaceEntry>)
-    -> Vec<Entry> needs { Defaults } {
-    entries.sort_by { left, right =>
-        if left.kind == "folder" && right.kind != "folder" { .Less }
-        else if left.kind != "folder" && right.kind == "folder" { .Greater }
-        else {
-            let order = Defaults.compare(std.bytes.of_str(left.name), std.bytes.of_str(right.name))
-            if order == 0 { left.id.cmp(right.id) } else { order.cmp(0) }
+    -> (Vec<Entry>, bool) needs { Defaults } {
+    let initial = welcome_order(entries)
+    let welcome = initial.is_some()
+    if initial is .Some(ordered) { entries = move ordered }
+    else {
+        entries.sort_by { left, right =>
+            if left.kind == "folder" && right.kind != "folder" { .Less }
+            else if left.kind != "folder" && right.kind == "folder" { .Greater }
+            else {
+                let order = Defaults.compare(std.bytes.of_str(left.name), std.bytes.of_str(right.name))
+                if order == 0 { left.id.cmp(right.id) } else { order.cmp(0) }
+            }
         }
     }
     let items = Vec.with_capacity<Entry>(entries.len())
@@ -19,7 +24,7 @@ priv fn explorer_items(mut b: Backend, space: Workspace, move entries: Vec<Works
         let excerpt = if b.documents.get_view(id) is .Some(doc) { document_excerpt(doc, item, heading) } else { "" }
         items.push(Entry { id, parent, kind, name: item.name.clone(), heading, excerpt, personal: item.personal || item.draft })
     }
-    items
+    (items, welcome)
 }
 
 priv fn explorer_spaces(mut b: Backend) -> Vec<ExplorerSpace> {
@@ -48,7 +53,7 @@ priv fn explorer_spaces(mut b: Backend) -> Vec<ExplorerSpace> {
 priv fn backend_catalog(mut b: Backend, selected: u64) -> str needs { SQLite, Disk, Defaults } fails { Issue } {
     let space = current_space(b)?
     let entries = db_explorer_entries(space)?
-    let items = explorer_items(mut b, space, move entries)
+    let (items, welcome) = explorer_items(mut b, space, move entries)
     if selected != 0 { b.selected = selected }
     let first = 0u64
     let valid = false
@@ -78,7 +83,16 @@ priv fn backend_catalog(mut b: Backend, selected: u64) -> str needs { SQLite, Di
     } else { space.name.clone() }
     let spaces = explorer_spaces(mut b)
     let active = if space.recovery || spaces.is_empty() { 0u64 } else { space.key }
-    let catalog = Catalog { workspace: title, selected: b.selected, entries: items, activeSpace: active, spaces,
+    let starter = 0u64
+    if !space.recovery && space.default_space && space.org == b.profile.personal && !b.library.starter_company.is_empty() {
+        for company in b.spaces {
+            if company.remote == b.library.starter_company && company.org != space.org && !company.recovery {
+                starter = company.key
+                break
+            }
+        }
+    }
+    let catalog = Catalog { welcome, starterCompany: starter, workspace: title, selected: b.selected, entries: items, activeSpace: active, spaces,
                             synced: sync_binding(space.db)?.is_some(), account: b.profile.email.clone(), badge: b.auth.badge.clone() }
     std.json.encode(catalog)
 }

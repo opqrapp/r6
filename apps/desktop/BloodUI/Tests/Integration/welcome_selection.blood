@@ -1,0 +1,98 @@
+namespace outline
+
+priv fn check_empty_note(space: Workspace, note: WorkspaceEntry) needs { SQLite } fails { Issue } {
+    assert note.kind == "document" && note.revision == 1
+    let rows = db_rows(space.db, note.id)?
+    assert rows.len() == 1 && rows[0].depth == 0 && is_uuid(rows[0].id)
+    assert rows[0].content.len() == 1
+    assert rows[0].content[0] == StoredPart { kind: "text", text: .Some("") }
+}
+
+priv fn check_welcome_selection() needs { SQLite, Disk, RankEntropy, Defaults } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let space = open_package("$root/시작 화면.r6workspace", true, false)?
+    defer close_package(space)
+    welcome_document(space)?
+    let entries = db_explorer_entries(space)?
+    let names: Vec<str> = ["노트", "첫 노트", "스페이서 가이드", "스페이서 소개", "개요 작성하기", "회사에서 시작하기"]
+    assert entries.len() == names.len()
+    let reversed = Vec.new<WorkspaceEntry>()
+    for i in 0..entries.len() { reversed.push(entries[entries.len() - 1 - i].clone()) }
+    let .Some(ordered) = welcome_order(reversed) else { fail invalid_entry() }
+    for i in 0..names.len() { assert ordered[i].name == names[i] }
+    assert ordered[1].parent == .Some(ordered[0].id.clone())
+    check_empty_note(space, ordered[1])?
+    let levels: Vec<Vec<u64>> = [[0,0,1,0,1], [0,1,1,0,0,0], [0,1,1,0,1,1]]
+    for i in 0..levels.len() {
+        let guide = ordered[i + 3]
+        assert guide.parent == .Some(ordered[2].id.clone()) && guide.revision == 1
+        let rows = db_rows(space.db, guide.id)?
+        assert rows.len() == levels[i].len()
+        for j in 0..rows.len() { assert rows[j].depth == levels[i][j] }
+    }
+    reversed[0].personal = true
+    assert welcome_order(reversed).is_none()
+    reversed[0].personal = false
+    reversed[0].name = "내 가이드"
+    assert welcome_order(reversed).is_none()
+
+    let b = Backend { phase: "ready" }
+    space.key = issue_id(mut b)
+    b.active = space.key
+    b.spaces.push(space.clone())
+    let initial = read_catalog(backend_catalog(mut b, 0)?)?
+    assert initial.welcome && initial.entries.len() == names.len()
+    for i in 0..names.len() { assert initial.entries[i].name == names[i] }
+    assert initial.selected == initial.entries[1].id
+    let guide = initial.entries[3].id
+    let _ = backend_open_document(mut b, guide, false)?
+    assert read_catalog(backend_catalog(mut b, 0)?)?.selected == guide
+    update_entry(space, ordered[1].id, ordered[1].name, ordered[3].parent)?
+    assert welcome_order(db_explorer_entries(space)?).is_none()
+    let moved = read_catalog(backend_catalog(mut b, 0)?)?
+    assert !moved.welcome && moved.selected == guide
+}
+
+test "welcome tree restores the first note across arrival orders and keeps a selected guide after an edit" {
+    provide { SQLite, Disk, RankEntropy, Defaults } {
+        if (try check_welcome_selection()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}
+
+priv fn check_welcome_creation() needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let space = open_package("$root/업무.r6workspace", true, false)?
+    defer close_package(space)
+    let sql = r#"CREATE TEMP TRIGGER stop_guide BEFORE INSERT ON entries WHEN NEW.name='회사에서 시작하기'
+                 BEGIN SELECT RAISE(ABORT, 'last document'); END"#
+    db_exec(space.db, sql)?
+    assert (try welcome_document(space)) is .Err(_)
+    assert db_entries(space.db)?.is_empty()
+    assert db_one(space.db, "SELECT count(*) FROM rows", [])?.number(0)? == 0
+    db_exec(space.db, "DROP TRIGGER stop_guide")?
+    create_work_note(space)?
+    let entries = db_entries(space.db)?
+    assert entries.len() == 2 && welcome_order(entries).is_none()
+    assert entries[0].name == "업무" && entries[0].kind == "folder" && entries[0].parent.is_none()
+    assert entries[1].name == "첫 업무 노트" && entries[1].parent == .Some(entries[0].id.clone())
+    check_empty_note(space, entries[1])?
+    assert (try welcome_document(space)) is .Err(_)
+    assert (try create_work_note(space)) is .Err(_)
+    assert db_entries(space.db)? == entries
+
+    let copy = open_package("$root/연결된 사본.r6workspace", true, false)?
+    defer close_package(copy)
+    let binding = SyncBinding { server: "https://example.invalid", workspace: uuid() }
+    enable_sync(copy.db, binding, false)?
+    assert (try welcome_document(copy)) is .Err(_)
+    assert (try create_work_note(copy)) is .Err(_)
+    assert db_entries(copy.db)?.is_empty() && pending_sync(copy.db)?.is_none()
+}
+
+test "welcome seeding rolls back the entire tree and refuses existing notes and empty connected copies" {
+    provide { SQLite, Disk, RankEntropy } {
+        if (try check_welcome_creation()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

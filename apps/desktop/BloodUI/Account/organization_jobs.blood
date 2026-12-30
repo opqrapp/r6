@@ -37,6 +37,7 @@ priv struct OrganizationResult {
     error: Option<Issue> = .None
     profile: Option<AccountProfile> = .None
     invitations: Option<u64> = .None
+    created: Option<AccountOrganization> = .None
     publication: Option<PublicationReply> = .None
 }
 
@@ -121,9 +122,7 @@ priv fn organization_action(key: u64, task: OrganizationTask, action: Organizati
     let text = task.query.text
     if action.kind == "create" && op == 154 {
         let group = organization_create(task.api, text)?
-        let result = organization_done("조직을 만들었습니다.", group.name)
-        result.profile = .Some(account_me(task.api)?)
-        return result
+        return OrganizationResult { created: .Some(group) }
     }
     if action.group.is_some() {
         verify_organization_action(action, op, account_me(task.api)?)?

@@ -58,6 +58,8 @@ priv fn run_library_task(key: u64, task: LibraryTask, mut reply: LibraryReply)
         let remote = account_default_workspace(task.api, task.profile.personal)?
         remote.primary = .Some(true)
         let _ = choose_binding(task.api, task.profile, remote)?
+        // Default registration can add a company. Load its membership before the first tab opens.
+        library_refresh(task.api, mut reply)?
         reply.choice = .Some(move remote)
         return
     }

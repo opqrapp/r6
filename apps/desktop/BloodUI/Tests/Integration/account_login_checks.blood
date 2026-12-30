@@ -51,7 +51,8 @@ test "account login distinguishes browser cancellation, local errors and noncanc
     let b = Backend {}
     assert (try current_space(b)) is .Err(_)
     show_account_prompt(mut b, "")
-    assert !b.message.is_empty() && b.auth.prompt is .Some(idle) && !idle.busy
+    assert b.message == "처음 로그인하면 ‘개인’과 ‘내 회사’ 조직이 만들어집니다."
+    assert b.auth.prompt is .Some(idle) && !idle.busy
     b.auth.pending = 1
     b.auth.stage = "login"
     show_account_prompt(mut b, "브라우저 대기")

@@ -79,6 +79,9 @@ priv fn preferences(mut app: Editor, save: bool) needs { Store } {
 }
 
 priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
+    // Registration and download may each yield a pending reply. Keep the
+    // selection fixed until the operation finishes or reports an error.
+    let switching = app.switching
     app.panel_pending = false
     app.switching = false
     let creating = app.shell.field == 540 && app.requested_panel == 10
@@ -96,6 +99,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     }
     let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
     app.panel_pending = result.pending
+    app.switching = switching && result.pending
     app.panel_owner = app.window
     if creating && !result.switched {
         app.shell.workspace_form.pending = result.pending
@@ -106,7 +110,7 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
         }
         return true
     }
-    if result.pending { app.requested_panel = app.shell.sidebar }
+    if result.pending && !switching { app.requested_panel = app.shell.sidebar }
     if result.switched {
         let editing = app.space_intent != 0
         if !switch_workspace(mut app, result.jump, editing || result.openedFile != 0) { return false }
@@ -165,14 +169,15 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
 priv fn panel_action(mut app: Editor, op: u64, target: u64, text: str) -> bool needs { Store } {
     let side = if op == 540 { 10u64 } else { app.shell.sidebar }
     let review = op == 252 || op == 253 || (op >= 188 && op <= 191)
+    let creates_space = op == 540 || op == 154
     for parked in app.windows {
-        if parked.shell.sidebar == 23 && (review || op == 540) {
+        if parked.shell.sidebar == 23 && (review || creates_space) {
             app.shell.message = "다른 창의 전송 확인을 마친 뒤 다시 시도하세요."
             return false
         }
     }
     if (side < 4 && !(side == 3 && op == 510)) || side == 6 || (side > 10 && side != 17) { return false }
-    let opening = op == 255 || op == 254 || op == 145 || op == 540 || op == 162 || op == 233 || op == 239 || op == 510
+    let opening = op == 255 || op == 254 || op == 145 || creates_space || op == 162 || op == 233 || op == 239 || op == 510
     if opening && all_tabs(app) >= 128 {
         app.shell.message = "열린 탭을 하나 닫아 주세요."
         return false

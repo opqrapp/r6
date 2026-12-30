@@ -58,7 +58,7 @@ priv fn finish_preview_read(mut b: Backend, space: Workspace, mut job: PreviewRe
         let id = handle_for(mut b, space.key, item.id)
         job.captured.insert(id, item.clone())
     }
-    let result = explorer_items(mut b, space, move entries)
+    let (result, _) = explorer_items(mut b, space, move entries)
     job.result = .Some(SpacePreview { entries: result })
 }
 

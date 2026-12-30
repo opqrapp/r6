@@ -32,8 +32,16 @@ func (s *Store) CreateOrganization(ctx context.Context, actor, name string) (Org
 		return Organization{}, err
 	}
 	defer tx.Rollback()
+	org, err := createOrganization(ctx, tx, actor, name)
+	if err != nil {
+		return Organization{}, err
+	}
+	return org, tx.Commit()
+}
+
+func createOrganization(ctx context.Context, tx *sql.Tx, actor, name string) (Organization, error) {
 	var duplicate bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memberships m
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM memberships m
         JOIN organizations o ON o.id=m.organization_id
         WHERE m.user_id=? AND m.role='admin' AND o.name=? COLLATE NOCASE)`, actor, name).Scan(&duplicate)
 	if err != nil {
@@ -56,7 +64,7 @@ func (s *Store) CreateOrganization(ctx context.Context, actor, name string) (Org
 	if err != nil {
 		return Organization{}, err
 	}
-	return Organization{ID: id, Name: name, Role: "admin"}, tx.Commit()
+	return Organization{ID: id, Name: name, Role: "admin"}, nil
 }
 
 // Read authorization in the same immediate transaction as the change.

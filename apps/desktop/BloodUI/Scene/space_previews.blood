@@ -46,7 +46,7 @@ priv fn refresh_preview(mut app: Editor, space: u64, op: u64) -> bool needs { St
     let page = preview_response(ok, data)
     if op == 645 && page.pending { return false }
     let reveal = !page.pending && app.shell.spaceTree.selectedSpace == space
-    app.shell.spaceTree.previews.insert(space, move page)
+    install_space_preview(mut app.shell.spaceTree, space, move page)
     if reveal { reveal_transferred(mut app.shell, space) }
     true
 }
