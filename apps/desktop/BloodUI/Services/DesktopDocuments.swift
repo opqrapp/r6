@@ -101,6 +101,8 @@ extension DesktopService {
         let workspace: String
         let selected: UInt64
         let entries: [DesktopExplorerItem]
+        let welcome: Bool
+        let starterCompany: UInt64
         let activeSpace: UInt64
         let spaces: [DesktopSpace]
         let synced: Bool
@@ -121,7 +123,9 @@ extension DesktopService {
 
     func catalog(selected target: UInt64 = 0, query: String = "") throws -> Data {
         let store = try requireStore()
-        let source = try store.explorerEntries().sorted(by: DesktopExplorerItem.ordered)
+        let entries = try store.explorerEntries()
+        let welcome = WorkspaceStore.welcomeOrder(entries)
+        let source = welcome ?? entries.sorted(by: DesktopExplorerItem.ordered)
         var items = [DesktopExplorerItem]()
         var visiblePrivate = [UInt64: WorkspaceEntry]()
         for item in source where try matches(item, query) {
@@ -163,6 +167,7 @@ extension DesktopService {
         let account = library?.profile.email ?? ""
         let spaces = spaceCatalog()
         return try JSONEncoder().encode(Catalog(workspace: name, selected: selected, entries: items,
+                                                welcome: welcome != nil, starterCompany: spaces.starterCompany,
                                                 activeSpace: spaces.active, spaces: spaces.rows,
                                                 synced: store.syncBinding() != nil, account: account,
                                                 badge: DesktopBadge(library)))

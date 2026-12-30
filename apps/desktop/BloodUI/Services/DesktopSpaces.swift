@@ -70,12 +70,14 @@ extension DesktopService {
         sidebarSpaces.spaceNumber(uuid, service: self)
     }
 
-    func spaceCatalog() -> (active: UInt64, rows: [DesktopSpace]) {
-        guard let library, let opened, library.api == api else { return (0, []) }
+    func spaceCatalog() -> (active: UInt64, starterCompany: UInt64, rows: [DesktopSpace]) {
+        guard let library, let opened, library.api == api else { return (0, 0, []) }
         let profile = library.profile
         let groups = Dictionary(grouping: library.choices, by: \.organizationID)
         var rows = [DesktopSpace]()
         var active: UInt64 = 0
+        var starterCompany: UInt64 = 0
+        var openingDefault = false
         for group in profile.organizations {
             let title = profile.organizationTitle(group)
             let personal = group.id == profile.personalOrganizationID
@@ -89,7 +91,11 @@ extension DesktopService {
             for choice in choices {
                 let access = choice.remote?.access ?? choice.copy?.access
                 let id = spaceNumber(choice.id)
-                if choice.copy?.matches(opened) == true { active = id }
+                if choice.copy?.matches(opened) == true {
+                    active = id
+                    openingDefault = personal && choice.isDefault
+                }
+                if !personal && choice.id == library.starterCompanyID { starterCompany = id }
                 let canOrganize = DesktopSpace.allowsOrganizing(choice, group: group)
                 let allowed = !paused && !library.offline && DesktopSpace.allowsTransfer(choice, group: group)
                 rows.append(DesktopSpace(id: id, organization: organization, group: title,
@@ -97,7 +103,7 @@ extension DesktopService {
                                          personal: personal, shared: access?.isDirectShare == true))
             }
         }
-        return (active, rows)
+        return (active, openingDefault ? starterCompany : 0, rows)
     }
 
     func sidebarChoice(_ handle: UInt64, library: WorkspaceLibrary, transfer: Bool = false) throws -> WorkspaceChoice {
@@ -210,7 +216,8 @@ final class DesktopSpaces {
         guard jobs[key] === job else { throw CancellationError() }
         guard entries.count <= SyncOperation.maxEntries else { throw SyncFailure.size }
         var response = Response(pending: false)
-        for entry in entries.sorted(by: DesktopExplorerItem.ordered) {
+        let ordered = WorkspaceStore.welcomeOrder(entries) ?? entries.sorted(by: DesktopExplorerItem.ordered)
+        for entry in ordered {
             let item = DesktopExplorerItem(entry) { number($0, space: key.space, service: service) }
             response.entries.append(item)
             job.snapshot[item.id] = entry

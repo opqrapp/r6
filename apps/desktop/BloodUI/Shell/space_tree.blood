@@ -20,6 +20,7 @@ priv struct SpacePreview {
 }
 
 priv struct SpaceTree {
+    pendingStarter: u64 = 0
     openSpaces: Vec<u64> = []
     closedSpaces: Vec<u64> = []
     previews: Map<u64, SpacePreview> = Map.new<u64, SpacePreview>()
@@ -128,6 +129,23 @@ priv fn toggle_space_folder(mut s: Shell, space: u64, id: u64) -> bool {
         return true
     }
     false
+}
+
+// DesktopSpaces sorts collections before documents. Consume the initial
+// disclosure once so refreshing a preview respects the user's later folds.
+priv fn install_space_preview(mut tree: SpaceTree, space: u64, move page: SpacePreview) {
+    if space != 0 && tree.pendingStarter == space && !page.pending && page.error.is_empty() {
+        tree.pendingStarter = 0
+        if page.entries.len() == 2 {
+            let folder: view Entry = page.entries[0]
+            let note: view Entry = page.entries[1]
+            if folder.kind == 2 && folder.parent == 0 && folder.name == "업무" &&
+               note.kind == 1 && note.parent == folder.id && note.name == "첫 업무 노트" {
+                tree.previewFolders.insert(space, [folder.id])
+            }
+        }
+    }
+    tree.previews.insert(space, move page)
 }
 
 priv fn preview_rows(s: Shell, space: u64) -> Vec<ListedEntry> {

@@ -75,6 +75,7 @@ struct ServiceChecks {
     func exercise() throws {
         guard let store = service.fixture else { throw WorkspaceStoreError.corrupt }
         try checkPersonalDocuments(store)
+        try checkWelcomeSelection(store)
         let initial = try list(call(1))
         try check(initial.entries.count == 1 && initial.selected != 0)
         let folder = try find("폴더", in: call(5, text: "폴더")).id
