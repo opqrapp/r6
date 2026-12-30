@@ -120,7 +120,8 @@ if ./script/ui-native app "$bundle" >>native.log 2>error; then exit 1; fi
 
 # Exercise the build drivers with fake tools and verify argument and exit status propagation.
 export PATH="$PWD/bin:$PATH"
-for path in bin/{go,python3,xcrun} script/{check_structure,desktop/sign_checks}.sh \
+mkdir -p apps/desktop/BloodUI
+for path in apps/desktop/BloodUI/build.sh bin/{go,python3,xcrun} script/{check_structure,desktop/sign_checks}.sh \
             Tests/WorktreeDev/{run,sign_checks}.sh Tests/{DesktopCommands,DesktopPresence,DesktopUpdates,WebLinks}/run.sh Tests/UIVM/payload.sh; do
   printf '#!/bin/bash\nexit 0\n' > "$path"
   chmod +x "$path"

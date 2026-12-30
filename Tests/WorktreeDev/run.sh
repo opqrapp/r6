@@ -23,7 +23,14 @@ done
 
 # Exercise packaging without starting an app, building the products or reading credentials.
 export PATH="$PWD/bin:$PATH"
-printf '#!/bin/bash\necho build >> verify-order\n' > script/build_core.sh
+mkdir -p apps/desktop/BloodUI
+cat > apps/desktop/BloodUI/build.sh <<'STUB'
+#!/bin/bash
+set -euo pipefail
+echo build >> verify-order
+mkdir -p .build
+touch .build/r6
+STUB
 # A regression in --verify must fail the fixture without asking Launch Services to open an app.
 sed -i '' 's|/usr/bin/open |./bin/unexpected-open |g' script/build_and_run.sh
 printf '#!/bin/bash\necho open >> verify-order\nexit 1\n' > bin/unexpected-open
@@ -76,7 +83,7 @@ case "${0##*/}" in
   fnox) exit 1 ;;
 esac
 EOF
-chmod +x script/build_core.sh bin/tool
+chmod +x apps/desktop/BloodUI/build.sh bin/tool
 for tool in xcrun go codesign fnox; do ln -s tool "bin/$tool"; done
 
 expect_rejection() {
@@ -137,9 +144,11 @@ cmp apps/desktop/Vendor/NanumSquareNeo/LICENSE "$dev/Contents/Resources/NanumSqu
 [[ ! -e repository/r6-dev-id ]]
 
 "$build" --channel dev --build
+# Check the highlight cache separately. The legacy audit still imports it.
+build_swift_highlight
 [[ $(wc -l < highlights) -eq 1 ]]
 echo '// changed' >> apps/desktop/Vendor/SwiftHighlight/Sources/SwiftHighlight/Core/Scope.swift
-PUBLISH_FIRST=true "$build" --build
+PUBLISH_FIRST=true build_swift_highlight
 [[ $(wc -l < highlights) -eq 2 ]]
 build_swift_highlight
 [[ $(cat "${highlight_flags[2]}") == concurrent ]]

@@ -21,6 +21,7 @@ if [[ " $* " == *" --sync "* ]]; then
   python3 apps/server/deploy/test-handoff.py .build/r6-sync-server
 fi
 ./script/build_core.sh --test
+./apps/desktop/BloodUI/build.sh --test
 source ./script/swift_sources.sh
 build_swift_highlight
 collect_swift_sources checks

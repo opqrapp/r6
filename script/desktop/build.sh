@@ -16,10 +16,7 @@ public_key=$3
 [[ $(printf '%s' "$public_key" | base64 -D | base64) == "$public_key" ]] || usage
 
 ./script/desktop/sparkle.sh
-./script/build_core.sh
 source ./script/swift_sources.sh
-build_swift_highlight
-collect_swift_sources app
 
 stage=$(mktemp -d .build/desktop.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
@@ -28,10 +25,7 @@ contents="$app/Contents"
 mkdir -p "$contents"/{MacOS,Frameworks,Resources}
 copy_desktop_resources "$contents/Resources" prod
 binary="$contents/MacOS/r6"
-xcrun swiftc -O -whole-module-optimization -num-threads 8 -D R6_RELEASE \
-  -swift-version 6 -target arm64-apple-macos15.0 -module-name R6 \
-  -F .build/sparkle -framework Sparkle -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-  "${highlight_flags[@]}" -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o "$binary"
+./apps/desktop/BloodUI/build.sh --release "$binary"
 ditto .build/sparkle/Sparkle.framework "$contents/Frameworks/Sparkle.framework"
 cp .build/sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE.txt"
 

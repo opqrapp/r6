@@ -87,23 +87,8 @@ else
   stop_app "$bundle"
 fi
 binary="$bundle/Contents/MacOS/r6"
-./script/build_core.sh
-
 source ./script/swift_sources.sh
-build_swift_highlight
-collect_swift_sources app
-mkdir -p .build/swift
-# swiftc needs stable paths for the module build record and each source's outputs.
-/usr/bin/jq -n --args '
-  reduce $ARGS.positional[] as $source (
-    {"": {"swift-dependencies": ".build/swift/R6.swiftdeps"}};
-    (".build/swift/" + ($source | split("/") | last)) as $base |
-    .[$source] = {"object": "\($base).o", "swift-dependencies": "\($base).swiftdeps"}
-  )
-' "${sources[@]}" > .build/swift/outputs.json
-xcrun swiftc -Onone -j 8 -incremental -output-file-map .build/swift/outputs.json \
-  -swift-version 6 -target arm64-apple-macos15.0 -module-name R6 \
-  "${highlight_flags[@]}" -import-objc-header .build/outline.h "${sources[@]}" .build/liboutline.a -o .build/r6
+./apps/desktop/BloodUI/build.sh
 
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 copy_desktop_resources "$bundle/Contents/Resources" dev
