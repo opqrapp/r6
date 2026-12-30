@@ -21,11 +21,11 @@
 | 즐겨찾기와 문서 간 가지 이동 | 개요 메뉴에서 현재 가지를 즐겨찾기에 등록한다. 문서와 가지를 섞어서 끌거나 우클릭과 ⌥↓로 이동 메뉴를 연다. 이동·복사는 대상 문서를 고른 뒤 원본 문서와 가지를 다시 확인한다. | [기존 탐색](../Sources/Workspace/Navigation/WorkspaceWindowNavigation.swift) · [UUID 기반 저장](Services/BranchPins.swift) · [혼합 목록](Shell/pin_list.blood) · [순서 복원 검사](Tests/BranchPinChecks.swift) · [대상 확인](Scene/branch_menu.blood) · [문서 전송](Services/Links.swift) |
 | 탭과 창 | ⌘T로 문서를 골라 새 탭을 연다. ⌃Tab과 ⇧⌃Tab으로 탭을 전환한다. ⇧⌘T로 닫은 탭의 위치와 분할을 복원한다. 창 분리, 양쪽 창에서 편집, 방문 이력을 지원한다. | [기존 새 탭](../Sources/Workspace/Panes/PaneOperations.swift) · [탭 팝업](Shell/pane_menu.blood) · [창 명령](Scene/window_commands.blood) · [창 검사](Scene/window_tests.blood) |
 | 패널 분할, 방향 이동 및 크기 조절 | ⌘D로 오른쪽 분할을 연다. 윈도우 메뉴에서 방향별 초점 이동, 재배치, 크기 변경, 대상별 교환을 선택할 수 있다. | [기존 이웃 계산](../Sources/Workspace/Panes/Layout/PaneGeometry.swift) · [기존 크기 조절](../Sources/Workspace/Panes/UI/PaneResize.swift) · [분할 트리 조작](Shell/pane_directions.blood) · [기하와 선택 검사](Shell/pane_directions_tests.blood) |
-| 비공개 초안 | 마지막 탭을 닫으면 삭제 여부를 묻는다. ⌘S로 명시적으로 저장한 개인 문서는 닫아도 유지된다. | [닫기 처리](Scene/draft_close.blood) · [재검증](Services/DesktopDraftClose.swift) · [SQLite 검사](Tests/WorkspaceDriver.m) |
+| 문서 보존 | 일반 문서로 생성하며 탭을 닫아도 유지된다. | [탭 닫기](Scene/closed_tabs.blood) · [SQLite 검사](Tests/WorkspaceDriver.m) |
 | 문서와 탐색기 | ⌘N과 ⌥⌘N으로 문서·폴더 이름을 입력한다. ⌃⌘S로 사이드바를 전환한다. 보기 메뉴에서 현재 문서를 탐색기에 표시한다. 파일 메뉴에서 새 개요 파일 만들기, 열기, 가져오기, 사본 저장과 내보내기를 이용한다. | [탐색기](Shell/explorer.blood) · [명령](Scene/editor_menu.blood) · [별도 파일](Scene/standalone.blood) · [파일 검사](Tests/WorkspaceDriver.m) |
 | 파일 저장과 충돌 복구 | 독립 창에서 ⌘N으로 새 개요를 만든 뒤 ⌘S로 위치를 정한다. ⇧⌘S는 독립 창에서 다른 이름으로 저장하고 워크스페이스에서는 사본을 만든다. 충돌 중인 탭은 편집한 내용을 새 문서에 저장한 뒤 그 사본으로 전환한다. | [기존 저장](../Sources/Document/Document.swift) · [개요 저장](Services/Standalone.swift) · [충돌 복구](Scene/rescue.blood) · [검사](Tests/FileActionChecks.swift) |
 | 서식, 코드, 치환과 키 설정 | ⌘L로 웹 링크를 편집한다. 설정에서 글꼴·모양·입력 치환과 단축키 조건을 변경한다. 코드 언어와 구문 분석기는 기존 앱과 공유한다. | [서식](Editor/formatting.blood) · [치환](Editor/replacements.blood) · [단축키 검사](Shell/bindings_tests.blood) · [조건식 검사](Tests/ShortcutServiceChecks.swift) · [구문 검사](Tests/SyntaxBridgeChecks.swift) |
-| 워크스페이스 검색과 미리보기 | 검색 결과를 이동하면서 임시 탭을 확인하고 Return 또는 Esc로 열거나 취소한다. 다른 공간의 본문·사진과 일치 위치의 처리도 점검한다. | [기존 미리보기](../Sources/Workspace/Find/FindTabPreview.swift) · [Blood 미리보기](Scene/find_preview.blood) · [개발용 검색 예시](Services/FindExampleHost.swift) · [서비스 검사](Tests/FindPreviewChecks.swift) |
+| 워크스페이스 검색과 미리보기 | ⌘K로 모든 공간의 문서 제목과 본문을 검색한다. 방향키는 결과 선택만 바꾸고 Return으로 문서를 연다. ⌘F는 현재 문서의 일치 위치를 미리 보여 준다. | [기존 미리보기](../Sources/Workspace/Find/FindTabPreview.swift) · [Blood 미리보기](Scene/find_preview.blood) · [개발용 검색 예시](Services/FindExampleHost.swift) · [서비스 검사](Tests/FindPreviewChecks.swift) |
 | 검색 예시 열기 | 비동기화 개발 앱의 보기 메뉴에서 연다. 새 예제마다 별도 앱 프로세스와 전용 저장소를 쓰며 ‘회의록’과 ‘검색’ 결과로 시작한다. 저장된 조건과 최근 검색어도 함께 연다. | [기존 예제](../Sources/Workspace/Find/FindExample.swift) · [별도 실행](Native/SearchExample.m) · [초기 검색](Scene/find_example.blood) · [검사](Tests/FindExampleChecks.swift) |
 | 첨부와 이미지 편집 | 탐색기의 파일을 본문에 직접 첨부하거나 링크한다. 파일 교체 시 링크는 새 내용을 열고 직접 첨부한 사본은 유지한다. 이미지 너비를 끌어서 조절하며 같은 파일의 여러 위치 중 한 곳만 표시 이름, 너비와 설명을 변경한다. | [기존 이미지 편집](../Sources/Editor/Images) · [Blood 폼](Editor/attachment_form.blood) · [첨부 서비스 검사](Tests/InlinePictureChecks.swift) · [포인터 검사](Tests/InlinePictureDriver.m) |
 | 동기화와 공동 작업 | 동기화 프로필의 파일 메뉴에서 동기화 설정, 즉시 동기화, 일시 정지와 재개를 사용한다. ‘서버판 따로 가져오기’는 원본을 유지하고 새 위치에 비교용 사본을 연다. 공유, 게시, 토의와 조직은 보기 메뉴에 있다. | [기존 동기화](../Sources/Workspace/SyncUI/SyncMenu.swift) · [서비스](Services/DesktopService.swift) · [서버판 사본](Services/WorkspaceRecovery.swift) · [접속자](Tests/PresenceServiceChecks.swift) · [게시](Tests/PublicationPageChecks.swift) · [공간 관리](Tests/WorkspaceAdminChecks.swift) |
@@ -36,7 +36,7 @@
 
 | 화면 | 확인한 기준 |
 | --- | --- |
-| 본문과 탭 | 기본 본문 18pt, 상단 40pt, 탐색기 행 22pt와 제목 13pt. 본문에는 나눔스퀘어 네오, 컨트롤에는 시스템 서체를 사용한다. |
+| 본문과 탭 | 기본 본문 18pt, 상단 40pt, 사이드 패널 헤더 32pt, 한 줄 행 26pt, 두 줄 행 44pt, 검색 결과의 세 줄 행 62pt. 패널 제목은 13pt, 발췌는 12pt, 경로는 11pt로 표시한다. 본문에는 나눔스퀘어 네오, 컨트롤에는 시스템 서체를 사용한다. |
 | 명령 검색 | 폭 548pt, 결과 하나당 32pt, 최대 아홉 줄. 현재 문서와 양쪽 패널의 위치를 유지한다. |
 | 단축키 변경 | 기본 창 800×540pt, 일반 행 24pt, 명령 ID가 있는 행 40pt. 검색창에서 ↓로 표에 들어간다. 키를 기록할 때 창을 전환하면 기록을 멈추고 ⇧Tab으로 조건을 편집한다. [입력 검사](Scene/shortcut_rows_tests.blood) |
 | 입력 치환과 글꼴 | 각각 396×384pt, 292×168pt의 상세 창. 치환 규칙은 저장할 때 적용하며 본문 크기와 서체가 기본값일 때 초기화 버튼을 비활성화한다. |
@@ -56,7 +56,7 @@
 | 최근 행 서식 | [서식 단추](Editor/format_motion.blood)는 최근 항목 영역 안에서만 160ms 동안 움직인다. 이웃 단추와 클릭 위치는 움직이지 않는다. [서식 검사](Editor/selection_tools_tests.blood) |
 | 텍스트와 행 드래그 | 더블클릭 후에는 단어, 트리플클릭 후에는 문단을 기준으로 [선택을 확장](Scene/text_drag.blood)한다. [행 손잡이](Scene/row_drag.blood)는 8pt부터 이동하고 위아래 24pt 안에서는 초당 30회 자동 스크롤한다. ⌥는 복사, Control은 놓기 금지, Esc는 취소다. [선택과 이력 검사](Editor/row_drop_tests.blood) |
 | 탭과 패널 | [탭](Scene/tab_drag.blood)을 4pt 이상 끌어 탭 사이에 끼우거나 패널 가장자리에 분할한다. 다른 창은 탭 막대에서만 받는다. 창 밖에서는 [Blood로 그린 축소판](Scene/tab_thumbnail.blood)을 [별도 패널](Native/TabPreview.m)에서 130ms 동안 펼친다. [패널](Scene/pane_drag.blood)을 다른 패널 중앙에 놓으면 교환한다. [탭 검사](Scene/tab_drag_tests.blood) · [패널 검사](Scene/pane_drag_tests.blood) |
-| 탐색기와 즐겨찾기 | [목록](Scene/list_pointer.blood)은 4pt부터 드래그한다. 접힌 대상 폴더에 700ms 머무르면 임시로 펼친다. 폴더, 삽입선, 선택 개수와 가능 여부를 표시한다. 놓기 직전에 원래 항목과 대상을 다시 확인한다. [목록 검사](Scene/list_pointer_tests.blood) |
+| 탐색기와 즐겨찾기 | [목록](Scene/list_pointer.blood)은 4pt부터 드래그한다. 접힌 대상 컬렉션에 700ms 머무르면 임시로 펼친다. 컬렉션, 삽입선, 선택 개수와 가능 여부를 표시한다. 놓기 직전에 원래 항목과 대상을 다시 확인한다. [목록 검사](Scene/list_pointer_tests.blood) |
 
 ## 추가 동작과 알려진 차이
 
@@ -66,7 +66,7 @@
 - 검색 예시는 원본과 같은 일곱 문서를 매번 새로 만든다. 계정, 동기화, 사용자 설정, 일반 파일 열기 및 내보내기는 차단한다. 예시에서 편집한 내용은 워크트리의 전용 `.find-example-*` 폴더에 남는다.
 - [완료 처리](../Sources/Editor/Completion/CompletionDelay.swift)와 같은 625ms를 [행별로 계산](Editor/completion_delay.blood)한다. 마지막 가지는 활성 편집 영역만 [190ms 동안 흐리게 한다](Editor/completion_fade.blood). 편집·실행 취소·탭 전환은 이전 효과를 취소한다. 여러 가지의 만료 시각이 겹치면 한 번에 배치를 갱신할 수 있다.
 - 기존 [즐겨찾기 목록](../Sources/Workspace/Navigation/NavigationList.swift)의 이동 메뉴는 [Blood 목록](Shell/pin_list.blood)에서 우클릭이나 ⌥↓로 연다. 기존 순서는 WorkspaceNavigation에서 읽고 구버전 Blood 문서 즐겨찾기는 한 번만 목록 끝에 추가한다.
-- [탐색기](Shell/space_tree.blood)에서 조직과 워크스페이스를 펼치고 다른 공간의 항목을 미리 본다. [방향키](Scene/explorer_keys.blood)로 이동하고 Space로 문서 미리보기를 열면 탐색기 포커스를 유지한다. Return으로 열면 문서로 이동한다.
+- [공간 트리](Shell/space_tree.blood)에 문서와 파일이 함께 표시된다. 이름이나 화살표로 컬렉션을 펼치고 문서를 한 번 눌러 편집한다. [방향키](Scene/explorer_keys.blood)로 이동하고 Return으로 문서를 연다.
 - [main의 드롭 규칙](../Sources/Workspace/Sidebar/SidebarFileDrag.swift)에 따라 활성 공간 안에서는 한 항목을 다른 폴더나 최상위로 옮긴다. 본문으로는 활성 공간의 문서 한 개만 끌어 열 수 있다. 다른 공간으로 보낼 때는 여러 항목을 선택하거나 ⌥로 복사할 수 있다. 클립보드 명령과 드래그는 별개다.
 - [전송 검토](Components/transfer_sheet.blood)에서는 경로, 공유 범위, 항목과 원본에 미치는 영향을 표시한다. 항목을 추가하거나 제외하면 계획을 새로 계산한다. [전송 서비스](Services/TransferContext.swift)는 검토 중 원래 작업 공간을 유지하고 확정 전에 권한과 변경 내용을 다시 확인한다. [다른 창으로 끌기](Scene/explorer_windows_tests.blood)는 다른 공간의 탐색기만 대상으로 삼는다.
 - 탭과 패널 메뉴는 Blood가 직접 그린다. 긴 제목의 생략 위치와 시스템 메뉴의 표시 효과는 다를 수 있다. 패널 머리에서 두 손가락을 벌리거나 오므리면 확대 또는 복원한다. [배치 복원](Scene/window_archive.blood)에서는 앞 창의 분할을 먼저 놓고 나머지 창의 분할을 옆에 붙인다. [기존 앱과 비교](Tests/PaneParity/main.swift)할 때 연속 분할 64가지에 대해 순서와 포커스를 검사한다. 최대 16개 창과 총 128개 탭을 지원한다.
