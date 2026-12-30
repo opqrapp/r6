@@ -25,7 +25,17 @@ fi
 source ./script/swift_sources.sh
 build_swift_highlight
 collect_swift_sources checks
-xcrun swiftc -O -j 8 -swift-version 6 -target arm64-apple-macos15.0 \
+optimization=(-O)
+if [[ ${1:-} == --no-ui ]]; then
+  # Batch the compile-only checks. Swift needs an explicit path for each object to link them.
+  mkdir -p .build/checks-objects
+  /usr/bin/jq -n --args '
+    reduce $ARGS.positional[] as $file ({};
+      .[$file]={"object":(".build/checks-objects/"+($file | split("/") | last)+".o")})
+  ' "${sources[@]}" > .build/checks-objects/map.json
+  optimization=(-Onone -enable-batch-mode -driver-batch-count 8 -output-file-map .build/checks-objects/map.json)
+fi
+xcrun swiftc "${optimization[@]}" -j 8 -swift-version 6 -target arm64-apple-macos15.0 \
   "${highlight_flags[@]}" -import-objc-header .build/checks-core/outline.h \
   "${sources[@]}" .build/checks-core/liboutline.a -o .build/checks
 if [[ ${1:-} == --no-ui ]]; then

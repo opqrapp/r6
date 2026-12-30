@@ -96,18 +96,23 @@ jobs:
         with:
           go-version-file: apps/server/go.mod
           cache: false
-      - name: 릴리스 절차와 데스크톱 검사 프로그램 빌드 확인
+      - name: 릴리스 절차 확인
         if: needs.verify.outputs.channel == 'beta'
         run: |
           git branch main refs/remotes/origin/main
           python3 -m unittest discover -s Tests/DesktopRelease
-          # Run UI simulations locally with uidone before requesting a release.
-          ./script/test.sh --no-ui
-      - name: 베타에서 검증할 프로덕션 앱 빌드
+      - name: 베타 앱 빌드와 비UI 검사 병렬 실행
         if: needs.verify.outputs.channel == 'beta'
         env:
           SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
-        run: python3 script/desktop/package.py build "$GITHUB_REF_NAME" "$BUILD_NUMBER"
+        run: |
+          # Separate output directories. Wait for both before exposing signing credentials.
+          (time ./script/test.sh --no-ui) &
+          checks=$!
+          status=0
+          time python3 script/desktop/package.py build "$GITHUB_REF_NAME" "$BUILD_NUMBER" || status=$?
+          wait "$checks" || status=$?
+          exit "$status"
       - name: 정식 승격용 Sparkle 준비
         if: needs.verify.outputs.channel == 'prod'
         run: ./script/desktop/sparkle.sh
