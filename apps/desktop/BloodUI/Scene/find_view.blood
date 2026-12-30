@@ -1,0 +1,75 @@
+namespace outline
+
+// The service builds an isolated snapshot with fresh row IDs. Copy visibility
+// by preorder only when the open tab and the snapshot share a saved revision.
+priv fn find_view(mut input: Input, app: Editor, document: u64) -> f64 {
+    if document == 0 { return 0.0 }
+    let tab = local_tab(app.shell, document)
+    let .Some(i) = buffer_index(app, document) else { return 0.0 }
+    if tab == 0 || pending(app.docs[i]) { return 0.0 }
+    let source: view Snapshot = app.docs[i].input.saved
+    if source.tree.rows.len() != input.saved.tree.rows.len() { return 0.0 }
+    let offset = app.docs[i].offset
+    let focus = source.focus
+    let folded = source.folded.clone()
+    input.saved.hide_completed = source.hide_completed
+    if tab != app.view_tab {
+        for state in app.views {
+            if state.tab != tab || state.document != document { continue }
+            offset = state.offset
+            focus = state.focus
+            folded = state.folded.clone()
+            input.saved.hide_completed = state.hide_completed
+            break
+        }
+    }
+    if focus == 0 && folded.is_empty() { return offset }
+    let closed = Set.new<u64>()
+    for id in folded { let _ = closed.insert(id) }
+    for j in 0..source.tree.rows.len() {
+        let old = source.tree.rows[j].id
+        let id = input.saved.tree.rows[j].id
+        if old == focus { input.saved.focus = id }
+        if closed.contains(old) { input.saved.folded.push(id) }
+    }
+    offset
+}
+
+// The active result has a yellow marker. An existing selection in that
+// same tab stays visible in gray only if the projected text still matches.
+priv fn preview_selection(app: Editor, document: u64, page: Page) -> Option<Selection> {
+    if document == 0 || app.shell.catalog.selected != document { return .None }
+    let i = buffer_index(app, document)?
+    let input: view Input = app.docs[i].input
+    if pending(app.docs[i]) || input.mark.is_some() || branch_mode(input) { return .None }
+    let selected = input.saved.selection
+    if selected.span.len == 0 || input.base.text != page.text || !valid_page_span(page, selected.span) { return .None }
+    .Some(selected)
+}
+
+// Keep unrelated branches and completed rows hidden until a committed navigation.
+priv fn reveal_find_row(mut input: Input, page: PreviewPage) -> bool {
+    let row = row_index(input.saved.tree, page.line)
+    let hidden = false
+    if row is .Some(at) {
+        hidden = input.saved.hide_completed &&
+                 (input.saved.tree.rows[at].style == 10 || completed_ancestor(input.saved.tree.rows, at))
+        if !hidden {
+            if input.saved.focus != 0 && row_index(input.saved.tree, input.saved.focus) is .Some(root) {
+                if at < root || at >= after(input.saved.tree.rows, root) { input.saved.focus = 0 }
+            }
+            reveal_ancestors(mut input.saved, at)
+        }
+    }
+    refresh_folds(mut input, 0)
+    if hidden || row.is_none() { return hidden }
+    for line in input.base.lines {
+        if line.id != page.line { continue }
+        let count = units(input.saved.tree.rows[line.index].text)
+        if page.start <= count && page.length <= count - page.start {
+            input.saved.selection = Selection { span: Span { start: line.start + page.start, len: page.length } }
+        }
+        break
+    }
+    false
+}

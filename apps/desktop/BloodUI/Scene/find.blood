@@ -1,0 +1,193 @@
+namespace outline
+
+priv fn field_search_command(op: u64) -> bool {
+    op == 112 || op == 147 || op == 121 || op == 122 || op == 128 || (op >= 510 && op <= 519)
+}
+
+priv fn search_catalog(mut app: Editor) needs { Store } {
+    if app.shell.field != 112 { return }
+    let term = app.shell.query.clone()
+    begin_find(mut app, term)
+}
+
+priv fn begin_find(mut app: Editor, term: str) needs { Store } {
+    cancel_preview(mut app.shell.find)
+    app.shell.find.ticket = 0
+    app.shell.find.step = 0
+    app.shell.find.wheel = 0.0
+    if app.shell.find.options.term != term {
+        app.shell.find.options.limit = 500
+        app.shell.find.options.occurrence = ""
+    }
+    app.shell.find.options.term = term.clone()
+    app.shell.find.history = false
+    app.shell.find.selection = 0
+    app.shell.find.pending = false
+    app.shell.find.commit = false
+    app.shell.find.notice = ""
+    app.shell.find.rows.clear()
+    app.shell.find.identities.clear()
+    app.shell.find.lost = false
+    app.shell.find.invalid = false
+    app.shell.results.clear()
+    app.shell.dock_offsets[3] = 0
+    app.shell.cursor = 0
+    if app.docs[0].input.mark.is_some() {
+        let _ = request(52, app.window, 0, "")
+        return
+    }
+    if term.trim().is_empty() {
+        let _ = request(52, app.window, 0, "")
+        search_history(mut app.shell.find)
+        return
+    }
+    if (app.shell.find.options.flags & 8) == 0 { app.find = term.trim().clone() }
+    let titles = find_titles(app.shell)
+    app.shell.find.rows = move titles
+    if !save_all(mut app) { app.shell.find.notice = app.shell.message.clone(); return }
+    let query = std.json.encode(app.shell.find.options)
+    let (ok, data) = request(50, app.window, app.shell.catalog.selected, query)
+    if !ok { app.shell.find.notice = move data; return }
+    let .Ok(ticket) = try std.json.decode<u64>(data) else { return }
+    app.shell.find.ticket = ticket
+    app.shell.find.pending = true
+}
+
+priv fn poll_find(mut app: Editor) -> bool needs { Store } {
+    let (ok, data) = request(51, app.window, app.shell.find.ticket, "")
+    if ok && data.is_empty() { return false }
+    app.shell.find.pending = false
+    if !ok { app.shell.find.notice = move data; return true }
+    let .Ok(page) = try std.json.decode<SearchPage>(data) else { return false }
+    app.shell.find.notice = move page.notice
+    app.shell.find.invalid = page.invalid
+    app.shell.find.identities = move page.identities
+    for row in move page.rows { app.shell.find.rows.push(move row) }
+    if app.shell.find.rows.is_empty() {
+        if app.shell.find.notice.is_empty() { app.shell.find.notice = "일치하는 결과가 없습니다." }
+        let action = find_recovery(app.shell.find.options, page.invalid)
+        app.shell.find.rows.push(action)
+        app.shell.find.commit = false
+        return true
+    }
+    let advance = app.shell.find.step == 122 && !app.shell.find.options.occurrence.is_empty()
+    app.shell.find.step = 0
+    if !restore_find_position(mut app.shell) { return true }
+    if advance && app.shell.cursor + 1 < app.shell.find.rows.len() { app.shell.cursor += 1 }
+    if page.more && app.shell.find.options.limit < 10000 {
+        app.shell.find.rows.push(PanelRow { title: "결과 더 보기", op: 514 })
+    }
+    if app.shell.field == 112 && !app.shell.find.rows.is_empty() && !app.shell.find.commit &&
+       app.shell.find.peek.is_none() && app.shell.find.fetching.is_none() {
+        let _ = preview_choice(mut app)
+    }
+    if app.shell.find.commit && app.shell.field == 112 && !app.shell.find.rows.is_empty() {
+        app.shell.find.commit = false
+        if shell_submit(app.shell) is .Some(hit) { let _ = find_action(mut app, hit.op, hit.a, hit.b) }
+    }
+    true
+}
+
+priv fn find_action(mut app: Editor, op: u64, a: u64, b: u64) -> bool needs { Store } {
+    if op == 514 && (a == 121 || a == 122) {
+        if app.shell.field != 112 && !show_field(mut app.shell, 112, 0) { return false }
+        return step_find(mut app, a)
+    }
+    if op == 510 {
+        if app.panel_pending || app.docs[0].input.mark.is_some() { return false }
+        let .Some(index) = find_occurrence(app.shell, a, b) else { return false }
+        cancel_preview(mut app.shell.find)
+        remember_query(mut app.shell.find)
+        blur_field(mut app.shell)
+        focus_tool(mut app.shell, 3)
+        app.shell.cursor = index
+        app.shell.find.lost = false
+        app.shell.find.selection = app.shell.cursor
+        remember_find_position(mut app.shell)
+        return panel_action(mut app, 510, b, "$a")
+    }
+    if app.shell.field != 112 {
+        if !show_field(mut app.shell, 112, 0) { return false }
+    }
+    if op == 511 && (a == 10 || a == 11) {
+        return present_sidebar_menu(mut app, find_menu(app.shell, a == 10))
+    }
+    if op == 512 {
+        if app.shell.find.pending || app.shell.find.invalid || ((app.shell.find.options.flags & 1) != 0 && app.shell.catalog.selected == 0) {
+            return false
+        }
+        if !toggle_search_pin(mut app.shell.find) { return false }
+        remember_find_position(mut app.shell)
+        if app.shell.find.history { search_history(mut app.shell.find) }
+        return true
+    }
+    remember_find_position(mut app.shell)
+    if op == 515 && !app.shell.find.history {
+        let _ = request(52, app.window, 0, "")
+        app.shell.find.pending = false
+        app.shell.find.peek = .None
+        app.shell.find.ticket = 0
+        app.shell.find.fetching = .None
+        app.shell.cursor = 0
+        app.shell.dock_offsets[3] = 0
+        search_history(mut app.shell.find)
+        return true
+    }
+    if op == 511 {
+        if a == 0 { app.shell.find.options.kind = (app.shell.find.options.kind + 1) % 4 }
+        else if a == 12 || a == 13 {
+            if a == 13 && app.shell.catalog.selected == 0 { return false }
+            app.shell.find.options.flags = (app.shell.find.options.flags & 14) | (a - 12)
+        } else if a >= 16 && a <= 19 {
+            app.shell.find.options.kind = a - 16
+        } else if a == 1 || a == 2 || a == 4 || a == 8 {
+            app.shell.find.options.flags = app.shell.find.options.flags ^ a
+        } else { return false }
+        app.shell.find.options.limit = 500
+        app.shell.find.options.occurrence = ""
+    } else if op == 513 {
+        if b == 1 && a < app.shell.find.pins.len() {
+            app.shell.find.options = app.shell.find.pins[a].clone()
+        } else if b == 0 && a < app.shell.find.recent.len() {
+            app.shell.find.options = app.shell.find.recent[a].clone()
+        } else { return false }
+        app.shell.query = app.shell.find.options.term.clone()
+        app.docs[0].input = field_input(app.shell.query)
+    } else if op == 514 {
+        if app.shell.find.pending || app.shell.find.options.limit >= 10000 { return false }
+        let _ = continue_find_page(mut app.shell)
+        app.shell.find.options.limit = std.num.min(10000u64, app.shell.find.options.limit * 2)
+    } else if op >= 516 && op <= 519 {
+        app.shell.find.options.occurrence = ""
+        recover_find(mut app.shell, op)
+        if op == 519 { app.docs[0].input = field_input("") }
+    } else if op != 515 { return false }
+    search_catalog(mut app)
+    true
+}
+
+priv fn select_find_hit(mut s: Input, id: u64, start: u64, length: u64) {
+    jump_to_row(mut s, id)
+    let .Some(index) = row_index(s.saved.tree, id) else { return }
+    let count = units(s.saved.tree.rows[index].text)
+    if start > count || length > count - start { return }
+    let base = s.saved.selection.span.start
+    if !move_input(mut s, base + start, 0) { return }
+    if length > 0 { let _ = move_input(mut s, base + start + length, 1) }
+}
+
+// Apply the destination tab's own folds before revealing the occurrence.
+// Restoring those settings after the jump would overwrite the search caret.
+priv fn commit_find_tab(mut app: Editor, id: u64) -> bool {
+    let existing = local_tab(app.shell, id)
+    if existing != 0 {
+        if !select_tab(mut app.shell, existing) { return false }
+    } else if !shell_command(mut app.shell, 100, id, 0) { return false }
+    let tab = current_tab(app.shell)
+    pin_preview(mut app.shell, tab)
+    restore_view(mut app, tab)
+    if selected_index(app) is .Some(i) {
+        app.docs[i].input.branches = BranchSelection {}
+    }
+    true
+}

@@ -1,0 +1,88 @@
+namespace outline
+
+@derive(std.Json, Copy)
+priv struct FindMark { row: u64, start: u64, length: u64, selected: bool }
+
+// Resolve offsets only after folding and filtering the preview. Hidden
+// descendants count on their visible parent and never paint another row.
+priv fn find_marks(input: Input, marks: Vec<FindMark>) -> (Vec<Span>, Vec<Span>, Map<u64, u64>) {
+    let matches = Vec.new<Span>()
+    let selected = Vec.new<Span>()
+    let folded = Map.new<u64, u64>()
+    if input.base.filtered_empty { return (move matches, move selected, move folded) }
+    let visible = Vec.filled<u64>(input.saved.tree.rows.len(), u64.MAX)
+    for i in 0..input.base.lines.len() {
+        let line = input.base.lines[i]
+        visible[line.index] = i
+        if line.folded {
+            let stop = after(input.saved.tree.rows, line.index)
+            for j in line.index + 1..stop { visible[j] = i }
+        }
+    }
+    let count = units(input.base.text)
+    for mark in marks {
+        if mark.row >= visible.len() || mark.length == 0 { continue }
+        let i = visible[mark.row]
+        if i == u64.MAX { continue }
+        let line = input.base.lines[i]
+        if line.index != mark.row {
+            let n = folded.lookup(line.id) ?? 0
+            folded.insert(line.id, n + 1)
+            continue
+        }
+        let end = if i + 1 < input.base.lines.len() { input.base.lines[i + 1].start - 1 }
+                  else { count }
+        if mark.start > end - line.start || mark.length > end - line.start - mark.start { continue }
+        let span = Span { start: line.start + mark.start, len: mark.length }
+        if mark.selected { selected.push(span) }
+        else { matches.push(span) }
+    }
+    if selected.is_empty() && input.saved.selection.span.len > 0 {
+        selected.push(input.saved.selection.span)
+    }
+    (move matches, move selected, move folded)
+}
+
+priv fn draw_find_page(mut out: Vec<Draw>, p: FindPreview, bounds: Box, show: bool) {
+    if p.layout.lines.is_empty() || bounds.w <= 0.0 || bounds.h <= 0.0 { return }
+    draw_page(mut out, p.buffer.input, p.layout, bounds, bounds.x, p.scroll, false, false, false, show)
+    let first = fragment_at_y(p.layout, p.scroll)
+    let last = fragment_at_y(p.layout, p.scroll + bounds.h)
+    let start = p.layout.lines[first].range.start
+    let end = if last + 1 < p.layout.lines.len() { p.layout.lines[last + 1].range.start }
+              else { p.layout.length }
+    let visible = Span { start, len: end - start }
+    let origin = out.len()
+    let background = SYNTAX_PAIR | (0x473e24u64 << 24) | 0xfff2bf
+    let active = SYNTAX_PAIR | (0x736224u64 << 24) | 0xffe26e
+    let badge = SYNTAX_PAIR | (0xffd60au64 << 24) | 0xffcc00
+    for i in first..=last {
+        let line: view Fragment = p.layout.lines[i]
+        if !line.first || !line.row.folded { continue }
+        let .Some(n) = p.folded.lookup(line.row.id) else { continue }
+        let y = std.f64.floor(line.y + bounds.y - p.scroll + (line.h - 16.0) * 0.5)
+        let w = std.f64.max(18.0, std.text.show(n).len().to_f64() * 6.5 + 8.0)
+        let x = bounds.w - EDITOR_INSET + 3.0
+        out.push(Draw { rect: area(x, y, w, 16.0), radius: 8.0, color: badge, opacity: 0.3 })
+        out.push(Draw { rect: area(x, y + 11.5, w, 0.0), size: 10.0, face: 1, color: INK, text: "$n", centered: true })
+    }
+    let marks = out.len()
+    for range in p.matches {
+        highlights(mut out, p.layout, range, visible, bounds.y - p.scroll, background, false)
+    }
+    for range in p.selected {
+        highlights(mut out, p.layout, range, visible, bounds.y - p.scroll, active, false)
+        highlights(mut out, p.layout, range, visible, bounds.y - p.scroll, INSERTION_ORANGE, true)
+    }
+    for j in marks..out.len() {
+        out[j].radius = 0.0
+        if out[j].color == INSERTION_ORANGE {
+            out[j].rect.y += 1.0
+            out[j].rect.h = 2.0
+        }
+    }
+    for j in origin..out.len() {
+        out[j].rect.x += bounds.x
+        out[j].clip = .Some(bounds)
+    }
+}

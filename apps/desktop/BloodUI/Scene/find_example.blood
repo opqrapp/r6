@@ -1,0 +1,31 @@
+namespace outline
+
+@derive(std.Json)
+priv struct ExampleTerm { term: str, flags: u64 }
+
+@derive(std.Json)
+priv struct ExampleSearch { query: str, pins: Vec<ExampleTerm>, recent: Vec<ExampleTerm> }
+
+priv fn prepare_example(mut app: Editor, data: str) -> bool {
+    let .Ok(seed) = try std.json.decode<ExampleSearch>(data) else { return false }
+    let .Some(i) = selected_index(app) else { return false }
+    if !find_input(mut app.docs[i].input, "사용성 조사", false) { return false }
+    pin_preview(mut app.shell, current_tab(app.shell))
+    if !move_icon(mut app.shell, 3, true, 0) { return false }
+    app.shell.collapsed.clear()
+    app.shell.find = SearchState {}
+    for pin in seed.pins {
+        app.shell.find.pins.push(SearchOptions { term: pin.term.clone(), flags: pin.flags })
+    }
+    for entry in seed.recent {
+        app.shell.find.recent.push(SearchOptions { term: entry.term.clone(), flags: entry.flags })
+    }
+    app.shell.find.options.term = move seed.query
+    true
+}
+
+priv fn start_example(mut app: Editor) -> bool needs { Store } {
+    let (ok, data) = request(630, 0, 0, "")
+    if !ok || !prepare_example(mut app, data) { return false }
+    shell_action(mut app, 112, 0, 0)
+}
