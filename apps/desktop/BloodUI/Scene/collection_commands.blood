@@ -1,0 +1,59 @@
+namespace outline
+
+priv fn create_numbered_document(mut app: Editor, parent: u64) -> bool needs { Store } {
+    if !app.ready || !app.writable || app.locked || app.switching || app.panel_pending ||
+       app.shell.file || overlay_mode(app.shell) { return false }
+    if !app.shell.catalog.spaces.is_empty() && !can_organize_space(app.shell, app.shell.catalog.activeSpace) {
+        return false
+    }
+    if parent != 0 {
+        let .Some(i) = entry_index(app.shell.catalog, parent) else { return false }
+        let entry: view Entry = app.shell.catalog.entries[i]
+        if entry.kind != 2 || entry.parent == u64.MAX { return false }
+    }
+    if !catalog_change(mut app, 4, parent, parent, "") { return false }
+    if app.shell.field != 0 { blur_field(mut app.shell) }
+    release_file_focus(mut app.shell)
+    let id = app.shell.catalog.selected
+    reveal_tree_item(mut app, id)
+    true
+}
+
+// A space switch changes preview handles to live IDs. Locate the actual
+// row after expanding its ancestors, without taking focus from the editor.
+priv fn reveal_tree_item(mut app: Editor, id: u64) {
+    let .Some(index) = entry_index(app.shell.catalog, id) else { return }
+    let parent = app.shell.catalog.entries[index].parent
+    if parent == u64.MAX { return }
+    reveal_active_space(mut app.shell)
+    reveal_parent(mut app.shell, parent)
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let .Some(r) = list_bounds(frame, 1) else { return }
+    let rows = space_rows(app.shell)
+    for i in 0..rows.len() {
+        if rows[i].op == 0 && rows[i].index == index {
+            scroll_tree_row(mut app.shell, r, rows, i)
+            break
+        }
+    }
+}
+
+priv fn collection_command(mut app: Editor, op: u64, a: u64, b: u64) -> bool needs { Store } {
+    if app.shell.file || overlay_mode(app.shell) { return false }
+    if app.shell.field != 0 { blur_field(mut app.shell) }
+    if op == 710 || op == 664 {
+        if !toggle_space(mut app.shell, a) { return false }
+        select_space_header(mut app.shell, 664, a)
+        let _ = poll_space_previews(mut app)
+        return true
+    }
+    if a == 0 { return false }
+    if op == 711 || op == 111 {
+        if !shell_action(mut app, 111, a, 0) { return false }
+        if op == 111 { explorer_select(mut app.shell, a, 0) }
+        return true
+    }
+    if !toggle_space_folder(mut app.shell, b, a) { return false }
+    if op == 665 { preview_select(mut app.shell, b, a, 0) }
+    true
+}

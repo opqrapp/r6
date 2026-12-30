@@ -33,11 +33,11 @@ priv fn explorer_select(mut s: Shell, id: u64, flags: u64) {
     s.files.locate = 0
     s.files.lead = id
     if extend && id != 0 && s.files.anchor != 0 {
-        let order = catalog_order(s, false)
+        let order = collection_ids(s, s.catalog.activeSpace)
         let anchor = order.len()
         let end = order.len()
         for i in 0..order.len() {
-            let value = s.catalog.entries[order[i].index].id
+            let value = order[i]
             if value == s.files.anchor { anchor = i }
             if value == id { end = i }
         }
@@ -46,7 +46,7 @@ priv fn explorer_select(mut s: Shell, id: u64, flags: u64) {
             let lower = std.num.min(anchor, end)
             let upper = std.num.max(anchor, end)
             for i in lower..=upper {
-                let value = s.catalog.entries[order[i].index].id
+                let value = order[i]
                 if !add || !s.files.items.contains(value) { s.files.items.push(value) }
             }
             return
@@ -62,12 +62,13 @@ priv fn explorer_select(mut s: Shell, id: u64, flags: u64) {
 }
 
 priv fn explorer_press(mut app: Editor, f: ShellFrame, e: Event) -> bool needs { GlyphMeasure } {
-    let .Some(r) = f.explorer else { return false }
-    if !within(r, e.x, e.y) { return false }
     if f.field is .Some(field) && within(field, e.x, e.y) { return false }
+    let .Some(tree) = list_bounds(f, 1) else { return false }
+    if !within(tree, e.x, e.y) { return false }
     let id = explorer_at(f, e.x, e.y)
-    if shell_hit(f, e.x, e.y) is .Some(hit) && hit.op == 136 { return false }
-    if id == 0 && (e.y < r.y + 24.0 || shell_hit(f, e.x, e.y).is_some()) { return false }
+    if shell_hit(f, e.x, e.y) is .Some(hit) {
+        if id == 0 || (hit.op != 100 && hit.op != 111 && hit.op != 149) { return false }
+    }
     if !finish_active(mut app) { return true }
     if app.shell.field != 0 { blur_field(mut app.shell); reflow(mut app) }
     let modified = (e.b & 5) != 0
@@ -85,9 +86,8 @@ priv fn explorer_press(mut app: Editor, f: ShellFrame, e: Event) -> bool needs {
 }
 
 priv fn select_all_files(mut s: Shell) {
-    let order = catalog_order(s, false)
-    s.files.items.clear()
-    for item in order { s.files.items.push(s.catalog.entries[item.index].id) }
+    let order = collection_ids(s, s.catalog.activeSpace)
+    s.files.items = move order
     if !s.files.items.is_empty() {
         s.files.anchor = s.files.items[0]
         s.files.lead = s.files.items[s.files.items.len() - 1]

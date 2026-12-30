@@ -8,8 +8,8 @@ priv fn explorer_menu(s: Shell, id: u64) -> Vec<SidebarItem> {
         kind = s.catalog.entries[i].kind
     }
     if kind == 0 || kind == 2 {
-        items.push(SidebarItem { title: "새 문서…", symbol: "square.and.pencil", op: 115, a: id, b: 1 })
-        items.push(SidebarItem { title: "새 폴더…", symbol: "folder.badge.plus", op: 116, a: id, b: 1 })
+        items.push(SidebarItem { title: "새 문서", symbol: "square.and.pencil", op: 115, a: id, b: 1 })
+        items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: 116, a: id, b: 1 })
         items.push(SidebarItem { title: "파일 추가…", symbol: "plus.rectangle.on.folder", op: 144, a: id })
         items.push(SidebarItem { title: "문서 가져오기…", symbol: "square.and.arrow.down", op: 142, a: id })
     } else if kind == 3 {
@@ -33,16 +33,17 @@ priv fn explorer_menu(s: Shell, id: u64) -> Vec<SidebarItem> {
     items.push(SidebarItem { title: "붙여넣기", symbol: "doc.on.clipboard", op: 27 })
     if id == 0 { return items }
     items.push(SidebarItem {})
-    items.push(SidebarItem { title: "이름 변경…", symbol: "pencil", op: 117, a: id })
-    items.push(SidebarItem { title: "이동…", symbol: "folder", op: 158, a: id })
-    if kind == 1 {
-        items.push(SidebarItem { title: "사본 저장…", symbol: "doc.on.doc", op: 141, a: id })
+    let rename = kind != 1 || can_rename_document(s)
+    items.push(SidebarItem { title: "이름 변경…", symbol: "pencil", op: 117, a: id, enabled: rename })
+    if kind != 1 {
+        items.push(SidebarItem { title: "이동…", symbol: "folder", op: 158, a: id })
+    } else {
         if id != s.catalog.selected && s.catalog.selected != 0 {
             items.push(SidebarItem { title: "가지 이동…", op: 183, a: id })
             items.push(SidebarItem { title: "가지 복사…", op: 184, a: id })
         }
     }
-    if kind != 3 {
+    if kind == 2 {
         items.push(SidebarItem { title: "다른 공간 복사…", op: 190, a: id })
         items.push(SidebarItem { title: "다른 공간 이동…", op: 191, a: id })
     }

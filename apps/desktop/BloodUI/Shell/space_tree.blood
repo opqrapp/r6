@@ -20,8 +20,6 @@ priv struct SpacePreview {
 }
 
 priv struct SpaceTree {
-    openGroups: Vec<u64> = []
-    closedGroups: Vec<u64> = []
     openSpaces: Vec<u64> = []
     closedSpaces: Vec<u64> = []
     previews: Map<u64, SpacePreview> = Map.new<u64, SpacePreview>()
@@ -34,28 +32,25 @@ priv struct SpaceTree {
     lead: u64 = 0
 }
 
-priv fn active_group(s: Shell) -> u64 {
-    if s.catalog.activeSpace == 0 { return 0 }
+// Zero is the local workspace only when the service has no account rows.
+// In an account the same ID denotes an empty organization, never a target.
+priv fn known_space(s: Shell, id: u64) -> bool {
+    if s.catalog.spaces.is_empty() { return id == s.catalog.activeSpace }
+    if id == 0 { return false }
     for space in s.catalog.spaces {
-        if space.id == s.catalog.activeSpace { return space.organization }
+        if space.id == id { return true }
     }
-    0
+    false
 }
 
-// Until a user changes disclosure, only the active workspace and its group
-// are expanded. A live inline editor must stay visible inside that branch.
-priv fn space_group_open(s: Shell, id: u64) -> bool {
-    group_expanded(s, id, active_group(s))
-}
-
-priv fn group_expanded(s: Shell, id: u64, active: u64) -> bool {
-    if id == active { return editing_name(s) || !s.spaceTree.closedGroups.contains(id) }
-    s.spaceTree.openGroups.contains(id)
+priv fn space_label(s: Shell, index: u64) -> str {
+    if s.catalog.spaces.is_empty() { return s.catalog.workspace.clone() }
+    s.catalog.spaces[index].name.clone()
 }
 
 priv fn space_open(s: Shell, id: u64) -> bool {
-    if id == 0 { return false }
-    if id == s.catalog.activeSpace { return editing_name(s) || !s.spaceTree.closedSpaces.contains(id) }
+    if id == 0 && !s.catalog.spaces.is_empty() { return false }
+    if id == s.catalog.activeSpace { return (editing_name(s) && s.rename.is_none()) || !s.spaceTree.closedSpaces.contains(id) }
     s.spaceTree.openSpaces.contains(id)
 }
 
@@ -63,27 +58,12 @@ priv fn set_fold(mut ids: Vec<u64>, id: u64, include: bool) {
     if ids.contains(id) != include { toggle_id(mut ids, id) }
 }
 
-priv fn toggle_space_group(mut s: Shell, id: u64) -> bool {
-    for space in s.catalog.spaces {
-        if space.organization != id { continue }
-        let open = space_group_open(s, id)
-        set_fold(mut s.spaceTree.openGroups, id, !open)
-        set_fold(mut s.spaceTree.closedGroups, id, open)
-        return true
-    }
-    false
-}
-
 priv fn toggle_space(mut s: Shell, id: u64) -> bool {
-    if id == 0 { return false }
-    for space in s.catalog.spaces {
-        if space.id != id { continue }
-        let open = space_open(s, id)
-        set_fold(mut s.spaceTree.openSpaces, id, !open)
-        set_fold(mut s.spaceTree.closedSpaces, id, open)
-        return true
-    }
-    false
+    if !known_space(s, id) { return false }
+    let open = space_open(s, id)
+    set_fold(mut s.spaceTree.openSpaces, id, !open)
+    set_fold(mut s.spaceTree.closedSpaces, id, open)
+    true
 }
 
 priv fn clear_preview_selection(mut s: Shell) {
@@ -96,9 +76,7 @@ priv fn clear_preview_selection(mut s: Shell) {
 }
 
 priv fn reveal_active_space(mut s: Shell) {
-    let group = active_group(s)
     let id = s.catalog.activeSpace
-    set_fold(mut s.spaceTree.closedGroups, group, false)
     set_fold(mut s.spaceTree.closedSpaces, id, false)
     clear_preview_selection(mut s)
 }
@@ -123,21 +101,14 @@ priv fn space_scroll_target(s: Shell, space: u64, rows: Vec<ListedEntry>) -> Opt
 }
 
 priv fn reveal_space(mut s: Shell, space: u64) -> bool {
-    if space == 0 { return false }
-    for item in s.catalog.spaces {
-        if item.id != space { continue }
-        let group = item.organization
-        if s.spaceTree.headerOp != 0 || s.spaceTree.selectedSpace != space { clear_preview_selection(mut s) }
-        set_fold(mut s.spaceTree.openGroups, group, true)
-        set_fold(mut s.spaceTree.closedGroups, group, false)
-        set_fold(mut s.spaceTree.openSpaces, space, true)
-        set_fold(mut s.spaceTree.closedSpaces, space, false)
-        let .Some(i) = space_scroll_target(s, space, space_rows(s)) else { return false }
-        s.dock_offsets[1] = i
-        s.explorer_offset = i
-        return true
-    }
-    false
+    if !known_space(s, space) { return false }
+    if s.spaceTree.headerOp != 0 || s.spaceTree.selectedSpace != space { clear_preview_selection(mut s) }
+    set_fold(mut s.spaceTree.openSpaces, space, true)
+    set_fold(mut s.spaceTree.closedSpaces, space, false)
+    let .Some(i) = space_scroll_target(s, space, space_rows(s)) else { return false }
+    s.dock_offsets[1] = i
+    s.explorer_offset = i
+    true
 }
 
 priv fn space_folder_open(s: Shell, space: u64, id: u64) -> bool {
@@ -168,53 +139,52 @@ priv fn preview_rows(s: Shell, space: u64) -> Vec<ListedEntry> {
     entry_order(preview.entries, [], true)
 }
 
-priv fn preview_order(s: Shell, space: u64) -> Vec<u64> {
-    let .Some(preview) = s.spaceTree.previews.get_view(space) else { return [] }
+priv fn collection_ids(s: Shell, space: u64) -> Vec<u64> {
     let ids = Vec.new<u64>()
-    for row in preview_rows(s, space) { ids.push(preview.entries[row.index].id) }
+    if !space_open(s, space) { return ids }
+    if space == s.catalog.activeSpace {
+        for row in entry_order(s.catalog.entries, s.collapsed, false) {
+            ids.push(s.catalog.entries[row.index].id)
+        }
+    } else if s.spaceTree.previews.get_view(space) is .Some(preview) {
+        for row in preview_rows(s, space) { ids.push(preview.entries[row.index].id) }
+    }
     ids
 }
 
-priv fn append_space_entries(mut rows: Vec<ListedEntry>, s: Shell, space: u64) {
-    let before = rows.len()
+priv fn preview_order(s: Shell, space: u64) -> Vec<u64> {
+    if space == s.catalog.activeSpace { return [] }
+    collection_ids(s, space)
+}
+
+// The service retains organization IDs for creation and permissions.
+// Only workspaces and their contents participate in navigation.
+priv fn append_workspace(mut rows: Vec<ListedEntry>, s: Shell, index: u64, space: u64) {
+    rows.push(ListedEntry { index, depth: 0, op: 664, space })
+    if !space_open(s, space) { return }
     if space == s.catalog.activeSpace {
-        for item in catalog_order(s, false) {
-            rows.push(ListedEntry { index: item.index, depth: item.depth + 2, space })
+        for item in entry_order(s.catalog.entries, s.collapsed, false) {
+            rows.push(ListedEntry { depth: item.depth + 1, space, ..item })
         }
-        if editing_name(s) { return }
-    } else if s.spaceTree.previews.get_view(space) is .Some(preview) {
+        return
+    }
+    if s.spaceTree.previews.get_view(space) is .Some(preview) && !preview.pending && preview.error.is_empty() {
         for item in preview_rows(s, space) {
             let kind = preview.entries[item.index].kind
             let op = if kind == 2 { 665u64 } else if kind == 1 { 666u64 } else { 667u64 }
-            rows.push(ListedEntry { index: item.index, depth: item.depth + 2, op, space })
+            rows.push(ListedEntry { depth: item.depth + 1, op, space, ..item })
         }
+        return
     }
-    if rows.len() == before { rows.push(ListedEntry { index: 0, depth: 2, op: 668, space }) }
+    rows.push(ListedEntry { index, depth: 1, op: 668, space })
 }
 
-// The account adapter groups siblings together in sidebar order. The active
-// catalog remains the only source of editable rows (op == 0).
 priv fn space_rows(s: Shell) -> Vec<ListedEntry> {
-    if s.catalog.spaces.is_empty() { return catalog_order(s, false) }
     let rows = Vec.new<ListedEntry>()
-    let active = active_group(s)
-    let group = 0u64
-    let expanded = false
+    if s.catalog.spaces.is_empty() { append_workspace(mut rows, s, 0, s.catalog.activeSpace) }
     for index in 0..s.catalog.spaces.len() {
-        let space: view ExplorerSpace = s.catalog.spaces[index]
-        if index == 0 || group != space.organization {
-            group = space.organization
-            rows.push(ListedEntry { index, depth: 0, op: 663 })
-            expanded = group_expanded(s, group, active)
-        }
-        if !expanded { continue }
-        // A zero handle carries the empty organization's notice in place of a workspace.
-        if space.id == 0 {
-            rows.push(ListedEntry { index, depth: 1, op: 668 })
-            continue
-        }
-        rows.push(ListedEntry { index, depth: 1, op: 664, space: space.id })
-        if space_open(s, space.id) { append_space_entries(mut rows, s, space.id) }
+        let space = s.catalog.spaces[index].id
+        if space != 0 { append_workspace(mut rows, s, index, space) }
     }
     rows
 }

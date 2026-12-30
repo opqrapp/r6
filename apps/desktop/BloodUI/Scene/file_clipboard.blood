@@ -10,7 +10,7 @@ priv fn capture_files(mut app: Editor, cut: bool, marker: str) -> bool needs { S
     if !ok { app.shell.message = move result; return false }
     app.shell.files.cut = if cut { app.shell.files.items.clone() } else { [] }
     let verb = if cut { "오려둠" } else { "복사함" }
-    app.shell.message = "${capture.items.len()}개 항목 $verb · 대상 폴더에서 ⌘V"
+    app.shell.message = "${capture.items.len()}개 항목 $verb · 대상 컬렉션에서 ⌘V"
     true
 }
 
@@ -28,9 +28,7 @@ priv fn paste_files(mut app: Editor, service: u64, target: u64, data: str) -> bo
     if !apply_catalog(mut app, catalog, false, false) { return false }
     let first = ids[0]
     app.shell.files = ExplorerSelection { focused: true, items: move ids, anchor: first, lead: first }
-    let .Some(i) = entry_index(app.shell.catalog, first) else { return true }
-    let parent = app.shell.catalog.entries[i].parent
-    reveal_parent(mut app.shell, parent)
+    reveal_tree_item(mut app, first)
     app.shell.message = "${app.shell.files.items.len()}개 항목을 붙여넣었습니다."
     preferences(mut app, true)
     true

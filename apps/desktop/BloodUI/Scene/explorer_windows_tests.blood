@@ -56,7 +56,7 @@ test "a preview source can transfer to the primary explorer but cannot target it
     let same = window_drag_event(app, tree_row(f, 665, 1))
     assert same.d == 1 && explorer_drag_event(mut app, same) == .Some(true)
     assert app.shell.files.drag.target.is_none() && list_cursor(app) == 5
-    let other = window_drag_event(app, row_hit(f, 4))
+    let other = window_drag_event(app, row_hit(f, 1))
     assert explorer_drag_event(mut app, other) == .Some(true)
     let .Some(h) = receiving_review(mut app, g, Event { op: 22, ..other }) else { assert false; return }
     assert h.a == 11 && h.b == 1
@@ -73,7 +73,9 @@ test "a different window rejects tab and pane destinations even when its explore
     let f = receiving_frame(mut app)
     let same = window_drag_event(app, row_hit(f, 1))
     assert explorer_drag_event(mut app, same) == .Some(true) && app.shell.files.drag.target.is_none()
-    for point in [area(160.0, 4.0, 1.0, 1.0), area(5.0, 120.0, 1.0, 1.0)] {
+    // A parked window with no tab has a document area but no viewport.
+    let body = pane_bounds(app.windows[0].shell, app.windows[0].width, app.windows[0].height)
+    for point in [area(body.x, 4.0, 1.0, 1.0), body] {
         let e = window_drag_event(app, point)
         assert explorer_drag_event(mut app, e) == .Some(true)
         assert app.shell.files.drag.target.is_none() && app.windows[0].shell.tab_hint.is_none()

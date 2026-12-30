@@ -18,7 +18,7 @@ test "folder actions open inline without creating a record and preserve each ori
     assert shell_command(mut s, new.op, new.a, 0)
     let field = shell_frame(s, 1100.0, 740.0)
     let .Some(bounds) = field.field else { assert false; return }
-    assert bounds.y > row.y && bounds.x > row.x && field.entries.len() == s.catalog.entries.len()
+    assert bounds.y > row.y && bounds.x > row.x && field.entries.len() == 4 && field.entries[0].a == 1
     s.query = "새 노트"
     blur_field(mut s)
     assert s.drafts.len() == 1 && s.field == 0 && s.catalog.entries.len() == 4
@@ -30,7 +30,7 @@ test "folder actions open inline without creating a record and preserve each ori
     assert shell_command(mut s, 115, 0, 0) && s.query == "첫 번째"
     assert shell_command(mut s, 117, 3, 0) && s.query == "읽을 책"
     let rename = shell_frame(s, 1100.0, 740.0)
-    assert rename.entries.len() == 3 && rename.field.is_some()
+    assert rename.entries.len() == 4 && rename.field.is_some()
 }
 
 test "explorer drops validate kind, ancestor chain, and target geometry" {
@@ -51,21 +51,21 @@ test "explorer drops validate kind, ancestor chain, and target geometry" {
     assert explorer_drop(s, f, 2, x, y, false).is_none()
     assert explorer_drop(s, f, 4, x, y, true).is_none()
     assert explorer_drop(s, f, 1, x, child.y + 10.0, false).is_none()
-    assert explorer_drop(s, f, 3, x, row_hit(f, 2).y + 10.0, false).is_none()
+    let note = row_hit(f, 2)
+    assert explorer_drop(s, f, 3, note.x + 20.0, note.y + 10.0, false).is_none()
     assert explorer_drop(s, f, 3, 0.0, 0.0, true).is_none()
 }
 
-test "only documents offer a copy or another document as a selection destination" {
+test "document menus keep branch actions without move or save a copy" {
     let s = shell_fixture()
     for id in 1..=4 {
         let branch = 0u64
-        let copy = 0u64
         for hit in explorer_menu(s, id) {
             if hit.op == 183 || hit.op == 184 { assert hit.a == id; branch += 1 }
-            if hit.op == 141 { assert hit.a == id; copy += 1 }
+            assert hit.op != 141
+            if id == 2 || id == 3 { assert hit.op != 158 }
         }
         assert branch == if id == 3 { 2 } else { 0 }
-        assert copy == if id == 2 || id == 3 { 1 } else { 0 }
     }
 }
 
@@ -95,7 +95,7 @@ test "the pinned explorer and opposite sidebar keep distinct bounds and independ
     assert within(pin, name.x, name.y) && name.x + name.w <= pin.x + pin.w
 }
 
-test "workspace transfer actions are offered for documents and folders" {
+test "only collections offer workspace transfer actions" {
     let s = shell_fixture()
     for id in 1..=4 {
         let count = 0u64
@@ -104,6 +104,6 @@ test "workspace transfer actions are offered for documents and folders" {
             assert hit.a == id
             count += 1
         }
-        assert count == if id == 4 { 0 } else { 2 }
+        assert count == if id == 1 { 2 } else { 0 }
     }
 }

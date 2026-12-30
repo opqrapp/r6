@@ -3,6 +3,7 @@ namespace outline
 priv struct NameDraft { op: u64, id: u64, name: str }
 
 priv fn import_folder(s: Shell) -> u64 {
+    if s.spaceTree.headerOp == 664 && s.spaceTree.headerID == s.catalog.activeSpace { return 0 }
     let target = if s.files.focused { s.files.lead } else { s.catalog.selected }
     let .Some(i) = entry_index(s.catalog, target) else { return 0 }
     let entry: view Entry = s.catalog.entries[i]
@@ -57,11 +58,11 @@ priv fn transfer_allowed(s: Shell, id: u64) -> bool {
 priv fn private_target(s: Shell, space: u64, id: u64) -> bool {
     if space == s.catalog.activeSpace {
         let .Some(i) = entry_index(s.catalog, id) else { return true }
-        return s.catalog.entries[i].draft || s.catalog.entries[i].personal
+        return s.catalog.entries[i].personal
     }
     let .Some(page) = s.spaceTree.previews.get_view(space) else { return true }
     for item in page.entries {
-        if item.id == id { return item.draft || item.personal }
+        if item.id == id { return item.personal }
     }
     true
 }
@@ -74,22 +75,25 @@ priv fn active_drop(s: Shell, f: ShellFrame, list: Box, x: f64, y: f64, across: 
         if s.field != 0 || shell_hit(f, x, y).is_some() || dock_offset(s, 1) < list_limit(s, 1, list) {
             return .None
         }
+        // Only trailing empty space can act as a root drop. A gap above
+        // another workspace cannot silently redirect to the active one.
+        for hit in f.hits {
+            if hit.op == 664 && hit.rect.y > y { return .None }
+        }
     } else {
         let i = entry_index(s.catalog, id)?
         if !across && s.catalog.entries[i].kind != 2 { return .None }
         target = preview_parent(s.catalog.entries, id)?
         for hit in f.entries {
             if hit.a != id && hit.a != target { continue }
-            let r = hit.rect
-            rect = area(r.x + 5.0, r.y + 1.0, r.w - 10.0, r.h - 2.0)
+            rect = tree_surface(hit.rect)
             if hit.a == target { break }
         }
     }
     if target == 0 {
         for hit in f.hits {
             if hit.op != 664 || hit.a != s.catalog.activeSpace { continue }
-            let r = hit.rect
-            rect = area(r.x + 5.0, r.y + 1.0, r.w - 10.0, r.h - 2.0)
+            rect = tree_surface(hit.rect)
             break
         }
     }

@@ -4,11 +4,13 @@ priv fn focus_tree_row(mut app: Editor, rows: Vec<ListedEntry>, index: u64, flag
     let .Some(node) = tree_target(app.shell, rows[index]) else { return }
     select_tree_target(mut app.shell, node, flags)
     let f = shell_frame(app.shell, app.width, app.height)
-    if list_bounds(f, 1) is .Some(r) { scroll_tree_row(mut app.shell, r, rows.len(), index) }
+    if list_bounds(f, 1) is .Some(r) { scroll_tree_row(mut app.shell, r, rows, index) }
 }
 
 priv fn activate_tree(mut app: Editor, node: TreeTarget, spacebar: bool) -> bool needs { Store, GlyphMeasure } {
-    if tree_disclosure(app.shell, node).is_some() { return invoke(mut app, node.op, node.id, node.space, "") }
+    if (node.op >= 710 && node.op <= 712) || disclosure_op(node.op) != 0 {
+        return invoke(mut app, node.op, node.id, node.space, "")
+    }
     let op = if node.op == 100 { 277u64 } else { node.op }
     if !invoke(mut app, op, node.id, node.space, "") { return false }
     if spacebar { return true }
@@ -32,10 +34,8 @@ priv fn navigate_tree(mut app: Editor, e: Event) -> Option<TreeTarget> {
     if e.op == 3 && node.op != 100 && node.op != 666 { return .None }
     if e.op != 14 { return .Some(node) }
     let child = e.a == 1
-    let open = tree_disclosure(app.shell, node)
-    if child && open.is_none() { return .None }
-    if open is .Some(expanded) && expanded != child {
-        return .Some(node)
+    if (node.op == 664 || rows[at].branch) && tree_disclosure(app.shell, node) is .Some(expanded) && expanded != child {
+        return .Some(TreeTarget { op: disclosure_op(node.op), ..node })
     }
     if tree_relative(rows, at, child) is .Some(index) { focus_tree_row(mut app, rows, index, e.b) }
     .None
@@ -44,7 +44,7 @@ priv fn navigate_tree(mut app: Editor, e: Event) -> Option<TreeTarget> {
 priv fn select_preview_files(mut s: Shell) -> bool {
     let space = s.spaceTree.selectedSpace
     if space == 0 { return false }
-    let ids = preview_order(s, space)
+    let ids = collection_ids(s, space)
     if ids.is_empty() { return false }
     s.spaceTree.anchor = ids[0]
     s.spaceTree.lead = ids[ids.len() - 1]
@@ -54,8 +54,7 @@ priv fn select_preview_files(mut s: Shell) -> bool {
 
 priv fn tree_match(s: Shell, item: ListedEntry, prefix: str) -> bool {
     if item.op == 0 { return std.text.lower(s.catalog.entries[item.index].name).starts_with(prefix) }
-    if item.op == 663 { return std.text.lower(s.catalog.spaces[item.index].group).starts_with(prefix) }
-    if item.op == 664 { return std.text.lower(s.catalog.spaces[item.index].name).starts_with(prefix) }
+    if item.op == 664 { return std.text.lower(space_label(s, item.index)).starts_with(prefix) }
     if item.op == 668 { return false }
     let .Some(page) = s.spaceTree.previews.get_view(item.space) else { return false }
     std.text.lower(page.entries[item.index].name).starts_with(prefix)

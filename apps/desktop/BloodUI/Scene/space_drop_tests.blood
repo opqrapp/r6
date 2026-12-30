@@ -44,7 +44,7 @@ test "a cross-space batch captures the original IDs and the current Option state
     assert app.shell.files.cut == [4] && app.shell.files.items == [2, 3]
 }
 
-test "preview source resolves active files to parents and never becomes an active pane drag" {
+test "preview source targets an active collection and never becomes an active pane drag" {
     let app = space_drag_fixture()
     preview_select(mut app.shell, 12, 3, 0)
     let g = preview_press_fixture(mut app, 3)
@@ -54,7 +54,7 @@ test "preview source resolves active files to parents and never becomes an activ
     assert app.shell.tab_hint.is_none() && app.shell.files.drag.target.is_none()
     assert explorer_drag_event(mut app, list_event(21, tree_row(f, 665, 1))) == .Some(true)
     assert app.shell.files.drag.target.is_none()
-    assert explorer_drag_event(mut app, list_event(21, row_hit(f, 4))) == .Some(true)
+    assert explorer_drag_event(mut app, list_event(21, row_hit(f, 1))) == .Some(true)
     let .Some(h) = app.shell.files.drag.target else { assert false; return }
     assert h.op == 670 && h.a == 11 && h.b == 1 && h.rect.y == row_hit(f, 1).y + 1.0
     app.shell.catalog.entries[2].name = "활성 쪽 변경"
@@ -98,6 +98,7 @@ test "range selection and transfer reveal keep document focus and respect missin
     assert toggle_space_folder(mut app.shell, 12, 1)
     reveal_transferred(mut app.shell, 12)
     assert space_folder_open(app.shell, 12, 1) && current_tab(app.shell) == tab
+    assert app.shell.spaceTree.selectedSpace == 12 && app.shell.spaceTree.selectedItems == [2, 4]
     assert app.shell.catalog.selected == 2 && !app.shell.files.focused
     app.shell.spaceTree.selectedItems.push(999)
     reveal_transferred(mut app.shell, 12)

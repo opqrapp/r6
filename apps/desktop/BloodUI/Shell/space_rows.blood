@@ -3,22 +3,15 @@ namespace outline
 priv fn space_notice(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, x: f64) {
     let space = item.space
     let hit = Hit { rect: r, op: 668, a: space }
-    let label = "빈 워크스페이스"
+    let label = "불러오는 중…"
     let retry = false
-    let color = SECONDARY
-    if space == 0 {
-        label = s.catalog.spaces[item.index].name.clone()
-        hit.b = s.catalog.spaces[item.index].organization
-    } else if space != s.catalog.activeSpace {
-        if s.spaceTree.previews.get_view(space) is .Some(preview) {
-            if !preview.error.is_empty() {
-                retry = true
-                label = preview.error.clone()
-                color = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
-            } else if preview.pending { label = "불러오는 중…" }
-        } else { label = "불러오는 중…" }
+    let color = BROWSE_NOTE
+    if s.spaceTree.previews.get_view(space) is .Some(preview) && !preview.error.is_empty() {
+        retry = true
+        label = preview.error.clone()
+        color = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
     }
-    caption(mut f, area(x + 47.0, r.y, r.x + r.w - x - 53.0, r.h), label, 12.0, color, false, false)
+    caption(mut f, area(x + 25.0, r.y, r.x + r.w - x - 31.0, r.h), label, PANEL_BODY_SIZE, color, false, false)
     // Notices reserve their drop geometry, but only a failure has a keyboard action.
     if !retry { f.hits.push(hit) }
     part(mut f, hit, label, LIST_ITEM, false, retry)
@@ -30,70 +23,157 @@ priv fn space_menu_button(op: u64) -> bool { op >= 679 && op <= 682 }
 
 priv fn space_row_hit(hit: Hit) -> Hit {
     if space_menu_button(hit.op) { return Hit { op: hit.op - 15, ..hit } }
-    hit
+    if hit.op == 672 {
+        if hit.a == 0 { return Hit { rect: hit.rect, op: 664, a: hit.b } }
+        return Hit { op: 665, ..hit }
+    }
+    match hit.op {
+        710 => Hit { op: 664, ..hit }
+        711 => Hit { op: 111, ..hit }
+        712 => Hit { op: 665, ..hit }
+        _ => hit
+    }
 }
 
 priv fn space_has_menu(s: Shell, h: Hit) -> bool {
-    if h.op == 664 { return h.a != s.catalog.activeSpace || can_organize_space(s, h.a) }
+    if h.op == 664 { return h.a == 0 || h.a != s.catalog.activeSpace || can_organize_space(s, h.a) }
     if h.op == 665 { return can_organize_space(s, h.b) }
+    if h.op == 111 || h.op == 100 || h.op == 149 { return true }
     h.op == 666 || h.op == 667
 }
 
-priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, guides: bool) {
-    let indent = std.f64.min(item.depth.to_f64() * 10.0, r.w - 123.0)
-    let x = r.x + indent
-    let op = item.op
+// Keep a distinct, labelled disclosure control for keyboard and VoiceOver.
+priv fn disclosure_op(op: u64) -> u64 {
+    match op {
+        664 => 710
+        111 => 711
+        665 => 712
+        _ => 0
+    }
+}
+
+priv fn disclosure_button(mut f: ShellFrame, hit: Hit, x: f64, label: str, expanded: bool, tint: u64) {
+    let box = area(x, hit.rect.y, 24.0, hit.rect.h)
+    let arrow = if expanded { "chevron.down" } else { "chevron.right" }
+    symbol(mut f, box, arrow, 8.0, tint)
+    let action = Hit { rect: box, op: disclosure_op(hit.op), ..hit }
+    part(mut f, action, if expanded { "$label 접기" } else { "$label 펼치기" }, BUTTON, false, true)
+}
+
+priv fn new_document_button(s: Shell, rect: Box) -> Option<Hit> {
+    let space = s.catalog.activeSpace
+    if s.spaceTree.headerOp == 664 { space = s.spaceTree.headerID }
+    else if s.spaceTree.selectedSpace != 0 { space = s.spaceTree.selectedSpace }
+    if !s.catalog.spaces.is_empty() && !can_organize_space(s, space) { return .None }
+    if space == s.catalog.activeSpace {
+        let parent = import_folder(s)
+        if parent == u64.MAX { return .None }
+        return .Some(Hit { rect, op: 115, a: parent, b: 1 })
+    }
+    if s.spaceTree.selectedSpace != space { return .Some(Hit { rect, op: 671, b: space }) }
+    let .Some(page) = s.spaceTree.previews.get_view(space) else { return .None }
+    if page.pending || !page.error.is_empty() { return .None }
+    let .Some(parent) = preview_parent(page.entries, s.spaceTree.lead) else { return .None }
+    .Some(Hit { rect, op: 671, a: parent, b: space })
+}
+
+priv fn tree_action(mut f: ShellFrame, hit: Hit, icon: str, label: str, tint: u64) {
+    let hover = over_control(f, hit.rect)
+    if hover { fill_shell(mut f, inset_box(hit.rect, 1.0), BROWSE_PICK, 5.0) }
+    symbol(mut f, hit.rect, icon, 12.0, if hover { BROWSE_SELECTED } else { tint })
+    part(mut f, hit, label, BUTTON, false, true)
+}
+
+// Use the same scoped actions as the context menu. A preview's local ID
+// cannot be passed to the active workspace's inline editor.
+priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str, current: bool, focused: bool) -> f64 {
+    let right = h.rect.x + h.rect.w - PANEL_INSET
+    let root = h.op == 664
+    let hover = over_control(f, h.rect)
+    let y = h.rect.y + (h.rect.h - 24.0) * 0.5
+    let add = root || ((h.op == 111 || h.op == 665) && (hover || current || focused))
+    if add && (s.catalog.spaces.is_empty() || can_organize_space(s, space)) {
+        right -= 24.0
+        let active = space == s.catalog.activeSpace
+        let plus = Hit { rect: area(right, y, 24.0, 24.0), op: if active { 116 } else { 672 },
+                         a: if root { 0 } else { h.a }, b: if active { 1 } else { space } }
+        tree_action(mut f, plus, "plus", "$name 아래 새 컬렉션", if current { BROWSE_TINT } else { BROWSE_META })
+    }
+    if (hover || (focused && !current)) && space_has_menu(s, h) {
+        right -= 24.0
+        let op = if h.op == 111 || h.op == 100 || h.op == 149 { 136u64 } else { h.op + 15 }
+        let menu = Hit { rect: area(right, y, 24.0, 24.0), op, a: h.a, b: h.b }
+        tree_action(mut f, menu, "ellipsis", "$name 작업", BROWSE_META)
+    }
+    right - 3.0
+}
+
+priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent: u64) {
+    let x = r.x + PANEL_INSET + collection_indent(item.depth, r.w)
+    if item.op == 668 { space_notice(mut f, s, item, r, x); return }
+    let root = item.op == 664
     let id = item.space
+    let hit = Hit { rect: r, op: item.op, a: id }
+    let name = ""
+    let icon = ""
+    let shared = false
     let selected = false
     let expanded = false
+    let cut = false
     let current = false
-    let icon = ""
-    let label = ""
-    let hit = Hit { rect: r, op, a: id }
-    if op == 668 {
-        explorer_background(mut f, r, indent, false, false, false, guides)
-        space_notice(mut f, s, item, r, x)
-        return
-    }
-    if op == 663 || op == 664 {
-        let space: view ExplorerSpace = s.catalog.spaces[item.index]
-        if op == 663 {
-            hit.a = space.organization
-            label = space.group.clone()
-            icon = if space.personal { "person" } else { "building.2" }
-            expanded = space_group_open(s, hit.a)
-        } else {
-            label = space.name.clone()
-            current = id == s.catalog.activeSpace
-            icon = if space.shared { "person.2" } else if current { "square.3.layers.3d.top.filled" }
-                   else { "square.3.layers.3d" }
-            expanded = space_open(s, id)
-        }
-        selected = s.spaceTree.headerOp == op && s.spaceTree.headerID == hit.a
+    if root {
+        name = space_label(s, item.index)
+        shared = !s.catalog.spaces.is_empty() && s.catalog.spaces[item.index].shared
+        expanded = space_open(s, id)
+        selected = s.spaceTree.headerOp == item.op && s.spaceTree.headerID == id
+    } else if item.op == 0 {
+        let entry: view Entry = s.catalog.entries[item.index]
+        hit.a = entry.id
+        hit.op = if entry.kind == 2 { 111 } else if entry.kind == 1 { 100 } else { 149 }
+        name = entry.name.clone()
+        current = entry.id == displayed_document(s)
+        icon = entry_symbol(entry, current)
+        cut = s.files.cut.contains(entry.id)
+        selected = (s.files.focused && s.files.items.contains(entry.id)) || s.files.locate == entry.id
+        expanded = !s.collapsed.contains(entry.id)
+        f.entries.push(hit)
     } else {
         let .Some(preview) = s.spaceTree.previews.get_view(id) else { return }
         let entry: view Entry = preview.entries[item.index]
         hit.a = entry.id
         hit.b = id
-        label = entry.name.clone()
+        name = entry.name.clone()
         icon = entry_symbol(entry, false)
         selected = s.spaceTree.selectedSpace == id && s.spaceTree.selectedItems.contains(entry.id)
-        if op == 665 { expanded = space_folder_open(s, id, entry.id) }
+        expanded = space_folder_open(s, id, entry.id)
     }
-    explorer_background(mut f, r, indent, false, selected, selected, guides)
-    if op <= 665 {
-        let arrow = if expanded { "chevron.down" } else { "chevron.right" }
-        symbol(mut f, area(x + 4.0, r.y, 17.0, r.h), arrow, 9.0, SECONDARY)
+    let folder = if root { 0u64 } else { hit.a }
+    let focused = selected && s.sidebar != 3
+    let location = id == s.catalog.activeSpace && parent == folder
+    let box = tree_surface(r)
+    if current || focused {
+        fill_shell(mut f, box, BROWSE_PICK, 5.0)
+        if focused && !current { fill_shell(mut f, area(box.x, r.y + 5.0, 2.0, r.h - 10.0), BROWSE_STRIPE, 1.0) }
+    } else if over_control(f, r) { fill_shell(mut f, box, BROWSE_HOVER, 5.0) }
+    let tint = if cut { BROWSE_META } else if current || location { BROWSE_TINT }
+               else if s.theme.contrast { BROWSE_INK } else { BROWSE_META }
+    let ink = if cut { BROWSE_META } else if current { BROWSE_SELECTED } else if location { BROWSE_TINT }
+              else if root || s.theme.contrast { BROWSE_INK } else { BROWSE_NOTE }
+    let private_kind = if hit.op == 111 || hit.op == 665 { "컬렉션" } else { "문서" }
+    let label = if shared { "$name · 공유" } else if icon == "lock" { "$name · 나만의 $private_kind" } else { name.clone() }
+    part(mut f, hit, label, LIST_ITEM, current || focused, true)
+    if root || item.branch { disclosure_button(mut f, hit, x, name, expanded, tint) }
+    let right = tree_actions(mut f, s, hit, id, name, location || current, focused)
+    let text = x + 28.0
+    if !root {
+        symbol(mut f, area(x + 24.0, r.y, 16.0, r.h), icon, 13.0, tint)
+        text = x + 45.0
     }
-    let button = (selected || over_control(f, r)) && space_has_menu(s, hit)
-    let right = r.x + r.w - if button { 30.0 } else { 6.0 }
-    symbol(mut f, area(x + 25.0, r.y, 15.0, r.h), icon, 14.0, if current { INK } else { SECONDARY })
-    caption(mut f, area(x + 47.0, r.y, right - x - 47.0, r.h), label, 13.0, INK, false, false)
-    part(mut f, hit, label, LIST_ITEM, selected, true)
-    if button {
-        let action = Hit { rect: area(right, r.y, 23.0, 22.0), op: op + 15, a: hit.a, b: hit.b }
-        panel_button(mut f, action, "ellipsis", "$label 작업", 14.0)
+    if shared {
+        right = std.f64.min(right - 17.0, text + units(name).to_f64() * PANEL_TITLE_SIZE)
+        symbol(mut f, area(right + 4.0, r.y, 13.0, r.h), "person.2", 12.0, BROWSE_META)
     }
+    caption(mut f, area(text, r.y, right - text, r.h), name, if root { PANEL_TITLE_SIZE } else { PANEL_BODY_SIZE }, ink, root || current, false)
 }
 
 // Resolve a document or attachment to its enclosing folder. If the parent
@@ -102,7 +182,9 @@ priv fn space_drop(s: Shell, f: ShellFrame, x: f64, y: f64) -> Option<Hit> {
     let list = list_bounds(f, 1)?
     if !within(list, x, y) { return .None }
     let hit = space_row_hit(shell_hit(f, x, y)?)
-    if hit.op < 664 || hit.op > 669 || hit.a == 0 { return .None }
+    if hit.op == 116 && hit.a == 0 { hit = Hit { rect: hit.rect, op: 664, a: s.catalog.activeSpace } }
+    if hit.op < 664 || hit.op > 669 { return .None }
+    if hit.a == 0 && (hit.op != 664 || !s.catalog.spaces.is_empty()) { return .None }
     let space = hit.a
     let target = 0u64
     if hit.op == 668 {
@@ -126,7 +208,7 @@ priv fn space_drop(s: Shell, f: ShellFrame, x: f64, y: f64) -> Option<Hit> {
             break
         }
     }
-    let rect = area(r.x + 5.0, r.y + 1.0, r.w - 10.0, r.h - 2.0)
+    let rect = tree_surface(r)
     .Some(Hit { rect, op: 670, a: space, b: target })
 }
 

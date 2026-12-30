@@ -27,7 +27,6 @@ priv fn select_space_header(mut s: Shell, op: u64, id: u64) {
 
 priv fn tree_target(s: Shell, row: ListedEntry) -> Option<TreeTarget> {
     if row.op == 668 { return .None }
-    if row.op == 663 { return .Some(TreeTarget { op: 663, id: s.catalog.spaces[row.index].organization }) }
     if row.op == 664 { return .Some(TreeTarget { op: 664, id: row.space }) }
     if row.op == 0 {
         let item: view Entry = s.catalog.entries[row.index]
@@ -44,9 +43,7 @@ priv fn tree_position(s: Shell, rows: Vec<ListedEntry>) -> Option<u64> {
     for i in 0..rows.len() {
         let row = rows[i]
         if header != 0 {
-            if row.op != header { continue }
-            let id = if header == 663 { s.catalog.spaces[row.index].organization } else { row.space }
-            if id == s.spaceTree.headerID { return .Some(i) }
+            if row.op == header && row.space == s.spaceTree.headerID { return .Some(i) }
         } else if preview != 0 {
             if row.space != preview || row.op < 665 || row.op > 667 { continue }
             if s.spaceTree.previews.get_view(preview) is .Some(page) &&
@@ -91,7 +88,6 @@ priv fn tree_relative(rows: Vec<ListedEntry>, at: u64, child: bool) -> Option<u6
 
 priv fn tree_disclosure(s: Shell, node: TreeTarget) -> Option<bool> {
     match node.op {
-        663 => .Some(space_group_open(s, node.id))
         664 => .Some(space_open(s, node.id))
         665 => .Some(space_folder_open(s, node.space, node.id))
         111 => .Some(!s.collapsed.contains(node.id))
@@ -100,20 +96,19 @@ priv fn tree_disclosure(s: Shell, node: TreeTarget) -> Option<bool> {
 }
 
 priv fn select_tree_target(mut s: Shell, node: TreeTarget, flags: u64) {
-    if node.op == 663 || node.op == 664 { select_space_header(mut s, node.op, node.id) }
+    if node.op == 664 { select_space_header(mut s, node.op, node.id) }
     else if node.space != 0 { preview_select(mut s, node.space, node.id, flags) }
     else { explorer_select(mut s, node.id, flags) }
 }
 
 // Preserve the viewport while extending a range. Only the moving endpoint
 // needs to be visible, regardless of which end is the selection anchor.
-priv fn scroll_tree_row(mut s: Shell, r: Box, total: u64, i: u64) {
-    if r.h < 22.0 || i >= total { return }
-    let count = std.f64.floor(r.h / 22.0).to_u64()
-    let limit = total - std.num.min(total, count)
-    let start = std.num.min(dock_offset(s, 1), limit)
-    if i >= start && i < start + count { return }
-    let offset = if i < start { i } else { i + 1 - count }
+priv fn scroll_tree_row(mut s: Shell, r: Box, rows: Vec<ListedEntry>, i: u64) {
+    if r.h < PANEL_ROW_HEIGHT || i >= rows.len() { return }
+    let available = r.h - tree_padding(r.h)
+    let start = std.num.min(dock_offset(s, 1), tree_limit(rows, r.h))
+    if i >= start && i < list_page_end(rows, start, available) { return }
+    let offset = if i < start { i } else { list_page_start(rows, i + 1, available) }
     s.dock_offsets[1] = offset
     s.explorer_offset = offset
 }

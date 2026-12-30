@@ -2,16 +2,19 @@ namespace outline
 
 test "typed Korean selects visible names across the explorer without opening or editing the active document" {
     let app = space_drag_fixture()
+    app.shell.catalog.entries[1].name = "읽을 자료"
+    app.shell.catalog.entries[2].name = "책"
+    app.shell.spaceTree.previews.insert(12, SpacePreview { entries: app.shell.catalog.entries.clone() })
     explorer_select(mut app.shell, 0, 0)
     type_tree_prefix(mut app, "읽")
-    assert app.shell.files.lead == 3 && app.shell.catalog.selected == 2
+    assert app.shell.files.lead == 1 && app.shell.catalog.selected == 2
     type_tree_prefix(mut app, "을")
-    assert app.shell.files.prefix == "읽을" && app.shell.files.lead == 3
+    assert app.shell.files.prefix == "읽을" && app.shell.files.lead == 1
     app.motion.now = 1200
     type_tree_prefix(mut app, "읽")
-    assert app.shell.spaceTree.selectedSpace == 12 && app.shell.spaceTree.selectedItems == [3]
+    assert app.shell.spaceTree.selectedSpace == 12 && app.shell.spaceTree.selectedItems == [1]
     type_tree_prefix(mut app, "읽")
-    assert app.shell.files.lead == 3 && app.shell.spaceTree.selectedSpace == 0
+    assert app.shell.files.lead == 1 && app.shell.spaceTree.selectedSpace == 0
     assert app.shell.catalog.selected == 2
 }
 
@@ -25,40 +28,42 @@ test "vertical navigation crosses live and preview workspaces, skipping loading 
     let down = tree_key(23, 1, 0)
     explorer_select(mut app.shell, 0, 0)
     assert navigate_tree(mut app, down).is_none()
-    assert app.shell.spaceTree.headerOp == 663 && app.shell.spaceTree.headerID == 8
     assert explorer_scope(app) == 5
-    assert navigate_tree(mut app, down).is_none()
     assert app.shell.spaceTree.headerOp == 664 && app.shell.spaceTree.headerID == 11
     assert navigate_tree(mut app, down).is_none()
     assert app.shell.files.lead == 1 && explorer_scope(app) == 2
-    explorer_select(mut app.shell, 3, 0)
+    for id in [2u64, 4, 3] {
+        assert navigate_tree(mut app, down).is_none() && app.shell.files.lead == id
+    }
     assert navigate_tree(mut app, down).is_none() && app.shell.spaceTree.headerID == 12
     assert navigate_tree(mut app, down).is_none() && app.shell.spaceTree.lead == 1
     assert explorer_scope(app) == 4 && app.shell.spaceTree.headerOp == 0
     assert navigate_tree(mut app, up).is_none() && app.shell.spaceTree.headerID == 12
     let _ = app.shell.spaceTree.previews.remove(12)
-    assert navigate_tree(mut app, down).is_none() && app.shell.spaceTree.headerID == 9
+    assert navigate_tree(mut app, down).is_none() && app.shell.spaceTree.headerID == 13
     assert navigate_tree(mut app, up).is_none() && app.shell.spaceTree.headerID == 12
     assert app.shell.catalog.selected == 2
 }
 
 test "left collapses an open row before moving to its parent and right enters only actual children" {
     let app = space_drag_fixture()
+    app.shell.catalog.entries.push(Entry { id: 5, parent: 1, kind: 2, name: "하위" })
+    app.shell.spaceTree.previews.insert(12, SpacePreview { entries: app.shell.catalog.entries.clone() })
     let left = tree_key(14, 0, 0)
     let right = tree_key(14, 1, 0)
-    explorer_select(mut app.shell, 2, 0)
+    explorer_select(mut app.shell, 5, 0)
     assert navigate_tree(mut app, left).is_none() && app.shell.files.lead == 1
     let .Some(close) = navigate_tree(mut app, left) else { assert false; return }
-    assert close.op == 111 && close.id == 1 && shell_command(mut app.shell, close.op, close.id, 0)
+    assert close.op == 711 && close.id == 1 && shell_command(mut app.shell, 111, close.id, 0)
     assert navigate_tree(mut app, left).is_none() && app.shell.spaceTree.headerID == 11
     assert navigate_tree(mut app, right).is_none() && app.shell.files.lead == 1
     let .Some(open) = navigate_tree(mut app, right) else { assert false; return }
-    assert open.op == 111 && shell_command(mut app.shell, open.op, open.id, 0)
+    assert open.op == 711 && shell_command(mut app.shell, 111, open.id, 0)
     assert navigate_tree(mut app, right).is_none() && app.shell.files.lead == 2
     assert navigate_tree(mut app, right).is_none() && app.shell.files.lead == 2
     preview_select(mut app.shell, 12, 1, 0)
     let .Some(folder) = navigate_tree(mut app, right) else { assert false; return }
-    assert folder.op == 665 && folder.space == 12 && toggle_space_folder(mut app.shell, folder.space, folder.id)
+    assert folder.op == 712 && folder.space == 12 && toggle_space_folder(mut app.shell, folder.space, folder.id)
     assert navigate_tree(mut app, right).is_none() && app.shell.spaceTree.lead == 2
     assert navigate_tree(mut app, left).is_none() && app.shell.spaceTree.lead == 1
     assert toggle_space_folder(mut app.shell, 12, 1)
@@ -87,10 +92,13 @@ test "Return routes folders and attachments while Space only opens documents" {
     let app = space_drag_fixture()
     let enter = tree_key(8, 0, 0)
     let space = tree_key(3, 0, 0)
-    select_space_header(mut app.shell, 663, 8)
+    select_space_header(mut app.shell, 664, 11)
     assert navigate_tree(mut app, space).is_none()
     let .Some(group) = navigate_tree(mut app, enter) else { assert false; return }
-    assert group.op == 663 && group.id == 8
+    assert group.op == 664 && group.id == 11
+    explorer_select(mut app.shell, 1, 0)
+    let .Some(folder) = navigate_tree(mut app, enter) else { assert false; return }
+    assert folder.op == 111 && folder.id == 1
     explorer_select(mut app.shell, 4, 0)
     assert navigate_tree(mut app, space).is_none()
     let .Some(file) = navigate_tree(mut app, enter) else { assert false; return }
@@ -124,12 +132,12 @@ test "preview focus consumes clipboard keys without exposing the active text and
 test "a wheel at the bottom reverses immediately after folding or resizing the explorer" {
     let s = tree_shell_fixture()
     s.dock_offsets[1] = 80
-    let limit = list_limit(s, 1, area(0.0, 0.0, 220.0, 66.0))
+    let limit = list_limit(s, 1, area(0.0, 0.0, 220.0, 93.0))
     assert limit == 5
     assert scroll_tool_range(mut s, 1, limit, false, 1) && dock_offset(s, 1) == 4
     assert scroll_tool_range(mut s, 1, limit, true, 20) && dock_offset(s, 1) == 5
-    assert toggle_space_group(mut s, 8)
-    let next = list_limit(s, 1, area(0.0, 0.0, 220.0, 66.0))
+    assert toggle_space(mut s, 11)
+    let next = list_limit(s, 1, area(0.0, 0.0, 220.0, 93.0))
     assert scroll_tool_range(mut s, 1, next, false, 1) && dock_offset(s, 1) == 0
 }
 
@@ -149,7 +157,10 @@ test "preview ellipsis, secondary click and keyboard use the same workspace-scop
     assert row.op == 667 && row.a == 4 && row.b == 12
     assert focused_tree_menu(mut app) && app.effect == 511
     assert app.payload == std.json.encode(space_item_menu(app.shell, row))
-    let .Some(drop) = space_drop(app.shell, frame, x, y) else { assert false; return }
+    let .Some(button_drop) = space_drop(app.shell, frame, x, y) else { assert false; return }
+    assert button_drop.a == 12 && button_drop.b == 1
+    let parent = tree_row(frame, 665, 1)
+    let .Some(drop) = space_drop(app.shell, frame, parent.x + 55.0, parent.y + 5.0) else { assert false; return }
     assert drop.a == 12 && drop.b == 1
     assert drop.rect.y == tree_row(frame, 665, 1).y + 1.0
     app.shell.catalog.spaces[1].canOrganize = false
@@ -157,4 +168,34 @@ test "preview ellipsis, secondary click and keyboard use the same workspace-scop
     let readonly = shell_frame(app.shell, app.width, app.height)
     for hit in readonly.hits { assert hit.op != 680 }
     assert !focused_tree_menu(mut app)
+}
+
+test "document keys follow tree order and Left returns to the immediate parent" {
+    let app = space_drag_fixture()
+    explorer_select(mut app.shell, 2, 0)
+    type_tree_prefix(mut app, "사")
+    assert app.shell.files.lead == 4 && app.shell.catalog.selected == 2
+    assert navigate_tree(mut app, tree_key(23, 1, 0)).is_none() && app.shell.files.lead == 3
+    assert navigate_tree(mut app, tree_key(23, 0, 0)).is_none() && app.shell.files.lead == 4
+    assert navigate_tree(mut app, tree_key(14, 0, 0)).is_none() && app.shell.files.lead == 1
+    assert toggle_space_folder(mut app.shell, 12, 1)
+    preview_select(mut app.shell, 12, 2, 0)
+    assert navigate_tree(mut app, tree_key(14, 0, 0)).is_none() && app.shell.spaceTree.lead == 1
+    assert app.shell.spaceTree.selectedSpace == 12 && app.shell.catalog.selected == 2
+}
+
+test "clicking a document in a compact tree and moving left focuses the workspace" {
+    provide { GlyphMeasure } {
+        let app = space_drag_fixture()
+        app.width = 680.0
+        let frame = shell_frame(app.shell, app.width, app.height)
+        assert frame.explorer.is_some()
+        let hit = row_hit(frame, 3)
+        let event = list_event(20, hit)
+        assert explorer_press(mut app, frame, event)
+        assert app.shell.files.items == [3] && app.shell.files.lead == 3
+        clear_list_drag(mut app)
+        assert navigate_tree(mut app, tree_key(14, 0, 0)).is_none()
+        assert app.shell.spaceTree.headerID == 11 && space_open(app.shell, 11)
+    }
 }

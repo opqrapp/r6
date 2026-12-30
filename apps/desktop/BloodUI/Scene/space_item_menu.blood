@@ -23,8 +23,8 @@ priv fn space_item_menu(s: Shell, h: Hit) -> Vec<SidebarItem> {
     } else if h.op != 665 { return items }
     if !can_organize_space(s, space) { return items }
     if root || h.op == 665 {
-        items.push(SidebarItem { title: "새 문서…", symbol: "square.and.pencil", op: 671, a: id, b: space })
-        items.push(SidebarItem { title: "새 폴더…", symbol: "folder.badge.plus", op: 672, a: id, b: space })
+        items.push(SidebarItem { title: "새 문서", symbol: "square.and.pencil", op: 671, a: id, b: space })
+        items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: 672, a: id, b: space })
         items.push(SidebarItem { title: "파일 추가…", symbol: "plus.rectangle.on.folder", op: 673, a: id, b: space })
         items.push(SidebarItem { title: "문서 가져오기…", symbol: "square.and.arrow.down", op: 674, a: id, b: space })
     } else if h.op == 667 {
@@ -33,7 +33,9 @@ priv fn space_item_menu(s: Shell, h: Hit) -> Vec<SidebarItem> {
     if !root {
         items.push(SidebarItem {})
         items.push(SidebarItem { title: "이름 변경…", symbol: "pencil", op: 676, a: id, b: space })
-        items.push(SidebarItem { title: "이동…", symbol: "folder", op: 677, a: id, b: space })
+        if h.op != 666 {
+            items.push(SidebarItem { title: "이동…", symbol: "folder", op: 677, a: id, b: space })
+        }
     }
     items
 }
@@ -41,7 +43,7 @@ priv fn space_item_menu(s: Shell, h: Hit) -> Vec<SidebarItem> {
 priv fn space_menu_at(mut app: Editor, h: Hit) -> bool {
     if h.op == 663 || h.op == 668 { return false }
     if h.op == 664 && h.a == app.shell.catalog.activeSpace {
-        if !can_organize_space(app.shell, h.a) { return false }
+        if !app.shell.catalog.spaces.is_empty() && !can_organize_space(app.shell, h.a) { return false }
         clear_preview_selection(mut app.shell)
         return open_explorer_menu(mut app, 0)
     }
@@ -60,7 +62,7 @@ priv fn valid_space_action(op: u64, id: u64, kind: u64) -> bool {
     if op >= 671 && op <= 674 { return id == 0 || kind == 2 }
     if id == 0 { return false }
     if op == 675 { return kind == 3 }
-    (op == 676 || op == 677) && kind >= 1 && kind <= 3
+    (op == 676 || (op == 677 && kind != 1)) && kind >= 1 && kind <= 3
 }
 
 priv fn request_space_action(mut app: Editor, op: u64, id: u64, space: u64) -> bool needs { Store } {
@@ -91,16 +93,19 @@ priv fn resume_space_action(mut app: Editor, id: u64) -> bool needs { Store } {
         kind = app.shell.catalog.entries[i].kind
     }
     if !valid_space_action(op, id, kind) { return false }
-    if id != 0 { let _ = reveal_document(mut app.shell, id) }
+    if id != 0 {
+        let _ = reveal_document(mut app.shell, id)
+    }
     explorer_select(mut app.shell, id, 0)
     if op == 673 || op == 674 || op == 675 {
         let action = if op == 673 { 144u64 } else if op == 674 { 142u64 } else { 626u64 }
         return set_effect(mut app, action, std.text.show(id))
     }
+    if op == 671 { return create_numbered_document(mut app, id) }
     if op == 677 {
         start_prompt(mut app.shell, 158, id, prompt_title(158), "")
     } else {
-        let action = if op == 671 { 115u64 } else if op == 672 { 116u64 } else { 117u64 }
+        let action = if op == 672 { 116u64 } else { 117u64 }
         if !shell_action(mut app, action, id, 1) { return false }
     }
     app.docs[0].input = field_input(app.shell.query)

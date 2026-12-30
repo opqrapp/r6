@@ -25,7 +25,10 @@ priv fn reset_previews(mut app: Editor, next: Catalog) needs { Store } {
 }
 
 priv fn reset_space_tree(mut s: Shell, account: bool) {
-    if account { s.spaceTree = SpaceTree {}; return }
+    if account {
+        s.spaceTree = SpaceTree {}
+        return
+    }
     s.spaceTree.previews = Map.new<u64, SpacePreview>()
     clear_preview_selection(mut s)
 }
@@ -55,7 +58,7 @@ priv fn poll_space_previews(mut app: Editor) -> bool needs { Store } {
     let closed = Vec.new<u64>()
     for item in app.shell.catalog.spaces {
         if item.id == 0 || item.id == app.shell.catalog.activeSpace { continue }
-        let visible = space_open(app.shell, item.id) && space_group_open(app.shell, item.organization)
+        let visible = space_open(app.shell, item.id)
         if !visible {
             if app.shell.spaceTree.previews.get_view(item.id).is_some() { closed.push(item.id) }
         } else { spaces.push(item.id) }
@@ -124,10 +127,8 @@ priv fn transferred_items(mut app: Editor, source: u64, space: u64, ids: Vec<u64
     if !reveal_space(mut app.shell, space) { return }
     let first = ids[0]
     if space == app.shell.catalog.activeSpace {
-        let .Some(i) = entry_index(app.shell.catalog, first) else { return }
-        let parent = app.shell.catalog.entries[i].parent
-        clear_preview_selection(mut app.shell)
-        reveal_parent(mut app.shell, parent)
+        if entry_index(app.shell.catalog, first).is_none() { return }
+        reveal_tree_item(mut app, first)
         app.shell.files = ExplorerSelection { focused: true, items: ids.clone(), anchor: first, lead: first }
         return
     }

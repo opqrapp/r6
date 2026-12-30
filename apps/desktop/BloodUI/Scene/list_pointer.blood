@@ -3,14 +3,15 @@ namespace outline
 // Scrolling must stop at the last full row, even if the saved offset is
 // larger after collapsing a folder or resizing a stacked sidebar.
 priv fn list_limit(s: Shell, mode: u64, r: Box) -> u64 {
-    let total = if mode == 1 { space_tree_count(s) } else { s.pins.len() }
-    let visible = std.f64.floor(r.h / 22.0).to_u64()
+    if mode == 1 { return tree_limit(space_rows(s), r.h) }
+    let total = s.pins.len()
+    let visible = std.f64.floor(r.h / PANEL_ROW_HEIGHT).to_u64()
     total - std.num.min(total, visible)
 }
 
 priv fn list_edge(s: Shell, frame: ShellFrame, mode: u64, x: f64, y: f64) -> u64 {
     let .Some(r) = list_bounds(frame, mode) else { return 0 }
-    if !within(r, x, y) || r.h < 22.0 { return 0 }
+    if !within(r, x, y) || r.h < PANEL_ROW_HEIGHT { return 0 }
     let band = std.f64.min(20.0, r.h * 0.35)
     let up = y < r.y + band
     if !up && y < r.y + r.h - band { return 0 }
@@ -24,7 +25,8 @@ priv fn list_indicator(mut app: Editor, g: Hit, e: Event) {
     let mode = app.shell.files.drag.mode
     // Pane previews only need the split geometry, never the catalog tree.
     let body = pane_bounds(app.shell, app.width, app.height)
-    let pane = within(body, e.x, e.y) || e.y < body.y
+    // The first right-hand collection can begin above the editor's top.
+    let pane = within(Box { y: 0.0, h: body.y + body.h, ..body }, e.x, e.y)
     let frame = if pane { ShellFrame {} } else { shell_frame(app.shell, app.width, app.height) }
     let copy = (e.b & 2) != 0 && mode == 1
     let edge = list_edge(app.shell, frame, mode, e.x, e.y)
@@ -170,12 +172,15 @@ priv fn list_release(mut app: Editor, g: Hit, e: Event) -> bool needs { Store, G
         if g.op >= 665 && g.op <= 667 { preview_select(mut app.shell, g.b, g.a, 0) }
         if (g.op == 149 || g.op == 667) && e.a < 2 { return true }
         if (g.op == 111 || g.op == 665) && e.a >= 2 { return true }
-        if g.op == 666 && e.a >= 2 {
+        if (g.op == 100 || g.op == 666) && e.a < 2 {
+            return activate_tree(mut app, TreeTarget { op: g.op, id: g.a, space: g.b }, false)
+        }
+        if g.op == 666 {
             let ok = invoke(mut app, g.op, g.a, g.b, "")
             if ok && app.panel_pending { app.opening_preview = false }
             return ok
         }
-        if g.op == 100 { return invoke(mut app, 277, g.a, flag(e.a >= 2), "") }
+        if g.op == 100 { return invoke(mut app, 277, g.a, 1, "") }
         return invoke(mut app, g.op, g.a, g.b, "")
     }
     // Re-evaluate both the target and Option at release, before restoring

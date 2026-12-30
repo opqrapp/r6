@@ -33,14 +33,6 @@ priv fn space_panel(mut app: Editor, op: u64, space: u64, data: str) -> bool nee
 priv fn space_command(mut app: Editor, op: u64, a: u64, b: u64) -> bool needs { Store } {
     if a == 0 || app.shell.file || app.shell.catalog.spaces.is_empty() { return false }
     if app.shell.field != 0 { blur_field(mut app.shell) }
-    if op == 663 || op == 664 {
-        let changed = if op == 663 { toggle_space_group(mut app.shell, a) } else { toggle_space(mut app.shell, a) }
-        if changed {
-            select_space_header(mut app.shell, op, a)
-            let _ = poll_space_previews(mut app)
-        }
-        return changed
-    }
     if op == 668 {
         let .Some(page) = app.shell.spaceTree.previews.get_view(a) else { return false }
         if page.error.is_empty() { return false }
@@ -53,7 +45,6 @@ priv fn space_command(mut app: Editor, op: u64, a: u64, b: u64) -> bool needs { 
         return false
     }
     if !preview_order(app.shell, b).contains(a) { return false }
-    if op == 665 { return toggle_space_folder(mut app.shell, b, a) }
     if op != 666 && op != 667 { return false }
     space_panel(mut app, 254, b, std.text.show(a))
 }
@@ -66,7 +57,7 @@ priv fn preview_select(mut s: Shell, space: u64, id: u64, flags: u64) {
     let add = (flags & 4) != 0
     if !add { s.spaceTree.selectedItems.clear() }
     if (flags & 1) != 0 && s.spaceTree.anchor != 0 {
-        let order = preview_order(s, space)
+        let order = collection_ids(s, space)
         let anchor = order.len()
         let end = order.len()
         for i in 0..order.len() {

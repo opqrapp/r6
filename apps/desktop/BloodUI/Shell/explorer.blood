@@ -1,7 +1,7 @@
 namespace outline
 
 @derive(Copy)
-priv struct ListedEntry { index: u64, depth: u64, op: u64 = 0, space: u64 = 0 }
+priv struct ListedEntry { index: u64, depth: u64, op: u64 = 0, space: u64 = 0, branch: bool = false }
 
 priv fn listed_entries(s: Shell) -> Vec<ListedEntry> {
     catalog_order(s, s.sidebar == 2)
@@ -57,8 +57,8 @@ priv fn entry_order(entries: Vec<Entry>, folds: Vec<u64>, closed_by_default: boo
         let sibling = siblings[item.index]
         if sibling != n { stack.push(ListedEntry { index: sibling, depth: item.depth }) }
         let id = entries[item.index].id
-        order.push(item)
-        if id == 0 || toggled.contains(id) != closed_by_default { continue }
+        order.push(ListedEntry { branch: entries[item.index].kind == 2 && heads.lookup(id).is_some(), ..item })
+        if id == 0 || entries[item.index].kind != 2 || toggled.contains(id) != closed_by_default { continue }
         if heads.remove(id) is .Some(index) {
             stack.push(ListedEntry { index, depth: item.depth + 1 })
         }
@@ -74,7 +74,8 @@ priv fn displayed_document(s: Shell) -> u64 {
 }
 
 priv fn entry_symbol(entry: Entry, current: bool) -> str {
-    if entry.kind == 2 { return "folder" }
+    if entry.personal { return "lock" }
+    if entry.kind == 2 { return "rectangle.stack" }
     if entry.kind == 1 { return if current { "doc.text.fill" } else { "doc.text" } }
     let name = entry.name
     if name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".jpeg") || name.ends_with(".heic") { return "photo" }
@@ -82,71 +83,45 @@ priv fn entry_symbol(entry: Entry, current: bool) -> str {
     "doc"
 }
 
-// SidebarRowView keeps the open document filled while keyboard targets
-// get their own outlines. Guides run through adjacent rows at each depth.
-priv fn explorer_background(mut f: ShellFrame, rect: Box, indent: f64, current: bool,
-                            selected: bool, focused: bool, guides: bool) {
-    let box = area(rect.x + 5.0, rect.y + 1.0, rect.w - 10.0, rect.h - 2.0)
-    let stroke = selected && (focused || !current)
-    if stroke { fill_shell(mut f, box, if focused { ACCENT } else { MUTED }, 5.0) }
-    let inner = if stroke { inset_box(box, 1.0) } else { box }
-    let radius = if stroke { 4.0 } else { 5.0 }
-    if current || stroke { fill_shell(mut f, inner, if current { ROW_SELECTION } else { SIDEBAR }, radius) }
-    if !current && over_control(f, rect) {
-        f.draws.push(Draw { rect: inner, radius, color: INK, opacity: 0.06 })
-    }
-    if !guides { return }
-    let x = rect.x + 13.0
-    let end = x + indent
-    while x < end {
-        fill_shell(mut f, area(x, rect.y, 1.0, rect.h), BORDER, 0.0)
-        x += 10.0
-    }
+priv fn displayed_collection(s: Shell) -> u64 {
+    let .Some(i) = entry_index(s.catalog, displayed_document(s)) else { return u64.MAX }
+    s.catalog.entries[i].parent
 }
 
-priv fn entry_row(mut f: ShellFrame, s: Shell, item: ListedEntry, rect: Box, guides: bool) {
+// The legacy favorite list can contain individual documents. Keep its
+// commands and hit geometry separate from collection navigation.
+priv fn favorite_entry(mut f: ShellFrame, s: Shell, item: ListedEntry, rect: Box) {
     let entry: view Entry = s.catalog.entries[item.index]
-    let folder = entry.kind == 2
     let current = entry.id == displayed_document(s)
-    let selected = if s.field == 112 && s.find.peek.is_some() { current }
-                   else if space_tree_focused(s) { false }
-                   else if s.files.focused { s.files.items.contains(entry.id) }
-                   else if s.files.locate != 0 { s.files.locate == entry.id }
-                   else { current }
-    let indent = std.f64.min(item.depth.to_f64() * 10.0, rect.w - 123.0)
-    explorer_background(mut f, rect, indent, current, selected, s.files.focused, guides)
+    let selected = if s.files.focused { s.files.items.contains(entry.id) } else { current }
+    document_card(mut f, rect, selected || current, false)
     let cut = s.files.cut.contains(entry.id)
-    let color = if cut { MUTED } else { INK }
-    let x = rect.x + indent
-    if folder {
-        let arrow = if s.collapsed.contains(entry.id) { "chevron.right" } else { "chevron.down" }
-        symbol(mut f, area(x + 4.0, rect.y, 17.0, rect.h), arrow, 9.0, SECONDARY)
-    }
-    let icon = entry_symbol(entry, current)
-    let tint = if cut { MUTED } else if current { INK } else { SECONDARY }
-    symbol(mut f, area(x + 25.0, rect.y, 15.0, rect.h), icon, 14.0, tint)
+    let ink = if cut { BROWSE_META } else if current { BROWSE_SELECTED } else { BROWSE_INK }
+    let icon = area(rect.x + PANEL_TEXT_X, rect.y, 16.0, rect.h)
+    symbol(mut f, icon, entry_symbol(entry, current), 14.0, if current { BROWSE_TINT } else { BROWSE_NOTE })
     let menu = over_control(f, rect) || (s.files.focused && selected)
-    let right = rect.x + rect.w - if menu { 30.0 } else { 6.0 }
-    caption(mut f, area(x + 47.0, rect.y, right - x - 47.0, rect.h), entry.name, 13.0, color, current, false)
-    let op = if folder { 111u64 } else if entry.kind == 3 { 149u64 } else { 100u64 }
+    let right = rect.x + rect.w - if menu { 30.0 } else { PANEL_TEXT_X }
+    let x = icon.x + 22.0
+    caption(mut f, area(x, rect.y, right - x, rect.h), entry.name, PANEL_TITLE_SIZE, ink, current, false)
+    let op = if entry.kind == 2 { 111u64 } else if entry.kind == 3 { 149u64 } else { 100u64 }
     let hit = Hit { rect, op, a: entry.id }
-    part(mut f, hit, entry.name, LIST_ITEM, selected, true)
+    part(mut f, hit, entry.name, LIST_ITEM, selected || current, true)
     f.entries.push(hit)
     if menu {
-        let button = area(right, rect.y, 23.0, 22.0)
+        let button = area(right, rect.y, 23.0, rect.h)
         panel_button(mut f, Hit { rect: button, op: 136, a: entry.id }, "ellipsis", "작업", 14.0)
     }
 }
 
 priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
-    if mode == 2 && !s.pins.is_empty() && (s.field < 115 || s.field > 117) {
+    if mode == 2 && !s.pins.is_empty() && (!editing_name(s) || s.rename.is_some()) {
         pin_list(mut f, s, r)
         return
     }
     let order = if mode == 1 { space_rows(s) } else { catalog_order(s, true) }
     let total = order.len()
     let owner = mode == 1 || !tool_visible(s, 1)
-    let editing = owner && editing_name(s)
+    let editing = owner && editing_name(s) && s.rename.is_none()
     let id = if editing { s.target } else { 0 }
     let at = for i in 0..order.len() {
         if !editing { break order.len() }
@@ -154,21 +129,21 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
         if order[i].op == 0 && s.catalog.entries[order[i].index].id == id { break i }
     } else { order.len() }
     let height = if s.name_error.is_empty() { 28.0 } else { 48.0 }
-    let padding = if editing { height - 22.0 } else { 0.0 }
-    let available = std.f64.floor(std.f64.max(0.0, r.h - padding) / 22.0).to_u64()
-    let extra = flag(editing && s.field != 117)
-    if available < extra {
-        if editing { inline_name(mut f, s, r.x, r.y, r.w) }
-        return
-    }
-    let count = std.num.min(total, available - extra)
-    let offset = dock_offset(s, mode)
-    let start = std.num.min(offset, total - count)
-    if at < order.len() && count > 0 {
+    let padding = if mode == 1 { tree_padding(r.h) } else { 0.0 }
+    if editing { padding = std.f64.min(padding, std.f64.max(0.0, r.h - height)) }
+    let replace = s.field == 117 && at < total
+    let reserve = if !editing { 0.0 } else if replace { height - PANEL_ROW_HEIGHT } else { height }
+    let available = std.f64.max(0.0, r.h - padding - reserve)
+    let limit = list_page_start(order, total, available)
+    if mode == 2 { f.panel_limits[mode] = limit }
+    let start = std.num.min(dock_offset(s, mode), limit)
+    if at < total {
         start = std.num.min(start, at)
-        if start + count <= at { start = at + 1 - count }
+        start = std.num.max(start, list_page_start(order, at + 1, available))
     }
-    let y = r.y
+    let end = list_page_end(order, start, available)
+    let count = end - start
+    let y = r.y + padding
     let x = r.x
     let w = r.w
     if editing && (at == order.len() || count == 0) {
@@ -176,24 +151,25 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
         y += height
     } else if total == 0 {
         if mode == 2 {
-            caption(mut f, area(r.x + 12.0, r.y + 3.0, r.w - 24.0, 22.0), "＋로 현재 항목을 추가하세요", 12.0, SECONDARY, false, false)
-        } else { side_hint(mut f, r, "문서가 없습니다") }
+            side_hint(mut f, r, "＋로 현재 항목을 추가하세요")
+        } else { side_hint(mut f, r, "워크스페이스가 없습니다") }
         return
     }
-    let guides = s.files.focused || space_tree_focused(s) || over_control(f, r)
-    for i in start..start + count {
+    let parent = displayed_collection(s)
+    for i in start..end {
         let item = order[i]
+        if i != start { y += space_gap(item) }
         if i != at || s.field != 117 {
-            let rect = area(x, y, w, 22.0)
-            if item.op == 0 { entry_row(mut f, s, item, rect, guides) }
-            else { space_row(mut f, s, item, rect, guides) }
-            y += 22.0
+            let rect = area(x, y, w, PANEL_ROW_HEIGHT)
+            if mode == 1 { space_row(mut f, s, item, rect, parent) }
+            else { favorite_entry(mut f, s, item, rect) }
+            y += PANEL_ROW_HEIGHT
         }
         if editing && i == at {
             let depth = if s.field == 117 { item.depth } else { item.depth + 1 }
-            let indent = std.f64.min(depth.to_f64() * 10.0, w - 123.0)
+            let indent = if mode == 1 { PANEL_INSET + collection_indent(depth, w) } else { 0.0 }
             if s.field == 117 {
-                fill_shell(mut f, area(x + 5.0, y + 1.0, w - 10.0, 26.0), ROW_SELECTION, 5.0)
+                fill_shell(mut f, tree_surface(area(x, y, w, 28.0)), BROWSE_PICK, 5.0)
             }
             inline_name(mut f, s, x + indent, y, w - indent)
             y += height

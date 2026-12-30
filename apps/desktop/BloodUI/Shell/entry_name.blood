@@ -27,8 +27,8 @@ priv fn name_action(mut f: ShellFrame, r: Box, save: bool, enabled: bool) {
 priv fn inline_name(mut f: ShellFrame, s: Shell, x: f64, y: f64, width: f64) {
     let folder = s.field == 116
     let rename = s.field == 117
-    let hint = if rename { "이름 변경" } else if folder { "폴더 이름" } else { "문서 이름" }
-    let icon = if rename { "pencil" } else if folder { "folder" } else { "doc.text" }
+    let hint = if rename { "이름 변경" } else if folder { "컬렉션 이름" } else { "문서 이름" }
+    let icon = if rename { "pencil" } else if folder { "rectangle.stack" } else { "doc.text" }
     let left: f64 = if width >= 181.0 { 45.0 } else { 25.0 }
     if left == 45.0 { symbol(mut f, area(x + 26.0, y + 6.0, 16.0, 16.0), icon, 14.0, SECONDARY) }
     let rect = area(x + left, y + 2.0, width - left - 51.0, 24.0)
@@ -44,4 +44,50 @@ priv fn inline_name(mut f: ShellFrame, s: Shell, x: f64, y: f64, width: f64) {
         let red = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
         caption(mut f, area(x + 25.0, y + 28.0, width - 31.0, 20.0), s.name_error, 11.0, red, false, false)
     }
+}
+
+priv struct DocumentRename { space: u64, original: str }
+
+priv fn can_rename_document(s: Shell) -> bool {
+    s.catalog.spaces.is_empty() || can_organize_space(s, s.catalog.activeSpace)
+}
+
+priv fn valid_document_rename(s: Shell) -> bool {
+    let .Some(edit) = s.rename else { return false }
+    if edit.space != s.catalog.activeSpace || !can_rename_document(s) { return false }
+    let .Some(i) = entry_index(s.catalog, s.target) else { return false }
+    let entry: view Entry = s.catalog.entries[i]
+    entry.kind == 1 && entry.parent != u64.MAX && entry.name == edit.original
+}
+
+// The shortcut can also target an open tab when its collection is hidden.
+priv fn rename_anchor(f: ShellFrame, s: Shell, width: f64) -> Box {
+    for hit in f.entries {
+        if hit.a == s.target { return hit.rect }
+    }
+    let tab = local_tab(s, s.target)
+    for hit in f.hits {
+        if hit.op == 126 && hit.a == tab { return hit.rect }
+    }
+    area(width * 0.5 - 150.0, 40.0, 300.0, 0.0)
+}
+
+priv fn draw_document_rename(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
+    let anchor = rename_anchor(f, s, width)
+    let w = std.f64.clamp(anchor.w - 12.0, 272.0, 336.0)
+    let h = if s.name_error.is_empty() { 66.0 } else { 88.0 }
+    let x = std.f64.clamp(anchor.x + 6.0, 8.0, width - w - 8.0)
+    let y = anchor.y + anchor.h + 2.0
+    if y + h > height - 8.0 { y = std.f64.max(8.0, anchor.y - h - 2.0) }
+    let box = area(x, y, w, h)
+    f.rename_box = .Some(box)
+    f.parts.clear()
+    f.hits.clear()
+    f.group = 4
+    let first = f.draws.len()
+    popover_surface(mut f, box, 10.0)
+    caption(mut f, area(x + 12.0, y + 5.0, w - 24.0, 20.0), "문서 이름 변경", 13.0, INK, true, false)
+    inline_name(mut f, s, x, y + 27.0, w - 4.0)
+    show_focus(mut f, s.controls)
+    for i in first..f.draws.len() { f.draws[i].floating = true }
 }

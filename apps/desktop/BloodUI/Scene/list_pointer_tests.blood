@@ -104,8 +104,8 @@ test "list scrolling is rate limited and clamps to the last full page" {
     app.ready = true
     app.height = 380.0
     app.shell = shell_fixture()
-    for id in 5u64..31 { app.shell.catalog.entries.push(Entry { id, parent: 0, kind: 1, name: "$id" }) }
-    let _ = press_file(mut app, 3)
+    for id in 5u64..31 { app.shell.catalog.entries.push(Entry { id, parent: 0, kind: 2, name: "$id" }) }
+    let _ = press_file(mut app, 2)
     let f = shell_frame(app.shell, app.width, app.height)
     let .Some(r) = list_bounds(f, 1) else { assert false; return }
     let edge = Event { y: r.y + r.h - 2.0, ..list_event(21, r) }
@@ -140,4 +140,20 @@ test "favorite drag can append in empty list space and cancellation retains orde
     assert drop.op == 610 && drop.a == 42 && drop.b == 3 && drop.rect.h == 2.0
     assert explorer_drag_event(mut app, Event { op: 5, ..gap }) == .Some(true)
     assert app.shell.pins[0].b == 42 && app.grip.is_none()
+}
+
+test "the top edge of the mirrored workspace accepts a drop above the editor" {
+    let app = empty_editor()
+    app.ready = true
+    app.shell = shell_fixture()
+    app.shell.left = false
+    let g = press_file(mut app, 2)
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let root = tree_row(frame, 664, 0)
+    let hover = Event { y: root.y + 1.0, ..list_event(21, root) }
+    assert hover.y < pane_bounds(app.shell, app.width, app.height).y
+    list_indicator(mut app, g, hover)
+    let .Some(target) = app.shell.files.drag.target else { assert false; return }
+    assert target.op == 137 && target.a == 2 && target.b == 0
+    assert target.rect.y == root.y + 1.0 && target.rect.h == 24.0
 }

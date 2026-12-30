@@ -1,0 +1,48 @@
+namespace outline
+
+priv const SPACE_GAP: f64 = 10.0
+
+priv fn tree_surface(r: Box) -> Box {
+    area(r.x + PANEL_INSET, r.y + 1.0, r.w - 2.0 * PANEL_INSET, r.h - 2.0)
+}
+
+priv fn collection_indent(depth: u64, width: f64) -> f64 {
+    let nested = depth - std.num.min(depth, 1u64)
+    std.f64.min(nested.to_f64() * 14.0, std.f64.max(0.0, width - 149.0))
+}
+
+priv fn tree_padding(height: f64) -> f64 {
+    std.f64.clamp(height - PANEL_ROW_HEIGHT, 0.0, PANEL_INSET)
+}
+
+priv fn space_gap(row: ListedEntry) -> f64 {
+    if row.op == 664 { SPACE_GAP } else { 0.0 }
+}
+
+// Offsets count real rows. A workspace gap is never a selectable row,
+// and disappears when the workspace is the first visible item.
+priv fn list_page_start(rows: Vec<ListedEntry>, end: u64, available: f64) -> u64 {
+    let limit = end
+    let remaining = available
+    while limit > 0 && remaining >= PANEL_ROW_HEIGHT {
+        limit -= 1
+        remaining -= PANEL_ROW_HEIGHT + space_gap(rows[limit])
+    }
+    limit
+}
+
+priv fn list_page_end(rows: Vec<ListedEntry>, start: u64, available: f64) -> u64 {
+    let end = start
+    let remaining = available
+    while end < rows.len() {
+        let height = PANEL_ROW_HEIGHT + if end == start { 0.0 } else { space_gap(rows[end]) }
+        if remaining < height { break }
+        remaining -= height
+        end += 1
+    }
+    end
+}
+
+priv fn tree_limit(rows: Vec<ListedEntry>, height: f64) -> u64 {
+    list_page_start(rows, rows.len(), height - tree_padding(height))
+}
