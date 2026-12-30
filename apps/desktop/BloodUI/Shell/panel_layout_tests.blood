@@ -26,7 +26,7 @@ test "space and search panels leave the entire middle column for writing" {
     let body = pane_bounds(s, 1360.0, 860.0)
     assert tree.x + tree.w == body.x && body.x + body.w == search.x
     let dismiss = tree_row(frame, 109, 3)
-    assert dismiss.y == search.y + 4.0
+    assert dismiss.y + dismiss.h * 0.5 == search.y + TITLE_BAR_HEIGHT * 0.5
     let row = tree_row(frame, 510, 0)
     assert row.h == DOCUMENT_ROW_HEIGHT
     assert_panel_line(frame, row, "오늘 할 일", document_title_box(row), PANEL_TITLE_SIZE)

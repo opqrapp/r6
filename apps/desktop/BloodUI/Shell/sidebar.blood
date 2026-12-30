@@ -42,8 +42,9 @@ priv fn side_count(s: Shell) -> u64 {
 }
 
 priv fn side_header(mut f: ShellFrame, s: Shell, r: Box, mode: u64) -> f64 {
-    dock_title(mut f, s, mode, r)
-    let y = r.y + PANEL_HEADER_HEIGHT
+    let header = Box { h: panel_header_height(r.y), ..r }
+    dock_title(mut f, s, mode, header)
+    let y = r.y + header.h
     if mode == 3 { return find_header(mut f, s, r, y) }
     if mode == 11 && s.field == 113 {
         search_field(mut f, area(r.x + 12.0, y, r.w - 24.0, 36.0), true, "")

@@ -27,6 +27,14 @@ test "right dock shares a single strip with its tab, pane tools and account butt
     assert account.op == 284 && account.rect.x + account.rect.w <= body.w
     let .Some(panel) = shell_hit(frame, 1098.0, 12.0) else { assert false; return }
     assert panel.op == 109 && panel.a == 1 && panel.b == 2
+    let .Some(tree) = frame.tree_body else { assert false; return }
+    assert tree.y == strip.y + strip.h
+    let centered = for d in frame.draws {
+        if d.text == "공간" && d.clip is .Some(box) {
+            break box.y + box.h * 0.5 == strip.y + strip.h * 0.5
+        }
+    } else { false }
+    assert centered
     let popup = account_bounds(s, body)
     assert popup.x + popup.w < body.w && popup.x + popup.w > account.rect.x
     let title = for d in frame.draws {

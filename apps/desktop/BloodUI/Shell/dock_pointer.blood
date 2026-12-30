@@ -45,7 +45,7 @@ priv fn dock_drop(s: Shell, f: ShellFrame, width: f64, height: f64, mode: u64, x
         if ratio > 0.32 && ratio < 0.68 { break }
         let parts = shown_tools(s, other)
         let extra = if part_index(parts, mode).is_none() { tool_minimum(mode) + 7.0 } else { 0.0 }
-        if stack_minimum(parts) + extra > body.h { return .None }
+        if stack_minimum(parts, body) + extra > body.h { return .None }
         let above = ratio <= 0.32
         let half = rect.h * 0.5
         let preview = area(rect.x, if above { rect.y } else { rect.y + half }, rect.w, half)
@@ -108,7 +108,8 @@ priv fn resize_group(mut stack: ToolStack, f: ShellFrame, grip: Hit, y: f64) -> 
         total += rect.h
     }
     let both = parts[first].weight + parts[first + 1].weight
-    let above = std.f64.clamp(y - top - 3.5, tool_minimum(grip.a), both - tool_minimum(grip.b))
+    let minimum = tool_minimum(grip.a) + panel_header_height(top) - PANEL_HEADER_HEIGHT
+    let above = std.f64.clamp(y - top - 3.5, minimum, both - tool_minimum(grip.b))
     parts[first].weight = above
     parts[first + 1].weight = both - above
     for p in mut parts { p.weight /= total }

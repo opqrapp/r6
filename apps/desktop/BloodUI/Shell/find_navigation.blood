@@ -38,7 +38,7 @@ priv fn wheel_find(mut app: Editor, e: Event, rect: Box) -> bool needs { Store, 
     if app.docs[0].input.mark.is_some() || e.y == 0.0 { return false }
     let docs = document_search(app.shell.find, rect)
     let step = if docs { DOCUMENT_ROW_HEIGHT } else { PANEL_DETAIL_HEIGHT }
-    let header = PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
+    let header = panel_header_height(rect.y) + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
     let extra = if find_filters(app.shell.find.options).is_empty() { 0.0 } else { FIND_TOOL_HEIGHT }
     let notice = !app.shell.find.notice.is_empty() || app.shell.find.pending
     let top = rect.y + header + extra + if notice { PANEL_ROW_HEIGHT } else { 0.0 }
