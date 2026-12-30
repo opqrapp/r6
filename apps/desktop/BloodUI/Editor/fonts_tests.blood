@@ -37,3 +37,15 @@ test "font settings preserve Hangul spans independently of persistent inline mar
     assert text_face(0, shown[0].marks) == 7 && text_face(0, shown[1].marks) == 12
     assert runs[0].len == 4 && runs[0].marks == 1
 }
+
+test "Command-0 restores actual size without changing the editor font family" {
+    let s = shell_fixture()
+    for size in [12.0f64, 24.0, 18.0] {
+        assert font_setting(mut s, size, "Menlo")
+        let .Some(reset) = shortcut_key(mut s, "0", 1) else { assert false; return }
+        assert shell_command(mut s, reset.op, reset.a, reset.b)
+        assert s.font == 18.0 && s.family == "Menlo"
+    }
+    let .Some(expand) = shortcut_key(mut s, "0", 5) else { assert false; return }
+    assert expand.op == 43 && expand.a == 3
+}
