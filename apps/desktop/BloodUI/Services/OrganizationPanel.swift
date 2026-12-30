@@ -56,6 +56,27 @@ extension DesktopService {
         guard let panel = organizationPanel, panel.document == document,
               let action = panel.actions[request.target] else { throw AccountError.notFound }
         try panel.check(self, library: library)
+        if case .create = action, request.command == 154 {
+            let created = try await library.api.createOrganization(name: request.text)
+            try panel.check(self, library: library)
+            // The organization already exists even if registering its workspace fails.
+            panel.actions.removeAll()
+            changed = true
+            do {
+                try await library.recordMembership(created, joined: true)
+                try panel.check(self, library: library)
+                let next = try await library.create(name: "회사 작업공간", organizationID: created.id,
+                                                    initialWorkNote: true)
+                try panel.check(self, library: library)
+                try activate(next, in: library)
+                return PanelResult(rows: [], switched: true)
+            } catch {
+                try panel.check(self, library: library)
+                let title = "‘\(created.name)’ 조직을 만들었지만 회사 작업공간을 열지 못했습니다."
+                return PanelResult(rows: [DesktopRow(title, error.localizedDescription),
+                                          DesktopRow("조직 목록으로", op: 146)])
+            }
+        }
         if let group = action.group {
             let profile = try await library.api.me()
             try panel.check(self, library: library)
@@ -150,11 +171,6 @@ extension DesktopService {
             guard text == expected else { throw WorkspaceIssue("확인 문구를 다시 입력하세요.") }
         }
         switch action {
-        case .create where op == 154:
-            let created = try await api.createOrganization(name: text)
-            try panel.check(self, library: library)
-            try await library.recordMembership(created, joined: true)
-            return panel.finished("조직을 만들었습니다.", name: created.name)
         case .incoming(let invite) where op == 200 || op == 201:
             try confirm(op == 200 ? "참여" : "거절")
             guard try await api.incomingInvitations().contains(invite) else { throw AccountError.notFound }

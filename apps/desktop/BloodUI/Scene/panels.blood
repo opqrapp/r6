@@ -165,14 +165,15 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
 priv fn panel_action(mut app: Editor, op: u64, target: u64, text: str) -> bool needs { Store } {
     let side = if op == 540 { 10u64 } else { app.shell.sidebar }
     let review = op == 252 || op == 253 || (op >= 188 && op <= 191)
+    let creates_space = op == 540 || op == 154
     for parked in app.windows {
-        if parked.shell.sidebar == 23 && (review || op == 540) {
+        if parked.shell.sidebar == 23 && (review || creates_space) {
             app.shell.message = "다른 창의 전송 확인을 마친 뒤 다시 시도하세요."
             return false
         }
     }
     if (side < 4 && !(side == 3 && op == 510)) || side == 6 || (side > 10 && side != 17) { return false }
-    let opening = op == 255 || op == 254 || op == 145 || op == 540 || op == 162 || op == 233 || op == 239 || op == 510
+    let opening = op == 255 || op == 254 || op == 145 || creates_space || op == 162 || op == 233 || op == 239 || op == 510
     if opening && all_tabs(app) >= 128 {
         app.shell.message = "열린 탭을 하나 닫아 주세요."
         return false

@@ -21,6 +21,7 @@ extension ServiceChecks {
                                               trash: item.deleted == true ? [current] : [], name: name, document: 12)) != nil
             try check(valid == expected)
         }
+        try checkCompanyWorkspace(store)
         try checkCreationMenu(account)
         try validate(540, "새 작업", expected: true)
         try validate(540, "회의", expected: false)
@@ -43,6 +44,21 @@ extension ServiceChecks {
         try validate(543, "복원", expected: false)
         try WorkspaceAdministration.checkUploaded(store)
         try checkRecoveryCopies(store)
+    }
+
+    private func checkCompanyWorkspace(_ fixture: WorkspaceStore) throws {
+        let url = fixture.url.deletingLastPathComponent().appending(component: "회사 작업공간.r6workspace")
+        let company = try WorkspaceStore(url: url, create: true)
+        try company.createWorkNote()
+        let entries = try company.explorerEntries()
+        guard entries.count == 2,
+              let folder = entries.first(where: { $0.kind == .folder && $0.name == "업무" }),
+              let note = entries.first(where: { $0.kind == .document && $0.name == "첫 업무 노트" }) else {
+            throw WorkspaceStoreError.corrupt
+        }
+        try check(folder.parent == nil && note.parent == folder.id && !note.isPrivateEntry)
+        let rows = try company.load(note.id).rows
+        try check(rows.count == 1 && rows.first?.content.first?.text == "")
     }
 
     private func checkCreationMenu(_ owner: AccountProfile) throws {
