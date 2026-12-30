@@ -12,7 +12,7 @@ fail() {
 tag=$1
 build=$2
 version=$(python3 -c 'import sys; from script.desktop.verify import build_version; print(build_version(sys.argv[1]))' "$tag")
-name=Spacer
+name=dotbeam
 release=${tag#desktop-v}
 identifier="com.opqrapp.r6.prod"
 staged="dist/release/$name.staged"
@@ -22,7 +22,7 @@ assets="dist/release/assets"
 
 [[ -d $assets && ! -e $assets/$installer ]] || fail "설치 패키지의 출력 경로를 확인하세요."
 [[ $(plutil -extract R6StagedBuild raw "$info") == true &&
-   $(plutil -extract CFBundleName raw "$info") == "스페이서" &&
+   $(plutil -extract CFBundleName raw "$info") == "닷빔" &&
    $(plutil -extract CFBundleDisplayName raw "$info") == "$name" &&
    $(plutil -extract CFBundleIdentifier raw "$info") == "$identifier" &&
    $(plutil -extract R6ReleaseVersion raw "$info") == "$version" &&
@@ -77,7 +77,7 @@ ditto -c -k --sequesterRsrc --keepParent "$app" "$stage/app.zip"
 notarize "$stage/app.zip" "$app"
 spctl --assess --type execute --verbose=4 "$app"
 
-# Install only Spacer.app. Preserve previous installations. Never follow another copy outside /Applications.
+# Install only dotbeam.app. Preserve previous installations. Never follow another copy outside /Applications.
 mkdir "$stage/payload"
 ditto "$app" "$stage/payload/$name.app"
 cat > "$stage/components.plist" <<PLIST

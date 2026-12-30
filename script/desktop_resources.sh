@@ -6,7 +6,7 @@ set_desktop_name() {
     plutil -replace CFBundleDisplayName -string "$name" "$contents/Info.plist"
     mkdir -p "${strings%/*}"
     plutil -create binary1 "$strings"
-    plutil -insert R6ProductName -string Spacer "$strings"
+    plutil -insert R6ProductName -string dotbeam "$strings"
     plutil -insert CFBundleDisplayName -string "$name" "$strings"
 }
 

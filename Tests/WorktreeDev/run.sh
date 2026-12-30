@@ -86,9 +86,9 @@ value() {
 
 check_app_names() {
   local strings="$1/Contents/Resources/en.lproj/InfoPlist.strings"
-  [[ $(value "$1" CFBundleName) == "스페이서" ]]
+  [[ $(value "$1" CFBundleName) == "닷빔" ]]
   [[ $(value "$1" CFBundleDisplayName) == "$2" ]]
-  [[ $(plutil -extract R6ProductName raw "$strings") == Spacer ]]
+  [[ $(plutil -extract R6ProductName raw "$strings") == dotbeam ]]
   [[ $(plutil -extract CFBundleDisplayName raw "$strings") == "$2" ]]
   if plutil -extract CFBundleName xml1 -o - "$strings" >/dev/null 2>&1; then return 1; fi
 }
@@ -105,8 +105,8 @@ expect_rejection copy_desktop_resources rejected invalid
 test ! -e rejected
 
 build=./script/build_and_run.sh
-dev="$PWD/dist/dev/Spacer Dev.app"
-sync="$PWD/dist/dev-sync/Spacer Dev Sync.app"
+dev="$PWD/dist/dev/dotbeam Dev.app"
+sync="$PWD/dist/dev-sync/dotbeam Dev Sync.app"
 expect_rejection "$build" --build --with-sync
 expect_rejection "$build" --stop
 mkdir -p "$dev/Contents/Resources"
@@ -114,7 +114,7 @@ cp apps/desktop/Resources/Brand/AppIcon.icns "$dev/Contents/Resources/"
 touch "$dev/Contents/Resources/Logo.png" "$dev/Contents/Resources/Prism.js" "$dev/Contents/Resources/Prism-LICENSE.txt"
 "$build" --build
 [[ $(value "$dev" CFBundleIdentifier) == com.opqrapp.r6.dev ]]
-check_app_names "$dev" "Spacer Dev"
+check_app_names "$dev" "dotbeam Dev"
 check_dev_icon "$dev"
 [[ ! -e "$dev/Contents/Resources/Logo.png" ]]
 [[ $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes) == 1 ]]
@@ -153,8 +153,8 @@ id="com.opqrapp.r6.dev.$(cat first/r6-dev-id)"
 "$build" --with-sync --build
 [[ $(value "$sync" CFBundleIdentifier) == "$id.sync" ]]
 [[ $(value "$sync" CFBundleURLTypes.0.CFBundleURLSchemes.0) != $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes.0) ]]
-check_app_names "$dev" "Spacer Dev · ${PWD##*/}"
-check_app_names "$sync" "Spacer Dev Sync · ${PWD##*/}"
+check_app_names "$dev" "dotbeam Dev · ${PWD##*/}"
+check_app_names "$sync" "dotbeam Dev Sync · ${PWD##*/}"
 [[ $(tail -n 2 signed) == "$sync/Contents/Helpers/r6-sync-server"$'\n'"$sync" ]]
 for bundle in "$dev" "$sync"; do
   check_dev_icon "$bundle"
@@ -168,7 +168,7 @@ done
 # Launch Services can decompose Hangul in both the checkout and the app name.
 cat > bin/ps <<'EOF'
 #!/bin/bash
-echo "  41 $PWD/other/dist/dev/Spacer Dev.app/Contents/MacOS/r6"
+echo "  41 $PWD/other/dist/dev/dotbeam Dev.app/Contents/MacOS/r6"
 for app in dist/*/*.app; do
   [[ -f "$app/active" ]] || continue
   echo "  42 $PWD/$app/Contents/MacOS/r6" | iconv -f UTF-8 -t UTF-8-MAC
@@ -176,15 +176,16 @@ for app in dist/*/*.app; do
 done
 EOF
 chmod +x bin/ps
-demo="dist/demo/Spacer Collaboration Demo.app"
+demo="dist/demo/dotbeam Collaboration Demo.app"
 legacy="$PWD/dist/dev/r6 Dev.app"
+spacer="$PWD/dist/dev/Spacer Dev.app"
 previous="$PWD/dist/dev/PadoPado Dev.app"
 korean="$PWD/dist/dev/파도파도 Dev.app"
-mkdir -p "$demo" "$previous" "$legacy" "$korean"
+mkdir -p "$demo" "$spacer" "$previous" "$legacy" "$korean"
 source ./script/dev_worktree.sh
 demo_id="com.opqrapp.r6.dev.$(worktree_dev_id demo).sync"
 [[ "$demo_id" != "$id.sync" && "$demo_id" == "com.opqrapp.r6.dev.$(worktree_dev_id demo).sync" ]]
-touch "$dev/active" "$previous/active" "$korean/active" "$legacy/active" "$sync/active" "$demo/active"
+touch "$dev/active" "$spacer/active" "$previous/active" "$korean/active" "$legacy/active" "$sync/active" "$demo/active"
 source ./script/stop_app.sh
 [[ $(binary_pids "$dev/Contents/MacOS/r6") == 42 ]]
 [[ $(binary_pids "$dev/Contents/Helpers/r6-sync-server") == 43 ]]
@@ -210,7 +211,7 @@ FAIL_VERIFY=true "$build" --verify || status=$?
 [[ ! -e terminated && ! -e repository/r6-dev-id ]]
 [[ $(value "$dev" CFBundleIdentifier) == "$id" && $(value "$sync" CFBundleIdentifier) == "$id.sync" ]]
 "$build" --stop > stopped
-[[ $(cat terminated) == "$dev"$'\n'"$previous"$'\n'"$korean"$'\n'"$legacy"$'\n'"$sync"$'\n'"$demo" ]]
+[[ $(cat terminated) == "$dev"$'\n'"$spacer"$'\n'"$previous"$'\n'"$korean"$'\n'"$legacy"$'\n'"$sync"$'\n'"$demo" ]]
 grep -Fxq "$HOME/Library/Application Support/$demo_id" stopped
 grep -Fxq "$HOME/Library/Application Support/$id" stopped
 grep -Fxq "$HOME/Library/Application Support/$id.sync" stopped

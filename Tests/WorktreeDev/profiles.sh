@@ -20,8 +20,8 @@ for mode in local sync; do
   fi
   cp apps/desktop/Info.plist "$contents/Info.plist"
   plutil -replace CFBundleIdentifier -string "$id" "$contents/Info.plist"
-  plutil -replace CFBundleName -string "스페이서 Test · $mode" "$contents/Info.plist"
-  plutil -replace CFBundleDisplayName -string "스페이서 Test · $mode" "$contents/Info.plist"
+  plutil -replace CFBundleName -string "닷빔 Test · $mode" "$contents/Info.plist"
+  plutil -replace CFBundleDisplayName -string "닷빔 Test · $mode" "$contents/Info.plist"
   # A temporary test bundle must not become a Finder or document-link handler.
   for key in CFBundleDocumentTypes UTExportedTypeDeclarations CFBundleURLTypes; do
     plutil -remove "$key" "$contents/Info.plist"

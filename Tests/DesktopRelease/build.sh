@@ -31,7 +31,7 @@ reject desktop-v1.2.3-beta.1 1 invalid
 [[ ! -e dist ]]
 
 check_bundle() {
-  local name=Spacer tag=desktop-v1.2.3-beta.1
+  local name=dotbeam tag=desktop-v1.2.3-beta.1
   SPARKLE_PUBLIC_KEY="$key" python3 script/desktop/package.py build "$tag" 42
   local staged="dist/release/$name.staged"
   [[ -d "$staged" && ! -e "dist/release/$name.app" ]]
@@ -70,7 +70,7 @@ PY
   codesign --verify --strict --deep "unpacked/$name.app"
   local contents="unpacked/$name.app/Contents"
   local info="$contents/Info.plist"
-  [[ $(plutil -extract CFBundleName raw "$info") == "스페이서" ]]
+  [[ $(plutil -extract CFBundleName raw "$info") == "닷빔" ]]
   [[ $(plutil -extract CFBundleDisplayName raw "$info") == "$name" ]]
   local strings="$contents/Resources/en.lproj/InfoPlist.strings"
   [[ $(plutil -extract R6ProductName raw "$strings") == "$name" ]]
@@ -104,7 +104,7 @@ PY
 check_bundle
 [[ -s dist/release/assets/preview.xml && ! -e dist/release/assets/appcast.xml ]]
 mv dist/release/assets dist/release/beta
-mv "dist/release/Spacer.app" "unused.app"
+mv "dist/release/dotbeam.app" "unused.app"
 beta=desktop-v1.2.3-beta.1
 prod=desktop-v1.2.3
 promote() {

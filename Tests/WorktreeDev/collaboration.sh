@@ -8,13 +8,13 @@ if [[ $linked_dev != true ]]; then
   exit 1
 fi
 mode=demo
-title="스페이서 협업 데모"
-bundle="$PWD/dist/demo/Spacer Collaboration Demo.app"
+title="닷빔 협업 데모"
+bundle="$PWD/dist/demo/dotbeam Collaboration Demo.app"
 if [[ ${1:-} == --requests ]]; then
   shift
   mode=requests
-  title="스페이서 할당 데모"
-  bundle="$PWD/dist/demo/Spacer Requests Demo.app"
+  title="닷빔 할당 데모"
+  bundle="$PWD/dist/demo/dotbeam Requests Demo.app"
 fi
 if [[ $# -gt 1 || ( $# -eq 1 && $1 != --build ) ]]; then
   echo "usage: $0 [--requests] [--build]" >&2
