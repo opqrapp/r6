@@ -1,0 +1,69 @@
+namespace outline
+
+priv fn branch_pins(mut app: Editor, op: u64, pin: u64) -> bool needs { Store } {
+    let row = pin
+    if op == 70 {
+        let .Some(i) = selected_index(app) else { return false }
+        if app.docs[i].input.base.filtered_empty || !save_all(mut app) { return false }
+        row = current_row(app)
+    }
+    return update_pins(mut app, op, app.shell.catalog.selected, row)
+}
+
+priv fn update_pins(mut app: Editor, op: u64, target: u64, row: u64) -> bool needs { Store } {
+    let (ok, data) = request(op, target, row, "")
+    if !ok { app.shell.message = move data; return false }
+    let .Ok(items) = try std.json.decode<Vec<PanelRow>>(data) else { return false }
+    app.shell.favorites.clear()
+    for item in items {
+        if item.op == 607 && item.a != 0 { app.shell.favorites.push(item.a) }
+    }
+    app.shell.pins = move items
+    if op == 70 {
+        focus_tool(mut app.shell, 2)
+        app.shell.dock_offsets[2] = app.shell.pins.len()
+    }
+    if op != 69 { preferences(mut app, true) }
+    true
+}
+
+priv fn open_branch_pin(mut app: Editor, key: u64) -> bool needs { Store } {
+    if !save_all(mut app) { return false }
+    let (ok, data) = request(71, 0, key, "")
+    if !ok { app.shell.message = move data; return false }
+    let .Ok(pair) = try std.json.decode<Vec<u64>>(data) else { return false }
+    if pair.len() != 2 || !shell_action(mut app, 100, pair[0], 0) { return false }
+    let .Some(i) = selected_index(app) else { return false }
+    let tab = current_tab(app.shell)
+    restore_view(mut app, tab)
+    jump_to_row(mut app.docs[i].input, pair[1])
+    true
+}
+
+priv fn choose_branch_destination(mut app: Editor, op: u64, target: u64, source: u64) -> bool needs { Store } {
+    if !app.writable || app.shell.field != 0 { return false }
+    let .Some(i) = selected_index(app) else { return false }
+    if app.docs[i].input.base.filtered_empty { return false }
+    let doc = app.shell.catalog.selected
+    if target != 0 {
+        if source != 0 && (source != doc || app.shell.transfer_row != current_row(app) ||
+            app.shell.sidebar != 19 || app.shell.choice_owner != app.shell.active) {
+            app.shell.message = "원본 가지가 바뀌었습니다. 다시 선택하세요."
+            return false
+        }
+        if !transfer_branch(mut app, target, op == 184) { return false }
+        if source != 0 { let _ = close_chooser(mut app.shell) }
+        if !app.shell.pins.is_empty() { let _ = branch_pins(mut app, 69, 0) }
+        return true
+    }
+    let verb = if op == 184 { "복사" } else { "이동" }
+    let rows = Vec.new<PanelRow>()
+    for entry in app.shell.catalog.entries {
+        if entry.kind != 1 || entry.id == doc { continue }
+        rows.push(PanelRow { title: entry.name.clone(), detail: "이 문서로 가지 $verb", op, a: entry.id, b: doc })
+    }
+    if rows.is_empty() { rows.push(PanelRow { title: "다른 문서를 먼저 만드세요." }) }
+    app.shell.transfer_row = current_row(app)
+    begin_chooser(mut app.shell, 19, move rows)
+    true
+}

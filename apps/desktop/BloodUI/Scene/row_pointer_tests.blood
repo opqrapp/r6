@@ -1,0 +1,132 @@
+namespace outline
+
+priv fn marker_event(op: u64, bits: u64, x: f64, y: f64) -> Event {
+    Event { op, a: 1, b: bits, c: u64.MAX, d: 0, x, y }
+}
+
+test "a folded branch drag or Option-drag uses the source id and full descendant range" {
+    provide { GlyphMeasure } {
+        for bits in [0u64, 2] {
+            let app = empty_editor()
+            app.docs.push(Buffer { id: 10, input: samples()[3].input.clone() })
+            app.active = 1
+            app.ready = true
+            app.writable = true
+            app.bounds = area(100.0, 40.0, 450.0, 340.0)
+            layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
+            assert pointer_down(mut app, marker_event(20, bits, 133.0, 58.0))
+            assert app.row_drag == .Some(1) && app.row_copy == (bits == 2)
+            assert drag_row(mut app, marker_event(21, bits, 170.0, 94.0))
+            assert app.row_target.is_some()
+            let out = Vec.new<Draw>()
+            draw_editor_overlay(mut out, app)
+            assert out.len() == 3 && out[0].rect.h == 2.0
+            assert out[1].radius == 4.0 && out[2].radius == 2.0 && out[2].color == CANVAS
+            assert pointer_cursor(app, 170.0, 94.0, false) == if bits == 2 { 4 } else { 3 }
+            assert drop_row(mut app, marker_event(22, bits, 170.0, 94.0))
+            assert app.row_drag.is_none() && app.row_target.is_none()
+            let s: view Input = app.docs[1].input
+            let at = if bits == 2 { 4u64 } else { 1u64 }
+            assert s.saved.tree.rows.len() == at + 3 && s.saved.tree.rows[at].depth == 0
+            assert s.saved.tree.rows[at + 2].depth == 1 && s.saved.tree.rows[at - 1].id == 4
+            assert s.version == 1 && s.saved.folded.contains(s.saved.tree.rows[at].id)
+        }
+    }
+}
+
+test "slash overlay follows the caret and never appears on a field or readonly page" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        let s = ready_input("")
+        s.markdown = true
+        assert input_event(mut s, 3, 0, 0, u64.MAX, 0, "/page")
+        app.docs.push(Buffer { id: 10, input: s })
+        app.active = 1
+        app.focused = true
+        app.ready = true
+        app.bounds = area(100.0, 40.0, 450.0, 340.0)
+        layout_input(mut app.layout, app.docs[1].input, app.bounds.w, 18.0)
+        assert page_button(app).is_none()
+        app.writable = true
+        let .Some(box) = page_button(app) else { assert false; return }
+        assert page_button_hit(app, marker_event(20, 0, box.x + 8.0, box.y + 8.0))
+        assert select_page_command(mut app.docs[1].input)
+        assert trusted_input(mut app.docs[1].input, "\u{e001}", caret_at(u64.MAX))
+        assert app.docs[1].input.base.text == "\u{e001}"
+        assert page_button(app).is_none()
+        app.active = 0
+        assert page_button(app).is_none()
+    }
+}
+
+test "caption width affects wrapping and clicking while each stored token remains one unit" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        let content = "앞\u{e001}뒤🌱\u{e002}"
+        let doc = Buffer {
+            id: 1, input: ready_input(content), tokens: [
+                Token { scalar: 0xe001, name: "페이지 한글", kind: 1, target: 2 },
+                Token { scalar: 0xe002, name: "파일.txt", kind: 3, target: 0 }
+            ]
+        }
+        assert select_input(mut doc.input, Span { start: 0, len: units(content) })
+        assert plain_selection(doc) == "앞페이지 한글뒤🌱파일.txt"
+        assert doc.input.base.text == content
+        let wide = empty_layout()
+        layout_buffer(mut wide, doc, 720.0, 18.0)
+        assert wide.length == 6 && wide.lines.len() == 1
+        assert wide.lines[0].text == content && wide.lines[0].labels.len() == 2
+        let label = wide.lines[0].labels[0].title.clone()
+        let measured = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(label), 17.0, 14)) + 23.0
+        let width = caret_box(wide, 2).x - caret_box(wide, 1).x
+        assert std.f64.abs(width - measured) < 0.1
+        let out = Vec.new<Draw>()
+        draw_fragment(mut out, wide.lines[0], 720.0, 6.0, false, true)
+        let captions = 0u64
+        for draw in out {
+            assert !has_tokens(draw.text)
+            if draw.text.contains("페이지 한글") || draw.text.contains("파일.txt") { captions += 1 }
+        }
+        assert captions == 2
+        let previous = caret_box(wide, 2).x
+        doc.tokens[0].name = "새 이름입니다"
+        layout_buffer(mut wide, doc, 720.0, 18.0)
+        assert caret_box(wide, 2).x != previous
+        app.docs.push(move doc)
+        app.active = 1
+        app.ready = true
+        app.bounds = area(100.0, 40.0, 720.0, 340.0)
+        app.layout = move wide
+        let x = 100.0 + caret_box(app.layout, 2).x - 2.0
+        assert pointer_down(mut app, marker_event(20, 0, x, 58.0))
+        assert app.effect == 201 && app.payload == "57345"
+        layout_buffer(mut app.layout, app.docs[1], 134.0, 18.0)
+        assert app.layout.lines.len() > 1
+        for pos in [0u64, 1, 2, 3, 5, 6] {
+            let box = caret_box(app.layout, pos)
+            assert hit(app.layout, box.x, box.y + 10.0) == pos
+        }
+    }
+}
+
+test "sidebar rows, dock grips and pane dividers preserve cursor feedback through a drag" {
+    let app = empty_editor()
+    app.ready = true
+    let rect = area(10.0, 22.0, 140.0, 24.0)
+    for op in [100u64, 111, 149, 510, 513, 601, 607] {
+        app.shell.pointer.target = .Some(Hit { rect, op })
+        assert pointer_cursor(app, 30.0, 30.0, false) == 1
+        assert pointer_cursor(app, 200.0, 30.0, false) == 0
+    }
+    app.shell.pointer.target = .Some(Hit { rect, op: 500, b: 1 })
+    assert pointer_cursor(app, 30.0, 30.0, false) == 7
+    app.grip = app.shell.pointer.target
+    app.side_drag = true
+    assert pointer_cursor(app, 222.0, 30.0, false) == 5
+    app.shell.preview = .Some(rect)
+    assert pointer_cursor(app, 222.0, 30.0, false) == 8
+    app.grip = .Some(Hit { rect, op: 124 })
+    assert pointer_cursor(app, 222.0, 30.0, false) == 2
+    app.grip = .Some(Hit { rect, op: 124, b: 1 })
+    assert pointer_cursor(app, 222.0, 30.0, false) == 6
+}

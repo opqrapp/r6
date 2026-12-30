@@ -1,0 +1,68 @@
+namespace outline
+
+priv fn present_transfer_sheet(mut s: Shell) {
+    if s.sidebar != 10 || s.rows.len() < 2 { return }
+    let last: view PanelRow = s.rows[s.rows.len() - 1]
+    if last.a == 0 || (last.op != 188 && last.op != 189) { return }
+    blur_field(mut s)
+    s.previous = 1
+    s.sidebar = 23
+    s.offset = 0
+    s.controls.active = false
+    s.held = .None
+    s.pointer = ControlPointer {}
+}
+
+priv fn valid_transfer_choice(s: Shell, op: u64, key: u64) -> bool {
+    if s.sidebar != 23 || s.rows.len() < 2 { return false }
+    if op == 114 { return true }
+    if key == 0 || op < 188 || op > 191 { return false }
+    for i in 1..s.rows.len() {
+        if s.rows[i].op != op || s.rows[i].a != key { continue }
+        return (op == 188 || op == 189) == (i + 1 == s.rows.len())
+    }
+    false
+}
+
+priv fn transfer_choice(mut app: Editor, op: u64, key: u64) -> bool needs { Store, GlyphMeasure } {
+    if app.switching || app.panel_pending || !valid_transfer_choice(app.shell, op, key) { return false }
+    leave_modal(mut app.shell)
+    app.shell.rows.clear()
+    if op == 114 {
+        let _ = request(647, 0, 0, "")
+        reflow(mut app)
+        return true
+    }
+    // Only the live sheet's explicit accept button may submit the reviewed
+    // key. Include/exclude buttons rebuild the review without committing it.
+    let confirmation = if op == 188 { "복사" } else if op == 189 { "이동" } else { "" }
+    app.shell.sidebar = 10
+    let ok = panel_action(mut app, op, key, confirmation)
+    reflow(mut app)
+    ok
+}
+
+priv fn transfer_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if e.op == 5 || e.op == 114 { return .Some(transfer_choice(mut app, 114, 0)) }
+    if e.op == 24 {
+        let frame = shell_frame(app.shell, app.width, app.height)
+        return .Some(move_stop(mut app.shell.controls, frame.parts, if e.a == 0 { 1 } else { 2 }))
+    }
+    if e.op == 8 && !app.shell.rows.is_empty() {
+        if app.shell.controls.active { return .Some(control_key(mut app, Event { op: 660, a: 7, ..e }, "")) }
+        let i = app.shell.rows.len() - 1
+        let op = app.shell.rows[i].op
+        let key = app.shell.rows[i].a
+        return .Some(transfer_choice(mut app, op, key))
+    }
+    if e.op == 19 || (e.op == 23 && e.a <= 1) {
+        let r = transfer_bounds(app.shell, app.width, app.height)
+        let limit = transfer_limit(app.shell, r)
+        let old = std.num.min(limit, app.shell.offset)
+        let down = if e.op == 19 { e.y < 0.0 } else { e.a == 1 }
+        let step = if e.op == 19 { std.f64.clamp(std.f64.abs(e.y) / 16.0, 1.0, 30.0).to_u64() } else { 1 }
+        app.shell.offset = if down { std.num.min(limit, old + step) } else { old - std.num.min(old, step) }
+        return .Some(true)
+    }
+    .Some(e.op == 20 || e.op == 21 || e.op == 22 || e.op == 36)
+}

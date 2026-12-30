@@ -1,0 +1,81 @@
+namespace outline
+
+priv struct TextDrag {
+    anchor: Span
+    count: u64
+    pointer: Event
+    tab: u64
+    document: u64
+    version: u64
+}
+
+priv fn drag_status(app: Editor) -> u64 {
+    let status = std.num.max(row_drag_status(app), explorer_drag_status(app))
+    if status != 0 { return status }
+    if app.dragging && app.text_drag is .Some(drag) {
+        if drag.pointer.op == 20 { return 1 }
+        if text_scroll_velocity(app, drag.pointer.y) != 0.0 { return 3 }
+        return 2
+    }
+    0
+}
+
+priv fn text_scroll_velocity(app: Editor, y: f64) -> f64 {
+    if app.active == 0 || app.bounds.h <= 0.0 { return 0.0 }
+    let bottom = app.bounds.y + app.bounds.h
+    if y < app.bounds.y && app.scroll > 0.0 {
+        return std.f64.max(-48.0, (y - app.bounds.y) * 0.5 - 3.0)
+    }
+    if y > bottom && app.scroll + app.bounds.h < app.layout.height {
+        return std.f64.min(48.0, (y - bottom) * 0.5 + 3.0)
+    }
+    0.0
+}
+
+priv fn dragged_word(s: Input, at: u64) -> Span needs { GlyphMeasure } {
+    let line = s.base.lines[line_at(s.base, at)]
+    let text = s.saved.tree.rows[line.index].text
+    let length = units(text)
+    if length == 0 || at < line.start || at - line.start > length { return caret_at(at) }
+    let result = [0u64, 0u64]
+    if !GlyphMeasure.boundary(std.bytes.of_str(text), at - line.start, 0, false, mut result) ||
+       result[0] > length || result[1] > length - result[0] { return caret_at(at) }
+    Span { start: line.start + result[0], len: result[1] }
+}
+
+// Double and triple clicks keep the original word or paragraph selected
+// when the pointer crosses back through the anchor.
+priv fn extend_text_drag(mut app: Editor, e: Event) -> bool needs { GlyphMeasure } {
+    let .Some(drag) = app.text_drag else { return false }
+    let i = app.active
+    if !app.dragging || !editable_area(app) || drag.tab != app.view_tab || drag.document != app.docs[i].id ||
+       drag.version != app.docs[i].input.version || app.docs[i].input.mark.is_some() {
+        app.dragging = false
+        app.text_drag = .None
+        return false
+    }
+    app.text_drag = .Some(TextDrag { pointer: e, ..drag.clone() })
+    let y = std.f64.clamp(e.y - app.bounds.y, 0.0, app.bounds.h) + app.scroll
+    let at = hit(app.layout, e.x - origin_x(app), y)
+    if drag.count < 2 { return move_input(mut app.docs[i].input, at, 1) }
+    let target = if drag.count >= 3 { paragraph(app.layout, fragment_at_y(app.layout, y)) }
+                 else { dragged_word(app.docs[i].input, at) }
+    let left = std.num.min(target.start, drag.anchor.start)
+    let right = std.num.max(target.start + target.len, drag.anchor.start + drag.anchor.len)
+    let span = Span { start: left, len: right - left }
+    if !valid_page_span(app.docs[i].input.base, span) { return false }
+    app.docs[i].input.saved.selection = Selection { span, anchor: if left < drag.anchor.start { right } else { left } }
+    true
+}
+
+priv fn selection_scroll_tick(mut app: Editor, e: Event) -> bool needs { GlyphMeasure } {
+    let .Some(drag) = app.text_drag else { return false }
+    if e.a != 0 || !app.dragging || drag.pointer.op != 21 { return false }
+    let velocity = text_scroll_velocity(app, drag.pointer.y)
+    if velocity == 0.0 { return false }
+    if drag.tab == app.view_tab && drag.document == app.docs[app.active].id {
+        let offset = app.scroll + velocity
+        set_scroll(mut app, offset)
+    }
+    extend_text_drag(mut app, drag.pointer)
+}

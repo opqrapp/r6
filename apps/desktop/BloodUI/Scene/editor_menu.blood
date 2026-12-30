@@ -1,0 +1,59 @@
+namespace outline
+
+priv fn reveal_document(mut s: Shell, target: u64) -> bool {
+    let id = if target == 0 { displayed_document(s) } else { target }
+    if id == 0 || entry_index(s.catalog, id).is_none() { return false }
+    if !toggle_tool(mut s, 1, 1) { return false }
+    reveal_active_space(mut s)
+    reveal_parent(mut s, id)
+    explorer_select(mut s, id, 0)
+    s.files.focused = false
+    if id != s.catalog.selected { s.files.locate = id }
+    let order = space_rows(s)
+    for i in 0..order.len() {
+        if order[i].op != 0 || s.catalog.entries[order[i].index].id != id { continue }
+        s.dock_offsets[1] = i
+        s.explorer_offset = i
+        break
+    }
+    true
+}
+
+priv fn editor_menu(mut app: Editor, op: u64, a: u64) -> bool needs { Store, GlyphMeasure } {
+    if op == 594 {
+        if app.shell.sidebar > 6 { return shell_action(mut app, 109, 0, 0) }
+        if !toggle_columns(mut app.shell) { return false }
+        if app.shell.field == 112 { search_catalog(mut app) }
+        return true
+    }
+    if op == 595 { return reveal_document(mut app.shell, a) }
+    if op >= 596 && op <= 598 {
+        if !save_all(mut app) { return false }
+        blur_field(mut app.shell)
+        let bounds = pane_bounds(app.shell, app.width, app.height)
+        if !directional_pane(mut app.shell, op, a, bounds) { return false }
+        if !follow_tab_store(mut app) { return false }
+        preferences(mut app, true)
+        return true
+    }
+    if app.shell.field != 0 { return false }
+    let .Some(i) = selected_index(app) else { return false }
+    if op == 590 {
+        let hide = !app.docs[i].input.saved.hide_completed
+        if !set_completed_filter(mut app.docs[i].input, hide) { return false }
+        app.shell.message = if hide { "완료된 항목을 숨겼습니다." } else { "완료된 항목을 표시합니다." }
+        if !app.shell.file { preferences(mut app, true) }
+        return true
+    }
+    if op == 593 { return focus_selection(mut app.docs[i].input, 3) }
+    if app.docs[i].input.base.filtered_empty { return false }
+    if op == 591 { return size_selection(mut app.docs[i].input, a) }
+    if op == 592 {
+        if !branch_mode(app.docs[i].input) { return enter_branches(mut app.docs[i].input) }
+        return exit_outline(mut app.docs[i].input)
+    }
+    if op == 599 && app.writable {
+        return new_outline_row(mut app.docs[i].input, false)
+    }
+    false
+}

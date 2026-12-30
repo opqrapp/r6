@@ -1,0 +1,151 @@
+namespace outline
+
+priv const BULLET_GRIP: u64 = 1
+priv const DISCLOSURE_GRIP: u64 = 2
+priv const CHECKBOX_GRIP: u64 = 3
+
+priv fn row_grip(line: Fragment, focus: u64, x: f64, y: f64) -> u64 {
+    if !line.first { return 0 }
+    let left = line.gutter.left
+    let top = line.y + line.h * 0.5 - 11.0
+    if (line.style == 9 || line.style == 10) &&
+       contains_point(area(left - 2.0, top, 22.0, 22.0), x, y) { return CHECKBOX_GRIP }
+    let focused = line.row.id == focus
+    let disclosure = line.gutter.expanded || line.row.folded
+    if focused && !disclosure { return 0 }
+    let extra = if disclosure { 10.0 } else { 0.0 }
+    if !contains_point(area(left - 29.0 - extra, top, 22.0 + extra, 22.0), x, y) { return 0 }
+    if disclosure && (focused || x < left - 27.0) { return DISCLOSURE_GRIP }
+    BULLET_GRIP
+}
+
+priv fn hover_grip(app: Editor, x: f64, y: f64) -> u64 {
+    if app.active == 0 || app.layout.lines.is_empty() || !inside(app, x, y) ||
+       app.row_drag.is_some() { return 0 }
+    let py = y - app.bounds.y + app.scroll
+    let line: view Fragment = app.layout.lines[fragment_at_y(app.layout, py)]
+    let grip = row_grip(line, app.docs[app.active].input.saved.focus, x - app.bounds.x, py)
+    if grip == BULLET_GRIP || grip == DISCLOSURE_GRIP { return line.row.id }
+    0
+}
+
+priv fn shell_pointer_cursor(app: Editor, x: f64, y: f64) -> u64 {
+    if !app.ready || app.locked || app.shell.menu.mode != 0 || overlay_mode(app.shell) { return 0 }
+    if app.grip is .Some(g) {
+        if g.op == 125 || (g.op == 124 && g.b == 0) { return 2 }
+        if g.op == 501 || g.op == 124 { return 6 }
+        if g.op == 500 && app.side_drag { return if app.shell.preview.is_some() { 8 } else { 5 } }
+        if grip_pane(g) && app.side_drag { return 8 }
+    }
+    let .Some(hit) = app.shell.pointer.target else { return 0 }
+    if !within(hit.rect, x, y) { return 0 }
+    if space_menu_button(hit.op) { return 1 }
+    match hit.op {
+        100 | 111 | 149 | 510 | 513 | 601 | 607 | 663 | 664 | 665 | 666 | 667 | 668 | 669 => 1
+        124 => if hit.b == 0 { 2 } else { 6 }
+        125 => 2
+        500 => if hit.b == 1 { 7 } else { 1 }
+        501 => 6
+        _ => 0
+    }
+}
+
+priv fn pointer_cursor(app: Editor, x: f64, y: f64, command: bool) -> u64 {
+    if explorer_drag_status(app) >= 2 { return list_cursor(app) }
+    if app.row_dragged {
+        if app.row_target.is_none() { return 5 }
+        return if app.row_copy { 4 } else { 3 }
+    }
+    if app.resizing.is_some() { return 2 }
+    if app.dragging { return 0 }
+    let chrome = shell_pointer_cursor(app, x, y)
+    if chrome != 0 { return chrome }
+    if format_hit(app, x, y).is_some() { return 1 }
+    if app.active == 0 || app.layout.lines.is_empty() || !inside(app, x, y) { return 0 }
+    if image_tools(app) is .Some(tools) {
+        if contains_point(tools.toolbar, x, y) { return 1 }
+    }
+    let px = x - app.bounds.x
+    let py = y - app.bounds.y + app.scroll
+    let line: view Fragment = app.layout.lines[fragment_at_y(app.layout, py)]
+    let grip = row_grip(line, app.docs[app.active].input.saved.focus, px, py)
+    if grip != 0 && (grip != CHECKBOX_GRIP || app.writable) { return 1 }
+    if app.docs[app.active].input.mark.is_some() { return 0 }
+    if !line.header.is_empty() && py < line.y {
+        if contains_point(code_copy_box(line.x, line.y, app.bounds.w), px, py) ||
+           (app.writable && contains_point(code_language_box(line, line.y, app.bounds.w), px, py)) { return 1 }
+    }
+    if !link_button_hit(line, px, py).is_empty() { return 1 }
+    if py < line.y || py >= line.y + line.h { return 0 }
+    if command && !link_hit(line, px).is_empty() { return 1 }
+    for label in line.labels {
+        let left = line.x + line.positions[label.at]
+        let right = line.x + line.positions[label.at + 1]
+        if px < left || px >= right { continue }
+        if label.kind == 1 { return 1 }
+        let .Some(image) = label.image else { continue }
+        let (_, height) = picture_size(image, right - left)
+        let bottom = line.y + line.h
+        if py < bottom - height - 24.0 { continue }
+        let box = image_grip(app, right, bottom - height - 24.0, height)
+        if right - left >= 48.0 && contains_point(box, px, py) { return 2 }
+        return 1
+    }
+    0
+}
+
+@export("hg_editor_cursor")
+pub fn editor_cursor(h: u64, x: f64, y: f64, command: bool) -> u64 {
+    std.hot.try_with_box<Editor, u64>(h) { app => pointer_cursor(app, x, y, command) } ?? 0
+}
+
+priv fn page_button(app: Editor) -> Option<Box> {
+    if app.active == 0 || !app.writable || !app.focused || app.layout.lines.is_empty() { return .None }
+    let span = slash_span(app.docs[app.active].input)?
+    let caret = caret_box(app.layout, span.start)
+    let bounds = app.bounds
+    let y = bounds.y + caret.y - app.scroll
+    if y + caret.h <= bounds.y || y >= bounds.y + bounds.h { return .None }
+    let x = std.f64.max(4.0, std.f64.min(caret.x, bounds.w - 182.0))
+    let top = if y + caret.h + 40.0 < bounds.y + bounds.h { y + caret.h + 3.0 }
+              else { std.f64.max(bounds.y, y - 38.0) }
+    .Some(area(bounds.x + x, top, 178.0, 34.0))
+}
+
+priv fn page_button_hit(app: Editor, e: Event) -> bool {
+    let .Some(rect) = page_button(app) else { return false }
+    contains_point(rect, e.x, e.y)
+}
+
+priv fn draw_editor_overlay(mut out: Vec<Draw>, app: Editor) {
+    if app.row_target is .Some(rect) {
+        let clip: Option<Box> = .Some(app.bounds)
+        let line = area(rect.x + 3.0, rect.y, rect.w - 3.0, 2.0)
+        out.push(Draw { rect: line, color: ACCENT, clip })
+        out.push(Draw {
+            rect: area(rect.x - 4.0, rect.y - 3.0, 8.0, 8.0), color: ACCENT, radius: 4.0, clip
+        })
+        out.push(Draw {
+            rect: area(rect.x - 2.0, rect.y - 1.0, 4.0, 4.0), color: CANVAS, radius: 2.0, clip
+        })
+        return
+    }
+    if app.row_drag.is_some() { return }
+    draw_hidden_hint(mut out, app)
+    if app.shell.file { return }
+    draw_image_tools(mut out, app)
+    let .Some(rect) = page_button(app) else { return }
+    out.push(Draw { rect, color: BORDER, radius: 8.0, clip: .Some(app.bounds) })
+    out.push(Draw {
+        rect: area(rect.x + 1.0, rect.y + 1.0, rect.w - 2.0, rect.h - 2.0),
+        radius: 7.0, color: ACTIVE_TAB, clip: .Some(app.bounds)
+    })
+    out.push(Draw {
+        rect: area(rect.x + 12.0, rect.y + 22.0, 92.0, 0.0),
+        color: ACCENT, text: "새 페이지", size: 14.0, face: 1, clip: .Some(app.bounds)
+    })
+    out.push(Draw {
+        rect: area(rect.x + 100.0, rect.y + 22.0, 74.0, 0.0),
+        color: SECONDARY, text: "/page ↩", size: 13.0, face: 4, clip: .Some(app.bounds)
+    })
+}

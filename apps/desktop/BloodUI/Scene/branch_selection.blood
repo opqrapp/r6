@@ -1,0 +1,58 @@
+namespace outline
+
+priv fn branch_event(mut app: Editor, e: Event, text: str) -> Option<bool> needs { GlyphMeasure } {
+    let i = app.active
+    if i == 0 { return .None }
+    if e.op == 20 && inside(app, e.x, e.y) {
+        let x = e.x - app.bounds.x
+        let y = e.y - app.bounds.y + app.scroll
+        let index = fragment_at_y(app.layout, y)
+        let grip = row_grip(app.layout.lines[index], app.docs[i].input.saved.focus, x, y)
+        if app.docs[i].input.mark.is_some() {
+            if grip != BULLET_GRIP && grip != DISCLOSURE_GRIP { return .None }
+            // Committing a multiline mark can change the line under the pointer.
+            let id = app.layout.lines[index].row.id
+            if !finish_active(mut app) { return .Some(false) }
+            let tab = current_tab(app.shell)
+            pin_preview(mut app.shell, tab)
+            if app.shell.file { app.shell.message = "저장 대기" }
+            reflow(mut app)
+            if app.active != i || tab != current_tab(app.shell) { return .Some(false) }
+            return .Some(press_row_handle(mut app, id, grip, e))
+        }
+        if grip == BULLET_GRIP || grip == DISCLOSURE_GRIP { return .None }
+        let toggle = (e.b & 4) != 0
+        let extend = (e.b & 1) != 0 && branch_mode(app.docs[i].input)
+        if !toggle && !extend { app.docs[i].input.branches = BranchSelection {}; return .None }
+        if toggle && (!link_hit(app.layout.lines[index], x).is_empty() ||
+           !link_button_hit(app.layout.lines[index], x, y).is_empty()) { return .None }
+        let at = app.layout.lines[index].range.start
+        let line = line_at(app.docs[i].input.base, at)
+        app.dragging = false
+        return .Some(choose_branch(mut app.docs[i].input, line, extend, toggle))
+    }
+    let version = app.docs[i].input.version
+    let .Some(ok) = branch_input(mut app.docs[i].input, e, text, app.writable) else { return .None }
+    if ok {
+        if app.docs[i].input.version != version {
+            let id = current_tab(app.shell)
+            pin_preview(mut app.shell, id)
+            if app.shell.file { app.shell.message = "저장 대기" }
+        }
+        if e.op != 28 { reflow(mut app); reveal(mut app) }
+    }
+    .Some(ok)
+}
+
+priv fn draw_branches(mut out: Vec<Draw>, input: Input, layout: Layout, first: u64, last: u64,
+                      width: f64, dy: f64) {
+    let selected = branch_set(input)
+    for i in first..=last {
+        let line: view Fragment = layout.lines[i]
+        if !selected.contains(line.row.id) { continue }
+        let last_row = i + 1 == layout.lines.len() || layout.lines[i + 1].first
+        let (top, bottom) = row_edges(line, last_row, layout.font)
+        let bounds = area(line.gutter.left, top + dy, std.f64.max(0.0, width - EDITOR_INSET - line.gutter.left), bottom - top)
+        out.push(Draw { rect: bounds, row_id: line.row.id, color: BRANCH_SELECTION, body: true })
+    }
+}
