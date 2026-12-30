@@ -22,9 +22,41 @@ priv fn commit(mut s: Input, target: Span, value: str, live: Page, cursor: Span)
     true
 }
 
+// A single plain row has exactly the same bytes and offsets in the IME
+// preview and the committed page. Rich paste calls commit directly because
+// it also applies the source document's formatting after text insertion.
+priv fn commit_input(mut s: Input, target: Span, value: str, mut live: Page, cursor: Span) -> bool {
+    let .Some((first, last)) = input_rows(s.saved.tree, s.base, target) else { return false }
+    let line = s.base.lines[first]
+    if first != last || value.contains("\n") || has_tokens(value) ||
+       s.saved.tree.rows[line.index].style != 0 || s.saved.runs.contains(line.id) ||
+       has_tokens(s.saved.tree.rows[line.index].text) {
+        return commit(mut s, target, value, live, cursor)
+    }
+    if !valid_text(value, 0) || !valid_page_span(live, cursor) { return false }
+    let stop = if first + 1 < live.lines.len() { live.lines[first + 1].byte_start - 1 }
+               else { live.text.len() }
+    let text = live.text[line.byte_start..stop].clone()
+    if text == s.saved.tree.rows[line.index].text {
+        s.saved.selection = Selection { span: cursor }
+        s.mark = .None
+        return true
+    }
+    let row = Row { id: line.id, depth: s.saved.tree.rows[line.index].depth, text }
+    let snapshot = Snapshot {
+        tree: Tree { rows: [row], next_id: s.saved.tree.next_id },
+        hide_completed: s.saved.hide_completed, waiting_rows: s.saved.waiting_rows.clone(),
+        folded: s.saved.folded.clone(), selection: Selection { span: cursor }, focus: s.saved.focus
+    }
+    let old = exchange_snapshot(mut s, HistoryEntry { snapshot, row: .Some(line.index) })
+    let page = std.mem.replace(mut live, Page { text: "", lines: [] })
+    record_prior(mut s, move old, move page)
+    true
+}
+
 priv fn finish_mark(mut s: Input) -> bool {
     let .Some(mark) = std.mem.replace(mut s.mark, .None) else { return true }
-    if commit(mut s, mark.target, mark.value, mark.page, mark.selection) { return true }
+    if commit_input(mut s, mark.target, mark.value, mut mark.page, mark.selection) { return true }
     s.mark = .Some(move mark)
     false
 }
@@ -91,7 +123,7 @@ priv fn trusted_input(mut s: Input, raw: str, replacement: Span) -> bool {
     if !editable(mut s, target) { return false }
     let value = normalize(raw)
     let page = preview(s.base, target, value)
-    commit(mut s, target, value, page, caret_at(target.start + units(value)))
+    commit_input(mut s, target, value, mut page, caret_at(target.start + units(value)))
 }
 
 // Visual and platform-specific commands are translated by the scene before editing.

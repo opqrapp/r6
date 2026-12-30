@@ -1,0 +1,31 @@
+namespace outline
+
+test "plain save hints span a burst, a commit in flight and undo" {
+    let s = ready_input("두 번째")
+    let here = caret_at(u64.MAX)
+    assert insert_input(mut s, "값", here)
+    let submitted = s.version
+    assert insert_input(mut s, "이", here)
+    assert text_save_index(s, 0) == .Some(0)
+    assert text_save_index(s, submitted) == .Some(0)
+    assert text_save_index(s, s.version).is_none()
+    assert history_step(mut s, false)
+    assert text_save_index(s, submitted) == .Some(0)
+    assert history_step(mut s, true)
+    assert text_save_index(s, submitted) == .Some(0)
+}
+
+test "a different modified row or structural edit requires a full save" {
+    let s = ready_input("앞뒤")
+    assert select_input(mut s, caret_at(1)) && return_key(mut s)
+    let split = s.version
+    assert insert_input(mut s, "값", caret_at(0))
+    assert text_save_index(s, 0).is_none()
+    assert text_save_index(s, split) == .Some(0)
+    let submitted = s.version
+    assert insert_input(mut s, "끝", caret_at(s.base.lines[1].start))
+    assert text_save_index(s, split).is_none()
+    assert text_save_index(s, submitted) == .Some(1)
+    assert return_key(mut s)
+    assert text_save_index(s, submitted).is_none()
+}
