@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	uuidlib "github.com/google/uuid"
@@ -69,8 +70,35 @@ func (s *server) seedPersonal(r *http.Request, id string) error {
 	}
 	derive := func(name string) string { return strings.ToUpper(uuidlib.NewSHA1(namespace, []byte(name)).String()) }
 	seed := true
-	blank := row{ID: derive("row"), Rank: []byte(`"8"`), Content: []byte(`[{"type":"text","text":""}]`)}
-	document := change{ID: derive("document"), Kind: "document", Name: "제목 없음", Rows: []row{blank}, Removed: []string{}}
+	// Keep the outline in sync with WorkspaceStore.createWelcomeDocument.
+	lines := []struct {
+		parent int
+		text   string
+	}{
+		{-1, "파도파도에 오신 것을 환영합니다."},
+		{0, "떠오른 생각을 한 줄씩 적어 보세요. Return을 누르면 다음 항목이 생깁니다."},
+		{0, "Tab으로 세부 내용을 넣고 Shift + Tab으로 한 단계 위로 옮길 수 있어요."},
+		{-1, "이번 주에 해 보고 싶은 일"},
+		{3, "아침에 동네 한 바퀴 걷기"},
+		{3, "읽고 싶은 책 한 권 고르기"},
+		{-1, "이 문서를 자유롭게 고쳐 보세요. 변경 내용은 자동으로 저장됩니다."},
+	}
+	rows := make([]row, len(lines))
+	for i, line := range lines {
+		text, err := json.Marshal(line.text)
+		if err != nil {
+			return err
+		}
+		rows[i] = row{
+			ID:      derive("row" + strconv.Itoa(i)),
+			Rank:    []byte(`"` + strconv.Itoa(i+1) + `"`),
+			Content: []byte(`[{"type":"text","text":` + string(text) + `}]`),
+		}
+		if line.parent >= 0 {
+			rows[i].Parent = &rows[line.parent].ID
+		}
+	}
+	document := change{ID: derive("document"), Kind: "document", Name: "파도파도 소개", Rows: rows, Removed: []string{}}
 	op := operation{Workspace: id, ID: derive("seed"), Seed: &seed, Changes: []change{document}, Assets: []asset{}}
 	payload, err := json.Marshal(op)
 	if err != nil {

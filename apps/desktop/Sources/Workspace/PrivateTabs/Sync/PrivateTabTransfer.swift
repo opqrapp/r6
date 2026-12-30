@@ -107,10 +107,9 @@ struct PrivateTabTransfer {
                 if let local, version.local != local { backup = try store.copyPrivateConflict(id) }
                 let rows = try content.install(in: store, staged: staged, installed: &installed)
                 let next: Int64
-                // With draft locations, two documents in different folders can share a title.
-                let name = try store.draftFolder() == nil
-                    ? store.availablePrivateName(content.name, excluding: id)
-                    : content.name
+                // The explorer disambiguates conflicts within the visible parent.
+                // Do not rewrite a title merely because another collection uses it.
+                let name = content.name
                 if let local {
                     try store.db.run("UPDATE entries SET name=? WHERE id=?", [name, id])
                     _ = try store.writeRows(id, rows: rows)
@@ -123,8 +122,8 @@ struct PrivateTabTransfer {
                 try store.installDraftLocation(content.location, for: id)
                 // Saving is one-way. Keep a locally saved document safe to close even
                 // when an older client has rewritten its archive without the marker.
-                if content.isSaved { try store.markPrivateDocumentSaved(id) }
-                let restoreMarker = try !content.isSaved && store.savedDocumentIDs().contains(id)
+                try store.markPrivateDocumentSaved(id)
+                let restoreMarker = !content.isSaved
                 try CommentStore(store).installDraftComments(content.comments, in: id)
                 _ = try WorkspaceContent().load(rows)
                 let acknowledged = restoreMarker ? next - 1 : next
@@ -161,8 +160,8 @@ struct PrivateTabTransfer {
 }
 
 private extension WorkspaceStore {
-    func availablePrivateName(_ proposed: String, excluding id: String? = nil) throws -> String {
-        let used = Set(try entries().filter { $0.id != id }.map { $0.name.workspaceNameKey })
+    func availablePrivateName(_ proposed: String) throws -> String {
+        let used = Set(try entries().map { $0.name.workspaceNameKey })
         guard used.contains(proposed.workspaceNameKey) else { return proposed }
         for number in 1...257 where !used.contains("제목 없음 \(number)") { return "제목 없음 \(number)" }
         throw SyncFailure.size
@@ -175,7 +174,7 @@ private extension WorkspaceStore {
         let copy = WorkspaceEntry(id: UUID().uuidString, parent: nil, name: name, kind: .document, revision: 1)
         _ = try insert(copy, rows: rows)
         try copyDraftParent(from: id, to: copy.id)
-        if try savedDocumentIDs().contains(id) { try markPrivateDocumentSaved(copy.id) }
+        try markPrivateDocumentSaved(copy.id)
         let log = try CommentStore(self)
         if let comments = try log.draftComments(id) {
             let rowIDs = Dictionary(uniqueKeysWithValues: zip(source.map(\.id), rows.map(\.id)))

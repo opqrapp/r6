@@ -222,7 +222,7 @@ final class WorkspaceStore {
     }
 
     func insert(_ item: WorkspaceEntry, rows: [WorkspaceRow]?) throws -> LocalEdit {
-        if item.kind == .document, item.parent == nil, try isPrivateRepository, try draftFolder() != nil {
+        if item.kind == .document, item.parent == nil, try isPrivateRepository {
             // The explorer checks sibling names using the logical folder before this insert.
             try Self.validateName(item.name, parent: nil, in: [])
         } else {

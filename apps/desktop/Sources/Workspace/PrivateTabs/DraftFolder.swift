@@ -88,9 +88,9 @@ extension WorkspaceStore {
     }
 
     func setDraftParent(_ id: String, parent: String?) throws {
-        guard let folder = try draftFolder() else { throw WorkspaceStoreError.invalidEntry }
+        let folder = try draftFolder()
         // After deletion an ordinary folder with this ID can still be a real destination.
-        if parent == folder.id && !folder.deleted {
+        if let folder, parent == folder.id && !folder.deleted {
             try db.run("DELETE FROM draft_locations WHERE id=?", [id])
         } else {
             try db.run("INSERT OR REPLACE INTO draft_locations VALUES(?,?)", [id, parent])

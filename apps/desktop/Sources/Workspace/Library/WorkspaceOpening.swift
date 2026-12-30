@@ -19,7 +19,7 @@ extension WorkspaceLibrary {
         let url = try destination(remote.name)
         if target.account?.localOnly == true {
             let store = try WorkspaceStore(url: url, create: true)
-            _ = try store.create(.document, name: "제목 없음", parent: nil)
+            try store.createWelcomeDocument()
             try store.enableSync(server: api.server, workspace: remote.id, publish: true, account: target.account)
         } else {
             guard remote.published else { throw AccountError.invalid }
@@ -66,7 +66,6 @@ extension WorkspaceLibrary {
             store = try WorkspaceStore(url: url, create: false)
         } else {
             store = try WorkspaceStore(url: url, create: true)
-            _ = try store.create(.document, name: "제목 없음", parent: nil)
         }
         if WorktreeProfile.current?.isSync != false { try store.checkSeedSize() }
         let item = WorkspaceCopy(name: title, path: store.url.path, localID: store.id, organizationID: organizationID,
@@ -174,8 +173,8 @@ extension WorkspaceLibrary {
         isDefault = isDefault && !recovery && account.organizationID == profile.personalOrganizationID
         if isDefault {
             guard account.documentID == nil, access == nil || access?.role == .owner else { throw AccountError.notFound }
-            try store.prepareDraftFolder()
         }
+        if !recovery && account.documentID == nil { try store.keepLegacyPersonalDocuments() }
         try remember(WorkspaceCopy(name: title ?? store.name, path: store.url.path, localID: store.id,
                                    organizationID: account.organizationID, requestID: known?.requestID ?? UUID().uuidString,
                                    remoteID: existing.workspace, isDefault: isDefault ? true : nil,
@@ -200,5 +199,21 @@ extension WorkspaceLibrary {
         try await SyncDownload.save(endpoint, to: url)
         try Task.checkCancellation()
         return try await open(url, downloadedAsRecovery: asRecovery, confirm: { _ in true })
+    }
+}
+
+extension WorkspaceStore {
+    func createWelcomeDocument() throws {
+        let lines: [(Int, String)] = [
+            (0, "파도파도에 오신 것을 환영합니다."),
+            (1, "떠오른 생각을 한 줄씩 적어 보세요. Return을 누르면 다음 항목이 생깁니다."),
+            (1, "Tab으로 세부 내용을 넣고 Shift + Tab으로 한 단계 위로 옮길 수 있어요."),
+            (0, "이번 주에 해 보고 싶은 일"),
+            (1, "아침에 동네 한 바퀴 걷기"),
+            (1, "읽고 싶은 책 한 권 고르기"),
+            (0, "이 문서를 자유롭게 고쳐 보세요. 변경 내용은 자동으로 저장됩니다.")
+        ]
+        let rows = lines.map { WorkspaceRow(depth: $0.0, content: [.init(type: .text, text: $0.1)]) }
+        _ = try create(.document, name: "파도파도 소개", parent: nil, rows: rows)
     }
 }

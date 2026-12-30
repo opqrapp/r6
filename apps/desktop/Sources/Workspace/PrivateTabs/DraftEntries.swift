@@ -3,7 +3,7 @@ import Foundation
 extension WorkspaceStore {
     func explorerEntries() throws -> [WorkspaceEntry] {
         let ordinary = try entries()
-        return try Self.mergingDrafts(draftEntries(among: ordinary), into: ordinary)
+        return try ordinary + personalDocuments(among: ordinary)
     }
 
     var isDraftWorkspace: Bool {
@@ -141,20 +141,21 @@ extension WorkspaceStore {
         let privateStore = try privateTabStore()
         let ordinary = try entries()
         return try privateStore.db.transaction {
-            guard var folder = try privateStore.draftFolder(), name.utf8.count <= 1024 else {
+            let legacyFolder = try privateStore.draftFolder()
+            guard saved || legacyFolder != nil, name.utf8.count <= 1024 else {
                 throw WorkspaceStoreError.invalidEntry
             }
             guard try privateStore.entries().count < Self.maxPrivateTabs else {
                 throw WorkspaceIssue("사용하지 않는 탭을 닫고 다시 시도하세요.")
             }
             var destination = parent
-            if recreateFolder && folder.deleted && parent == folder.id {
+            if recreateFolder, var folder = legacyFolder, folder.deleted && parent == folder.id {
                 let visible = try Self.mergingDrafts(draftEntries(among: ordinary), into: ordinary)
                 folder = newDraftFolder(among: visible, revision: folder.revision)
                 try privateStore.writeDraftFolder(folder)
                 destination = folder.id
             }
-            let all = try Self.mergingDrafts(draftEntries(among: ordinary), into: ordinary)
+            let all = try saved ? explorerEntries() : Self.mergingDrafts(draftEntries(among: ordinary), into: ordinary)
             try checkDraftDestination(name: name, parent: destination, excluding: nil, in: all)
             let id = UUID().uuidString
             let item = WorkspaceEntry(id: id, parent: nil, name: name, kind: .document, revision: 1)
@@ -185,8 +186,9 @@ extension WorkspaceStore {
         let privateStore = try privateTabStore()
         let ordinary = try entries()
         return try privateStore.db.transaction {
-            let drafts = try draftEntries(among: ordinary)
-            guard var folder = try privateStore.draftFolder(), let item = drafts.first(where: { $0.id == id }) else {
+            let saved = try privateStore.savedDocumentIDs().contains(id)
+            let drafts = try saved ? personalDocuments(among: ordinary) : draftEntries(among: ordinary)
+            guard let item = drafts.first(where: { $0.id == id }) else {
                 throw WorkspaceStoreError.invalidEntry
             }
             let visible = Self.mergingDrafts(drafts, into: ordinary)
@@ -194,7 +196,7 @@ extension WorkspaceStore {
             guard item.name != name || item.parent != parent else {
                 return item.kind == .document ? item.revision : nil
             }
-            if id == folder.id {
+            if item.kind == .folder, var folder = try privateStore.draftFolder(), id == folder.id {
                 folder.name = name
                 folder.parent = parent
                 folder.pending = true

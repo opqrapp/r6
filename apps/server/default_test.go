@@ -51,7 +51,9 @@ func TestPersonalWorkspaceConcurrentCreation(t *testing.T) {
 		t.Fatal(raw)
 	}
 	doc := op.Changes[0]
-	if doc.Kind != "document" || doc.Name != "제목 없음" || len(doc.Rows) != 1 || string(doc.Rows[0].Content) != `[{"type":"text","text":""}]` {
+	if doc.Kind != "document" || doc.Name != "파도파도 소개" || len(doc.Rows) != 7 ||
+		doc.Rows[1].Parent == nil || *doc.Rows[1].Parent != doc.Rows[0].ID ||
+		!strings.Contains(string(doc.Rows[0].Content), "파도파도에 오신 것을 환영합니다.") {
 		t.Fatal(raw)
 	}
 	// A draft that existed before the default may still finish on another Mac.

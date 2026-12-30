@@ -14,14 +14,14 @@ extension WorkspaceStore {
             guard seen.insert(item.id).inserted, index[item.id] == item else {
                 throw WorkspaceStoreError.conflict
             }
-            guard !item.isDraft else { throw WorkspaceIssue("초안을 저장한 뒤 다시 선택하세요.") }
+            guard !item.isDraft else { throw WorkspaceStoreError.invalidEntry }
         }
         var result = selected
         var folders = selected.filter { $0.kind == .folder }
         while let folder = folders.popLast() {
             for child in children[folder.id] ?? [] where seen.insert(child.id).inserted {
                 guard !child.isPrivateEntry else {
-                    throw WorkspaceIssue("개인 문서나 초안이 들어 있는 폴더입니다. 옮길 항목을 직접 선택하세요.")
+                    throw WorkspaceIssue("개인 문서가 들어 있는 컬렉션입니다. 옮길 항목을 직접 선택하세요.")
                 }
                 result.append(child)
                 if child.kind == .folder { folders.append(child) }

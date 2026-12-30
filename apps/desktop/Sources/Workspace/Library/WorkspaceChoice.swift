@@ -111,7 +111,7 @@ extension WorkspaceLibrary {
                   try WorkspaceStore.readBinding(store.db) == binding else { throw WorkspaceStoreError.conflict }
             let entries = try store.entries()
             guard copy.isRecovery != true, copy.organizationID == profile.personalOrganizationID else { return entries }
-            return try WorkspaceStore.mergingDrafts(store.draftEntries(among: entries), into: entries)
+            return try entries + store.personalDocuments(among: entries)
         }
     }
 }

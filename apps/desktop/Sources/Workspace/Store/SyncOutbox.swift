@@ -124,7 +124,7 @@ extension WorkspaceStore {
                     throw WorkspaceStoreError.invalidEntry
                 }
                 if item.isPrivateEntry {
-                    guard item.isDraft, item.parent == nil, item.name.utf8.count <= 1024, try draftFolder() != nil else {
+                    guard item.parent == nil, item.name.utf8.count <= 1024 else {
                         throw WorkspaceStoreError.invalidEntry
                     }
                     guard try entries().count < Self.maxPrivateTabs else {
@@ -141,7 +141,10 @@ extension WorkspaceStore {
                       source.rows.contains(where: { $0.content.contains { $0.fileID == creation.id } }) else {
                     throw WorkspaceStoreError.invalidRows
                 }
-                if page?.isDraft == true { try copyDraftParent(from: source.id, to: creation.id) }
+                if page?.isPrivateEntry == true {
+                    try copyDraftParent(from: source.id, to: creation.id)
+                    if page?.visibility == .personal { try markPrivateDocumentSaved(creation.id) }
+                }
             }
             if !edits.isEmpty, let binding = try syncBinding() {
                 // An older client may have connected a local package since this window opened.
