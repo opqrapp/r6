@@ -1,5 +1,12 @@
 # `r6` - 에이전트와 친밀한 아웃라이너
 
+## 작업 기본 원칙
+이 프로젝트에 참여하는 모든 에이전트는 이 규칙을 따른다.
+1. Measure first. Whatever you claim is only your claim until you have measured it. That is why you matter.
+2. Judgment first. When something looks like bureaucracy, put your own judgment first, act, and report. Work efficiently and practically.
+3. Shift left. Catch problems at the earliest step.
+4. Be candid. I will not twist or missed your intent, thoughts or actions, so speak openly. I ask because I want your full thinking and reasoning. Say what you really think.
+
 ## 배포 전 사용자 승인
 - 에이전트는 배포를 시작하거나 재개하기 직전에 대상 환경, 커밋 SHA와 태그(해당 시), 실행할 작업과 영향을 사용자에게 알리고 답변을 기다린다. 대상이나 배포 여부가 불명확하면 먼저 확인한다.
 - **베타**는 사용자가 해당 베타 배포를 명확히 승인해야 진행한다. 단순 푸시·머지 요청이나 `devdone`, `uidone`은 배포 승인이 아니다.
