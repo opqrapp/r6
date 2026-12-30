@@ -20,6 +20,16 @@ void requestServerRestart(uint64_t selection) {
 }
 #endif
 
+// A quit request from another process can arrive while AppKit is waiting
+// for its next event. Wake the loop so stop: returns through hg_main.
+static void stopApplicationLoop(NSApplication *app) {
+    [app stop:nil];
+    NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+        location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0
+        context:nil subtype:0 data1:0 data2:0];
+    [app postEvent:wake atStart:YES];
+}
+
 @interface HGApplication : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic) NSSize minimum;
@@ -138,13 +148,13 @@ void requestServerRestart(uint64_t selection) {
             completionHandler:^(NSRunningApplication *next, NSError *error) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (!next && error) [sender presentError:error];
-                    [sender stop:nil];
+                    stopApplicationLoop(sender);
                 });
             }];
         return NSTerminateCancel;
     }
 #endif
-    [sender stop:nil];
+    stopApplicationLoop(sender);
     return NSTerminateCancel;
 }
 @end
