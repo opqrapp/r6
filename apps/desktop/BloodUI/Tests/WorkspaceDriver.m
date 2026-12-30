@@ -3,9 +3,9 @@
 #import <assert.h>
 #import <math.h>
 
-extern void test_control_events(uint64_t app);
+extern uint64_t test_control_events(uint64_t app);
 extern void test_selection_toolbar(uint64_t app);
-extern void test_picture_events(uint64_t app);
+extern void test_picture_events(uint64_t app, uint64_t collection);
 extern void record_picture(double x, double y, double w, double h);
 extern uint64_t test_init(void);
 extern bool test_open_outline(uint64_t, const uint8_t *, size_t);
@@ -140,9 +140,9 @@ static void editing(void) {
     KEY(140,0);
 }
 
-static void workspace(void) {
+static void workspace(uint64_t collection) {
     uint64_t first = GET(9);
-    KEY(115,0);
+    KEY(115,collection);
     CHECK(GET(13) == 115);
     SEND(2,1,0,"회");
     INPUT("회의 기록");
@@ -199,8 +199,8 @@ static void workspace(void) {
     CHECK(!GET(11));
 }
 
-static void linkedDocuments(void) {
-    KEY(115,0);
+static void linkedDocuments(uint64_t collection) {
+    KEY(115,collection);
     INPUT("원본");
     KEY(8,0);
     uint64_t source = GET(9);
@@ -268,12 +268,12 @@ static void standalone(void) {
     CHECK(clean && hg_file_close(clean));
 }
 
-static void persistence(void) {
+static void persistence(uint64_t collection) {
     KEY(143,0);
     CHECK(GET(12) == 143 && [readKey(5) containsString:@"새로 연결한 문서"]);
     KEY(34,0);
     uint64_t before = GET(24);
-    CHECK(hg_action(app,115,0,1,0,0,0,0,NULL,0));
+    SEND(115,collection,1,"");
     CHECK(GET(24) == before + 1 && !GET(13) && [readKey(2) hasPrefix:@"제목 없음 "]);
     uint64_t numbered = GET(9);
     NSString *title = readKey(2);
@@ -283,7 +283,7 @@ static void persistence(void) {
     KEY(100,numbered);
     CHECK(GET(9) == numbered && [readKey(0) isEqualToString:@"보존할 내용"]);
     KEY(101,0);
-    CHECK(hg_action(app,115,0,1,0,0,0,0,NULL,0));
+    SEND(115,collection,1,"");
     CHECK(GET(9) != numbered && ![readKey(2) isEqualToString:title]);
     INPUT("저장한 내용");
     KEY(140,0);
@@ -420,12 +420,12 @@ uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH
     CHECK(test_init() == 1);
     KEY(32,0);
     KEY(17,1);
-    test_control_events(app);
+    uint64_t collection = test_control_events(app);
     editing();
     standalone();
-    workspace();
-    linkedDocuments();
-    persistence();
+    workspace(collection);
+    linkedDocuments(collection);
+    persistence(collection);
     windows();
     KEY(5,0);
     CHECK(GET(29) && hg_render(app,1));
@@ -442,7 +442,7 @@ uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH
     CHECK(GET(29) && [readKey(0) isEqualToString:before] && [readKey(6) isEqualToString:selected]);
     KEY(5,0);
     CHECK(!GET(29));
-    test_picture_events(app);
+    test_picture_events(app, collection);
     KEY(33,0);
     return 73;
 }

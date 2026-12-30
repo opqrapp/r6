@@ -1,5 +1,16 @@
 import Foundation
 
+extension WorkspaceEntry.Kind {
+    func validateCreation(atRoot: Bool) throws {
+        switch (self, atRoot) {
+        case (.folder, true), (.document, false): return
+        case (.folder, false): throw WorkspaceIssue("컬렉션은 워크스페이스 최상위에만 만들 수 있습니다.")
+        case (.document, true): throw WorkspaceIssue("문서를 만들 컬렉션을 선택해 주세요.")
+        case (.file, _): throw WorkspaceIssue("파일은 문서 안에 첨부해 주세요.")
+        }
+    }
+}
+
 // WorkspaceContent preserves the original UUIDs and typed parts behind attachment
 // tokens. Each open document keeps its own token table and SQLite revision.
 @MainActor
@@ -167,6 +178,11 @@ extension DesktopService {
     func modify(_ op: UInt64, id: UInt64, parent: UInt64, data: Data, copy: Data? = nil) throws -> Data {
         let store = try requireStore(organize: true)
         guard try !WorkspaceStore.hasDocumentScope(store.db) else { throw AccountError.rejected(403) }
+        if op == 5 { try WorkspaceEntry.Kind.folder.validateCreation(atRoot: parent == 0) }
+        // A conflict snapshot must remain recoverable beside its original document.
+        if op == 4 || op == 12 || (op == 8 && copy == nil) {
+            try WorkspaceEntry.Kind.document.validateCreation(atRoot: parent == 0)
+        }
         let all = try store.explorerEntries()
         let source = try (6...8).contains(op) ? entry(id) : nil
         let destination: WorkspaceEntry?
@@ -188,8 +204,7 @@ extension DesktopService {
         case 7: name = source?.name ?? ""
         case 8: name = text.isEmpty ? WorkspaceStore.availableName((source?.name ?? "") + " 사본", excluding: names) : text
         case 9:
-            guard text.hasPrefix("/"), !text.utf8.contains(0) else { throw WorkspaceStoreError.invalidEntry }
-            name = WorkspaceStore.availableName(URL(fileURLWithPath: text).lastPathComponent, excluding: names)
+            throw WorkspaceIssue("파일은 문서 안에 첨부해 주세요.")
         case 12:
             let base = text.hasPrefix("/") ? URL(fileURLWithPath: text).deletingPathExtension().lastPathComponent : "가져온 개요"
             name = WorkspaceStore.availableName(base, excluding: names)
@@ -213,11 +228,6 @@ extension DesktopService {
         }
         if op == 5 {
             _ = try store.create(.folder, name: name, parent: owner)
-            return try catalog()
-        }
-        if op == 9 {
-            let asset = try store.importAsset(URL(fileURLWithPath: text))
-            _ = try store.create(.file, name: name, parent: owner, assetID: asset)
             return try catalog()
         }
 

@@ -75,6 +75,6 @@ test "shortcut list hit geometry and menu dispatch agree after remapping" {
     let .Some(save) = shortcut_key(mut s, "r", 9) else { assert false; return }
     assert save.op == 139
     let .Some(action) = shortcut_key(mut s, "R", 9) else { assert false; return }
-    assert action.op == 115 && shell_command(mut s, action.op, action.a, action.b)
+    assert action.op == 115 && shell_command(mut s, action.op, name_target(s, action.op, action.a, action.b), action.b)
     assert s.field == 115 && shell_frame(s, 780.0, 480.0).field.is_some()
 }

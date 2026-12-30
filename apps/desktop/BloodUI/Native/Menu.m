@@ -54,7 +54,6 @@ static void fileMenu(NSMenu *file, BOOL sync) {
     }
     command(file, @"새 문서", @"n", 115, 0);
     modified(file, @"새 컬렉션…", @"n", 116, 0, NSEventModifierFlagOption | NSEventModifierFlagCommand);
-    command(file, @"파일 추가…", @"", 144, 0);
     command(file, @"문서 가져오기…", @"", 142, 0);
     command(file, @"파일 첨부…", @"", 186, 0);
     [file addItem:NSMenuItem.separatorItem];

@@ -2,6 +2,12 @@
 import Foundation
 
 extension ServiceChecks {
+    func legacyFile(_ url: URL, in store: WorkspaceStore, parent: String?) throws -> Entry {
+        let asset = try store.importAsset(url)
+        _ = try store.create(.file, name: url.lastPathComponent, parent: parent, assetID: asset)
+        return try find(url.lastPathComponent, in: call(1))
+    }
+
     func fileActions(_ store: WorkspaceStore) throws {
         let folder = try find("외부 문서", in: call(5, text: "외부 문서")).id
         let root = store.url.deletingLastPathComponent()
@@ -14,7 +20,8 @@ extension ServiceChecks {
         let input = root.appending(component: "문서 자료.txt")
         try Data("이전 자료".utf8).write(to: input)
         try call(12, parent: folder, text: input.path, success: false)
-        let file = try find("문서 자료.txt", in: call(9, parent: folder, text: input.path))
+        try call(9, parent: folder, text: input.path, success: false)
+        let file = try legacyFile(input, in: store, parent: service.entry(folder).id)
         let origin = try service.entry(file.id)
         let token = String(decoding: try call(627, document.id, parent: file.id), as: UTF8.self)
         let link = String(decoding: try call(628, document.id, parent: file.id), as: UTF8.self)

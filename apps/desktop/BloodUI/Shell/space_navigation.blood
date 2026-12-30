@@ -104,7 +104,7 @@ priv fn select_tree_target(mut s: Shell, node: TreeTarget, flags: u64) {
 // Preserve the viewport while extending a range. Only the moving endpoint
 // needs to be visible, regardless of which end is the selection anchor.
 priv fn scroll_tree_row(mut s: Shell, r: Box, rows: Vec<ListedEntry>, i: u64) {
-    if r.h < PANEL_ROW_HEIGHT || i >= rows.len() { return }
+    if i >= rows.len() || r.h < rows[i].height { return }
     let available = r.h - tree_padding(r.h)
     let start = std.num.min(dock_offset(s, 1), tree_limit(rows, r.h))
     if i >= start && i < list_page_end(rows, start, available) { return }

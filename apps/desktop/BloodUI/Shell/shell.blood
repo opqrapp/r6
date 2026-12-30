@@ -198,10 +198,7 @@ priv fn show_field(mut shell: Shell, op: u64, id: u64) -> bool {
         if document && !can_rename_document(shell) { return false }
         name = item.name.clone()
     }
-    if (op == 115 || op == 116) && id != 0 {
-        let .Some(i) = entry_index(shell.catalog, id) else { return false }
-        if shell.catalog.entries[i].kind != 2 { return false }
-    }
+    if (op == 115 || op == 116) && !can_create_entry(shell, op, id) { return false }
     if op >= 115 && overlay_mode(shell) { leave_modal(mut shell) }
     blur_field(mut shell)
     if op != 112 || shell.sidebar != 3 { shell.previous = shell.sidebar }

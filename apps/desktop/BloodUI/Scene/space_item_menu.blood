@@ -22,10 +22,10 @@ priv fn space_item_menu(s: Shell, h: Hit) -> Vec<SidebarItem> {
         items.push(SidebarItem { title: "열기", symbol: "arrow.up.forward.square", op: h.op, a: id, b: space })
     } else if h.op != 665 { return items }
     if !can_organize_space(s, space) { return items }
-    if root || h.op == 665 {
+    if root {
+        items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: 672, b: space })
+    } else if h.op == 665 {
         items.push(SidebarItem { title: "새 문서", symbol: "square.and.pencil", op: 671, a: id, b: space })
-        items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: 672, a: id, b: space })
-        items.push(SidebarItem { title: "파일 추가…", symbol: "plus.rectangle.on.folder", op: 673, a: id, b: space })
         items.push(SidebarItem { title: "문서 가져오기…", symbol: "square.and.arrow.down", op: 674, a: id, b: space })
     } else if h.op == 667 {
         items.push(SidebarItem { title: "파일 교체…", symbol: "arrow.triangle.2.circlepath", op: 675, a: id, b: space })
@@ -59,10 +59,14 @@ priv fn space_menu_at(mut app: Editor, h: Hit) -> bool {
 }
 
 priv fn valid_space_action(op: u64, id: u64, kind: u64) -> bool {
-    if op >= 671 && op <= 674 { return id == 0 || kind == 2 }
-    if id == 0 { return false }
-    if op == 675 { return kind == 3 }
-    (op == 676 || (op == 677 && kind != 1)) && kind >= 1 && kind <= 3
+    if id == 0 { return op == 672 }
+    match op {
+        671 | 674 => kind == 2
+        675 => kind == 3
+        676 => kind >= 1 && kind <= 3
+        677 => kind == 2 || kind == 3
+        _ => false
+    }
 }
 
 priv fn request_space_action(mut app: Editor, op: u64, id: u64, space: u64) -> bool needs { Store } {
@@ -97,8 +101,8 @@ priv fn resume_space_action(mut app: Editor, id: u64) -> bool needs { Store } {
         let _ = reveal_document(mut app.shell, id)
     }
     explorer_select(mut app.shell, id, 0)
-    if op == 673 || op == 674 || op == 675 {
-        let action = if op == 673 { 144u64 } else if op == 674 { 142u64 } else { 626u64 }
+    if op == 674 || op == 675 {
+        let action = if op == 674 { 142u64 } else { 626u64 }
         return set_effect(mut app, action, std.text.show(id))
     }
     if op == 671 { return create_numbered_document(mut app, id) }

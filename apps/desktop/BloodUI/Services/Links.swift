@@ -108,6 +108,9 @@ extension DesktopService {
         let selected: UInt64
         if page {
             let main = try requireStore(organize: true)
+            guard item.parent != nil else {
+                throw WorkspaceIssue("컬렉션 안의 문서에서 새 페이지를 만들 수 있습니다.")
+            }
             guard name.count <= 255, !name.contains(where: \.isNewline),
                   input.len == 0 || "/page".hasPrefix(text[range].lowercased()) else {
                 throw WorkspaceIssue("페이지 제목 또는 /page 위치를 다시 확인하세요.")

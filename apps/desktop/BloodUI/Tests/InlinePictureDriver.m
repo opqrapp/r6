@@ -40,10 +40,10 @@ static double drawnWidth(uint64_t app) {
 #define KEY(op) SEND(op, 0, 0, "")
 #define HIT(op) SEND(op, CGRectGetMidX(picture), CGRectGetMidY(picture), "")
 
-void test_picture_events(uint64_t app) {
+void test_picture_events(uint64_t app, uint64_t collection) {
     // Leave room for the full image width with two sidebars and split panes.
     assert(hg_action(app, 16, 0, 0, 0, 0, 1600, 900, NULL, 0));
-    assert(hg_action(app, 115, 0, 0, 0, 0, 0, 0, NULL, 0));
+    assert(hg_action(app, 115, collection, 0, 0, 0, 0, 0, NULL, 0));
     SEND(3, 0, 0, "첨부 조작 검사");
     KEY(8);
     NSURL *url = fixtureImage();

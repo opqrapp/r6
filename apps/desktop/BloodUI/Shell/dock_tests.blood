@@ -172,7 +172,7 @@ test "the example find rail opens the opposite column without taking the explore
     let folder = row_hit(frame, 1)
     let root = tree_row(frame, 664, 0)
     assert root.y == tree.y + PANEL_HEADER_HEIGHT + PANEL_INSET && root.h == PANEL_ROW_HEIGHT
-    assert folder.y == root.y + root.h && folder.h == PANEL_ROW_HEIGHT
+    assert folder.y == root.y + root.h && folder.h == COLLECTION_ROW_HEIGHT
     let .Some(button) = shell_hit(frame, 1099.0, 730.0) else { assert false; return }
     assert button.op == 500 && button.a == 3 && button.rect.x == 1084.0
     assert button.rect.y == 716.0 && button.rect.w == 30.0 && button.rect.h == 28.0

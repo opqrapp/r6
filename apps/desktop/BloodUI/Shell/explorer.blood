@@ -1,7 +1,14 @@
 namespace outline
 
 @derive(Copy)
-priv struct ListedEntry { index: u64, depth: u64, op: u64 = 0, space: u64 = 0, branch: bool = false }
+priv struct ListedEntry {
+    index: u64
+    depth: u64
+    op: u64 = 0
+    space: u64 = 0
+    branch: bool = false
+    height: f64 = PANEL_ROW_HEIGHT
+}
 
 priv fn listed_entries(s: Shell) -> Vec<ListedEntry> {
     catalog_order(s, s.sidebar == 2)
@@ -57,8 +64,10 @@ priv fn entry_order(entries: Vec<Entry>, folds: Vec<u64>, closed_by_default: boo
         let sibling = siblings[item.index]
         if sibling != n { stack.push(ListedEntry { index: sibling, depth: item.depth }) }
         let id = entries[item.index].id
-        order.push(ListedEntry { branch: entries[item.index].kind == 2 && heads.lookup(id).is_some(), ..item })
-        if id == 0 || entries[item.index].kind != 2 || toggled.contains(id) != closed_by_default { continue }
+        let collection = entries[item.index].kind == 2
+        let height = if collection { COLLECTION_ROW_HEIGHT } else { PANEL_ROW_HEIGHT }
+        order.push(ListedEntry { height, branch: collection && heads.lookup(id).is_some(), ..item })
+        if id == 0 || !collection || toggled.contains(id) != closed_by_default { continue }
         if heads.remove(id) is .Some(index) {
             stack.push(ListedEntry { index, depth: item.depth + 1 })
         }
@@ -125,11 +134,14 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
         if id == 0 && order[i].op == 664 && order[i].space == s.catalog.activeSpace { break i }
         if order[i].op == 0 && s.catalog.entries[order[i].index].id == id { break i }
     } else { order.len() }
-    let height = if s.name_error.is_empty() { 28.0 } else { 48.0 }
+    let height = COLLECTION_ROW_HEIGHT + if s.name_error.is_empty() { 0.0 } else { 20.0 }
     let padding = if mode == 1 { tree_padding(r.h) } else { 0.0 }
-    if editing { padding = std.f64.min(padding, std.f64.max(0.0, r.h - height)) }
     let replace = s.field == 117 && at < total
-    let reserve = if !editing { 0.0 } else if replace { height - PANEL_ROW_HEIGHT } else { height }
+    if editing {
+        let parent_height = if at < total && !replace { order[at].height } else { 0.0 }
+        padding = std.f64.min(padding, std.f64.max(0.0, r.h - height - parent_height))
+    }
+    let reserve = if !editing { 0.0 } else if replace { height - order[at].height } else { height }
     let available = std.f64.max(0.0, r.h - padding - reserve)
     let limit = list_page_start(order, total, available)
     if mode == 2 { f.panel_limits[mode] = limit }
@@ -157,16 +169,16 @@ priv fn explorer_list(mut f: ShellFrame, s: Shell, r: Box, mode: u64) {
         let item = order[i]
         if i != start { y += space_gap(item) }
         if i != at || s.field != 117 {
-            let rect = area(x, y, w, PANEL_ROW_HEIGHT)
+            let rect = area(x, y, w, item.height)
             if mode == 1 { space_row(mut f, s, item, rect, parent) }
             else { favorite_entry(mut f, s, item, rect) }
-            y += PANEL_ROW_HEIGHT
+            y += item.height
         }
         if editing && i == at {
             let depth = if s.field == 117 { item.depth } else { item.depth + 1 }
             let indent = if mode == 1 { PANEL_INSET + collection_indent(depth, w) } else { 0.0 }
             if s.field == 117 {
-                fill_shell(mut f, tree_surface(area(x, y, w, 28.0)), BROWSE_PICK, 5.0)
+                fill_shell(mut f, tree_surface(area(x, y, w, COLLECTION_ROW_HEIGHT)), BROWSE_PICK, 5.0)
             }
             inline_name(mut f, s, x + indent, y, w - indent)
             y += height

@@ -78,6 +78,9 @@ struct ServiceChecks {
         let initial = try list(call(1))
         try check(initial.entries.count == 1 && initial.selected != 0)
         let folder = try find("폴더", in: call(5, text: "폴더")).id
+        try call(5, parent: folder, text: "하위 컬렉션", success: false)
+        try call(4, text: "최상위 문서", success: false)
+        try call(4, success: false)
         let doc = try find("문서", in: call(4, parent: folder, text: "문서")).id
         try call(4, parent: folder, text: "문서", success: false)
         try call(7, folder, parent: folder, success: false)
@@ -102,16 +105,19 @@ struct ServiceChecks {
         try call(6, doc, text: "새 이름")
         let moved = try find("새 이름", in: call(7, doc))
         try check(moved.id == doc && moved.parent == 0)
-        let copied = try find("새 이름 사본", in: call(8, doc)).id
+        try call(8, doc, success: false)
+        try call(30, doc, parent: 1, text: #"{"start":0,"len":0,"value":"최상위 페이지"}"#, success: false)
+        let copied = try find("새 이름 사본", in: call(8, doc, parent: folder)).id
         let rows = try store.load(service.entry(copied).id).rows
         try check(rows.count == 2 && rows.first?.id != original)
-        let imported = try list(call(12, text: content)).selected
+        try call(12, text: content, success: false)
+        let imported = try list(call(12, parent: folder, text: content)).selected
         try check(!call(2, imported).isEmpty)
         try comments(doc)
         try conflict(doc, uuid: uuid, snapshot: snapshot, store: store)
         try privateDocument(store, content: content)
         try attachment(store)
-        try links(store: store, destination: copied)
+        try links(store: store, destination: copied, folder: folder)
         try checkPictures(in: store)
         try fileActions(store)
         try searchExample(store)
@@ -214,13 +220,13 @@ struct ServiceChecks {
         let input = store.url.deletingLastPathComponent().appending(component: "첨부.txt")
         let bytes = Data("첨부".utf8)
         try bytes.write(to: input)
-        let file = try find("첨부.txt", in: call(9, text: input.path))
+        try call(9, text: input.path, success: false)
+        let file = try legacyFile(input, in: store, parent: nil)
         let preview = URL(fileURLWithPath: String(decoding: try call(10, file.id), as: UTF8.self))
         try check(Data(contentsOf: preview) == bytes)
-        try call(9, text: "../첨부.txt", success: false)
     }
 
-    private func links(store: WorkspaceStore, destination: UInt64) throws {
+    private func links(store: WorkspaceStore, destination: UInt64, folder: UInt64) throws {
         struct Insertion: Encodable {
             let start, len: Int
             let value: String
@@ -233,7 +239,7 @@ struct ServiceChecks {
             let name: String
             let scalar, kind, target: UInt64
         }
-        let source = try find("링크", in: call(4, text: "링크")).id
+        let source = try find("링크", in: call(4, parent: folder, text: "링크")).id
         let body = #"{"version":1,"rows":[{"id":1,"parent":0,"text":"한글 /page"},{"id":2,"parent":1,"text":"하위"}]}"#
         try call(2, source)
         try call(3, source, text: body)

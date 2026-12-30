@@ -7,10 +7,10 @@ priv fn explorer_menu(s: Shell, id: u64) -> Vec<SidebarItem> {
         let .Some(i) = entry_index(s.catalog, id) else { return [] }
         kind = s.catalog.entries[i].kind
     }
-    if kind == 0 || kind == 2 {
+    if kind == 0 {
+        items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: 116, b: 1 })
+    } else if kind == 2 {
         items.push(SidebarItem { title: "새 문서", symbol: "square.and.pencil", op: 115, a: id, b: 1 })
-        items.push(SidebarItem { title: "새 컬렉션…", symbol: "rectangle.stack.badge.plus", op: 116, a: id, b: 1 })
-        items.push(SidebarItem { title: "파일 추가…", symbol: "plus.rectangle.on.folder", op: 144, a: id })
         items.push(SidebarItem { title: "문서 가져오기…", symbol: "square.and.arrow.down", op: 142, a: id })
     } else if kind == 3 {
         items.push(SidebarItem { title: "열기", symbol: "arrow.up.forward.square", op: 149, a: id })

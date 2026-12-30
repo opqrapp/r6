@@ -1,5 +1,6 @@
 namespace outline
 
+priv const COLLECTION_ROW_HEIGHT: f64 = 28.0
 priv const SPACE_GAP: f64 = 10.0
 
 priv fn tree_surface(r: Box) -> Box {
@@ -12,7 +13,7 @@ priv fn collection_indent(depth: u64, width: f64) -> f64 {
 }
 
 priv fn tree_padding(height: f64) -> f64 {
-    std.f64.clamp(height - PANEL_ROW_HEIGHT, 0.0, PANEL_INSET)
+    std.f64.clamp(height - COLLECTION_ROW_HEIGHT, 0.0, PANEL_INSET)
 }
 
 priv fn space_gap(row: ListedEntry) -> f64 {
@@ -24,9 +25,9 @@ priv fn space_gap(row: ListedEntry) -> f64 {
 priv fn list_page_start(rows: Vec<ListedEntry>, end: u64, available: f64) -> u64 {
     let limit = end
     let remaining = available
-    while limit > 0 && remaining >= PANEL_ROW_HEIGHT {
+    while limit > 0 && remaining >= rows[limit - 1].height {
         limit -= 1
-        remaining -= PANEL_ROW_HEIGHT + space_gap(rows[limit])
+        remaining -= rows[limit].height + space_gap(rows[limit])
     }
     limit
 }
@@ -35,7 +36,7 @@ priv fn list_page_end(rows: Vec<ListedEntry>, start: u64, available: f64) -> u64
     let end = start
     let remaining = available
     while end < rows.len() {
-        let height = PANEL_ROW_HEIGHT + if end == start { 0.0 } else { space_gap(rows[end]) }
+        let height = rows[end].height + if end == start { 0.0 } else { space_gap(rows[end]) }
         if remaining < height { break }
         remaining -= height
         end += 1

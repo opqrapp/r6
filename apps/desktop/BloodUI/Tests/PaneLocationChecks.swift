@@ -3,12 +3,12 @@ import Foundation
 
 extension ServiceChecks {
     func checkPaneLocations() throws {
-        let left = try find("왼쪽", in: call(4, text: "왼쪽")).id
-        let right = try find("오른쪽", in: call(4, text: "오른쪽")).id
+        let collection = try find("자동 이름", in: call(5, text: "자동 이름")).id
+        let left = try find("왼쪽", in: call(4, parent: collection, text: "왼쪽")).id
+        let right = try find("오른쪽", in: call(4, parent: collection, text: "오른쪽")).id
         try call(2, left)
         try call(2, right)
         for op: UInt64 in [26, 648, 649, 650, 651] { try call(op, left, success: false) }
-        let collection = try find("자동 이름", in: call(5, text: "자동 이름")).id
         let first = try list(call(4, parent: collection)).selected
         let second = try list(call(4, parent: collection)).selected
         let automatic = try service.entry(first)

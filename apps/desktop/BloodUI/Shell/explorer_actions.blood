@@ -3,7 +3,7 @@ namespace outline
 priv struct NameDraft { op: u64, id: u64, name: str }
 
 priv fn import_folder(s: Shell) -> u64 {
-    if s.spaceTree.headerOp == 664 && s.spaceTree.headerID == s.catalog.activeSpace { return 0 }
+    if s.spaceTree.headerOp == 664 || s.spaceTree.selectedSpace != 0 { return 0 }
     let target = if s.files.focused { s.files.lead } else { s.catalog.selected }
     let .Some(i) = entry_index(s.catalog, target) else { return 0 }
     let entry: view Entry = s.catalog.entries[i]

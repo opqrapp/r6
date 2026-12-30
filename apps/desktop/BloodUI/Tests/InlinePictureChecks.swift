@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 extension ServiceChecks {
     func checkPictures(in store: WorkspaceStore) throws {
         let url = store.url.deletingLastPathComponent().appendingPathComponent("화면.png")
-        let target = try find("그림 자료", in: call(4, text: "그림 자료")).id
+        let folder = try find("미디어", in: call(5, text: "미디어")).id
+        let target = try find("그림 자료", in: call(4, parent: folder, text: "그림 자료")).id
         try call(2, target)
         guard let context = CGContext(data: nil, width: 1200, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
@@ -35,7 +36,7 @@ extension ServiceChecks {
         try call(3, target, text: #"{"version":1,"rows":[{"id":1,"parent":0,"text":"지운 그림"}]}"#)
         try call(31, target)
         try check(desktopThumbnail(target, photo.key) == nil)
-        try checkAudio(in: store)
+        try checkAudio(in: store, folder: folder)
     }
 
     private struct Display: Decodable {
@@ -102,9 +103,9 @@ extension ServiceChecks {
         try displayEdit(296, value: "이전 문서", token: token, document: document, start: 3, success: false)
     }
 
-    private func checkAudio(in store: WorkspaceStore) throws {
+    private func checkAudio(in store: WorkspaceStore, folder: UInt64) throws {
         let url = store.url.deletingLastPathComponent().appendingPathComponent("발표.wav")
-        let document = try find("소리 자료", in: call(4, text: "소리 자료")).id
+        let document = try find("소리 자료", in: call(4, parent: folder, text: "소리 자료")).id
         try call(2, document)
         // One 8-bit mono silent frame and padding.
         let wav = Data([82,73,70,70,38,0,0,0,87,65,86,69,102,109,116,32,16,0,0,0,1,0,1,0,

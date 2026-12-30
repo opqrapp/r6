@@ -23,6 +23,10 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     }
     if editing_name(app.shell) {
         if text.is_empty() { app.shell.name_error = "이름을 입력하세요."; return false }
+        if (op == 115 || op == 116) && !can_create_entry(app.shell, op, target) {
+            app.shell.name_error = "생성 위치와 권한을 확인하세요."
+            return false
+        }
         if app.shell.rename.is_some() && !valid_document_rename(app.shell) {
             app.shell.name_error = "문서나 권한이 바뀌었습니다. 다시 열어 주세요."
             return false

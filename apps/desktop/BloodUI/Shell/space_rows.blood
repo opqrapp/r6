@@ -23,11 +23,9 @@ priv fn space_menu_button(op: u64) -> bool { op >= 679 && op <= 682 }
 
 priv fn space_row_hit(hit: Hit) -> Hit {
     if space_menu_button(hit.op) { return Hit { op: hit.op - 15, ..hit } }
-    if hit.op == 672 {
-        if hit.a == 0 { return Hit { rect: hit.rect, op: 664, a: hit.b } }
-        return Hit { op: 665, ..hit }
-    }
     match hit.op {
+        671 => Hit { op: 665, ..hit }
+        672 => Hit { rect: hit.rect, op: 664, a: hit.b }
         710 => Hit { op: 664, ..hit }
         711 => Hit { op: 111, ..hit }
         712 => Hit { op: 665, ..hit }
@@ -72,15 +70,22 @@ priv fn tree_action(mut f: ShellFrame, hit: Hit, icon: str, label: str, tint: u6
 priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str, current: bool, focused: bool) -> f64 {
     let right = h.rect.x + h.rect.w - PANEL_INSET
     let root = h.op == 664
+    let collection = h.op == 111 || h.op == 665
     let hover = over_control(f, h.rect)
     let y = h.rect.y + (h.rect.h - 24.0) * 0.5
-    let add = root || ((h.op == 111 || h.op == 665) && (hover || current || focused))
-    if add && (s.catalog.spaces.is_empty() || can_organize_space(s, space)) {
-        right -= 24.0
+    if (root || collection) && (s.catalog.spaces.is_empty() || can_organize_space(s, space)) {
         let active = space == s.catalog.activeSpace
-        let plus = Hit { rect: area(right, y, 24.0, 24.0), op: if active { 116 } else { 672 },
-                         a: if root { 0 } else { h.a }, b: if active { 1 } else { space } }
-        tree_action(mut f, plus, "plus", "$name 아래 새 컬렉션", if current { BROWSE_TINT } else { BROWSE_META })
+        let tint = if current { BROWSE_TINT } else { BROWSE_META }
+        right -= 24.0
+        let rect = area(right, y, 24.0, 24.0)
+        let scope = if active { 1u64 } else { space }
+        if root {
+            let add = Hit { rect, op: if active { 116 } else { 672 }, b: scope }
+            tree_action(mut f, add, "plus", "$name 아래 새 컬렉션", tint)
+        } else {
+            let add = Hit { rect, op: if active { 115 } else { 671 }, a: h.a, b: scope }
+            tree_action(mut f, add, "square.and.pencil", "$name 아래 새 문서", tint)
+        }
     }
     if (hover || (focused && !current)) && space_has_menu(s, h) {
         right -= 24.0
@@ -142,21 +147,22 @@ priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, parent
                else if s.theme.contrast { BROWSE_INK } else { BROWSE_META }
     let ink = if cut { BROWSE_META } else if current { BROWSE_SELECTED } else if location { BROWSE_TINT }
               else if root || s.theme.contrast { BROWSE_INK } else { BROWSE_NOTE }
-    let private_kind = if hit.op == 111 || hit.op == 665 { "컬렉션" } else { "문서" }
+    let collection = hit.op == 111 || hit.op == 665
+    let private_kind = if collection { "컬렉션" } else { "문서" }
     let label = if shared { "$name · 공유" } else if icon == "lock" { "$name · 나만의 $private_kind" } else { name.clone() }
     part(mut f, hit, label, LIST_ITEM, current || focused, true)
     if root || item.branch { disclosure_button(mut f, hit, x, name, expanded, tint) }
     let right = tree_actions(mut f, s, hit, id, name, location || current, focused)
     let text = x + 28.0
     if !root {
-        symbol(mut f, area(x + 24.0, r.y, 16.0, r.h), icon, 13.0, tint)
+        symbol(mut f, area(x + 24.0, r.y, 16.0, r.h), icon, if collection { 14.0 } else { 13.0 }, tint)
         text = x + 45.0
     }
     if shared {
         right = std.f64.min(right - 17.0, text + units(name).to_f64() * PANEL_TITLE_SIZE)
         symbol(mut f, area(right + 4.0, r.y, 13.0, r.h), "person.2", 12.0, BROWSE_META)
     }
-    caption(mut f, area(text, r.y, right - text, r.h), name, if root { PANEL_TITLE_SIZE } else { PANEL_BODY_SIZE }, ink, root || current, false)
+    caption(mut f, area(text, r.y, right - text, r.h), name, if root || collection { PANEL_TITLE_SIZE } else { PANEL_BODY_SIZE }, ink, root || current, false)
 }
 
 // Resolve a document or attachment to its enclosing folder. If the parent

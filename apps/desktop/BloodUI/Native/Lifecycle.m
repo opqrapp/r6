@@ -172,7 +172,7 @@ static char pollKey, queueKey, fontKey;
     if (!choice) { NSBeep(); return; }
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.canChooseDirectories = NO;
-    panel.allowsMultipleSelection = action == 142 || action == 144;
+    panel.allowsMultipleSelection = action == 142;
     if (action == 142) panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:@"r6"]];
     if (action == 626) {
         panel.prompt = @"교체";
@@ -241,7 +241,7 @@ static char pollKey, queueKey, fontKey;
     if (effect == 145) { [self chooseRecoveryDestination:payload]; return; }
     if (effect == 631) { [NSApp sendAction:@selector(chooseOutline:) to:nil from:nil]; return; }
     if (effect == 629) { openOutlineFile(nil); return; }
-    if (effect == 142 || effect == 144 || effect == 186 || effect == 626) {
+    if (effect == 142 || effect == 186 || effect == 626) {
         [self chooseFiles:effect target:payload.longLongValue];
     } else if ((effect == 143 && payload.length) || effect == 624) {
         NSSavePanel *panel = [NSSavePanel savePanel];

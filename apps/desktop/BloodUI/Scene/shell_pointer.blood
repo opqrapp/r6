@@ -36,10 +36,11 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
                 let point = area(e.x, e.y, 0.0, 0.0)
                 return .Some(show_pane_context(mut app.shell, hit.b, .Some(point)))
             }
-            if (hit.op >= 664 && hit.op <= 669) || hit.op == 672 || hit.op == 710 || hit.op == 712 || space_menu_button(hit.op) {
+            if (hit.op >= 664 && hit.op <= 669) || hit.op == 671 || hit.op == 672 ||
+               hit.op == 710 || hit.op == 712 || space_menu_button(hit.op) {
                 return .Some(space_menu_at(mut app, space_row_hit(hit)))
             }
-            if hit.op == 116 { return .Some(open_explorer_menu(mut app, hit.a)) }
+            if hit.op == 116 || (hit.op == 115 && hit.b == 1) { return .Some(open_explorer_menu(mut app, hit.a)) }
             if hit.op == 500 { return .Some(present_dock_menu(mut app, hit.a)) }
             if hit.op == 601 || hit.op == 607 || hit.op == 602 {
                 let key = if hit.op == 602 { hit.a } else { hit.b }
