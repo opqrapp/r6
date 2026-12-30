@@ -137,14 +137,14 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		fault(w, err)
 		return
 	}
-	s.describe(w, r, id)
+	s.describe(w, r, id, "")
 }
 
 func (s *server) details(w http.ResponseWriter, r *http.Request) {
-	s.describe(w, r, r.PathValue("workspace"))
+	s.describe(w, r, r.PathValue("workspace"), "")
 }
 
-func (s *server) describe(w http.ResponseWriter, r *http.Request, id string) {
+func (s *server) describe(w http.ResponseWriter, r *http.Request, id, companyID string) {
 	ws, err := s.workspace(r, id, true)
 	if err != nil {
 		readFault(w, r, err)
@@ -159,7 +159,10 @@ func (s *server) describe(w http.ResponseWriter, r *http.Request, id string) {
 		ws.IsDefault = ws.ID == primary
 	}
 	ws.CanManage = ws.CanManage && (ws.Published || s.localOnly)
-	writeJSON(w, 200, ws)
+	writeJSON(w, 200, struct {
+		catalog.Workspace
+		StarterCompanyID string `json:"starterCompanyID,omitempty"`
+	}{ws, companyID})
 }
 
 // Neither a UUID nor a registration receipt grants access. An unpublished
