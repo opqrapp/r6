@@ -1,0 +1,164 @@
+namespace outline
+
+priv fn entry_frame(app: Editor) -> ShellFrame {
+    if app.login is .Some(prompt) { return login_frame(app, prompt) }
+    let x = app.width * 0.5
+    let y = app.height * 0.5
+    let f = ShellFrame {}
+    fill_shell(mut f, area(0.0, 0.0, app.width, app.height), MATERIAL, 0.0)
+    symbol(mut f, area(x - 32.0, y - 138.0, 64.0, 60.0), "square.stack.3d.up", 52.0, ACCENT)
+    caption(mut f, area(0.0, y - 72.0, app.width, 40.0), "파도파도", 26.0, INK, true, true)
+    caption(mut f, area(28.0, y - 24.0, app.width - 56.0, 31.0), app.shell.message, 14.0, SECONDARY, false, true)
+    if !app.waiting {
+        let name = "다시 시도"
+        tool(mut f, area(x - 110.0, y + 24.0, 220.0, 40.0), name, 128, 0, false)
+    }
+    f
+}
+
+@derive(std.Json)
+priv struct LoginPrompt {
+    subtitle: str
+    busy: bool = false
+    cancellable: bool = true
+    local: bool = false
+    branded: bool = false
+    server: u64 = 0
+    feedback: Vec<str> = []
+}
+
+// The login stack reserves 16pt for progress and 6pt for its spacing.
+// Balance short messages across the remaining text column as AppKit does.
+priv fn login_feedback(text: str) -> Vec<str> needs { GlyphMeasure } {
+    let width = find_measure(text, 12.0)
+    if width <= 182.0 { return [text.clone()] }
+    let limit = std.f64.min(355.0, std.f64.max(182.0, width / 3.0))
+    let rows = std.f64.min(3.0, std.f64.ceil(width / limit))
+    let target = width / rows
+    let lines = Vec.new<str>()
+    let line = ""
+    for word in text.split(" ") {
+        if word.is_empty() { continue }
+        if line.is_empty() { line = word.clone(); continue }
+        let candidate = "$line $word"
+        if lines.len() + 1 < rows.to_u64() {
+            let size = find_measure(candidate, 12.0)
+            if size > limit || (size + find_measure(line, 12.0)) * 0.5 > target {
+                lines.push(move line)
+                line = word.clone()
+                continue
+            }
+        }
+        line = move candidate
+    }
+    if !line.is_empty() { lines.push(move line) }
+    lines
+}
+
+priv fn login_button(mut f: ShellFrame, p: LoginPrompt, r: Box) {
+    let cancel = p.busy && p.cancellable
+    let name = if cancel { "로그인 취소" }
+               else if p.local { "로컬 개발 계정으로 계속하기" }
+               else { "Google로 계속하기" }
+    let enabled = !p.busy || cancel
+    if p.branded && !p.local && !cancel {
+        f.draws.push(Draw { rect: r, color: INK, clip: .Some(r), picture: u64.MAX })
+    } else {
+        let neutral = SYNTAX_PAIR | (0x4a4646u64 << 24) | 0xdcd8cd
+        fill_shell(mut f, area(r.x, r.y + 8.0, r.w, 28.0), if cancel { neutral } else { ACCENT }, 14.0)
+        caption(mut f, Box { y: r.y + 1.0, ..r }, name, 13.0, if cancel { INK } else { ON_ACCENT }, false, true)
+    }
+    if !enabled {
+        // Metal blends the disabled button with premultiplied chrome in linear RGB.
+        let dim = SYNTAX_PAIR | (0x201d1du64 << 24) | 0x9e9a92
+        f.draws.push(Draw { rect: r, color: dim, opacity: 0.4, floating: true })
+    }
+    part(mut f, Hit { rect: r, op: if cancel { 5 } else { 128 } }, name, BUTTON, false, enabled)
+}
+
+priv fn login_options(mut f: ShellFrame, p: LoginPrompt, x: f64, y: f64, confirm: bool) {
+    f.hits.clear()
+    f.parts.clear()
+    if confirm {
+        let next = if p.server == 1 { "운영" } else { "베타" }
+        let r = area(x - 184.0, y + 58.0, 368.0, 146.0)
+        popover_surface(mut f, r, 13.0)
+        caption(mut f, area(r.x, r.y + 14.0, r.w, 23.0), "$next 서버로 전환할까요?", 14.0, INK, true, true)
+        caption(mut f, area(r.x, r.y + 45.0, r.w, 18.0), "파도파도를 다시 엽니다.", 13.0, SECONDARY, false, true)
+        caption(mut f, area(r.x, r.y + 64.0, r.w, 18.0), "서버마다 계정과 워크스페이스가 따로 관리됩니다.", 13.0, SECONDARY, false, true)
+        dialog_button(mut f, Hit { rect: area(x - 91.0, r.y + 98.0, 86.0, 32.0), op: 114 }, "취소", true)
+        dialog_button(mut f, Hit { rect: area(x + 5.0, r.y + 98.0, 86.0, 32.0), op: 251 }, "전환", true)
+        return
+    }
+    popover_surface(mut f, area(x - 70.0, y + 70.0, 140.0, 68.0), 9.0)
+    for i in [2u64, 1u64] {
+        let r = area(x - 64.0, y + (if i == 2 { 74.0 } else { 104.0 }), 128.0, 30.0)
+        let current = i == p.server
+        if current { symbol(mut f, area(r.x, r.y, 24.0, 30.0), "checkmark", 13.0, INK) }
+        let name = if i == 2 { "운영 서버" } else { "베타 서버" }
+        caption(mut f, r, name, 13.0, INK, false, true)
+        part(mut f, Hit { rect: r, op: if current { 114 } else { 647 } }, name, RADIO, current, true)
+    }
+}
+
+priv fn login_frame(app: Editor, p: LoginPrompt) -> ShellFrame {
+    let f = ShellFrame {}
+    let x = app.width * 0.5
+    let y = (app.height - 262.0) * 0.5
+    fill_shell(mut f, area(0.0, 0.0, app.width, app.height), FOOTER, 0.0)
+    caption(mut f, area(x - 192.0, y + 44.0, 384.0, 26.0), "워크스페이스에 로그인", 21.0, INK, true, true)
+    let picker = p.server == 1 || p.server == 2
+    if picker {
+        let r = area(x - 60.0, y + 76.0, 120.0, 24.0)
+        fill_shell(mut f, r, RAISED, 6.0)
+        symbol(mut f, area(x + 37.0, r.y, 18.0, 24.0), "chevron.up.chevron.down", 12.0, SECONDARY)
+        part(mut f, Hit { rect: r, op: 646 }, "계정 및 동기화 서버", BUTTON, false, !p.busy)
+    }
+    caption(mut f, area(x - 177.5, y + 77.0, 355.0, 16.0), p.subtitle, 13.0, SECONDARY, false, true)
+    let offset = if picker { 4.0 } else { 0.0 }
+    login_button(mut f, p, area(x - 94.0, y + 117.0 + offset, 188.0, 44.0))
+    let top = y + 176.0 + offset
+    let rows = p.feedback.len()
+    if p.busy {
+        let cy = top + rows.to_f64() * 7.5
+        login_progress(mut f, x - 94.0, cy, app.login_tick, app.shell.night)
+    }
+    for i in 0..rows {
+        let dy = if rows == 1 { 1.0 } else { i.to_f64() * 15.0 }
+        let line = area(x - 166.5, top + dy, 355.0, 16.0)
+        caption(mut f, line, p.feedback[i], 12.0, SECONDARY, false, true)
+    }
+    if picker && !p.busy && app.login_menu > 0 {
+        login_options(mut f, p, x, y, app.login_menu == 2)
+    }
+    f
+}
+
+priv fn login_action(mut app: Editor, op: u64) -> bool needs { Store } {
+    if op == 128 && !app.waiting && app.login_menu == 0 { return start_store(mut app, true) }
+    let .Some(p) = app.login else { return false }
+    if p.busy {
+        if op != 5 || !p.cancellable { return false }
+        let (ok, _) = request(18, 0, 0, "")
+        return ok
+    }
+    if p.server != 1 && p.server != 2 { return false }
+    if op == 646 && app.login_menu == 0 { app.login_menu = 1; return true }
+    if op == 647 && app.login_menu == 1 { app.login_menu = 2; return true }
+    if op == 251 && app.login_menu == 2 {
+        app.login_menu = 0
+        return set_effect(mut app, 251, if p.server == 1 { "2" } else { "1" })
+    }
+    if (op == 114 || op == 5) && app.login_menu > 0 { app.login_menu = 0; return true }
+    false
+}
+
+priv fn login_event(mut app: Editor, e: Event) -> bool needs { Store } {
+    if e.op == 5 { return login_action(mut app, 5) }
+    if e.op == 8 && !app.waiting { return login_action(mut app, 128) }
+    if e.op != 20 { return false }
+    let .Some(hit) = shell_hit(entry_frame(app), e.x, e.y) else {
+        return login_action(mut app, 114)
+    }
+    login_action(mut app, hit.op)
+}

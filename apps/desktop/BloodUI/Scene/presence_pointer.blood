@@ -1,0 +1,34 @@
+namespace outline
+
+// AppKit samples in view coordinates once per poll. Keep coordinates local:
+// a peer only receives a text position in a visible, committed row.
+priv fn pointer_location(mut selection: LocalSelection, app: Editor, e: Event) {
+    if e.b != 1 || !app.focused || selection.composing || app.active == 0 ||
+       !inside(app, e.x, e.y) || app.layout.lines.is_empty() { return }
+    let y = e.y - app.bounds.y + app.scroll
+    let i = fragment_at_y(app.layout, y)
+    let line: view Fragment = app.layout.lines[i]
+    if y < line.y || y > line.y + line.h { return }
+    let at = nearest_stop(line, e.x - app.bounds.x, app.layout.length)
+    selection.pointerRow = line.row.id
+    selection.pointerOffset = at - line.row.start
+}
+
+// Rasterize the four edges of the 14-point pointer with horizontal spans.
+// The one-point outline keeps it legible over both light and dark text.
+priv fn draw_peer_pointer(mut out: Vec<Draw>, caret: Box, dy: f64, color: u64) {
+    let begin = out.len()
+    for i in 0..14 {
+        let y = i.to_f64() + 0.5
+        let left = y * 4.0 / 14.0
+        let right = if y < 6.0 { y * 14.0 / 6.0 }
+                    else if y < 8.0 { 14.0 - (y - 6.0) * 3.5 }
+                    else { 7.0 - (y - 8.0) * 0.5 }
+        let rect = area(caret.x + left - 1.0, caret.y + caret.h + dy + y - 3.5, right - left + 2.0, 3.0)
+        out.push(Draw { rect, color: CANVAS })
+    }
+    for i in begin..begin + 14 {
+        let r = out[i].rect
+        out.push(Draw { rect: area(r.x + 1.0, r.y + 1.0, r.w - 2.0, 1.0), color })
+    }
+}

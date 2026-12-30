@@ -1,0 +1,19 @@
+namespace outline
+
+priv fn workspace_admin(mut app: Editor, op: u64, id: u64) -> bool needs { Store } {
+    if app.shell.sidebar != 10 || app.panel_pending { return false }
+    if op == 544 { return panel_action(mut app, op, 0, "") }
+    for row in app.shell.rows {
+        if row.op != op || row.a != id { continue }
+        let initial = if op == 541 { row.detail.clone() } else { "" }
+        let title = match op {
+            540 => "${row.title} · ${row.detail}"
+            541 => "워크스페이스 이름 변경"
+            542 => "‘휴지통’ 입력 · ${row.title} · 모두에게 적용"
+            _ => "‘복원’ 입력 · ${row.title} · 접근 복원"
+        }
+        start_prompt(mut app.shell, op, id, title, initial)
+        return true
+    }
+    false
+}

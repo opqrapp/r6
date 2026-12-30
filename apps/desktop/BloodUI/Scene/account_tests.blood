@@ -1,0 +1,125 @@
+namespace outline
+
+test "account profile drafts survive blur but never cancel or an account change" {
+    let s = shell_fixture()
+    assert account_page(mut s, 0) && !current_account(s)
+    assert !account_page(mut s, 3) && !account_page(mut s, 4)
+    s.catalog.account = "first@example.invalid"
+    s.catalog.badge = AccountBadge { key: "first", name: "파도", initial: "파", slot: 3 }
+    assert account_page(mut s, 0)
+    assert current_account(s) && account_page(mut s, 3)
+    assert s.field == 287 && s.query == "파도"
+    let f = shell_frame(s, 1120.0, 744.0)
+    assert f.field.is_some() && f.parts.len() == 3
+    assert f.parts[1].op == 128 && f.parts[1].enabled
+    s.query = "   "
+    assert !shell_frame(s, 1120.0, 744.0).parts[1].enabled
+    s.query = "  한글  "
+    close_account(mut s, true)
+    assert s.field == 0 && s.account_menu == 0
+    assert account_page(mut s, 0) && account_page(mut s, 3)
+    assert s.query == "한글" && account_page(mut s, 1)
+    assert s.account_draft.is_empty() && s.catalog.badge.name == "파도"
+    assert account_page(mut s, 3)
+    s.query = "새 이름"
+    close_account(mut s, true)
+    s.catalog.badge.key = "second"
+    assert !current_account(s)
+    assert account_page(mut s, 0) && s.account_draft.is_empty()
+}
+
+test "sign out is a separate confirmation and the back and cancel rows have independent focus" {
+    let s = shell_fixture()
+    s.catalog.account = "second@example.invalid"
+    s.catalog.badge = AccountBadge { key: "second", name: "둘", initial: "둘" }
+    assert account_page(mut s, 0)
+    let home = shell_frame(s, 1120.0, 744.0)
+    assert home.parts.len() == 5 && home.parts[0].a == 3 && home.parts[4].a == 4
+    assert account_page(mut s, 4)
+    let f = shell_frame(s, 1120.0, 744.0)
+    assert f.parts.len() == 3 && f.parts[1].label == "취소" && f.parts[2].a == 5
+    assert focus_index(f.parts, stop_for(f.parts[1])) == .Some(1)
+    assert account_page(mut s, 1) && s.account_menu == 1 && current_account(s)
+    assert account_page(mut s, 2)
+    s.theme.writing = true
+    let themes = shell_frame(s, 1120.0, 744.0)
+    assert themes.parts.len() == 4
+    for p in themes.parts { assert !p.selected }
+}
+
+test "profile portrait replaces initials in the title bar and the floating account menu" {
+    let s = shell_fixture()
+    s.catalog.account = "profile@example.invalid"
+    s.catalog.badge = AccountBadge { key: "sample", name: "파도", initial: "파", portrait: 91 }
+    assert account_page(mut s, 0)
+    let frame = shell_frame(s, 1120.0, 744.0)
+    let count = 0u64
+    for draw in frame.draws {
+        if draw.picture == 91 {
+            assert draw.rect.w == draw.rect.h && draw.document == 0
+            assert draw.rect.w == (if draw.floating { 38.0 } else { 24.0 })
+            count += 1
+        }
+    }
+    assert count == 2
+    s.catalog.badge.portrait = 0
+    let fallback = shell_frame(s, 1120.0, 744.0)
+    for draw in fallback.draws { assert draw.picture != 91 }
+}
+
+test "login buttons follow local, browser, cancellation and logout states" {
+    let app = empty_editor()
+    app.width = 424.0
+    app.height = 262.0
+    let prompt = LoginPrompt { subtitle: "테스트", branded: true }
+    app.login = .Some(prompt.clone())
+    let initial = entry_frame(app)
+    assert initial.parts.len() == 1 && initial.parts[0].label == "Google로 계속하기"
+    assert initial.parts[0].w == 188.0 && initial.parts[0].h == 44.0
+    assert initial.parts[0].x == 118.0 && initial.parts[0].op == 128
+    prompt.busy = true
+    app.login = .Some(prompt.clone())
+    let busy = entry_frame(app)
+    assert busy.parts[0].label == "로그인 취소" && busy.parts[0].op == 5
+    prompt.cancellable = false
+    app.login = .Some(prompt.clone())
+    let logout = entry_frame(app)
+    assert !logout.parts[0].enabled && logout.hits.is_empty()
+    prompt.local = true
+    prompt.busy = false
+    app.login = .Some(prompt.clone())
+    let local = entry_frame(app)
+    assert local.parts[0].label == "로컬 개발 계정으로 계속하기" && local.parts[0].enabled
+    for draw in local.draws { assert draw.picture == 0 }
+}
+
+test "server change requires a separate confirmation after choosing a different server" {
+    let app = empty_editor()
+    app.login = .Some(LoginPrompt { subtitle: "운영 서버", server: 2 })
+    let ready = entry_frame(app)
+    assert ready.parts.len() == 2 && ready.parts[0].op == 646
+    app.login_menu = 1
+    let options = entry_frame(app)
+    assert options.parts.len() == 2 && options.parts[0].selected && options.parts[1].op == 647
+    app.login_menu = 2
+    let confirm = entry_frame(app)
+    assert confirm.parts.len() == 2 && confirm.parts[0].op == 114 && confirm.parts[1].op == 251
+}
+
+test "login progress stops on cancellation, reduced motion and transition to workspace" {
+    let app = empty_editor()
+    app.waiting = true
+    app.shell.motion = true
+    assert !progress_tick(mut app, 100)
+    app.login = .Some(LoginPrompt { subtitle: "로그인", busy: true })
+    assert progress_tick(mut app, 100) && app.login_tick == 1
+    assert !progress_tick(mut app, 199)
+    assert progress_tick(mut app, 800) && app.login_tick == 0
+    app.shell.motion = false
+    assert !progress_tick(mut app, 900)
+    app.shell.motion = true
+    app.waiting = false
+    assert !progress_tick(mut app, 900)
+    app.login = .None
+    assert !progress_tick(mut app, 900)
+}

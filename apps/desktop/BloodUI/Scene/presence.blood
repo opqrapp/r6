@@ -1,0 +1,149 @@
+namespace outline
+
+// Send only the committed selection. AppKit may replace a span covering multiple
+// rows with a provisional Hangul syllable, whose offsets exist only on this Mac.
+@derive(std.Json)
+priv struct LocalSelection {
+    row: u64
+    offset: u64
+    endRow: u64
+    endOffset: u64
+    viewport: u64
+    pointerRow: u64 = 0
+    pointerOffset: u64 = 0
+    following: u64 = 0
+    version: u64
+    dirty: bool
+    composing: bool
+}
+
+@derive(std.Json, Eq)
+priv struct PeerSelection {
+    name: str
+    row: u64
+    offset: u64
+    endRow: u64
+    endOffset: u64
+    outline: bool
+    color: u64
+    client: u64
+    viewport: u64
+    pointerRow: u64 = 0
+    pointerOffset: u64 = 0
+}
+
+priv fn local_selection(doc: Buffer, viewport: u64) -> LocalSelection {
+    let span = doc.input.saved.selection.span
+    let end = span.start + span.len
+    let first = doc.input.base.lines[line_at(doc.input.base, span.start)]
+    let last = doc.input.base.lines[line_at(doc.input.base, end)]
+    LocalSelection {
+        row: first.id, offset: span.start - first.start,
+        endRow: last.id, endOffset: end - last.start, viewport,
+        version: doc.input.version, dirty: pending(doc), composing: doc.input.mark.is_some()
+    }
+}
+
+priv fn presence_viewport(app: Editor, i: u64) -> u64 {
+    if app.active != i || app.layout.lines.is_empty() || app.docs[i].input.mark.is_some() { return 0 }
+    let span = app.docs[i].input.saved.selection.span
+    let caret = caret_box(app.layout, span.start + span.len)
+    if caret.y + caret.h > app.scroll && caret.y < app.scroll + app.bounds.h { return 0 }
+    let middle = fragment_at_y(app.layout, app.scroll + app.bounds.h * 0.5)
+    app.layout.lines[middle].row.id
+}
+
+priv fn poll_presence(mut app: Editor, e: Event) -> bool needs { Store } {
+    let doc = 0u64
+    let payload = ""
+    if app.focused && selected_index(app) is .Some(i) && !app.docs[i].conflict {
+        doc = app.docs[i].id
+        let selection = local_selection(app.docs[i], presence_viewport(app, i))
+        selection.following = app.following.client
+        if i == app.active { pointer_location(mut selection, app, e) }
+        payload = std.json.encode(selection)
+    }
+    let (ok, data) = request(28, doc, 0, payload)
+    let peers = Vec.new<PeerSelection>()
+    if ok && !data.is_empty() && (try std.json.decode<Vec<PeerSelection>>(data)) is .Ok(next) {
+        peers = move next
+    }
+    if app.peer_doc == doc && app.peers == peers { return false }
+    app.peer_doc = doc
+    app.peers = move peers
+    true
+}
+
+// Snap to a grapheme boundary in the *live* line after translating the
+// replacement. Never place a remote caret inside a surrogate pair or jamo cluster.
+priv fn peer_position(input: Input, layout: Layout, id: u64, column: u64) -> Option<u64> {
+    let at = 0u64
+    if input.mark is .Some(m) {
+        let line = for line in input.base.lines {
+            if line.id == id { break line }
+        } else { return .None }
+        at = line.start + std.num.min(column, units(input.saved.tree.rows[line.index].text))
+        if at > m.target.start {
+            let end = m.target.start + m.target.len
+            at = if at < end { m.target.start } else { m.range.start + m.range.len + (at - end) }
+        }
+    } else {
+        let .Ok(cached) = try layout.cache.get(id) else { return .None }
+        let start = layout.lines[cached.first].range.start
+        let tail = layout.lines[cached.stop - 1].range
+        at = start + std.num.min(column, tail.start + tail.len - start)
+    }
+    let i = fragment_at(layout, at)
+    let start = layout.lines[i].range.start
+    let best = start
+    for stop in layout.lines[i].stops {
+        if start + stop > at { break }
+        best = start + stop
+    }
+    .Some(best)
+}
+
+priv fn draw_peers(mut out: Vec<Draw>, app: Editor) {
+    if app.peers.is_empty() || app.active == 0 || app.docs[app.active].id != app.peer_doc ||
+       app.layout.lines.is_empty() || !app.focused { return }
+    let input: view Input = app.docs[app.active].input
+    let colors = [0x1d7b5e607835du64, 0x1ffa166ba490b, 0x1d2a9ff783fc6, 0x1ff9dcca02d72, 0x18ee9ed047e87]
+    let bounds = app.bounds
+    let dy = bounds.y - app.scroll
+    let first = fragment_at_y(app.layout, app.scroll)
+    let last = fragment_at_y(app.layout, app.scroll + bounds.h)
+    let start = app.layout.lines[first].range.start
+    let tail = app.layout.lines[last].range
+    let visible = Span { start, len: tail.start + tail.len - start }
+    let begin = out.len()
+    let pointers = Vec.new<u64>()
+    for peer in app.peers {
+        let color = colors[peer.color % colors.len()]
+        if peer.client == app.following.client { follow_border(mut out, bounds, color) }
+        if peer.pointerRow != 0 && peer_position(input, app.layout, peer.pointerRow, peer.pointerOffset) is .Some(at) &&
+           at >= start && at <= tail.start + tail.len && !pointers.contains(at) {
+            pointers.push(at)
+            draw_peer_pointer(mut out, caret_box(app.layout, at), dy, color)
+        }
+        let a = if peer.outline { 0 } else { peer.offset }
+        let b = if peer.outline { u64.MAX } else { peer.endOffset }
+        let .Some(right) = peer_position(input, app.layout, peer.endRow, b) else { continue }
+        let left = peer_position(input, app.layout, peer.row, a) ?? right
+        if left < right {
+            highlights(mut out, app.layout, Span { start: left, len: right - left }, visible, dy, color, true)
+        }
+        if right < start || right > tail.start + tail.len { continue }
+        let caret = caret_box(app.layout, right)
+        let y = caret.y + dy
+        out.push(Draw { rect: area(caret.x, y + 3.0, 2.0, caret.h - 6.0), color, radius: 1.0 })
+        let x = std.f64.max(0.0, std.f64.min(caret.x, bounds.w - 86.0))
+        let top = if y - 13.0 >= bounds.y { y - 13.0 } else { y + caret.h - 3.0 }
+        out.push(Draw { rect: area(x, top, 86.0, 16.0), color, radius: 4.0 })
+        out.push(Draw { rect: area(x + 4.0, top + 12.0, 78.0, 0.0),
+                        color: CANVAS, text: peer.name.clone(), size: 11.0, face: 1 })
+    }
+    for i in begin..out.len() {
+        out[i].rect.x += bounds.x
+        out[i].clip = .Some(bounds)
+    }
+}

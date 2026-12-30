@@ -1,0 +1,33 @@
+namespace outline
+
+priv fn login_progress(mut f: ShellFrame, x: f64, y: f64, tick: u64, dark: bool) {
+    let dx = [0.0f64, 0.7071, 1.0, 0.7071, 0.0, -0.7071, -1.0, -0.7071]
+    let dy = [-1.0f64, -0.7071, 0.0, 0.7071, 1.0, 0.7071, 0.0, -0.7071]
+    let weights = [66u64, 58, 49, 42, 34, 27, 18, 10]
+    let base = scene_rgb(FOOTER, dark)
+    let ink = scene_rgb(INK, dark)
+    for i in 0..8 {
+        let rgb = blend_rgb(base, ink, weights[(tick + 8 - i) % 8])
+        let color = SYNTAX_PAIR | (rgb << 24) | rgb
+        // Five overlapping circles form one short round-ended radial stroke.
+        for j in 0..5 {
+            let r = 4.0 + 0.75 * j.to_f64()
+            let rect = area(x + dx[i] * r - 1.0, y + dy[i] * r - 1.0, 2.0, 2.0)
+            fill_shell(mut f, rect, color, 1.0)
+        }
+    }
+}
+
+priv fn progress_tick(mut app: Editor, millis: u64) -> bool {
+    let .Some(prompt) = app.login else { return false }
+    if !prompt.busy || !app.waiting || !app.shell.motion { return false }
+    let tick = (millis / 100) % 8
+    if tick == app.login_tick { return false }
+    app.login_tick = tick
+    true
+}
+
+@export("hg_login_tick")
+pub fn login_tick(h: u64, millis: u64) -> bool {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app => progress_tick(mut app, millis) } ?? false
+}

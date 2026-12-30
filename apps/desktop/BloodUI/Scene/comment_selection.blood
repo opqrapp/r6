@@ -1,0 +1,58 @@
+namespace outline
+
+@derive(std.Json, Copy)
+priv struct CommentRange { row: u64, start: u64, len: u64 }
+
+// Empty selection means a row comment. Never degrade an invalid or oversized
+// explicit selection into a row comment, which has broader agent context.
+priv fn comment_ranges(input: Input) -> Option<Vec<CommentRange>> {
+    let span = input.saved.selection.span
+    let first = line_at(input.base, span.start)
+    let end = span.start + span.len
+    let last = line_at(input.base, end)
+    if input.mark.is_some() || last - first >= 64 || span.len > 16448 { return .None }
+    let ranges = Vec.new<CommentRange>()
+    for i in first..=last {
+        let line = input.base.lines[i]
+        let start = std.num.max(line.start, span.start)
+        let stop = std.num.min(line.start + units(input.saved.tree.rows[line.index].text), end)
+        if start < stop || span.len == 0 {
+            ranges.push(CommentRange { row: line.id, start: start - line.start, len: stop - start })
+        }
+    }
+    if ranges.is_empty() { .None } else { .Some(move ranges) }
+}
+
+test "comment targets skip separators and hidden descendants without widening a quote" {
+    let rows: Vec<Row> = [
+        Row { id: 1, depth: 0, text: "한글" },
+        Row { id: 2, depth: 1, text: "제외할 행" },
+        Row { id: 3, depth: 0, text: "👋🙂" }
+    ]
+    let sample = sample("", "", move rows, Span { start: 1, len: 4 }, [1])
+    let ranges = comment_ranges(sample.input) ?? []
+    assert ranges.len() == 2 && ranges[0].row == 1 && ranges[0].start == 1 && ranges[0].len == 1
+    assert ranges[1].row == 3 && ranges[1].start == 0 && ranges[1].len == 2
+    sample.input.saved.selection.span = Span { start: 2, len: 1 }
+    assert comment_ranges(sample.input).is_none()
+    sample.input.saved.selection.span = caret_at(2)
+    let caret = comment_ranges(sample.input) ?? []
+    assert caret.len() == 1 && caret[0].row == 1 && caret[0].len == 0
+}
+
+priv fn comment_prompt(mut s: Shell, op: u64, id: u64) -> bool {
+    if s.sidebar != 5 && s.sidebar != 7 { return false }
+    for row in s.rows {
+        if row.op != op || row.a != id { continue }
+        let initial = if op == 530 { row.detail.clone() } else { "" }
+        let title = match op {
+            530 => "내 댓글 수정"
+            531 => "‘삭제’ 입력 · ${row.detail}"
+            532 => row.title.clone()
+            _ => "‘할당’ 입력 · ${row.title}"
+        }
+        start_prompt(mut s, op, id, title, initial)
+        return true
+    }
+    false
+}

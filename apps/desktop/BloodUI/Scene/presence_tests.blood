@@ -1,0 +1,94 @@
+namespace outline
+
+test "committed Korean selection survives an IME replacement and sync guards clear on cancel" {
+    provide { GlyphMeasure } {
+        let sample = sample("", "", [
+            Row { id: 1, depth: 0, text: "가👩🏻‍💻나" },
+            Row { id: 2, depth: 0, text: "한글입력" }
+        ], Span { start: 8, len: 4 }, [])
+        let app = empty_editor()
+        app.docs.push(Buffer { id: 91, input: move sample.input })
+        app.active = 1
+        app.focused = true
+        app.ready = true
+        app.bounds = area(0.0, 0.0, 580.0, 320.0)
+        assert editing_ids(app).is_empty()
+        assert mark_input(mut app.docs[1].input, "비공개", caret_at(3), caret_at(u64.MAX))
+        assert editing_ids(app).contains(91)
+        let probe = local_selection(app.docs[1], 0)
+        assert probe.row == 1 && probe.offset == 8 && probe.endRow == 2 && probe.endOffset == 2
+        assert probe.composing && !probe.dirty && !std.json.encode(probe).contains("비공개")
+        layout_buffer(mut app.layout, app.docs[1], 580.0, 18.0)
+        let mouse = marker_event(30, 1, 48.0, 28.0)
+        pointer_location(mut probe, app, mouse)
+        assert probe.pointerRow == 0
+        assert peer_position(app.docs[1].input, app.layout, 1, 3) == .Some(1)
+        assert peer_position(app.docs[1].input, app.layout, 2, 1) == .Some(8)
+        assert peer_position(app.docs[1].input, app.layout, 2, 3) == .Some(12)
+        assert cancel_mark(mut app.docs[1].input)
+        assert editing_ids(app).is_empty()
+        layout_buffer(mut app.layout, app.docs[1], 580.0, 18.0)
+        assert peer_position(app.docs[1].input, app.layout, 2, u64.MAX) == .Some(14)
+        let selected = local_selection(app.docs[1], 0)
+        let pointer = caret_box(app.layout, 12)
+        pointer_location(mut selected, app, marker_event(30, 1, pointer.x, pointer.y + 5.0))
+        assert selected.pointerRow == 2 && selected.pointerOffset == 2
+        app.peer_doc = 91
+        app.peers = [PeerSelection { row: 1, endRow: 2, offset: 1, endOffset: 2,
+                                     outline: false, color: 1, client: 3, viewport: 0, name: "동료" }]
+        let draws = Vec.new<Draw>()
+        draw_peers(mut draws, app)
+        assert draws.len() == 5 && draws[4].text == "동료"
+        assert draws[2].rect.x == caret_box(app.layout, 12).x
+        app.peers[0].pointerRow = 2
+        app.peers[0].pointerOffset = 2
+        draws.clear()
+        draw_peers(mut draws, app)
+        assert draws.len() > 5 && draws[0].clip.is_some()
+        app.peer_doc = 90
+        draws.clear()
+        draw_peers(mut draws, app)
+        assert draws.is_empty()
+        assert insert_input(mut app.docs[1].input, "응", caret_at(u64.MAX))
+        assert editing_ids(app).contains(91)
+        app.docs[1].saved = app.docs[1].input.version
+        assert editing_ids(app).is_empty()
+    }
+}
+
+test "following a peer uses the viewport, preserves selection and stops on Escape, scroll or leave" {
+    provide { GlyphMeasure } {
+        let rows = Vec.new<Row>()
+        for i in 1..=24 { rows.push(Row { id: i, depth: 0, text: "행 $i" }) }
+        let sample = sample("", "", move rows, caret_at(1), [])
+        let app = empty_editor()
+        app.docs.push(Buffer { id: 91, input: move sample.input })
+        app.active = 1
+        app.ready = true
+        app.focused = true
+        app.shell.catalog.selected = 91
+        app.shell.sidebar = 17
+        app.bounds = area(0.0, 0.0, 580.0, 180.0)
+        layout_buffer(mut app.layout, app.docs[1], 580.0, 18.0)
+        app.peer_doc = 91
+        app.peers = [PeerSelection { client: 8, row: 1, endRow: 1, offset: 3, endOffset: 3,
+                                     viewport: 14, outline: false, color: 2, name: "동료" }]
+        assert !toggle_follow(mut app, 8, 92)
+        assert toggle_follow(mut app, 8, 91)
+        assert app.scroll > 300.0 && app.following.row == 14
+        assert app.docs[1].input.saved.selection.span == caret_at(1)
+        assert presence_viewport(app, 1) == 14
+        app.peers[0].viewport = 0
+        track_peer(mut app)
+        assert app.scroll < 30.0 && app.following.row == 1
+        assert stop_on_input(mut app, marker_event(5, 0, 0.0, 0.0))
+        assert app.following.client == 0
+        assert toggle_follow(mut app, 8, 91)
+        assert !stop_on_input(mut app, marker_event(19, 0, 0.0, 0.0))
+        assert app.following.client == 0
+        assert toggle_follow(mut app, 8, 91)
+        app.peers.clear()
+        track_peer(mut app)
+        assert app.following.client == 0 && app.docs[1].input.version == 0
+    }
+}

@@ -1,0 +1,90 @@
+namespace outline
+
+@derive(Copy)
+priv struct Follow {
+    client: u64 = 0
+    row: u64 = 0
+    column: u64 = 0
+    viewport: bool = false
+}
+
+priv fn stop_on_input(mut app: Editor, e: Event) -> bool {
+    if e.op == 5 {
+        app.following = Follow {}
+        return true
+    }
+    if (e.op >= 1 && e.op <= 15) || (e.op == 17 && e.a == 0) || e.op == 19 ||
+       (e.op == 20 && inside(app, e.x, e.y)) || (e.op >= 23 && e.op <= 28) || e.op == 35 {
+        app.following = Follow {}
+    }
+    false
+}
+
+priv fn toggle_follow(mut app: Editor, client: u64, doc: u64) -> bool needs { GlyphMeasure } {
+    if client == 0 || doc == 0 || app.shell.sidebar != 17 || doc != app.peer_doc ||
+       doc != app.shell.catalog.selected || app.active == 0 || app.docs[app.active].id != doc { return false }
+    if app.following.client == client {
+        app.following = Follow {}
+        return true
+    }
+    if app.docs[app.active].input.mark.is_some() || app.row_drag.is_some() || app.shell.field != 0 {
+        app.shell.message = "입력을 확정한 뒤 다시 시도하세요."
+        return false
+    }
+    app.following = Follow { client }
+    track_peer(mut app)
+    app.following.client == client
+}
+
+priv fn follow_target(app: Editor) -> Option<Follow> {
+    let client = app.following.client
+    if app.active == 0 || app.docs[app.active].id != app.peer_doc || !app.focused ||
+       app.locked || app.docs[app.active].input.mark.is_some() { return .None }
+    for peer in app.peers {
+        if peer.client != client { continue }
+        if peer.viewport != 0 { return .Some(Follow { client, row: peer.viewport, viewport: true }) }
+        return .Some(Follow { client, row: peer.endRow, column: peer.endOffset })
+    }
+    .None
+}
+
+// Follow the remote viewport without moving the local insertion point. When the
+// target is hidden by a fold, open only its ancestors and remap the local caret.
+priv fn track_peer(mut app: Editor) needs { GlyphMeasure } {
+    if app.following.client == 0 { return }
+    let .Some(target) = follow_target(app) else {
+        app.following = Follow {}
+        return
+    }
+    let i = app.active
+    if !app.layout.cache.contains(target.row) {
+        let .Some(index) = row_index(app.docs[i].input.saved.tree, target.row) else { return }
+        app.docs[i].input.saved.focus = 0
+        reveal_ancestors(mut app.docs[i].input.saved, index)
+        refresh_folds(mut app.docs[i].input, 0)
+        reflow(mut app)
+        if app.active != i { app.following = Follow {}; return }
+    }
+    let .Some(at) = peer_position(app.docs[i].input, app.layout, target.row, target.column) else { return }
+    let rect = caret_box(app.layout, at)
+    let center = app.following.row == 0 || target.viewport
+    app.following = target
+    if center {
+        let y = rect.y + (rect.h - app.bounds.h) * 0.5
+        set_scroll(mut app, y)
+    } else {
+        let y = std.f64.max(app.scroll, rect.y + rect.h + 10.0 - app.bounds.h)
+        let top = std.f64.min(y, rect.y - 10.0)
+        set_scroll(mut app, top)
+    }
+}
+
+priv fn follow_border(mut out: Vec<Draw>, bounds: Box, color: u64) {
+    let w = bounds.w
+    let h = bounds.h
+    if w < 4.0 || h < 4.0 { return }
+    out.push(Draw { rect: area(0.0, bounds.y, w, 2.0), color })
+    out.push(Draw { rect: area(0.0, bounds.y + h - 2.0, w, 2.0), color })
+    out.push(Draw { rect: area(0.0, bounds.y, 2.0, h), color })
+    out.push(Draw { rect: area(w - 2.0, bounds.y, 2.0, h), color })
+}
