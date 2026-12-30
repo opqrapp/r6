@@ -1,0 +1,238 @@
+namespace outline
+
+// Persist the command and argument, never the row's position or translated title.
+// An empty key suppresses a built-in shortcut.
+@derive(std.Json)
+priv struct KeyBinding {
+    op: u64
+    a: u64
+    key: str
+    mods: u64
+    second: str = ""
+    second_mods: u64 = 0
+    condition: u64 = 0
+    display: str = ""
+}
+
+priv fn default_keys() -> Vec<KeyBinding> {
+    [
+        KeyBinding { op: 115, a: 0, key: "n", mods: 1 },
+        KeyBinding { op: 631, a: 0, key: "o", mods: 1 },
+        KeyBinding { op: 599, a: 0, key: "\r", mods: 1 },
+        KeyBinding { op: 233, a: 0, key: "o", mods: 3 },
+        KeyBinding { op: 116, a: 0, key: "n", mods: 5 },
+        KeyBinding { op: 591, a: 0, key: "w", mods: 8 },
+        KeyBinding { op: 591, a: 1, key: "s", mods: 8 },
+        KeyBinding { op: 591, a: 2, key: "l", mods: 3 },
+        KeyBinding { op: 591, a: 3, key: "\u{f700}", mods: 5 },
+        KeyBinding { op: 591, a: 4, key: "\u{f701}", mods: 5 },
+        KeyBinding { op: 49, a: 1, key: "b", mods: 3 },
+        KeyBinding { op: 48, a: 0, key: "\u{f703}", mods: 5 },
+        KeyBinding { op: 593, a: 0, key: "\u{f702}", mods: 5 },
+        KeyBinding { op: 40, a: 12, key: "\u{f703}", mods: 9 },
+        KeyBinding { op: 40, a: 13, key: "\u{f702}", mods: 9 },
+        KeyBinding { op: 40, a: 14, key: "\u{f700}", mods: 9 },
+        KeyBinding { op: 40, a: 15, key: "\u{f701}", mods: 9 },
+        KeyBinding { op: 40, a: 3, key: "\r", mods: 3 },
+        KeyBinding { op: 40, a: 10, key: "k", mods: 3 },
+        KeyBinding { op: 40, a: 19, key: "g", mods: 5 },
+        KeyBinding { op: 43, a: 0, key: "9", mods: 1 },
+        KeyBinding { op: 43, a: 1, key: "0", mods: 1 },
+        KeyBinding { op: 43, a: 2, key: "9", mods: 5 },
+        KeyBinding { op: 43, a: 3, key: "0", mods: 5 },
+        KeyBinding { op: 594, a: 0, key: "s", mods: 9 },
+        KeyBinding { op: 147, a: 0, key: "f", mods: 1 },
+        KeyBinding { op: 112, a: 0, key: "k", mods: 1 },
+        KeyBinding { op: 113, a: 0, key: "p", mods: 3 },
+        KeyBinding { op: 109, a: 6, key: ",", mods: 1 },
+        KeyBinding { op: 130, a: 0, key: "/", mods: 1 },
+        KeyBinding { op: 45, a: 1, key: "b", mods: 1 },
+        KeyBinding { op: 45, a: 2, key: "i", mods: 1 },
+        KeyBinding { op: 44, a: 0, key: "g", mods: 1 },
+        KeyBinding { op: 44, a: 1, key: "g", mods: 3 },
+        KeyBinding { op: 272, a: 0, key: "t", mods: 3 },
+        KeyBinding { op: 106, a: 0, key: "t", mods: 1 },
+        KeyBinding { op: 118, a: 3, key: "=", mods: 1 },
+        KeyBinding { op: 118, a: 2, key: "-", mods: 1 },
+        KeyBinding { op: 45, a: 4, key: "x", mods: 3 },
+        KeyBinding { op: 45, a: 8, key: "e", mods: 1 },
+        KeyBinding { op: 148, a: 0, key: "l", mods: 1 },
+        KeyBinding { op: 41, a: 0, key: "0", mods: 3 },
+        KeyBinding { op: 41, a: 1, key: "1", mods: 1 },
+        KeyBinding { op: 41, a: 2, key: "2", mods: 1 },
+        KeyBinding { op: 41, a: 3, key: "3", mods: 1 },
+        KeyBinding { op: 41, a: 4, key: "4", mods: 1 },
+        KeyBinding { op: 41, a: 5, key: "5", mods: 1 },
+        KeyBinding { op: 41, a: 6, key: "6", mods: 1 },
+        KeyBinding { op: 40, a: 9, key: "d", mods: 3 },
+        KeyBinding { op: 109, a: 1, key: "e", mods: 3 },
+        KeyBinding { op: 150, a: 0, key: "m", mods: 3 },
+        KeyBinding { op: 146, a: 0, key: "r", mods: 1 },
+        KeyBinding { op: 103, a: 0, key: "d", mods: 1 },
+        KeyBinding { op: 107, a: 0, key: "\t", mods: 8 },
+        KeyBinding { op: 108, a: 0, key: "\t", mods: 10 }
+    ]
+}
+
+priv fn binding_index(keys: Vec<KeyBinding>, op: u64, a: u64) -> Option<u64> {
+    for i in 0..keys.len() {
+        if keys[i].op == op && keys[i].a == a { return .Some(i) }
+    }
+    .None
+}
+
+priv fn effective_keys(s: Shell) -> Vec<KeyBinding> {
+    if s.key_revision != 0 {
+        let result = Vec.new<KeyBinding>()
+        for row in s.key_items {
+            if row.label.is_empty() { continue }
+            result.push(KeyBinding { op: row.op, a: row.a, key: "", mods: 0, display: row.label.clone() })
+        }
+        return result
+    }
+    let keys = default_keys()
+    for custom in s.bindings {
+        if binding_index(keys, custom.op, custom.a) is .Some(i) { let _ = keys.try_remove(i) }
+        if !custom.key.is_empty() { keys.push(custom.clone()) }
+    }
+    keys
+}
+
+// The native menu needs one key and its modifiers, in addition to shortcuts
+// handled directly by the window. Zero removes an unassigned key equivalent.
+priv fn menu_key(s: Shell, op: u64, a: u64) -> u64 {
+    if s.key_revision != 0 {
+        for row in s.key_items {
+            if row.op == op && row.a == a && row.menu != 0 { return row.menu }
+        }
+        return 0
+    }
+    let keys = effective_keys(s)
+    let .Some(i) = binding_index(keys, op, a) else { return 0 }
+    if keys[i].condition != 0 || !keys[i].second.is_empty() { return 0 }
+    for j in 0..keys.len() {
+        if i != j && keys[j].key == keys[i].key && keys[j].mods == keys[i].mods { return 0 }
+    }
+    let code = for scalar in keys[i].key.chars() { break scalar.to_u64() } else { 0u64 }
+    keys[i].mods * 256 + if code > 255 { code << 16 } else { code }
+}
+
+priv fn binding_label(keys: Vec<KeyBinding>, op: u64, a: u64) -> str {
+    let .Some(i) = binding_index(keys, op, a) else { return "" }
+    if !keys[i].display.is_empty() {
+        let labels = Vec.new<str>()
+        for row in keys {
+            if row.op == op && row.a == a { labels.push(row.display.clone()) }
+        }
+        return std.text.join(labels, " · ")
+    }
+    let label = stroke_label(keys[i].key, keys[i].mods)
+    if !keys[i].second.is_empty() {
+        label.push(" ")
+        label.push(stroke_label(keys[i].second, keys[i].second_mods))
+    }
+    label
+}
+
+priv fn stroke_label(key: str, mods: u64) -> str {
+    let label = ""
+    if mods & 8 != 0 { label.push("⌃") }
+    if mods & 4 != 0 { label.push("⌥") }
+    if mods & 2 != 0 { label.push("⇧") }
+    if mods & 1 != 0 { label.push("⌘") }
+    label.push(std.text.upper(key))
+    label
+}
+
+priv fn fixed_command(op: u64) -> bool {
+    op == 140 || op == 141
+}
+
+priv fn key_owner(keys: Vec<KeyBinding>, key: str, mods: u64) -> Option<u64> {
+    if key.is_empty() { return .None }
+    for i in 0..keys.len() {
+        if keys[i].key == key && keys[i].mods == mods { return .Some(i) }
+    }
+    .None
+}
+
+priv fn restore_bindings(mut shell: Shell, bindings: Vec<KeyBinding>) {
+    let commands = palette_actions()
+    if bindings.len() > commands.len() { return }
+    let accepted = Vec.new<KeyBinding>()
+    for key in bindings {
+        if fixed_command(key.op) || !valid_binding(key) || binding_index(accepted, key.op, key.a).is_some() { return }
+        let known = for cmd in commands {
+            if key.op == cmd.op && key.a == cmd.a { break true }
+        } else { false }
+        if !known { return }
+        accepted.push(key.clone())
+    }
+    let old = std.mem.replace(mut shell.bindings, move accepted)
+    let keys = effective_keys(shell)
+    for i in 0..keys.len() {
+        for j in 0..i {
+            if conflicts(keys[i], keys[j]) { shell.bindings = move old; return }
+        }
+    }
+}
+
+priv fn assign_binding(mut s: Shell, binding: KeyBinding, reset: bool) -> bool {
+    if !valid_binding(binding) {
+        s.key_hint = "영문·숫자와 사용 가능한 키를 누르세요."
+        return false
+    }
+    for key in effective_keys(s) {
+        if !conflicts(binding, key) { continue }
+        for cmd in palette_actions() {
+            if cmd.op == key.op && cmd.a == key.a { s.key_hint = "사용 중 · ${cmd.title}"; break }
+        }
+        return false
+    }
+    if binding_index(s.bindings, binding.op, binding.a) is .Some(i) { let _ = s.bindings.try_remove(i) }
+    if !reset { s.bindings.push(binding.clone()) }
+    s.key_hint = ""
+    s.recording = false
+    s.prefix = ""
+    true
+}
+
+priv fn key_command(mut s: Shell, op: u64, index: u64) -> bool {
+    s.recording = false
+    s.key_paused = false
+    s.record_chord = false
+    s.prefix = ""
+    s.key_hint = ""
+    if op == 130 {
+        blur_field(mut s)
+        if !overlay_mode(s) { s.previous = s.sidebar }
+        s.cursor = 0
+        s.sidebar = 14
+        s.offset = 0
+        return true
+    }
+    if s.sidebar != 14 { return false }
+    if op == 132 { return true }
+    if op == 135 { s.bindings.clear(); return true }
+    let commands = palette_actions()
+    if index >= commands.len() { return false }
+    let action = commands[index].op
+    let a = commands[index].a
+    if fixed_command(action) { return false }
+    if op == 131 {
+        s.recording = true
+        s.key_row = index
+        s.key_hint = "단축키를 누르세요 · Esc 취소"
+        return true
+    }
+    if op == 133 {
+        let defaults = default_keys()
+        if binding_index(defaults, action, a) is .Some(i) {
+            return assign_binding(mut s, defaults[i], true)
+        }
+        return assign_binding(mut s, KeyBinding { op: action, a, key: "", mods: 0 }, true)
+    }
+    if op == 134 { return assign_binding(mut s, KeyBinding { op: action, a, key: "", mods: 0 }, false) }
+    false
+}
+

@@ -1,0 +1,198 @@
+namespace outline
+
+priv fn fixed_label(op: u64) -> str {
+    match op {
+        140 => "⌘S"
+        141 => "⇧⌘S"
+        _ => ""
+    }
+}
+
+priv fn local_shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
+    let x = r.x + 12.0
+    let top = r.y + 68.0
+    let right = r.x + r.w - 12.0
+    let hint = if s.key_hint.is_empty() { "명령을 선택한 뒤 새 키를 누르세요." } else { s.key_hint.clone() }
+    caption(mut f, area(x, r.y, r.w - 24.0, 24.0), hint, 12.0, SECONDARY, false, false)
+    tool(mut f, area(x, r.y + 26.0, 64.0, 28.0), "‹ 설정", 109, 6, false)
+    if s.recording {
+        tool(mut f, area(right - 88.0, r.y + 26.0, 88.0, 28.0), "기록 취소", 132, 0, true)
+    } else {
+        tool(mut f, area(right - 88.0, r.y + 26.0, 88.0, 28.0), "기본값 복원", 135, 0, false)
+    }
+    let commands = palette_actions()
+    let keys = effective_keys(s)
+    let h = r.h - 68.0
+    if h < 84.0 { return }
+    let count = std.num.min(commands.len(), std.f64.floor(h / 84.0).to_u64())
+    let start = std.num.min(s.offset, commands.len() - count)
+    for i in start..start + count {
+        let cmd: view PanelRow = commands[i]
+        let y = top + 84.0 * (i - start).to_f64()
+        let rect = area(x, y, r.w - 24.0, 81.0)
+        let active = s.recording && s.key_row == i
+        if active { fill_shell(mut f, rect, ACTIVE_TAB, 6.0) }
+        let label = area(x + 6.0, y, rect.w - 12.0, 25.0)
+        caption(mut f, label, cmd.title, 13.0, INK, false, false)
+        let box = area(x + 6.0, y + 24.0, rect.w - 96.0, 24.0)
+        if fixed_command(cmd.op) {
+            caption(mut f, box, fixed_label(cmd.op), 13.0, SECONDARY, false, false)
+            caption(mut f, area(right - 52.0, y + 24.0, 48.0, 24.0), "고정", 12.0, MUTED, false, true)
+            continue
+        }
+        f.hits.push(Hit { rect, op: 131, a: i })
+        let key = binding_label(keys, cmd.op, cmd.a)
+        let text = if active { "입력 대기…" } else if key.is_empty() { "지정하기" } else { key.clone() }
+        caption(mut f, box, text, 13.0, ACCENT, true, false)
+        let second = area(x + 1.0, y + 51.0, 70.0, 26.0)
+        caption(mut f, second, "두 키 등록", 12.0, SECONDARY, false, true)
+        f.hits.push(Hit { rect: second, op: 131, a: i, b: 1 })
+        if binding_index(keys, cmd.op, cmd.a) is .Some(j) {
+            let condition = area(x + 76.0, y + 51.0, rect.w - 80.0, 26.0)
+            let title = "조건  ${CONDITIONS[keys[j].condition]}  ›"
+            caption(mut f, condition, title, 12.0, SECONDARY, false, true)
+            f.hits.push(Hit { rect: condition, op: 133, a: i, b: 1 })
+            tool(mut f, area(right - 92.0, y + 24.0, 42.0, 24.0), "해제", 134, i, false)
+        }
+        if binding_index(s.bindings, cmd.op, cmd.a).is_some() {
+            tool(mut f, area(right - 48.0, y + 24.0, 44.0, 24.0), "복원", 133, i, false)
+        }
+    }
+    side_scrollbar(mut f, area(r.x, top, r.w, h), commands.len(), count, start)
+}
+
+priv fn shortcut_icon(mut f: ShellFrame, r: Box, name: str, symbol_name: str, op: u64, a: u64, b: u64) {
+    selection_surface(mut f, r, false)
+    symbol(mut f, r, symbol_name, 16.0, SECONDARY)
+    part(mut f, Hit { rect: r, op, a, b }, name, BUTTON, false, true)
+}
+
+priv fn shortcut_symbols(value: str) -> Vec<str> {
+    let text = ""
+    let keys = Vec.new<str>()
+    for char in value.chars() {
+        let letter = ""; letter.push_char(char)
+        if "⌃⌥⇧⌘".contains(letter) || letter == " " {
+            if !text.is_empty() { keys.push(text.clone()); text = "" }
+            keys.push(letter.clone())
+        } else { text.push(letter) }
+    }
+    if !text.is_empty() { keys.push(move text) }
+    keys
+}
+
+// Measure the same 12pt medium system face used for drawing. Cache the
+// individual key names across scrolling and both strokes of a chord.
+priv fn measure_caps(mut widths: Map<str, f64>, value: str) needs { GlyphMeasure } {
+    let symbols = shortcut_symbols(value)
+    for key in symbols {
+        if key == " " || widths.lookup(key).is_some() { continue }
+        let measured = GlyphMeasure.caption(std.bytes.of_str(key), 12.0, 14)
+        widths.insert(key.clone(), std.f64.max(18.0, std.f64.ceil(measured) + 8.0))
+    }
+}
+
+priv fn prepare_shortcut_caps(mut s: Shell) needs { GlyphMeasure } {
+    if s.sidebar != 14 || s.key_revision == 0 { return }
+    if s.cap_widths.len() > 512 { s.cap_widths.clear() }
+    if editing_shortcut(s) {
+        let label = recorded_label(s)
+        measure_caps(mut s.cap_widths, label)
+        return
+    }
+    for row in s.key_items { measure_caps(mut s.cap_widths, row.label) }
+}
+
+priv fn shortcut_caps(mut f: ShellFrame, r: Box, value: str, measured: Map<str, f64>) {
+    let keys = shortcut_symbols(value)
+    if keys.is_empty() || r.w < 1.0 { return }
+    let widths = Vec.new<f64>()
+    let total = 0.0
+    for key in keys {
+        let w = if key == " " { 6.0 } else { measured.lookup(key) ?? 18.0 }
+        widths.push(w)
+        total += if key == " " { w } else { w + 3.0 }
+    }
+    let scale = std.f64.min(1.0, r.w / std.f64.max(1.0, total - 3.0))
+    let x = r.x
+    let h = 19.0 * scale
+    for i in 0..keys.len() {
+        let w = widths[i] * scale
+        if keys[i] == " " { x += w; continue }
+        let box = area(x, r.y + (r.h - h) * 0.5, w, h)
+        raised_surface(mut f, box, 3.5 * scale, KEYCAP)
+        let label = area(x, box.y + scale, w, h)
+        caption_face(mut f, label, keys[i], std.f64.max(1.0, 12.0 * scale), INK, 14, true)
+        x += w + 3.0 * scale
+    }
+}
+
+priv fn shortcut_heading(mut f: ShellFrame, r: Box, title: str) {
+    caption(mut f, area(r.x + 22.0, r.y + 15.0, r.w - 44.0, 24.0), title, 17.0, INK, true, false)
+}
+
+priv fn shortcut_toolbar(mut f: ShellFrame, s: Shell, r: Box) {
+    let x = r.x + 20.0
+    let right = r.x + r.w - 20.0
+    shortcut_heading(mut f, r, "키보드 단축키")
+    let rect = area(x, r.y + 54.0, r.w - 174.0, 28.0)
+    let editing = s.field == 260
+    if editing { fill_shell(mut f, inset_box(rect, -2.5), FOCUS, 8.5) }
+    raised_surface(mut f, rect, 6.0, CANVAS)
+    if editing { f.field = .Some(rect) }
+    let empty = if editing { s.query.is_empty() } else { s.key_filter.is_empty() }
+    if !editing || empty {
+        let placeholder = if s.recording { "기록할 키를 누르세요. Esc로 종료합니다." } else { "단축키 검색" }
+        let query = if empty { placeholder } else { s.key_filter.clone() }
+        caption(mut f, area(x + 6.0, rect.y - 1.0, rect.w - 26.0, rect.h), query, 13.0,
+                if empty { SECONDARY } else { INK }, false, false)
+    }
+    if !editing { part(mut f, Hit { rect, op: 260 }, "단축키 검색", BUTTON, false, true) }
+    if !empty {
+        shortcut_icon(mut f, area(right - 132.0, r.y + 53.0, 26.0, 30.0), "검색 지우기", "xmark.circle.fill", 269, 0, 0)
+    }
+    let record = area(right - 96.0, r.y + 53.0, 30.0, 30.0)
+    if s.recording {
+        fill_shell(mut f, record, ROW_SELECTION, 6.0)
+        shortcut_icon(mut f, record, "기록 종료", "keyboard", 260, 0, 0)
+    } else { shortcut_icon(mut f, record, "키 기록 (⌥⌘K)", "keyboard", 269, 0, 3) }
+    let sort = area(right - 64.0, r.y + 53.0, 30.0, 30.0)
+    if s.key_precedence { fill_shell(mut f, sort, ROW_SELECTION, 6.0) }
+    shortcut_icon(mut f, sort, "적용 우선순위로 정렬 (⌥⌘P)", "arrow.up.arrow.down", 269, 0, 4)
+    shortcut_icon(mut f, area(right - 32.0, r.y + 53.0, 30.0, 30.0), "추가 작업", "ellipsis", 269, 0, 5)
+    let y = r.y + r.h - 46.0
+    dialog_button(mut f, Hit { rect: area(right - 88.0, y, 88.0, 30.0), op: 114, b: 1 }, "닫기", true)
+    let hint = if s.key_hint.is_empty() || s.field == 261 { "${s.key_results.len()}개 항목   ·   더블클릭 또는 Return으로 변경 · ⇧Return으로 추가" }
+               else { s.key_hint.clone() }
+    caption(mut f, area(x + 2.0, y - 7.0, r.w - 144.0, 20.0), hint, 12.0, SECONDARY, false, false)
+    caption(mut f, area(x + 2.0, y + 14.0, r.w - 144.0, 20.0), "변경한 단축키는 이 Mac의 모든 파도파도 창에 적용됩니다.", 12.0, SECONDARY, false, false)
+}
+
+priv fn shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {
+    if s.key_revision == 0 { local_shortcut_list(mut f, s, r); return }
+    if editing_shortcut(s) { shortcut_editor(mut f, s, r); return }
+    shortcut_toolbar(mut f, s, r)
+    let t = shortcut_table(r)
+    let body = t.body
+    let columns = [t.title, t.binding, t.condition, t.source, body.x + body.w]
+    let labels = ["명령", "단축키", "when", "출처"]
+    fill_shell(mut f, area(body.x, body.y - 30.0, body.w, 30.0), SIDEBAR, 0.0)
+    fill_shell(mut f, area(body.x, body.y - 1.0, body.w, 1.0), BORDER, 0.0)
+    for i in 0..4 {
+        let cell = area(columns[i], body.y - 30.0, columns[i + 1] - columns[i], 28.0)
+        caption(mut f, cell, labels[i], 12.0, SECONDARY, true, false)
+    }
+    if s.key_results.is_empty() {
+        caption(mut f, body, "일치하는 단축키가 없습니다.", 13.0, SECONDARY, false, true)
+        return
+    }
+    let start = shortcut_start(s, t, s.field == 261)
+    let end = shortcut_end(s, t, start)
+    let y = body.y
+    for i in start..end {
+        let h = shortcut_row_height(s, t, i)
+        draw_shortcut_row(mut f, s, t, area(body.x, y, body.w, h), i)
+        y += h
+    }
+    if s.system_scroll { side_scrollbar(mut f, body, s.key_results.len(), end - start, start) }
+}

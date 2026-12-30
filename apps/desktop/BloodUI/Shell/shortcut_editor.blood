@@ -1,0 +1,113 @@
+namespace outline
+
+priv fn editing_shortcut(s: Shell) -> bool {
+    s.sidebar == 14 && s.key_row < s.key_items.len() &&
+    ((s.recording && s.key_mode >= 262 && s.key_mode <= 265) || (s.field == 261 && s.key_draft.is_some()))
+}
+
+priv fn recorded_label(s: Shell) -> str {
+    if s.key_draft is .Some(draft) && !draft.stroke.key.is_empty() {
+        let stroke: view ShortcutStroke = draft.stroke
+        let first = stroke_label(stroke.key, stroke.mods)
+        if stroke.second.is_empty() { return first }
+        return "$first ${stroke_label(stroke.second, stroke.second_mods)}"
+    }
+    if s.prefix.is_empty() { return "" }
+    stroke_label(s.prefix, s.prefix_mods)
+}
+
+priv fn shortcut_editor(mut f: ShellFrame, s: Shell, r: Box) {
+    let item: view ShortcutItem = s.key_items[s.key_row]
+    let mode = if s.key_draft is .Some(d) { d.command } else { s.key_mode }
+    let adding = mode >= 264 || item.label.is_empty()
+    let title = if adding { "단축키 추가" } else { "단축키 변경" }
+    let x = r.x + 20.0
+    let right = r.x + r.w - 20.0
+    let gap = std.f64.clamp(std.f64.floor((r.h - 310.0) / 10.0), 0.0, 12.0)
+    let inset = std.f64.max(32.0, std.f64.floor(r.w * 0.5 - 330.0))
+    let w = r.w - 2.0 * inset
+    let left = r.x + inset
+    let top = r.y + std.f64.floor((r.h - 202.0 - gap * 5.0) * 0.5)
+    let action = "${item.category} › ${item.title}"
+    let label = if item.label.is_empty() { "지정 안 됨" } else { item.label.clone() }
+    let condition = if item.expression.is_empty() { "항상" } else { item.expression.clone() }
+    let prefix = if mode >= 264 { "기존 키를 유지하고 새 키를 추가합니다.   " } else { "" }
+    let current = "${prefix}현재 단축키  $label   ·   적용 조건  $condition"
+    shortcut_heading(mut f, r, title)
+    fill_shell(mut f, area(x, r.y + 46.0, r.w - 40.0, 1.0), BORDER, 0.0)
+    caption(mut f, area(left + 2.0, top - 1.0, w - 4.0, 22.0), action, 16.0, INK, true, false)
+    caption(mut f, area(left + 2.0, top + 24.0 + gap, w - 4.0, 19.0), current, 13.0, SECONDARY, false, false)
+    let y = top + 54.0 + 2.0 * gap
+    let caps = area(left + 84.0, y, w - 84.0, 36.0 + gap)
+    caption(mut f, area(left + 2.0, y - 1.0, 76.0, caps.h), "새 단축키", 13.0, INK, false, false)
+    if s.recording && !s.key_paused {
+        fill_shell(mut f, inset_box(caps, -1.0), ACCENT, 8.0)
+        fill_shell(mut f, inset_box(caps, 1.0), CANVAS, 6.0)
+    } else { raised_surface(mut f, caps, 7.0, CANVAS) }
+    let keys = recorded_label(s)
+    let room = if s.key_paused { caps.w - 126.0 } else { caps.w - 28.0 }
+    let display = area(caps.x + 14.0, y + (caps.h - 24.0) * 0.5 - 2.0, room, 24.0)
+    if keys.is_empty() { caption(mut f, display, "원하는 키 조합을 누르세요.", 13.0, SECONDARY, false, false) }
+    else { shortcut_caps(mut f, display, keys, s.cap_widths) }
+    let line = y + caps.h + 10.0 + gap
+    let box = area(caps.x, line, caps.w, 28.0)
+    caption_face(mut f, area(left + 2.0, line - 2.0, 76.0, 28.0), "when", 12.0, SECONDARY, 4, false)
+    raised_surface(mut f, box, 6.0, CANVAS)
+    if s.field == 261 {
+        f.field = .Some(box)
+        if !s.key_paused {
+            part(mut f, Hit { rect: caps, op: 269, a: s.key_row, b: 13 }, "다시 기록", BUTTON, false, true)
+        }
+    }
+    if s.recording {
+        part(mut f, Hit { rect: box, op: 261, a: s.key_row, b: 1 }, "적용 조건 편집", BUTTON, false, true)
+    }
+    if (s.field == 261 && s.query.is_empty()) || s.recording {
+        let expression = if s.key_draft is .Some(d) { d.expression.clone() }
+                         else if adding { "" } else { item.expression.clone() }
+        let text = if s.recording && !expression.is_empty() { expression.clone() } else { "항상 적용" }
+        caption_face(mut f, area(box.x + 7.0, box.y - 1.0, box.w - 14.0, 28.0), text, 12.0, MUTED, 4, false)
+    }
+    let bottom = r.y + r.h - 46.0
+    shortcut_feedback(mut f, s, area(box.x, line + 36.0 + gap, box.w, 36.0))
+    fill_shell(mut f, area(x, bottom - 12.0, r.w - 40.0, 1.0), BORDER, 0.0)
+    let op = if s.recording { 132u64 } else { 114u64 }
+    if s.key_paused {
+        let resume = area(caps.x + caps.w - 98.0, caps.y + (caps.h - 30.0) * 0.5, 94.0, 30.0)
+        dialog_button(mut f, Hit { rect: resume, op: 269, a: s.key_row, b: 13 }, "다시 기록", true)
+    } else if !s.recording {
+        dialog_button(mut f, Hit { rect: area(x, bottom, 92.0, 30.0), op: 269, a: s.key_row, b: 13 }, "다시 기록", true)
+    }
+    dialog_button(mut f, Hit { rect: area(right - 184.0, bottom, 88.0, 30.0), op }, "취소", true)
+    let save = area(right - 88.0, bottom, 88.0, 30.0)
+    if !shortcut_save_enabled(s) {
+        font_button(mut f, Hit { rect: save, op: 128 }, "저장", false)
+    } else if s.recording {
+        dialog_button(mut f, Hit { rect: save, op: 269, a: s.key_row, b: 12 }, "저장", true)
+    } else { dialog_button(mut f, Hit { rect: save, op: 128 }, "저장", true) }
+}
+
+priv fn shortcut_feedback(mut f: ShellFrame, s: Shell, box: Box) {
+    let text = "두 단계 단축키는 키 조합을 두 번 연속 누르세요.    ·    Esc로 취소"
+    let color = SECONDARY
+    if s.key_paused { text = "다른 창으로 이동해 키 기록을 멈췄습니다." }
+    else if !s.key_hint.is_empty() { text = s.key_hint.clone() }
+    else if shortcut_candidate(s) && s.key_draft is .Some(edit) {
+        text = "Return으로 저장    ·    Esc로 입력한 키 지우기"
+        if !edit.preview.error.is_empty() {
+            text = edit.preview.error.clone()
+            color = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
+        }
+        if !edit.preview.link.is_empty() && !edit.preview.query.is_empty() {
+            let link = area(box.x, box.y + box.h, box.w, 21.0)
+            caption(mut f, link, edit.preview.link, 12.0, ACCENT, false, false)
+            part(mut f, Hit { rect: link, op: 269, a: s.key_row, b: 14 }, edit.preview.link, BUTTON, false, true)
+        }
+    }
+    let lines = shortcut_error_lines(text, box.w)
+    let count = std.num.min(2, lines.len())
+    for i in 0..count {
+        let y = box.y + 16.0 * i.to_f64()
+        caption(mut f, area(box.x, y, box.w, 17.0), lines[i], 12.0, color, false, false)
+    }
+}

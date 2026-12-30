@@ -1,0 +1,58 @@
+namespace outline
+
+test "a shared prefix removes the AppKit fallback and preserves distinct two-key sequences" {
+    let s = shell_fixture()
+    assert shell_command(mut s, 130, 0, 0)
+    for item in [115u64, 116] {
+        let index = key_row_for(item, 0)
+        assert shell_command(mut s, 131, index, 1)
+        let .Some(first) = shortcut_key(mut s, "k", 1) else { assert false; return }
+        assert first.op == 0 && s.recording
+        let key = if item == 115 { "a" } else { "b" }
+        let .Some(second) = shortcut_key(mut s, key, 0) else { assert false; return }
+        assert second.op == 139 && !s.recording
+        assert menu_key(s, item, 0) == 0
+    }
+    assert menu_key(s, 112, 0) == 0
+    let restored = shell_fixture()
+    restore_bindings(mut restored, s.bindings)
+    assert shortcut_key(mut restored, "k", 1).is_some() && restored.waiting_key.is_some()
+    let .Some(open) = shortcut_key(mut restored, "a", 0) else { assert false; return }
+    assert open.op == 115 && restored.waiting_key.is_none()
+    assert shortcut_key(mut restored, "k", 1).is_some()
+    let .Some(folder) = shortcut_key(mut restored, "b", 0) else { assert false; return }
+    assert folder.op == 116
+    assert shortcut_key(mut restored, "k", 1).is_some()
+    let .Some(cancel) = shortcut_key(mut restored, "\u{1b}", 0) else { assert false; return }
+    assert cancel.op == 0 && restored.waiting_key.is_none()
+}
+
+test "a changed selection or a closed pane cannot inherit the second key" {
+    let s = shell_fixture()
+    let key = KeyBinding { op: 115, a: 0, key: "u", mods: 1, second: "n", second_mods: 1, condition: 2 }
+    assert assign_binding(mut s, key, false)
+    assert shortcut_key(mut s, "u", 1).is_none()
+    s.key_context.length = 2
+    assert shortcut_key(mut s, "u", 1).is_some() && s.waiting_key.is_some()
+    s.key_context.start = 3
+    let .Some(cancel) = shortcut_key(mut s, "n", 1) else { assert false; return }
+    assert cancel.op == 0 && s.waiting_key.is_none()
+    assert shortcut_key(mut s, "u", 1).is_some()
+    assert shell_command(mut s, 103, 1, 0) && s.waiting_key.is_none()
+    assert shortcut_key(mut s, "n", 1).is_none()
+}
+
+test "conditional shortcuts re-evaluate focus and fall back to an unconditional command" {
+    let s = shell_fixture()
+    let key = KeyBinding { op: 116, a: 0, key: "n", mods: 1, condition: 3 }
+    assert assign_binding(mut s, key, false)
+    assert menu_key(s, 115, 0) == 0 && menu_key(s, 116, 0) == 0
+    let .Some(plain) = shortcut_key(mut s, "n", 1) else { assert false; return }
+    assert plain.op == 115
+    s.key_context.code = true
+    let .Some(code) = shortcut_key(mut s, "n", 1) else { assert false; return }
+    assert code.op == 116
+    assert shell_command(mut s, 112, 0, 0)
+    let .Some(search) = shortcut_key(mut s, "n", 1) else { assert false; return }
+    assert search.op == 115 && key_matches(s, 4) && !key_matches(s, 3)
+}

@@ -1,0 +1,46 @@
+namespace outline
+
+test "settings opens on the first checkbox and arrow keys stop at both boundaries" {
+    let s = shell_fixture()
+    focus_tool(mut s, 6)
+    focus_settings(mut s)
+    let frame = shell_frame(s, 1000.0, 690.0)
+    let .Some(i) = focus_index(frame.parts, s.controls.stop) else { assert false; return }
+    assert frame.parts[i].focused && frame.parts[i].role == SWITCH
+    let ring = false
+    for draw in frame.draws {
+        if draw.color == FOCUS && draw.rect.w == 22.0 && draw.rect.h == 22.0 { ring = true }
+    }
+    assert ring
+    assert move_stop(mut s.controls, frame.parts, 3)
+    assert s.controls.stop.op == 118 && s.controls.stop.a == 4
+    for _ in 0..15 { assert move_stop(mut s.controls, frame.parts, 3) }
+    assert s.controls.stop.op == 192
+    for _ in 0..15 { assert move_stop(mut s.controls, frame.parts, 4) }
+    assert s.controls.stop.op == 118 && s.controls.stop.a == 30
+    s.folded_settings.push(30)
+    focus_settings(mut s)
+    assert s.controls.stop.a == 30
+}
+
+test "preview tabs have a separate caption face until the tab is pinned" {
+    let s = shell_fixture()
+    let id = current_tab(s)
+    s.panes[0].preview = id
+    let frame = shell_frame(s, 1000.0, 690.0)
+    let temporary = false
+    for d in frame.draws { if d.face == 17 { temporary = true } }
+    assert temporary
+    pin_preview(mut s, id)
+    let pinned = shell_frame(s, 1000.0, 690.0)
+    for d in pinned.draws { assert d.face != 16 && d.face != 17 }
+}
+
+test "the settings command keeps an open panel while pressing its gear toggles it" {
+    let s = shell_fixture()
+    assert shell_command(mut s, 109, 6, 0) && tool_visible(s, 6)
+    assert shell_command(mut s, 109, 6, 0) && tool_visible(s, 6)
+    let close = rail_action(s, 6, 0)
+    assert close == 2 && shell_command(mut s, 109, 6, close)
+    assert !tool_visible(s, 6)
+}

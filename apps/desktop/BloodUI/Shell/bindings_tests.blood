@@ -1,0 +1,80 @@
+namespace outline
+
+priv fn key_row_for(op: u64, arg: u64) -> u64 {
+    let commands = palette_actions()
+    for i in 0..commands.len() {
+        if commands[i].op == op && commands[i].a == arg { return i }
+    }
+    u64.MAX
+}
+
+test "all default keyboard commands are unique and have a palette entry" {
+    let keys = default_keys()
+    let s = shell_fixture()
+    for i in 0..keys.len() {
+        let key: view KeyBinding = keys[i]
+        assert key_row_for(key.op, key.a) != u64.MAX
+        assert key_owner(keys, key.key, key.mods) == .Some(i)
+        let .Some(hit) = shortcut_key(mut s, key.key, key.mods) else { assert false; return }
+        assert hit.op == key.op && hit.a == key.a
+        let code = menu_key(s, hit.op, hit.a)
+        assert ((code >> 8) & 15) == key.mods
+        if key.key.len() == 1 { assert (code & 255) == key.key.byte(0).to_u64() }
+        else { assert (code >> 16) >= 0xf700 && (code >> 16) <= 0xf703 }
+    }
+    assert shortcut_key(mut s, "S", 1).is_none()
+    assert shortcut_key(mut s, "k", 0).is_none()
+    assert shortcut_key(mut s, "한", 1).is_none()
+}
+
+test "recording rejects collisions, accepts a custom key, and restores the previous binding" {
+    let s = shell_fixture()
+    let i = key_row_for(115, 0)
+    assert shell_command(mut s, 130, 0, 0)
+    assert shell_command(mut s, 131, i, 0) && s.recording
+    for key in ["s", "z", "f", "q", "o", "w"] {
+        let .Some(hit) = shortcut_key(mut s, key, 1) else { assert false; return }
+        assert hit.op == 0 && s.recording && s.bindings.is_empty()
+    }
+    let .Some(save) = shortcut_key(mut s, "N", 9) else { assert false; return }
+    assert save.op == 139 && !s.recording && s.bindings.len() == 1
+    assert menu_key(s, 115, 0) == 9 * 256 + 110
+    assert shortcut_key(mut s, "n", 1).is_none()
+    let reopened = shell_fixture()
+    restore_bindings(mut reopened, s.bindings)
+    assert menu_key(reopened, 115, 0) == menu_key(s, 115, 0)
+    assert shell_command(mut s, 133, i, 0) && s.bindings.is_empty()
+    assert menu_key(s, 115, 0) == 256 + 110
+}
+
+test "invalid stored keys cannot claim clipboard shortcuts or bypass a disabled key" {
+    let s = shell_fixture()
+    let i = key_row_for(115, 0)
+    assert shell_command(mut s, 130, 0, 0)
+    assert shell_command(mut s, 134, i, 0)
+    assert menu_key(s, 115, 0) == 0
+    restore_bindings(mut s, [KeyBinding { op: 115, a: 0, mods: 1, key: "x" }])
+    restore_bindings(mut s, [KeyBinding { op: 115, a: 0, mods: 1, key: "f" }])
+    restore_bindings(mut s, [KeyBinding { op: 159, a: 0, mods: 5, key: "7" }])
+    assert menu_key(s, 115, 0) == 0 && menu_key(s, 159, 0) == 0
+    assert shell_command(mut s, 131, i, 0)
+    let .Some(cancel) = shortcut_key(mut s, "\u{1b}", 0) else { assert false; return }
+    assert cancel.op == 0 && !s.recording
+    assert shell_command(mut s, 135, 0, 0)
+    assert menu_key(s, 115, 0) != 0 && s.bindings.is_empty()
+}
+
+test "shortcut list hit geometry and menu dispatch agree after remapping" {
+    let s = shell_fixture()
+    assert shell_command(mut s, 130, 0, 0)
+    let frame = shell_frame(s, 780.0, 480.0)
+    let .Some(rect) = frame.side else { assert false; return }
+    let .Some(row) = shell_hit(frame, rect.x + 30.0, rect.y + 90.0) else { assert false; return }
+    assert row.op == 131 && row.a == key_row_for(115, 0)
+    assert shell_command(mut s, row.op, row.a, row.b)
+    let .Some(save) = shortcut_key(mut s, "r", 9) else { assert false; return }
+    assert save.op == 139
+    let .Some(action) = shortcut_key(mut s, "R", 9) else { assert false; return }
+    assert action.op == 115 && shell_command(mut s, action.op, action.a, action.b)
+    assert s.field == 115 && shell_frame(s, 780.0, 480.0).field.is_some()
+}

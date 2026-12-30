@@ -1,0 +1,170 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv struct KeyContext {
+    writable: bool = false
+    code: bool = false
+    start: u64 = 0
+    length: u64 = 0
+    version: u64 = 0
+}
+
+priv struct WaitingKey {
+    key: str
+    mods: u64
+    doc: u64
+    pane: u64
+    field: u64
+    context: KeyContext
+    candidates: Vec<KeyBinding>
+}
+
+priv fn key_context(input: Input, writable: bool) -> KeyContext {
+    let span = input.saved.selection.span
+    let code = false
+    if !input.base.lines.is_empty() {
+        let row = input.base.lines[line_at(input.base, span.start)]
+        code = input.saved.tree.rows[row.index].style == CODE_STYLE
+    }
+    KeyContext { writable, code, start: span.start, length: span.len, version: input.version }
+}
+
+priv const CONDITIONS: [str; 10] = [
+    "항상", "본문", "선택", "코드", "검색", "편집 가능", "읽기 전용", "여러 탭", "여러 패널", "입력칸"
+]
+
+priv fn key_matches(s: Shell, condition: u64) -> bool {
+    let editor = s.field == 0 && s.catalog.selected != 0
+    match condition {
+        0 => true
+        1 => editor
+        2 => editor && s.key_context.length > 0
+        3 => editor && s.key_context.code
+        4 => s.field == 112
+        5 => editor && s.key_context.writable
+        6 => editor && !s.key_context.writable
+        7 => {
+            let .Some(i) = pane_index(s, s.active) else { return false }
+            s.panes[i].tabs.len() > 1
+        }
+        8 => s.panes.len() > 1
+        9 => s.field != 0
+        _ => false
+    }
+}
+
+priv fn cancel_chord(mut shell: Shell) {
+    shell.waiting_key = .None
+}
+
+priv fn valid_stroke(key: str, mods: u64, second: bool) -> bool {
+    if mods > 15 || (!second && mods & 9 == 0) { return false }
+    if key == "\r" { return mods == 1 || mods == 3 }
+    if key.len() != 1 {
+        return key == "\u{f700}" || key == "\u{f701}" || key == "\u{f702}" || key == "\u{f703}"
+    }
+    if key == "\t" { return mods == 8 || mods == 10 }
+    if !r#"abcdefghijklmnopqrstuvwxyz0123456789-=\[];',./"#.contains(key) { return false }
+    if mods == 1 && "acxvzqhwms".contains(key) { return false }
+    if mods == 3 && "zsw".contains(key) { return false }
+    true
+}
+
+priv fn valid_binding(key: KeyBinding) -> bool {
+    if key.condition >= CONDITIONS.len() { return false }
+    if key.key.is_empty() {
+        return key.mods == 0 && key.second.is_empty() && key.second_mods == 0 && key.condition == 0
+    }
+    if !valid_stroke(key.key, key.mods, false) { return false }
+    if key.second.is_empty() { return key.second_mods == 0 }
+    valid_stroke(key.second, key.second_mods, true)
+}
+
+priv fn conflicts(key: KeyBinding, other: KeyBinding) -> bool {
+    if key.key.is_empty() || (key.op == other.op && key.a == other.a) { return false }
+    key.key == other.key && key.mods == other.mods && key.second == other.second &&
+        key.second_mods == other.second_mods && key.condition == other.condition
+}
+
+priv fn change_condition(mut shell: Shell, index: u64) -> bool {
+    let commands = palette_actions()
+    if shell.sidebar != 14 || index >= commands.len() { return false }
+    let cmd: view PanelRow = commands[index]
+    if fixed_command(cmd.op) { return false }
+    let keys = effective_keys(shell)
+    let .Some(i) = binding_index(keys, cmd.op, cmd.a) else { return false }
+    let key = keys[i].clone()
+    key.condition = (key.condition + 1) % CONDITIONS.len()
+    assign_binding(mut shell, key, false)
+}
+
+// Keep only the choices that matched at the first key. A resize, focus change
+// or edit cannot turn a pending sequence into a command on another target.
+priv fn resolve_key(mut shell: Shell, key: str, mods: u64) -> Option<Hit> {
+    let rect = area(0.0, 0.0, 0.0, 0.0)
+    let consumed = Hit { rect, op: 0 }
+    if std.mem.replace(mut shell.waiting_key, .None) is .Some(first) {
+        if first.doc != shell.catalog.selected || first.pane != shell.active ||
+           first.field != shell.field || first.context != shell.key_context { return .Some(consumed) }
+        for action in first.candidates {
+            if action.second == key && action.second_mods == mods && key_matches(shell, action.condition) {
+                return .Some(Hit { rect, op: action.op, a: action.a })
+            }
+        }
+        return .Some(consumed)
+    }
+    if !valid_stroke(key, mods, false) { return .None }
+    let keys = effective_keys(shell)
+    let candidates = Vec.new<KeyBinding>()
+    let i = keys.len()
+    while i > 0 {
+        i -= 1
+        let cmd: view KeyBinding = keys[i]
+        if key != cmd.key || mods != cmd.mods || !key_matches(shell, cmd.condition) { continue }
+        if cmd.second.is_empty() {
+            if candidates.is_empty() { return .Some(Hit { rect, op: cmd.op, a: cmd.a }) }
+        } else { candidates.push(keys[i].clone()) }
+    }
+    if candidates.is_empty() { return .None }
+    shell.waiting_key = .Some(WaitingKey {
+        key: key.clone(), mods, context: shell.key_context,
+        doc: shell.catalog.selected, pane: shell.active, field: shell.field, candidates
+    })
+    .Some(consumed)
+}
+
+priv fn shortcut_key(mut shell: Shell, key: str, mods: u64) -> Option<Hit> {
+    let plain = std.text.lower(key)
+    if !shell.recording { return resolve_key(mut shell, plain, mods) }
+    let rect = area(0.0, 0.0, 0.0, 0.0)
+    let i = shell.key_row
+    if plain == "\u{1b}" {
+        let _ = key_command(mut shell, 132, 0)
+    } else if plain == "\u{7f}" || plain == "\u{8}" {
+        if key_command(mut shell, 134, i) { return .Some(Hit { rect, op: 139 }) }
+    } else if !plain.is_empty() {
+        let commands = palette_actions()
+        if i >= commands.len() { return .None }
+        let op = commands[i].op
+        let arg = commands[i].a
+        let candidate = KeyBinding { op, a: arg, key: plain.clone(), mods }
+        let keys = effective_keys(shell)
+        if binding_index(keys, op, arg) is .Some(j) { candidate.condition = keys[j].condition }
+        if shell.record_chord && shell.prefix.is_empty() {
+            if valid_binding(candidate) {
+                shell.prefix = plain.clone()
+                shell.prefix_mods = mods
+                shell.key_hint = "${stroke_label(plain, mods)} 입력됨 · 다음 키를 누르세요."
+            } else { shell.key_hint = "첫 키에는 ⌘ 또는 ⌃가 필요합니다." }
+            return .Some(Hit { rect, op: 0 })
+        }
+        if shell.record_chord {
+            candidate.key = shell.prefix.clone()
+            candidate.mods = shell.prefix_mods
+            candidate.second = plain.clone()
+            candidate.second_mods = mods
+        }
+        if assign_binding(mut shell, candidate, false) { return .Some(Hit { rect, op: 139 }) }
+    }
+    .Some(Hit { rect, op: 0 })
+}
