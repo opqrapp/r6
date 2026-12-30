@@ -32,20 +32,21 @@ test "a header drag swaps two tiles or previews the final split after removing i
     app.height = 780.0
     assert split_pane(mut app.shell, 0)
     let source = app.shell.active
-    let grip = Hit { op: 280, rect: area(760.0, 52.0, 0.0, 0.0), b: source }
-    let drag = Event { op: 21, a: 0, b: 0, c: 0, d: 0, x: 757.0, y: 54.0 }
+    let origin = pane_bounds(app.shell, app.width, app.height).x
+    let grip = Hit { op: 280, rect: area(origin + 760.0, 52.0, 0.0, 0.0), b: source }
+    let drag = Event { op: 21, a: 0, b: 0, c: 0, d: 0, x: origin + 757.0, y: 54.0 }
     preview_pane_drag(mut app, grip, drag)
     assert !app.side_drag
-    preview_pane_drag(mut app, grip, Event { x: 756.0, y: 52.0, ..drag })
+    preview_pane_drag(mut app, grip, Event { x: origin + 756.0, y: 52.0, ..drag })
     assert app.side_drag && app.shell.pane_hint.is_none()
-    preview_pane_drag(mut app, grip, Event { x: 240.0, y: 400.0, ..drag })
+    preview_pane_drag(mut app, grip, Event { x: origin + 240.0, y: 400.0, ..drag })
     let .Some(swap) = app.shell.pane_hint else { assert false; return }
     assert swap.title == "위치 교환" && swap.other.is_some()
     let draws = Vec.new<Draw>()
     draw_pane_drop(mut draws, app)
     assert draws[0].floating && draws[0].opacity == 0.18
     assert draws[draws.len() - 1].text == "위치 교환"
-    preview_pane_drag(mut app, grip, Event { x: 240.0, y: 736.0, ..drag })
+    preview_pane_drag(mut app, grip, Event { x: origin + 240.0, y: 736.0, ..drag })
     let .Some(move_hint) = app.shell.pane_hint else { assert false; return }
     assert move_hint.title == "여기로 이동" && move_hint.other.is_none()
     let .Some(dest) = move_hint.rect else { assert false; return }

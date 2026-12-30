@@ -71,7 +71,12 @@ priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
     let path: view Vec<PanelRow> = pane.trail
     if path.is_empty() {
         if entry_index(shell.catalog, pane.document) is .Some(i) {
-            let title = shell.catalog.entries[i].heading
+            let entry: view Entry = shell.catalog.entries[i]
+            let title = entry.heading.clone()
+            if entry.personal {
+                let kind = "나만의 문서"
+                title = if entry.parent == u64.MAX { kind } else { "$kind · ${shell.catalog.workspace}" }
+            }
             caption(mut f, area(rect.x + 2.0, rect.y + 3.0, rect.w - 4.0, 18.0), title, 13.0, INK, true, false)
         }
         return

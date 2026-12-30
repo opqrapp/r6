@@ -140,7 +140,8 @@ static void paneMenuChecks(uint64_t app) {
     assert([findPart(app,611,0)[@"selected"] boolValue]);
     assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
     assert(hg_query(app,23) == tab && hg_query(app,24) == count);
-    clickPart(app,120,0);
+    assert(!findPart(app,120,0) && !findPart(app,106,0));
+    assert(hg_action(app,120,0,0,0,0,0,0,NULL,0));
     assert(findPart(app,611,0));
     assert(hg_action(app,20,1,0,0,0,3,3,NULL,0));
     assert(!findPart(app,611,0) && hg_query(app,23) == tab);
@@ -149,7 +150,10 @@ static void paneMenuChecks(uint64_t app) {
     assert(hg_action(app,23,1,0,0,0,0,0,NULL,0));
     assert([findPart(app,611,1)[@"selected"] boolValue]);
     assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
-    assert(hg_action(app,36,0,0,0,0,106,20,NULL,0));
+    NSDictionary *activeTab = findPart(app,126,(NSInteger)tab);
+    assert(activeTab);
+    double x = [activeTab[@"x"] doubleValue] + 12;
+    assert(hg_action(app,36,0,0,0,0,x,20,NULL,0));
     assert([findPart(app,611,0)[@"label"] containsString:@"닫기"]);
     assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
     assert(hg_query(app,23) == tab && hg_query(app,24) == count);
@@ -171,12 +175,61 @@ static void entryActions(uint64_t app) {
     assert(!hg_query(app,13) && hg_query(app,9) == doc && hg_query(app,23) == tab);
 }
 
+static void spaceTreeChecks(uint64_t app) {
+    uint64_t document = hg_query(app, 9), tab = hg_query(app, 23);
+    assert(document && findPart(app,100,document));
+    for (NSInteger op = 713; op <= 716; ++op) assert(!findPart(app,op,-1));
+    clickPart(app,664,0);
+    assert(!findPart(app,100,document) && hg_query(app,23) == tab);
+    clickPart(app,664,0);
+    assert(findPart(app,100,document) && !findPart(app,155,0));
+    assert(hg_action(app,116,0,0,0,0,0,0,NULL,0));
+    const char *name = "독서";
+    assert(hg_action(app,3,0,0,UINT64_MAX,0,0,0,(const uint8_t *)name,strlen(name)));
+    assert(hg_action(app,8,0,0,0,0,0,0,NULL,0));
+    NSInteger folder = [findPart(app,111,-1)[@"a"] integerValue];
+    assert(folder > 0);
+    clickPart(app,111,folder);
+    clickPart(app,115,folder);
+    uint64_t created = hg_query(app,9);
+    assert(created && created != document && !hg_query(app,13) && findPart(app,100,created));
+    clickPart(app,111,folder);
+    assert(!findPart(app,100,created) && findPart(app,100,document));
+    clickPart(app,111,folder);
+    clickPart(app,100,document);
+    assert(hg_query(app,23) == tab && hg_query(app,9) == document && !hg_query(app,28));
+    clickPart(app,100,created);
+    assert(hg_query(app,9) == created && !hg_query(app,28));
+    const char *body = "바로 쓰기";
+    assert(hg_action(app,3,0,0,UINT64_MAX,0,0,0,(const uint8_t *)body,strlen(body)));
+    uint8_t text[64];
+    assert(hg_text(app,0,text,sizeof(text)) == strlen(body) && !memcmp(text,body,strlen(body)));
+    assert(hg_action(app,101,0,0,0,0,0,0,NULL,0));
+    assert(hg_query(app,23) == tab && findPart(app,100,created));
+    clickPart(app,500,1);
+    assert(!findPart(app,664,0) && !findPart(app,100,document));
+    clickPart(app,500,1);
+    clickPart(app,500,3);
+    assert(hg_query(app,13) == 112);
+    if (findPart(app,519,0)) clickPart(app,519,0);
+    assert(findPart(app,509,tab));
+    clickPart(app,515,0);
+    assert(!findPart(app,509,tab));
+    clickPart(app,515,0);
+    clickPart(app,509,tab);
+    assert(!hg_query(app,13) && hg_query(app,23) == tab && hg_query(app,9) == document);
+    clickPart(app,109,3);
+    assert(findPart(app,100,document) && hg_query(app,9) == document);
+}
+
 void test_control_events(uint64_t app) {
     galleryChecks(app);
     modalChecks(app);
     paneMenuChecks(app);
     entryActions(app);
-    assert(hg_title_drag(app, 89, 20) && !hg_title_drag(app, 106, 20));
+    spaceTreeChecks(app);
+    NSDictionary *tab = findPart(app,126,(NSInteger)hg_query(app,23));
+    assert(tab && hg_title_drag(app, 89, 20) && !hg_title_drag(app, [tab[@"x"] doubleValue] + 12, 20));
     assert(!hg_title_drag(app, 89, 40));
     assert(!focused(app) && command(app,1));
     assert([focused(app)[@"group"] unsignedLongLongValue] == 1);

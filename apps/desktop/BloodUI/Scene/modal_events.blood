@@ -60,6 +60,7 @@ priv fn modal_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, Gl
         if app.shell.recording { return .Some(invoke(mut app, 132, 0, 0, "")) }
         return .Some(invoke(mut app, 114, 0, flag(!input), ""))
     }
+    if app.shell.field == 540 && (e.op == 19 || (e.op == 23 && e.a < 2)) { return .Some(true) }
     if e.op == 19 && editing_shortcut(app.shell) { return .Some(true) }
     if e.op == 19 {
         let step = std.f64.clamp(std.f64.abs(e.y) / 16.0, 1.0, 30.0).to_u64()

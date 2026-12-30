@@ -29,6 +29,7 @@ priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
     reveal_active_space(mut app.shell)
     app.shell.catalog.selected = selected
     app.shell.files = ExplorerSelection {}
+    if app.shell.find.ticket != 0 { let _ = request(52, app.window, 0, "") }
     reset_find_space(mut app.shell)
     app.shell.results.clear()
     app.shell.rows.clear()
@@ -36,7 +37,9 @@ priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
     app.shell.organizations.clear()
     app.shell.offset = 0
     app.shell.explorer_offset = 0
-    app.shell.sidebar = 1
+    let other = app.shell.dock.other.icons.contains(3)
+    let visible = (app.shell.hidden_columns & (1u64 << flag(other))) == 0
+    app.shell.sidebar = if visible && app.shell.dock.focus == 3 { 3 } else { 1 }
     app.shell.message = ""
     app.panel_pending = false
     app.switching = false
@@ -64,10 +67,11 @@ priv fn follow_tab_store(mut app: Editor) -> bool needs { Store } {
     }
     let .Ok(catalog) = try std.json.decode<Catalog>(data) else { return false }
     adopt_space(mut app, catalog)
+    refresh_open_search(mut app)
     true
 }
 
-priv fn switch_workspace(mut app: Editor, jump: u64, skip_creation: bool) -> bool needs { Store } {
+priv fn switch_workspace(mut app: Editor, jump: u64, skip_reveal: bool) -> bool needs { Store } {
     let (ok, data) = request(1, 0, 0, "")
     if !ok { app.shell.message = move data; return false }
     let .Ok(catalog) = try std.json.decode<Catalog>(data) else { return false }
@@ -75,15 +79,15 @@ priv fn switch_workspace(mut app: Editor, jump: u64, skip_creation: bool) -> boo
     adopt_space(mut app, catalog)
     if jump != 0 { return true }
     let id = catalog.selected
-    if id == 0 && skip_creation { return true }
     if id == 0 {
-        app.shell.message = "새 워크스페이스의 첫 문서를 만드세요."
-        let _ = shell_command(mut app.shell, 115, 0, 0)
-        app.docs[0].input = field_input(app.shell.query)
+        if !skip_reveal { let _ = reveal_space(mut app.shell, catalog.activeSpace) }
         return true
     }
     if !load_buffer(mut app, id, false) { return false }
     let existing = local_tab(app.shell, id)
-    if existing != 0 { return select_tab(mut app.shell, existing) }
-    shell_command(mut app.shell, 100, id, 0)
+    if existing != 0 {
+        if !select_tab(mut app.shell, existing) { return false }
+    } else if !shell_command(mut app.shell, 100, id, 0) { return false }
+    refresh_open_search(mut app)
+    true
 }

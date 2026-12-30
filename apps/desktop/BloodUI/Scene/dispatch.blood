@@ -10,9 +10,12 @@ priv fn invoke(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool need
     if app.shell.file && !file_command(op) { return false }
     if op == 294 { return toggle_follow(mut app, a, b) }
     if app.following.client != 0 { app.following = Follow {} }
-    if field_search_command(op) && app.shell.field == 112 && app.docs[0].input.mark.is_some() { return false }
+    let search_tool = op == 109 && a == 3
+    if app.shell.field == 112 && app.docs[0].input.mark.is_some() &&
+       (field_search_command(op) || search_tool || op == 114) { return false }
     if op >= 40 && op <= 60 && (app.shell.field != 0 || explorer_scope(app) >= 4) { return false }
-    if editing_name(app.shell) && (op == 128 || op == 114) && app.docs[0].input.mark.is_some() { return false }
+    if (editing_name(app.shell) || app.shell.field == 540) &&
+       (op == 128 || op == 114) && app.docs[0].input.mark.is_some() { return false }
     if (app.shell.attachment_form.is_some() || editing_account(app.shell)) &&
        (op == 128 || op == 620) && app.docs[0].input.mark.is_some() {
         let _ = finish_active(mut app)
@@ -24,7 +27,8 @@ priv fn invoke(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool need
     let field = app.shell.field
     let before = app.shell.catalog.selected
     let tab = current_tab(app.shell)
-    if field == 112 && op == 114 {
+    let close_search = field == 112 && (op == 114 || (search_tool && (b == 0 || b == 2)))
+    if close_search {
         remember_find_position(mut app.shell)
         if !app.shell.find.pending { remember_query(mut app.shell.find) }
     }
@@ -53,6 +57,8 @@ priv fn invoke(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool need
         preferences(mut app, true)
     }
     reflow(mut app)
+    // Escape restores the document viewport, even when its caret is offscreen.
+    if (field == 112 || field == 117 || field == 540) && op == 114 { return ok }
     if field != app.shell.field || before != app.shell.catalog.selected ||
        op == 128 || op == 186 || op == 623 || (op >= 590 && op <= 602) || (op >= 40 && op <= 60) { reveal(mut app) }
     ok
@@ -144,7 +150,8 @@ priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphM
     }
     if app.shell.account_menu != 0 && (e.op == 20 || e.op == 36 || e.op == 19) {
         if e.op == 19 { return .Some(true) }
-        if !within(account_bounds(app.shell, app.width), e.x, e.y) {
+        let editor = pane_bounds(app.shell, app.width, app.height)
+        if !within(account_bounds(app.shell, editor), e.x, e.y) {
             close_account(mut app.shell, true)
             reflow(mut app)
             return .Some(true)
@@ -166,7 +173,6 @@ priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphM
 }
 
 priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
-    if draft_event(mut app, e, text) is .Some(handled) { return handled }
     if e.op == 606 { return completion_tick(mut app, e) }
     if row_drag_event(mut app, e) is .Some(done) { return done }
     if explorer_drag_event(mut app, e) is .Some(done) {
@@ -225,9 +231,15 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
         reflow(mut app)
         return true
     }
+    if e.op == 5 && app.shell.field == 0 && app.shell.sidebar == 3 &&
+       app.docs[app.active].input.mark.is_none() {
+        if !end_search_tool(mut app.shell) { return false }
+        reflow(mut app)
+        return true
+    }
     if explorer_key(mut app, e, text) is .Some(done) { return done }
     if e.op == 5 && !overlay_mode(app.shell) && explorer_scope(app) > 0 { return invoke(mut app, 554, 0, 0, "") }
-    if app.shell.sidebar != 23 && ((e.op < 16 && e.op != 4) || e.op == 23 || e.op == 24) {
+    if app.shell.sidebar != 23 && app.shell.field != 540 && app.shell.rename.is_none() && ((e.op < 16 && e.op != 4) || e.op == 23 || e.op == 24) {
         app.shell.files.focused = false
     }
     if control(mut app, e) is .Some(done) { return done }
@@ -287,7 +299,7 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
     }
     if i == 0 {
         let current = requested_text(app.docs[0].input, false)
-        if editing_name(app.shell) && app.shell.query != current { app.shell.name_error = "" }
+        if (editing_name(app.shell) || app.shell.field == 540) && app.shell.query != current { app.shell.name_error = "" }
         app.shell.query = move current
         if app.shell.format.link is .Some(link) {
             app.shell.format.link = .Some(LinkAnchor { error: false, ..link })
@@ -320,12 +332,13 @@ pub fn editor_action(h: u64, op: u64, a: u64, b: u64, c: u64, d: u64,
     if op == 0 || !std.f64.is_finite(x) || !std.f64.is_finite(y) { return false }
     if op > 299 && (op < 500 || op > 519) && (op < 530 || op > 569) &&
        (op < 590 || op > 610) && (op < 620 || op > 631) &&
-       op != 650 && (op < 660 || op == 670 || op > 677) && !space_menu_button(op) { return false }
+       (op < 660 || op == 670 || op > 677) && !space_menu_button(op) &&
+       (op < 710 || op > 712) { return false }
     let .Ok(text) = try std.text.from_utf8_slice(data) else { return false }
     let event = Event { op, a, b, c, d, x, y }
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
         if app.shell.gallery.active { return gallery_event(mut app, event, text) }
-        if app.ready && !app.locked && !app.switching && app.closing_draft.is_none() && app.shell.field == 0 &&
+        if app.ready && !app.locked && !app.switching && app.shell.field == 0 &&
            ((op == 17 && a == 1) || (op != 17 && op != 16 && op != 18 && op != 30 && op != 31 && op != 38)) &&
            app.shell.sidebar != 23 && other_space(app.shell, app.shell.catalog.selected) {
             if !follow_tab_store(mut app) { return false }

@@ -81,6 +81,12 @@ priv fn preferences(mut app: Editor, save: bool) needs { Store } {
 priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
     app.panel_pending = false
     app.switching = false
+    let creating = app.shell.field == 540 && app.requested_panel == 10
+    if !ok && creating {
+        app.shell.workspace_form.pending = false
+        app.shell.name_error = data.clone()
+        return false
+    }
     if !ok {
         app.shell.message = data.clone()
         if app.shell.sidebar == 4 && app.shell.catalog.account.is_empty() { app.shell.rows.clear() }
@@ -91,12 +97,25 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
     let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
     app.panel_pending = result.pending
     app.panel_owner = app.window
+    if creating && !result.switched {
+        app.shell.workspace_form.pending = result.pending
+        if result.pending { return true }
+        app.shell.name_error = "워크스페이스를 만들 수 없습니다."
+        if !result.rows.is_empty() && !result.rows[0].detail.is_empty() {
+            app.shell.name_error = result.rows[0].detail.clone()
+        }
+        return true
+    }
     if result.pending { app.requested_panel = app.shell.sidebar }
     if result.switched {
         let editing = app.space_intent != 0
         if !switch_workspace(mut app, result.jump, editing || result.openedFile != 0) { return false }
         if editing { return resume_space_action(mut app, result.activatedItem) }
-        if result.openedFile != 0 { return shell_action(mut app, 100, result.openedFile, 0) }
+        if result.openedFile != 0 {
+            let opened = shell_action(mut app, 100, result.openedFile, 0)
+            if opened { refresh_open_search(mut app) }
+            return opened
+        }
         if result.jump == 0 { return true }
     }
     if result.jump != 0 {
@@ -108,12 +127,12 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
             if !preview_document(mut app, id, false) { return false }
             if app.keep_explorer_focus && app.window_target == u64.MAX { explorer_select(mut app.shell, id, 0) }
         } else if !shell_command(mut app.shell, 100, id, 0) { return false }
-        if app.requested_panel != 3 { app.shell.sidebar = 1 }
-        else if result.switched {
-            focus_tool(mut app.shell, 3)
-            let query = app.shell.find.options.term.clone()
-            begin_find(mut app, query)
+        if app.requested_panel != 3 {
+            if result.switched { reveal_tree_item(mut app, id) }
+            if app.shell.dock.focus == 3 && app.shell.sidebar == 10 { app.shell.sidebar = 3 }
+            else if app.shell.sidebar != 3 { app.shell.sidebar = 1 }
         }
+        if result.switched { refresh_open_search(mut app) }
         if result.line != 0 && buffer_index(app, id) is .Some(i) {
             let length = if app.requested_panel == 3 { 0u64 } else { result.length }
             select_find_hit(mut app.docs[i].input, result.line, result.start, length)
@@ -144,16 +163,16 @@ priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store
 }
 
 priv fn panel_action(mut app: Editor, op: u64, target: u64, text: str) -> bool needs { Store } {
-    let side = app.shell.sidebar
+    let side = if op == 540 { 10u64 } else { app.shell.sidebar }
     let review = op == 252 || op == 253 || (op >= 188 && op <= 191)
     for parked in app.windows {
-        if parked.shell.sidebar == 23 && review {
+        if parked.shell.sidebar == 23 && (review || op == 540) {
             app.shell.message = "다른 창의 전송 확인을 마친 뒤 다시 시도하세요."
             return false
         }
     }
     if (side < 4 && !(side == 3 && op == 510)) || side == 6 || (side > 10 && side != 17) { return false }
-    let opening = op == 255 || op == 254 || op == 145 || op == 155 || op == 540 || op == 162 || op == 233 || op == 239 || op == 510
+    let opening = op == 255 || op == 254 || op == 145 || op == 540 || op == 162 || op == 233 || op == 239 || op == 510
     if opening && all_tabs(app) >= 128 {
         app.shell.message = "열린 탭을 하나 닫아 주세요."
         return false
@@ -183,7 +202,7 @@ priv fn panel_action(mut app: Editor, op: u64, target: u64, text: str) -> bool n
     let (ok, data) = request(20, app.shell.catalog.selected, 0, query)
     if op != 255 { app.space_intent = 0 }
     app.opening_preview = op == 254
-    app.keep_explorer_focus = op == 254
+    app.keep_explorer_focus = app.opening_preview
     app.requested_panel = side
     let status = update_panel(mut app, ok, data)
     app.switching = app.panel_pending && (opening || review || (op >= 540 && op <= 544))
@@ -220,10 +239,9 @@ priv fn prompt_title(op: u64) -> str {
         151 => "답글 쓰기"
         152 => "이 문서를 읽을 수 있도록 공유할 계정의 이메일"
         154 => "새 조직 이름"
-        155 => "새 워크스페이스 이름"
         156 => "조직에 초대할 계정의 이메일"
         157 => "새 페이지 제목"
-        158 => "이동할 폴더 이름 · 빈칸이면 최상위"
+        158 => "이동할 컬렉션 이름 · 빈칸이면 최상위"
         159 => "이 문서의 공개 게시를 확인하려면 문서 이름을 입력하세요"
         160 => "공개 게시를 중단하려면 문서 이름을 입력하세요"
         178 => "이 제안을 원본에 반영하려면 ‘적용’을 입력하세요"
@@ -234,7 +252,6 @@ priv fn prompt_title(op: u64) -> str {
         233 => "권한이 있는 파도파도 문서 링크"
         237 => "워크스페이스 전체에 보기 권한을 부여할 계정의 이메일"
         238 => "워크스페이스 전체에 편집 권한을 부여할 계정의 이메일"
-        230 => "나만 볼 수 있는 새 초안 이름"
         231 => "선택한 범위의 공유를 해제하려면 대상 이메일을 다시 입력하세요"
         232 => "선택한 범위의 편집 권한을 변경하려면 대상 이메일을 다시 입력하세요"
         188 => "선택한 워크스페이스에 복사하려면 ‘복사’를 입력하세요"

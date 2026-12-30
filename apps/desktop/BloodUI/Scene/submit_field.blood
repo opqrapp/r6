@@ -23,6 +23,10 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     }
     if editing_name(app.shell) {
         if text.is_empty() { app.shell.name_error = "이름을 입력하세요."; return false }
+        if app.shell.rename.is_some() && !valid_document_rename(app.shell) {
+            app.shell.name_error = "문서나 권한이 바뀌었습니다. 다시 열어 주세요."
+            return false
+        }
         let action = op - 111
         let ok = catalog_change(mut app, action, target, if op == 117 { 0 } else { target }, text)
         if ok { dismiss_field(mut app.shell) }
@@ -53,9 +57,8 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
     } else if op == 187 {
         if text != "다시 읽기" || target != app.shell.catalog.selected { return false }
         ok = recover_document(mut app, target)
-    } else if op == 230 {
-        if text.is_empty() { return false }
-        ok = catalog_change(mut app, 26, 0, 0, text)
+    } else if op == 540 {
+        return submit_workspace(mut app, text)
     } else if op == 147 || op == 148 {
         let .Some(i) = selected_index(app) else { return false }
         if op == 147 {
@@ -72,11 +75,11 @@ priv fn submit_field(mut app: Editor) -> bool needs { Store, GlyphMeasure } {
         let folder = 0u64
         for row in app.shell.catalog.entries {
             if row.kind == 2 && row.name == text {
-                if folder != 0 { app.shell.message = "같은 이름의 폴더가 있습니다."; return false }
+                if folder != 0 { app.shell.message = "같은 이름의 컬렉션이 있습니다."; return false }
                 folder = row.id
             }
         }
-        if !text.is_empty() && folder == 0 { app.shell.message = "폴더를 찾지 못했습니다."; return false }
+        if !text.is_empty() && folder == 0 { app.shell.message = "컬렉션을 찾지 못했습니다."; return false }
         ok = catalog_change(mut app, 7, target, folder, "")
     } else if !text.is_empty() || op == 207 {
         ok = panel_action(mut app, op, target, text)

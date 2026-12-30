@@ -13,7 +13,7 @@ extern void dp_close_file(uint64_t);
 extern uint64_t test_desktop_service(void);
 static uint64_t app;
 static size_t labels, quads;
-static BOOL hasExplorer, renderingThumbnail;
+static BOOL hasExplorer, hasSearchLabel, renderingThumbnail;
 extern void test_find_events(uint64_t app, uint64_t first);
 extern void record_find_clear(double x, double y);
 
@@ -26,6 +26,7 @@ void hg_os_symbol(uint64_t canvas, double x, double y, double side, uint64_t rgb
     if (count == strlen("xmark.circle.fill") && !memcmp(name, "xmark.circle.fill", count)) {
         record_find_clear(x + side / 2, y + side / 2);
     }
+    if (count == strlen("scope") && !memcmp(name, "scope", count)) hasExplorer = YES;
     symbols++;
 }
 void hg_os_begin(uint64_t canvas, double width, double height, const uint8_t *family, size_t length) {
@@ -34,7 +35,7 @@ void hg_os_begin(uint64_t canvas, double width, double height, const uint8_t *fa
     if (renderingThumbnail) assert(width == 272 && height >= 152 && height <= 224);
     else assert(width >= 780 && height >= 480);
     labels = quads = symbols = 0;
-    hasExplorer = NO;
+    hasExplorer = hasSearchLabel = NO;
     record_find_clear(0, 0);
 }
 void hg_os_clip(uint64_t canvas, double x, double y, double w, double h) {
@@ -56,7 +57,7 @@ void hg_os_text(uint64_t canvas, double x, double y, double w, double size, uint
     (void)center;
     NSString *label = [[NSString alloc] initWithBytes:data length:count encoding:NSUTF8StringEncoding];
     assert(label);
-    if ([label isEqualToString:@"탐색기"]) hasExplorer = YES;
+    if ([label isEqualToString:@"모든 공간 검색"]) hasSearchLabel = YES;
     labels++;
 }
 void hg_os_image(uint64_t canvas, uint64_t document, uint64_t key, double x, double y, double w, double h, double opacity, bool floating) {
@@ -90,7 +91,7 @@ static void verify(bool ok, int line) {
 
 static void editing(void) {
     CHECK(GET(10) == 1 && GET(9) != 0);
-    CHECK(hg_render(app,1) && labels >= 3 && symbols >= 20 && hasExplorer);
+    CHECK(hg_render(app,1) && labels >= 3 && symbols >= 19 && hasExplorer && !hasSearchLabel);
     SEND(2,1,0,"ㅎ");
     SEND(2,1,0,"한");
     CHECK(GET(2) == 0 && GET(3) == 1);
@@ -153,6 +154,12 @@ static void workspace(void) {
     CHECK([readKey(0) isEqualToString:@"한글\n두 번째"]);
     test_find_events(app, first);
     KEY(117,0);
+    SEND(2,1,0,"회");
+    KEY(8,0);
+    CHECK(GET(13) == 117 && !GET(3) && hg_render(app,1));
+    KEY(5,0);
+    CHECK(!GET(13) && [readKey(2) isEqualToString:@"회의 기록"]);
+    KEY(117,0);
     INPUT("주간 회의");
     KEY(8,0);
     CHECK([readKey(2) isEqualToString:@"주간 회의"]);
@@ -177,7 +184,7 @@ static void workspace(void) {
     CHECK(hg_render(app,1));
     KEY(109,1);
     KEY(113,0);
-    INPUT("새 폴더");
+    INPUT("새 컬렉션");
     KEY(8,0);
     CHECK(GET(13) == 116);
     INPUT("초안 자료");
@@ -260,34 +267,18 @@ static void persistence(void) {
     CHECK(GET(12) == 143 && [readKey(5) containsString:@"새로 연결한 문서"]);
     KEY(34,0);
     uint64_t before = GET(24);
-    CHECK(hg_action(app,106,0,1,0,0,0,0,NULL,0));
+    CHECK(hg_action(app,115,0,1,0,0,0,0,NULL,0));
     CHECK(GET(24) == before + 1 && !GET(13) && [readKey(2) hasPrefix:@"제목 없음 "]);
-    // Closing the last view of an unsaved private tab requires a fresh confirmation.
+    uint64_t numbered = GET(9);
+    NSString *title = readKey(2);
+    INPUT("보존할 내용");
     KEY(101,0);
-    CHECK(GET(12) == 649 && GET(83) && GET(24) == before + 1);
-    NSDictionary *prompt = [NSJSONSerialization JSONObjectWithData:[readKey(5) dataUsingEncoding:NSUTF8StringEncoding]
-                                                          options:0 error:nil];
-    KEY(34,0);
-    const char *ticket = [prompt[@"token"] UTF8String];
-    CHECK(ticket && !hg_action(app,650,1,0,0,0,0,0,(const uint8_t *)"bad",3));
-    SEND(650,0,0,ticket);
-    CHECK(!GET(83) && GET(24) == before + 1);
+    CHECK(GET(24) == before);
+    KEY(100,numbered);
+    CHECK(GET(9) == numbered && [readKey(0) isEqualToString:@"보존할 내용"]);
     KEY(101,0);
-    prompt = [NSJSONSerialization JSONObjectWithData:[readKey(5) dataUsingEncoding:NSUTF8StringEncoding]
-                                             options:0 error:nil];
-    KEY(34,0);
-    ticket = [prompt[@"token"] UTF8String];
-    CHECK(ticket);
-    SEND(650,1,0,ticket);
-    for (int step = 0; GET(83) && step < 100; step++) {
-        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
-        (void)hg_action(app,30,0,0,0,0,0,0,NULL,0);
-    }
-    CHECK(!GET(83) && GET(24) == before);
-    KEY(230,0);
-    INPUT("개인 메모");
-    KEY(8,0);
-    CHECK([readKey(2) isEqualToString:@"개인 메모"]);
+    CHECK(hg_action(app,115,0,1,0,0,0,0,NULL,0));
+    CHECK(GET(9) != numbered && ![readKey(2) isEqualToString:title]);
     INPUT("저장한 내용");
     KEY(140,0);
     INPUT("추가 입력");

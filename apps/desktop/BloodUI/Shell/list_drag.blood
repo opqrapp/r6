@@ -35,9 +35,10 @@ priv struct ListDrag {
 }
 
 priv fn list_bounds(f: ShellFrame, mode: u64) -> Option<Box> {
+    if mode == 1 { return f.tree_body }
     let r = tool_rect(f, mode)?
-    if r.h <= 24.0 { return .None }
-    .Some(area(r.x, r.y + 24.0, r.w, r.h - 24.0))
+    if r.h <= PANEL_HEADER_HEIGHT { return .None }
+    .Some(area(r.x, r.y + PANEL_HEADER_HEIGHT, r.w, r.h - PANEL_HEADER_HEIGHT))
 }
 
 priv fn source_positions(entries: Vec<Entry>) -> Map<u64, u64> {
@@ -127,7 +128,7 @@ priv fn source_unchanged(drag: ListDrag, entries: Vec<Entry>, selected: Vec<u64>
         let .Some(at) = positions.lookup(old.id) else { return false }
         let now: view Entry = entries[at]
         if now.id != old.id || now.parent != old.parent || now.kind != old.kind ||
-           now.name != old.name || now.draft != old.draft || now.personal != old.personal { return false }
+           now.name != old.name || now.personal != old.personal { return false }
     }
     true
 }

@@ -1,6 +1,20 @@
 namespace outline
 
 priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if app.shell.rename.is_some() {
+        if e.op == 19 || e.op == 36 { return .Some(true) }
+        if e.op != 20 || inside(app, e.x, e.y) { return .None }
+        let frame = shell_frame(app.shell, app.width, app.height)
+        if shell_hit(frame, e.x, e.y) is .Some(hit) {
+            return .Some(invoke(mut app, hit.op, hit.a, hit.b, ""))
+        }
+        if frame.rename_box is .Some(box) && within(box, e.x, e.y) { return .Some(true) }
+        if !finish_active(mut app) { return .Some(false) }
+        app.shell.query = app.docs[0].input.base.text.clone()
+        blur_field(mut app.shell)
+        reflow(mut app)
+        return .Some(true)
+    }
     if app.resizing.is_some() && (e.op == 21 || e.op == 22) { return .Some(drag_image(mut app, e)) }
     if e.op == 20 && image_tool_click(mut app, e) is .Some(ok) { return .Some(ok) }
     if e.op == 36 && attachment_menu(mut app, e) { return .Some(true) }
@@ -22,9 +36,10 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
                 let point = area(e.x, e.y, 0.0, 0.0)
                 return .Some(show_pane_context(mut app.shell, hit.b, .Some(point)))
             }
-            if (hit.op >= 663 && hit.op <= 669) || space_menu_button(hit.op) {
+            if (hit.op >= 664 && hit.op <= 669) || hit.op == 672 || hit.op == 710 || hit.op == 712 || space_menu_button(hit.op) {
                 return .Some(space_menu_at(mut app, space_row_hit(hit)))
             }
+            if hit.op == 116 { return .Some(open_explorer_menu(mut app, hit.a)) }
             if hit.op == 500 { return .Some(present_dock_menu(mut app, hit.a)) }
             if hit.op == 601 || hit.op == 607 {
                 let rows = pin_menu(app.shell, hit.b)
@@ -34,8 +49,8 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         let id = explorer_at(frame, e.x, e.y)
         if id == 0 {
             if !app.shell.catalog.spaces.is_empty() { return .Some(false) }
-            let .Some(tree) = frame.explorer else { return .Some(false) }
-            if !within(tree, e.x, e.y) || e.y < tree.y + 24.0 { return .Some(false) }
+            let .Some(tree) = frame.tree_body else { return .Some(false) }
+            if !within(tree, e.x, e.y) { return .Some(false) }
             if frame.field is .Some(field) && within(field, e.x, e.y) { return .Some(false) }
         }
         return .Some(invoke(mut app, 136, id, 0, ""))
@@ -85,6 +100,8 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         }
         if frame.side is .Some(side) && within(side, e.x, e.b.to_f64()) {
             let step = std.f64.clamp(std.f64.abs(e.y) / 15.0, 1.0, 30.0).to_u64()
+            let mode = app.shell.sidebar
+            if mode > 6 { return .Some(scroll_tool_range(mut app.shell, mode, frame.panel_limits[0], e.y < 0.0, step)) }
             return .Some(shell_command(mut app.shell, 123, flag(e.y < 0.0), step))
         }
         let delta = e.y * if e.a == 1 { 1.0 } else { 30.0 }

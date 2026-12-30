@@ -15,10 +15,11 @@ test "tab reordering ignores both halves of its own slot and the tolerance below
     assert d.strip && d.before == 0 && d.rect.w == 4.0 && d.rect.y == 1.0 && d.rect.h == 38.0
     assert current_tab(s) == second
     assert tab_plan(s, 1120.0, 744.0, first, false, x, 52.0).is_none()
-    let .Some(split) = tab_plan(s, 1120.0, 744.0, first, false, x, 53.0) else { assert false; return }
+    let .Some(split) = tab_plan(s, 1120.0, 744.0, first, false, x + 88.0, 53.0) else { assert false; return }
     assert split.edge == 3 && !split.strip
-    assert tab_plan(s, 1120.0, 744.0, first, false, 450.0, 350.0).is_none()
-    assert tab_plan(s, 1120.0, 744.0, first, true, 450.0, 350.0).is_none()
+    let center = pane_bounds(s, 1120.0, 744.0).x + 450.0
+    assert tab_plan(s, 1120.0, 744.0, first, false, center, 350.0).is_none()
+    assert tab_plan(s, 1120.0, 744.0, first, true, center, 350.0).is_none()
     assert tab_plan(s, 1120.0, 744.0, first, true, x, 15.0).is_some()
     s.panes[0].preview = first
     assert relocate_tab(mut s, first, d.pane, d.before)
@@ -41,12 +42,13 @@ test "trailing strip margin inserts before the next hidden tab" {
 test "edge plans reject impossible splits without changing ownership and keep tab identity at capacity" {
     let s = shell_fixture()
     let first = current_tab(s)
-    assert tab_plan(s, 1120.0, 744.0, first, false, 20.0, 340.0).is_none()
+    let x = pane_bounds(s, 1120.0, 744.0).x + 20.0
+    assert tab_plan(s, 1120.0, 744.0, first, false, x, 340.0).is_none()
     for _ in 1..128 { assert open_tab(mut s, 3, 1, true) }
     let tab = current_tab(s)
-    assert tab_plan(s, 750.0, 744.0, tab, false, 20.0, 340.0).is_none()
+    assert tab_plan(s, s.side_width + 518.0, 744.0, tab, false, x, 340.0).is_none()
     assert current_tab(s) == tab && s.panes.len() == 1
-    let .Some(d) = tab_plan(s, 1120.0, 744.0, tab, false, 20.0, 340.0) else { assert false; return }
+    let .Some(d) = tab_plan(s, 1120.0, 744.0, tab, false, x, 340.0) else { assert false; return }
     let next = s.next_id
     assert split_dragged_tab(mut s, tab, d)
     assert s.next_id == next + 2 && s.visits[s.visit] == tab

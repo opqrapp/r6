@@ -3,7 +3,7 @@ namespace outline
 @derive(std.Json)
 priv struct Entry {
     id: u64, parent: u64, kind: u64, name: str, heading: str = ""
-    draft: bool = false
+    excerpt: str = ""
     personal: bool = false
 }
 
@@ -71,11 +71,11 @@ priv struct Shell {
     pane_hint: Option<PaneHint> = .None
     preview: Option<Box> = .None
     previous: u64 = 1
-    left: bool = false
+    left: bool = true
     pinned: bool = false
     explorer_offset: u64 = 0
     files: ExplorerSelection = ExplorerSelection {}
-    side_width: f64 = 232.0
+    side_width: f64 = DEFAULT_SPACE_WIDTH
     offset: u64 = 0
     cursor: u64 = 0
     drafts: Vec<NameDraft> = []
@@ -92,12 +92,14 @@ priv struct Shell {
     find: SearchState = SearchState {}
     attachment_form: Option<AttachmentForm> = .None
     attachment_drafts: Vec<AttachmentForm> = []
+    workspace_form: WorkspaceForm = WorkspaceForm {}
     field: u64 = 0
     target: u64 = 0
     query: str = ""
     prompt: str = ""
     message: str = ""
     name_error: str = ""
+    rename: Option<DocumentRename> = .None
     night: bool = false
     theme: Theme = Theme {}
     held: Option<Part> = .None
@@ -167,25 +169,34 @@ priv fn dismiss_field(mut shell: Shell) {
         shell.find.step = 0
         shell.find.commit = false
     }
-    if shell.field < 140 { shell.sidebar = shell.previous }
+    if shell.field < 140 && shell.field != 112 { shell.sidebar = shell.previous }
     shell.name_error = ""
     shell.attachment_form = .None
     shell.format.link = .None
+    let creating = shell.field == 540
+    if creating { shell.workspace_form = WorkspaceForm {}; shell.controls.active = false }
     shell.field = 0
     shell.rule_source = ""
     shell.rule_part = 0
     shell.target = 0
     shell.query = ""
     shell.prompt = ""
+    if shell.rename.is_some() { shell.rename = .None; return }
+    if creating { return }
     shell.cursor = 0
     shell.offset = 0
 }
 
 priv fn show_field(mut shell: Shell, op: u64, id: u64) -> bool {
     let name = ""
+    let document = false
     if op == 117 {
-        name = document_name(shell, id)
-        if name.is_empty() { return false }
+        let .Some(i) = entry_index(shell.catalog, id) else { return false }
+        let item: view Entry = shell.catalog.entries[i]
+        if item.name.is_empty() || item.parent == u64.MAX { return false }
+        document = item.kind == 1
+        if document && !can_rename_document(shell) { return false }
+        name = item.name.clone()
     }
     if (op == 115 || op == 116) && id != 0 {
         let .Some(i) = entry_index(shell.catalog, id) else { return false }
@@ -193,26 +204,31 @@ priv fn show_field(mut shell: Shell, op: u64, id: u64) -> bool {
     }
     if op >= 115 && overlay_mode(shell) { leave_modal(mut shell) }
     blur_field(mut shell)
-    shell.previous = shell.sidebar
+    if op != 112 || shell.sidebar != 3 { shell.previous = shell.sidebar }
     if op >= 115 {
-        reveal_parent(mut shell, id)
+        if document {
+            shell.rename = .Some(DocumentRename { space: shell.catalog.activeSpace, original: name.clone() })
+        } else { reveal_parent(mut shell, id) }
         if draft_index(shell, op, id) is .Some(i) {
             let .Some(draft) = shell.drafts.try_remove(i) else { return false }
             name = draft.name.clone()
         }
     }
-    shell.cursor = 0
-    shell.offset = 0
+    if shell.rename.is_none() {
+        shell.cursor = 0
+        shell.offset = 0
+    }
     if op == 112 {
+        let prior = stack_mode(shell, shell.dock.other.icons.contains(3))
+        if prior != 3 { shell.find.return_tool = prior }
         focus_tool(mut shell, 3)
         shell.cursor = shell.find.selection
-        shell.dock_offsets[3] = 0
         name = shell.find.options.term.clone()
     }
     else if op == 113 { shell.sidebar = 11 }
-    else if !tool_visible(shell, 1) { shell.sidebar = 1 }
     shell.field = op
     shell.target = id
+    if op >= 115 && shell.rename.is_none() && !tool_visible(shell, 1) { shell.sidebar = 1 }
     shell.query = move name
     true
 }
@@ -267,6 +283,9 @@ priv fn shell_command(mut shell: Shell, op: u64, a: u64, b: u64) -> bool {
             // The Settings command always reveals and refocuses the panel.
             // The gear in the rail has an explicit close action.
             let action = if a == 6 && b == 0 { 1u64 } else { b }
+            if a == 3 && (action == 2 || (action == 0 && tool_visible(shell, 3))) {
+                return end_search_tool(mut shell)
+            }
             toggle_tool(mut shell, a, action)
         }
         110 | 111 => {

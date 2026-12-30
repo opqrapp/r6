@@ -40,7 +40,6 @@ priv struct Sheet {
 }
 
 priv struct Editor {
-    closing_draft: Option<DraftClose> = .None
     window: u64 = 0
     window_target: u64 = u64.MAX
     windows: Vec<ParkedWindow> = []

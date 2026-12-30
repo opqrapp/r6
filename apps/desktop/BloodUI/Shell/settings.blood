@@ -25,62 +25,80 @@ priv fn settings_rows(s: Shell) -> Vec<PanelRow> {
 
 priv fn setting_heading(mut f: ShellFrame, r: Box, row: PanelRow, open: bool) {
     let icon = if open { "chevron.down" } else { "chevron.right" }
-    symbol(mut f, area(r.x + 6.0, r.y, 14.0, r.h), icon, 10.0, SECONDARY)
-    caption(mut f, area(r.x + 26.0, r.y, r.w - 26.0, r.h), row.title, 12.0, SECONDARY, true, false)
+    symbol(mut f, area(r.x + PANEL_TEXT_X, r.y, 14.0, r.h), icon, 10.0, BROWSE_NOTE)
+    let x = PANEL_TEXT_X + 22.0
+    caption(mut f, area(r.x + x, r.y, r.w - x - PANEL_TEXT_X, r.h), row.title, PANEL_BODY_SIZE, BROWSE_NOTE, true, false)
     part(mut f, Hit { rect: r, op: row.op, a: row.a }, row.title, BUTTON, open, true)
 }
 
 priv fn setting_item(mut f: ShellFrame, s: Shell, r: Box, row: PanelRow) {
     let check = row.detail.is_empty()
     let checked = check && if row.a == 1 { s.theme.writing } else if row.a == 4 { s.motion } else { s.system_scroll }
+    let icon = area(r.x + PANEL_TEXT_X, r.y, 16.0, r.h)
     if check {
-        let box = area(r.x + 23.0, r.y + (r.h - 16.0) * 0.5, 16.0, 16.0)
+        let box = area(icon.x, r.y + (r.h - 16.0) * 0.5, 16.0, 16.0)
         let focus = s.controls.stop
         if s.controls.active && focus.group == 16 && focus.op == row.op && focus.a == row.a {
             fill_shell(mut f, inset_box(box, -3.0), FOCUS, 7.5)
         }
-        let color = if checked { ACCENT } else if over_control(f, r) { PRESS } else { HOVER }
-        fill_shell(mut f, box, color, 4.5)
-        if checked { symbol(mut f, box, "checkmark", 12.0, ON_ACCENT) }
+        if checked {
+            fill_shell(mut f, box, ACCENT, 4.5)
+            symbol(mut f, box, "checkmark", 12.0, ON_ACCENT)
+        } else {
+            fill_shell(mut f, box, BROWSE_META, 4.5)
+            fill_shell(mut f, inset_box(box, 1.0), BROWSE_PAPER, 3.5)
+        }
     } else {
-        if over_control(f, r) { fill_shell(mut f, inset_box(r, 2.0), control_wash(f), 5.0) }
-        symbol(mut f, area(r.x + 24.0, r.y, 16.0, r.h), row.detail, 15.0, INK)
-        symbol(mut f, area(r.x + r.w - 26.0, r.y, 14.0, r.h), "chevron.right", 10.0, SECONDARY)
+        symbol(mut f, icon, row.detail, 14.0, BROWSE_NOTE)
+        symbol(mut f, area(r.x + r.w - PANEL_TEXT_X - 12.0, r.y, 12.0, r.h), "chevron.right", 10.0, BROWSE_META)
     }
-    let x = if check { 45.0 } else { 43.0 }
-    caption(mut f, area(r.x + x, r.y + 0.5, r.w - x - 20.0, r.h), row.title, 13.0, INK, false, false)
+    let x = PANEL_TEXT_X + 22.0
+    let right = if check { PANEL_TEXT_X } else { PANEL_TEXT_X + 16.0 }
+    caption(mut f, area(r.x + x, r.y, r.w - x - right, r.h), row.title, PANEL_TITLE_SIZE, BROWSE_INK, false, false)
     let hit = Hit { rect: r, op: row.op, a: row.a }
     part(mut f, hit, row.title, if check { SWITCH } else { BUTTON }, checked, true)
 }
 
 priv fn settings_list(mut f: ShellFrame, s: Shell, r: Box) {
     let rows = settings_rows(s)
-    let headers = if s.catalog.synced { 3.0 } else { 2.0 }
-    let gaps = headers - 1.0
-    let items = rows.len().to_f64() - headers
-    let compact = r.h < 5.0 + headers * 23.0 + gaps * 7.0 + items * 27.0
-    let pad = if compact { 3.0 } else { 5.0 }
-    let gap = if compact { 1.0 } else { 7.0 }
-    let room = r.h - pad - gaps * gap - headers * 23.0
-    let step = std.f64.clamp(std.f64.floor(room / std.f64.max(items, 1.0)), 19.0, 27.0)
-    let y = r.y + pad
-    for i in 0..rows.len() {
+    let count = std.num.min(rows.len(), std.f64.floor(r.h / PANEL_ROW_HEIGHT).to_u64())
+    f.panel_limits[6] = rows.len() - count
+    let start = std.num.min(dock_offset(s, 6), f.panel_limits[6])
+    for i in start..start + count {
         let row: view PanelRow = rows[i]
+        let rect = area(r.x, r.y + (i - start).to_f64() * PANEL_ROW_HEIGHT, r.w, PANEL_ROW_HEIGHT)
+        document_card(mut f, rect, false, false)
         if row.op == 118 && row.a >= 30 && row.a <= 32 {
-            if i > 0 { y += gap }
-            setting_heading(mut f, area(r.x, y, r.w, 22.0), row, !s.folded_settings.contains(row.a))
-            y += 23.0
+            setting_heading(mut f, rect, row, !s.folded_settings.contains(row.a))
         } else {
-            if y + step > r.y + r.h { break }
-            setting_item(mut f, s, area(r.x, y, r.w, step), row)
-            y += step
+            setting_item(mut f, s, rect, row)
         }
     }
+    side_scrollbar(mut f, r, rows.len(), count, start)
 }
 
 priv fn focus_settings(mut s: Shell) {
+    s.dock_offsets[6] = 0
     s.controls.active = true
     s.controls.stop = ControlStop { group: 16, op: 118, a: if s.folded_settings.contains(30) { 30 } else { 1 } }
+}
+
+// An offscreen row is absent from the accessibility list. Scroll just far
+// enough to include it before normal arrow navigation chooses the next stop.
+priv fn scroll_settings_key(mut s: Shell, frame: ShellFrame, direction: u64) -> bool {
+    if !s.controls.active || s.controls.stop.group != 16 || (direction != 3 && direction != 4) { return false }
+    let limit = frame.panel_limits[6]
+    if limit == 0 { return false }
+    let rows = settings_rows(s)
+    let start = std.num.min(dock_offset(s, 6), limit)
+    let end = start + rows.len() - limit
+    for i in start..end {
+        if rows[i].op != s.controls.stop.op || rows[i].a != s.controls.stop.a { continue }
+        if direction == 3 && i + 1 == end && end < rows.len() { s.dock_offsets[6] = start + 1; return true }
+        if direction == 4 && i == start && start > 0 { s.dock_offsets[6] = start - 1; return true }
+        break
+    }
+    false
 }
 
 // The settings outline stops at its first and last row. Header buttons

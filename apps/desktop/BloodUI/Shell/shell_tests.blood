@@ -61,10 +61,11 @@ test "divider hit testing, compact fallback and zoom use the actual editor bound
         assert shell_hit(frame, pane.rect.x + 20.0, pane.rect.y + 20.0).is_none()
     }
     let cut = s.splits[0].id
-    let ratio = split_ratio(s, 1100.0, 740.0, cut, 310.0, 140.0)
+    let x = pane_bounds(s, 1100.0, 740.0).x + 310.0
+    let ratio = split_ratio(s, 1100.0, 740.0, cut, x, 140.0)
     assert ratio > 350 && ratio < 400 && shell_command(mut s, 124, cut, ratio)
     let resized = shell_frame(s, 1100.0, 740.0)
-    let .Some(hit) = shell_hit(resized, 310.0, 140.0) else { assert false; return }
+    let .Some(hit) = shell_hit(resized, x, 140.0) else { assert false; return }
     assert hit.op == 124 && hit.a == cut
     assert shell_command(mut s, 125, 540, 0)
     assert shell_frame(s, 780.0, 480.0).panes.len() == 1 && s.panes.len() == 3
@@ -88,7 +89,8 @@ test "Korean commands, search and service panels produce actionable hits without
     assert shell_command(mut s, 109, 7, 0)
     s.rows = [PanelRow { title: "댓글", detail: "답글 달기", op: 151, a: 123 }]
     let frame = shell_frame(s, 1100.0, 740.0)
-    let .Some(hit) = shell_hit(frame, 900.0, 100.0) else { assert false; return }
+    let .Some(side) = frame.side else { assert false; return }
+    let .Some(hit) = shell_hit(frame, side.x + 32.0, side.y + 60.0) else { assert false; return }
     assert hit.op == 151 && hit.a == 123
     s.field = 151
     s.prompt = "답글"

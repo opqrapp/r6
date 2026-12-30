@@ -11,7 +11,7 @@ priv fn pin_menu(s: Shell, key: u64) -> Vec<SidebarItem> {
     let rows = Vec.new<SidebarItem>()
     if pin.a != 0 {
         rows.push(SidebarItem { title: "열기", op: pin.op, a: pin.a, b: key })
-        rows.push(SidebarItem { title: "탐색기에서 보기", op: 595, a: pin.a })
+        rows.push(SidebarItem { title: "컬렉션에서 보기", op: 595, a: pin.a })
         rows.push(SidebarItem {})
     }
     rows.push(SidebarItem { title: "위로 이동", op: 608, a: key, enabled: i > 0 })
@@ -23,24 +23,25 @@ priv fn pin_menu(s: Shell, key: u64) -> Vec<SidebarItem> {
 
 priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
     let n = s.pins.len()
-    let count = std.num.min(n, std.f64.floor(r.h / 22.0).to_u64())
+    let count = std.num.min(n, std.f64.floor(r.h / PANEL_ROW_HEIGHT).to_u64())
+    f.panel_limits[2] = n - count
     let start = std.num.min(dock_offset(s, 2), n - count)
     for i in start..start + count {
         let pin: view PanelRow = s.pins[i]
-        let y = r.y + 22.0 * (i - start).to_f64()
-        let rect = area(r.x, y, r.w, 22.0)
+        let y = r.y + PANEL_ROW_HEIGHT * (i - start).to_f64()
+        let rect = area(r.x, y, r.w, PANEL_ROW_HEIGHT)
         let chosen = pin.op == 607 && pin.a != 0 && displayed_document(s) == pin.a
-        selection_surface(mut f, area(r.x + 5.0, y + 1.0, r.w - 10.0, 20.0), false)
+        document_card(mut f, rect, chosen, false)
         let icon = if pin.op == 601 { "arrow.triangle.branch" } else { "doc.text" }
-        symbol(mut f, area(r.x + 25.0, y, 15.0, 22.0), icon, 14.0, if chosen { INK } else { SECONDARY })
-        let w = r.w - 56.0
-        let extra = if pin.detail.is_empty() { 0.0 } else { std.f64.min(w * 0.4, units(pin.detail).to_f64() * 11.0 + 6.0) }
-        let title = area(r.x + 47.0, y, w - extra - 2.0, 22.0)
-        caption(mut f, title, pin.title, 13.0, INK, chosen, false)
+        symbol(mut f, area(r.x + PANEL_TEXT_X, y, 16.0, rect.h), icon, 14.0, if chosen { BROWSE_TINT } else { BROWSE_NOTE })
+        let w = r.w - 2.0 * PANEL_TEXT_X - 22.0
+        let extra = if pin.detail.is_empty() { 0.0 } else { std.f64.min(w * 0.4, units(pin.detail).to_f64() * PANEL_META_SIZE + 6.0) }
+        let title = area(r.x + PANEL_TEXT_X + 22.0, y, w - extra, rect.h)
+        caption(mut f, title, pin.title, PANEL_TITLE_SIZE, if chosen { BROWSE_SELECTED } else { BROWSE_INK }, chosen, false)
         part(mut f, Hit { rect, op: pin.op, a: pin.a, b: pin.b }, pin.title, LIST_ITEM, chosen, true)
         let x = title.x + title.w + 3.0
         if !pin.detail.is_empty() {
-            caption(mut f, area(x, y, extra - 3.0, 22.0), pin.detail, 11.0, SECONDARY, false, false)
+            caption(mut f, area(x, y, extra - 3.0, rect.h), pin.detail, PANEL_META_SIZE, BROWSE_NOTE, false, false)
         }
     }
     side_scrollbar(mut f, r, n, count, start)
@@ -59,7 +60,7 @@ priv fn pin_drop(items: Vec<PanelRow>, frame: ShellFrame, key: u64, x: f64, y: f
         let insert = pin_index(items, hit.b)? + if top { 0 } else { 1 }
         let index = if insert > source { insert - 1 } else { insert }
         if source == index || index >= items.len() { return .None }
-        let line = area(r.x + 7.0, if top { r.y } else { r.y + r.h - 2.0 }, r.w - 14.0, 2.0)
+        let line = area(r.x + PANEL_INSET, if top { r.y } else { r.y + r.h - 2.0 }, r.w - 2.0 * PANEL_INSET, 2.0)
         return .Some(Hit { rect: line, op: 610, a: key, b: items[index].b })
     }
     .None

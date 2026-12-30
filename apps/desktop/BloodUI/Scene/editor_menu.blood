@@ -2,16 +2,19 @@ namespace outline
 
 priv fn reveal_document(mut s: Shell, target: u64) -> bool {
     let id = if target == 0 { displayed_document(s) } else { target }
-    if id == 0 || entry_index(s.catalog, id).is_none() { return false }
+    let .Some(index) = entry_index(s.catalog, id) else { return false }
+    let parent = s.catalog.entries[index].parent
+    if id == 0 || parent == u64.MAX { return false }
     if !toggle_tool(mut s, 1, 1) { return false }
     reveal_active_space(mut s)
-    reveal_parent(mut s, id)
+    reveal_parent(mut s, parent)
     explorer_select(mut s, id, 0)
     s.files.focused = false
     if id != s.catalog.selected { s.files.locate = id }
     let order = space_rows(s)
     for i in 0..order.len() {
-        if order[i].op != 0 || s.catalog.entries[order[i].index].id != id { continue }
+        let row = order[i]
+        if row.op != 0 || s.catalog.entries[row.index].id != id { continue }
         s.dock_offsets[1] = i
         s.explorer_offset = i
         break
