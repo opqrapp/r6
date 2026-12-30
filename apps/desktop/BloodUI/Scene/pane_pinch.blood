@@ -1,0 +1,42 @@
+namespace outline
+
+@derive(Copy)
+priv struct PanePinch {
+    pane: u64 = 0
+    amount: f64 = 0.0
+}
+
+// Capture the header at gesture start. Once the layout expands, a stationary
+// pointer may be over a different view, but the gesture still owns its pane.
+priv fn pinch_header(app: Editor, x: f64, y: f64) -> u64 {
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let .Some(hit) = shell_hit(frame, x, y) else { return 0 }
+    if grip_pane(hit) { hit.b } else { 0 }
+}
+
+// Phase bits are begin (1), end (2) and cancel (4). A one-shot gesture
+// has both begin and end, while a change within a gesture has neither.
+priv fn pane_pinch(mut app: Editor, x: f64, y: f64, delta: f64, phase: u64) -> u64 {
+    if phase >= 4 || !app.ready || app.locked || app.switching || app.shell.panes.len() < 2 ||
+       app.shell.menu.mode != 0 || app.shell.account_menu != 0 || app.shell.gallery.active ||
+       overlay_mode(app.shell) || app.docs[app.active].input.mark.is_some() ||
+       !std.f64.is_finite(x) || !std.f64.is_finite(y) || !std.f64.is_finite(delta) {
+        app.pinch = PanePinch {}
+        return 0
+    }
+    if (phase & 1) != 0 { app.pinch = PanePinch { pane: pinch_header(app, x, y) } }
+    let pane = app.pinch.pane
+    if pane == 0 || pane_index(app.shell, pane).is_none() { app.pinch = PanePinch {}; return 0 }
+    app.pinch.amount += delta
+    let zoomed = app.shell.zoom && app.shell.active == pane
+    let toggle = if zoomed { app.pinch.amount < -0.2 } else { app.pinch.amount > 0.2 }
+    if (phase & 2) != 0 { app.pinch = PanePinch {} }
+    if toggle { pane } else { 0 }
+}
+
+@export("hg_pane_pinch")
+pub fn pane_pinch_event(h: u64, x: f64, y: f64, delta: f64, phase: u64) -> u64 {
+    std.hot.try_with_box_mut<Editor, u64>(h) { mut app =>
+        pane_pinch(mut app, x, y, delta, phase)
+    } ?? 0
+}

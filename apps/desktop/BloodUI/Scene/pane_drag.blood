@@ -1,0 +1,72 @@
+namespace outline
+
+// Reuse the removed divider. Moving a group must not mint any new tab IDs.
+priv fn dock_pane(mut s: Shell, source: u64, target: u64, edge: u64) -> bool {
+    if source == target { return false }
+    let .Some(i) = pane_index(s, source) else { return false }
+    let .Some(j) = pane_index(s, target) else { return false }
+    if edge == 4 { return swap_panes(mut s, i, j) }
+    if edge > 4 { return false }
+    for k in 0..s.splits.len() {
+        let split = s.splits[k]
+        if split.first != source && split.last != source { continue }
+        let sibling = if split.first == source { split.last } else { split.first }
+        let _ = s.splits.try_remove(k)
+        replace_child(mut s, split.id, sibling)
+        replace_child(mut s, target, split.id)
+        let first = if edge < 2 { target } else { source }
+        let last = if edge < 2 { source } else { target }
+        s.splits.push(PaneSplit { id: split.id, first, last, down: edge % 2 == 1 })
+        order_panes(mut s)
+        return true
+    }
+    false
+}
+
+priv fn pane_plan(s: Shell, w: f64, h: f64, source: u64, x: f64, y: f64) -> Option<(DropSite, PaneHint)> {
+    let body = pane_bounds(s, w, h)
+    let d = drop_site(s, w, h, x, y)?
+    if d.pane == source { return .None }
+    let from = tile_for(s, body, source)?
+    if d.edge == 4 {
+        let dest = tile_for(s, body, d.pane)?
+        return .Some((d, PaneHint { rect: .Some(dest), other: .Some(from), title: "위치 교환" }))
+    }
+    let next = drag_tree(s)
+    if !close_pane(mut next, source) || !focus_pane(mut next, d.pane) ||
+       !can_split(next, body, d.edge) || !split_pane(mut next, d.edge) { return .None }
+    let dest = tile_for(next, body, next.active)?
+    .Some((d, PaneHint { rect: .Some(dest), title: "여기로 이동" }))
+}
+
+priv fn preview_pane_drag(mut app: Editor, grip: Hit, event: Event) {
+    let dx = event.x - grip.rect.x
+    let dy = event.y - grip.rect.y
+    if !app.side_drag && dx * dx + dy * dy < 16.0 { return }
+    app.side_drag = true
+    app.shell.pane_hint = .None
+    if pane_plan(app.shell, app.width, app.height, grip.b, event.x, event.y) is .Some((_, hint)) {
+        app.shell.pane_hint = .Some(move hint)
+    }
+}
+
+priv fn end_pane_drag(mut app: Editor, grip: Hit, event: Event) -> bool needs { Store, GlyphMeasure } {
+    app.shell.pane_hint = .None
+    if !app.side_drag {
+        if grip.b != app.shell.active && !invoke(mut app, 102, grip.b, 0, "") { return false }
+        if grip.op == 281 { return invoke(mut app, 281, grip.a, 0, "") }
+        if grip.op == 282 { return invoke(mut app, 282, 0, 0, "") }
+        return true
+    }
+    app.side_drag = false
+    let plan = pane_plan(app.shell, app.width, app.height, grip.b, event.x, event.y)
+    let .Some((d, _)) = plan else { return true }
+    if !finish_active(mut app) || !save_all(mut app) { return false }
+    if !dock_pane(mut app.shell, grip.b, d.pane, d.edge) { return true }
+    app.shell.zoom = false
+    return invoke(mut app, 102, grip.b, 0, "")
+}
+
+priv fn grip_pane(hit: Hit) -> bool {
+    hit.b != 0 && (hit.op == 280 || hit.op == 281 || hit.op == 282)
+}

@@ -1,0 +1,149 @@
+namespace outline
+
+test "the front window keeps its nested split, preview, zoom and selection on relaunch" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.shell = shell_fixture()
+        let first = current_tab(app.shell)
+        assert split_pane(mut app.shell, 0)
+        assert resize_split(mut app.shell, app.shell.root, 660)
+        let root = app.shell.root
+        assert shell_command(mut app.shell, 100, 3, 0)
+        let second = current_tab(app.shell)
+        let window = create_window(mut app)
+        assert move_between_windows(mut app, second, window, 0, 0)
+        assert show_window(mut app, window)
+        assert split_pane(mut app.shell, 1)
+        let top = app.shell.root
+        assert resize_split(mut app.shell, top, 370)
+        app.shell.panes[0].preview = second
+        app.shell.zoom = true
+        let selected = current_tab(app.shell)
+        let (opened, snapshot) = archive_windows(app)
+        assert opened == [3, 3, 2, 2] && app.shell.panes[0].id == 1
+        let .Some(state) = snapshot else { assert false; return }
+        let restored = shell_fixture()
+        assert restore_panes(mut restored, opened, state)
+        assert restored.panes.len() == 4 && restored.splits.len() == 3
+        assert restored.splits[2].first == top && restored.splits[2].last == root
+        assert restored.splits[0].down && restored.splits[0].ratio == 0.37
+        assert !restored.splits[1].down && restored.splits[1].ratio == 0.66
+        assert restored.zoom && current_tab(restored) == selected
+        assert restored.panes[0].preview == second && restored.panes[2].tab == first
+        assert select_tab(mut restored, first) && split_pane(mut restored, 0)
+    }
+}
+
+test "deleting a document removes only its slots, preserving surviving panes and preview" {
+    let s = shell_fixture()
+    assert split_pane(mut s, 1)
+    assert open_tab(mut s, 3, s.active, false)
+    let survivor = current_tab(s)
+    s.panes[1].preview = survivor
+    assert focus_pane(mut s, 1)
+    let (_, archive) = archive_panes(s)
+    let .Some(state) = archive else { assert false; return }
+    let restored = shell_fixture()
+    assert !restore_panes(mut restored, [0, 0, 0], state)
+    assert restored.catalog.selected == 2
+    assert restore_panes(mut restored, [0, 0, 3], state)
+    assert restored.panes.len() == 1 && restored.splits.is_empty()
+    assert restored.catalog.selected == 3 && current_tab(restored) == survivor
+    assert restored.panes[0].preview == survivor && restored.closed.is_empty()
+}
+
+priv fn location_example() -> Input {
+    let demo = sample("", "", [
+        Row { id: 1, depth: 0, text: "가😀" },
+        Row { id: 2, depth: 1, text: "나" },
+        Row { id: 3, depth: 2, text: "다" },
+        Row { id: 4, depth: 0, text: "라" }
+    ], caret_at(3), [])
+    demo.input.clone()
+}
+
+test "duplicate documents restore separate UTF-16 carets, folds, filter, focus and scroll after ID remapping" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    let input = location_example()
+    input.saved.tree.rows[1].id = 77
+    input.saved.folded = [77]
+    input.saved.focus = 77
+    input.saved.hide_completed = true
+    refresh_folds(mut input, 0)
+    assert move_input(mut input, 1, 0)
+    app.docs.push(Buffer { id: 2, input })
+    app.active = 1
+    assert split_pane(mut app.shell, 1)
+    let tab = current_tab(app.shell)
+    app.view_tab = tab
+    app.scroll = 63.5
+    app.views.push(TabView { tab: app.shell.panes[0].tab, document: 2, offset: 19.0,
+        selection: Selection { span: Span { start: 3, len: 1 } }, focus: 0,
+        folded: [], branches: BranchSelection {} })
+    let (opened, snapshot) = archive_windows(app)
+    let .Some(state) = snapshot else { assert false; return }
+    let .Ok(archive) = try std.json.decode<PaneArchive>(std.json.encode(state)) else { assert false; return }
+    let restored = empty_editor()
+    restored.shell = shell_fixture()
+    restored.docs.push(Buffer { id: 2, input: location_example() })
+    assert restore_panes(mut restored.shell, opened, archive)
+    restore_locations(mut restored, opened, archive)
+    assert restored.views.len() == 2
+    assert restored.views[0].selection.span == caret_at(3) && restored.views[0].offset == 19.0
+    assert !restored.views[0].hide_completed && restored.views[0].folded.is_empty()
+    restore_view(mut restored, tab)
+    assert restored.docs[1].input.saved.selection.span == caret_at(1)
+    assert restored.docs[1].input.saved.focus == 2 && restored.docs[1].input.saved.folded == [2]
+    assert restored.docs[1].input.saved.hide_completed && restored.docs[1].offset == 63.5
+}
+
+test "a stale location cannot split an emoji, refer outside the tree or apply to another slot" {
+    let input = location_example()
+    let r = PaneLocation { slot: 0, tab: 2, caret: 2, offset: 9.0 }
+    assert pane_view_record(input.saved.tree, 2, false, r).is_none()
+    r.caret = 3
+    r.folds = [0]
+    assert pane_view_record(input.saved.tree, 2, false, r).is_none()
+    r.folds = []
+    r.focus = u64.MAX
+    assert pane_view_record(input.saved.tree, 2, false, r).is_none()
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    app.docs.push(Buffer { id: 2, input })
+    let (opened, snapshot) = archive_windows(app)
+    let .Some(state) = snapshot else { assert false; return }
+    r.focus = 0
+    r.slot = 1
+    state.locations = .Some([r])
+    restore_locations(mut app, opened, state)
+    assert app.views.is_empty()
+}
+
+test "quitting with two windows keeps the detached layout and the other tabs recoverable" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.shell = shell_fixture()
+        let first = current_tab(app.shell)
+        assert shell_command(mut app.shell, 100, 3, 0)
+        let second = current_tab(app.shell)
+        let window = create_window(mut app)
+        assert move_between_windows(mut app, second, window, 0, 0)
+        assert show_window(mut app, window)
+        let (opened, snapshot) = archive_windows(app)
+        let .Some(state) = snapshot else { assert false; return }
+        state.parked = parked_tabs(app)
+        let restored = empty_editor()
+        restored.shell = shell_fixture()
+        assert restore_panes(mut restored.shell, opened, state)
+        restore_parked_tabs(mut restored, state)
+        assert current_tab(restored.shell) == second && tab_count(restored.shell) == 1
+        assert restored.shell.closed_tabs.len() == 1 && restored.shell.closed_tabs[0].tab.id == first
+        let closed = restored.shell.closed_tabs[0].clone()
+        assert revive_tab(mut restored.shell, closed, area(0.0, 0.0, 1000.0, 690.0))
+        assert current_tab(restored.shell) == first && tab_count(restored.shell) == 2
+        state.parked = .Some([first])
+        restore_parked_tabs(mut restored, state)
+        assert tab_count(restored.shell) == 2
+    }
+}

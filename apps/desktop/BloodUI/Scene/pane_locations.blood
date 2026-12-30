@@ -1,0 +1,94 @@
+namespace outline
+
+// Row handles can be reassigned on reopen. Store one-based row positions
+// and a UTF-16 caret in the pane's projection. The service checks the exact
+// document revision before returning any of these positions.
+@derive(std.Json)
+priv struct PaneLocation {
+    slot: u64
+    tab: u64
+    caret: u64
+    offset: f64
+    focus: u64 = 0
+    folds: Vec<u64> = []
+}
+
+priv fn location_record(tree: Tree, tab: u64, slot: u64, selection: Selection,
+                        offset: f64, focus: u64, folded: Vec<u64>) -> PaneLocation {
+    let record = PaneLocation { slot, tab, caret: selection.span.start, offset }
+    if focus == 0 && folded.is_empty() { return record }
+    let ids = Set.new<u64>()
+    for id in folded { let _ = ids.insert(id) }
+    for i in 0..tree.rows.len() {
+        let id = tree.rows[i].id
+        if id == focus { record.focus = i + 1 }
+        if record.folds.len() < 1024 && ids.contains(id) { record.folds.push(i + 1) }
+    }
+    record
+}
+
+priv fn tab_location_record(app: Editor, tab: u64, slot: u64, document: u64) -> Option<PaneLocation> {
+    let i = buffer_index(app, document)?
+    let doc: view Buffer = app.docs[i]
+    if i == 0 || pending(doc) || doc.conflict || doc.input.mark.is_some() { return .None }
+    let saved: view Snapshot = doc.input.saved
+    if tab == app.view_tab && app.active == i {
+        if !saved.waiting_rows.is_empty() { return .None }
+        return .Some(location_record(saved.tree, tab, slot, saved.selection, app.scroll, saved.focus, saved.folded))
+    }
+    for state in app.views {
+        if state.tab != tab || state.document != document { continue }
+        return .Some(location_record(saved.tree, tab, slot, state.selection, state.offset, state.focus, state.folded))
+    }
+    .None
+}
+
+priv fn pane_view_record(tree: Tree, document: u64, hidden: bool, record: PaneLocation) -> Option<TabView> {
+    if record.folds.len() > 1024 || record.focus > tree.rows.len() ||
+       !(record.offset >= 0.0 && record.offset < 1.0e12) { return .None }
+    let focus = if record.focus == 0 { 0u64 } else { tree.rows[record.focus - 1].id }
+    let folded = Vec.new<u64>()
+    for index in record.folds {
+        if index == 0 || index > tree.rows.len() { return .None }
+        folded.push(tree.rows[index - 1].id)
+    }
+    let page = project_display(tree, folded, focus, hidden)
+    let span = caret_at(record.caret)
+    if !valid_page_span(page, span) { return .None }
+    .Some(TabView {
+        tab: record.tab, document, hide_completed: hidden, offset: record.offset,
+        selection: Selection { span }, focus, folded, branches: BranchSelection {}
+    })
+}
+
+priv fn restore_locations(mut app: Editor, opened: Vec<u64>, snapshot: PaneArchive) {
+    let hidden = snapshot.hidden ?? []
+    let locations = snapshot.locations ?? []
+    if hidden.len() > opened.len() || locations.len() > opened.len() { return }
+    app.views.clear()
+    app.view_tab = 0
+    let slot = 0u64
+    for group in snapshot.groups {
+        for tab in group.tabs {
+            if slot >= opened.len() { return }
+            let index = slot
+            let document = opened[index]
+            slot += 1
+            if document == 0 { continue }
+            let .Some(i) = buffer_index(app, document) else { continue }
+            let hide = hidden.contains(tab)
+            let saved: Option<TabView> = for location in locations {
+                if location.tab == tab && location.slot == index {
+                    break pane_view_record(app.docs[i].input.saved.tree, document, hide, location)
+                }
+            } else { .None }
+            if saved is .Some(state) { app.views.push(move state) }
+            else if hide {
+                app.views.push(TabView {
+                    tab, document, hide_completed: true, offset: 0.0,
+                    selection: Selection { span: caret_at(0) }, focus: 0, folded: [], branches: BranchSelection {}
+                })
+            }
+        }
+    }
+}

@@ -1,0 +1,55 @@
+namespace outline
+
+// Allow diagonal travel through adjacent rows, including when the child
+// opens to the left or is shifted vertically near the window edge.
+priv fn toward_pane_child(frame: ShellFrame, old: ControlPointer, x: f64, y: f64) -> bool {
+    if old.x < 0.0 || old.y < 0.0 || old.x == x { return false }
+    let first: Option<Box> = .None
+    let bottom = 0.0f64
+    for h in frame.hits {
+        if h.op != 611 || h.b != 1 { continue }
+        if first.is_none() { first = .Some(h.rect) }
+        bottom = h.rect.y + h.rect.h
+    }
+    let .Some(top) = first else { return false }
+    let edge = if old.x < top.x { top.x } else { top.x + top.w }
+    if edge == old.x { return false }
+    let t = (x - old.x) / (edge - old.x)
+    if t <= 0.0 || t > 1.0 { return false }
+    let low = old.y + t * (top.y - 8.0 - old.y)
+    let high = old.y + t * (bottom + 8.0 - old.y)
+    y >= low && y <= high
+}
+
+priv fn track_pane_menu(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
+    let before = app.shell.menu.main.index
+    let old = app.shell.menu.child.index
+    let expanded = !app.shell.menu.child.rows.is_empty()
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let hit = shell_hit(frame, x, y)
+    let previous = std.mem.replace(mut app.shell.pointer, ControlPointer { x, y, down })
+    app.shell.menu.deferred = false
+    if hit is .Some(h) {
+        if expanded && h.b == 0 && h.a != before && !down &&
+           toward_pane_child(frame, previous, x, y) {
+            app.shell.menu.deferred = true
+            return false
+        }
+        let _ = pane_menu_select(mut app.shell, h.a, h.b == 1, true)
+        if h.b == 0 { app.shell.menu.child.index = u64.MAX }
+    } else {
+        app.shell.menu.child.index = u64.MAX
+        if !expanded { app.shell.menu.main.index = u64.MAX }
+    }
+    let changed = before != app.shell.menu.main.index || old != app.shell.menu.child.index ||
+                  expanded != !app.shell.menu.child.rows.is_empty()
+    if changed { app.shell.menu.prefix = "" }
+    changed
+}
+
+@export("hg_pane_menu_state")
+pub fn pane_menu_state(h: u64) -> u64 {
+    std.hot.try_with_box<Editor, u64>(h) { app =>
+        if app.shell.menu.mode == 0 { 0 } else if app.shell.menu.deferred { 2 } else { 1 }
+    } ?? 0
+}

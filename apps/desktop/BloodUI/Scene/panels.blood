@@ -1,0 +1,253 @@
+namespace outline
+
+@derive(std.Json)
+priv struct PanelState { rows: Vec<PanelRow>, pending: bool, switched: bool, jump: u64, line: u64,
+    start: u64 = 0, length: u64 = 0, thread: u64 = 0
+    activatedItem: u64 = 0, openedFile: u64 = 0
+    transferredFrom: u64 = 0, transferredSpace: u64 = 0, transferred: Vec<u64> = []
+}
+
+@derive(std.Json)
+priv struct PanelRequest { window: u64, panel: u64, command: u64, target: u64, text: str, ranges: Vec<CommentRange> }
+
+@derive(std.Json)
+priv struct Preferences {
+    dock: Option<DockLayout>
+    replacements: Replacements
+    font: f64
+    family: str = ""
+    night: bool
+    left: bool
+    motion: bool
+    system_scroll: bool
+    width: f64
+    favorites: Vec<u64>
+    collapsed: Vec<u64>
+    bindings: Vec<KeyBinding>
+    pinned: bool
+    opened: Vec<u64>
+    archive: Option<PaneArchive>
+}
+
+priv fn write_preferences(mut app: Editor, quitting: bool) needs { Store } {
+    if app.shell.file { return }
+    let (opened, archive) = archive_windows(app)
+    if archive.is_none() && all_tabs(app) > 0 && app.windows.len() > 0 {
+        app.shell.message = "패널이 많아 이전 배치를 유지합니다."
+        return
+    }
+    if quitting && archive is .Some(snapshot) {
+        let layout = snapshot.clone()
+        layout.parked = parked_tabs(app)
+        archive = .Some(move layout)
+    }
+    let data = std.json.encode(Preferences {
+        dock: archived_dock(app), family: app.shell.family.clone(),
+        replacements: app.shell.replacements.clone(), opened, archive, pinned: app.shell.pinned, font: app.shell.font, night: app.shell.theme.writing, left: app.shell.left,
+        motion: app.shell.motion, system_scroll: app.shell.system_scroll,
+        width: app.shell.side_width, favorites: app.shell.favorites.clone(),
+        collapsed: app.shell.collapsed.clone(), bindings: app.shell.bindings.clone()
+    })
+    let _ = request(24, app.shell.catalog.selected, 0, data)
+}
+
+priv fn preferences(mut app: Editor, save: bool) needs { Store } {
+    if app.shell.file { return }
+    if save { write_preferences(mut app, false); return }
+    let pins_loaded = branch_pins(mut app, 69, 0)
+    let (ok, data) = request(23, 0, 0, "")
+    if !ok { load_shortcuts(mut app); return }
+    if (try std.json.decode<EditorFont>(data)) is .Ok(font) {
+        let _ = font_setting(mut app.shell, font.font, font.family)
+    }
+    let .Ok(p) = try std.json.decode<Preferences>(data) else { load_shortcuts(mut app); return }
+    if valid_replacements(p.replacements) { app.shell.replacements = move p.replacements }
+    restore_bindings(mut app.shell, p.bindings)
+    load_shortcuts(mut app)
+    if p.night && !app.shell.theme.configured { toggle_writing(mut app.shell) }
+    app.shell.left = p.left
+    app.shell.pinned = p.pinned
+    app.shell.motion = p.motion
+    app.shell.system_scroll = p.system_scroll
+    app.shell.side_width = std.f64.clamp(p.width, 180.0, 400.0)
+    if !pins_loaded { app.shell.favorites = move p.favorites }
+    app.shell.collapsed = move p.collapsed
+    if p.archive is .Some(snapshot) && p.opened.len() <= 128 {
+        resume_panes(mut app, p.opened, snapshot)
+    }
+    restore_dock(mut app.shell, p.dock)
+}
+
+priv fn update_panel(mut app: Editor, ok: bool, data: str) -> bool needs { Store } {
+    app.panel_pending = false
+    app.switching = false
+    if !ok {
+        app.shell.message = data.clone()
+        if app.shell.sidebar == 4 && app.shell.catalog.account.is_empty() { app.shell.rows.clear() }
+        else { app.shell.rows = [PanelRow { title: data.clone() }] }
+        cache_tools(mut app.shell)
+        return false
+    }
+    let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
+    app.panel_pending = result.pending
+    app.panel_owner = app.window
+    if result.pending { app.requested_panel = app.shell.sidebar }
+    if result.switched {
+        let editing = app.space_intent != 0
+        if !switch_workspace(mut app, result.jump, editing || result.openedFile != 0) { return false }
+        if editing { return resume_space_action(mut app, result.activatedItem) }
+        if result.openedFile != 0 { return shell_action(mut app, 100, result.openedFile, 0) }
+        if result.jump == 0 { return true }
+    }
+    if result.jump != 0 {
+        let id = result.jump
+        if !load_buffer(mut app, id, false) { return false }
+        if app.requested_panel == 3 {
+            if !commit_find_tab(mut app, id) { return false }
+        } else if app.opening_preview {
+            if !preview_document(mut app, id, false) { return false }
+            if app.keep_explorer_focus && app.window_target == u64.MAX { explorer_select(mut app.shell, id, 0) }
+        } else if !shell_command(mut app.shell, 100, id, 0) { return false }
+        if app.requested_panel != 3 { app.shell.sidebar = 1 }
+        else if result.switched {
+            focus_tool(mut app.shell, 3)
+            let query = app.shell.find.options.term.clone()
+            begin_find(mut app, query)
+        }
+        if result.line != 0 && buffer_index(app, id) is .Some(i) {
+            let length = if app.requested_panel == 3 { 0u64 } else { result.length }
+            select_find_hit(mut app.docs[i].input, result.line, result.start, length)
+            app.reveal_pending = true
+        }
+        collect_documents(mut app)
+        preferences(mut app, true)
+        if result.thread != 0 {
+            app.shell.sidebar = 7
+            return panel_action(mut app, 170, result.thread, "")
+        }
+    }
+    if result.transferredSpace != 0 {
+        app.shell.sidebar = 1
+        transferred_items(mut app, result.transferredFrom, result.transferredSpace, result.transferred)
+        if !result.rows.is_empty() { app.shell.message = result.rows[0].title.clone() }
+        return true
+    }
+    if app.shell.sidebar == 3 && app.requested_panel == 3 && !result.pending && result.jump == 0 && !result.rows.is_empty() {
+        app.shell.find.notice = result.rows[0].detail.clone()
+        app.shell.message = result.rows[0].detail.clone()
+    }
+    app.shell.rows = move result.rows
+    cache_tools(mut app.shell)
+    app.shell.offset = 0
+    if !result.pending { present_transfer_sheet(mut app.shell) }
+    true
+}
+
+priv fn panel_action(mut app: Editor, op: u64, target: u64, text: str) -> bool needs { Store } {
+    let side = app.shell.sidebar
+    let review = op == 252 || op == 253 || (op >= 188 && op <= 191)
+    for parked in app.windows {
+        if parked.shell.sidebar == 23 && review {
+            app.shell.message = "다른 창의 전송 확인을 마친 뒤 다시 시도하세요."
+            return false
+        }
+    }
+    if (side < 4 && !(side == 3 && op == 510)) || side == 6 || (side > 10 && side != 17) { return false }
+    let opening = op == 255 || op == 254 || op == 145 || op == 155 || op == 540 || op == 162 || op == 233 || op == 239 || op == 510
+    if opening && all_tabs(app) >= 128 {
+        app.shell.message = "열린 탭을 하나 닫아 주세요."
+        return false
+    }
+    if op == 542 || op == 145 || review || op == 254 || op == 255 {
+        for i in 1..app.docs.len() {
+            if app.docs[i].input.mark.is_some() || app.docs[i].conflict {
+                app.shell.message = "조합을 확정하고 저장 충돌을 해결한 뒤 다시 시도하세요."
+                return false
+            }
+        }
+    }
+    if !save_all(mut app) { return false }
+    if review || op == 254 || op == 255 { report_edits(mut app) }
+    if op == 542 || opening { preferences(mut app, true) }
+    let item = target
+    let ranges = Vec.new<CommentRange>()
+    if side == 7 && (op == 0 || op == 150 || op == 173 || op == 533) && selected_index(app) is .Some(i) {
+        let .Some(parts) = comment_ranges(app.docs[i].input) else {
+            app.shell.message = "조합을 확정하고 댓글을 붙일 구절을 64행 이내로 선택하세요."
+            return false
+        }
+        if op != 150 && op != 533 { item = parts[0].row }
+        ranges = move parts
+    }
+    let query = std.json.encode(PanelRequest { window: app.window, panel: side, command: op, target: item, text: text.clone(), ranges })
+    let (ok, data) = request(20, app.shell.catalog.selected, 0, query)
+    if op != 255 { app.space_intent = 0 }
+    app.opening_preview = op == 254
+    app.keep_explorer_focus = op == 254
+    app.requested_panel = side
+    let status = update_panel(mut app, ok, data)
+    app.switching = app.panel_pending && (opening || review || (op >= 540 && op <= 544))
+    status
+}
+
+priv fn poll_panel(mut app: Editor) -> bool needs { Store } {
+    let side = app.requested_panel
+    let (ok, data) = request(21, app.shell.catalog.selected, side, "")
+    if ok && data.is_empty() { return false }
+    if side == app.shell.sidebar || app.switching { return update_panel(mut app, ok, data) }
+    app.panel_pending = false
+    if !ok { app.shell.message = data.clone(); return true }
+    let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
+    if result.switched || result.jump != 0 { return update_panel(mut app, ok, data) }
+    if side == 4 { app.shell.organizations = move result.rows }
+    else if side == 5 { app.shell.inbox = move result.rows }
+    true
+}
+
+priv fn start_prompt(mut shell: Shell, op: u64, target: u64, title: str, text: str) {
+    blur_field(mut shell)
+    shell.field = op
+    shell.target = target
+    shell.prompt = title.clone()
+    shell.query = text.clone()
+}
+
+priv fn prompt_title(op: u64) -> str {
+    match op {
+        147 => "이 문서에서 찾기"
+        148 => "선택한 글자의 웹 주소 · 빈칸으로 확인하면 링크 해제"
+        150 => "댓글 쓰기"
+        151 => "답글 쓰기"
+        152 => "이 문서를 읽을 수 있도록 공유할 계정의 이메일"
+        154 => "새 조직 이름"
+        155 => "새 워크스페이스 이름"
+        156 => "조직에 초대할 계정의 이메일"
+        157 => "새 페이지 제목"
+        158 => "이동할 폴더 이름 · 빈칸이면 최상위"
+        159 => "이 문서의 공개 게시를 확인하려면 문서 이름을 입력하세요"
+        160 => "공개 게시를 중단하려면 문서 이름을 입력하세요"
+        178 => "이 제안을 원본에 반영하려면 ‘적용’을 입력하세요"
+        179 => "이 제안을 거절하려면 ‘거절’을 입력하세요"
+        161 => "이 문서를 편집할 수 있도록 공유할 계정의 이메일"
+        187 => "이 문서의 저장하지 않은 변경을 버리려면 ‘다시 읽기’를 입력하세요"
+
+        233 => "권한이 있는 파도파도 문서 링크"
+        237 => "워크스페이스 전체에 보기 권한을 부여할 계정의 이메일"
+        238 => "워크스페이스 전체에 편집 권한을 부여할 계정의 이메일"
+        230 => "나만 볼 수 있는 새 초안 이름"
+        231 => "선택한 범위의 공유를 해제하려면 대상 이메일을 다시 입력하세요"
+        232 => "선택한 범위의 편집 권한을 변경하려면 대상 이메일을 다시 입력하세요"
+        188 => "선택한 워크스페이스에 복사하려면 ‘복사’를 입력하세요"
+        189 => "원본을 없애고 대상에 이동하려면 ‘이동’을 입력하세요"
+        _ => organization_prompt(op)
+    }
+}
+
+priv fn updates_panel(mut app: Editor, op: u64) -> bool needs { Store } {
+    let (ok, data) = request(25, op, 0, "")
+    if !ok { return false }
+    let .Ok(result) = try std.json.decode<PanelState>(data) else { return false }
+    if op == 0 && std.json.encode(result.rows) == std.json.encode(app.shell.rows) { return false }
+    app.shell.rows = move result.rows
+    true
+}

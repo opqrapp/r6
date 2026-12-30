@@ -1,0 +1,94 @@
+namespace outline
+
+priv fn describe_draft_choices(mut app: Editor) {
+    for i in 0..app.shell.menu.main.rows.len() {
+        let item: view PaneItem = app.shell.menu.main.rows[i]
+        if item.icon != "lock.doc" { continue }
+        let .Some(index) = buffer_index(app, item.a) else { continue }
+        let doc: view Buffer = app.docs[index]
+        if doc.input.saved.tree.rows.is_empty() { continue }
+        let excerpt = pane_excerpt(plain_captions(doc, doc.input.saved.tree.rows[0].text), 48)
+        let title = if excerpt.is_empty() { item.leaf.clone() } else { "${item.leaf} · $excerpt" }
+        app.shell.menu.main.rows[i].title = move title
+    }
+}
+
+priv fn pane_tab_branch(app: Editor, pane: Pane, tab: u64, doc: Buffer) -> str {
+    if pane.tab == tab {
+        return if pane.trail.is_empty() { "" } else { plain_captions(doc, pane.trail[0].title) }
+    }
+    for state in app.views {
+        if state.tab != tab || state.document != doc.id || state.focus == 0 { continue }
+        if row_index(doc.input.saved.tree, state.focus) is .Some(i) {
+            return plain_captions(doc, doc.input.saved.tree.rows[i].text)
+        }
+    }
+    ""
+}
+
+// Capture save state once when the menu opens. A background save must not
+// move an item between mouse down and mouse up.
+priv fn describe_open_tabs(mut app: Editor) {
+    for i in 0..app.shell.menu.main.rows.len() {
+        let tab = app.shell.menu.main.rows[i].a
+        let .Some((pane, slot)) = tab_location(app.shell, tab) else { continue }
+        let doc = app.shell.panes[pane].tabs[slot].document
+        let .Some(index) = buffer_index(app, doc) else { continue }
+        let failed = app.docs[index].save_failed || app.docs[index].conflict
+        let status = if failed { "저장 실패 · " } else if pending(app.docs[index]) { "저장 대기 · " } else { "" }
+        let branch = pane_tab_branch(app, app.shell.panes[pane], tab, app.docs[index])
+        if status.is_empty() && branch.is_empty() { continue }
+        let path = pane_path_label(app.shell, doc)
+        if !branch.is_empty() { path.push(" › $branch") }
+        app.shell.menu.main.rows[i].title = "${pane + 1}   $status$path"
+    }
+}
+
+// Long catalogs use the same width throughout scrolling. Only visible items
+// are shaped and their full titles remain available to accessibility.
+priv fn measure_pane_list(mut list: PaneList, nested: bool, width: f64, height: f64, available: f64) needs { GlyphMeasure } {
+    if list.rows.is_empty() || list.measured == list.offset { return }
+    let end = pane_list_end(list, height)
+    let scrolling = end < list.rows.len() || list.offset > 0
+    let reserve = nested
+    let natural = if nested { 154.0 } else { 198.0 }
+    for i in list.offset..end {
+        if !list.rows[i].key.is_empty() {
+            let key = GlyphMeasure.caption(std.bytes.of_str(list.rows[i].key), 13.0, 0)
+            list.rows[i].key_width = std.f64.ceil(key) + 2.0
+        }
+        let row: view PaneItem = list.rows[i]
+        reserve = reserve || row.child
+        if !scrolling {
+            let text = GlyphMeasure.caption(std.bytes.of_str(row.title), 13.0, 0)
+            natural = std.f64.max(natural, 12.0 + pane_item_lead(row) + text + pane_item_trail(row))
+        }
+    }
+    let limit = std.f64.min(pane_list_limit(width, reserve), available)
+    list.width = if scrolling { limit } else { std.f64.min(std.f64.ceil(natural), limit) }
+    for i in list.offset..end {
+        let row: view PaneItem = list.rows[i]
+        let room = list.width - 10.0 - pane_item_lead(row) - pane_item_trail(row)
+        let visible = fitted_tab_name(row.title, room, 0, true)
+        list.rows[i].visible = move visible
+    }
+    list.measured = list.offset
+}
+
+priv fn prepare_pane_menu(mut app: Editor) needs { GlyphMeasure } {
+    if app.shell.menu.main.measured == u64.MAX {
+        if app.shell.menu.mode == 120 { describe_open_tabs(mut app) }
+        if app.shell.menu.mode == 106 { describe_draft_choices(mut app) }
+    }
+    measure_pane_list(mut app.shell.menu.main, false, app.width, app.height, app.width)
+    if app.shell.menu.child.rows.is_empty() || app.shell.menu.child.measured == app.shell.menu.child.offset { return }
+    // Near the window centre neither side necessarily has half the width.
+    // Fit the actual opening without covering the parent hit targets.
+    let frame = shell_frame(app.shell, app.width, app.height)
+    for h in frame.hits {
+        if h.op != 611 || h.b != 0 || h.a != app.shell.menu.main.index { continue }
+        let available = std.f64.max(h.rect.x, app.width - h.rect.x - h.rect.w) - 11.0
+        measure_pane_list(mut app.shell.menu.child, true, app.width, app.height, std.f64.max(1.0, available))
+        break
+    }
+}

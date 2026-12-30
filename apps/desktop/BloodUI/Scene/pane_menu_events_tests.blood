@@ -1,0 +1,179 @@
+namespace outline
+
+priv fn pane_menu_key(op: u64, a: u64) -> Event {
+    Event { op, a, b: 0, c: 0, d: 0, x: 0.0, y: 0.0 }
+}
+
+test "an inactive header keeps the current pane until confirmation and guards against a replaced tab" {
+    let s = shell_fixture()
+    let source = s.active
+    let tab = current_tab(s)
+    let at = area(120.0, 64.0, 0.0, 0.0)
+    assert show_pane_context(mut s, source, .Some(at))
+    assert s.menu.main.rows.len() == 3 && s.menu.main.rows[0].op == 103 && s.menu.main.rows[2].op == 101
+    cancel_pane_menu(mut s)
+    assert split_pane(mut s, 0)
+    let active = s.active
+    assert show_pane_context(mut s, source, .Some(at))
+    assert s.active == active && s.menu.main.rows[0].b == active && pane_menu_valid(s)
+    let last = s.menu.main.rows.len() - 1
+    assert s.menu.main.rows[last].op == 101 && s.menu.main.rows[last].a == tab
+    cancel_pane_menu(mut s)
+    assert s.active == active && s.menu.mode == 0
+    assert show_pane_context(mut s, source, .Some(at))
+    assert open_tab(mut s, 3, source, true)
+    assert focus_pane(mut s, active) && !pane_menu_valid(s)
+}
+
+test "a pinch owns its original header until end, zooms only once and skips tab strips and cancelled gestures" {
+    let app = empty_editor()
+    app.ready = true
+    app.shell = shell_fixture()
+    app.width = 1380.0
+    let source = app.shell.active
+    assert split_pane(mut app.shell, 0)
+    let f = shell_frame(app.shell, app.width, app.height)
+    let title: Option<Box> = for h in f.hits {
+        if grip_pane(h) && h.b == source { break .Some(h.rect) }
+    } else { .None }
+    let .Some(r) = title else { assert false; return }
+    let strip = f.strips[0].rect
+    assert pane_pinch(mut app, strip.x + 12.0, strip.y + 8.0, 0.3, 3) == 0
+    let x = r.x + 12.0
+    let y = r.y + 12.0
+    assert pane_pinch(mut app, x, y, 0.2, 1) == 0
+    assert pane_pinch(mut app, x, y, 0.1, 4) == 0 && app.pinch.pane == 0
+    assert pane_pinch(mut app, x, y, 0.12, 1) == 0
+    assert pane_pinch(mut app, x, y + 60.0, 0.1, 0) == source
+    assert focus_pane(mut app.shell, source) && shell_command(mut app.shell, 104, 0, 0)
+    assert pane_pinch(mut app, x, y, 0.25, 2) == 0 && app.pinch.pane == 0
+    let zoomed = shell_frame(app.shell, app.width, app.height)
+    for h in zoomed.hits {
+        if !grip_pane(h) || h.b != source { continue }
+        assert pane_pinch(mut app, h.rect.x + 8.0, h.rect.y + 8.0, -0.21, 3) == source
+        return
+    }
+    assert false
+}
+
+test "typing in a menu finds document leaves, cycles initial letters and scrolls to a match" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    app.height = 180.0
+    for id in 11u64..31 {
+        app.shell.catalog.entries.push(Entry { id, kind: 1, parent: 1, name: "기록 $id" })
+    }
+    app.shell.catalog.entries.push(Entry { id: 31, kind: 1, parent: 1, name: "오늘의 소식" })
+    app.shell.catalog.entries.push(Entry { id: 32, kind: 1, parent: 0, name: "Notes" })
+    assert show_tab_choices(mut app.shell, false)
+    let key = pane_menu_key(3, 0)
+    assert navigate_pane_menu(mut app, key, "오")
+    assert app.shell.menu.main.index == 0
+    assert navigate_pane_menu(mut app, key, "오")
+    let i = app.shell.menu.main.index
+    assert app.shell.menu.main.rows[i].a == 31 && app.shell.menu.main.offset > 0
+    assert i < pane_list_end(app.shell.menu.main, app.height)
+    assert navigate_pane_menu(mut app, key, "늘")
+    assert app.shell.menu.prefix == "오늘" && app.shell.menu.main.index == i
+    app.motion.now = 1200
+    assert navigate_pane_menu(mut app, key, "n")
+    assert app.shell.menu.main.index == i + 1
+    assert navigate_pane_menu(mut app, pane_menu_key(14, 2), "")
+    assert app.shell.menu.main.index == 0 && app.shell.menu.main.offset == 0
+    assert navigate_pane_menu(mut app, pane_menu_key(14, 3), "")
+    assert app.shell.menu.main.index == i + 1
+    assert app.docs[0].input.base.text.is_empty() && app.shell.catalog.selected == 2
+}
+
+test "a nested menu handles arrow keys and returns focus to the opener only after closing" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    assert split_pane(mut app.shell, 0)
+    assert show_more_menu(mut app.shell, .None)
+    app.shell.menu.opener = .Some(ControlStop { group: 2, op: 119 })
+    assert navigate_pane_menu(mut app, pane_menu_key(23, 1), "")
+    assert app.shell.menu.main.index == 1
+    assert navigate_pane_menu(mut app, pane_menu_key(14, 3), "")
+    let parent = app.shell.menu.main.index
+    assert navigate_pane_menu(mut app, pane_menu_key(14, 1), "")
+    assert app.shell.menu.child.index == 0
+    assert navigate_pane_menu(mut app, pane_menu_key(14, 0), "")
+    assert app.shell.menu.child.rows.is_empty() && app.shell.menu.main.index == parent
+    assert navigate_pane_menu(mut app, pane_menu_key(14, 1), "")
+    assert navigate_pane_menu(mut app, pane_menu_key(5, 0), "")
+    assert app.shell.menu.mode == 119 && !app.shell.controls.active
+    assert navigate_pane_menu(mut app, pane_menu_key(5, 0), "")
+    assert app.shell.menu.mode == 0 && app.shell.controls.active && app.shell.controls.stop.op == 119
+}
+
+test "open tabs distinguish save state and draft checks while preserving full accessible paths" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.shell = shell_fixture()
+        app.width = 490.0
+        app.shell.catalog.entries[0].draft = true
+        app.shell.catalog.entries[0].name = "오늘의 긴 이름을 가진 문서 👩🏽‍💻 긴 경로와 겹치는 이름 구분하기 프로젝트 주간 회의 기록 모음 👨‍👩‍👧‍👦"
+        app.docs.push(Buffer { id: 2, input: field_input("") })
+        app.docs[1].input.version = 1
+        assert show_open_tabs(mut app.shell)
+        prepare_pane_menu(mut app)
+        let row = app.shell.menu.main.rows[0].clone()
+        assert row.title.starts_with("1   저장 대기 · ") && row.icon == "checkmark" && row.draft
+        assert row.visible.contains("…") && row.visible.ends_with("👨‍👩‍👧‍👦")
+        let w = GlyphMeasure.caption(std.bytes.of_str(row.visible), 13.0, 0)
+        assert w + pane_item_lead(row) + pane_item_trail(row) + 10.0 <= app.shell.menu.main.width
+        let f = shell_frame(app.shell, app.width, app.height)
+        assert f.parts[0].label == row.title
+        app.docs[1].save_failed = true
+        prepare_pane_menu(mut app)
+        assert app.shell.menu.main.rows[0].title == row.title
+        close_pane_menu(mut app.shell)
+        app.shell.panes[0].trail.push(PanelRow { title: "이번 주" })
+        assert show_open_tabs(mut app.shell)
+        prepare_pane_menu(mut app)
+        assert app.shell.menu.main.rows[0].title.starts_with("1   저장 실패 · ")
+        assert app.shell.menu.main.rows[0].title.ends_with(" › 이번 주")
+        close_pane_menu(mut app.shell)
+        app.shell.catalog.entries.push(Entry { id: 51, name: "다른 공간", parent: u64.MAX, kind: 1 })
+        let draft = sample("", "", [
+            Row { id: 1, depth: 0, text: "첫 줄👩🏽‍💻\u{2028}다음 줄", style: CODE_STYLE }
+        ], caret_at(0), [])
+        app.docs[1].input = move draft.input
+        assert show_tab_choices(mut app.shell, false)
+        prepare_pane_menu(mut app)
+        assert app.shell.menu.main.rows.len() == 2
+        assert app.shell.menu.main.rows[1].title.ends_with(" · 첫 줄👩🏽‍💻")
+    }
+}
+
+test "diagonal travel to either submenu crosses a sibling without selecting it until the pointer stops" {
+    provide { GlyphMeasure } {
+        for left in [false, true] {
+            let app = empty_editor()
+            app.shell = shell_fixture()
+            assert split_pane(mut app.shell, 0)
+            assert show_pane_choices(mut app.shell)
+            let x = if left { app.width - 10.0 } else { 10.0 }
+            app.shell.menu.context = .Some(area(x, 48.0, 0.0, 0.0))
+            prepare_pane_menu(mut app)
+            let f = shell_frame(app.shell, app.width, app.height)
+            let parent = part_rect(f.parts[0])
+            let sibling = part_rect(f.parts[1])
+            let start = parent.x + if left { parent.w - 8.0 } else { 8.0 }
+            let cross = parent.x + parent.w * if left { 0.25 } else { 0.75 }
+            assert track_pane_menu(mut app, start, parent.y + 11.0, false)
+            prepare_pane_menu(mut app)
+            let expanded = shell_frame(app.shell, app.width, app.height)
+            let last = part_rect(expanded.parts[expanded.parts.len() - 1])
+            assert (last.x < parent.x) == left
+            assert !track_pane_menu(mut app, cross, sibling.y + 8.0, false)
+            assert app.shell.menu.deferred && app.shell.menu.main.index == 0
+            assert track_pane_menu(mut app, last.x + 10.0, last.y + 11.0, false)
+            assert !app.shell.menu.deferred && app.shell.menu.child.index == 4
+            assert track_pane_menu(mut app, start, parent.y + 11.0, false)
+            assert !track_pane_menu(mut app, cross, sibling.y + 8.0, false)
+            assert track_pane_menu(mut app, cross, sibling.y + 8.0, false)
+            assert app.shell.menu.main.index == 1 && app.shell.menu.child.rows.is_empty()
+        }
+    }
+}
