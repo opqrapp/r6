@@ -7,6 +7,38 @@ priv fn slide_test(mut b: Backend, handle: u64, op: u64, retain: bool) -> SlideR
     reply
 }
 
+priv fn page_edge_at(input: Input, sel: Selection, op: u64, a: u64, b: u64) -> u64 {
+    let moved = input.clone()
+    moved.saved.selection = sel
+    let doc = Buffer { id: 1, input: move moved, section: true, at_first: false }
+    boundary_command(doc, Event { op, a, b, c: 0, d: 0, x: 0.0, y: 0.0 })
+}
+
+priv fn caret_page_edge(input: Input, at: u64, op: u64, a: u64) -> u64 {
+    page_edge_at(input, Selection { span: caret_at(at) }, op, a, 0)
+}
+
+// Left, right and single deletes slide only at the true page edge. Up, down
+// and Tab still leave from anywhere in the first or last row.
+priv fn assert_page_edges(input: Input) {
+    let lines = input.base.lines.len()
+    let tail = input.base.lines[lines - 1].start + 1
+    let end = units(input.base.text)
+    assert lines > 1 && tail < end
+    assert caret_page_edge(input, tail, 14, 1) == 0 && caret_page_edge(input, end, 14, 1) == 726
+    assert caret_page_edge(input, tail, 13, u64.MAX) == 0 && caret_page_edge(input, end, 13, u64.MAX) == 726
+    assert caret_page_edge(input, 1, 14, 0) == 0 && caret_page_edge(input, 0, 14, 0) == 725
+    assert caret_page_edge(input, 1, 12, u64.MAX) == 0 && caret_page_edge(input, 0, 12, u64.MAX) == 725
+    assert caret_page_edge(input, tail, 23, 1) == 726 && caret_page_edge(input, 1, 23, 0) == 725
+    assert caret_page_edge(input, 1, 24, 0) == 725
+    let grow = Selection { span: Span { start: tail, len: end - tail }, anchor: tail }
+    assert page_edge_at(input, grow, 14, 1, 1) == 726 && page_edge_at(input, grow, 14, 1, 0) == 0
+    let shrink = Selection { span: Span { start: tail, len: end - tail }, anchor: end }
+    assert page_edge_at(input, shrink, 14, 1, 1) == 0
+    let back = Selection { span: Span { start: 0, len: 1 }, anchor: 1 }
+    assert page_edge_at(input, back, 14, 0, 1) == 725
+}
+
 priv fn exercise_sliding_editor() needs { SQLite, Disk, RankEntropy } fails { Issue } {
     let temp = scratch_folder()?
     defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
@@ -27,6 +59,7 @@ priv fn exercise_sliding_editor() needs { SQLite, Disk, RankEntropy } fails { Is
     let buf = Buffer { id: handle, input: input.clone(), section: true }
     let down = Event { op: 23, a: 1, b: 0, c: 0, d: 0, x: 0.0, y: 0.0 }
     assert boundary_command(buf, down) == 726
+    assert_page_edges(input)
     let reply = slide_test(mut b, handle, 726, true)?
     let .Some(next) = document_input(reply.body) else { fail bad_document() }
     shift_selection(input, mut next, reply.mapped, false)

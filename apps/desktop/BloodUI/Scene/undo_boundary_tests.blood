@@ -1,0 +1,231 @@
+namespace outline
+
+// Drives the scene through the timed helpers in undo_clock_tests.blood.
+
+test "a missing or regressing clock and the lower editing API keep separate steps" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        keys(mut app, 0, 0, ["a", "b"])
+        assert step(mut app, 0, false) && body(app) == "a"
+        key(mut app, 5000, "c")
+        key(mut app, 4000, "d")
+        assert body(app) == "acd" && step(mut app, 4010, false) && body(app) == "ac"
+        key(mut app, 4020, "e")
+        assert insert_input(mut app.docs[1].input, "f", caret_at(u64.MAX))
+        key(mut app, 4030, "g")
+        assert body(app) == "acefg"
+        assert step(mut app, 4040, false) && body(app) == "acef"
+        assert step(mut app, 4050, false) && body(app) == "ace"
+        assert step(mut app, 4060, false) && body(app) == "ac"
+    }
+}
+
+test "tab, pane, document, field and focus switches end the group" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        let other = sample("", "", [Row { id: 1, depth: 0, text: "책" }], caret_at(0), [])
+        app.docs.push(Buffer { id: 3, input: move other.input })
+        key(mut app, 1000, "a")
+        assert split_pane(mut app.shell, 0)
+        reflow(mut app)
+        key(mut app, 1050, "b")
+        assert step(mut app, 1060, false) && body(app) == "a"
+
+        key(mut app, 1100, "c")
+        assert shell_command(mut app.shell, 100, 3, 0)
+        reflow(mut app)
+        assert app.docs[app.active].id == 3
+        assert shell_command(mut app.shell, 100, 2, 0)
+        reflow(mut app)
+        key(mut app, 1150, "d")
+        assert step(mut app, 1160, false) && body(app) == "ac"
+
+        key(mut app, 1200, "e")
+        assert shell_command(mut app.shell, 117, 2, 0)
+        reflow(mut app)
+        assert app.active == 0
+        assert shell_command(mut app.shell, 114, 0, 0)
+        reflow(mut app)
+        key(mut app, 1250, "f")
+        assert step(mut app, 1260, false) && body(app) == "ace"
+
+        key(mut app, 1300, "g")
+        mark(mut app, 1310, "ㅎ")
+        advance_motion(mut app, 1320, false)
+        assert finish_on_blur(mut app) && body(app) == "acegㅎ"
+        key(mut app, 1330, "h")
+        assert step(mut app, 1340, false) && body(app) == "acegㅎ"
+        assert step(mut app, 1350, false) && body(app) == "ace"
+    }
+}
+
+test "fields keep one undo step per change" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        assert shell_command(mut app.shell, 117, 2, 0)
+        app.docs[0].input = field_input("")
+        reflow(mut app)
+        assert app.active == 0
+        keys(mut app, 1000, 5, ["a", "b"])
+        assert app.docs[0].input.prior.len() == 2 && app.docs[0].input.group == 0
+        assert step(mut app, 1020, false) && body(app) == "a"
+    }
+}
+
+test "automatic replacements, their Backspace restoration and Markdown stay separate steps" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        keys(mut app, 1000, 50, ["-", ">"])
+        assert body(app) == "→" && app.docs[1].input.prior.len() == 2
+        assert press(mut app, 1080, 12, u64.MAX) && body(app) == "->"
+        assert step(mut app, 1100, false) && body(app) == "→"
+        assert step(mut app, 1110, false) && body(app) == "->"
+        assert step(mut app, 1120, false) && body(app) == ""
+
+        let after = undo_editor([""], 0)
+        keys(mut after, 1000, 50, ["-", ">", "x"])
+        assert body(after) == "→x"
+        assert step(mut after, 1200, false) && body(after) == "→"
+        assert step(mut after, 1210, false) && body(after) == "->"
+
+        let heading = undo_editor([""], 0)
+        heading.docs[1].input.markdown = true
+        keys(mut heading, 1000, 50, ["#", " ", "a"])
+        assert body(heading) == "a" && heading.docs[1].input.saved.tree.rows[0].style == 1
+        assert step(mut heading, 1200, false) && body(heading) == ""
+        assert step(mut heading, 1210, false) && body(heading) == "#"
+        assert heading.docs[1].input.saved.tree.rows[0].style == 0
+        assert step(mut heading, 1220, false) && body(heading) == ""
+    }
+}
+
+priv fn row_end(page: Page, row: u64) -> u64 {
+    if row + 1 < page.lines.len() { page.lines[row + 1].start - 1 } else { units(page.text) }
+}
+
+priv fn type_row(mut app: Editor, now: u64, row: u64) needs { GlyphMeasure } {
+    let end = row_end(app.docs[1].input.base, row)
+    assert act(mut app, now, body_event(1, end, 0, 0), "")
+    key(mut app, now, "x")
+}
+
+priv fn typed_rows(app: Editor, first: u64, second: u64) -> bool {
+    let rows: view Vec<Row> = app.docs[1].input.saved.tree.rows
+    units(rows[0].text) == first && units(rows[1].text) == second
+}
+
+priv fn folded_group(s: Input) -> bool {
+    s.prior.len() == 1 && !s.prior[0].joined && full_entry(s.prior[0])
+}
+
+test "history limits evict only whole older groups" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["", ""], 0)
+        for k in 0..200u64 { type_row(mut app, 1000 + k, k % 2) }
+        assert app.docs[1].input.prior.len() == 200
+        for k in 0..100u64 { type_row(mut app, 5000 + k, k % 2) }
+        // The older group could not stay whole, so none of it remains.
+        assert app.docs[1].input.prior.len() == 100 && !app.docs[1].input.prior[0].joined
+        assert step(mut app, 6000, false) && typed_rows(app, 100, 100)
+        assert !step(mut app, 6010, false) && typed_rows(app, 100, 100)
+    }
+}
+
+test "an open group past the entry limit folds into its first full state" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["", ""], 0)
+        for k in 0..256u64 { type_row(mut app, 20000 + k, k % 2) }
+        assert app.docs[1].input.prior.len() == 256
+        let end = row_end(app.docs[1].input.base, 0)
+        assert act(mut app, 20256, body_event(1, end, 0, 0), "")
+        let version = app.docs[1].input.version
+        key(mut app, 20256, "x")
+        // Folding keeps the live version, save hint and group start.
+        assert folded_group(app.docs[1].input) && app.docs[1].input.group == 20000
+        assert app.docs[1].input.version == version + 1
+        assert text_save_index(app.docs[1].input, version) == .Some(0)
+        for k in 257..300u64 { type_row(mut app, 20000 + k, k % 2) }
+        assert folded_group(app.docs[1].input) && typed_rows(app, 150, 150)
+        assert step(mut app, 21000, false) && typed_rows(app, 0, 0)
+        assert !step(mut app, 21010, false) && typed_rows(app, 0, 0)
+        assert step(mut app, 21020, true) && typed_rows(app, 150, 150)
+
+        // A full edit that overflows folds too, and the 700 ms edge still holds.
+        let paste = undo_editor(["", ""], 0)
+        let next_id = paste.docs[1].input.saved.tree.next_id
+        for k in 0..256u64 { type_row(mut paste, 30000 + k, k % 2) }
+        assert act(mut paste, 30256, body_event(27, 0, 0, 0), "one\ntwo")
+        assert folded_group(paste.docs[1].input) && paste.docs[1].input.saved.tree.rows.len() == 3
+        let id = paste.docs[1].input.saved.tree.rows[2].id
+        let grown = paste.docs[1].input.saved.tree.next_id
+        type_row(mut paste, 30699, 0)
+        assert folded_group(paste.docs[1].input) && typed_rows(paste, 129, 131)
+        type_row(mut paste, 30700, 0)
+        assert paste.docs[1].input.prior.len() == 2 && paste.docs[1].input.group == 30700
+        assert step(mut paste, 31000, false) && typed_rows(paste, 129, 131)
+        assert step(mut paste, 31010, false) && typed_rows(paste, 0, 0)
+        assert paste.docs[1].input.saved.tree.rows.len() == 2
+        assert paste.docs[1].input.saved.tree.next_id == next_id
+        assert step(mut paste, 31020, true) && typed_rows(paste, 129, 131)
+        assert paste.docs[1].input.saved.tree.rows[2].id == id
+        assert paste.docs[1].input.saved.tree.next_id == grown
+    }
+}
+
+test "a full snapshot inside a group covers later edits and keeps the first state" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["red blue"], 8)
+        assert act(mut app, 900, body_event(23, 4, 1, 4), "")
+        keys(mut app, 1000, 10, ["d", "a", "r", "k"])
+        assert act(mut app, 1050, body_event(23, 4, 1, 4), "")
+        advance_motion(mut app, 1060, false)
+        assert timed_edit_command(mut app, 1, 45, 1, 0, "") && app.docs[1].input.saved.runs.contains(1)
+        assert press(mut app, 1070, 14, 1)
+        let version = app.docs[1].input.version
+        keys(mut app, 1080, 10, ["!", "?"])
+        assert body(app) == "red dark!?" && app.docs[1].input.version == version + 2
+        // The row patch and the bold snapshot cover the rest of the group.
+        assert app.docs[1].input.prior.len() == 2 && app.docs[1].input.prior[0].row == .Some(0)
+        assert app.docs[1].input.prior[1].joined && full_entry(app.docs[1].input.prior[1])
+        assert step(mut app, 1200, false) && body(app) == "red blue"
+        assert app.docs[1].input.saved.runs.is_empty() && app.docs[1].input.version == version + 4
+        let selection = app.docs[1].input.saved.selection
+        assert selection.span == Span { start: 4, len: 4 } && active_end(selection) == 4
+        assert step(mut app, 1210, true) && body(app) == "red dark!?"
+        assert app.docs[1].input.saved.runs.contains(1)
+        assert app.docs[1].input.saved.selection.span == caret_at(10)
+    }
+}
+
+test "saving, blinking and outside replacements keep history safe" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        key(mut app, 1000, "a")
+        // An autosave receipt and a caret blink change no view or history.
+        app.docs[1].saved = app.docs[1].input.version
+        app.blink = !app.blink
+        reflow(mut app)
+        key(mut app, 1100, "b")
+        assert pending(app.docs[1])
+        assert text_save_index(app.docs[1].input, app.docs[1].saved) == .Some(0)
+        assert step(mut app, 1200, false) && body(app) == ""
+        assert step(mut app, 1210, true) && body(app) == "ab"
+
+        // A stored change from the workspace is its own step between typing.
+        key(mut app, 2000, "c")
+        let outside = sample("", "", [Row { id: 1, depth: 0, text: "외부" }], caret_at(2), [])
+        record_snapshot(mut app.docs[1].input, move outside.input.saved, move outside.input.base)
+        key(mut app, 2050, "d")
+        assert body(app) == "외부d"
+        assert step(mut app, 2100, false) && body(app) == "외부"
+        assert step(mut app, 2110, false) && body(app) == "abc"
+        assert step(mut app, 2120, false) && body(app) == "ab"
+
+        // A reloaded document starts a new history even inside the old group.
+        key(mut app, 3000, "e")
+        let reload = sample("", "", [Row { id: 1, depth: 0, text: "새 본문" }], caret_at(4), [])
+        app.docs[1] = Buffer { id: 2, input: move reload.input }
+        key(mut app, 3050, "f")
+        assert step(mut app, 3100, false) && body(app) == "새 본문" && !step(mut app, 3110, false)
+    }
+}
