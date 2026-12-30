@@ -1,0 +1,125 @@
+namespace outline
+
+priv fn fold_selection(mut s: Input, mode: u64) -> bool {
+    if mode > 5 { return false }
+    let (lo, hi) = selected_lines(s)
+    let first = if mode >= 4 { s.base.lines[0].index } else { s.base.lines[lo].index }
+    let last = if mode >= 4 { s.base.lines[s.base.lines.len() - 1].index } else { s.base.lines[hi].index }
+    let stop = if mode >= 2 { after(s.saved.tree.rows, last) } else { last + 1 }
+    let changed = false
+    for i in first..stop {
+        if i + 1 >= s.saved.tree.rows.len() || s.saved.tree.rows[i].depth >= s.saved.tree.rows[i + 1].depth {
+            continue
+        }
+        let id = s.saved.tree.rows[i].id
+        if mode % 2 == 0 {
+            if !s.saved.folded.contains(id) { s.saved.folded.push(id); changed = true }
+        } else if unfold(mut s.saved.folded, id) { changed = true }
+    }
+    if changed {
+        let fallback = if mode >= 4 { 0u64 } else { s.base.lines[lo].start }
+        refresh_folds(mut s, fallback)
+    }
+    changed
+}
+
+priv fn focus_selection(mut s: Input, mode: u64) -> bool {
+    let current = s.base.lines[line_at(s.base, s.saved.selection.span.start)]
+    let focus = 0u64
+    if mode == 0 { focus = current.id }
+    else if mode == 1 {
+        let root = s.base.lines[0].index
+        let i = root
+        while i > 0 {
+            i -= 1
+            if s.saved.tree.rows[i].depth < s.saved.tree.rows[root].depth {
+                focus = s.saved.tree.rows[i].id
+                break
+            }
+        }
+    } else if mode == 3 {
+        if s.saved.focus == 0 { return false }
+        focus = s.focus_trail.try_pop() ?? 0
+        if focus != 0 && row_index(s.saved.tree, focus).is_none() { focus = 0 }
+    } else if mode != 2 { return false }
+    if focus == s.saved.focus { return false }
+    if mode == 0 {
+        if s.focus_trail.len() >= 256 { let _ = s.focus_trail.try_remove(0) }
+        s.focus_trail.push(s.saved.focus)
+    } else if mode != 3 { s.focus_trail.clear() }
+    s.saved.focus = focus
+    let _ = unfold(mut s.saved.folded, focus)
+    reveal_ancestors(mut s.saved, current.index)
+    refresh_folds(mut s, 0)
+    true
+}
+
+priv fn select_relative(mut s: Input, mode: u64) -> bool {
+    if mode > 5 { return false }
+    let at = line_at(s.base, s.saved.selection.span.start)
+    let row = s.base.lines[at]
+    let depth = s.saved.tree.rows[row.index].depth
+    if mode <= 1 {
+        let stop = at + 1
+        if mode == 1 {
+            while stop < s.base.lines.len() && s.saved.tree.rows[s.base.lines[stop].index].depth > depth {
+                stop += 1
+            }
+        }
+        let end = if stop < s.base.lines.len() { s.base.lines[stop].start - 1 } else { units(s.base.text) }
+        return select_input(mut s, Span { start: row.start, len: end - row.start })
+    }
+    if mode == 3 {
+        if !row.parent { return false }
+        if row.folded && !toggle_fold(mut s, row.id) { return false }
+        if at + 1 >= s.base.lines.len() || s.saved.tree.rows[s.base.lines[at + 1].index].depth <= depth { return false }
+        return move_input(mut s, s.base.lines[at + 1].start, 0)
+    }
+    let i = at
+    while true {
+        if mode == 5 {
+            i += 1
+            if i == s.base.lines.len() { return false }
+        } else {
+            if i == 0 { return false }
+            i -= 1
+        }
+        let other = s.saved.tree.rows[s.base.lines[i].index].depth
+        if mode != 2 && other < depth { return false }
+        if (mode == 2 && other < depth) || (mode != 2 && other == depth) {
+            return move_input(mut s, s.base.lines[i].start, 0)
+        }
+    }
+    false
+}
+
+// Search a fully expanded projection, then reveal only ancestors of the match.
+priv fn find_input(mut s: Input, query: str, backward: bool) -> bool {
+    if query.is_empty() { return false }
+    let full = project(s.saved.tree, [])
+    let .Some(current) = mapped(full, s.base, s.saved.tree, s.saved.selection.span, 1) else { return false }
+    let .Some((left, right)) = page_bytes(full, current) else { return false }
+    let value = std.text.ascii_lower_str(full.text)
+    let needle = std.text.ascii_lower_str(normalize(query))
+    let offset: Option<u64> = if backward { try std.text.rfind(value[0..left], needle) }
+                              else { try std.text.find_from(value, needle, right) }
+    if offset.is_none() {
+        offset = if backward { try std.text.rfind(value, needle) } else { try std.text.find(value, needle) }
+    }
+    let .Some(found) = offset else { return false }
+    let match_range = Span { start: units(value[0..found]), len: units(needle) }
+    let first = line_at(full, match_range.start)
+    let last = line_at(full, match_range.start + match_range.len)
+    s.saved.waiting_rows.clear()
+    s.saved.hide_completed = false
+    s.focus_trail.clear()
+    s.saved.focus = 0
+    reveal_ancestors(mut s.saved, first)
+    reveal_ancestors(mut s.saved, last)
+    for i in first..last { let _ = unfold(mut s.saved.folded, full.lines[i].id) }
+    let page = project(s.saved.tree, s.saved.folded)
+    let .Some(span) = mapped(page, full, s.saved.tree, match_range, 1) else { return false }
+    s.saved.selection = Selection { span }
+    s.base = move page
+    true
+}

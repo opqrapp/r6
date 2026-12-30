@@ -1,0 +1,109 @@
+namespace outline
+
+// Match the timing curves in main's CaretMotion and RowMotion. Solve the
+// time coordinate first. Linear progress is not the Bézier parameter.
+priv fn bezier_point(t: f64, first: f64, second: f64) -> f64 {
+    let u = 1.0 - t
+    t * (3.0 * u * (first * u + second * t) + t * t)
+}
+
+priv fn timing_curve(time: f64, x1: f64, y1: f64, x2: f64, y2: f64) -> f64 {
+    if time <= 0.0 { return 0.0 }
+    if time >= 1.0 { return 1.0 }
+    let lo = 0.0
+    let hi = 1.0
+    for _ in 0..16 {
+        let mid = (lo + hi) * 0.5
+        if bezier_point(mid, x1, x2) < time { lo = mid }
+        else { hi = mid }
+    }
+    bezier_point((lo + hi) * 0.5, y1, y2)
+}
+
+@derive(Copy)
+priv struct CaretImpulse {
+    start: u64
+    duration: f64
+    dx: f64
+    dy: f64
+}
+
+priv struct CaretMotion {
+    click: Option<u64> = .None
+    impulses: Vec<CaretImpulse> = []
+}
+
+priv fn slide_age(now: u64, start: u64) -> f64 {
+    if start > now { return 0.0 }
+    (now - start).to_f64()
+}
+
+priv fn advance_caret(mut caret: CaretMotion, now: u64) {
+    if caret.click is .Some(t) && slide_age(now, t) >= 300.0 { caret.click = .None }
+    let i = caret.impulses.len()
+    while i > 0 {
+        i -= 1
+        if slide_age(now, caret.impulses[i].start) >= caret.impulses[i].duration {
+            let _ = caret.impulses.try_remove(i)
+        }
+    }
+}
+
+priv fn caret_target(app: Editor) -> Option<Box> {
+    if !app.focused || !motion_allowed(app) { return .None }
+    let input: view Input = app.docs[app.active].input
+    if branch_mode(input) || input.saved.selection.span.len != 0 { return .None }
+    let box = caret_box(app.layout, input.saved.selection.span.start)
+    let point = Box { x: box.x + app.bounds.x, y: box.y + app.bounds.y - app.scroll, ..box }
+    if !within(app.bounds, point.x, point.y + point.h * 0.5) { return .None }
+    .Some(point)
+}
+
+priv fn begin_caret(mut motion: EditorMotion, old: Option<Box>, target: Option<Box>, e: Event, click: bool) {
+    if click && target.is_some() {
+        motion.caret = CaretMotion { click: .Some(motion.now) }
+        return
+    }
+    let typing = e.op == 3 || e.op == 12 || e.op == 13 || e.op == 25
+    let moving = e.op == 14 || e.op == 23 || e.op == 49
+    if !typing && !moving {
+        motion.caret = CaretMotion {}
+        return
+    }
+    motion.caret.click = .None
+    let .Some(from) = old else { motion.caret = CaretMotion {}; return }
+    let .Some(to) = target else { motion.caret = CaretMotion {}; return }
+    let dx = from.x - to.x
+    let dy = from.y - to.y
+    if dx == 0.0 && dy == 0.0 { return }
+    let vertical = e.op == 23 && e.a < 2
+    if std.f64.abs(dy) > to.h * 0.5 && (typing || (!vertical && std.f64.abs(dx) > 48.0)) {
+        motion.caret = CaretMotion {}
+        return
+    }
+    let repeated = !motion.caret.impulses.is_empty()
+    let duration = if typing { if repeated { 42.0 } else { 55.0 } }
+                   else if repeated { 60.0 }
+                   else { std.f64.min(125.0, 75.0 + (dx * dx + dy * dy).sqrt() * 0.2) }
+    // Bound a burst of synthetic key repeats, never queue delayed moves.
+    if motion.caret.impulses.len() >= 16 { let _ = motion.caret.impulses.try_remove(0) }
+    motion.caret.impulses.push(CaretImpulse { start: motion.now, duration, dx, dy })
+}
+
+priv fn shown_caret(motion: EditorMotion, target: Box) -> Box {
+    let result = target
+    if motion.caret.click is .Some(start) {
+        let t = slide_age(motion.now, start)
+        let phase = if t < 100.0 { t / 100.0 } else if t < 170.0 { 1.0 } else { (300.0 - t) / 130.0 }
+        let extra = target.h * 0.2 * timing_curve(phase, 0.42, 0.0, 0.58, 1.0)
+        result.h += extra
+        result.y -= extra * 0.5
+    }
+    for impulse in motion.caret.impulses {
+        let t = slide_age(motion.now, impulse.start) / impulse.duration
+        let fraction = 1.0 - timing_curve(t, 0.2, 0.24, 0.36, 1.0)
+        result.x += fraction * impulse.dx
+        result.y += fraction * impulse.dy
+    }
+    result
+}

@@ -1,0 +1,171 @@
+namespace outline
+
+priv fn reveal_ancestors(mut snapshot: Snapshot, index: u64) {
+    let depth = snapshot.tree.rows[index].depth
+    let at = index
+    while depth > 0 && at > 0 {
+        at -= 1
+        if snapshot.tree.rows[at].depth < depth {
+            let _ = unfold(mut snapshot.folded, snapshot.tree.rows[at].id)
+            depth = snapshot.tree.rows[at].depth
+        }
+    }
+}
+
+priv fn copy_attributes(mut next: Snapshot, old: Snapshot, start: u64, stop: u64, first_id: u64) {
+    for i in start..stop {
+        let old_id = old.tree.rows[i].id
+        let copy_id = first_id + (i - start)
+        if old.folded.contains(old_id) { next.folded.push(copy_id) }
+        if old.runs.lookup(old_id) is .Some(runs) { next.runs.insert(copy_id, runs.clone()) }
+    }
+}
+
+priv fn publish_row(mut s: Input, move next: Snapshot, id: u64, retain: bool) -> bool {
+    let .Some(index) = row_index(next.tree, id) else { return false }
+    reveal_ancestors(mut next, index)
+    let page = project_waiting(next.tree, next.folded, next.focus, next.hide_completed, next.waiting_rows)
+    for line in page.lines {
+        if line.id != id { continue }
+        let span = caret_at(line.start)
+        if retain {
+            let old = s.saved.selection.span
+            let column = old.start - s.base.lines[line_at(s.base, old.start)].start
+            let candidate = Span { start: line.start + column, len: old.len }
+            if valid_page_span(page, candidate) { span = candidate }
+        }
+        next.selection = Selection { span }
+        record_snapshot(mut s, move next, move page)
+        return true
+    }
+    false
+}
+
+// Command-Return leaves the text intact, even with a selection or a mid-line caret.
+priv fn new_outline_row(mut s: Input, child: bool) -> bool {
+    if s.base.filtered_empty || s.mark.is_some() { return false }
+    let (_, last) = selected_lines(s)
+    let line = s.base.lines[last]
+    if branch_mode(s) {
+        let selected = branch_set(s)
+        for candidate in s.base.lines {
+            if selected.contains(candidate.id) { line = candidate }
+        }
+    }
+    let rows: view Vec<Row> = s.saved.tree.rows
+    let i = line.index
+    let parent = i + 1 < rows.len() && rows[i + 1].depth > rows[i].depth
+    let nested = child || s.saved.focus == line.id || (parent && !line.folded)
+    let at = if nested { i + 1 } else { after(rows, i) }
+    let next = s.saved.clone()
+    let id = insert_empty(mut next.tree, at, rows[i].depth + if nested { 1 } else { 0 })
+    if id == 0 { return false }
+    if !nested && rows[i].style >= 8 && rows[i].style <= 10 {
+        next.tree.rows[at].style = if rows[i].style == 8 { 8 } else { 9 }
+    }
+    if !publish_row(mut s, move next, id, false) { return false }
+    s.branches = BranchSelection {}
+    true
+}
+
+priv fn row_edit(mut s: Input, op: u64) -> bool {
+    if op == 12 || op == 13 { return change_indent(mut s, op == 12) }
+    if op != 3 && op != 9 && op != 10 && op != 11 && op != 14 && op != 15 && op != 19 { return false }
+    let (lo, hi) = selected_lines(s)
+    let start = s.base.lines[lo].index
+    let last = s.base.lines[hi]
+    let stop = if last.folded { after(s.saved.tree.rows, last.index) } else { last.index + 1 }
+    if op != 3 && op != 11 && protected_branch(s, start, last.index) { return false }
+    if op == 14 && lo > 0 && protected_rows(s, s.base.lines[lo - 1].index, start) { return false }
+    if op == 15 && hi + 1 < s.base.lines.len() && protected_rows(s, stop, s.base.lines[hi + 1].index) { return false }
+    if s.saved.focus != 0 && lo == 0 && op != 3 { return false }
+    let neighbor = ""
+    if op == 14 {
+        if lo == 0 || (lo == 1 && s.saved.focus != 0) { return false }
+        neighbor = "${start - s.base.lines[lo - 1].index}"
+    }
+    if op == 15 {
+        if hi + 1 >= s.base.lines.len() { return false }
+        let below = s.base.lines[hi + 1]
+        if below.folded { neighbor = "${after(s.saved.tree.rows, below.index) - below.index}" }
+    }
+    let next = s.saved.clone()
+    let end = if op == 3 { start } else { stop - 1 }
+    let id = edit(mut next.tree, op, start, end, neighbor)
+    if id == 0 { return false }
+    if op == 9 { copy_attributes(mut next, s.saved, start, stop, id) }
+    if op == 10 {
+        for i in start..stop {
+            let removed = s.saved.tree.rows[i].id
+            let _ = next.runs.remove(removed)
+            let _ = unfold(mut next.folded, removed)
+        }
+        if next.focus != 0 {
+            let root = s.base.lines[0].index
+            if start >= after(next.tree.rows, root) { id = next.tree.rows[start - 1].id }
+        }
+    }
+    publish_row(mut s, move next, id, op == 9 || op == 14 || op == 15)
+}
+
+priv fn placed_snapshot(s: Input, source: u64, target: u64, placement: u64) -> Option<(Snapshot, u64)> {
+    if source >= s.saved.tree.rows.len() || placement == 0 || placement > 6 ||
+       s.mark.is_some() || s.base.filtered_empty { return .None }
+    let .Some(index) = row_index(s.saved.tree, target) else { return .None }
+    if protected_branch(s, source, source) { return .None }
+    let copy = placement > 3
+    let side = if copy { placement - 3 } else { placement }
+    if s.saved.focus != 0 {
+        let root = s.base.lines[0].index
+        if source == root || index < root || index >= after(s.saved.tree.rows, root) { return .None }
+        if index == root && side != 3 { return .None }
+    }
+    let next = s.saved.clone()
+    let id = place_branch(mut next.tree, source, index, side, copy)
+    if id == 0 { return .None }
+    if copy { copy_attributes(mut next, s.saved, source, after(s.saved.tree.rows, source), id) }
+    .Some((move next, id))
+}
+
+priv fn place_selection(mut s: Input, target: u64, placement: u64) -> bool {
+    let source = s.base.lines[line_at(s.base, s.saved.selection.span.start)].index
+    let .Some((next, id)) = placed_snapshot(s, source, target, placement) else { return false }
+    publish_row(mut s, move next, id, false)
+}
+
+priv fn add_sibling(mut s: Input, before: bool) -> bool {
+    let row = s.base.lines[line_at(s.base, s.saved.selection.span.start)]
+    if row.id == s.saved.focus { return false }
+    let at = if before { row.index } else { after(s.saved.tree.rows, row.index) }
+    let next = s.saved.clone()
+    let id = insert_empty(mut next.tree, at, s.saved.tree.rows[row.index].depth)
+    if id == 0 { return false }
+    publish_row(mut s, move next, id, false)
+}
+
+priv fn split_code(mut s: Input) -> bool {
+    let line = s.base.lines[line_at(s.base, s.saved.selection.span.start)]
+    let row: view Row = s.saved.tree.rows[line.index]
+    if row.style != CODE_STYLE || s.saved.focus == row.id { return false }
+    let next = s.saved.clone()
+    let text = std.text.replace(row.text, "\u{2028}", "\n")
+    if text.contains("\n") {
+        if edit(mut next.tree, 20, line.index, line.index, text) == 0 { return false }
+    }
+    next.tree.rows[line.index].style = 0
+    next.tree.rows[line.index].language = ""
+    if next.runs.remove(line.id) is .Some(source) {
+        let start = 0u64
+        let index = line.index
+        for part in text.split("\n") {
+            let runs = Vec.new<Run>()
+            let end = start + units(part)
+            copy_runs(mut runs, source, start, end, 0)
+            set_runs(mut next.runs, next.tree.rows[index].id, move runs)
+            start = end + 1
+            index += 1
+        }
+    }
+    let _ = unfold(mut next.folded, line.id)
+    publish_row(mut s, move next, line.id, true)
+}

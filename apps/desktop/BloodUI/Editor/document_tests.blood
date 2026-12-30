@@ -1,0 +1,90 @@
+namespace outline
+
+test "Swift v3 UTF-16 runs and workspace attachment tokens survive round trips" {
+    let data = "{\"version\":3,\"rows\":[{\"id\":41,\"parent\":0,\"text\":\"봄🌷소식\",\"style\":1},{\"id\":8,\"parent\":41,\"text\":\"둘\",\"style\":0},{\"id\":3,\"parent\":0,\"text\":\"\\ue000내용\\uf8ff\",\"style\":0}],\"formatting\":{\"41\":[{\"range\":[1,3],\"style\":{\"marks\":1}}],\"8\":[{\"range\":[0,1],\"style\":{\"marks\":0,\"href\":\"https://example.org/회의\"}}]}}"
+    let .Some(s) = document_input(data) else { assert false; return }
+    assert s.saved.tree.next_id == 42 && s.saved.tree.rows[1].depth == 1
+    assert s.saved.tree.rows[2].text == "\u{e000}내용\u{f8ff}"
+    assert s.saved.runs.len() == 2 && link_at(s, 6) == "https://example.org/회의"
+    assert !insert_input(mut s, "\u{e000}", caret_at(0))
+    assert mark_input(mut s, "값", caret_at(1), caret_at(3))
+    assert s.version == 0 && cancel_mark(mut s)
+    let saved = document_data(s)
+    let .Some(reopened) = document_input(saved) else { assert false; return }
+    assert reopened.base.text == s.base.text && document_data(reopened) == saved
+    assert reopened.saved.runs.lookup(41) == s.saved.runs.lookup(41)
+    assert reopened.saved.runs.lookup(8) == s.saved.runs.lookup(8)
+    assert reopened.saved.tree.rows[0].style == 1
+}
+
+test "corrupt formatting and unsupported documents cannot silently lose data" {
+    let data = "{\"version\":3,\"rows\":[{\"id\":1,\"parent\":0,\"text\":\"가🌱\"}],\"formatting\":{\"1\":[{\"range\":[1,2],\"style\":{\"marks\":1}}]}}"
+    assert document_input(data).is_some()
+    for range in ["[1,1]", "[2,1]", "[0,0]", "[1]", "[3,18446744073709551615]"] {
+        assert document_input(std.text.replace(data, "[1,2]", range)).is_none()
+    }
+    assert document_input(std.text.replace(data, "marks", "other")).is_none()
+    assert document_input(std.text.replace(data, "\"1\":", "\"5\":")).is_none()
+    assert document_input(std.text.replace(data, "\"version\":3", "\"version\":4")).is_none()
+    for bad in ["javascript:alert(1)", "https://", "https://user@host", "http://[]", "https://host:0",
+                "https://host:", "http://a/한 글", "http://a/%", "https://a:65536"] {
+        assert !web_address(bad)
+    }
+}
+
+test "editing, splitting, joining and copying preserve the correct UTF-16 styles" {
+    let s = ready_input("봄🌷소식")
+    let first = Span { start: 1, len: 3 }
+    assert select_input(mut s, first) && edit_command(mut s, 45, 1, 0, "")
+    assert select_input(mut s, Span { start: 0, len: 3 }) && edit_command(mut s, 45, 2, 0, "")
+    let .Some(runs) = s.saved.runs.lookup(1) else { assert false; return }
+    assert runs.len() == 3 && runs[0].marks == 2 && runs[1].marks == 3 && runs[2].marks == 1
+    assert history_step(mut s, false)
+    let bytes = document_data(s)
+    assert select_input(mut s, caret_at(3)) && return_key(mut s)
+    assert s.base.text == "봄🌷\n소식" && s.saved.runs.len() == 2
+    let .Some(suffix) = s.saved.runs.lookup(2) else { assert false; return }
+    assert suffix[0].start == 0 && suffix[0].len == 1 && suffix[0].marks == 1
+    assert delete_input(mut s, caret_at(u64.MAX), true)
+    assert document_data(s) == bytes
+    assert edit_command(mut s, 40, 9, 0, "")
+    assert s.saved.runs.lookup(1) == s.saved.runs.lookup(3)
+    assert edit_command(mut s, 40, 10, 0, "") && document_data(s) == bytes
+    assert history_step(mut s, false) && history_step(mut s, true)
+    assert s.version == 9 && document_data(s) == bytes
+}
+
+test "explicit links follow edits, automatic links can be unlinked, code rejects inline marks" {
+    let s = ready_input("https://example.org/회의")
+    assert link_at(s, 0) == s.base.text
+    let span = Span { start: 0, len: units(s.base.text) }
+    assert select_input(mut s, span)
+    assert edit_command(mut s, 45, 16, 0, "") && link_at(s, 2).is_empty()
+    assert edit_command(mut s, 45, 16, 0, "https://봄.한국")
+    assert insert_input(mut s, "가", caret_at(3)) && link_at(s, 3) == "https://봄.한국"
+    assert !edit_command(mut s, 41, 11, 0, "")
+    let length = units(s.base.text)
+    assert select_input(mut s, Span { start: 0, len: length })
+    assert edit_command(mut s, 52, 0, 0, "") && s.saved.runs.is_empty()
+    assert edit_command(mut s, 41, 11, 0, "")
+    assert !edit_command(mut s, 45, 1, 0, "") && link_at(s, 3).is_empty()
+    assert edit_command(mut s, 47, 0, 0, "swift")
+    assert !edit_command(mut s, 47, 0, 0, "not a language")
+    let .Some(reopened) = document_input(document_data(s)) else { assert false; return }
+    assert reopened.saved.tree.rows[0].language == "swift"
+}
+
+test "link editing from a caret preserves distinct faces and the original cursor" {
+    let s = ready_input("앞한글뒤")
+    assert select_input(mut s, Span { start: 1, len: 2 })
+    assert edit_command(mut s, 45, 16, 0, "https://example.org")
+    assert select_input(mut s, Span { start: 2, len: 1 })
+    assert edit_command(mut s, 45, 1, 0, "")
+    assert select_input(mut s, caret_at(2))
+    assert edit_command(mut s, 45, 16, 0, "https://example.org/다음")
+    assert link_at(s, 1) == link_at(s, 2) && link_at(s, 2) == "https://example.org/다음"
+    assert edit_command(mut s, 45, 16, 0, "") && link_at(s, 1).is_empty()
+    assert s.saved.selection.span == caret_at(2)
+    let .Some(runs) = s.saved.runs.lookup(1) else { assert false; return }
+    assert runs.len() == 2 && runs[1].marks == 17
+}

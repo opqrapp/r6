@@ -1,0 +1,53 @@
+namespace outline
+
+priv fn branch_sample() -> Input {
+    let x = sample("개요", "", [
+        Row { id: 1, depth: 0, text: "회의" },
+        Row { id: 2, depth: 1, text: "참석자" },
+        Row { id: 3, depth: 0, text: "기록" },
+        Row { id: 4, depth: 0, text: "결정" },
+        Row { id: 5, depth: 1, text: "금요일" }
+    ], caret_at(0), [])
+    move x.input
+}
+
+test "nonadjacent parent and child selections edit whole subtrees exactly once" {
+    let s = branch_sample()
+    assert enter_branches(mut s)
+    assert step_branch(mut s, true, true)
+    assert choose_branch(mut s, 3, false, true)
+    assert branch_groups(s).len() == 2
+    let before = s.base.text.clone()
+    assert edit_branches(mut s, 10)
+    assert s.base.text == "기록" && s.prior.len() == 1
+    assert history_step(mut s, false) && s.base.text == before
+    assert history_step(mut s, true) && s.base.text == "기록"
+}
+
+test "outline clipboard includes folded descendants and preserves hierarchy when pasted before" {
+    let doc = Buffer { id: 8, input: branch_sample() }
+    assert toggle_fold(mut doc.input, 1)
+    assert enter_branches(mut doc.input)
+    assert choose_branch(mut doc.input, 2, false, true)
+    assert plain_rows(doc) == "회의\n\t참석자\n결정\n\t금요일"
+    let clip = rich_clipboard(doc, true)
+    assert paste_clipboard(mut doc.input, clip)
+    assert doc.input.saved.tree.rows.len() == 9
+    assert doc.input.saved.tree.rows[0].id != 1 && doc.input.saved.tree.rows[4].id == 1
+    assert doc.input.base.lines[0].folded
+    assert history_step(mut doc.input, false) && doc.input.saved.tree.rows.len() == 5
+}
+
+test "outline command failure leaves the original groups and history intact" {
+    let s = branch_sample()
+    assert enter_branches(mut s)
+    assert choose_branch(mut s, 3, false, true)
+    assert !edit_branches(mut s, 5)
+    assert s.prior.is_empty() && s.saved.tree.rows[3].depth == 0
+    assert edit_branches(mut s, 9) && s.saved.tree.rows.len() == 9
+    assert s.prior.len() == 1 && s.branches.ids.len() == 2
+    assert history_step(mut s, false) && s.saved.tree.rows.len() == 5
+    assert choose_branch(mut s, 2, false, false)
+    assert edit_branches(mut s, 7) && s.saved.tree.rows[0].id == 3
+    assert branch_newline(mut s) && !branch_mode(s)
+}

@@ -1,0 +1,158 @@
+namespace outline
+
+priv fn edit_command(mut s: Input, op: u64, a: u64, b: u64, text: str) -> bool {
+    if !s.ready || s.base.lines.is_empty() || s.mark.is_some() { return false }
+    if s.base.filtered_empty && op != 44 && op != 48 { return false }
+    s.replaced = false
+    s.slash = .None
+    if op == 40 && a == 3 { return new_outline_row(mut s, true) }
+    if branch_command(mut s, op, a) is .Some(ok) { return ok }
+    match op {
+        40 => row_edit(mut s, a)
+        41 => style_selection(mut s, a, false)
+        42 => toggle_task(mut s, a)
+        43 => fold_selection(mut s, a)
+        44 => find_input(mut s, text, a == 1)
+        45 => inline_command(mut s, a, text)
+        46 => place_selection(mut s, a, b)
+        47 => change_code_language(mut s, text)
+        48 => focus_selection(mut s, a)
+        49 => select_relative(mut s, a)
+        50 => add_sibling(mut s, a == 0)
+        51 => {
+            let id = s.base.lines[line_at(s.base, s.saved.selection.span.start)].id
+            toggle_fold(mut s, id)
+        }
+        52 => style_selection(mut s, 0, true)
+        53 => split_code(mut s)
+        54 | 55 => tab_key(mut s, op == 55)
+        56 => paste_clipboard(mut s, text)
+        57 => row_edit(mut s, 10)
+        58 => paste_plain_rows(mut s, text)
+        _ => false
+    }
+}
+
+priv fn publish_styles(mut s: Input, move next: Snapshot) -> bool {
+    let page = s.base.clone()
+    if next.hide_completed {
+        // Remap the old projection even if the selected row itself just became checked.
+        let filtered = project_waiting(next.tree, next.folded, next.focus, true, next.waiting_rows)
+        let old = next.selection.span
+        let at = page.lines[line_at(page, old.start)].index
+        let fallback = filtered.lines[filtered.lines.len() - 1].start
+        for line in filtered.lines {
+            if line.index >= at { fallback = line.start; break }
+        }
+        let span = mapped(filtered, page, next.tree, old, 1) ?? caret_at(fallback)
+        next.selection = Selection { span }
+        page = move filtered
+    }
+    record_snapshot(mut s, move next, move page)
+    true
+}
+
+priv fn style_selection(mut s: Input, style: u64, clear: bool) -> bool {
+    if !valid_style(style) { return false }
+    let (first, last) = selected_lines(s)
+    let next = s.saved.clone()
+    let changed = false
+    for i in first..=last {
+        let line = s.base.lines[i]
+        let index = line.index
+        if clear {
+            let span = selection_in_row(s, line)
+            let old = s.saved.runs.lookup(line.id) ?? []
+            let runs = apply_runs(old, span, 0, true, "")
+            if runs != old {
+                set_runs(mut next.runs, line.id, move runs)
+                changed = true
+            }
+        }
+        if next.tree.rows[index].style == style { continue }
+        if style == CODE_STYLE && next.runs.contains(line.id) { return false }
+        if !valid_text(next.tree.rows[index].text, style) { return false }
+        next.tree.rows[index].style = style
+        next.tree.rows[index].language = ""
+        changed = true
+    }
+    if !changed { return false }
+    publish_styles(mut s, move next)
+}
+
+priv fn toggle_task(mut s: Input, id: u64) -> bool {
+    let target = if id == 0 { s.base.lines[line_at(s.base, s.saved.selection.span.start)].id } else { id }
+    for line in s.base.lines {
+        if line.id != target { continue }
+        let style = s.saved.tree.rows[line.index].style
+        if id != 0 && style != 9 && style != 10 { return false }
+        let next = s.saved.clone()
+        next.tree.rows[line.index].style = if style == 9 { 10 } else { 9 }
+        if id != 0 && style == 9 && next.hide_completed && next.waiting_rows.len() < 256 {
+            next.waiting_rows.push(id)
+        }
+        if !valid_text(next.tree.rows[line.index].text, 9) { return false }
+        next.tree.rows[line.index].language = ""
+        return publish_styles(mut s, move next)
+    }
+    false
+}
+
+priv fn change_code_language(mut s: Input, text: str) -> bool {
+    if !text.is_empty() && !valid_language(text) { return false }
+    let index = s.base.lines[line_at(s.base, s.saved.selection.span.start)].index
+    change_language_at(mut s, index, text)
+}
+
+priv fn change_language_at(mut s: Input, index: u64, text: str) -> bool {
+    if s.saved.tree.rows[index].style != CODE_STYLE || s.saved.tree.rows[index].language == text {
+        return false
+    }
+    let next = s.saved.clone()
+    next.tree.rows[index].language = text.clone()
+    publish_styles(mut s, move next)
+}
+
+priv fn markdown_style(prefix: str) -> Option<u64> {
+    if prefix == "```" { return .Some(CODE_STYLE) }
+    if prefix == "> " { return .Some(7) }
+    if prefix == "1. " { return .Some(8) }
+    if prefix == "[] " || prefix == "[ ] " { return .Some(9) }
+    if prefix == "[x] " || prefix == "[X] " { return .Some(10) }
+    if prefix == "* " || prefix == "- " || prefix == "+ " { return .Some(0) }
+    if !prefix.ends_with(" ") || prefix.len() < 2 || prefix.len() > 7 { return .None }
+    for i in 0..prefix.len() - 1 { if prefix.byte(i) != 35 { return .None } }
+    .Some(prefix.len() - 1)
+}
+
+// A single typed delimiter changes the row and consumes the prefix as one
+// undoable operation. Pasting or committing marked text never enters this path.
+priv fn markdown_input(mut s: Input, value: str, replacement: Span) -> bool {
+    if !s.markdown || replacement.start != u64.MAX || s.mark.is_some() { return false }
+    if value != " " && value != "`" { return false }
+    let span = s.saved.selection.span
+    if span.len != 0 { return false }
+    let line = s.base.lines[line_at(s.base, span.start)]
+    let count = span.start - line.start
+    if count == 0 || count > 6 || s.saved.tree.rows[line.index].style == CODE_STYLE { return false }
+    let head = substring(s.saved.tree.rows[line.index].text, Span { start: 0, len: count })
+    let .Some(style) = markdown_style("${head}${value}") else { return false }
+    if style == CODE_STYLE && s.saved.runs.contains(line.id) { return false }
+    let tree = s.saved.tree.clone()
+    let target = Span { start: line.start, len: count }
+    if !replace_input(mut tree, s.base, target, "") { return false }
+    if style == 10 && s.saved.hide_completed {
+        // Transfer suffix formatting before this row disappears from the projection.
+        let page = project_waiting(tree, s.saved.folded, s.saved.focus, true, s.saved.waiting_rows)
+        let next = s.saved.clone()
+        next.runs = transfer_runs(s, target, page, line.start)
+        tree.rows[line.index].style = style
+        next.tree = move tree
+        next.selection = Selection { span: caret_at(line.start) }
+        return publish_styles(mut s, move next)
+    }
+    tree.rows[line.index].style = style
+    let page = project_waiting(tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
+    record_replacement(mut s, move tree, move page, caret_at(line.start), target, line.start)
+    true
+}

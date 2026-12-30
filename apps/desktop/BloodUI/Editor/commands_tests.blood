@@ -1,0 +1,141 @@
+namespace outline
+
+test "folded rows travel with hidden children, copy styles, and restore on undo" {
+    let docs = samples()
+    let s = docs[3].input.clone()
+    assert select_input(mut s, Span { start: 0, len: 2 })
+    assert edit_command(mut s, 45, 1, 0, "")
+    assert edit_command(mut s, 40, 9, 0, "")
+    assert s.saved.tree.rows.len() == 7 && s.saved.folded.contains(5)
+    assert s.base.text == "일정\n일정\n완료" && s.saved.runs.lookup(1) == s.saved.runs.lookup(5)
+    assert s.saved.selection.span == Span { start: 3, len: 2 }
+    assert edit_command(mut s, 40, 15, 0, "")
+    assert s.base.text == "일정\n완료\n일정" && s.saved.tree.rows[4].id == 5
+    assert edit_command(mut s, 40, 14, 0, "")
+    assert edit_command(mut s, 40, 10, 0, "")
+    assert s.base.text == "일정\n완료" && s.saved.folded == [1] && s.saved.runs.len() == 1
+    assert history_step(mut s, false) && s.saved.folded.contains(5)
+    assert history_step(mut s, true) && s.saved.folded == [1]
+    assert edit_command(mut s, 40, 19, 0, "")
+    assert s.saved.tree.rows[3].text.is_empty() && s.saved.tree.rows[4].depth == 1
+    assert edit_command(mut s, 40, 3, 0, "")
+    assert s.saved.tree.rows[4].text.is_empty() && s.saved.tree.rows[4].depth == 1
+}
+
+test "finding in folded content reveals ancestors and focus never edits outside the branch" {
+    let s = samples()[3].input.clone()
+    assert edit_command(mut s, 44, 0, 0, "회의")
+    assert substring(s.base.text, s.saved.selection.span) == "회의" && s.saved.folded.is_empty()
+    assert edit_command(mut s, 49, 2, 0, "") && s.saved.selection.span.start == 0
+    assert edit_command(mut s, 48, 0, 0, "") && s.base.lines.len() == 3
+    assert edit_command(mut s, 49, 3, 0, "")
+    assert !edit_command(mut s, 40, 13, 0, "")
+    assert edit_command(mut s, 49, 5, 0, "") && s.saved.selection.span.start == s.base.lines[2].start
+    assert !edit_command(mut s, 40, 15, 0, "")
+    assert edit_command(mut s, 49, 4, 0, "")
+    assert edit_command(mut s, 48, 2, 0, "") && s.base.lines.len() == 4
+    assert edit_command(mut s, 43, 4, 0, "") && s.base.text == "일정\n완료"
+    assert edit_command(mut s, 43, 5, 0, "")
+    assert edit_command(mut s, 44, 1, 0, "일정")
+    assert s.saved.selection.span.start == 6 && s.version == 0
+    assert !edit_command(mut s, 44, 1, 0, "결과 없음")
+}
+
+test "branch placement preserves the copied descendants and rejects a recursive move" {
+    let s = samples()[3].input.clone()
+    assert !edit_command(mut s, 46, 2, 3, "")
+    assert edit_command(mut s, 46, 4, 6, "")
+    assert s.saved.tree.rows.len() == 7 && s.saved.tree.rows[4].depth == 1
+    assert s.saved.folded.contains(5) && s.saved.tree.rows[5].depth == 2
+    assert edit_command(mut s, 46, 1, 1, "") && s.saved.tree.rows[0].id == 5
+    assert edit_command(mut s, 50, 1, 0, "") && s.saved.tree.rows[3].text.is_empty()
+    let .Some(reopened) = document_input(document_data(s)) else { assert false; return }
+    assert reopened.saved.tree.rows.len() == 8
+}
+
+test "Markdown conversion is atomic and a checked task continues as unchecked" {
+    let s = ready_input("[x]")
+    s.markdown = true
+    assert move_input(mut s, 3, 0)
+    assert input_event(mut s, 3, 0, 0, u64.MAX, 0, " ")
+    assert s.base.text.is_empty() && s.saved.tree.rows[0].style == 10
+    assert history_step(mut s, false) && s.base.text == "[x]"
+    assert history_step(mut s, true)
+    assert insert_input(mut s, "전송", caret_at(0)) && return_key(mut s)
+    assert s.saved.tree.rows[1].style == 9
+    assert edit_command(mut s, 42, 0, 0, "") && s.saved.tree.rows[1].style == 10
+    assert return_key(mut s) && s.saved.tree.rows[1].style == 0 && s.saved.tree.rows.len() == 2
+    assert insert_input(mut s, "# ", caret_at(u64.MAX)) && s.saved.tree.rows[1].style == 0
+    assert mark_input(mut s, "가", caret_at(1), caret_at(u64.MAX))
+    assert !edit_command(mut s, 40, 10, 0, "") && s.mark.is_some()
+}
+
+test "a multiline code block can split to regular rows without losing blank lines" {
+    let s = samples()[4].input.clone()
+    assert !edit_command(mut s, 41, 0, 0, "")
+    let original = s.base.text.clone()
+    assert edit_command(mut s, 53, 0, 0, "")
+    assert s.base.text == original && s.saved.tree.rows.len() == 5
+    assert s.saved.tree.rows[2].text.is_empty() && s.saved.tree.rows[1].style == 0
+    assert history_step(mut s, false) && s.saved.tree.rows[1].style == CODE_STYLE
+}
+
+test "drawing and measuring track mixed faces, headings, font scaling and live composition" {
+    provide { GlyphMeasure } {
+        let s = ready_input("hello 한글")
+        let layout = empty_layout()
+        layout_input(mut layout, s, 500.0, 18.0)
+        let before = caret_box(layout, 5).x
+        assert select_input(mut s, Span { start: 0, len: 5 })
+        assert edit_command(mut s, 45, 8, 0, "")
+        assert edit_command(mut s, 41, 1, 0, "")
+        layout_input(mut layout, s, 500.0, 18.0)
+        assert layout.lines[0].h > 30.0 && caret_box(layout, 5).x != before
+        let draws = Vec.new<Draw>()
+        draw_fragment(mut draws, layout.lines[0], 500.0, 6.0, false, true)
+        assert draws.len() == 4 && draws[2].face == 4 && draws[3].face == 12
+        assert draws[2].text == "hello" && draws[3].rect.x == caret_box(layout, 5).x
+        assert mark_input(mut s, "가", caret_at(1), caret_at(2))
+        layout_input(mut layout, s, 500.0, 22.0)
+        assert layout.lines[0].size == 39.125 && layout.lines[0].runs[0].len == 2
+        assert layout.lines[0].runs[1].marks == (8 | MARKED_FACE)
+        assert layout.lines[0].runs[2].start + layout.lines[0].runs[2].len == 6
+        let caret = caret_box(layout, 3)
+        assert hit(layout, caret.x, caret.y + 10.0) == 3
+    }
+}
+
+test "slash actions require new typing, whitespace and a normal paragraph" {
+    let s = ready_input("메모 ")
+    s.markdown = true
+    assert move_input(mut s, 3, 0)
+    for c in ["/", "p", "A", "g", "e"] {
+        assert input_event(mut s, 3, 0, 0, u64.MAX, 0, c)
+        assert slash_span(s).is_some()
+    }
+    assert select_page_command(mut s) && s.saved.selection.span == Span { start: 3, len: 5 }
+    assert insert_input(mut s, "/page", caret_at(u64.MAX))
+    assert !select_page_command(mut s)
+    assert input_event(mut s, 3, 0, 0, u64.MAX, 0, "/page")
+    assert !select_page_command(mut s)
+    assert edit_command(mut s, 41, 11, 0, "")
+    assert input_event(mut s, 3, 0, 0, u64.MAX, 0, " ")
+    assert input_event(mut s, 3, 0, 0, u64.MAX, 0, "/page")
+    assert !select_page_command(mut s)
+}
+
+test "code indentation follows the selection and Return continues the leading indentation" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: code_lines("    한글\n둘\n세 번째"), style: CODE_STYLE }
+    ], Span { start: 0, len: 9 }, [])
+    assert edit_command(mut doc.input, 54, 0, 0, "")
+    assert doc.input.base.text == "\t    한글\n\t둘\n세 번째"
+    assert doc.input.saved.selection.span == Span { start: 1, len: 10 }
+    assert edit_command(mut doc.input, 55, 0, 0, "")
+    assert doc.input.base.text == "    한글\n둘\n세 번째"
+    assert select_input(mut doc.input, caret_at(6)) && return_key(mut doc.input)
+    assert doc.input.base.text == "    한글\n    \n둘\n세 번째"
+    assert doc.input.saved.tree.rows.len() == 1
+    assert edit_command(mut doc.input, 55, 0, 0, "")
+    assert doc.input.base.text == "    한글\n\n둘\n세 번째"
+}

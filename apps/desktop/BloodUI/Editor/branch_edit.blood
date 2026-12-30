@@ -1,0 +1,108 @@
+namespace outline
+
+priv struct BranchGroup {
+    start: u64
+    stop: u64
+    roots: Vec<u64>
+}
+
+// Preorder makes every subtree contiguous. Skip descendants of selected
+// parents and combine adjacent siblings before touching the tree.
+priv fn branch_groups(s: Input) -> Vec<BranchGroup> {
+    let groups = Vec.new<BranchGroup>()
+    let selected = branch_set(s)
+    let rows: view Vec<Row> = s.saved.tree.rows
+    let i = 0u64
+    while i < rows.len() {
+        if !selected.contains(rows[i].id) { i += 1; continue }
+        let start = i
+        let roots = Vec.new<u64>()
+        while i < rows.len() && rows[i].depth == rows[start].depth && selected.contains(rows[i].id) {
+            roots.push(rows[i].id)
+            i = after(rows, i)
+        }
+        groups.push(BranchGroup { start, stop: i, roots })
+    }
+    groups
+}
+
+priv fn branch_newline(mut s: Input) -> bool {
+    let groups = branch_groups(s)
+    if groups.is_empty() { return false }
+    let i = groups[groups.len() - 1].start
+    let id = s.saved.tree.rows[i].id
+    let ok = if id == s.saved.focus { row_edit(mut s, 3) } else {
+        let last = groups[groups.len() - 1].stop
+        let depth = s.saved.tree.rows[i].depth
+        let next = s.saved.clone()
+        let created = insert_empty(mut next.tree, last, depth)
+        created != 0 && publish_row(mut s, move next, created, false)
+    }
+    if ok { s.branches = BranchSelection {} }
+    ok
+}
+
+// Evaluate each group on a private snapshot and publish exactly one undo step.
+// Resolve by ID after earlier rotations, never by an obsolete row index.
+priv fn edit_branches(mut s: Input, op: u64) -> bool {
+    let groups = branch_groups(s)
+    if groups.is_empty() || op < 5 || (op > 10 && op != 19) { return false }
+    let next = s.saved.clone()
+    let keep = Vec.new<u64>()
+    let cursor = 0u64
+    for step in 0..groups.len() {
+        let k = if op == 7 { step } else { groups.len() - step - 1 }
+        let group: view BranchGroup = groups[k]
+        if protected_rows(s, group.start, group.stop) { return false }
+        if (op == 5 || op == 7) && group.start > 0 && protected_rows(s, group.start - 1, group.start) { return false }
+        if op == 8 && group.stop < s.saved.tree.rows.len() && protected_rows(s, group.stop, group.stop + 1) { return false }
+        if group.roots.contains(s.saved.focus) { return false }
+        let .Some(start) = row_index(next.tree, group.roots[0]) else { return false }
+        let .Some(last) = row_index(next.tree, group.roots[group.roots.len() - 1]) else { return false }
+        let stop = after(next.tree.rows, last)
+        let end = if op < 9 { last } else { stop - 1 }
+        let id = edit(mut next.tree, op, start, end, "")
+        if id == 0 { return false }
+        cursor = id
+        if op == 9 {
+            copy_attributes(mut next, s.saved, group.start, group.stop, id)
+            for i in group.start..group.stop {
+                if group.roots.contains(s.saved.tree.rows[i].id) { keep.push(id + (i - group.start)) }
+            }
+        } else if op == 10 {
+            for i in group.start..group.stop {
+                let removed = s.saved.tree.rows[i].id
+                let _ = next.runs.remove(removed)
+                let _ = unfold(mut next.folded, removed)
+            }
+        } else if op == 19 { keep.push(id) }
+        else { for root in group.roots { keep.push(root) } }
+    }
+    if next.focus != 0 {
+        let .Some(root) = row_index(next.tree, next.focus) else { return false }
+        let .Some(index) = row_index(next.tree, cursor) else { return false }
+        if index < root || index >= after(next.tree.rows, root) {
+            if op != 10 { return false }
+            cursor = next.focus
+        }
+    }
+    if !publish_row(mut s, move next, cursor, false) { return false }
+    if keep.is_empty() { keep.push(cursor) }
+    s.branches = BranchSelection { anchor: cursor, end: cursor, ids: keep }
+    true
+}
+
+priv fn branch_command(mut s: Input, op: u64, a: u64) -> Option<bool> {
+    if !branch_mode(s) { return .None }
+    if op == 54 || op == 55 || op == 57 {
+        return .Some(edit_branches(mut s, if op == 57 { 10 } else { op - 49 }))
+    }
+    if op == 43 && a < 4 { return .Some(branch_folds(mut s, a % 2 == 1, a >= 2)) }
+    if op == 40 {
+        if a == 11 { return .Some(branch_newline(mut s)) }
+        if a == 9 || a == 10 || a == 19 { return .Some(edit_branches(mut s, a)) }
+        if a >= 12 && a <= 15 { return .Some(edit_branches(mut s, a - 7)) }
+    }
+    if op != 56 && op != 58 && op != 43 { s.branches = BranchSelection {} }
+    .None
+}
