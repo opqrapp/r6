@@ -1,0 +1,124 @@
+namespace outline
+
+// Document handles only live for the current process. The store translates
+// the parallel opened list to persistent document IDs before saving it.
+@derive(std.Json)
+priv struct SavedGroup { id: u64, tab: u64, tabs: Vec<u64>, preview: Option<u64> }
+
+@derive(std.Json)
+priv struct PaneArchive {
+    parked: Option<Vec<u64>> = .None
+    hidden: Option<Vec<u64>> = .None
+    locations: Option<Vec<PaneLocation>> = .None
+    root: u64
+    active: u64
+    zoom: bool
+    sidebar: u64
+    groups: Vec<SavedGroup>
+    splits: Vec<PaneSplit>
+}
+
+priv fn archive_panes(s: Shell) -> (Vec<u64>, Option<PaneArchive>) {
+    if s.catalog.selected == 0 { return ([], .None) }
+    let opened = Vec.new<u64>()
+    let groups = Vec.new<SavedGroup>()
+    for pane in s.panes {
+        let tabs = Vec.new<u64>()
+        for tab in pane.tabs {
+            tabs.push(tab.id)
+            opened.push(tab.document)
+        }
+        groups.push(SavedGroup { id: pane.id, tab: pane.tab, tabs, preview: .Some(pane.preview) })
+    }
+    let sidebar = if s.sidebar <= 2 || s.sidebar == 6 { s.sidebar }
+                  else if s.pinned { 0u64 } else { 1u64 }
+    let snapshot = PaneArchive {
+        sidebar,
+        root: s.root, active: s.active, zoom: s.zoom, groups, splits: s.splits.clone()
+    }
+    (opened, .Some(move snapshot))
+}
+
+priv fn valid_pane_tree(archive: PaneArchive) -> bool {
+    let count = archive.groups.len()
+    if count == 0 || count > 64 || archive.splits.len() != count - 1 { return false }
+    let leaves = Set.new<u64>()
+    for pane in archive.groups {
+        if pane.id == 0 || !leaves.insert(pane.id) { return false }
+    }
+    if !leaves.contains(archive.active) { return false }
+    let stack: Vec<u64> = [archive.root]
+    let seen = Set.new<u64>()
+    while !stack.is_empty() {
+        let .Some(node) = stack.try_pop() else { return false }
+        if node == 0 || !seen.insert(node) { return false }
+        if leaves.contains(node) { continue }
+        let cut: Option<PaneSplit> = for split in archive.splits {
+            if split.id == node { break .Some(split) }
+        } else { .None }
+        let .Some(split) = cut else { return false }
+        if !(split.ratio > 0.0 && split.ratio < 1.0) { return false }
+        stack.push(split.first)
+        stack.push(split.last)
+    }
+    seen.len() == count + archive.splits.len()
+}
+
+// A zero slot represents a deleted document. Validate every edge and ID
+// before removing its tab so a bad archive cannot displace a working layout.
+priv fn restore_panes(mut s: Shell, opened: Vec<u64>, archive: PaneArchive) -> bool {
+    if opened.is_empty() || opened.len() > 128 || !valid_pane_tree(archive) { return false }
+    let used = Set.new<u64>()
+    let highest = 0u64
+    for split in archive.splits {
+        if !used.insert(split.id) { return false }
+        highest = std.num.max(highest, split.id)
+    }
+    let missing = Vec.new<u64>()
+    let panes = Vec.new<Pane>()
+    let index = 0u64
+    let selected = 0u64
+    for group in archive.groups {
+        if !used.insert(group.id) { return false }
+        highest = std.num.max(highest, group.id)
+        let pane = Pane { id: group.id, tab: group.tab }
+        for id in group.tabs {
+            if id == 0 || !used.insert(id) || index >= opened.len() { return false }
+            highest = std.num.max(highest, id)
+            let document = opened[index]
+            if document == 0 { missing.push(id) }
+            else {
+                let .Some(entry) = entry_index(s.catalog, document) else { return false }
+                if s.catalog.entries[entry].kind != 1 { return false }
+            }
+            pane.tabs.push(Tab { id, document })
+            if group.preview == .Some(id) { pane.preview = id }
+            if group.tab == id { pane.document = document }
+            index += 1
+        }
+        if pane.tab == 0 || !group.tabs.contains(pane.tab) { return false }
+        if pane.id == archive.active { selected = pane.document }
+        panes.push(move pane)
+    }
+    if missing.len() == opened.len() || index != opened.len() || highest > u64.MAX - 512 { return false }
+    s.catalog.selected = selected
+    s.active = archive.active
+    s.root = archive.root
+    s.zoom = archive.zoom
+    if archive.sidebar <= 2 || archive.sidebar == 6 { s.sidebar = archive.sidebar }
+    s.next_id = highest + 1
+    s.panes = move panes
+    s.splits = archive.splits.clone()
+    order_panes(mut s)
+    s.visits.clear()
+    s.closed.clear()
+    s.closed_tabs.clear()
+    for id in missing {
+        let removed = close_tab(mut s, id)
+        assert removed
+    }
+    let active = s.active
+    let _ = focus_pane(mut s, active)
+    assert s.catalog.selected != 0 && tab_count(s) + missing.len() == opened.len()
+    true
+}

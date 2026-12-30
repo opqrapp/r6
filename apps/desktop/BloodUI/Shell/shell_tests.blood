@@ -1,0 +1,124 @@
+namespace outline
+
+priv fn shell_fixture() -> Shell {
+    new_shell(Catalog { workspace: "개인", selected: 2, entries: [
+        Entry { id: 2, parent: 1, name: "오늘 할 일", kind: 1 },
+        Entry { id: 1, parent: 0, name: "기록", kind: 2 },
+        Entry { id: 3, parent: 0, name: "읽을 책", kind: 1 },
+        Entry { id: 4, parent: 1, name: "사진.png", kind: 3 }
+    ] })
+}
+
+test "explorer orders children, protects the catalog during editing and retains pins" {
+    let s = shell_fixture()
+    let visible = listed_entries(s)
+    assert visible.len() == 4 && visible[0].index == 1 && visible[1].depth == 1
+    assert visible[2].index == 3 && visible[3].depth == 0
+    assert shell_command(mut s, 111, 1, 0) && listed_entries(s).len() == 2
+    assert !shell_command(mut s, 111, 2, 0)
+    assert shell_command(mut s, 110, 0, 0)
+    assert shell_command(mut s, 109, 2, 0)
+    assert listed_entries(s).len() == 1 && listed_entries(s)[0].index == 0
+    assert shell_command(mut s, 117, 2, 0) && s.query == "오늘 할 일"
+    s.query = "새 제목"
+    assert shell_command(mut s, 114, 0, 0)
+    assert s.sidebar == 2 && s.field == 0 && document_name(s, 2) == "오늘 할 일"
+    assert shell_command(mut s, 115, 1, 0) && s.target == 1
+    assert shell_frame(s, 780.0, 480.0).field.is_some() && s.catalog.entries.len() == 4
+    assert !shell_command(mut s, 115, 2, 0)
+    assert !shell_command(mut s, 117, 99, 0)
+}
+
+test "a split keeps separate tab identities for the same document through moving and closing" {
+    let s = shell_fixture()
+    let tab = s.panes[0].tab
+    assert shell_command(mut s, 103, 0, 0)
+    let second = s.active
+    let copy = s.panes[1].tab
+    assert s.catalog.selected == 2 && tab != copy
+    assert shell_command(mut s, 100, 3, 0)
+    assert shell_command(mut s, 108, 0, 0) && s.catalog.selected == 2
+    assert shell_command(mut s, 107, 0, 0) && s.catalog.selected == 3
+    assert shell_command(mut s, 127, tab, copy) && s.panes.len() == 1
+    assert s.active == second && s.catalog.selected == 2 && s.splits.is_empty()
+    assert shell_command(mut s, 101, tab, 0) && s.catalog.selected == 2
+    assert shell_command(mut s, 101, copy, 0) && s.catalog.selected == 3
+    assert shell_command(mut s, 101, 0, 0) && s.catalog.selected == 0
+    assert shell_frame(s, 980.0, 620.0).panes.is_empty()
+    assert !shell_command(mut s, 103, 1, 0)
+    assert shell_command(mut s, 100, 2, 0) && s.catalog.selected == 2
+    assert !shell_command(mut s, 100, 4, 0)
+}
+
+test "divider hit testing, compact fallback and zoom use the actual editor bounds" {
+    let s = shell_fixture()
+    assert shell_command(mut s, 103, 0, 0)
+    assert shell_command(mut s, 103, 1, 0)
+    let frame = shell_frame(s, 1100.0, 740.0)
+    assert frame.panes.len() == 3
+    for pane in frame.panes {
+        assert pane.rect.w > 0.0 && pane.rect.h > 0.0
+        assert shell_hit(frame, pane.rect.x + 20.0, pane.rect.y + 20.0).is_none()
+    }
+    let cut = s.splits[0].id
+    let ratio = split_ratio(s, 1100.0, 740.0, cut, 310.0, 140.0)
+    assert ratio > 350 && ratio < 400 && shell_command(mut s, 124, cut, ratio)
+    let resized = shell_frame(s, 1100.0, 740.0)
+    let .Some(hit) = shell_hit(resized, 310.0, 140.0) else { assert false; return }
+    assert hit.op == 124 && hit.a == cut
+    assert shell_command(mut s, 125, 540, 0)
+    assert shell_frame(s, 780.0, 480.0).panes.len() == 1 && s.panes.len() == 3
+    assert shell_command(mut s, 104, 0, 0) && shell_frame(s, 1440.0, 900.0).panes.len() == 1
+    assert shell_command(mut s, 104, 0, 0) && shell_frame(s, 1440.0, 900.0).panes.len() == 3
+}
+
+test "Korean commands, search and service panels produce actionable hits without covering the editor" {
+    let s = shell_fixture()
+    assert shell_command(mut s, 113, 0, 0)
+    s.query = "패널 분할"
+    let .Some(command) = shell_submit(s) else { assert false; return }
+    assert command.op == 103
+    assert shell_command(mut s, 122, 0, 0)
+    let .Some(next) = shell_submit(s) else { assert false; return }
+    assert next.op == 103 && next.a != command.a
+    assert shell_command(mut s, 112, 0, 0)
+    s.results = [s.catalog.entries[2].clone()]
+    let .Some(doc) = shell_submit(s) else { assert false; return }
+    assert doc.op == 100 && doc.a == 3
+    assert shell_command(mut s, 109, 7, 0)
+    s.rows = [PanelRow { title: "댓글", detail: "답글 달기", op: 151, a: 123 }]
+    let frame = shell_frame(s, 1100.0, 740.0)
+    let .Some(hit) = shell_hit(frame, 900.0, 100.0) else { assert false; return }
+    assert hit.op == 151 && hit.a == 123
+    s.field = 151
+    s.prompt = "답글"
+    let prompt = shell_frame(s, 780.0, 480.0)
+    let .Some(field) = prompt.field else { assert false; return }
+    assert field.y + field.h < prompt.panes[0].rect.y
+}
+
+test "tab and split limits leave a usable layout when reached" {
+    let s = shell_fixture()
+    for i in 1..64 { assert shell_command(mut s, 103, i % 2, 0) }
+    assert s.panes.len() == 64 && !shell_command(mut s, 103, 0, 0)
+    for _ in 64..128 { assert shell_command(mut s, 106, 0, 0) }
+    assert tab_count(s) == 128 && !shell_command(mut s, 106, 0, 0)
+    for _ in 1..64 { assert shell_command(mut s, 105, 0, 0) }
+    assert s.panes.len() == 1 && shell_frame(s, 780.0, 480.0).panes.len() == 1
+}
+
+test "presence opens from the palette and coexists with the title bar" {
+    let s = shell_fixture()
+    assert shell_command(mut s, 113, 0, 0)
+    s.query = "열람"
+    let .Some(hit) = shell_submit(s) else { assert false; return }
+    assert hit.op == 109 && hit.a == 17
+    assert shell_command(mut s, hit.op, hit.a, 0)
+    s.rows = [PanelRow { title: "나", detail: "보고 있음" }]
+    let frame = shell_frame(s, 1000.0, 640.0)
+    assert s.sidebar == 17 && s.catalog.selected == 2
+    assert side_count(s) == 1
+    let .Some(account) = shell_hit(frame, 978.0, 20.0) else { assert false; return }
+    assert account.op == 284
+    assert shell_command(mut s, 109, 17, 0) && s.sidebar == 0
+}

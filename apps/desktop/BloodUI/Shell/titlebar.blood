@@ -1,0 +1,70 @@
+namespace outline
+
+priv fn pane_button(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f64, on: bool) {
+    let rect = hit.rect
+    let hover = over_control(f, rect)
+    if hover { fill_shell(mut f, inset_box(rect, 1.0), control_wash(f), 5.0) }
+    let color = if on { ACCENT } else if hover { INK } else { SECONDARY }
+    symbol(mut f, rect, icon, size, color)
+    part(mut f, hit, label, if hit.op == 110 || hit.op == 590 { SWITCH } else { BUTTON }, on, true)
+}
+
+// The native traffic lights and the account control stay at the window edges.
+// The middle of the title bar is shared by the upper row of pane tab strips.
+priv fn toolbar(mut f: ShellFrame, s: Shell, width: f64, body: Box) -> Box {
+    let end = body.x + body.w
+    fill_shell(mut f, area(0.0, 0.0, width, 40.0), SIDEBAR, 0.0)
+    fill_shell(mut f, area(body.x, 0.0, body.w, 39.0), FOOTER, 0.0)
+    fill_shell(mut f, area(body.x, 39.0, body.w, 1.0), BORDER, 0.0)
+    if body.x > 0.0 { fill_shell(mut f, area(body.x - 0.5, 0.0, 1.0, 40.0), BORDER, 0.0) }
+    if end < width { fill_shell(mut f, area(end - 0.5, 0.0, 1.0, 40.0), BORDER, 0.0) }
+    let more = end - if end < width { 36.0 } else { 71.0 }
+    let list = more - if s.catalog.synced { 65.0 } else { 35.0 }
+    pane_button(mut f, Hit { rect: area(list, 7.0, 26.0, 26.0), op: 120 }, "chevron.down", "열린 탭", 14.0, false)
+    fill_shell(mut f, area(list + 30.0, 12.5, 1.0, 15.0), BORDER, 0.0)
+    if s.catalog.synced {
+        let share = Hit { rect: area(more - 30.0, 7.0, 26.0, 26.0), op: 109, a: 8 }
+        pane_button(mut f, share, "person.2", "공유", 17.0, false)
+    }
+    pane_button(mut f, Hit { rect: area(more, 7.0, 26.0, 26.0), op: 119 }, "ellipsis", "더 보기", 13.0, false)
+    let account = Hit { rect: area(width - 39.0, 3.0, 34.0, 34.0), op: 284 }
+    let icon = inset_box(account.rect, 5.0)
+    if s.account_menu != 0 || over_control(f, account.rect) {
+        fill_shell(mut f, inset_box(icon, -3.25), SECONDARY, 15.25)
+        fill_shell(mut f, inset_box(icon, -1.75), if end < width { SIDEBAR } else { FOOTER }, 13.75)
+    }
+    if s.catalog.account.is_empty() { symbol(mut f, icon, "person.crop.circle", 24.0, SECONDARY) }
+    else { account_badge(mut f, s.catalog.badge, icon) }
+    part(mut f, account, "계정 메뉴", BUTTON, false, true)
+    let start = if body.x == 0.0 { 88.0 } else { body.x }
+    area(start, 0.0, std.f64.max(0.0, list - 6.0 - start), 40.0)
+}
+
+priv fn title_strip(tabs: Box, column: Box) -> Box {
+    let start = std.f64.max(tabs.x, column.x)
+    let end = std.f64.min(tabs.x + tabs.w, column.x + column.w)
+    area(start, tabs.y, std.f64.max(end - start, 0.0), tabs.h)
+}
+
+priv fn use_title_strips(s: Shell, geometry: Vec<PaneRect>, body: Box, tabs: Box) -> bool {
+    for node in geometry {
+        if node.rect.y != body.y || node.divider.is_some() { continue }
+        let .Some(index) = pane_index(s, node.id) else { return false }
+        let minimum = if s.panes[index].tabs.len() > 1 { 282.0 } else { 197.0 }
+        if title_strip(tabs, node.rect).w < minimum { return false }
+    }
+    true
+}
+
+priv fn tab_buttons(mut f: ShellFrame, pane: u64, strip: Box) {
+    let x = strip.x + strip.w - 82.0
+    let y = strip.y + (strip.h - 26.0) * 0.5
+    if !f.gallery {
+        let right = Hit { rect: area(x, y, 26.0, 26.0), op: 103, b: pane }
+        let down = Hit { rect: area(x + 26.0, y, 26.0, 26.0), op: 103, a: 1, b: pane }
+        pane_button(mut f, right, "rectangle.split.2x1", "오른쪽으로 분할", 17.0, false)
+        pane_button(mut f, down, "rectangle.split.1x2", "아래로 분할", 17.0, false)
+    }
+    let plus = Hit { rect: area(x + 52.0, y, 26.0, 26.0), op: 106, a: pane, b: 1 }
+    pane_button(mut f, plus, "plus", "새 문서", 13.0, false)
+}

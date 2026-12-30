@@ -1,0 +1,121 @@
+namespace outline
+
+test "title bar shares a single strip with its tab, pane tools and account button" {
+    let s = shell_fixture()
+    s.catalog.entries[0].heading = "디자인 회의"
+    let frame = shell_frame(s, 1120.0, 744.0)
+    assert frame.strips.len() == 1 && frame.panes.len() == 1
+    let body = frame.panes[0].rect
+    assert body.x == 0.0 && body.y == 68.0 && body.w == 888.0 && body.h == 647.0
+    let strip = frame.strips[0].rect
+    assert strip.x == 88.0 && strip.y == 0.0 && strip.w == 723.0 && strip.h == 40.0
+    assert shell_hit(frame, 89.0, 20.0).is_none()
+    let .Some(tab) = shell_hit(frame, 100.0, 20.0) else { assert false; return }
+    assert tab.op == 126 && tab.rect.x == 92.0 && tab.rect.y == 3.0 && tab.rect.w == 166.0
+    let .Some(close) = shell_hit(frame, 246.0, 20.0) else { assert false; return }
+    assert close.op == 101 && close.a == tab.a
+    let .Some(plus) = shell_hit(frame, 794.0, 20.0) else { assert false; return }
+    assert plus.op == 106 && plus.a == 1 && plus.b == 1
+    let .Some(star) = shell_hit(frame, 844.0, 56.0) else { assert false; return }
+    assert star.op == 110 && star.a == 2
+    let .Some(completed) = shell_hit(frame, 870.0, 56.0) else { assert false; return }
+    assert completed.op == 590 && completed.b == 1
+    let .Some(account) = shell_hit(frame, 1098.0, 20.0) else { assert false; return }
+    assert account.op == 284
+    let title = for d in frame.draws {
+        if d.text == "디자인 회의" { break d.rect.x == 22.0 && d.size == 13.0 && d.face == 1 }
+    } else { false }
+    assert title
+}
+
+test "title bar keeps three compact tabs in the two-sidebar search layout" {
+    let s = shell_fixture()
+    assert move_icon(mut s, 3, true, 0)
+    assert open_tab(mut s, 3, 1, false)
+    assert open_tab(mut s, 2, 1, true)
+    assert shell_command(mut s, 112, 0, 0)
+    let frame = shell_frame(s, 1120.0, 744.0)
+    assert frame.strips.len() == 1 && frame.strips[0].rect.w == 579.0
+    let body = frame.panes[0].rect
+    assert body.x == 232.0 && body.w == 656.0 && body.y == 68.0
+    for i in 0..3 {
+        let x = 236.0 + 155.0 * i.to_f64()
+        let .Some(tab) = shell_hit(frame, x + 5.0, 16.0) else { assert false; return }
+        assert tab.op == 126 && tab.rect.x == x && tab.rect.w == 155.0
+        let (dest, before, edge) = drop_target(s, 1120.0, 744.0, x + 1.0, 16.0)
+        assert dest == 1 && before == tab.a && edge == 4
+    }
+}
+
+test "title bar shares its top row across wide splits and yields to local strips when narrow" {
+    let s = shell_fixture()
+    assert split_pane(mut s, 0)
+    let wide = shell_frame(s, 1380.0, 780.0)
+    assert wide.strips.len() == 2 && wide.strips[0].rect.h == 40.0
+    assert wide.strips[0].rect.w == 484.0 && wide.strips[1].rect.x == 577.0
+    assert wide.strips[1].rect.w == 494.0 && wide.panes[1].rect.y == 68.0
+    let small = shell_frame(s, 766.0, 620.0)
+    assert small.strips.len() == 2 && small.strips[0].rect.h == 34.0
+    assert small.strips[1].rect.y == 40.0 && small.panes[0].rect.y == 102.0
+}
+
+test "title bar scrolling reveals overflow without changing the active tab" {
+    let s = shell_fixture()
+    for _ in 0..7 { assert open_tab(mut s, 3, 1, true) }
+    let active = current_tab(s)
+    let frame = shell_frame(s, 1120.0, 744.0)
+    let range = tab_range(s.panes[0], frame.strips[0].rect)
+    assert range.first > 0
+    assert scroll_tabs(mut s, frame.strips[0], 1.0)
+    assert tab_range(s.panes[0], frame.strips[0].rect).first == range.first - 1
+    assert current_tab(s) == active
+}
+
+test "account popup keeps app and appearance actions isolated from editor hits" {
+    let s = shell_fixture()
+    s.account_menu = 1
+    let home = shell_frame(s, 1120.0, 744.0)
+    assert home.parts.len() == 2 && home.parts[0].op == 109 && home.parts[0].a == 6
+    assert home.parts[1].op == 284 && home.parts[1].a == 2
+    assert shell_hit(home, 96.0, 20.0).is_none()
+    s.account_menu = 2
+    let theme = shell_frame(s, 1120.0, 744.0)
+    assert theme.parts.len() == 4 && theme.parts[1].selected
+    for mode in 0..3 {
+        let part = theme.parts[mode + 1]
+        assert part.role == RADIO && part.op == 118 && part.a == 20 + mode
+    }
+}
+
+test "title bar opening a document after splitting reuses its tab in the original pane" {
+    let s = shell_fixture()
+    assert shell_command(mut s, 100, 3, 0)
+    let original = current_tab(s)
+    assert shell_command(mut s, 100, 2, 0)
+    assert shell_command(mut s, 103, 0, 0)
+    let copy = current_tab(s)
+    assert s.active != 1 && tab_count(s) == 3
+    assert shell_command(mut s, 100, 3, 0)
+    assert current_tab(s) == original && s.active == 1 && tab_count(s) == 3
+    assert s.panes[1].tab == copy && s.panes[1].document == 2
+}
+
+test "title bar nested pane limits reserve every column before falling back to compact mode" {
+    let s = shell_fixture()
+    assert split_pane(mut s, 0)
+    let minimum = area(0.0, 40.0, 790.0, 400.0)
+    assert !can_split(s, minimum, 0)
+    assert can_split(s, Box { w: 1100.0, ..minimum }, 0)
+    assert split_pane(mut s, 0)
+    let nodes = split_geometry(s, minimum)
+    assert nodes.len() == 5
+    for item in nodes {
+        if item.divider.is_none() { assert item.rect.w == 260.0 }
+    }
+    assert split_geometry(s, Box { w: 789.0, ..minimum }).len() == 1
+    balance_panes(mut s)
+    let wide = split_geometry(s, Box { w: 1000.0, ..minimum })
+    for item in wide {
+        if item.divider.is_none() { assert item.rect.w == 330.0 }
+    }
+}

@@ -1,0 +1,86 @@
+namespace outline
+
+// Visits are tab IDs, not document IDs. The same text in a different pane
+// remains a separate destination. Stepping skips tabs that no longer exist.
+priv fn remember_visit(mut s: Shell, tab: u64) {
+    if tab == 0 { return }
+    if !s.visits.is_empty() {
+        assert s.visit < s.visits.len()
+        if s.visits[s.visit] == tab { return }
+        s.visits.truncate(s.visit + 1)
+    }
+    if s.visits.len() == 128 { let _ = s.visits.try_remove(0) }
+    s.visits.push(tab)
+    s.visit = s.visits.len() - 1
+}
+
+priv fn visit_index(s: Shell, back: bool) -> Option<u64> {
+    if s.visits.is_empty() { return .None }
+    let i = s.visit
+    let active = pane_index(s, s.active)?
+    while true {
+        if back {
+            if i == 0 { return .None }
+            i -= 1
+        } else {
+            i += 1
+            if i >= s.visits.len() { return .None }
+        }
+        let id = s.visits[i]
+        if id != s.panes[active].tab && tab_location(s, id).is_some() { return .Some(i) }
+    }
+    .None
+}
+
+priv fn step_visit(mut s: Shell, back: bool) -> bool {
+    let .Some(i) = visit_index(s, back) else { return false }
+    let tab = s.visits[i]
+    s.visit = i
+    select_tab(mut s, tab)
+}
+
+priv fn closed_document(mut s: Shell, doc: u64) {
+    if doc == 0 { return }
+    for pane in s.panes {
+        for tab in pane.tabs {
+            if tab.document == doc { return }
+        }
+    }
+    if s.closed.contains(doc) { return }
+    if s.closed.len() == 32 { let _ = s.closed.try_remove(0) }
+    s.closed.push(doc)
+}
+
+priv fn close_group(mut s: Shell, pane: u64) -> bool {
+    let .Some(i) = pane_index(s, pane) else { return false }
+    let tabs = s.panes[i].tabs.clone()
+    let active = s.panes[i].document
+    if !close_pane(mut s, pane) { return false }
+    for tab in tabs {
+        if tab.document != active { closed_document(mut s, tab.document) }
+    }
+    closed_document(mut s, active)
+    true
+}
+
+priv fn reopen_action(s: Shell) -> Option<PanelRow> {
+    let i = s.closed.len()
+    while i > 0 {
+        i -= 1
+        let id = s.closed[i]
+        if entry_index(s.catalog, id).is_some() {
+            return .Some(PanelRow { title: "닫은 문서 다시 열기", op: 100, a: id })
+        }
+    }
+    .None
+}
+
+priv fn visit_button(mut f: ShellFrame, s: Shell, x: f64, back: bool) {
+    let rect = area(x, 7.0, 28.0, 30.0)
+    let enabled = visit_index(s, back).is_some()
+    let color = if enabled { INK } else { MUTED }
+    if enabled { selection_surface(mut f, rect, false) }
+    symbol(mut f, rect, if back { "chevron.left" } else { "chevron.right" }, 14.0, color)
+    part(mut f, Hit { rect, op: if back { 108 } else { 107 }, a: 1 },
+         if back { "뒤로" } else { "앞으로" }, BUTTON, false, enabled)
+}

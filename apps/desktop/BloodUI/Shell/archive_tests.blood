@@ -1,0 +1,46 @@
+namespace outline
+
+test "restoring pane layout remaps each tab, including duplicates, to current catalog handles" {
+    let s = shell_fixture()
+    assert shell_command(mut s, 103, 0, 0)
+    assert shell_command(mut s, 100, 3, 0)
+    assert shell_command(mut s, 103, 1, 0)
+    assert shell_command(mut s, 104, 0, 0)
+    let split = s.splits[0].id
+    assert shell_command(mut s, 124, split, 660)
+    let (opened, archive) = archive_panes(s)
+    assert opened == [2, 2, 3, 3]
+    let .Some(state) = archive else { assert false; return }
+    let .Ok(saved) = try std.json.decode<PaneArchive>(std.json.encode(state)) else { assert false; return }
+    let restored = shell_fixture()
+    restored.catalog.entries[0].id = 12
+    restored.catalog.entries[2].id = 13
+    assert restore_panes(mut restored, [12, 12, 13, 13], saved)
+    assert restored.panes.len() == 3 && restored.catalog.selected == 13 && restored.zoom
+    assert restored.panes[0].document == 12 && restored.splits[0].ratio == 0.66
+    assert shell_command(mut restored, 104, 0, 0)
+    assert shell_frame(restored, 1400.0, 960.0).panes.len() == 3
+    assert shell_command(mut restored, 106, 0, 0) && tab_count(restored) == 5
+}
+
+test "a removed document, cyclic divider or reused tab ID cannot displace the fallback document" {
+    let s = shell_fixture()
+    assert shell_command(mut s, 103, 1, 0)
+    assert shell_command(mut s, 100, 3, 0)
+    let (opened, archive) = archive_panes(s)
+    let .Some(state) = archive else { assert false; return }
+    let restored = shell_fixture()
+    assert !restore_panes(mut restored, [2, 2], state)
+    assert !restore_panes(mut restored, [2, 2, 999], state)
+    assert !restore_panes(mut restored, [2, 2, 1], state)
+    let bad = state.clone()
+    bad.splits[0].last = bad.root
+    assert !restore_panes(mut restored, opened, bad)
+    bad = state.clone()
+    bad.groups[1].tabs[0] = state.groups[0].tabs[0]
+    assert !restore_panes(mut restored, opened, bad)
+    bad = state.clone()
+    bad.groups[1].tab = 99
+    assert !restore_panes(mut restored, opened, bad)
+    assert restored.catalog.selected == 2 && restored.panes.len() == 1 && tab_count(restored) == 1
+}

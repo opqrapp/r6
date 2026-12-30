@@ -1,0 +1,332 @@
+namespace outline
+
+@derive(std.Json)
+priv struct Entry {
+    id: u64, parent: u64, kind: u64, name: str, heading: str = ""
+    draft: bool = false
+    personal: bool = false
+}
+
+@derive(std.Json)
+priv struct Catalog {
+    workspace: str, selected: u64, entries: Vec<Entry>
+    activeSpace: u64 = 0, spaces: Vec<ExplorerSpace> = []
+    synced: bool = false, account: str = "", badge: AccountBadge = AccountBadge {}
+}
+
+@derive(std.Json)
+priv struct PanelRow {
+    title: str
+    detail: str = ""
+    op: u64 = 0
+    a: u64 = 0
+    b: u64 = 0
+    branch: u64 = 0
+    excerpt: FindExcerpt = FindExcerpt {}
+}
+
+priv struct Shell {
+    file: bool = false
+    save: SaveIndicator = SaveIndicator {}
+    gallery: Gallery = Gallery {}
+    palette: PaletteState = PaletteState {}
+    menu: PaneMenu = PaneMenu {}
+    account_menu: u64 = 0
+    account_key: str = ""
+    account_draft: str = ""
+    account_error: str = ""
+    settings_hint_width: f64 = 16.0
+    mode_hint_width: f64 = 48.0
+    format: FormatState = FormatState {}
+    tab_titles: Map<u64, TabTitle> = Map.new<u64, TabTitle>()
+    unread_count: u64 = 0
+    invitation_count: u64 = 0
+    untitled: bool = false
+    replacements: Replacements = default_replacements()
+    rule_draft: Replacements = default_replacements()
+    rule_part: u64 = 0
+    rule_source: str = ""
+    path: Vec<PanelRow> = []
+    catalog: Catalog
+    spaceTree: SpaceTree = SpaceTree {}
+    panes: Vec<Pane>
+    active: u64 = 1
+    root: u64 = 1
+    splits: Vec<PaneSplit> = []
+    next_id: u64 = 2
+    visit: u64 = 0
+    visits: Vec<u64> = []
+    closed: Vec<u64> = []
+    closed_tabs: Vec<ClosedTab> = []
+    zoom: bool = false
+    sidebar: u64 = 1
+    folded_settings: Vec<u64> = []
+    dock: DockLayout = DockLayout {}
+    hidden_columns: u64 = 0
+    last_tool: u64 = 1
+    dock_offsets: Vec<u64> = [0, 0, 0, 0, 0, 0, 0]
+    inbox: Vec<PanelRow> = []
+    organizations: Vec<PanelRow> = []
+    tab_hint: Option<Box> = .None
+    pane_hint: Option<PaneHint> = .None
+    preview: Option<Box> = .None
+    previous: u64 = 1
+    left: bool = false
+    pinned: bool = false
+    explorer_offset: u64 = 0
+    files: ExplorerSelection = ExplorerSelection {}
+    side_width: f64 = 232.0
+    offset: u64 = 0
+    cursor: u64 = 0
+    drafts: Vec<NameDraft> = []
+    favorites: Vec<u64> = []
+    pins: Vec<PanelRow> = []
+    transfer_row: u64 = 0
+    choices: Vec<PanelRow> = []
+    choice_owner: u64 = 0
+    completed_off: bool = false
+    completed_empty: bool = false
+    collapsed: Vec<u64> = []
+    rows: Vec<PanelRow> = []
+    results: Vec<Entry> = []
+    find: SearchState = SearchState {}
+    attachment_form: Option<AttachmentForm> = .None
+    attachment_drafts: Vec<AttachmentForm> = []
+    field: u64 = 0
+    target: u64 = 0
+    query: str = ""
+    prompt: str = ""
+    message: str = ""
+    name_error: str = ""
+    night: bool = false
+    theme: Theme = Theme {}
+    held: Option<Part> = .None
+    controls: FocusScope = FocusScope {}
+    pointer: ControlPointer = ControlPointer {}
+    font: f64 = 18.0
+    family: str = ""
+    motion: bool = true
+    system_scroll: bool = false
+    recording: bool = false
+    key_paused: bool = false
+    key_row: u64 = 0
+    key_revision: u64 = 0
+    cap_widths: Map<str, f64> = Map.new<str, f64>()
+    key_items: Vec<ShortcutItem> = []
+    key_results: Vec<u64> = []
+    key_selected: bool = false
+    key_precedence: bool = false
+    key_filter: str = ""
+    key_mode: u64 = 0
+    key_draft: Option<ShortcutChange> = .None
+    key_hint: str = ""
+    bindings: Vec<KeyBinding> = []
+    key_context: KeyContext = KeyContext {}
+    waiting_key: Option<WaitingKey> = .None
+    record_chord: bool = false
+    prefix: str = ""
+    prefix_mods: u64 = 0
+}
+
+priv fn entry_index(catalog: Catalog, id: u64) -> Option<u64> {
+    for i in 0..catalog.entries.len() {
+        if catalog.entries[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn document_name(shell: Shell, id: u64) -> str {
+    let .Some(i) = entry_index(shell.catalog, id) else { return "" }
+    shell.catalog.entries[i].name.clone()
+}
+
+priv fn new_shell(move catalog: Catalog) -> Shell {
+    let selected = catalog.selected
+    let shell = Shell { catalog, panes: [Pane { id: 1 }] }
+    shell.catalog.selected = 0
+    initial_folders(mut shell, selected)
+    if selected != 0 { let _ = open_tab(mut shell, selected, 1, false) }
+    shell
+}
+
+priv fn toggle_id(mut ids: Vec<u64>, id: u64) {
+    for i in 0..ids.len() {
+        if ids[i] == id {
+            let _ = ids.try_remove(i)
+            return
+        }
+    }
+    ids.push(id)
+}
+
+priv fn dismiss_field(mut shell: Shell) {
+    if shell.field == 0 { return }
+    if shell.field == 112 {
+        shell.find.selection = shell.cursor
+        shell.find.peek = .None
+        shell.find.step = 0
+        shell.find.commit = false
+    }
+    if shell.field < 140 { shell.sidebar = shell.previous }
+    shell.name_error = ""
+    shell.attachment_form = .None
+    shell.format.link = .None
+    shell.field = 0
+    shell.rule_source = ""
+    shell.rule_part = 0
+    shell.target = 0
+    shell.query = ""
+    shell.prompt = ""
+    shell.cursor = 0
+    shell.offset = 0
+}
+
+priv fn show_field(mut shell: Shell, op: u64, id: u64) -> bool {
+    let name = ""
+    if op == 117 {
+        name = document_name(shell, id)
+        if name.is_empty() { return false }
+    }
+    if (op == 115 || op == 116) && id != 0 {
+        let .Some(i) = entry_index(shell.catalog, id) else { return false }
+        if shell.catalog.entries[i].kind != 2 { return false }
+    }
+    if op >= 115 && overlay_mode(shell) { leave_modal(mut shell) }
+    blur_field(mut shell)
+    shell.previous = shell.sidebar
+    if op >= 115 {
+        reveal_parent(mut shell, id)
+        if draft_index(shell, op, id) is .Some(i) {
+            let .Some(draft) = shell.drafts.try_remove(i) else { return false }
+            name = draft.name.clone()
+        }
+    }
+    shell.cursor = 0
+    shell.offset = 0
+    if op == 112 {
+        focus_tool(mut shell, 3)
+        shell.cursor = shell.find.selection
+        shell.dock_offsets[3] = 0
+        name = shell.find.options.term.clone()
+    }
+    else if op == 113 { shell.sidebar = 11 }
+    else if !tool_visible(shell, 1) { shell.sidebar = 1 }
+    shell.field = op
+    shell.target = id
+    shell.query = move name
+    true
+}
+
+priv fn change_setting(mut shell: Shell, key: u64) -> bool {
+    match key {
+        1 => toggle_writing(mut shell)
+        2 => shell.font = std.f64.max(12.0, shell.font - 1.0)
+        3 => shell.font = std.f64.min(24.0, shell.font + 1.0)
+        4 => shell.motion = !shell.motion
+        5 => shell.system_scroll = !shell.system_scroll
+        6 => shell.left = !shell.left
+        7 => return toggle_pin(mut shell)
+        _ => return false
+    }
+    true
+}
+
+// Menu, palette and pointer actions share one command stream. Creation and
+// rename only request an inline field. The owner validates and commits it.
+priv fn shell_command(mut shell: Shell, op: u64, a: u64, b: u64) -> bool {
+    cancel_chord(mut shell)
+    if op == 133 && b == 1 { return change_condition(mut shell, a) }
+    if op >= 130 && op <= 135 {
+        let ok = key_command(mut shell, op, a)
+        if ok && op == 131 && b == 1 {
+            shell.record_chord = true
+            shell.key_hint = "첫 번째 키를 누르세요 · Esc 취소"
+        }
+        return ok
+    }
+    if shell.recording && op != 123 { shell.recording = false; shell.key_hint = "" }
+    let current = shell.catalog.selected
+    let active = shell.active
+    match op {
+        100 => open_tab(mut shell, a, if b == 0 { active } else { b }, false)
+        101 => close_tab(mut shell, a)
+        102 => focus_pane(mut shell, a)
+        103 => split_pane(mut shell, a)
+        104 => {
+            if shell.panes.len() < 2 { return false }
+            shell.zoom = !shell.zoom
+            true
+        }
+        105 => close_group(mut shell, if a == 0 { active } else { a })
+        106 => open_tab(mut shell, current, active, true)
+        107 | 108 => {
+            if a == 1 { return step_visit(mut shell, op == 108) }
+            cycle_tab(mut shell, op == 108)
+        }
+        109 => {
+            // The Settings command always reveals and refocuses the panel.
+            // The gear in the rail has an explicit close action.
+            let action = if a == 6 && b == 0 { 1u64 } else { b }
+            toggle_tool(mut shell, a, action)
+        }
+        110 | 111 => {
+            let id = if a == 0 { current } else { a }
+            let .Some(i) = entry_index(shell.catalog, id) else { return false }
+            let kind = shell.catalog.entries[i].kind
+            if op == 110 && kind == 1 { toggle_id(mut shell.favorites, id); return true }
+            if op == 111 && kind == 2 { toggle_id(mut shell.collapsed, id); return true }
+            false
+        }
+        112 | 113 | 115 | 116 | 117 => show_field(mut shell, op, a)
+        114 => {
+            if overlay_mode(shell) && (b == 1 || shell.field == 0) { leave_modal(mut shell) }
+            else if shell.field == 112 { return end_search_tool(mut shell) }
+            else { dismiss_field(mut shell) }
+            true
+        }
+        118 => {
+            if a >= 30 && a <= 32 {
+                toggle_id(mut shell.folded_settings, a)
+                return true
+            }
+            if a >= 20 && a <= 22 { choose_theme(mut shell, a - 20); return true }
+            if a >= 8 { return replacement_setting(mut shell, a, b) }
+            change_setting(mut shell, a)
+        }
+        119 => show_more_menu(mut shell, .None)
+        120 => show_open_tabs(mut shell)
+        121 | 122 => {
+            let count = if shell.sidebar == 3 { side_count(shell) } else { shell_choices(shell).len() }
+            if count == 0 { return false }
+            if overlay_mode(shell) {
+                if op == 121 { shell.cursor -= std.num.min(1, shell.cursor) }
+                else { shell.cursor = std.num.min(count - 1, shell.cursor + 1) }
+                reveal_command(mut shell, 9)
+                return true
+            }
+            shell.offset = 0
+            if op == 121 { shell.cursor = if shell.cursor == 0 { count - 1 } else { shell.cursor - 1 } }
+            else { shell.cursor = (shell.cursor + 1) % count }
+            true
+        }
+        123 => {
+            let step = std.num.clamp(b, 1u64, 100u64)
+            if a == 2 { shell.explorer_offset -= std.num.min(shell.explorer_offset, step) }
+            else if a == 3 { shell.explorer_offset = std.num.min(shell.explorer_offset + step, space_tree_count(shell)) }
+            else if a == 0 { shell.offset -= std.num.min(shell.offset, step) }
+            else { shell.offset = std.num.min(shell.offset + step, side_count(shell)) }
+            true
+        }
+        124 => resize_split(mut shell, a, b)
+        125 => {
+            let width = std.f64.clamp(a.to_f64(), 180.0, 400.0)
+            if b == 1 { shell.dock.other.width = width }
+            else { shell.side_width = width; shell.dock.main.width = width }
+            true
+        }
+        126 => select_tab(mut shell, a)
+        127 => move_tab(mut shell, a, b)
+        129 => font_setting(mut shell, 18.0, "")
+        _ => false
+    }
+}

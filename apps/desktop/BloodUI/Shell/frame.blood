@@ -1,0 +1,102 @@
+namespace outline
+
+@derive(Copy)
+priv struct Hit { rect: Box, op: u64, a: u64 = 0, b: u64 = 0 }
+
+@derive(Copy)
+priv struct Viewport { id: u64, tab: u64, document: u64, rect: Box }
+
+priv struct ShellFrame {
+    group: u64 = 1
+    gallery: bool = false
+    parts: Vec<Part> = []
+    pointer: ControlPointer = ControlPointer {}
+    peek: Option<Box> = .None
+    draws: Vec<Draw> = []
+    hits: Vec<Hit> = []
+    panes: Vec<Viewport> = []
+    strips: Vec<Hit> = []
+    name_counts: Map<str, u64> = Map.new<str, u64>()
+    field: Option<Box> = .None
+    side: Option<Box> = .None
+    explorer: Option<Box> = .None
+    entries: Vec<Hit> = []
+    tools: Vec<Hit> = []
+}
+
+priv fn within(rect: Box, x: f64, y: f64) -> bool {
+    x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h
+}
+
+priv fn shell_hit(frame: ShellFrame, x: f64, y: f64) -> Option<Hit> {
+    let i = frame.hits.len()
+    while i > 0 {
+        i -= 1
+        if within(frame.hits[i].rect, x, y) { return .Some(frame.hits[i]) }
+    }
+    .None
+}
+
+priv fn rail(mut f: ShellFrame, s: Shell, width: f64, y: f64) {
+    let save = dock_buttons(mut f, s, width, y)
+    if s.waiting_key is .Some(key) {
+        let prefix = stroke_label(key.key, key.mods)
+        caption(mut f, save, "$prefix 입력됨   ·   다음 키를 누르세요   ·   Esc 취소", 11.0, ACCENT, true, false)
+    } else {
+        caption(mut f, save, s.message, 11.0, SECONDARY, false, false)
+    }
+}
+
+priv fn prompt_bar(mut f: ShellFrame, s: Shell, width: f64) {
+    fill_shell(mut f, area(0.0, 40.0, width, 88.0), FOOTER, 0.0)
+    caption(mut f, area(22.0, 44.0, width - 44.0, 24.0), s.prompt, 13.0, INK, true, false)
+    field_box(mut f, area(20.0, 74.0, width - 180.0, 36.0))
+    tool(mut f, area(width - 147.0, 76.0, 58.0, 32.0), "취소", 114, 0, false)
+    tool(mut f, area(width - 82.0, 76.0, 62.0, 32.0), "확인", 128, 0, true)
+    fill_shell(mut f, area(0.0, 127.0, width, 1.0), BORDER, 0.0)
+}
+
+priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
+    let f = ShellFrame { pointer: shell.pointer.clone() }
+    if width < 490.0 || height < 300.0 { return f }
+    if shell.gallery.active {
+        gallery_frame(mut f, shell, width, height)
+        show_focus(mut f, shell.controls)
+        return f
+    }
+    if shell.file {
+        fill_shell(mut f, area(0.0, 0.0, width, height), CANVAS, 0.0)
+        draw_file(mut f, shell, width, height)
+        show_focus(mut f, shell.controls)
+        return f
+    }
+    let body = pane_bounds(shell, width, height)
+    let tabs = toolbar(mut f, shell, width, body)
+    f.group = 2
+    rail(mut f, shell, width, height - 29.0)
+    f.group = 3
+    if shell.field >= 140 && !overlay_mode(shell) && !editing_link(shell) && !editing_account(shell) && shell.attachment_form.is_none() { prompt_bar(mut f, shell, width) }
+    fill_shell(mut f, body, CANVAS, 0.0)
+    draw_stack(mut f, shell, width, body, false)
+    draw_stack(mut f, shell, width, body, true)
+    draw_panes(mut f, shell, body, tabs)
+    if shell.menu.mode != 0 { draw_pane_menu(mut f, shell, width, height); return f }
+    if overlay_mode(shell) { draw_modal(mut f, shell, width, height); return f }
+    if editing_link(shell) {
+        for pane in f.panes {
+            if pane.id != shell.active { continue }
+            let rect = pane.rect
+            draw_link(mut f, shell, rect)
+            return f
+        }
+    }
+    if shell.attachment_form.is_some() {
+        f.parts.clear()
+        f.group = 4
+        draw_attachment_form(mut f, shell, body)
+    }
+    if shell.account_menu != 0 { draw_account(mut f, shell, width) }
+    else { show_focus(mut f, shell.controls) }
+    if shell.preview is .Some(rect) { draw_dock_preview(mut f, rect) }
+    f
+}

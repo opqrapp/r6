@@ -1,0 +1,34 @@
+namespace outline
+
+@derive(Copy)
+priv struct SaveIndicator {
+    visible: bool = true
+    writable: bool = true
+    failed: bool = false
+    dirty: bool = false
+    draft: bool = false
+}
+
+priv fn save_indicator(app: Editor) -> SaveIndicator {
+    let .Some(i) = selected_index(app) else { return SaveIndicator { visible: false } }
+    let doc: view Buffer = app.docs[i]
+    let entry = entry_index(app.shell.catalog, doc.id)
+    let draft = if entry is .Some(j) { app.shell.catalog.entries[j].draft } else { false }
+    SaveIndicator { writable: app.writable && !app.locked, failed: doc.save_failed || doc.conflict,
+                    dirty: pending(doc), draft }
+}
+
+priv fn save_button(mut f: ShellFrame, state: SaveIndicator, rect: Box) {
+    if !state.visible { return }
+    let title = if state.failed { "저장 실패 · 다시 시도" }
+                else if !state.writable { "보기 전용" }
+                else if state.dirty { "저장 대기 중 · 지금 저장" }
+                else if state.draft { "초안 자동 저장됨 · 지금 저장" }
+                else { "이 Mac에 저장됨 · 지금 저장" }
+    let icon = if state.failed { "exclamationmark.circle" }
+               else if state.writable { "internaldrive" } else { "lock" }
+    let red = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
+    let color = if state.failed { red } else if over_control(f, rect) { INK } else { SECONDARY }
+    symbol(mut f, rect, icon, 16.0, color)
+    part(mut f, Hit { rect, op: 140 }, title, BUTTON, false, state.writable)
+}
