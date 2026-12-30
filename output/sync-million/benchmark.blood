@@ -1,0 +1,85 @@
+namespace outline
+
+priv extern service SyncBench {
+    fn record(text: [u8]) = "r6_sync_stage"
+}
+
+priv fn bench_broadcast(path: str)
+    needs { SQLite, RankEntropy, Workers, Disk, ServerFixture, SyncBench } fails { Issue } {
+    let f = fixture_new()?
+    defer fixture_cleanup(f)
+    let a = open_package(path, false, false)?
+    defer close_package(a)
+    let owner = fixture_seed(f, f.token, a.id, "A")?
+    fixture_start(mut f)?
+    let api = AccountAPI { server: f.server.clone(), user: owner.user.clone(), token: f.token.clone() }
+    let binding = SyncBinding { server: f.server.clone(), workspace: a.id.clone() }
+    let b = fixture_store(f, "B", true)?
+    defer close_package(b)
+    fixture_connect(mut b, binding, false)?
+    let id = db_entries(a.db)?[0].id.clone()
+    assert sync_row_count(a.db, id)? == 1000000
+    SyncBench.record("setup")
+    fixture_connect(mut a, binding, true)?
+    let n = db_one(a.db, "SELECT count(*) FROM sync_outbox", [])?.number(0)?
+    SyncBench.record(std.bytes.of_str("queue-$n"))
+    fixture_sync(a, api, true)?
+    assert pending_sync(a.db)?.is_none() && sync_cursor(a.db)? == n
+    SyncBench.record("upload")
+    fixture_sync(b, api, false)?
+    assert sync_cursor(b.db)? == n
+    SyncBench.record("download")
+    let sizes = db_one(b.db, "SELECT count(*),sum(parent_id IS NOT NULL),sum(content LIKE '%\"marks\":1%') FROM rows", [])?
+    assert sizes.number(0)? == 1000000 && sizes.number(1)? == 100 && sizes.number(2)? == 100000
+    let before = db_one(b.db, "SELECT id FROM rows WHERE document_id=? AND parent_id IS NULL ORDER BY rank DESC LIMIT 1", [.Some(id.clone())])?.string(0)?
+    let row = workspace_text("원격 동기화")
+    row.id = before.clone()
+    row.content[0].marks = .Some(1)
+    SyncBench.record("verify")
+    let revision = db_revision(b.db, id)?
+    let _ = db_save(b, SaveRequest { id: id.clone(), revision, rows: [row.clone()], partial: true })?
+    fixture_sync(b, api, true)?
+    fixture_sync(a, api, false)?
+    SyncBench.record("edit-and-sync")
+    assert sync_cursor(a.db)? == n + 1 && sync_cursor(b.db)? == n + 1
+    let sql = "SELECT content FROM rows WHERE id=?"
+    assert db_one(a.db, sql, [.Some(before.clone())])?.string(0)? == std.json.encode(row.content)
+    let edge = "SELECT rank FROM rows WHERE document_id=? AND parent_id IS NULL ORDER BY rank DESC LIMIT 1 OFFSET 1"
+    let bounds = RootWindow { left: db_one(a.db, edge, [.Some(id.clone())])?.string(0)? }
+    let child = workspace_text("서식 자식")
+    child.depth = 1
+    child.content[0].marks = .Some(1)
+    let request = SaveRequest { id: id.clone(), revision: db_revision(a.db, id)?, window: .Some(bounds),
+                                rows: [row.clone(),child.clone()] }
+    SyncBench.record("check-edit")
+    request.revision = db_save(a, request)?
+    fixture_sync(a, api, true)?
+    fixture_sync(b, api, false)?
+    SyncBench.record("insert-and-sync")
+    let remote = db_one(b.db, "SELECT parent_id,content FROM rows WHERE id=?", [.Some(child.id.clone())])?
+    assert remote.string(0)? == before && remote.string(1)? == std.json.encode(child.content)
+    request.rows.truncate(1)
+    let _ = db_save(a, request)?
+    fixture_sync(a, api, true)?
+    fixture_sync(b, api, false)?
+    SyncBench.record("delete-and-sync")
+    assert db_query(b.db, sql, [.Some(child.id.clone())])?.is_empty()
+    assert sync_cursor(a.db)? == n + 3 && sync_cursor(b.db)? == n + 3
+    for db in [a.db, b.db] {
+        assert sync_row_count(db, id)? == 1000000
+        assert db_one(db, "SELECT n FROM sync_row_counts WHERE document=?", [.Some(id.clone())])?.number(0)? == 1000000
+    }
+    SyncBench.record("verified")
+}
+
+@export("r6_sync_million")
+pub fn sync_million(bytes: [u8]) -> bool {
+    provide { SQLite, RankEntropy, Workers, Disk, ServerFixture, SyncBench } {
+        let .Ok(path) = try std.text.from_utf8_slice(bytes) else { return false }
+        if (try bench_broadcast(path)) is .Err(issue) {
+            SyncBench.record(std.bytes.of_str(issue.message))
+            return false
+        }
+        true
+    }
+}

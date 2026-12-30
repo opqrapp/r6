@@ -76,6 +76,8 @@ priv fn backend_modify(mut b: Backend, operation: u64, handle: u64, target: u64,
         if personal {
             if b.documents.get_view(handle) is .Some(doc) && doc.revision != original.revision { fail revision_conflict() }
             let revision = update_personal(space, original.id, name, parent)?
+            let _ = b.parked.remove(handle)
+            let _ = b.retained.remove(handle)
             if b.documents.remove(handle) is .Some(doc) {
                 doc.revision = revision
                 b.documents.insert(handle, move doc)

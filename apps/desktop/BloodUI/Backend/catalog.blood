@@ -139,7 +139,7 @@ priv fn repository_for(space: Workspace, item: WorkspaceEntry) -> Workspace fail
     space.clone()
 }
 
-priv fn backend_open_document(mut b: Backend, handle: u64, reload: bool) -> str needs { Disk, SQLite } fails { Issue } {
+priv fn backend_open_document(mut b: Backend, handle: u64, reload: bool, allow_section: bool = false) -> str needs { Disk, SQLite } fails { Issue } {
     let space = b.spaces[space_index(b, space_for(b, handle))?].clone()
     if space.key != b.active && !b.documents.contains(handle) { fail invalid_entry() }
     let item = backend_entry(b, space, handle)?
@@ -147,14 +147,21 @@ priv fn backend_open_document(mut b: Backend, handle: u64, reload: bool) -> str 
     if !reload && space.key == b.active && b.documents.get_view(handle) is .Some(existing) {
         if existing.revision != item.revision { fail revision_conflict() }
         b.selected = handle
-        return document_body(existing)
+        let body = document_body(existing)
+        if allow_section && existing.window.is_some() { return "section\n$body" }
+        return body
     }
     let store = repository_for(space, item)?
-    let document = desktop_document(db_rows(store.db, item.id)?, item.revision)?
+    let document = if allow_section {
+        open_workspace_editor(store.db, item.id, item.revision)?
+    } else { desktop_document_from_db(store.db, item.id, item.revision)? }
+    let section = document.window.is_some()
     let data = document_body(document)
+    if data.is_empty() || data.len() > 268435448 { fail bad_document() }
     let version = issue_id(mut b)
     b.versions.insert(handle, version)
     b.documents.insert(handle, move document)
     if space.key == b.active { b.selected = handle }
+    if section { return "section\n$data" }
     data
 }

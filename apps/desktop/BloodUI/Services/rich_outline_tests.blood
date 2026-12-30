@@ -73,3 +73,14 @@ test "outline copies retain Unicode and IDs at chunk boundaries through independ
         }
     }
 }
+
+test "rich row validation is independent of field order and preserves code block newlines" {
+    let s = r#"{"rows":[{"id":7,"parent":0,"text":"글"}],"formatting":{"7":[{"range":[0,1],"style":{"marks":1}}]},"version":3}"#
+    let .Some(input) = document_input(s) else { assert false; return }
+    assert input.saved.runs.contains(7)
+    assert stored_document(s.replace("\"parent\":0", "\"parent\":9")).is_none()
+    let tree = Tree { rows: [Row { id: 7, depth: 0, text: "가\u{2028}나", style: CODE_STYLE }], next_id: 8 }
+    let data = save_document(tree, input.saved.runs)
+    let .Some((again, _)) = stored_document(data) else { assert false; return }
+    assert again.rows[0].text == tree.rows[0].text && again.rows[0].style == CODE_STYLE
+}

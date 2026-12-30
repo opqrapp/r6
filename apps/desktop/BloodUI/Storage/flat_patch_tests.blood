@@ -1,0 +1,52 @@
+namespace outline
+
+priv fn exercise_flat_patch() needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let space = open_package("$temp/patch.r6workspace", true, false)?
+    defer close_package(space)
+    let rows = Vec.with_capacity<WorkspaceRow>(260)
+    for i in 0..256 { rows.push(workspace_text("열 $i")) }
+    rows[127].content[0].text = .Some("반복")
+    rows[128].content[0].text = .Some("반복")
+    rows[129].content[0].text = .Some("줄\t따옴표\"")
+    rows[255].content[0].marks = .Some(3)
+    let entry = create_entry(space, "document", "순서", .None, rows, .None)?
+    let request = SaveRequest { id: entry.id.clone(), revision: 1, rows: rows.clone() }
+    assert db_save(space, request)? == 1
+    for index in [0u64, 128, 256] {
+        let row = workspace_text("새 행")
+        row.content[0].marks = .Some(4)
+        if (try request.rows.insert(index, move row)) is .Err(_) { fail invalid_rows() }
+        assert flat_patch(space.db, entry.id, request.rows)?.is_some()
+        assert db_save(space, request)? == request.revision + 1
+        request.revision += 1
+        assert db_rows(space.db, entry.id)? == request.rows
+        if (try request.rows.remove(index)) is .Err(_) { fail invalid_rows() }
+        assert flat_patch(space.db, entry.id, request.rows)?.is_some()
+        assert db_save(space, request)? == request.revision + 1
+        request.revision += 1
+        assert db_rows(space.db, entry.id)? == rows
+    }
+    request.rows = []
+    assert (try db_save(space, request)) is .Err(_)
+    request.rows = rows.clone()
+    request.rows[255].id = "not-a-uuid"
+    assert (try db_save(space, request)) is .Err(_)
+    request.rows = rows.clone()
+    request.rows.push(rows[0].clone())
+    assert (try db_save(space, request)) is .Err(_)
+    assert db_rows(space.db, entry.id)? == rows
+    request.rows = rows.clone()
+    request.rows[0].content[0].text = .Some("첫 행")
+    request.rows[1].depth = 1
+    assert flat_patch(space.db, entry.id, request.rows)?.is_none()
+    assert db_save(space, request)? == request.revision + 1
+    assert db_rows(space.db, entry.id)? == request.rows
+}
+
+test "ordered root saves preserve marks, reject duplicate IDs and delegate mixed tree edits" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try exercise_flat_patch()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}

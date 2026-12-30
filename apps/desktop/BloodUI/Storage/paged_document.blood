@@ -1,0 +1,91 @@
+namespace outline
+
+// A separate local store for flat text, not the synced workspace schema.
+// One SQLite lookup fetches an independently editable block. Position is
+// stable across text edits. Structural edits require a different index.
+priv const BLOCK_ROWS: u64 = 256
+priv const BLOCK_BYTES: u64 = 4194304
+
+@derive(Copy)
+priv struct PagedDocument {
+    db: u64
+    total: u64
+    query: u64
+}
+
+priv struct TextBlock {
+    first: u64
+    prefix: str
+    body: str
+    input: Input
+}
+
+priv fn paged_document(db: u64) -> PagedDocument needs { SQLite } fails { Issue } {
+    // The desktop editor owns variable-length blocks and version history.
+    // Never let the fixed-size import probe bypass those invariants.
+    if db_table(db, "page_info")? { fail corrupt_data() }
+    let count = db_one(db, "SELECT total FROM manifest", [])?.number(0)?
+    if count <= 0 { fail corrupt_data() }
+    let query = db_statement(db, "SELECT prefix,body FROM pages WHERE id=?")?
+    PagedDocument { db, total: count.to_u64(), query }
+}
+
+priv fn close_paged(doc: PagedDocument) needs { SQLite } {
+    let _ = sql_finalize(doc.query)
+}
+
+priv fn load_block(doc: PagedDocument, position: u64) -> TextBlock needs { SQLite } fails { Issue } {
+    if position >= doc.total { fail invalid_rows() }
+    let index = position / BLOCK_ROWS
+    let first = index * BLOCK_ROWS
+    let count = std.num.min(BLOCK_ROWS, doc.total - first)
+    let stmt = doc.query
+    defer { let _ = SQLite.reset(stmt) }
+    db_bind(doc.db, stmt, [.Some("$index")])?
+    if sql_step(stmt) != 1 { fail corrupt_data() }
+    let prefix = block_field(stmt, 0, BLOCK_BYTES / count)?
+    let body = block_field(stmt, 1, BLOCK_BYTES - prefix.len() * count)?
+    if !valid_text(prefix, 0) { fail corrupt_data() }
+    let rows = Vec.with_capacity<Row>(count)
+    for suffix in body.split("\n") {
+        if rows.len() >= count || !valid_text(suffix, 0) { fail corrupt_data() }
+        let text = std.text.with_capacity(prefix.len() + suffix.len())
+        text.push(prefix)
+        text.push(suffix)
+        rows.push(Row { id: first + rows.len() + 1, depth: 0, text })
+    }
+    if rows.len() != count { fail corrupt_data() }
+    let tree = Tree { rows, next_id: doc.total + 1 }
+    let base = project(tree, [])
+    let start = base.lines[position - first].start
+    let saved = Snapshot { tree, folded: [], selection: Selection { span: caret_at(start) } }
+    TextBlock { first, prefix, body, input: Input { saved, base, ready: true } }
+}
+
+priv fn block_field(stmt: u64, col: i32, limit: u64) -> str needs { SQLite } fails { Issue } {
+    if SQLite.bytes(stmt, col).to_u64() > limit { fail corrupt_data() }
+    db_text(stmt, col)?
+}
+
+// Refuse to flatten a modified outline or overwrite a concurrent writer.
+priv fn save_block(doc: PagedDocument, mut block: TextBlock) needs { SQLite } fails { Issue } {
+    if block.first >= doc.total || block.first % BLOCK_ROWS != 0 ||
+       block.input.mark.is_some() || !block.input.saved.runs.is_empty() { fail invalid_rows() }
+    let rows: view Vec<Row> = block.input.saved.tree.rows
+    if rows.len() != std.num.min(BLOCK_ROWS, doc.total - block.first) { fail invalid_rows() }
+    let body = ""
+    for i in 0..rows.len() {
+        let row = rows[i]
+        if row.id != block.first + i + 1 || row.depth != 0 || row.style != 0 ||
+           !row.language.is_empty() || !valid_text(row.text, 0) { fail invalid_rows() }
+        if i != 0 { body.push("\n") }
+        if body.len() > BLOCK_BYTES || row.text.len() > BLOCK_BYTES - body.len() { fail invalid_rows() }
+        body.push(row.text)
+    }
+    let index = block.first / BLOCK_ROWS
+    let changed = db_apply(doc.db, "UPDATE pages SET prefix='',body=? WHERE id=? AND prefix=? AND body=?",
+        [.Some(body.clone()), .Some("$index"), .Some(block.prefix.clone()), .Some(block.body.clone())])?
+    if changed != 1 { fail revision_conflict() }
+    block.prefix = ""
+    block.body = move body
+}

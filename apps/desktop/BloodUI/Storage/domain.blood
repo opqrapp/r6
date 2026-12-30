@@ -67,7 +67,19 @@ priv struct Workspace {
 }
 
 priv fn uuid() -> str needs { RankEntropy } {
-    let id = std.text.ascii_upper_str(rank_nonce())
+    uppercase_uuid(rank_nonce())
+}
+
+// Use UUIDv7 only for new rows. Existing UUIDs, document identifiers and
+// concurrent ordering nonces retain their original representation.
+priv fn new_row_id() -> str needs { RankEntropy } {
+    let bytes = Vec.filled<u8>(16, 0)
+    RankEntropy.row_id(mut bytes)
+    uppercase_uuid(std.enc.hex_str(bytes))
+}
+
+priv fn uppercase_uuid(value: str) -> str {
+    let id = std.text.ascii_upper_str(value)
     "${id[0..8]}-${id[8..12]}-${id[12..16]}-${id[16..20]}-${id[20..32]}"
 }
 

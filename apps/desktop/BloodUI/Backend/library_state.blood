@@ -125,11 +125,12 @@ priv fn account_jump(mut b: Backend, key: u64, doc: str, row: str) -> PanelState
     if item.kind != "document" || (!space.grant.is_empty() && space.grant != doc) { fail invalid_entry() }
     let id = handle_for(mut b, key, doc)
     let document = if b.documents.lookup(id) is .Some(opened) { opened }
-                   else { desktop_document(db_rows(space.db, doc)?, item.revision)? }
+                   else { desktop_document_from_db(space.db, doc, item.revision)? }
     if document.revision != item.revision { fail revision_conflict() }
     let line = 0u64
     if !row.is_empty() {
         for pair in document.ids.entries() { if pair.1 == row { line = pair.0; break } }
+        if line == 0 && document.window.is_some() { fail outside_section() }
     }
     let changed = key != b.active
     if changed { activate_choice(mut b, key)? }

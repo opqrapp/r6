@@ -1,0 +1,41 @@
+namespace outline
+
+priv extern service PageOutput {
+    fn line(text: [u8]) = "r6_page_line"
+    fn error(text: [u8]) = "r6_page_problem"
+}
+
+priv fn page_line(path: str, number: u64, write: bool, expected: str, replacement: str)
+        needs { SQLite, PageOutput } fails { Issue } {
+    if number == 0 { fail invalid_rows() }
+    let db = db_open(path, false, !write)?
+    defer { assert sql_close(db) }
+    let doc = paged_document(db)?
+    defer close_paged(doc)
+    let block = load_block(doc, number - 1)?
+    let index = number - 1 - block.first
+    if write {
+        if !valid_text(replacement, 0) || replacement.len() > BLOCK_BYTES { fail invalid_rows() }
+        if block.input.saved.tree.rows[index].text != expected { fail revision_conflict() }
+        let start = block.input.base.lines[index].start
+        let target = Span { start, len: units(expected) }
+        if !insert_input(mut block.input, replacement, target) { fail invalid_rows() }
+        if block.input.saved.tree.rows[index].text != replacement { fail invalid_rows() }
+        save_block(doc, mut block)?
+    }
+    PageOutput.line(std.bytes.of_str(block.input.saved.tree.rows[index].text))
+}
+
+@export("r6_page_line_command")
+pub fn page_line_command(path: [u8], number: u64, write: bool, before: [u8], after: [u8]) -> bool {
+    provide { SQLite, PageOutput } {
+        let .Ok(file) = try std.text.from_utf8_slice(path) else { return false }
+        let .Ok(expected) = try std.text.from_utf8_slice(before) else { return false }
+        let .Ok(replacement) = try std.text.from_utf8_slice(after) else { return false }
+        if (try page_line(file, number, write, expected, replacement)) is .Err(issue) {
+            PageOutput.error(std.bytes.of_str(issue.message))
+            return false
+        }
+        true
+    }
+}

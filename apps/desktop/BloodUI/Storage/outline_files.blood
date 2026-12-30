@@ -76,6 +76,8 @@ priv fn save_outline_as(app: AppPaths, mut file: StandaloneFile, path: str, valu
 }
 
 priv fn stored_document(value: str) -> Option<(Tree, Map<u64, Vec<Run>>)> {
+    // Our encoder emits the version first. Other key orders still use the strict decoders.
+    if value.starts_with(r#"{"version":3,"#) { return rich_document(value) }
     if decode(value) is .Some(tree) { return .Some((tree, Map.new<u64, Vec<Run>>())) }
     rich_document(value)
 }

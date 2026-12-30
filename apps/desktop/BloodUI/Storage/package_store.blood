@@ -44,15 +44,22 @@ priv fn open_package(path: str, create: bool, reader: bool) -> Workspace
     if file_stat(root)?.kind != 1 || file_stat(assets)?.kind != 1 { fail corrupt_data() }
     let file = "${root}/workspace.sqlite"
     reject_links(file)?
+    reject_links("${file}-wal")?
+    reject_links("${file}-shm")?
+    reject_links("${file}-journal")?
     let db = db_open(file, create, reader)?
     errdefer { let _ = sql_close(db) }
+    if create { package_journal(db, root)? }
     if create { create_schema(db, root)? }
     let row = db_one(db, "SELECT id,name,version FROM workspace", [])?
     let id = row.string(0)?
     let title = row.string(1)?
     let version = row.number(2)?
     if version < 1 || version > 6 || title.is_empty() || (try std.Uuid.parse(id)) is .Err(_) { fail corrupt_data() }
-    if !reader { upgrade_package(db, version)? }
+    if !reader {
+        if !create { package_journal(db, root)? }
+        upgrade_package(db, version)?
+    }
     Workspace { id, name: title, root, db }
 }
 

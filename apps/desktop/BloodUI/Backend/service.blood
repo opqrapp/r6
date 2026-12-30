@@ -79,7 +79,10 @@ priv fn backend_call(mut b: Backend, op: u64, a: u64, c: u64, value: str) -> str
     if op == 654 { return collect_save(mut b, a, c == 1)? }
     if op == 702 || op == 703 { return attachment_service(mut b, op, a, c, value)? }
     let _ = current_space(b)?
-    if op == 2 || op == 17 { return backend_open_document(mut b, a, op == 17)? }
+    if op == 729 || op == 730 { return resume_edits(mut b, a, op == 730)? }
+    if op >= 725 && op <= 728 { return backend_slide(mut b, a, op, c == 1, value)? }
+    if op >= 720 && op <= 724 { return backend_section(mut b, a, op)? }
+    if op == 2 || op == 17 { return backend_open_document(mut b, a, op == 17, c == 1)? }
     if op == 3 || op == 652 || op == 653 || op == 655 {
         let row = if op == 652 || op == 653 { c } else { 0u64 }
         backend_save(mut b, a, value, row, op == 653 || op == 655)?

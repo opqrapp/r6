@@ -5,6 +5,12 @@ priv struct Box { x: f64, y: f64, w: f64, h: f64 }
 
 // The next fragment owns the shared UTF-16 position at a soft wrap.
 // A hard break consumes one position, including on empty lines.
+// A measured prefix can end before the document does. Its final fragment
+// still owns a newline when the following row has not been shaped yet.
+priv fn fragment_limit(line: Fragment) -> u64 {
+    line.range.start + line.range.len + flag(line.hard_break)
+}
+
 priv fn fragment_at(layout: Layout, offset: u64) -> u64 {
     let lo = 0u64
     let hi = layout.lines.len()

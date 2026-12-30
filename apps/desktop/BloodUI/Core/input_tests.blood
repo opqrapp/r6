@@ -81,3 +81,41 @@ test "composing changes only the focused input and preserves its committed page"
     assert mark.page.text == "한글" && first.base.text == "글"
     assert second.base.text == "옆" && second.mark.is_none() && second.prior.is_empty()
 }
+
+test "marked replacement reuses only matching UTF-8 and UTF-16 offsets and commits at the end" {
+    let s = ready_input("앞뒤")
+    s.saved.tree.rows.push(Row { id: 2, depth: 0, text: "다음" })
+    s.saved.tree.next_id = 3
+    s.base = project(s.saved.tree, [])
+    let target = caret_at(1)
+    assert select_input(mut s, target)
+    let here = caret_at(u64.MAX)
+    for value in ["ㄱ", "가", "a", "가", "abc", "🦊", "한", "한"] {
+        assert mark_input(mut s, value, caret_at(0), here)
+        let .Some(mark) = s.mark else { assert false; return }
+        let expected = preview(s.base, target, value)
+        assert mark.page.text == expected.text && mark.page.lines == expected.lines
+        assert mark.selection == target && s.prior.is_empty()
+    }
+    assert insert_input(mut s, "한", here)
+    assert s.base.text == "앞한뒤\n다음" && s.saved.selection.span == caret_at(2)
+    assert history_step(mut s, false) && s.base.text == "앞뒤\n다음"
+    assert history_step(mut s, true) && s.base.lines[1].start == 4
+}
+
+test "UTF-16 counts and attachment detection match scalar boundaries across byte blocks" {
+    for padding in 0..=32 {
+        let prefix = std.text.repeat("x", padding)
+        for suffix in ["", "é", "한", "👨‍👩‍👧‍👦", "한", "\u{d7ff}", "\u{e000}", "\u{efff}",
+                       "\u{f000}", "\u{f8ff}", "\u{f900}", "\u{ffff}\u{f001}", "\u{10ffff}"] {
+            let text = "$prefix$suffix"
+            let count = 0u64
+            let token = false
+            for c in text.chars() {
+                count += if c > 0xffff { 2 } else { 1 }
+                if c >= 0xe000 && c <= 0xf8ff { token = true }
+            }
+            assert units(text) == count && has_tokens(text) == token
+        }
+    }
+}

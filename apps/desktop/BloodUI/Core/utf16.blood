@@ -8,7 +8,21 @@ priv struct Span { start: u64, len: u64 }
 
 priv fn units(text: str) -> u64 {
     let count = 0u64
-    for c in text.chars() { count += if c > 0xffff { 2 } else { 1 } }
+    // Valid UTF-8 has one lead byte per scalar. Four-byte scalars need a surrogate pair.
+    let bytes: [u8] = text
+    let at = 0u64
+    while bytes.len() - at >= 16 {
+        let block = std.simd.u8x16.load_slice(bytes, at)
+        let continuation = std.simd.u8x16.in_range(block, 0x80, 0xbf)
+        let pair = std.simd.u8x16.in_range(block, 0xf0, 0xf4)
+        let first = std.simd.boolx16.select_u8(continuation, 0, 1)
+        let extra = std.simd.boolx16.select_u8(pair, 1, 0)
+        count += std.simd.u8x16.reduce_add(first + extra).to_u64()
+        at += 16
+    }
+    for byte in bytes[at..] {
+        count += flag((byte & 0xc0) != 0x80) + flag(byte >= 0xf0)
+    }
     count
 }
 

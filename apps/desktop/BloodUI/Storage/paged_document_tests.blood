@@ -1,0 +1,37 @@
+namespace outline
+
+priv fn check_paged_edits() needs { SQLite } fails { Issue } {
+    let db = db_open(":memory:", true, false)?
+    defer { assert sql_close(db) }
+    db_exec(db, "CREATE TABLE pages(id INTEGER PRIMARY KEY, prefix TEXT, body TEXT)")?
+    db_exec(db, "CREATE TABLE manifest(total INTEGER); INSERT INTO manifest VALUES(259)")?
+    let body = std.text.repeat("회의\n", 255)
+    let _ = db_apply(db, "INSERT INTO pages VALUES(0,'가',?)", [.Some(body)])?
+    db_exec(db, "INSERT INTO pages VALUES(1,'','첫 행\n🌷\n')")?
+    let doc = paged_document(db)?
+    defer close_paged(doc)
+    let left = load_block(doc, 255)?
+    assert left.input.saved.tree.rows[255].text == "가"
+    let block = load_block(doc, 257)?
+    let stale = load_block(doc, 256)?
+    assert block.first == 256 && block.input.saved.tree.rows.len() == 3
+    assert block.input.saved.selection.span.start == 4
+    assert insert_input(mut block.input, "수정", caret_at(u64.MAX))
+    save_block(doc, mut block)?
+    let saved = load_block(doc, 258)?
+    assert saved.input.saved.tree.rows[1].text == "수정🌷"
+    assert saved.input.saved.tree.rows[2].text.is_empty()
+    assert (try save_block(doc, mut stale)).is_err()
+    assert return_key(mut block.input)
+    assert (try save_block(doc, mut block)).is_err()
+    assert (try load_block(doc, 259)).is_err()
+    db_exec(db, "UPDATE pages SET body='broken' WHERE id=1")?
+    assert (try load_block(doc, 256)).is_err()
+    assert load_block(doc, 0)?.input.saved.tree.rows[0].text == "가회의"
+}
+
+test "paged text handles empty rows, partial blocks and stale saves without crossing page boundaries" {
+    provide { SQLite } {
+        if (try check_paged_edits()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

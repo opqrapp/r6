@@ -1,5 +1,31 @@
 namespace outline
 
+test "font reuse respects size changes within a pass and family changes between passes" {
+    provide { GlyphMeasure } {
+        let layout = empty_layout()
+        let tree = Tree { rows: [
+            Row { id: 1, depth: 0, text: "한글 Width", style: 1 },
+            Row { id: 2, depth: 0, text: "한글 Width", style: 2 },
+            Row { id: 3, depth: 0, text: "한글 Width", style: 1 }
+        ], next_id: 4 }
+        let page = project(tree, [])
+        for family in ["", "Helvetica", ""] {
+            layout_family(mut layout, family)
+            layout_page(mut layout, page, tree, 640.0)
+            let fresh = empty_layout()
+            layout_family(mut fresh, family)
+            layout_page(mut fresh, page, tree, 640.0)
+            assert layout.lines.len() == 3
+            let end = units(tree.rows[0].text)
+            assert layout.lines[0].positions[end] > layout.lines[1].positions[end]
+            for j in 0..=end {
+                assert layout.lines[0].positions[j] == layout.lines[2].positions[j]
+                assert layout.lines[0].positions[j] == fresh.lines[0].positions[j]
+            }
+        }
+    }
+}
+
 test "empty code lines retain their indentation and selectable breaks until folded" {
     provide { GlyphMeasure } {
         let tree = Tree { rows: [

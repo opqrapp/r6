@@ -64,15 +64,44 @@ priv fn restore_view(mut app: Editor, tab: u64) {
     }
 }
 
+// Move only this tab's measurements. Row reuse still checks width, font and content.
+priv fn prior_sheet(mut app: Editor, tab: u64, index: u64, previous_tab: u64) -> (Layout, f64) {
+    assert index > 0 && index < app.docs.len()
+    if tab == previous_tab && index == app.active {
+        let layout = std.mem.replace(mut app.layout, empty_layout())
+        layout.hover_row = 0
+        layout.resize = .None
+        return (move layout, app.scroll)
+    }
+    for sheet in mut app.others {
+        if sheet.tab == tab && sheet.index == index {
+            return (std.mem.replace(mut sheet.layout, empty_layout()), sheet.scroll)
+        }
+    }
+    for state in app.views {
+        if state.tab == tab && state.document == app.docs[index].id {
+            return (empty_layout(), state.offset)
+        }
+    }
+    (empty_layout(), app.docs[index].offset)
+}
+
 // Split panes show their own fold and focus projection of the current tree.
 // A projection has no undo stack and is never a target for edits or saves.
-priv fn inactive_projection(app: Editor, index: u64, tab: u64) -> Option<Input> {
+priv fn inactive_projection(app: Editor, index: u64, tab: u64, share: bool) -> Option<Input> {
     let input: view Input = app.docs[index].input
     if tab == app.view_tab || input.mark.is_some() { return .None }
     for view_state in app.views {
         if view_state.tab != tab || view_state.document != app.docs[index].id { continue }
         let focus = view_state.focus
         if focus != 0 && row_index(input.saved.tree, focus).is_none() { focus = 0 }
+        // A different document cannot be edited by the focused pane. Its live page
+        // already has the required projection unless another tab changed its state.
+        if share && input.saved.focus == focus && input.saved.folded == view_state.folded &&
+           input.saved.hide_completed == view_state.hide_completed && input.saved.waiting_rows.is_empty() &&
+           input.saved.selection == view_state.selection && !branch_mode(input) {
+            return .None
+        }
         let saved = input.saved.clone()
         saved.focus = focus
         saved.hide_completed = view_state.hide_completed

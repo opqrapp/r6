@@ -117,16 +117,11 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
         for j in 0..app.others.len() {
             let rect = app.others[j].bounds
             if !within(rect, e.x, e.b.to_f64()) { continue }
-            let limit = std.f64.max(0.0, app.others[j].layout.height - rect.h)
-            app.others[j].scroll = std.f64.clamp(app.others[j].scroll - delta, 0.0, limit)
-            for state in mut app.views {
-                if state.tab == app.others[j].tab { state.offset = app.others[j].scroll; break }
-            }
+            scroll_inactive(mut app, j, delta)
             return .Some(true)
         }
         if app.active == 0 { return .Some(false) }
-        let offset = app.scroll - delta
-        set_scroll(mut app, offset)
+        continuous_scroll(mut app, delta)
         return .Some(true)
     }
     app.grip = .None
@@ -165,8 +160,19 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
     if inside(app, e.x, e.y) { return .None }
     for pane in frame.panes {
         if !within(pane.rect, e.x, e.y) { continue }
+        let offset: Option<f64> = .None
+        for sheet in app.others {
+            if sheet.tab == pane.tab { offset = .Some(sheet.scroll); break }
+        }
         if !invoke(mut app, 102, pane.id, 0, "") { return .Some(false) }
+        if offset is .Some(scroll) { restore_clicked_scroll(mut app, pane.tab, scroll) }
         return .None
     }
     .Some(false)
+}
+
+// Activating another document reveals its old caret. Hit-test a body click
+// against the view the user actually clicked, even on a tab without a saved view.
+priv fn restore_clicked_scroll(mut app: Editor, tab: u64, scroll: f64) needs { GlyphMeasure } {
+    if app.active != 0 && app.view_tab == tab { set_scroll(mut app, scroll) }
 }

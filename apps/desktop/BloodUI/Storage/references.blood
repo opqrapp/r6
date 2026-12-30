@@ -17,6 +17,9 @@ priv fn scoped_links(db: u64) -> bool needs { SQLite } fails { Issue } {
 }
 
 priv fn db_references(db: u64, document: str) -> Map<str, RowReferences> needs { SQLite } fails { Issue } {
+    // Avoid probing both reference indexes for every row of a text-only database.
+    let any = "SELECT EXISTS(SELECT 1 FROM row_assets) OR EXISTS(SELECT 1 FROM row_links)"
+    if db_one(db, any, [])?.number(0)? == 0 { return Map.new<str, RowReferences>() }
     let query = r#"
         SELECT a.row_id,a.asset_id,NULL FROM row_assets a JOIN rows r ON a.row_id=r.id
           JOIN assets b ON b.id=a.asset_id WHERE r.document_id=?
@@ -24,8 +27,28 @@ priv fn db_references(db: u64, document: str) -> Map<str, RowReferences> needs {
         SELECT f.row_id,NULL,f.file_id FROM row_links f JOIN rows r ON f.row_id=r.id
           JOIN entries e ON e.id=f.file_id WHERE r.document_id=? AND e.kind IN ('file','document')
     "#
+    collect_references(db_query(db, query, [.Some(document.clone()), .Some(document.clone())])?)?
+}
+
+// Starting from the bounded UUID list keeps lookups on row_id indexes even
+// when other parts of the workspace contain many attachments.
+priv fn window_references(db: u64, records: Vec<StoredRow>) -> Map<str, RowReferences> needs { SQLite } fails { Issue } {
+    let query = r#"
+        SELECT a.row_id,a.asset_id,NULL FROM json_each(?1) i
+          CROSS JOIN row_assets a ON a.row_id=i.value JOIN assets b ON b.id=a.asset_id
+        UNION ALL
+        SELECT f.row_id,NULL,f.file_id FROM json_each(?1) i
+          CROSS JOIN row_links f ON f.row_id=i.value JOIN entries e ON e.id=f.file_id
+          WHERE e.kind IN ('file','document')
+    "#
+    let ids = Vec.with_capacity<str>(records.len())
+    for row in records { ids.push(row.id.clone()) }
+    collect_references(db_query(db, query, [.Some(std.json.encode(ids))])?)?
+}
+
+priv fn collect_references(rows: Vec<DbRow>) -> Map<str, RowReferences> fails { Issue } {
     let refs = Map.new<str, RowReferences>()
-    for row in db_query(db, query, [.Some(document.clone()), .Some(document.clone())])? {
+    for row in rows {
         let id = row.string(0)?
         let found = refs.remove(id) ?? RowReferences {}
         if row.optional(1)? is .Some(asset) { let _ = found.assets.insert(asset.clone()) }

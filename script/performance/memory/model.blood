@@ -1,0 +1,30 @@
+namespace outline
+
+@export("r6_measure_model")
+pub fn measure_model(count: u64, mut sizes: [u64]) -> u64 {
+    if count < 102 || count > 1000000 || sizes.len() != 3 { return 0 }
+    let body = std.text.repeat("다음 회의 준비", 5)
+    assert body.len() == 100 && units(body) == 40
+    let rows = Vec.with_capacity<Row>(count)
+    for i in 1..=count {
+        let depth = if i >= 3 && i <= 102 { 1u64 } else { 0u64 }
+        rows.push(Row { id: i, depth, text: body.clone() })
+    }
+    let doc = sample("", "", move rows, caret_at(40), [])
+    assert doc.input.base.lines.len() == count
+    assert doc.input.base.lines[count-1].start == (count-1)*41
+    sizes[0] = std.mem.size_of<Row>()
+    sizes[1] = std.mem.size_of<Line>()
+    sizes[2] = doc.input.base.text.len()
+    std.hot.box_new(move doc.input)
+}
+
+@export("r6_measure_split")
+pub fn measure_split(h: u64) -> u64 {
+    std.hot.try_with_box_mut<Input,u64>(h) { mut input =>
+        if !return_key(mut input) { return 0 }
+        assert input.saved.tree.rows[1].text.is_empty()
+        assert input.saved.selection.span.start == 41
+        input.saved.tree.rows.len()
+    } ?? 0
+}

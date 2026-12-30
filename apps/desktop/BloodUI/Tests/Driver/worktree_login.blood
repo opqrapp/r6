@@ -30,7 +30,13 @@ priv fn worktree_edit(mut b: Backend)
     if owner.user != b.api.user || owner.org != b.profile.personal { fail invalid_account() }
     let entries = db_explorer_entries(space)?
     let .Some(initial) = welcome_order(entries) else { fail invalid_entry() }
-    if space.name != "개인 작업공간" || initial[1].name != "첫 노트" || space.personal_db != 0 { fail invalid_entry() }
+    if space.name != "개인 작업공간" || initial[1].name != "첫 노트" { fail invalid_entry() }
+    // Private sync can already have opened its empty store in the same ready poll.
+    let private_db = space.personal_db
+    if private_db != 0 {
+        if private_db == space.db || space.personal_root != personal_path(space, binding) { fail invalid_entry() }
+        if !db_entries(private_db)?.is_empty() { fail invalid_entry() }
+    }
     let key = handle_for(mut b, space.key, initial[1].id)
     let _ = backend_open_document(mut b, key, false)?
     let .Some(doc) = b.documents.lookup(key) else { fail invalid_entry() }
@@ -40,6 +46,8 @@ priv fn worktree_edit(mut b: Backend)
     backend_save(mut b, key, document_body(doc), 0, false)?
     let _ = backend_open_document(mut b, key, true)?
     let .Some(reloaded) = b.documents.lookup(key) else { fail invalid_entry() }
+    let after = current_space(b)?
+    if after.personal_db != 0 && !db_entries(after.personal_db)?.is_empty() { fail invalid_entry() }
     if reloaded.tree.rows.is_empty() || reloaded.tree.rows[0].text != text { fail invalid_entry() }
 }
 

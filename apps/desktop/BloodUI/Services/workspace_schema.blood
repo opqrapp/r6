@@ -70,6 +70,21 @@ priv fn schema_account(db: u64) -> bool needs { SQLite } {
 
 priv fn schema_crdt(db: u64) -> bool needs { SQLite } {
     return sql_execute(db, std.ffi.cstr_static(r#"
+        CREATE TABLE IF NOT EXISTS sync_row_counts (
+            document TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+            n INTEGER NOT NULL CHECK(n>=0)
+        ) STRICT;
+        CREATE TRIGGER IF NOT EXISTS sync_insert_count AFTER INSERT ON rows BEGIN
+            UPDATE sync_row_counts SET n=n+1 WHERE document=new.document_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS sync_delete_count AFTER DELETE ON rows BEGIN
+            UPDATE sync_row_counts SET n=n-1 WHERE document=old.document_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS sync_move_count AFTER UPDATE OF document_id ON rows
+        WHEN old.document_id<>new.document_id BEGIN
+            UPDATE sync_row_counts SET n=n-1 WHERE document=old.document_id;
+            UPDATE sync_row_counts SET n=n+1 WHERE document=new.document_id;
+        END;
         CREATE TABLE IF NOT EXISTS sync_crdt (
             row TEXT PRIMARY KEY, spans TEXT NOT NULL
         ) STRICT;

@@ -1,0 +1,99 @@
+namespace outline
+
+// Documents written in preorder often have monotonically increasing IDs.
+// The order itself proves uniqueness, so no extra hash set is needed.
+priv fn ordered_plain(tree: Tree) -> bool {
+    let previous = 0u64
+    for row in tree.rows {
+        if row.style != 0 || row.id <= previous || !row.language.is_empty() { return false }
+        previous = row.id
+    }
+    previous != 0 && previous < tree.next_id
+}
+
+priv fn write_ordered(tree: Tree) -> str {
+    let out = std.bytes.Bytes.with_capacity(tree.rows.len() * 48)
+    out.push_str(r#"{"version":1,"rows":["#)
+    let path = Vec.new<u64>()
+    for row in tree.rows {
+        if row.depth > path.len() || !valid_text(row.text, 0) { return "" }
+        if !path.is_empty() { out.push_byte(44) }
+        path.truncate(row.depth)
+        out.push_str(r#"{"id":"#)
+        out.push_u64(row.id)
+        out.push_str(r#","parent":"#)
+        if row.depth == 0 { out.push_byte(48) }
+        else { out.push_u64(path[row.depth - 1]) }
+        out.push_str(r#","text":"#)
+        std.json.push_str(mut out, row.text)
+        out.push_byte(125)
+        path.push(row.id)
+    }
+    out.push_str("]}")
+    let .Ok(result) = try out.into_str() else { assert false; return "" }
+    result
+}
+
+// Only accept canonical nonnegative integers. Longer IDs use the full decoder.
+priv fn ordered_number(text: str, mut at: u64) -> Option<u64> {
+    let start = at
+    let n = 0u64
+    while at < text.len() {
+        let c = text.byte(at)
+        if c < 48 || c > 57 { break }
+        if at - start >= 19 { return .None }
+        n = n * 10 + (c - 48).to_u64()
+        at += 1
+    }
+    if at == start || (at - start > 1 && text.byte(start) == 48) { return .None }
+    .Some(n)
+}
+
+// A failed match, including a JSON escape, always goes to the schema decoder.
+priv fn read_ordered(text: str) -> Option<Tree> {
+    let header = r#"{"version":1,"rows":["#
+    let id_field = r#"{"id":"#
+    let parent_field = r#","parent":"#
+    let text_field = r#","text":""#
+    if !text.starts_with(header) { return .None }
+    let path = Vec.new<u64>()
+    // A minimal canonical record needs 30 bytes. Limit the initial
+    // reservation even when a large document consists of one long row.
+    let rows = Vec.with_capacity<Row>(std.num.min(text.len() / 32, 2097152u64))
+    let previous = 0u64
+    let at = header.len()
+    while at < text.len() {
+        if !text.matches_at(at, id_field) { return .None }
+        at += id_field.len()
+        let id = ordered_number(text, mut at)?
+        if id <= previous || !text.matches_at(at, parent_field) { return .None }
+        previous = id
+        at += parent_field.len()
+        let parent = ordered_number(text, mut at)?
+        if parent == 0 { path.clear() }
+        else {
+            while !path.is_empty() && path[path.len() - 1] != parent { path.truncate(path.len() - 1) }
+            if path.is_empty() { return .None }
+        }
+        if !text.matches_at(at, text_field) { return .None }
+        at += text_field.len()
+        let begin = at
+        while at < text.len() {
+            let b = text.byte(at)
+            if b == 34 { break }
+            // C2 and E2 include possible C1 controls and line separators.
+            if b < 32 || b == 92 || b == 127 || b == 194 || b == 226 { return .None }
+            at += 1
+        }
+        if !text.matches_at(at, "\"}") { return .None }
+        rows.push(Row { id, depth: path.len(), text: text[begin..at].clone() })
+        path.push(id)
+        at += 2
+        if text.len() - at == 2 && text.ends_with("]}") {
+            return .Some(Tree { rows, next_id: id + 1 })
+        }
+        if at == text.len() || text.byte(at) != 44 { return .None }
+        at += 1
+    }
+    .None
+}

@@ -1,0 +1,60 @@
+namespace outline
+
+test "direct text decoding falls back for metadata, escapes, tokens and malformed fields" {
+    for text in ["", "hello", "안녕 🌷", std.text.repeat("한글", 200)] {
+        let parts: Vec<StoredPart> = [text_part(text)]
+        let encoded = std.json.encode(parts)
+        assert plain_record(encoded) == .Some(text.clone())
+    }
+    for text in ["\t", "\"", "\\", "\u{e000}", "\u{f8ff}", "\u{2028}", "\u{85}"] {
+        for offset in 0..33 {
+            let before = std.text.repeat("a", offset)
+            let parts: Vec<StoredPart> = [text_part("$before$text trailing text")]
+            let encoded = std.json.encode(parts)
+            assert plain_record(encoded).is_none()
+        }
+    }
+    for bad in [r#"[{"text":","type":"text"}]"#, r#"[{"text":"a"b","type":"text"}]"#,
+                r#"[{"text":"a","type":"text"},{"text":"b","type":"text"}]"#] {
+        assert plain_record(bad).is_none()
+    }
+}
+
+priv fn check_streamed_document() needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let root = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(root), []) }
+    let space = open_package("$root/구간.r6workspace", true, false)?
+    defer close_package(space)
+    let db = space.db
+    let target = create_entry(space, "document", "링크", .None, [workspace_text("대상")], .None)?
+    let first = workspace_text("시작")
+    let rich = WorkspaceRow { id: uuid(), depth: 1, content: [
+        StoredPart { kind: "text", text: .Some("서식"), marks: .Some(1) },
+        StoredPart { kind: "link", file_id: .Some(target.id.clone()), name: .Some("연결") }
+    ] }
+    let rows: Vec<WorkspaceRow> = [first, rich, workspace_text("\u{e000}\t끝")]
+    let entry = create_entry(space, "document", "본문", .None, rows, .None)?
+    let direct = desktop_document_from_db(db, entry.id, entry.revision)?
+    let expected = desktop_document(rows, entry.revision)?
+    assert direct.excerpts == expected.excerpts && document_body(direct) == document_body(expected)
+    assert db_rows(db, entry.id)? == rows
+    let bounds = RootWindow { right: initial_rank(1) }
+    let records = window_records(db, entry.id, bounds)?
+    assert records.len() == 2
+    let section = desktop_document_window(db, entry.id, entry.revision, records)?
+    let tree = section.tree.clone()
+    let runs = section.runs.clone()
+    assert document_rows(mut section, tree, runs)? == rows[0..2].to_vec()
+    assert (try desktop_document_window(db, entry.id, entry.revision + 1, records)) is .Err(_)
+    let _ = db_apply(db, "DELETE FROM row_links WHERE row_id=?", [.Some(rows[1].id.clone())])?
+    assert (try desktop_document_window(db, entry.id, entry.revision, records)) is .Err(_)
+    assert (try desktop_document_from_db(db, entry.id, entry.revision)) is .Err(_)
+    let plain = desktop_document_from_db(db, target.id, target.revision)?
+    assert plain.tree.rows.len() == 1 && plain.tree.rows[0].text == "대상"
+}
+
+test "streamed desktop tree and bounded subtree preserve marks, links and identity" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try check_streamed_document()) is .Err(issue) { std.test.fail_msg(issue.message) }
+    }
+}

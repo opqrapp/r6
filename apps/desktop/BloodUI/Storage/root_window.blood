@@ -1,0 +1,119 @@
+namespace outline
+
+// Exclusive rank fences enclose complete root subtrees. The owning save
+// request carries the document revision, checked under BEGIN IMMEDIATE.
+@derive(std.Json)
+priv struct RootWindow {
+    left: str = ""
+    right: str = "g"
+}
+
+priv fn window_limit() -> Issue {
+    Issue { message: "구간 크기를 초과했습니다. 전체 문서로 열어 편집하세요." }
+}
+
+priv fn window_records(db: u64, id: str, bounds: RootWindow) -> Vec<StoredRow>
+    needs { SQLite } fails { Issue } {
+    if bounds.left >= bounds.right ||
+       (!bounds.left.is_empty() && !valid_rank(std.bytes.of_str(bounds.left))) ||
+       (bounds.right != "g" && !valid_rank(std.bytes.of_str(bounds.right))) { fail invalid_rows() }
+    let columns = "SELECT id,parent_id,rank,content FROM rows WHERE document_id=?"
+    let roots = db_statement(db, "$columns AND parent_id IS NULL AND rank>? AND rank<? ORDER BY rank")?
+    defer { let _ = sql_finalize(roots) }
+    db_bind(db, roots, [.Some(id.clone()), .Some(bounds.left.clone()), .Some(bounds.right.clone())])?
+    let children = db_statement(db, "$columns AND parent_id=? ORDER BY rank")?
+    defer { let _ = sql_finalize(children) }
+    // Use the output as a bounded breadth-first queue. Each sibling group is
+    // ordered by row_order and db_order reconstructs the visible preorder.
+    let records = Vec.new<StoredRow>()
+    let bytes = 0u64
+    let cursor = 0u64
+    let stmt = roots
+    loop {
+        let step = sql_step(stmt)
+        if step == 0 {
+            if cursor == records.len() { break }
+            if SQLite.reset(children) != 0 { fail db_error(db) }
+            db_bind(db, children, [.Some(id.clone()), .Some(records[cursor].id.clone())])?
+            cursor += 1
+            stmt = children
+            continue
+        }
+        if step != 1 { fail db_error(db) }
+        if records.len() == 4096 || SQLite.bytes(stmt, 3).to_u64() > 16777216 - bytes { fail window_limit() }
+        let record = read_record(db_record(stmt, 4)?)?
+        bytes += record.json.len()
+        let i = records.len()
+        if i > 0 && records[i-1].parent == record.parent && records[i-1].rank == record.rank {
+            fail corrupt_data()
+        }
+        records.push(move record)
+    }
+    if records.is_empty() { fail revision_conflict() }
+    records
+}
+
+// Only roots can have neighbours outside this window. Use both fences as
+// immutable anchors. Never rebalance the rest of the document implicitly.
+priv fn window_ranks(rows: Vec<WorkspaceRow>, old: Map<str, StoredRow>, bounds: RootWindow, mut ranks: Vec<str>)
+    needs { RankEntropy } fails { Issue } {
+    let previous = Vec.new<str>()
+    if !bounds.left.is_empty() { previous.push(bounds.left.clone()) }
+    for row in rows {
+        if row.depth != 0 { continue }
+        let key = if old.get_view(row.id) is .Some(prior) && prior.parent.is_none() {
+            prior.rank.clone()
+        } else { "" }
+        previous.push(key)
+    }
+    if bounds.right != "g" { previous.push(bounds.right.clone()) }
+    let .Some(keys) = sibling_ranks(previous) else { fail invalid_rows() }
+    let j = if bounds.left.is_empty() { 0u64 } else { 1u64 }
+    let last = bounds.left.clone()
+    for i in 0..rows.len() {
+        if rows[i].depth != 0 { continue }
+        if keys[j] <= last || keys[j] >= bounds.right { fail window_limit() }
+        last = keys[j].clone()
+        ranks[i] = keys[j].clone()
+        j += 1
+    }
+}
+
+priv fn check_window_size(rows: Vec<WorkspaceRow>) fails { Issue } {
+    if rows.is_empty() || rows.len() > 4096 { fail window_limit() }
+    let bytes = 0u64
+    for row in rows {
+        let size = std.json.encode(row.content).len()
+        if size > 16777216 - bytes { fail window_limit() }
+        bytes += size
+    }
+}
+
+priv fn db_write_window(db: u64, id: str, bounds: RootWindow, rows: Vec<WorkspaceRow>)
+    -> LocalEdit needs { SQLite, RankEntropy } fails { Issue } {
+    check_window_size(rows)?
+    let existing = Map.new<str, StoredRow>()
+    for record in move window_records(db, id, bounds)? { existing.insert(record.id.clone(), move record) }
+    let (places, ranks) = locate_rows(rows, existing)?
+    window_ranks(rows, existing, bounds, mut ranks)?
+    let edit = LocalEdit { id: id.clone() }
+    let insert = db_statement(db, "INSERT INTO rows(id,document_id,parent_id,rank,content) VALUES(?,?,?,?,?)")?
+    defer { let _ = sql_finalize(insert) }
+    for i in 0..rows.len() {
+        let j = places[i].parent
+        let parent: Option<str> = if j == 0 { .None } else { .Some(rows[j-1].id.clone()) }
+        let row = SyncRow { id: rows[i].id.clone(), parent, rank: ranks[i].clone(), content: rows[i].content.clone() }
+        let prior = existing.remove(row.id)
+        db_write_row(db, mut edit, prior, move row, 0, insert)?
+    }
+    edit.removed = existing.keys()
+    std.slice.sort(mut edit.removed)
+    for key in edit.removed {
+        let .Some(prior) = existing.get_view(key) else { fail corrupt_data() }
+        edit.previous.push(old_sync_row(prior)?)
+        if db_apply(db, "DELETE FROM rows WHERE id=? AND document_id=?", [.Some(key.clone()), .Some(id.clone())])? != 1 {
+            fail revision_conflict()
+        }
+    }
+    edit
+}

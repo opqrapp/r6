@@ -1,0 +1,55 @@
+namespace outline
+
+priv extern service ProbeTime {
+    fn now() -> u64 = "r6_page_now"
+    fn sample(total: u64, index: u64, load: u64, split: u64, render: u64) = "r6_page_sample"
+    fn error(text: [u8]) = "r6_page_error"
+}
+
+priv fn probe_pages(path: str, layout: bool) needs { SQLite, ProbeTime, GlyphMeasure } fails { Issue } {
+    let db = db_open(path, false, true)?
+    defer { assert sql_close(db) }
+    let doc = paged_document(db)?
+    defer close_paged(doc)
+    assert doc.total >= 256 && doc.total <= 1000000000 && doc.total % 256 == 0
+    let count = doc.total / 256
+    for i in 0..1003 {
+        let index = if i == 1000 { 0u64 } else if i == 1001 { count / 2 }
+                    else if i == 1002 { count - 1 } else { i * 104729 % count }
+        let start = ProbeTime.now()
+        let block = load_block(doc, index * 256)?
+        let loaded = ProbeTime.now()
+        assert select_input(mut block.input, caret_at(40))
+        assert return_key(mut block.input)
+        let edited = ProbeTime.now()
+        if layout {
+            let sheet = empty_layout()
+            layout_region(mut sheet, block.input, 480.0, 18.0, [], LayoutRequest { bottom: 1380.0, through: 41 })
+            assert !sheet.lines.is_empty()
+        }
+        let end = ProbeTime.now()
+        let rows: view Vec<Row> = block.input.saved.tree.rows
+        assert rows.len() == 257 && rows[1].text.is_empty() && block.input.saved.selection.span.start == 41
+        for j in [0u64, 256] {
+            let id = if j == 0 { block.first + 1 } else { block.first + 256 }
+            let number = "${id - 1}"
+            assert rows[j].id == id && units(rows[j].text) == 40
+            let digits = std.text.repeat("0", 10 - number.len())
+            digits.push(number)
+            assert rows[j].text.ends_with(digits)
+        }
+        ProbeTime.sample(doc.total, index, loaded - start, edited - loaded, if layout { end - edited } else { 0 })
+    }
+}
+
+@export("r6_page_probe")
+pub fn page_probe(path: [u8], layout: bool) -> bool {
+    provide { SQLite, ProbeTime, GlyphMeasure } {
+        let .Ok(file) = try std.text.from_utf8_slice(path) else { return false }
+        if (try probe_pages(file, layout)) is .Err(error) {
+            ProbeTime.error(std.bytes.of_str(error.message))
+            return false
+        }
+        true
+    }
+}

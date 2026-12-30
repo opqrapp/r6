@@ -8,6 +8,7 @@ priv const RANK_DIGITS: str = "0123456789abcdef"
 
 priv shareable extern service RankEntropy {
     fn fill(mut bytes: [u8]) = "arc4random_buf"
+    fn row_id(mut bytes: [u8]) = "r6_row_uuid"
 }
 
 // One v4 UUID per inserted run keeps two concurrent pastes together.

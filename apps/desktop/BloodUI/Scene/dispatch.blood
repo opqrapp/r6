@@ -293,6 +293,10 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
         return true
     }
     if i == 0 && (text.contains("\n") || text.contains("\r") || e.op == 24) { return false }
+    if app.docs[i].parked.is_some() {
+        if e.op == 20 { app.docs[i].parked = .None }
+        else if (e.op < 16 || (e.op >= 23 && e.op <= 28)) && !resume_history(mut app, true) { return false }
+    }
     if branch_event(mut app, e, text) is .Some(done) { return done }
     if i > 0 && !app.writable {
         if e.op != 1 && e.op != 11 && e.op != 14 && e.op != 15 && e.op != 20 &&
@@ -306,6 +310,10 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
        select_page_command(mut app.docs[i].input) {
         return invoke(mut app, 157, 0, 0, "")
     }
+    if (e.op == 6 || e.op == 7) && retained_step(app.docs[i], e.op == 7) &&
+       !resume_history(mut app) { return false }
+    let slide = boundary_command(app.docs[i], e)
+    if slide != 0 && !slide_buffer(mut app, slide) { return false }
     let ok = command(mut app, e, text)
     if ok && (e.op == 6 || e.op == 7) && i > 0 && !app.shell.file && missing_labels(app.docs[i]) {
         let _ = save_all(mut app)
@@ -346,7 +354,7 @@ pub fn editor_action(h: u64, op: u64, a: u64, b: u64, c: u64, d: u64,
     if op > 299 && (op < 500 || op > 519) && (op < 530 || op > 569) &&
        (op < 590 || op > 610) && (op < 620 || op > 631) &&
        (op < 660 || op == 670 || op > 677) && !space_menu_button(op) &&
-       (op < 710 || op > 712) { return false }
+       (op < 710 || op > 712) && (op < 720 || op > 724) { return false }
     let .Ok(text) = try std.text.from_utf8_slice(data) else { return false }
     let event = Event { op, a, b, c, d, x, y }
     std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>

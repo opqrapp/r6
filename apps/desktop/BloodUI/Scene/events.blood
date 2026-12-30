@@ -11,8 +11,7 @@ priv fn paragraph(layout: Layout, index: u64) -> Span {
     while first > 0 && !layout.lines[first - 1].hard_break { first -= 1 }
     while last + 1 < layout.lines.len() && !layout.lines[last].hard_break { last += 1 }
     let start = layout.lines[first].range.start
-    let end = if last + 1 == layout.lines.len() { layout.length }
-              else { layout.lines[last + 1].range.start }
+    let end = fragment_limit(layout.lines[last])
     Span { start, len: end - start }
 }
 

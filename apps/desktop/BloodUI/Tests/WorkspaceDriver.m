@@ -5,7 +5,7 @@
 
 extern uint64_t test_control_events(uint64_t app);
 extern void test_selection_toolbar(uint64_t app);
-extern void test_picture_events(uint64_t app, uint64_t collection);
+extern void test_document_events(uint64_t app, uint64_t collection);
 extern void record_picture(double x, double y, double w, double h);
 extern uint64_t test_init(void);
 extern bool test_open_outline(uint64_t, const uint8_t *, size_t);
@@ -442,7 +442,7 @@ uint64_t hg_os_run(uint64_t h, double w, double height, double minW, double minH
     CHECK(GET(29) && [readKey(0) isEqualToString:before] && [readKey(6) isEqualToString:selected]);
     KEY(5,0);
     CHECK(!GET(29));
-    test_picture_events(app, collection);
+    test_document_events(app, collection);
     KEY(33,0);
     return 73;
 }

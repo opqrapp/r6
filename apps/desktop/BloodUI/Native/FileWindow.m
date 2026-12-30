@@ -1,4 +1,5 @@
 #import "InputView.h"
+#import "PageWindow.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 extern uint64_t dp_open_file(const void *url);
@@ -33,6 +34,7 @@ static NSMutableDictionary<NSNumber *, HGFileWindow *> *owners;
 @end
 
 BOOL flushFileWindows(void) {
+    if (!flushPageWindows()) return NO;
     for (HGFileWindow *owner in owners.allValues) {
         if (![owner.view flushEdits]) return NO;
     }
@@ -43,6 +45,7 @@ void setFilesLocked(BOOL locked) {
     static BOOL wasLocked;
     if (wasLocked == locked) return;
     wasLocked = locked;
+    setPageWindowsLocked(locked);
     for (HGFileWindow *owner in owners.allValues) {
         if (locked) [owner.window orderOut:nil];
         else [owner.window orderBack:nil];
@@ -50,6 +53,7 @@ void setFilesLocked(BOOL locked) {
 }
 
 void closeFileWindows(void) {
+    closePageWindows();
     for (HGFileWindow *owner in owners.allValues) [owner.window close];
 }
 
@@ -58,6 +62,10 @@ void openOutlineFile(NSURL *url) {
     if (dp_find_example_active()) return;
 #endif
     NSCAssert(NSThread.isMainThread, @"Open outlines on the AppKit thread");
+    if ([url.pathExtension.lowercaseString isEqualToString:@"r6pages"]) {
+        openPageWindow(url);
+        return;
+    }
     if (!owners) owners = [NSMutableDictionary new];
     uint64_t key = dp_open_file((__bridge const void *)url);
     HGFileWindow *owner = owners[@(key)];
@@ -105,13 +113,11 @@ void openOutlineFile(NSURL *url) {
 #ifndef R6_RELEASE
     if (dp_find_example_active()) return;
 #endif
-    NSOpenPanel *panel = [NSOpenPanel openPanel];
-    UTType *outline = [UTType typeWithFilenameExtension:@"r6"];
-    UTType *workspace = [UTType typeWithFilenameExtension:@"r6workspace"];
-    panel.allowedContentTypes = hg_query(self.handle, 20) || !workspace ? @[outline] : @[outline, workspace];
+    NSOpenPanel *panel = pageOpenPanel(!hg_query(self.handle, 20));
     panel.allowsMultipleSelection = YES;
     [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
-        if (response == NSModalResponseOK) for (NSURL *url in panel.URLs) [self openWhenReady:url];
+        if (response != NSModalResponseOK || handlePageImport(self.window, panel.URLs)) return;
+        for (NSURL *url in panel.URLs) [self openWhenReady:url];
     }];
 }
 @end

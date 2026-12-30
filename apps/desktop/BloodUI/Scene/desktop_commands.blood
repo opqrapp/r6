@@ -69,6 +69,7 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
         if !shell_action(mut app, 102, b, 0) { return false }
         restore_view(mut app, current_tab(app.shell))
     }
+    if op >= 720 && op <= 724 { return navigate_section(mut app, op, a) }
     if op == 600 && b != 0 {
         let .Some(i) = selected_index(app) else { return false }
         let focus = app.docs[i].input.saved.focus
@@ -317,7 +318,9 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
             let source = if a == 0 { current } else { a }
             let .Some(i) = entry_index(app.shell.catalog, source) else { return false }
             let name = app.shell.catalog.entries[i].name.clone()
-            start_prompt(mut app.shell, 141, source, "사본 이름", "$name 사본")
+            if buffer_index(app, source) is .Some(index) && app.docs[index].section {
+                start_prompt(mut app.shell, 141, source, "현재 구간 사본 이름", "$name 구간 사본")
+            } else { start_prompt(mut app.shell, 141, source, "사본 이름", "$name 사본") }
             true
         }
         142 => {
@@ -330,6 +333,10 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
         }
         143 => {
             let .Some(i) = selected_index(app) else { return false }
+            if app.docs[i].section {
+                app.shell.message = "전체 문서로 전환한 뒤 내보내세요."
+                return false
+            }
             let data = export_document(app.docs[i])
             if !app.docs[i].tokens.is_empty() { app.shell.message = "사본에서 문서 링크와 첨부는 이름으로 표시됩니다." }
             if data.is_empty() { app.shell.message = "내용 또는 첨부 이름을 확인할 수 없습니다."; return false }

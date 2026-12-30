@@ -1,0 +1,126 @@
+namespace outline
+
+// Each entry identifies the same persistent row in the new model, or zero
+// when the old row was evicted. Numeric IDs are local to a single projection.
+@derive(std.Json)
+priv struct SlideReply {
+    parked: bool = false
+    body: str
+    mapped: Vec<u64>
+    first: bool
+    last: bool
+}
+
+priv fn slide_mapping(old: DesktopDocument, next: DesktopDocument) -> Vec<u64> fails { Issue } {
+    let ids = Map.new<str,u64>()
+    for row in next.tree.rows {
+        let .Some(key) = next.ids.lookup(row.id) else { fail corrupt_data() }
+        ids.insert(move key, row.id)
+    }
+    let mapped = Vec.with_capacity<u64>(old.tree.rows.len())
+    for row in old.tree.rows {
+        let .Some(key) = old.ids.get_view(row.id) else { fail corrupt_data() }
+        mapped.push(ids.lookup(key) ?? 0)
+    }
+    mapped
+}
+
+// Retain the preceding screenful on the other side of the rank boundary.
+// No OFFSET proportional to document size, even at the last row.
+priv fn slide_bounds(db: u64, id: str, prior: RootWindow, back: bool, count: u64)
+    -> RootWindow needs { SQLite } fails { Issue } {
+    let anchor = if back { prior.left.clone() } else { prior.right.clone() }
+    let lower = if back { "<=" } else { "<" }
+    let upper = if back { ">" } else { ">=" }
+    let sql = "SELECT rank FROM rows WHERE document_id=? AND parent_id IS NULL AND rank"
+    let args: Vec<Option<str>> = [.Some(id.clone()), .Some(anchor.clone())]
+    let lo = db_query(db, "$sql $lower ? ORDER BY rank DESC LIMIT 1 OFFSET $count", args)?
+    let hi = db_query(db, "$sql $upper ? ORDER BY rank ASC LIMIT 1 OFFSET $count", args)?
+    let bounds = RootWindow {}
+    if !lo.is_empty() { bounds.left = lo[0].string(0)? }
+    if !hi.is_empty() { bounds.right = hi[0].string(0)? }
+    bounds
+}
+
+priv fn sliding_document(db: u64, id: str, old: DesktopDocument, back: bool)
+    -> DesktopDocument needs { SQLite } fails { Issue } {
+    let .Some(prior) = old.window else { fail invalid_entry() }
+    db_exec(db, "BEGIN")?
+    defer db_rollback(db)
+    if db_revision(db, id)? != old.revision { fail revision_conflict() }
+    let count = 64u64
+    loop {
+        let bounds = slide_bounds(db, id, prior, back, count)?
+        match try window_records(db, id, bounds) {
+            .Ok(records) => {
+                let doc = desktop_document_window(db, id, old.revision, records)?
+                doc.window = .Some(move bounds)
+                return move doc
+            }
+            .Err(issue) => {
+                if count == 1 || issue != window_limit() { fail issue.clone() }
+                count /= 2
+            }
+        }
+    }
+}
+
+priv fn backend_slide(mut b: Backend, handle: u64, op: u64, retain: bool, guard: str = "") -> str needs { Disk, SQLite } fails { Issue } {
+    if b.saving != 0 || space_for(b, handle) != b.active { fail revision_conflict() }
+    let space = current_space(b)?
+    let item = backend_entry(b, space, handle)?
+    let store = repository_for(space, item)?
+    let .Some(old) = b.documents.get_view(handle) else { fail invalid_entry() }
+    if old.revision != item.revision { fail revision_conflict() }
+    let .Some(prior) = old.window else { fail invalid_entry() }
+    let back = op == 725 || op == 727
+    if (back && prior.left.is_empty()) || (!back && prior.right == "g") { return "" }
+    let doc = if op <= 726 { sliding_document(store.db, item.id, old, back)? }
+              else { workspace_section(store.db, item.id, item.revision, if back { 720 } else { 723 }, prior)? }
+    let .Some(bounds) = doc.window else { fail bad_document() }
+    let body = document_body(doc)
+    if body.is_empty() || stored_document(body).is_none() { fail bad_document() }
+    let reply = SlideReply { body, mapped: slide_mapping(old, doc)?,
+                             first: bounds.left.is_empty(), last: bounds.right == "g" }
+    if !guard.is_empty() {
+        let .Ok(selection) = try std.json.decode<SlideSelection>(guard) else { fail invalid_entry() }
+        if selection.first >= reply.mapped.len() || selection.last >= reply.mapped.len() { fail invalid_entry() }
+        if reply.mapped[selection.first] == 0 || reply.mapped[selection.last] == 0 {
+            if !selection.scroll { fail Issue { message: "한 번에 선택할 수 있는 행 수를 넘었습니다." } }
+            reply.parked = true
+        }
+    }
+    let result = std.json.encode(reply)
+    if result.len() > 268435456 { fail bad_document() }
+    let version = issue_id(mut b)
+    b.versions.insert(handle, version)
+    if reply.parked {
+        let .Some(cursor) = b.documents.lookup(handle) else { fail invalid_entry() }
+        b.parked.insert(handle, move cursor)
+    }
+    if retain {
+        let .Some(previous) = b.documents.remove(handle) else { fail invalid_entry() }
+        b.retained.insert(handle, move previous)
+    }
+    b.documents.insert(handle, move doc)
+    result
+}
+
+// One edited projection per live handle, consumed only at the revision
+// at which it was detached. Never apply a history entry to recycled row IDs.
+priv fn resume_edits(mut b: Backend, handle: u64, parked: bool = false) -> str needs { Disk, SQLite } fails { Issue } {
+    if b.saving != 0 || space_for(b, handle) != b.active { fail revision_conflict() }
+    let space = current_space(b)?
+    let item = backend_entry(b, space, handle)?
+    let source = if parked { b.parked.lookup(handle) } else { b.retained.lookup(handle) }
+    let .Some(previous) = source else { fail invalid_entry() }
+    if previous.revision != item.revision { fail revision_conflict() }
+    let .Some(bounds) = previous.window else { fail invalid_entry() }
+    let edges = flag(bounds.left.is_empty()) + 2 * flag(bounds.right == "g")
+    let result = if parked { b.parked.remove(handle) } else { b.retained.remove(handle) }
+    let .Some(doc) = result else { fail invalid_entry() }
+    let version = issue_id(mut b)
+    b.versions.insert(handle, version)
+    b.documents.insert(handle, move doc)
+    std.text.show(edges)
+}

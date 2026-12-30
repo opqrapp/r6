@@ -1,0 +1,29 @@
+ok: built outline -> liboutline.a
+setup 1495.395 ms 26.67 MiB peak 4.78 MiB footprint
+queue-246 3316.596 ms 126.77 MiB peak 25.47 MiB footprint
+upload 13268.201 ms 339.56 MiB peak 243.33 MiB footprint
+download 7534.013 ms 502.08 MiB peak 155.41 MiB footprint
+verify 143.723 ms 502.08 MiB peak 155.41 MiB footprint
+edit-and-sync 12.492 ms 502.08 MiB peak 155.47 MiB footprint
+check-edit 0.162 ms 502.08 MiB peak 155.47 MiB footprint
+insert-and-sync 12.145 ms 502.08 MiB peak 155.53 MiB footprint
+delete-and-sync 11.393 ms 502.08 MiB peak 155.55 MiB footprint
+verified 56.051 ms 502.08 MiB peak 155.55 MiB footprint
+       26.09 real        18.72 user         8.30 sys
+           526467072  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+               81294  page reclaims
+                   1  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                2547  messages sent
+               11291  messages received
+               12311  signals received
+               51425  voluntary context switches
+             1353436  involuntary context switches
+        226975033355  instructions retired
+         53402235935  cycles elapsed
+           283067544  peak memory footprint

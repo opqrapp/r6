@@ -131,6 +131,8 @@ priv fn retain_open(mut b: Backend, handles: Set<u64>) needs { Disk, SQLite, Wor
         if handles.contains(key) && (owner != space.key || entries.contains(uuid_for(b, key))) {
             let _ = retained.insert(owner)
         } else {
+            let _ = b.parked.remove(key)
+            let _ = b.retained.remove(key)
             let _ = b.documents.remove(key)
             let _ = b.versions.remove(key)
             let _ = b.editing.remove(key)

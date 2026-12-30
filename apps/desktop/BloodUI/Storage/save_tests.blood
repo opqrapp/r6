@@ -87,3 +87,32 @@ test "page creation and title edits roll back on missing links and a changed ser
         if (try exercise_page_save()) is .Err(error) { std.test.fail_msg(error.message) }
     }
 }
+
+priv fn exercise_insert_reuse() needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let space = open_package("$temp/inserts.r6workspace", true, false)?
+    defer close_package(space)
+    let existing = workspace_text("기존")
+    let doc = create_entry(space, "document", "원본", .None, [existing.clone()], .None)?
+    let rows: Vec<WorkspaceRow> = [
+        workspace_text("첫째"), workspace_text("자식"), workspace_text(""), workspace_text("둘째 자식")
+    ]
+    rows[1].depth = 1
+    rows[1].content[0].marks = .Some(1)
+    rows[3].depth = 1
+
+    // The final ID belongs to another document. None of the earlier INSERTs may leak.
+    let conflict = rows.clone()
+    conflict.push(existing.clone())
+    assert (try create_entry(space, "document", "복제", .None, conflict, .None)) is .Err(_)
+    assert db_entries(space.db)?.len() == 1 && db_rows(space.db, doc.id)? == [existing]
+    let copy = create_entry(space, "document", "복제", .None, rows, .None)?
+    assert db_rows(space.db, copy.id)? == rows
+}
+
+test "reused row inserts reset parent and content and roll back the whole batch on a late conflict" {
+    provide { Disk, SQLite, RankEntropy } {
+        if (try exercise_insert_reuse()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}

@@ -1,0 +1,78 @@
+namespace outline
+
+priv fn slide_test(mut b: Backend, handle: u64, op: u64, retain: bool) -> SlideReply
+    needs { SQLite, Disk } fails { Issue } {
+    let data = backend_slide(mut b, handle, op, retain)?
+    let .Ok(reply) = try std.json.decode<SlideReply>(data) else { fail bad_document() }
+    reply
+}
+
+priv fn exercise_sliding_editor() needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let temp = scratch_folder()?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let store = open_package("$temp/window.r6workspace", true, false)?
+    defer close_package(store)
+    store.key = 1
+    let rows = Vec.new<WorkspaceRow>()
+    for i in 0..4100 { rows.push(workspace_text("행 $i")) }
+    rows[63].depth = 1
+    rows[63].content[0].marks = .Some(1)
+    let item = create_entry(store, "document", "연속", .None, rows, .None)?
+    let b = Backend { phase: "ready", active: 1, spaces: [store.clone()], next_id: 2 }
+    let handle = handle_for(mut b, 1, item.id)
+    let data = backend_open_document(mut b, handle, false, true)?
+    assert data.starts_with("section\n")
+    let .Some(input) = document_input(data[8..data.len()]) else { fail bad_document() }
+    assert select_input(mut input, caret_at(units(input.base.text)))
+    let buf = Buffer { id: handle, input: input.clone(), section: true }
+    let down = Event { op: 23, a: 1, b: 0, c: 0, d: 0, x: 0.0, y: 0.0 }
+    assert boundary_command(buf, down) == 726
+    let reply = slide_test(mut b, handle, 726, true)?
+    let .Some(next) = document_input(reply.body) else { fail bad_document() }
+    shift_selection(input, mut next, reply.mapped, false)
+    assert next.saved.selection == input.saved.selection
+    assert next.saved.runs.contains(64) && next.saved.tree.rows[63].depth == 1
+    assert next.saved.tree.rows.len() == 129 && reply.first && !reply.last
+    let end = units(next.base.text)
+    assert select_input(mut next, caret_at(end))
+    let shifted = slide_test(mut b, handle, 726, false)?
+    let .Some(after) = document_input(shifted.body) else { fail bad_document() }
+    shift_selection(next, mut after, shifted.mapped, false)
+    let at = after.saved.selection.span.start
+    assert line_at(after.base, at) == 63 && after.saved.tree.rows[63].text == "행 128"
+    assert input_event(mut after, 13, u64.MAX, 0, 0, 0, "")
+    assert after.saved.tree.rows[63].text == "행 128행 129"
+    let .Some(doc) = b.documents.remove(handle) else { fail invalid_entry() }
+    let request = prepare_save(mut doc, item.id, document_data(after), 0)?
+    doc.revision = db_save(store, request)?
+    b.documents.insert(handle, move doc)
+    assert (try resume_edits(mut b, handle)) is .Err(_)
+    let last = slide_test(mut b, handle, 728, true)?
+    assert last.last && !last.first
+    let previous = slide_test(mut b, handle, 725, false)?
+    assert previous.last && !previous.first
+    assert resume_edits(mut b, handle)? == "0"
+    assert history_step(mut after, false)
+    let .Some(restored) = b.documents.remove(handle) else { fail invalid_entry() }
+    let undo = prepare_save(mut restored, item.id, document_data(after), 0)?
+    let _ = db_save(store, undo)?
+    let final_rows = db_rows(store.db, item.id)?
+    assert final_rows.len() == rows.len() && final_rows[63] == rows[63]
+    assert final_rows[129].content == rows[129].content && final_rows[4099] == rows[4099]
+}
+
+test "continuous workspace shifts preserve the caret and support joining and undo across a boundary" {
+    provide { SQLite, Disk, RankEntropy } {
+        if (try exercise_sliding_editor()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}
+
+test "new row UUIDs retain wire spelling, independent randomness and the v7 timestamp prefix" {
+    provide { RankEntropy } {
+        let first = new_row_id()
+        let second = new_row_id()
+        assert is_uuid(first) && is_uuid(second) && first != second
+        assert first[14..15] == "7" && "89AB".contains(first[19..20])
+        assert uuid()[14..15] == "4"
+    }
+}

@@ -1,0 +1,37 @@
+namespace outline
+
+// One buffer owns all panes of a document. Never replace a pending edit,
+// an active IME composition or a buffer still waiting for its write receipt.
+priv fn navigate_section(mut app: Editor, op: u64, target: u64) -> bool needs { Store } {
+    let id = if target == 0 { app.shell.catalog.selected } else { target }
+    if id == 0 || app.shell.file || app.locked || app.switching || app.dragging { return false }
+    let .Some(entry) = entry_index(app.shell.catalog, id) else { return false }
+    if app.shell.catalog.entries[entry].kind != 1 || other_space(app.shell, id) { return false }
+    if local_tab(app.shell, id) == 0 && all_tabs(app) >= 128 { return false }
+    if buffer_index(app, id) is .Some(index) {
+        if app.docs[index].input.mark.is_some() || app.docs[index].conflict { return false }
+    }
+    if !save_all(mut app) { return false }
+    let (ok, data) = request(op, id, 0, "")
+    if !ok { app.shell.message = move data; return false }
+    let .Some(input) = document_input(data) else { return false }
+    let buffer = Buffer { id, input, section: op != 724, at_first: op == 720, at_last: op == 723, tokens: document_tokens(id) }
+    if buffer_index(app, id) is .Some(index) {
+        app.docs[index] = move buffer
+        if app.active == index {
+            app.layout = empty_layout()
+            app.scroll = 0.0
+        }
+    } else { app.docs.push(move buffer) }
+    let j = app.views.len()
+    while j > 0 {
+        j -= 1
+        if app.views[j].document == id { let _ = app.views.try_remove(j) }
+    }
+    app.others.clear()
+    blur_field(mut app.shell)
+    if app.shell.catalog.selected != id && !shell_action(mut app, 100, id, 0) { return false }
+    app.shell.message = if op == 724 { "전체 문서를 열었습니다." }
+                        else { "구간 편집 중 · 추가 → 행 및 가지에서 이전·다음 구간으로 이동할 수 있습니다." }
+    true
+}

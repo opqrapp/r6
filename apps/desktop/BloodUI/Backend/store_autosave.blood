@@ -89,10 +89,13 @@ priv fn prepare_save(mut document: DesktopDocument, id: str, value: str, row: u6
     if row == 0 {
         let .Some((tree, runs)) = stored_document(value) else { fail bad_document() }
         let rows = document_rows(mut document, tree, runs)?
+        let anchors: Option<WindowAnchors> = if document.window.is_some() {
+            trim_window(document, tree, runs, mut rows)?
+        } else { .None }
         document.tree = move tree
         document.snapshot = value.clone()
         document.runs = move runs
-        return SaveRequest { id: id.clone(), revision: document.revision, rows }
+        return SaveRequest { id: id.clone(), revision: document.revision, rows, window: document.window.clone(), anchors }
     }
     let .Ok(change) = try std.json.decode<TextSave>(value) else { fail invalid_rows() }
     if change.index >= document.tree.rows.len() { fail invalid_rows() }

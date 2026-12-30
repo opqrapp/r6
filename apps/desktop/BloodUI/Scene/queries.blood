@@ -33,6 +33,7 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
             for doc in app.docs { if pending(doc) { return doc.id } }
             return 0
         }
+        if key == 87 { return flag(app.shell.sections.contains(app.shell.catalog.selected)) }
         if key == 84 { return main_menu_state(app) }
         if key == 82 { return flag(motion_active(app.motion)) }
         if key == 81 { return drag_status(app) }
@@ -81,6 +82,7 @@ pub fn editor_query(h: u64, key: u64) -> u64 {
         if key == 15 { return flag(app.shell.night) }
         if !editable_area(app) { return if key == 2 { u64.MAX } else { 0 } }
         if key == 6 { return app.layout.length }
+        if (key == 4 || key == 5) && retained_step(app.docs[app.active], key == 5) { return 1 }
         input_query(app.docs[app.active].input, key, app.focused)
     } ?? u64.MAX
 }

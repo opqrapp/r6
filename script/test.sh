@@ -18,6 +18,7 @@ if [[ " $* " == *" --sync "* ]]; then
   (cd apps/server && go test ./...)
   python3 apps/server/deploy/test-handoff.py .build/r6-sync-server
 fi
+./script/performance/macpages/check.sh
 ./script/build_core.sh --test
 ./apps/desktop/BloodUI/build.sh --test
 ./apps/desktop/BloodUI/build.sh --checks

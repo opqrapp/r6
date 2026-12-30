@@ -1,0 +1,92 @@
+namespace outline
+
+priv fn deep_pane_document(id: u64) -> Buffer {
+    let rows = Vec.new<Row>()
+    for i in 0..320 { rows.push(Row { id: i + 1, depth: 0, text: "$id 행 $i" }) }
+    let doc = sample("", "", move rows, caret_at(0), [])
+    Buffer { id, input: move doc.input }
+}
+
+test "pane layout moves cached rows in both directions without moving the hover state" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.shell = shell_fixture()
+        app.docs.push(deep_pane_document(2))
+        app.docs.push(deep_pane_document(3))
+        let left = current_tab(app.shell)
+        assert split_pane(mut app.shell, 0)
+        assert shell_command(mut app.shell, 100, 3, 0)
+        let right = current_tab(app.shell)
+        reflow(mut app)
+        assert app.active == 2 && app.others.len() == 1
+        set_scroll(mut app, 6600.0)
+        let boundary = app.layout.resume.row
+        assert boundary > 200 && boundary < 320
+        // Scroll back one line. Only a cache hit keeps the measured neighbor.
+        let step = app.layout.lines[1].y - app.layout.lines[0].y
+        set_scroll(mut app, 6600.0 - step)
+        app.layout.hover_row = 220
+        assert select_tab(mut app.shell, left)
+        reflow(mut app)
+        assert app.active == 1 && app.layout.hover_row == 0
+        assert app.others[0].tab == right && app.others[0].layout.hover_row == 0
+        assert app.others[0].layout.resume.row == boundary
+        assert app.others[0].layout.cache.contains(boundary)
+        set_scroll(mut app, 3600.0)
+        assert select_tab(mut app.shell, right)
+        reflow(mut app)
+        assert app.active == 2 && app.scroll == 6600.0 - step
+        assert app.others[0].scroll == 3600.0 && app.others[0].tab == left
+        assert app.layout.resume.row == boundary
+        compare_prefix(app, all_fragments(app))
+        assert resize_split(mut app.shell, app.shell.root, 600)
+        reflow(mut app)
+        assert app.layout.width == app.bounds.w
+        compare_prefix(app, all_fragments(app))
+    }
+}
+
+test "pane layout retains the live offset when a field takes focus then closes" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.shell = shell_fixture()
+        app.docs.push(deep_pane_document(2))
+        reflow(mut app)
+        let first = app.view_tab
+        assert split_pane(mut app.shell, 0)
+        reflow(mut app)
+        assert select_tab(mut app.shell, first)
+        reflow(mut app)
+        set_scroll(mut app, 5300.0)
+        assert shell_command(mut app.shell, 117, 2, 0)
+        app.docs[0].input = field_input(app.shell.query)
+        reflow(mut app)
+        assert app.active == 0 && app.others.len() == 2
+        assert app.others[0].tab == first && app.others[0].scroll == 5300.0
+        assert shell_command(mut app.shell, 114, 0, 0)
+        reflow(mut app)
+        assert app.active == 1 && app.scroll == 5300.0
+        compare_prefix(app, all_fragments(app))
+    }
+}
+
+test "pane layout shares an identical inactive document but preserves a different tab selection" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.shell = shell_fixture()
+        app.docs.push(deep_pane_document(2))
+        app.docs.push(deep_pane_document(3))
+        reflow(mut app)
+        let first = app.view_tab
+        assert select_input(mut app.docs[1].input, caret_at(2))
+        assert split_pane(mut app.shell, 0)
+        assert shell_command(mut app.shell, 100, 3, 0)
+        reflow(mut app)
+        assert app.others[0].tab == first && app.others[0].local.is_none()
+        assert select_input(mut app.docs[1].input, caret_at(0))
+        reflow(mut app)
+        let .Some(local) = app.others[0].local else { assert false; return }
+        assert local.saved.selection.span == caret_at(2)
+        assert app.docs[1].input.saved.selection.span == caret_at(0)
+    }
+}

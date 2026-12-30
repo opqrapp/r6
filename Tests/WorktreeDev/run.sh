@@ -119,7 +119,7 @@ check_dev_icon "$dev"
 [[ ! -e "$dev/Contents/Resources/Logo.png" ]]
 [[ $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes) == 1 ]]
 [[ $(value "$dev" CFBundleURLTypes.0.CFBundleURLSchemes.0) == r6-dev ]]
-for type in 0 1; do
+for type in 0 1 2; do
   [[ $(value "$dev" "CFBundleDocumentTypes.$type.LSHandlerRank") == Alternate ]]
 done
 cmp apps/desktop/Vendor/SyntaxGrammars/LICENSE "$dev/Contents/Resources/SyntaxGrammars-LICENSE.txt"
@@ -160,7 +160,7 @@ for bundle in "$dev" "$sync"; do
   check_dev_icon "$bundle"
   [[ $(value "$bundle" CFBundleURLTypes.0.CFBundleURLSchemes) == 1 ]]
   [[ $(value "$bundle" CFBundleURLTypes.0.CFBundleURLSchemes.0) != r6-dev ]]
-  for type in 0 1; do
+  for type in 0 1 2; do
     [[ $(value "$bundle" "CFBundleDocumentTypes.$type.LSHandlerRank") == Alternate ]]
   done
 done

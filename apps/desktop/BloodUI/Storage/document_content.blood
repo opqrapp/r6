@@ -3,6 +3,7 @@ namespace outline
 priv struct OriginalParts { text: str, parts: Vec<StoredPart> }
 
 priv struct DesktopDocument {
+    window: Option<RootWindow> = .None
     snapshot: str = ""
     tree: Tree
     revision: i64
@@ -23,6 +24,7 @@ priv fn document_body(document: DesktopDocument) -> str {
 }
 
 priv fn document_excerpt(doc: DesktopDocument, entry: WorkspaceEntry, heading: str) -> str {
+    if doc.window is .Some(section) && !section.left.is_empty() { return "" }
     if entry.revision != doc.revision || entry.kind != "document" { return "" }
     for line in doc.excerpts { if !line.is_empty() && line != entry.name && line != heading { return line.clone() } }
     ""
@@ -66,7 +68,7 @@ priv fn update_excerpt(mut doc: DesktopDocument, index: u64, row: WorkspaceRow) 
 priv fn desktop_document(rows: Vec<WorkspaceRow>, revision: i64) -> DesktopDocument fails { Issue } {
     if rows.is_empty() { fail bad_document() }
     let doc = DesktopDocument {
-        tree: Tree { rows: Vec.with_capacity<Row>(rows.len()), next_id: rows.len() + 1 },
+        tree: Tree { rows: Vec.with_capacity<Row>(editable_capacity(rows.len())), next_id: rows.len() + 1 },
         revision, excerpts: document_excerpts(rows)
     }
     let seen = Set.new<str>()
@@ -74,39 +76,43 @@ priv fn desktop_document(rows: Vec<WorkspaceRow>, revision: i64) -> DesktopDocum
     for row in rows {
         if row.id.is_empty() || !seen.insert(row.id.clone()) || row.depth > next_depth { fail bad_document() }
         next_depth = row.depth + 1
-        let id = doc.tree.rows.len() + 1
-        let style = 0u64
-        let language = ""
-        let first = 0u64
-        if !row.content.is_empty() && row.content[0].kind == "style" {
-            let header: view StoredPart = row.content[0]
-            style = header.style ?? 0
-            if style == 0 || !valid_style(style) ||
-               header != (StoredPart { kind: "style", style: .Some(style), language: header.language.clone() }) {
-                fail bad_document()
-            }
-            if header.language is .Some(key) {
-                if style != CODE_STYLE || !valid_language(key) { fail bad_document() }
-                language = key.clone()
-            }
-            first = 1
-        }
-        let parts = row.content[first..row.content.len()].to_vec()
-        let text = encode_symbols(mut doc.symbols, parts.view_of())?
-        let runs = stored_runs(parts)
-        if !runs.is_empty() { doc.runs.insert(id, move runs) }
-        if parts.len() != 1 || parts[0] != (StoredPart { kind: "text", text: .Some(text.clone()) }) {
-            doc.originals.insert(id, OriginalParts { text: text.clone(), parts })
-        }
-        if style == CODE_STYLE {
-            if text.contains("\u{2028}") { fail bad_document() }
-            text = code_lines(text)
-        }
-        if !valid_text(text, style) { fail bad_document() }
-        doc.tree.rows.push(Row { id, depth: row.depth, text, style, language })
-        doc.ids.insert(id, row.id.clone())
+        append_document_row(mut doc, row)?
     }
     doc
+}
+
+priv fn append_document_row(mut doc: DesktopDocument, row: WorkspaceRow) fails { Issue } {
+    let id = doc.tree.rows.len() + 1
+    let style = 0u64
+    let language = ""
+    let first = 0u64
+    if !row.content.is_empty() && row.content[0].kind == "style" {
+        let header: view StoredPart = row.content[0]
+        style = header.style ?? 0
+        if style == 0 || !valid_style(style) ||
+           header != (StoredPart { kind: "style", style: .Some(style), language: header.language.clone() }) {
+            fail bad_document()
+        }
+        if header.language is .Some(key) {
+            if style != CODE_STYLE || !valid_language(key) { fail bad_document() }
+            language = key.clone()
+        }
+        first = 1
+    }
+    let parts = row.content[first..row.content.len()].to_vec()
+    let text = encode_symbols(mut doc.symbols, parts.view_of())?
+    let runs = stored_runs(parts)
+    if !runs.is_empty() { doc.runs.insert(id, move runs) }
+    if parts.len() != 1 || parts[0] != (StoredPart { kind: "text", text: .Some(text.clone()) }) {
+        doc.originals.insert(id, OriginalParts { text: text.clone(), parts })
+    }
+    if style == CODE_STYLE {
+        if text.contains("\u{2028}") { fail bad_document() }
+        text = code_lines(text)
+    }
+    if !valid_text(text, style) { fail bad_document() }
+    doc.tree.rows.push(Row { id, depth: row.depth, text, style, language })
+    doc.ids.insert(id, row.id.clone())
 }
 
 priv fn export_document_row(doc: DesktopDocument, row: Row, id: str, runs: Vec<Run>) -> WorkspaceRow fails { Issue } {
@@ -138,7 +144,7 @@ priv fn document_rows(mut doc: DesktopDocument, tree: Tree, runs: Map<u64, Vec<R
     for row in tree.rows {
         if row.id == 0 || row.id == u64.MAX || ids.contains(row.id) || row.depth > next_depth { fail bad_document() }
         next_depth = row.depth + 1
-        let id = if doc.ids.lookup(row.id) is .Some(original) { move original } else { uuid() }
+        let id = if doc.ids.lookup(row.id) is .Some(original) { move original } else { new_row_id() }
         let annotations = runs.lookup(row.id) ?? []
         if !annotations.is_empty() { styles += 1 }
         rows.push(export_document_row(doc, row, id, annotations)?)

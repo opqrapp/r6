@@ -34,3 +34,25 @@ test "workspace database reads typed columns, scope and original UUID and rolls 
         let .Ok(_) = try exercise_database() else { assert false; return }
     }
 }
+
+priv fn exercise_text_bindings() needs { SQLite } fails { Issue } {
+    let db = db_open(":memory:", true, false)?
+    defer { assert sql_close(db) }
+    db_exec(db, "CREATE TABLE samples(value TEXT) STRICT")?
+    let insert = db_statement(db, "INSERT INTO samples VALUES(?)")?
+    defer { let _ = sql_finalize(insert) }
+    let values: Vec<Option<str>> = [.Some("글자 👩🏽‍💻"), .Some(""), .None, .Some("가")]
+    for value in values {
+        assert db_run(db, insert, [value.clone()])? == 1
+    }
+    assert (try db_run(db, insert, [.Some("숨김\0문자")])) is .Err(_)
+    let saved = db_query(db, "SELECT value FROM samples ORDER BY rowid", [])?
+    assert saved.len() == values.len()
+    for i in 0..values.len() { assert saved[i].optional(0)? == values[i] }
+}
+
+test "SQLite binding preserves UTF-8, distinguishes empty text from null and rejects embedded zeros" {
+    provide { SQLite } {
+        if (try exercise_text_bindings()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}

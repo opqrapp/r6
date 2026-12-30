@@ -85,3 +85,22 @@ test "indexed input spans match whole-string offsets across empty and code rows"
         }
     }
 }
+
+test "large projections preserve code breaks, byte offsets and folded ranges" {
+    let count = 65536u64
+    let rows = Vec.with_capacity<Row>(count)
+    rows.push(Row { id: 1, depth: 0, text: "가" })
+    for id in 2..count {
+        rows.push(Row { id, depth: 1, text: "🙃" })
+    }
+    rows.push(Row { id: count, depth: 0, text: "끝\u{2028}줄", style: CODE_STYLE })
+    let tree = Tree { rows, next_id: count + 1 }
+    let full = project(tree, [])
+    assert full.lines.len() == count && full.text.ends_with("🙃\n끝\n줄")
+    assert full.lines[count - 1].byte_start == 4 + (count - 2) * 5
+    assert full.lines[count - 1].start == 2 + (count - 2) * 3
+    let folded = project(tree, [1])
+    assert folded.lines.len() == 2 && folded.text == "가\n끝\n줄"
+    let focused = project_at(tree, [], count)
+    assert focused.lines.len() == 1 && focused.text == "끝\n줄"
+}

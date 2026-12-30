@@ -95,7 +95,7 @@ PY
   for setting in SUAutomaticallyUpdate SUAllowsPackageUpdates; do
     [[ $(plutil -extract "$setting" raw "$info") == false ]]
   done
-  for type in 0 1; do
+  for type in 0 1 2; do
     [[ $(plutil -extract "CFBundleDocumentTypes.$type.LSHandlerRank" raw "$info") == Owner ]]
   done
   cmp .build/sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE.txt"

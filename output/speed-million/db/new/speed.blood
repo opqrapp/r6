@@ -1,0 +1,74 @@
+namespace outline
+
+priv extern service Stopwatch {
+    fn start() = "r6_timer_start"
+    fn stop(index: u64) = "r6_timer_stop"
+    fn issue(text: [u8]) = "r6_issue"
+}
+
+priv fn speed_run() needs { Disk, SQLite, RankEntropy, Stopwatch } fails { Issue } {
+    let temp = std.path.join(disk_value(10, disk_value(3, "")?)?, uuid())
+    create_folder(temp)?
+    defer { let _ = Disk.change(2, std.bytes.of_str(temp), []) }
+    let space = open_package("$temp/test.r6workspace", true, false)?
+    defer close_package(space)
+    let body = std.text.repeat("다음 회의 준비", 5)
+    let rows = Vec.new<WorkspaceRow>()
+    for _ in 0..1000000 { rows.push(workspace_text(body)) }
+    Stopwatch.start()
+    let doc = create_entry(space, "document", "회의록", .None, rows, .None)?
+    Stopwatch.stop(0)
+    for _ in 0..4 {
+        Stopwatch.start()
+        let result = db_rows(space.db, doc.id)?
+        Stopwatch.stop(1)
+        assert result.len() == 1000000 && result[999999].id == rows[999999].id
+    }
+    let request = SaveRequest { id: doc.id.clone(), revision: doc.revision, rows: [rows[0].clone()], partial: true }
+    for i in 0..4 {
+        request.rows[0].content[0].text = .Some(if i % 2 == 0 { "${body}가" } else { body.clone() })
+        Stopwatch.start()
+        let revision = db_save(space, request)?
+        Stopwatch.stop(2)
+        assert revision == request.revision + 1
+        request.revision = revision
+    }
+    request.partial = false
+    for i in 0..4 {
+        request.rows = rows.clone()
+        if i % 2 == 0 {
+            let added = workspace_text("")
+            let .Ok(_) = try request.rows.insert(1, move added) else { fail invalid_rows() }
+        }
+        Stopwatch.start()
+        let revision = db_save(space, request)?
+        Stopwatch.stop(3)
+        assert revision == request.revision + 1
+        request.revision = revision
+    }
+    assert db_rows(space.db, doc.id)? == rows
+    db_exec(space.db, "BEGIN IMMEDIATE")?
+    errdefer db_rollback(space.db)
+    for i in 1..=2000 {
+        let sql = "INSERT INTO entries(id,parent,name,kind,revision) VALUES(?,NULL,?,'folder',0)"
+        let _ = db_apply(space.db, sql, [.Some(uuid()),.Some("폴더 $i")])?
+    }
+    db_exec(space.db, "COMMIT")?
+    for _ in 0..4 {
+        Stopwatch.start()
+        let entries = db_entries(space.db)?
+        Stopwatch.stop(4)
+        assert entries.len() == 2001 && entries[0].id == doc.id
+    }
+}
+
+@export("r6_speed")
+pub fn speed() -> bool {
+    provide { Disk, SQLite, RankEntropy, Stopwatch } {
+        if (try speed_run()) is .Err(error) {
+            Stopwatch.issue(std.bytes.of_str(error.message))
+            return false
+        }
+        true
+    }
+}

@@ -1,0 +1,15 @@
+size,operation,samples,p50_ms,p95_ms,peak_rss_MiB,max_sampled_footprint_MiB
+small,open,1,12.177208,,7.109,2.688
+small,make_copy,1,4.281166,,7.281,2.782
+small,insert_commit,32,2.412812,3.140958,10.0,5.094
+small,sync_insert,32,6.166771,9.394666,10.031,5.126
+small,delete_commit,32,2.411229,3.599708,10.031,5.126
+small,sync_delete,32,6.135396,8.632042,10.031,5.126
+small,seek_after_edits,1000,0.002167,0.005208,10.031,5.266
+billion,open,1,13.577834,,7.109,2.704
+billion,make_copy,1,6.9165,,7.312,2.797
+billion,insert_commit,32,3.455,4.739708,9.969,5.219
+billion,sync_insert,32,8.982771,11.337625,9.969,5.219
+billion,delete_commit,32,3.405791,4.657834,9.969,5.219
+billion,sync_delete,32,8.315208,10.465959,9.969,5.219
+billion,seek_after_edits,1000,0.155105,0.182625,18.344,5.532

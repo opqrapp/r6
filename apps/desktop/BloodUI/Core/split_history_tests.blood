@@ -1,0 +1,73 @@
+namespace outline
+
+// The original path computes a complete new projection and history snapshot.
+priv fn reference_split(mut s: Input) {
+    let range = s.saved.selection.span
+    let tree = s.saved.tree.clone()
+    let id = split_input(mut tree, s.base, range)
+    assert id != 0
+    let page = project(tree, [])
+    let .Some(at) = row_index(tree, id) else { assert false; return }
+    let cursor = caret_at(page.lines[at].start)
+    record_replacement(mut s, move tree, move page, cursor, range, cursor.start)
+}
+
+priv fn assert_same_split(a: Input, b: Input) {
+    assert a.base.text == b.base.text && a.base.lines == b.base.lines
+    assert a.saved.selection == b.saved.selection
+    assert a.saved.tree.next_id == b.saved.tree.next_id
+    assert a.saved.tree.rows.len() == b.saved.tree.rows.len()
+    assert a.saved.runs.len() == b.saved.runs.len()
+    for i in 0..a.saved.tree.rows.len() {
+        let row: view Row = a.saved.tree.rows[i]
+        assert row.id == b.saved.tree.rows[i].id
+        assert row.depth == b.saved.tree.rows[i].depth && row.text == b.saved.tree.rows[i].text
+        assert a.saved.runs.lookup(row.id) == b.saved.runs.lookup(row.id)
+    }
+}
+
+test "split patches retain only affected rows and match full history across Unicode and rich runs" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "부모" },
+        Row { id: 2, depth: 1, text: "한😃글" },
+        Row { id: 3, depth: 1, text: "코드\u{2028}블록", style: CODE_STYLE },
+        Row { id: 4, depth: 0, text: "끝" }
+    ], caret_at(1), [])
+    let input = std.mem.replace(mut doc.input, blank_input())
+    input.saved.runs.insert(1, [Run { start: 0, len: 2, marks: 1, href: "" }])
+    input.saved.runs.insert(2, [Run { start: 0, len: 4, marks: 2, href: "" }])
+    input.saved.runs.insert(4, [Run { start: 0, len: 1, marks: 1, href: "" }])
+    for target in [caret_at(1), caret_at(3), caret_at(4), Span { start: 4, len: 2 },
+                   Span { start: 3, len: 4 }, caret_at(7), caret_at(units(input.base.text))] {
+        let s = input.clone()
+        assert select_input(mut s, target)
+        let reference = s.clone()
+        reference_split(mut reference)
+        assert return_key(mut s)
+        assert s.prior[0].split.is_some() && s.prior[0].snapshot.tree.rows.len() == 1
+        assert s.prior[0].snapshot.runs.len() <= 1
+        assert text_save_index(s, 0).is_none()
+        assert_same_split(s, reference)
+        for redo in [false, true, false, true] {
+            assert history_step(mut s, redo) && history_step(mut reference, redo)
+            assert_same_split(s, reference)
+            if !redo { assert s.future[0].snapshot.tree.rows.len() == 2 }
+        }
+    }
+}
+
+test "split patch preserves checklist style and consecutive undo after edits" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "모임", style: 10 },
+        Row { id: 2, depth: 0, text: "다음" }
+    ], caret_at(1), [])
+    let s = std.mem.replace(mut doc.input, blank_input())
+    assert return_key(mut s) && s.saved.tree.rows[1].style == 9
+    assert return_key(mut s) && s.saved.tree.rows[2].style == 9
+    let text = s.base.text.clone()
+    let original = document_data(s)
+    for _ in 0..2 { assert history_step(mut s, false) }
+    assert s.base.text == "모임\n다음" && s.saved.tree.next_id == 3
+    for _ in 0..2 { assert history_step(mut s, true) }
+    assert s.base.text == text && document_data(s) == original
+}

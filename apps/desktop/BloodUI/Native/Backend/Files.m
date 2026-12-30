@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <sys/stat.h>
+#include <sys/mount.h>
 #include <sys/file.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -8,6 +9,20 @@
 static NSString *fileName(const uint8_t *p, size_t n) {
     if (!n || memchr(p, 0, n)) return nil;
     return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding];
+}
+
+// SQLite WAL requires local shared memory and stable sidecars.
+bool dp_local_volume(const uint8_t *p, size_t n) {
+    NSString *path = fileName(p, n);
+    struct statfs info;
+    if (!path || statfs(path.fileSystemRepresentation, &info) ||
+        !(info.f_flags & MNT_LOCAL) || strcmp(info.f_fstypename, "apfs")) return false;
+    if ([path containsString:@"/Library/CloudStorage/"] ||
+        [path containsString:@"/Library/Mobile Documents/"]) return false;
+    NSURL *url = [NSURL fileURLWithPath:path isDirectory:YES];
+    NSNumber *internal = nil;
+    return [url getResourceValue:&internal forKey:NSURLVolumeIsInternalKey error:nil] &&
+           internal.boolValue && ![NSFileManager.defaultManager isUbiquitousItemAtURL:url];
 }
 
 int64_t dp_disk_stat(const uint8_t *p, size_t n, int64_t *info, size_t count) {

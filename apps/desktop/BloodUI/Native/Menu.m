@@ -217,6 +217,8 @@ static void extraMenu(NSMenu *extra, BOOL sync) {
     command(outline, @"접기 전환", @"", 51, 0);
     command(outline, @"전체 접기", @"", 43, 4);
     command(outline, @"전체 펼치기", @"", 43, 5);
+    [outline addItem:NSMenuItem.separatorItem];
+    command(outline, @"전체 문서로 전환", @"", 724, 0);
 
     NSMenu *file = submenu(extra, @"문서 및 파일");
     command(file, @"문서 링크 복사", @"", 234, 0);

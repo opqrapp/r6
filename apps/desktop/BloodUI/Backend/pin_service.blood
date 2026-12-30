@@ -80,6 +80,7 @@ priv fn backend_pins(mut b: Backend, op: u64, document: u64, row: u64)
         let _ = backend_open_document(mut b, target, false)?
         let .Some(doc) = b.documents.get_view(target) else { fail revision_conflict() }
         for pair in doc.ids.entries() { if pair.1 == source { return "[$target,${pair.0}]" } }
+        if doc.window.is_some() { fail outside_section() }
         fail revision_conflict()
     }
     let headers = Map.new<str, PinHeader>()

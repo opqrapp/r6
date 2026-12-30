@@ -1,0 +1,31 @@
+namespace outline
+
+// Apple's default WAL connection is NORMAL. Set FULL after opening or
+// switching, including on background writers and after an ATTACH move.
+priv fn package_journal(db: u64, root: str) needs { SQLite, Disk } fails { Issue } {
+    let mode = db_one(db, "PRAGMA main.journal_mode", [])?.string(0)?
+    if mode == "delete" && Disk.local_volume(std.bytes.of_str(root)) {
+        // Another open reader may prevent migration. Leave rollback mode
+        // available and retry on the next writable open.
+        let _ = sql_execute(db, c"PRAGMA main.journal_mode=WAL")
+    }
+    db_exec(db, "PRAGMA main.synchronous=FULL")?
+}
+
+// WAL cannot atomically commit multiple attached databases. Switch every
+// participant before ATTACH. If a live reader prevents the switch, abort.
+priv fn rollback_journal(db: u64, mut restore: Vec<u64>) needs { SQLite } fails { Issue } {
+    if db_one(db, "PRAGMA main.journal_mode", [])?.string(0)? != "wal" { return }
+    if db_one(db, "PRAGMA main.journal_mode=DELETE", [])?.string(0)? != "delete" { fail revision_conflict() }
+    restore.push(db)
+}
+
+priv fn restore_journals(handles: Vec<u64>) needs { SQLite } {
+    // The move may already have committed. A busy database can safely
+    // remain in rollback mode until its next writable open.
+    for db in handles {
+        if sql_execute(db, c"PRAGMA main.journal_mode=WAL") {
+            let _ = sql_execute(db, c"PRAGMA main.synchronous=FULL")
+        }
+    }
+}

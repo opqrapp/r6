@@ -75,8 +75,7 @@ priv fn draw_page(mut out: Vec<Draw>, input: Input, layout: Layout, bounds: Box,
         }
     }
     let start = layout.lines[first].range.start
-    let end = if last + 1 < layout.lines.len() { layout.lines[last + 1].range.start }
-              else { layout.length }
+    let end = fragment_limit(layout.lines[last])
     let visible = Span { start, len: end - start }
     let color = if focused { SELECTION } else { INACTIVE_SELECTION }
     highlights(mut out, layout, selected.span, visible, dy, color, false)

@@ -1,0 +1,93 @@
+namespace outline
+
+// Seed once under the receipt writer lock. SQLite triggers include local
+// writes, rollbacks and other connections in subsequent counts.
+priv fn check_sync_size(db: u64, id: str) needs { SQLite } fails { Issue } {
+    let init = r#"INSERT INTO sync_row_counts(document,n)
+        SELECT ?1,(SELECT count(*) FROM rows WHERE document_id=?1)
+        WHERE NOT EXISTS(SELECT 1 FROM sync_row_counts WHERE document=?1)"#
+    let _ = db_apply(db, init, [.Some(id.clone())])?
+    let count = db_one(db, "SELECT n FROM sync_row_counts WHERE document=?", [.Some(id.clone())])?.number(0)?
+    if count <= 0 { fail corrupt_data() }
+    if count > SYNC_DOCUMENT_LIMIT.to_i64() { fail sync_too_large() }
+}
+
+// Any new cycle or ambiguous sibling position includes at least one changed
+// row. Check final positions after the entire change (including swaps).
+priv fn check_sync_edges(db: u64, item: SyncChange) needs { SQLite } fails { Issue } {
+    check_sync_size(db, item.id)?
+    let sql = "SELECT 1 FROM rows WHERE document_id=? AND parent_id IS ? AND rank=? LIMIT 1 OFFSET 1"
+    let stmt = db_statement(db, sql)?
+    defer { let _ = sql_finalize(stmt) }
+    let proven = Set.new<str>()
+    for row in item.rows {
+        db_bind(db, stmt, [.Some(item.id.clone()), row.parent.clone(), .Some(row.rank.clone())])?
+        let step = sql_step(stmt)
+        if step == 1 { fail corrupt_data() }
+        if step != 0 || SQLite.reset(stmt) != 0 { fail db_error(db) }
+        if row.parent.is_none() { continue }
+        let path = Set.new<str>()
+        let parent = row.parent.clone()
+        while parent is .Some(id) {
+            if proven.contains(id) { break }
+            if !path.insert(id.clone()) { fail corrupt_data() }
+            let query = "SELECT parent_id FROM rows WHERE document_id=? AND id=?"
+            parent = db_one(db, query, [.Some(item.id.clone()), .Some(id.clone())])?.optional(0)?
+        }
+        for key in path.items_view() { let _ = proven.insert(key.clone()) }
+    }
+    // The schema defers parent foreign keys until commit. Reject a missing
+    // parent here as well, before replay can hide it.
+    for key in item.removed {
+        let query = "SELECT EXISTS(SELECT 1 FROM rows WHERE document_id=? AND parent_id=?)"
+        if db_one(db, query, [.Some(item.id.clone()), .Some(key.clone())])?.number(0)? == 1 { fail corrupt_data() }
+    }
+}
+
+priv fn insert_sync_row(db: u64, stmt: u64, document: str, row: SyncRow) needs { SQLite } fails { Issue } {
+    let refs = part_references(row.content)?
+    let inserted = db_run(db, stmt, [.Some(row.id.clone()), .Some(document.clone()), row.parent.clone(),
+                                     .Some(row.rank.clone()), .Some(std.json.encode(row.content))])?
+    if inserted == 0 { db_apply_remote_row(db, document, row)?; return }
+    if inserted != 1 { fail corrupt_data() }
+    if !refs.links.is_empty() || !refs.assets.is_empty() { update_references(db, row.id, refs)? }
+}
+
+// A structural replay often inserts a few unrelated rows. Probe only their
+// sibling positions and ancestor chains before invoking conflict repair.
+priv fn clean_replay(db: u64, document: str, changes: ReplicaDocument) -> bool needs { SQLite } fails { Issue } {
+    let removed = row_difference(changes.previous, changes.updated)
+    if changes.updated.is_empty() {
+        let remaining = db_one(db, "SELECT count(*) FROM rows WHERE document_id=?", [.Some(document.clone())])?
+        if remaining.number(0)? <= removed.len().to_i64() { return false }
+    }
+    for id in removed {
+        let sql = "SELECT EXISTS(SELECT 1 FROM rows WHERE document_id=? AND parent_id=?)"
+        if db_one(db, sql, [.Some(document.clone()), .Some(id.clone())])?.number(0)? != 0 { return false }
+    }
+    let ranks = Set.new<str>()
+    let proven = Set.new<str>()
+    for row in changes.updated.values_view() {
+        let parent = row.parent.clone() ?? ""
+        if !ranks.insert("${parent}:${row.rank}") { return false }
+        let query = "SELECT id FROM rows WHERE document_id=? AND parent_id IS ? AND rank=?"
+        for other in db_query(db, query, [.Some(document.clone()), row.parent.clone(), .Some(row.rank.clone())])? {
+            let id = other.string(0)?
+            if id != row.id && !changes.previous.contains(id) { return false }
+        }
+        let path = Set.new<str>()
+        while !parent.is_empty() && !proven.contains(parent) {
+            if !path.insert(parent.clone()) { return false }
+            if changes.updated.get_view(parent) is .Some(next) { parent = next.parent.clone() ?? "" }
+            else {
+                if changes.previous.contains(parent) { return false }
+                let sql = "SELECT parent_id FROM rows WHERE document_id=? AND id=?"
+                let found = db_query(db, sql, [.Some(document.clone()), .Some(parent.clone())])?
+                if found.is_empty() { return false }
+                parent = found[0].optional(0)? ?? ""
+            }
+        }
+        for key in path.items_view() { let _ = proven.insert(key.clone()) }
+    }
+    true
+}

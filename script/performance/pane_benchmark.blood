@@ -1,0 +1,70 @@
+namespace outline
+
+// Exercise production pane transitions and CoreText layout without a window or a database.
+@export("r6_bench_panes")
+pub fn bench_panes(count: u64, distinct: bool) -> u64 {
+    if count < 256 || count > 99999 { return 0 }
+    let app = empty_editor()
+    app.ready = true
+    app.writable = true
+    app.focused = true
+    app.shell = new_shell(Catalog { workspace: "개인", selected: 2, entries: [
+        Entry { id: 2, parent: 0, name: "회의록", kind: 1 },
+        Entry { id: 3, parent: 0, name: "자료", kind: 1 }
+    ] })
+    let body = std.text.repeat("다음 회의 준비", 4)
+    for doc in 2..=3 {
+        let rows = Vec.with_capacity<Row>(count)
+        for i in 1..=count {
+            let depth = if i >= 3 && i <= 102 { 1u64 } else { 0u64 }
+            let number = "$i"
+            let padding = std.text.repeat("0", 5 - number.len())
+            let text = if distinct { "$doc-$padding$number $body" } else { "${body}다음 회의 준비" }
+            assert units(text) == 40
+            rows.push(Row { id: i, depth, text })
+        }
+        let page = sample("", "", move rows, caret_at(0), [])
+        app.docs.push(Buffer { id: doc, input: move page.input })
+    }
+    provide { GlyphMeasure } { reflow(mut app) }
+    std.hot.box_new(move app)
+}
+
+@export("r6_bench_step")
+pub fn bench_step(h: u64, op: u64) -> u64 {
+    std.hot.try_with_box_mut<Editor,u64>(h) { mut app =>
+        provide { GlyphMeasure } {
+            let active = app.shell.active
+            let i = pane_index(app.shell, active) ?? 2
+            if i > 1 { return 0 }
+            let prior = app.active
+            match op {
+                0 => {
+                    if !split_pane(mut app.shell, 0) { return 0 }
+                    let pane = app.shell.active
+                    if !open_tab(mut app.shell, 3, pane, false) { return 0 }
+                }
+                1 => {
+                    let target = app.shell.panes[1-i].id
+                    if !focus_pane(mut app.shell, target) { return 0 }
+                }
+                2 => { if !swap_panes(mut app.shell, i, 1-i) { return 0 } }
+                3 => { if !shell_command(mut app.shell, 104, 0, 0) { return 0 } }
+                4 => {
+                    let index = app.active
+                    let end = app.layout.length
+                    if !select_input(mut app.docs[index].input, caret_at(end)) { return 0 }
+                }
+                _ => return 0
+            }
+            reflow(mut app)
+            if op == 1 || op == 4 { reveal(mut app) }
+            if app.active == 0 || app.docs[app.active].id != app.shell.catalog.selected { return 0 }
+            if op == 1 && app.active == prior { return 0 }
+            if op == 4 && (app.scroll <= 0.0 || app.layout.resume.row != 0) { return 0 }
+            if app.shell.zoom { return app.layout.lines.len() }
+            if app.others.len() != 1 || app.active == app.others[0].index { return 0 }
+            app.layout.lines.len() + app.others[0].layout.lines.len()
+        }
+    } ?? 0
+}

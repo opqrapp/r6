@@ -22,12 +22,18 @@ priv fn exercise_transfer() needs { Disk, SQLite, RankEntropy } fails { Issue } 
     assert (try db_transfer_selection(source, [folder.clone()])) is .Err(_)
     let selected = db_transfer_selection(source, [personal.clone(), folder.clone()])?
     assert selected.len() == 4
+    let mode = db_one(source.db, "PRAGMA journal_mode", [])?.string(0)?
     names.insert(doc.id.clone(), "첨부")
     assert (try db_transfer(source, target, selected, .None, names, true)) is .Err(_)
+    assert db_one(source.db, "PRAGMA journal_mode", [])?.string(0)? == mode
     assert db_explorer_entries(source)?.len() == 4 && db_entries(target.db)?.is_empty()
     assert file_list("${target.root}/assets")?.is_empty()
     names.insert(doc.id.clone(), "새 이름")
     let mapped = db_transfer(source, target, selected, .None, names, true)?
+    for db in [source.db, source.personal_db, target.db] {
+        assert db_one(db, "PRAGMA journal_mode", [])?.string(0)? == mode
+        assert db_one(db, "PRAGMA synchronous", [])?.number(0)? >= 2
+    }
     assert db_explorer_entries(source)?.is_empty()
     assert db_entries(target.db)?.len() == 4
     let .Some(id) = mapped.lookup(doc.id) else { assert false; return }

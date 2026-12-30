@@ -170,6 +170,9 @@ priv fn run_sync(key: u64, task: SyncTask, mut report: SyncReport)
     if !worker_delay(key, task.delay) { fail sync_cancelled() }
     let space = open_package(task.root, false, false)?
     defer close_package(space)
+    // This disposable connection accumulates two random UUID indexes when
+    // downloading large batches. Keep its page cache bounded across receipts.
+    db_exec(space.db, "PRAGMA cache_size=-12288")?
     transfer_sync(key, space, task, mut report)?
 }
 

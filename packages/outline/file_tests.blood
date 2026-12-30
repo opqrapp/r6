@@ -101,3 +101,15 @@ test "language metadata is optional on code and rejected on all other rows" {
         assert !valid_language(id)
     }
 }
+
+test "UTF-8 text validation matches scalar rules across vector boundaries" {
+    for length in 0..50 {
+        let prefix = std.text.repeat("x", length)
+        for value in ["\0", "\u{1f}", "\t", "\u{7f}", "\u{80}", "\u{9f}", "\u{a0}",
+                      "\u{2028}", "\u{2029}", "👩🏽‍💻", "…", "한글", "a\r", "a\n"] {
+            let mixed = "${prefix}${value}다음 문장입니다."
+            assert valid_text(mixed, 0) == valid_scalars(mixed, 0)
+            assert valid_text(mixed, CODE_STYLE) == valid_scalars(mixed, CODE_STYLE)
+        }
+    }
+}
