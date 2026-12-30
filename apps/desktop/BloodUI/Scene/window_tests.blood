@@ -112,3 +112,114 @@ test "workspace removal closes only saved tabs from the removed package" {
     assert removed.len() == 1 && removed[0] == second
     assert current_tab(app.shell) == first
 }
+
+priv fn window_editor() -> Editor needs { GlyphMeasure } {
+    let app = empty_editor()
+    app.ready = true
+    app.writable = true
+    app.focused = true
+    app.shell = shell_fixture()
+    app.docs.push(Buffer { id: 2, input: ready_input("") })
+    reflow(mut app)
+    assert app.active == 1
+    app
+}
+
+// A detached window whose only tab shows the same document.
+priv fn mirror_window(mut app: Editor) -> u64 {
+    let window = create_window(mut app)
+    let tab = Tab { id: app.shell.next_id, document: 2 }
+    app.shell.next_id += 1
+    assert window != 0 && receive_tab(mut app.windows[0].shell, tab, 1, 0)
+    window
+}
+
+// Type (op 3) or undo (op 6) in the window on screen, as its native view does.
+priv fn window_edit(mut app: Editor, now: u64, op: u64, text: str) -> bool needs { GlyphMeasure } {
+    app.motion.now = now
+    let ok = timed_command(mut app, Event { op, a: 0, b: 0, c: u64.MAX, d: 0, x: 0.0, y: 0.0 }, text)
+    reflow(mut app)
+    ok
+}
+
+test "repainting another window keeps the typing group while tab and field changes end it" {
+    provide { GlyphMeasure } {
+        let app = window_editor()
+        let window = mirror_window(mut app)
+        assert window_edit(mut app, 1000, 3, "a")
+        assert show_window(mut app, window) && show_window(mut app, 0)
+        assert window_edit(mut app, 1300, 3, "b") && app.docs[1].input.base.text == "ab"
+        assert window_edit(mut app, 1400, 6, "") && app.docs[1].input.base.text == ""
+
+        assert window_edit(mut app, 2000, 3, "c")
+        assert split_pane(mut app.shell, 0)
+        reflow(mut app)
+        assert window_edit(mut app, 2050, 3, "d")
+        assert shell_command(mut app.shell, 117, 2, 0)
+        reflow(mut app)
+        assert app.active == 0
+        assert shell_command(mut app.shell, 114, 0, 0)
+        reflow(mut app)
+        assert window_edit(mut app, 2100, 3, "e")
+        for left in [2u64, 1, 0] {
+            assert window_edit(mut app, 2200, 6, "") && app.docs[1].input.base.text.len() == left
+        }
+    }
+}
+
+test "typing the same document in another window starts a new undo step" {
+    provide { GlyphMeasure } {
+        let app = window_editor()
+        let window = mirror_window(mut app)
+        assert window_edit(mut app, 1000, 3, "a")
+        assert show_window(mut app, window) && app.docs[app.active].id == 2
+        assert window_edit(mut app, 1100, 3, "b") && app.docs[1].input.base.text.len() == 2
+        assert window_edit(mut app, 1200, 6, "") && app.docs[1].input.base.text == "a"
+        assert window_edit(mut app, 1300, 6, "") && app.docs[1].input.base.text == ""
+    }
+}
+
+test "only a blur of the window being typed in ends its group" {
+    provide { GlyphMeasure } {
+        let app = window_editor()
+        let window = mirror_window(mut app)
+        assert window_edit(mut app, 1000, 3, "a")
+        // The parked window is already unfocused, so this blur repeats.
+        assert show_window(mut app, window) && !app.focused && finish_on_blur(mut app)
+        assert show_window(mut app, 0)
+        assert window_edit(mut app, 1100, 3, "b")
+        app.focused = false
+        assert finish_on_blur(mut app)
+        app.focused = true
+        assert window_edit(mut app, 1200, 3, "c") && app.docs[1].input.base.text == "abc"
+        assert window_edit(mut app, 1300, 6, "") && app.docs[1].input.base.text == "ab"
+        assert window_edit(mut app, 1400, 6, "") && app.docs[1].input.base.text == ""
+    }
+}
+
+test "a repeated blur in another window keeps the composition typed in the first" {
+    provide { GlyphMeasure } {
+        let app = window_editor()
+        let window = mirror_window(mut app)
+        assert window_edit(mut app, 1000, 3, "a")
+        app.motion.now = 1050
+        assert timed_command(mut app, Event { op: 2, a: 1, b: 0, c: u64.MAX, d: 0, x: 0.0, y: 0.0 }, "ㅎ")
+        reflow(mut app)
+        let owner = app.undo_tab
+        let prior = app.docs[1].input.prior.len()
+        let group = app.docs[1].input.group
+        assert owner != 0 && group != 0 && app.docs[1].input.mark.is_some()
+        assert show_window(mut app, window) && !app.focused && finish_on_blur(mut app)
+        assert app.undo_tab == owner && app.docs[1].input.mark.is_some()
+        assert app.docs[1].input.prior.len() == prior && app.docs[1].input.group == group
+        assert show_window(mut app, 0)
+        app.focused = false
+        assert finish_on_blur(mut app)
+        app.focused = true
+        assert app.docs[1].input.mark.is_none() && app.docs[1].input.group == 0
+        assert app.docs[1].input.base.text == "aㅎ"
+        assert window_edit(mut app, 1100, 3, "b") && app.docs[1].input.base.text == "aㅎb"
+        assert window_edit(mut app, 1200, 6, "") && app.docs[1].input.base.text == "aㅎ"
+        assert window_edit(mut app, 1300, 6, "") && app.docs[1].input.base.text == ""
+    }
+}
