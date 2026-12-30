@@ -33,6 +33,27 @@
     [cursor set];
 }
 
+- (void)dismissControlHint {
+    if (!self.trackingControlHint) return;
+    self.trackingControlHint = NO;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(showControlHint) object:nil];
+    if (self.handle && hg_control_hint(self.handle, -1, -1)) [self paint];
+}
+
+- (void)showControlHint {
+    if (!self.window.keyWindow || !self.handle || NSEvent.pressedMouseButtons) {
+        self.trackingControlHint = NO;
+        return;
+    }
+    NSPoint p = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+    self.trackingControlHint = hg_control_hint(self.handle, p.x, p.y);
+    if (self.trackingControlHint) [self paint];
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+    [self mouseMoved:event];
+}
+
 - (void)mouseMoved:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     BOOL changed = hg_control_pointer(self.handle, p.x, p.y, false);
@@ -42,7 +63,11 @@
         [self performSelector:@selector(settleMenuHover) withObject:nil afterDelay:0.24];
     }
     [self cursorUpdate:event];
-    if (changed) self.toolTip = [self textForKey:70];
+    if (changed || menu) [self dismissControlHint];
+    if (!menu && !self.trackingControlHint && [self textForKey:70].length) {
+        self.trackingControlHint = YES;
+        [self performSelector:@selector(showControlHint) withObject:nil afterDelay:0.15];
+    }
     BOOL updated = hg_hover_image(self.handle, menu ? -1 : p.x, menu ? -1 : p.y);
     if (updated && !menu) {
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(showHiddenHint) object:nil];
@@ -64,7 +89,7 @@
 }
 
 - (void)mouseExited:(NSEvent *)event {
-    self.toolTip = nil;
+    [self dismissControlHint];
     BOOL changed = hg_control_pointer(self.handle, -1, -1, false);
     if (hg_hover_image(self.handle, -1, -1) || changed) [self paint];
 }
