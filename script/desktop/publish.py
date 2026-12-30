@@ -1,10 +1,12 @@
 """Publish verified assets and keep the old Beta.app on its last compatible feed."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import time
 
 from package import (ASSETS, BETA_ASSETS, DOWNLOAD, FEED, PREVIEW, PREVIOUS_PROD, RELEASE,
                      SUMS, SUMS_SIGNATURE, archive_name, check_feed, checksums, installer_name)
@@ -75,6 +77,12 @@ def published_feed(release):
     return data, build
 
 
+def read_feeds(latest):
+    # At most three channels. Keep validation and writes on the calling thread.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return dict(zip(latest, pool.map(published_feed, [entry[1] for entry in latest.values()]), strict=True))
+
+
 def previous_prod(releases):
     # Use the original release asset, even if the Pages site is unavailable.
     previous = latest_releases(releases).get("prod")
@@ -125,8 +133,8 @@ def recover(releases, expected):
     if set(latest) != set(expected):
         raise SystemExit("복구할 세 피드의 SHA-256을 확인하세요.")
     feeds = {}
-    for channel, (_, release) in latest.items():
-        data, _ = published_feed(release)
+    for channel, (data, _) in read_feeds(latest).items():
+        _, release = latest[channel]
         if hashlib.sha256(data).hexdigest() != expected[channel]:
             raise SystemExit(f"{channel} 최신 피드가 승인한 SHA-256과 다릅니다.")
         feeds[channel] = data
@@ -159,10 +167,9 @@ def prepare(tag, number, releases, beta_tag=""):
         if download(beta_tag, SUMS, 1024) != expected:
             raise SystemExit("정식 ZIP 또는 PKG가 베타와 다릅니다.")
         feeds["prod"] = data
-    for previous_channel, (order, release) in latest.items():
-        if release["tag_name"] == tag:
-            continue
-        published, prior_build = published_feed(release)
+    previous = {key: entry for key, entry in latest.items() if entry[1]["tag_name"] != tag}
+    for previous_channel, (published, prior_build) in read_feeds(previous).items():
+        order, _ = previous[previous_channel]
         if not beta and previous_channel == "preview":
             if check_feed(published, beta_tag, archive.stat().st_size) != (number, signature):
                 raise SystemExit("승격할 베타의 빌드 번호 또는 ZIP 서명이 다릅니다.")
@@ -177,9 +184,15 @@ def prepare(tag, number, releases, beta_tag=""):
     filenames = [archive.name, installer.name, SUMS]
     if beta:
         filenames.append(SUMS_SIGNATURE)
-    for filename in [*filenames, feed_name]:
-        publish_file(tag, filename, existing)
+    # Independent assets may finish in any order. The feed marks a complete release.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        uploads = [pool.submit(publish_file, tag, name, existing) for name in filenames]
+        for upload in uploads:
+            upload.result()
+    started_ns = time.monotonic_ns()
+    publish_file(tag, feed_name, existing)
     write_pages(feeds)
+    return started_ns
 
 
 if __name__ == "__main__":
@@ -193,15 +206,21 @@ if __name__ == "__main__":
         if parse_tag(tag)[0] == "prod":
             fetch_beta(tag, os.environ["BETA_TAG"], releases)
         sys.exit(0)
+    if os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch" or os.environ["GITHUB_REF"] != "refs/heads/main":
+        sys.exit("게시와 복구는 main에서만 실행하세요.")
     if sys.argv[1:] == ["--recover"]:
-        if os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch" or os.environ["GITHUB_REF"] != "refs/heads/main":
-            sys.exit("피드 복구는 main에서 수동으로 실행하세요.")
         recover(releases, {"prod": os.environ["PROD_SHA256"], "beta": os.environ["BETA_SHA256"],
                            "preview": os.environ["PREVIEW_SHA256"]})
+    elif sys.argv[1:] == ["--publish"]:
+        tag = os.environ["SOURCE_TAG"]
+        current = next((release for release in releases if release["tag_name"] == tag), None)
+        if not current or current["id"] != int(os.environ["RELEASE_ID"]):
+            sys.exit("발행한 릴리스가 교체되었습니다.")
+        started = prepare(tag, int(os.environ["BUILD_NUMBER"]), releases, os.environ.get("BETA_TAG", ""))
+        with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+            print(f"started_ns={started}", file=output)
     else:
-        if os.environ["GITHUB_EVENT_NAME"] != "release" or sys.argv[1] != os.environ["GITHUB_REF_NAME"]:
-            sys.exit("릴리스 태그를 확인하세요.")
-        prepare(sys.argv[1], int(sys.argv[2]), releases, os.environ.get("BETA_TAG", ""))
+        sys.exit("게시 또는 복구 작업을 지정하세요.")
 
     digests = {p.parent.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in PAGES.glob("*/" + FEED)}
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:

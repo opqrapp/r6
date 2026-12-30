@@ -44,7 +44,7 @@
 
 [Desktop release](../.github/workflows/desktop-release.yml)의 `build` 작업은 두 채널 모두 보호된 macOS 러너에서 실행합니다. `build`가 `r6-tart-m5`에 배정됐는지 확인하고 피드 게시까지 추적합니다. 성공·실패·취소와 VM 시작 실패 시에도 [러너 종료와 설정 복원](../AGENTS.md#맥앱-배포용-로컬-tart-vm)을 확인합니다.
 
-앱은 새 베타를 만들 때 한 번만 빌드합니다. GitHub Actions의 베타 빌드에서는 한시적으로 실제 UI 시뮬레이션을 생략합니다. `./script/test.sh --no-ui`로 구조 검사와 UI가 필요 없는 테스트를 실행하고 검사 프로그램을 컴파일합니다. 이후 앱 빌드, 서명, 공증과 게시를 이어갑니다.
+앱은 새 베타를 만들 때 한 번만 빌드합니다. GitHub Actions의 베타 빌드에서는 한시적으로 실제 UI 시뮬레이션을 생략합니다. `./script/test.sh --no-ui`로 구조 검사와 UI가 필요 없는 테스트를 실행하고 검사 프로그램을 컴파일합니다. 검사 프로그램은 실행 최적화를 생략하고 컴파일과 링크를 마칩니다. 프로덕션 앱은 기존 최적화 설정으로 동시에 빌드합니다. 두 작업이 모두 성공해야 서명과 공증을 시작합니다.
 
 | 단계 | 베타 발행 | 정식 승격 |
 | --- | --- | --- |
@@ -69,13 +69,17 @@
 
 [패키징](../script/desktop/package.py) 단계에서 직전 정식 피드의 서명이 현재 키와 일치하는지 검증합니다. 새 베타 항목은 `sparkle:channel`을 `beta`로 지정합니다. [업데이터](../apps/desktop/Sources/Updates/AppUpdates.swift)는 구독할 때만 이 채널을 허용하고 preview 주소를 사용합니다. 정식은 기본 채널입니다. 기존 앱의 피드 주소와 서명 키는 유지합니다.
 
-[게시 스크립트](../script/desktop/publish.py)는 ZIP, PKG, SHA256SUMS, 베타의 SHA256SUMS.sig, 서명한 XML 순으로 첨부한 다음 공개 주소에서 다시 받아 대조합니다. [같은 커밋의 이전 피드가 남는 문제](https://github.com/actions/deploy-pages/issues/383)를 피하려고 [Publish desktop feeds](../.github/workflows/desktop-feeds.yml)를 `main`에서 실행합니다. 세 피드의 SHA-256을 확인하고 함께 게시합니다. [공개 주소 검사](../script/desktop/pages.py)는 최대 12분간 조회합니다.
+[Desktop release](../.github/workflows/desktop-release.yml)의 `publish`는 파일을 올리기 전에 [Publish desktop release](../.github/workflows/desktop-publish.yml)를 `main`에서 한 번 요청하고 결과를 기다립니다. 릴리스 이벤트에서 같은 커밋의 [이전 피드가 남는 문제](https://github.com/actions/deploy-pages/issues/383)를 피하기 위한 절차입니다. 게시 러너가 원래 릴리스와 실행 회차, 성공한 빌드의 아티팩트, 태그와 커밋을 대조합니다. 이 워크플로를 먼저 원격 `main`에 반영해야 합니다.
+
+[게시 스크립트](../script/desktop/publish.py)는 ZIP, PKG, SHA256SUMS, 베타의 SHA256SUMS.sig를 병렬로 첨부하고 공개 주소에서 다시 받아 대조합니다. 모두 일치하면 같은 러너에서 서명한 XML을 마지막으로 첨부하고 세 피드를 Pages에 게시합니다. 각 피드의 공개 내용이 준비한 원본과 일치해야 성공합니다. 재시도할 때는 승인 후 부모의 `publish`부터 다시 실행합니다. 수동 복구와 자동 게시는 같은 대기열을 사용합니다.
+
+피드 게시 목표는 **10초**입니다. Publish desktop release 요약에서 XML 업로드 시작부터 세 공개 주소의 검증 완료까지 확인합니다. 이 구간에는 새 러너 배정이 없습니다. 앞선 게시 러너 대기와 ZIP·PKG 업로드는 제외합니다. 10초를 넘기면 경고를 표시합니다. [공개 주소 검사](../script/desktop/pages.py)는 최대 12분간 조회합니다.
 
 승격 전에 검증할 빌드로 운영·베타 서버에 각각 연결해 확인하세요. 정식 승격 후에는 이전 정식에서 새 업데이트가 보이고 같은 빌드를 설치한 베타에서는 중복 업데이트가 표시되지 않는지 확인하세요. 운영 서버에서는 정식 앱도 읽고 쓸 수 있는 형식으로 동기화해야 합니다. 서버 기능이 필요한 변경은 클라이언트와 서버 간 지원 여부를 확인하세요. 서버 배포는 [별도 절차](sync-environments.md#배포와-검증)를 따릅니다.
 
 ## 한 번 설정할 항목
 
-- [GitHub Pages](https://github.com/opqrapp/r6/settings/pages)의 배포 소스를 **GitHub Actions**로 설정합니다. `github-pages` 환경에서 `desktop-v*` 태그 배포를 허용합니다. 사이트 주소는 `https://opqrapp.github.io/r6/`입니다.
+- [GitHub Pages](https://github.com/opqrapp/r6/settings/pages)의 배포 소스를 **GitHub Actions**로 설정합니다. `github-pages` 환경에서 피드 워크플로가 실행되는 `main` 브랜치를 허용합니다. 사이트 주소는 `https://opqrapp.github.io/r6/`입니다.
 - [GitHub Environments](https://github.com/opqrapp/r6/settings/environments)에서 `desktop-beta`와 `desktop-prod`의 배포 대상을 각각 `desktop-v*.*.*-beta.*`, `desktop-v*.*.*` **태그**로 제한합니다. 정확한 형식과 프리릴리스 여부는 [verify.py](../script/desktop/verify.py)가 검사합니다. 배포 권한이 있는 사람만 태그를 만들도록 관리합니다.
 - 베타 발행은 먼저 `desktop-beta`의 보호 규칙을 확인합니다. 두 채널의 피드는 기존 `desktop-prod` 환경에서 서명합니다. Apple 인증 정보는 베타를 만들 때만 사용합니다. 이 환경에서 두 종류의 태그를 허용하는지 확인하세요. `desktop-beta`의 이전 전용 키는 통합 앱에 사용하지 않습니다.
 - `desktop-prod`에서 기존 `SPARKLE_PUBLIC_KEY` 변수와 `SPARKLE_PRIVATE_KEY` 비밀값을 유지하세요. [Sparkle 도구](../script/desktop/sparkle.sh)를 준비한 후 아래 명령으로 공개키를 확인할 수 있습니다.

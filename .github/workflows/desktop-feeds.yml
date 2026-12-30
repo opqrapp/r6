@@ -16,7 +16,7 @@ on:
         required: true
         type: string
 
-# The release workflow holds desktop-release while it waits for this run.
+# Serialize manual recovery with automatic file and feed publication.
 concurrency:
   group: desktop-feeds
   queue: max
@@ -25,18 +25,23 @@ permissions:
   contents: read
 
 jobs:
-  prepare:
+  deploy:
     if: github.ref == 'refs/heads/main' && github.repository == 'opqrapp/r6'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    outputs:
-      attempt: ${{ github.run_attempt }}
-      digests: ${{ steps.feeds.outputs.digests }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Rebuild from signed release feeds on every attempt, including reruns.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          sparse-checkout: script/desktop
       - name: 릴리스에서 승인한 세 피드만 복원
         id: feeds
         env:
@@ -49,30 +54,12 @@ jobs:
         with:
           name: github-pages-${{ github.run_attempt }}
           path: dist/release/pages/
-
-  deploy:
-    needs: prepare
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - name: 이전 실행의 피드 재사용 차단
-        if: needs.prepare.outputs.attempt != github.run_attempt
-        run: |
-          echo "::error::세 피드를 대조하도록 prepare부터 다시 실행하세요."
-          exit 1
-      - *checkout
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         id: deploy
         with:
+          reporting_interval: 1000
           artifact_name: github-pages-${{ github.run_attempt }}
       - name: 공개 주소의 세 피드 대조
         env:
-          FEED_DIGESTS: ${{ needs.prepare.outputs.digests }}
+          FEED_DIGESTS: ${{ steps.feeds.outputs.digests }}
         run: python3 -I script/desktop/pages.py

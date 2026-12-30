@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 
@@ -81,9 +82,17 @@ class Publish(unittest.TestCase):
         return self.remote[tag]
 
     def test_preview_last_without_touching_old_beta_or_prod(self):
+        uploads_ready = Barrier(4, timeout=5)
+
+        def upload(args, **kwargs):
+            if args[4].name != package.PREVIEW:
+                uploads_ready.wait()
+
+        self.run_command.side_effect = upload
         publish.prepare(BETA, 12, self.releases)
         uploads = [call.args[0][4].name for call in self.run_command.call_args_list]
-        self.assertEqual(uploads, [self.name, self.installer, "SHA256SUMS", "SHA256SUMS.sig", "preview.xml"])
+        self.assertCountEqual(uploads[:-1], [self.name, self.installer, "SHA256SUMS", "SHA256SUMS.sig"])
+        self.assertEqual(uploads[-1], "preview.xml")
         for channel, data in (("beta", self.remote[OLD_BETA]), ("prod", self.remote[PROD]),
                               ("preview", feed(BETA, 12))):
             self.assertEqual((publish.PAGES / channel / "appcast.xml").read_bytes(), data)
@@ -208,14 +217,25 @@ class Publish(unittest.TestCase):
         self.corrupt = self.name
         with self.assertRaisesRegex(SystemExit, "공개 다운로드"):
             publish.prepare(BETA, 12, self.releases)
-        self.assertEqual(self.run_command.call_count, 1)
+        self.assertNotIn("preview.xml", [call.args[0][4].name for call in self.run_command.call_args_list])
         self.assertFalse(publish.PAGES.exists())
 
     def test_bad_installer_download_blocks_feed(self):
         self.corrupt = self.installer
         with self.assertRaisesRegex(SystemExit, "공개 다운로드"):
             publish.prepare(BETA, 12, self.releases)
-        self.assertEqual(self.run_command.call_count, 2)
+        self.assertNotIn("preview.xml", [call.args[0][4].name for call in self.run_command.call_args_list])
+        self.assertFalse(publish.PAGES.exists())
+
+    def test_failed_manifest_signature_upload_blocks_feed(self):
+        def upload(args, **kwargs):
+            if args[4].name == package.SUMS_SIGNATURE:
+                raise subprocess.CalledProcessError(1, args)
+
+        self.run_command.side_effect = upload
+        with self.assertRaises(subprocess.CalledProcessError):
+            publish.prepare(BETA, 12, self.releases)
+        self.assertNotIn(package.PREVIEW, [call.args[0][4].name for call in self.run_command.call_args_list])
         self.assertFalse(publish.PAGES.exists())
 
     def test_missing_empty_or_changed_installer_blocks_upload(self):

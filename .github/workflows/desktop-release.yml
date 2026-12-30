@@ -33,8 +33,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - &verify
-        name: 릴리스와 main 이력 및 베타 배포 결과 확인
+      - name: 릴리스와 main 이력 및 베타 배포 결과 확인
         id: release
         env:
           DESKTOP_PROMOTION: '1'
@@ -162,64 +161,26 @@ jobs:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      actions: read
-    outputs:
-      published_attempt: ${{ github.run_attempt }}
-      digests: ${{ steps.feeds.outputs.digests }}
-    steps:
-      - *checkout
-      - *verify
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.build.outputs.artifact }}
-          merge-multiple: true
-          path: dist/release/assets/
-      - name: 릴리스 배포 파일 대조 및 세 피드 준비
-        id: feeds
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_NUMBER: ${{ steps.release.outputs.build }}
-          BETA_TAG: ${{ steps.release.outputs.beta_tag }}
-        run: python3 script/desktop/publish.py "$GITHUB_REF_NAME" "$BUILD_NUMBER"
-
-  pages:
-    needs: publish
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     permissions:
       actions: write
       checks: read
       contents: read
     steps:
-      - name: 과거 피드로 되돌리는 재배포 차단
-        if: needs.publish.outputs.published_attempt != github.run_attempt
-        run: |
-          echo "::error::세 피드를 준비하도록 publish 작업부터 다시 실행하세요."
-          exit 1
-      # A release-event deployment can leave the previous site live for the same SHA.
-      - name: 피드 게시 작업을 한 번 실행하고 공개 주소 검증까지 확인
+      - name: 릴리스 파일과 피드를 같은 러너에 맡기고 공개 검증까지 확인
         env:
           GH_TOKEN: ${{ github.token }}
-          PROD_SHA256: ${{ fromJSON(needs.publish.outputs.digests).prod }}
-          BETA_SHA256: ${{ fromJSON(needs.publish.outputs.digests).beta }}
-          PREVIEW_SHA256: ${{ fromJSON(needs.publish.outputs.digests).preview }}
+          RELEASE_ID: ${{ github.event.release.id }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact }}
         run: |
-          if [[ ! "$PROD_SHA256" =~ ^[0-9a-f]{64}$ || ! "$BETA_SHA256" =~ ^[0-9a-f]{64}$ ||
-                ! "$PREVIEW_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::게시할 세 피드의 SHA-256을 확인하세요."
-            exit 1
-          fi
           id=$(gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
-            "repos/$GITHUB_REPOSITORY/actions/workflows/desktop-feeds.yml/dispatches" \
-            -f ref=main -f "inputs[prod_sha256]=$PROD_SHA256" -f "inputs[beta_sha256]=$BETA_SHA256" \
-            -f "inputs[preview_sha256]=$PREVIEW_SHA256" \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/desktop-publish.yml/dispatches" \
+            -f ref=main -f "inputs[source_run]=$GITHUB_RUN_ID" -f "inputs[source_attempt]=$GITHUB_RUN_ATTEMPT" \
+            -f "inputs[release_id]=$RELEASE_ID" -f "inputs[artifact_id]=$ARTIFACT_ID" \
             --jq '.workflow_run_id')
           if [[ ! "$id" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::게시 작업 번호가 없습니다. 다시 요청하기 전에 Actions 실행 목록을 확인하세요."
             exit 1
           fi
-          gh run watch "$id" --repo "$GITHUB_REPOSITORY" --compact --interval 15 --exit-status
+          echo "게시 및 피드 소요 시간 · $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$id" --repo "$GITHUB_REPOSITORY" --compact --interval 2 --exit-status
