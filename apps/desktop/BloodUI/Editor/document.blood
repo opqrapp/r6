@@ -22,7 +22,7 @@ priv struct FileRun { range: Vec<u64>, style: FileStyle }
 priv struct RichDocument { version: u64, rows: Vec<FileRow>, formatting: Map<str, Vec<FileRun>> }
 
 priv fn decode_styles(text: str, move values: Vec<FileRun>) -> Option<Vec<Run>> {
-    let runs = Vec.new<Run>()
+    let runs = Vec.with_capacity<Run>(values.len())
     let previous = 0u64
     for value in move values {
         if value.range.len() != 2 { return .None }
@@ -46,7 +46,7 @@ priv fn decode_styles(text: str, move values: Vec<FileRun>) -> Option<Vec<Run>> 
 
 priv fn load_runs(tree: Tree, move data: Map<str, Vec<FileRun>>) -> Option<Map<u64, Vec<Run>>> {
     if data.is_empty() || data.len() > tree.rows.len() { return .None }
-    let result = Map.new<u64, Vec<Run>>()
+    let result = Map.with_capacity<u64, Vec<Run>>(data.len())
     for row in tree.rows {
         let .Some(values) = data.remove("${row.id}") else { continue }
         if values.is_empty() { return .None }
@@ -62,20 +62,16 @@ priv fn rich_document(data: str) -> Option<(Tree, Map<u64, Vec<Run>>)> {
     if doc.version != 3 || doc.rows.is_empty() { return .None }
     let version = if doc.rows[0].style.is_some() { 2u64 } else { 1u64 }
     let plain = Document { version, rows: std.mem.take(mut doc.rows) }
-    let tree = decode(std.json.encode(plain))?
+    let tree = tree_from_file(move plain)?
     let runs = load_runs(tree, std.mem.take(mut doc.formatting))?
     .Some((move tree, move runs))
 }
 
 priv fn document_input(data: str) -> Option<Input> {
     let s = blank_input()
-    if decode(data) is .Some(tree) {
-        s.saved.tree = tree.clone()
-    } else {
-        let (tree, runs) = rich_document(data)?
-        s.saved.runs = move runs
-        s.saved.tree = move tree
-    }
+    let (tree, runs) = stored_document(data)?
+    s.saved.runs = move runs
+    s.saved.tree = move tree
     s.base = project(s.saved.tree, [])
     s.ready = true
     s.markdown = true
@@ -83,7 +79,7 @@ priv fn document_input(data: str) -> Option<Input> {
 }
 
 priv fn encode_styles(runs: [Run]) -> Vec<FileRun> {
-    let values = Vec.new<FileRun>()
+    let values = Vec.with_capacity<FileRun>(runs.len())
     for run in runs {
         let href: Option<str> = if run.href.is_empty() { .None } else { .Some(run.href.clone()) }
         let style = FileStyle { marks: run.marks, href }
@@ -95,10 +91,9 @@ priv fn encode_styles(runs: [Run]) -> Vec<FileRun> {
 priv fn document_data(s: Input) -> str { save_document(s.saved.tree, s.saved.runs) }
 
 priv fn save_document(tree: Tree, annotations: Map<u64, Vec<Run>>) -> str {
-    let plain = encode(tree)
-    if plain.is_empty() || annotations.is_empty() { return plain }
-    let .Ok(doc) = try std.json.decode<Document>(plain) else { return "" }
-    let formatting = Map.new<str, Vec<FileRun>>()
+    if annotations.is_empty() { return encode(tree) }
+    let .Some(doc) = file_document(tree) else { return "" }
+    let formatting = Map.with_capacity<str, Vec<FileRun>>(annotations.len())
     for row in tree.rows {
         let .Some(runs) = annotations.get_view(row.id) else { continue }
         let values = encode_styles(runs.view_of())

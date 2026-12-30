@@ -23,6 +23,26 @@ priv fn valid_language(id: str) -> bool {
 
 // LF separates rows in edit commands. Only code may have soft line breaks.
 pub fn valid_text(text: str, style: u64) -> bool {
+    // UTF-8 encodes C1 controls with C2 and the two separators with E2.
+    // Only these leads, ASCII controls and DEL need the scalar checks below.
+    let bytes: [u8] = text
+    let at = 0u64
+    while bytes.len() - at >= 16 {
+        let x = std.simd.u8x16.load_slice(bytes, at)
+        let low = std.simd.boolx16.select_u8(std.simd.u8x16.in_range(x, 0, 31), 1, 0)
+        let del = std.simd.boolx16.select_u8(std.simd.u8x16.in_range(x, 127, 127), 1, 0)
+        let c1 = std.simd.boolx16.select_u8(std.simd.u8x16.in_range(x, 194, 194), 1, 0)
+        let sep = std.simd.boolx16.select_u8(std.simd.u8x16.in_range(x, 226, 226), 1, 0)
+        if std.simd.u8x16.reduce_add(low + del + c1 + sep) != 0 { break }
+        at += 16
+    }
+    for b in bytes[at..] {
+        if b < 32 || b == 127 || b == 194 || b == 226 { return valid_scalars(text, style) }
+    }
+    true
+}
+
+priv fn valid_scalars(text: str, style: u64) -> bool {
     for c in text.chars() {
         if c == 0x2028 && style == CODE_STYLE { continue }
         if (c < 32 && c != 9) || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 {

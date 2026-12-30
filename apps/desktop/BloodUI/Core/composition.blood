@@ -54,11 +54,16 @@ priv fn commit_input(mut s: Input, target: Span, value: str, mut live: Page, cur
     true
 }
 
-priv fn finish_mark(mut s: Input) -> bool {
-    let .Some(mark) = std.mem.replace(mut s.mark, .None) else { return true }
-    if commit_input(mut s, mark.target, mark.value, mut mark.page, mark.selection) { return true }
+priv fn commit_mark(mut s: Input, move mark: Mark, cursor: Span) -> bool {
+    if commit_input(mut s, mark.target, mark.value, mut mark.page, cursor) { return true }
     s.mark = .Some(move mark)
     false
+}
+
+priv fn finish_mark(mut s: Input) -> bool {
+    let .Some(mark) = std.mem.replace(mut s.mark, .None) else { return true }
+    let cursor = mark.selection
+    commit_mark(mut s, move mark, cursor)
 }
 
 // A separate replacement or selection is addressed in the live page. A commit
@@ -95,6 +100,19 @@ priv fn resolve_target(mut s: Input, replacement: Span) -> Option<Span> {
     redirect(mut s, replacement, true)
 }
 
+// Updating a Hangul syllable often preserves both UTF-16 and UTF-8 offsets.
+priv fn marked_preview(mut s: Input, target: Span, value: str, length: u64) -> Page {
+    if std.mem.replace(mut s.mark, .None) is .Some(old) &&
+       old.target == target && old.range.len == length && old.value.len() == value.len() {
+        if old.value != value {
+            let .Some(bytes) = page_bytes(s.base, target) else { return preview(s.base, target, value) }
+            old.page.text = splice_bytes(s.base.text, bytes, value)
+        }
+        return move old.page
+    }
+    preview(s.base, target, value)
+}
+
 priv fn mark_input(mut s: Input, raw: str, selected: Span, replacement: Span) -> bool {
     if has_tokens(raw) { return false }
     if raw.is_empty() { return s.mark.is_none() || cancel_mark(mut s) }
@@ -105,8 +123,8 @@ priv fn mark_input(mut s: Input, raw: str, selected: Span, replacement: Span) ->
     let end = units(normalize(raw[0..bytes.1]))
     let .Some(target) = resolve_target(mut s, replacement) else { return false }
     if !editable(mut s, target) { return false }
-    let page = preview(s.base, target, value)
     let range = Span { start: target.start, len: units(value) }
+    let page = marked_preview(mut s, target, value, range.len)
     let selection = Span { start: target.start + start, len: end - start }
     s.mark = .Some(Mark { target, value, range, selection, page })
     true
@@ -122,8 +140,15 @@ priv fn trusted_input(mut s: Input, raw: str, replacement: Span) -> bool {
     let .Some(target) = resolve_target(mut s, replacement) else { return false }
     if !editable(mut s, target) { return false }
     let value = normalize(raw)
+    let cursor = caret_at(target.start + units(value))
+    if std.mem.replace(mut s.mark, .None) is .Some(old) {
+        if old.target == target && old.value == value {
+            return commit_mark(mut s, move old, cursor)
+        }
+        s.mark = .Some(move old)
+    }
     let page = preview(s.base, target, value)
-    commit_input(mut s, target, value, mut page, caret_at(target.start + units(value)))
+    commit_input(mut s, target, value, mut page, cursor)
 }
 
 // Visual and platform-specific commands are translated by the scene before editing.

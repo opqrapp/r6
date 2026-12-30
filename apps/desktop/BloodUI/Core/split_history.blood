@@ -1,0 +1,99 @@
+namespace outline
+
+// The two adjacent rows of an unfolded split have the original row's
+// descendants immediately after them. Their depths need no adjustment.
+priv fn exchange_split(mut live: Snapshot, mut patch: Snapshot, at: u64) {
+    let count = patch.tree.rows.len()
+    assert count == 1 || count == 2
+    assert at < live.tree.rows.len() && live.tree.rows.len() - at >= 3 - count
+    let inverse = Map.new<u64, Vec<Run>>()
+    if !live.runs.is_empty() {
+        for i in at..at + (3 - count) {
+            let id = live.tree.rows[i].id
+            if live.runs.remove(id) is .Some(values) { inverse.insert(id, move values) }
+        }
+    }
+    if !patch.runs.is_empty() {
+        for row in patch.tree.rows {
+            if patch.runs.remove(row.id) is .Some(values) { live.runs.insert(row.id, move values) }
+        }
+    }
+    patch.runs = move inverse
+    std.mem.swap(mut live.tree.rows[at], mut patch.tree.rows[0])
+    if count == 1 {
+        let .Ok(second) = try live.tree.rows.remove(at + 1) else { assert false; return }
+        patch.tree.rows.push(move second)
+    } else {
+        let .Ok(second) = try patch.tree.rows.pop() else { assert false; return }
+        let .Ok(_) = try live.tree.rows.insert(at + 1, move second) else { assert false; return }
+    }
+    // exchange_snapshot swaps the outer snapshots next. Only the tree's
+    // allocation follows the live input. The next ID belongs to its version.
+    std.mem.swap(mut live.tree.rows, mut patch.tree.rows)
+    std.mem.swap(mut live.runs, mut patch.runs)
+}
+
+priv fn split_row_runs(mut patch: Snapshot, saved: Snapshot, id: u64, column: u64, length: u64) {
+    let .Some(runs) = saved.runs.get_view(id) else { return }
+    let left = Vec.new<Run>()
+    let right = Vec.new<Run>()
+    copy_runs(mut left, runs, 0, column, 0)
+    copy_runs(mut right, runs, column + length, u64.MAX, 0)
+    set_runs(mut patch.runs, patch.tree.rows[0].id, move left)
+    set_runs(mut patch.runs, patch.tree.rows[1].id, move right)
+}
+
+// Only the line containing the selection is split. Reuse the remaining
+// labels, visibility flags and byte lengths without re-decoding their text.
+priv fn split_projection(mut page: Page, tree: Tree, at: u64, range: Span, bytes: (u64, u64)) {
+    let start = page.lines[at]
+    let second = at + 1
+    let child = tree.rows[second].depth > tree.rows[at].depth
+    page.lines[at].id = tree.rows[at].id
+    page.lines[at].parent = child
+    let next = Line { id: tree.rows[second].id, index: second, start: range.start + 1,
+                      byte_start: bytes.0 + 1, parent: start.parent && !child, folded: false }
+    page.lines.push(next)
+    let removed = bytes.1 - bytes.0
+    let i = page.lines.len() - 1
+    while i > second {
+        let line = page.lines[i - 1]
+        page.lines[i] = Line { index: i, start: line.start - range.len + 1,
+                               byte_start: line.byte_start - removed + 1, ..line }
+        i -= 1
+    }
+    page.lines[second] = next
+    if bytes.0 == page.text.len() { page.text.push("\n") }
+    else { page.text = splice_bytes(page.text, bytes, "\n") }
+}
+
+priv fn split_visible_row(mut s: Input, at: u64, range: Span) -> bool {
+    let line = s.base.lines[at]
+    assert line.index == at && s.base.lines.len() == s.saved.tree.rows.len()
+    let .Some(bytes) = page_bytes(s.base, range) else { return false }
+    let column = range.start - line.start
+    let tree = Tree { rows: [s.saved.tree.rows[at].clone()], next_id: s.saved.tree.next_id }
+    let id = if range.len == 0 && bytes.0 - line.byte_start == tree.rows[0].text.len() {
+        // Appending a blank line leaves the complete formatted prefix unchanged.
+        let depth = tree.rows[0].depth + flag(line.parent)
+        insert_empty(mut tree, 1, depth)
+    } else {
+        let local = Span { start: column, len: range.len }
+        let body = splice(tree.rows[0].text, local, "\n")
+        edit(mut tree, if line.parent { 18 } else { 2 }, 0, 0, body)
+    }
+    if id == 0 { return false }
+    assert tree.rows.len() == 2 && tree.rows[1].id == id
+    let style = s.saved.tree.rows[at].style
+    if id != line.id && style >= 8 && style <= 10 {
+        tree.rows[1].style = if style == 8 { 8 } else { 9 }
+    }
+    let cursor = Selection { span: caret_at(range.start + 1) }
+    let patch = Snapshot { tree, folded: [], selection: cursor }
+    split_row_runs(mut patch, s.saved, line.id, column, range.len)
+    let old = exchange_snapshot(mut s, HistoryEntry { snapshot: patch, split: .Some(at) })
+    let page = std.mem.replace(mut s.base, Page { text: "", lines: [] })
+    split_projection(mut page, s.saved.tree, at, range, bytes)
+    record_prior(mut s, move old, move page)
+    true
+}

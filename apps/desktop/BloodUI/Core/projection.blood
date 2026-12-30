@@ -37,8 +37,15 @@ priv fn project_display(tree: Tree, folded: Vec<u64>, focus: u64, hide: bool) ->
 priv fn project_waiting(tree: Tree, folded: Vec<u64>, focus: u64, hide: bool, waiting: Vec<u64>) -> Page {
     let root = if focus == 0 { 0u64 } else { row_index(tree, focus) ?? 0 }
     let stop = if focus == 0 { tree.rows.len() } else { after(tree.rows, root) }
-    let text = ""
-    let lines = Vec.with_capacity<Line>(stop - root)
+    // Large projections otherwise retain multiple growth buffers. Skip the extra
+    // pass on small or partial views. Code line separators only shrink in UTF-8.
+    let bytes = 0u64
+    if stop >= 65536 && focus == 0 && folded.is_empty() && !hide {
+        bytes = stop - 1
+        for row in tree.rows { bytes += row.text.len() }
+    }
+    let text = std.text.with_capacity(bytes)
+    let lines = Vec.with_capacity<Line>(editable_capacity(stop - root))
     let index = if hide && root > 0 && completed_ancestor(tree.rows, root) { stop } else { root }
     let start = 0u64
     let parents = Vec.new<u64>()

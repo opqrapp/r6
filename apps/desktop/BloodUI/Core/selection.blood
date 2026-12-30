@@ -122,6 +122,11 @@ priv fn return_key(mut s: Input) -> bool {
     if style >= 8 && style <= 10 && s.saved.tree.rows[index].text.is_empty() {
         return style_selection(mut s, 0, false)
     }
+    // Replacing all of a parent's text can place the new row after its subtree.
+    let before_parent = s.base.lines[first].parent && range.start == s.base.lines[first].start
+    if !before_parent && s.saved.focus == 0 && s.saved.folded.is_empty() && !s.saved.hide_completed {
+        return split_visible_row(mut s, first, range)
+    }
     let tree = s.saved.tree.clone()
     let id = if s.base.lines[first].id == s.saved.focus {
         let column = range.start - s.base.lines[first].start

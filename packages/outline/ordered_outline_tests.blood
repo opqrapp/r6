@@ -1,0 +1,43 @@
+namespace outline
+
+test "ordered file reader matches strict JSON for a nested preorder with nonconsecutive IDs" {
+    let data = r#"{"version":1,"rows":[{"id":4,"parent":0,"text":"가🙂"},{"id":7,"parent":4,"text":""},{"id":20,"parent":7,"text":"Café"},{"id":51,"parent":4,"text":"끝"},{"id":234,"parent":0,"text":"보류"}]}"#
+    let .Some(tree) = read_ordered(data) else { assert false; return }
+    assert tree.next_id == 235 && tree.rows.len() == 5
+    assert tree.rows[2].depth == 2 && tree.rows[3].depth == 1 && tree.rows[4].depth == 0
+    assert ordered_plain(tree) && encode(tree) == data
+    let .Some(doc) = file_document(tree) else { assert false; return }
+    assert std.json.encode(doc) == data
+    for i in 0..data.len() {
+        if data.is_char_boundary(i) { assert read_ordered(data[0..i]).is_none() }
+    }
+}
+
+test "ordered file writer escapes correctly and the schema decoder reads escaped strings" {
+    let tree = Tree { rows: [Row { id: 1, depth: 0, text: "앞\ta\\\"b" }], next_id: 2 }
+    let .Some(doc) = file_document(tree) else { assert false; return }
+    let data = encode(tree)
+    assert data == std.json.encode(doc)
+    assert read_ordered(data).is_none()
+    let .Some(roundtrip) = decode(data) else { assert false; return }
+    assert roundtrip.rows[0].text == tree.rows[0].text
+    tree.rows[0].text = "앞\u{2028}뒤"
+    assert encode(tree).is_empty()
+}
+
+test "ordered file reader rejects invalid controls, numbers and noncanonical field order" {
+    for id in ["", "-1", "0", "01", "1.0", "1e2", "18446744073709551616"] {
+        let text = r#"{"version":1,"rows":[{"id":"#
+        text.push(id)
+        text.push(r#","parent":0,"text":""}]}"#)
+        assert read_ordered(text).is_none()
+    }
+    for bad in ["\t", "\n", "\u{7f}", "\u{80}", "\u{2028}", "\u{2029}"] {
+        let text = r#"{"version":1,"rows":[{"id":1,"parent":0,"text":""#
+        text.push(bad)
+        text.push(r#""}]}"#)
+        assert read_ordered(text).is_none() && decode(text).is_none()
+    }
+    let reordered = r#"{"version":1,"rows":[{"parent":0,"id":3,"text":"가"}]}"#
+    assert read_ordered(reordered).is_none() && decode(reordered).is_some()
+}

@@ -119,6 +119,14 @@ priv fn inline_command(mut s: Input, bit: u64, href: str) -> bool {
 }
 
 priv fn has_tokens(value: str) -> bool {
-    for c in value.chars() { if c >= 0xe000 && c <= 0xf8ff { return true } }
+    // UTF-8 U+E000..U+F8FF has lead EE or prefix EF 80..A3.
+    let bytes: [u8] = value
+    let n = bytes.len()
+    if bytes.find_byte(0, n, 0xee) != n { return true }
+    let i = bytes.find_byte(0, n, 0xef)
+    while i < n {
+        if bytes[i + 1] <= 0xa3 { return true }
+        i = bytes.find_byte(i + 3, n, 0xef)
+    }
     false
 }

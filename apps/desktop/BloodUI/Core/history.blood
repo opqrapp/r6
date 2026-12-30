@@ -16,11 +16,12 @@ priv struct Snapshot {
     focus: u64 = 0
 }
 
-// A text entry stores one plain row at its original preorder index. All
-// other edits retain a complete snapshot, including the formatting table.
+// Plain text entries retain one row. A split trades one row for two
+// and stores only their formatting. Other edits retain a full snapshot.
 priv struct HistoryEntry {
     snapshot: Snapshot
     row: Option<u64> = .None
+    split: Option<u64> = .None
 }
 
 priv struct Mark {
@@ -92,7 +93,10 @@ priv fn record_snapshot(mut s: Input, move next: Snapshot, move page: Page) {
 // Mutating only the affected row leaves the full tree and formatting table
 // in the live input. The same exchange builds the inverse for redo.
 priv fn exchange_snapshot(mut s: Input, move entry: HistoryEntry) -> HistoryEntry {
-    if entry.row is .Some(i) {
+    if entry.split is .Some(at) {
+        assert entry.row.is_none()
+        exchange_split(mut s.saved, mut entry.snapshot, at)
+    } else if entry.row is .Some(i) {
         assert i < s.saved.tree.rows.len() && entry.snapshot.tree.rows.len() == 1
         assert entry.snapshot.tree.rows[0].id == s.saved.tree.rows[i].id
         assert !s.saved.runs.contains(s.saved.tree.rows[i].id)

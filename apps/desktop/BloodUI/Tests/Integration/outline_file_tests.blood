@@ -10,6 +10,13 @@ priv fn check_outline_channel(app: AppPaths, path: str, channel: u64) needs { Di
     let original = standalone_body("원본")
     let edited = standalone_body("편집")
     file_write(path, std.bytes.of_str(original), false)?
+    let paged = "${path}pages"
+    assert standalone_action(mut b, app, 714, 1, 0, paged)? == ""
+    assert (try standalone_action(mut b, app, 714, 0, 0, paged)).is_err()
+    assert (try standalone_action(mut b, app, 714, 1, 0, path)).is_err()
+    assert standalone_action(mut b, app, 714, 2, 0, "$path.txt")? == ""
+    assert (try standalone_action(mut b, app, 714, 2, 0, paged)).is_err()
+    assert (try standalone_action(mut b, app, 714, 1, 0, "$path.txt")).is_err()
     let ticket = standalone_action(mut b, app, 710, 0, 0, path)?
     let id = find_number(ticket)?
     assert id != 0 && standalone_action(mut b, app, 710, 0, 0, path)? == ticket
@@ -20,6 +27,8 @@ priv fn check_outline_channel(app: AppPaths, path: str, channel: u64) needs { Di
         if other == channel { continue }
         let foreign = "${app.support}/${channel_bundle_id(other)}/Outlines/가.r6"
         assert (try standalone_action(mut b, app, 714, 0, 0, foreign)).is_err()
+        assert (try standalone_action(mut b, app, 714, 1, 0, "${foreign}pages")).is_err()
+        assert (try standalone_action(mut b, app, 714, 2, 0, "$foreign.txt")).is_err()
         assert (try standalone_action(mut b, app, 710, 0, 0, foreign)).is_err()
         assert (try standalone_action(mut b, app, 39, id, foreign.len(), "$foreign$edited")).is_err()
     }
