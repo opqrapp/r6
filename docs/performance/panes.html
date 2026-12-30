@@ -1,0 +1,25 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>분할 편집 동작 검토</title>
+<style>
+body{margin:4% auto;padding:0 4%;max-width:860px;background:#f5f5f2;color:#23343e;font:16px/1.65 system-ui}
+section{display:grid;grid-template-columns:1fr 1fr;background:white;border:1px solid #ccc;border-radius:10px;overflow:hidden}
+article{border:2px solid transparent;min-width:0}article+article{border-left:1px solid #ddd}
+header{background:#eee;padding:6px 12px}p{padding:0 12px}.active{border:2px solid #217961}
+mark{background:#c6e8dd}b{color:#217961}small{color:#47605d}h2{font-size:17px;margin:22px 0 8px}
+</style>
+<h1>분할 편집에서 유지할 동작</h1>
+<small>성능 개선 전후에 같은 화면과 선택 위치를 유지하는지 확인하는 시안</small>
+<h2>① 왼쪽에서 편집 중</h2>
+<section><article class="active"><header>회의록</header><p>▾ 오늘 할 일<br>　• 검토<b>│</b><br>　• 배포 준비</p></article><article><header>자료</header><p>• 1 첫 항목<br>• 2 다음 항목<br>• 3 참고</p></article></section>
+<h2>② 오른쪽에서 스크롤 → 왼쪽 입력 위치 유지</h2>
+<section><article class="active"><header>회의록</header><p>▾ 오늘 할 일<br>　• 검토<b>│</b><br>　• 배포 준비</p></article><article><header>자료</header><p>• 450 일정<br>• 451 자료 조사<br>• 452 출처</p></article></section>
+<h2>③ 스크롤한 오른쪽 451행 클릭 → 클릭한 곳에 커서 놓기</h2>
+<section><article><header>회의록</header><p>▾ 오늘 할 일<br>　• 검토<br>　• 배포 준비</p></article><article class="active"><header>자료</header><p>• 450 일정<br>• 451 자료<b>│</b> 조사<br>• 452 출처</p></article></section>
+<h2>④ 오른쪽에서 ‘자료’ 선택 → 왼쪽으로 포커스 전환 → 다시 오른쪽</h2>
+<section><article><header>회의록</header><p>▾ 오늘 할 일<br>　• 검토<br>　• 배포 준비</p></article><article class="active"><header>자료</header><p>• 450 일정<br>• 451 <mark>자료</mark> 조사<br>• 452 출처</p></article></section>
+<h2>⑤ 같은 문서를 양쪽에서 열고 오른쪽만 접기 → 패널 교환</h2>
+<section><article class="active"><header>회의록</header><p>▸ 오늘 할 일<b>│</b><br>• 내일 할 일</p></article><article><header>회의록</header><p>▾ 오늘 할 일<br>　• 검토<br>　• 배포 준비</p></article></section>
+<p>확대 후 복귀하거나 창 폭을 바꿔도 각 탭의 접기와 선택을 유지한다. 줄바꿈과 입력기 좌표는 변경된 너비에 맞게 다시 계산한다.</p><h2>⑥ 제목 편집을 Esc로 취소 → 원래 탭의 선택 복원</h2>
+<section><article><header>오른쪽 탭 · 이름 변경 중</header><p>새 제목<b>│</b><br>• 451 자료 조사</p></article><article class="active"><header>Esc 후 · 자료</header><p>• 450 일정<br>• 451 <mark>자료</mark> 조사<br>• 452 출처</p></article></section>
+<h2>⑦ 문서 끝으로 이동 → 확대 후 분할 복귀</h2>
+<section><article><header>회의록</header><p>▸ 오늘 할 일<br>• 내일 할 일</p></article><article class="active"><header>자료</header><p>• 9999 부록<br>• 10000 끝<b>│</b></p></article></section>
+<p>마지막 행까지 실제 높이를 계산하는 비용은 첫 이동 시간에 포함한다.</p></html>
