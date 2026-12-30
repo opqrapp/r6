@@ -54,7 +54,7 @@ static void stopApplicationLoop(NSApplication *app) {
                               NSWindowStyleMaskFullSizeContentView;
     _window = [[NSWindow alloc] initWithContentRect:_view.frame styleMask:style
                                            backing:NSBackingStoreBuffered defer:NO];
-    _window.title = @"스페이서";
+    _window.title = @"닷빔";
     _window.delegate = self;
     _window.releasedWhenClosed = NO;
     _window.contentMinSize = _minimum;

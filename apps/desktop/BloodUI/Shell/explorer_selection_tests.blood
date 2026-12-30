@@ -78,8 +78,8 @@ test "the welcome tree opens both collections and leaves the first note active" 
         ], entries: [
         Entry { id: 1, parent: 0, name: "노트", kind: 2 },
         Entry { id: 2, parent: 1, name: "첫 노트", kind: 1 },
-        Entry { id: 3, parent: 0, name: "스페이서 가이드", kind: 2 },
-        Entry { id: 4, parent: 3, name: "스페이서 소개", kind: 1 },
+        Entry { id: 3, parent: 0, name: "닷빔 가이드", kind: 2 },
+        Entry { id: 4, parent: 3, name: "닷빔 소개", kind: 1 },
         Entry { id: 5, parent: 3, name: "개요 작성하기", kind: 1 },
         Entry { id: 6, parent: 3, name: "회사에서 시작하기", kind: 1 }
     ] })

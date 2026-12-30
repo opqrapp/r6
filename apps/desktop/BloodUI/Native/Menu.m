@@ -25,7 +25,7 @@ static void command(NSMenu *menu, NSString *title, NSString *key, NSInteger op, 
 }
 
 static void applicationMenu(NSMenu *app) {
-    [app addItemWithTitle:@"스페이서에 관하여" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
+    [app addItemWithTitle:@"닷빔에 관하여" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""];
     command(app, @"설정…", @",", 109, 6);
     command(app, @"키보드 단축키 보기…", @"/", 130, 0);
     command(app, @"로그아웃…", @"", 250, 0);
@@ -33,12 +33,12 @@ static void applicationMenu(NSMenu *app) {
     command(app, @"업데이트 및 서버…", @"", 192, 0);
 #endif
     [app addItem:NSMenuItem.separatorItem];
-    [app addItemWithTitle:@"스페이서 가리기" action:@selector(hide:) keyEquivalent:@"h"];
+    [app addItemWithTitle:@"닷빔 가리기" action:@selector(hide:) keyEquivalent:@"h"];
     NSMenuItem *others = [app addItemWithTitle:@"다른 항목 가리기" action:@selector(hideOtherApplications:) keyEquivalent:@"h"];
     others.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
     [app addItemWithTitle:@"모두 보기" action:@selector(unhideAllApplications:) keyEquivalent:@""];
     [app addItem:NSMenuItem.separatorItem];
-    [app addItemWithTitle:@"스페이서 종료" action:@selector(terminate:) keyEquivalent:@"q"];
+    [app addItemWithTitle:@"닷빔 종료" action:@selector(terminate:) keyEquivalent:@"q"];
 }
 
 static void fileMenu(NSMenu *file, BOOL sync) {
@@ -254,7 +254,7 @@ NSMenu *desktopMenu(void) {
     NSString *identifier = NSBundle.mainBundle.bundleIdentifier;
     BOOL sync = ![identifier hasPrefix:@"com.opqrapp.r6.dev."] || [identifier hasSuffix:@".sync"];
     NSMenu *menu = [NSMenu new];
-    applicationMenu(submenu(menu, @"스페이서"));
+    applicationMenu(submenu(menu, @"닷빔"));
     fileMenu(submenu(menu, @"파일"), sync);
     editMenu(submenu(menu, @"편집"));
     selectionMenu(submenu(menu, @"선택"));

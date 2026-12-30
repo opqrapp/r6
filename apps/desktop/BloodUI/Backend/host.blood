@@ -10,7 +10,7 @@ priv fn initialize_host(mut b: Backend) needs { Disk, ChannelStorage, RankEntrop
     if !b.library.app.support.is_empty() { return }
     let app = app_paths()?
     let bundle = channel_value(0, []) ?? ""
-    let product = channel_value(1, []) ?? "스페이서"
+    let product = channel_value(1, []) ?? "닷빔"
     let display = channel_value(4, []) ?? ""
     let mode = worktree_mode(bundle)
     let channel = channel_number(bundle, mode != 0)

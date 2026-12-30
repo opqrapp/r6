@@ -43,7 +43,7 @@ bool dp_profile_callback(void) {
     if (!NSThread.isMainThread) return false;
     NSString *state = NSUUID.UUID.UUIDString;
     NSString *other = NSUUID.UUID.UUIDString;
-    R6LoginListener *listener = [[R6LoginListener alloc] initWithState:state product:@"스페이서"];
+    R6LoginListener *listener = [[R6LoginListener alloc] initWithState:state product:@"닷빔"];
     NSString *uri = startLoopback(listener);
     if (!uri) { [listener close]; return false; }
     __block uint64_t status = 0;
@@ -63,7 +63,7 @@ bool dp_profile_callback(void) {
     [listener close];
     if (!accepted) return false;
 
-    R6LoginListener *cancelled = [[R6LoginListener alloc] initWithState:other product:@"스페이서"];
+    R6LoginListener *cancelled = [[R6LoginListener alloc] initWithState:other product:@"닷빔"];
     if (!startLoopback(cancelled)) { [cancelled close]; return false; }
     status = 0;
     [cancelled receive:^(NSString *value, uint64_t received) {

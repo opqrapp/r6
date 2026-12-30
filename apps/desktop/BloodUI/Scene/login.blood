@@ -7,7 +7,7 @@ priv fn entry_frame(app: Editor) -> ShellFrame {
     let f = ShellFrame {}
     fill_shell(mut f, area(0.0, 0.0, app.width, app.height), MATERIAL, 0.0)
     symbol(mut f, area(x - 32.0, y - 138.0, 64.0, 60.0), "square.stack.3d.up", 52.0, ACCENT)
-    caption(mut f, area(0.0, y - 72.0, app.width, 40.0), "스페이서", 26.0, INK, true, true)
+    caption(mut f, area(0.0, y - 72.0, app.width, 40.0), "닷빔", 26.0, INK, true, true)
     caption(mut f, area(28.0, y - 24.0, app.width - 56.0, 31.0), app.shell.message, 14.0, SECONDARY, false, true)
     if !app.waiting {
         let name = "다시 시도"
@@ -84,7 +84,7 @@ priv fn login_options(mut f: ShellFrame, p: LoginPrompt, x: f64, y: f64, confirm
         let r = area(x - 184.0, y + 58.0, 368.0, 146.0)
         popover_surface(mut f, r, 13.0)
         caption(mut f, area(r.x, r.y + 14.0, r.w, 23.0), "$next 서버로 전환할까요?", 14.0, INK, true, true)
-        caption(mut f, area(r.x, r.y + 45.0, r.w, 18.0), "스페이서를 다시 엽니다.", 13.0, SECONDARY, false, true)
+        caption(mut f, area(r.x, r.y + 45.0, r.w, 18.0), "닷빔을 다시 엽니다.", 13.0, SECONDARY, false, true)
         caption(mut f, area(r.x, r.y + 64.0, r.w, 18.0), "서버마다 계정과 워크스페이스가 따로 관리됩니다.", 13.0, SECONDARY, false, true)
         dialog_button(mut f, Hit { rect: area(x - 91.0, r.y + 98.0, 86.0, 32.0), op: 114 }, "취소", true)
         dialog_button(mut f, Hit { rect: area(x + 5.0, r.y + 98.0, 86.0, 32.0), op: 251 }, "전환", true)

@@ -15,7 +15,7 @@ uint64_t dp_channel_read(uint64_t field, const uint8_t *suite, size_t count, uin
     NSString *value;
     switch (field) {
         case 0: value = NSBundle.mainBundle.bundleIdentifier; break;
-        case 1: value = [NSBundle.mainBundle objectForInfoDictionaryKey:@"R6ProductName"] ?: @"스페이서"; break;
+        case 1: value = [NSBundle.mainBundle objectForInfoDictionaryKey:@"R6ProductName"] ?: @"닷빔"; break;
         case 2: value = [channelDefaults(suite, count) stringForKey:serverKey]; break;
         case 4: value = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"]; break;
         case 3: {

@@ -149,7 +149,7 @@ priv fn run_worktree_profile(mut b: Backend)
     let app = app_paths()?
     let local = disk_value(9, "local")? == "1"
     let product = channel_value(1, []) ?? ""
-    if product != "스페이서" || !WorktreeFixture.brand() {
+    if (product != "닷빔" && product != "dotbeam") || !WorktreeFixture.brand() {
         fail Issue { message: "제품 이름과 앱 아이콘을 확인하세요." }
     }
     if !WorktreeFixture.isolated(std.bytes.of_str(app.support)) ||

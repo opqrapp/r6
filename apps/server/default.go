@@ -94,9 +94,9 @@ func (s *server) seedStarter(r *http.Request, id string, company bool) error {
 	entries := []welcomeEntry{
 		{change{ID: notes, Kind: "folder", Name: "노트"}, nil},
 		{change{ID: derive("first"), Kind: "document", Parent: &notes, Name: "첫 노트"}, []welcomeLine{{-1, ""}}},
-		{change{ID: guide, Kind: "folder", Name: "스페이서 가이드"}, nil},
-		{change{ID: derive("intro"), Kind: "document", Parent: &guide, Name: "스페이서 소개"}, []welcomeLine{
-			{-1, "스페이서에 오신 것을 환영합니다."},
+		{change{ID: guide, Kind: "folder", Name: "닷빔 가이드"}, nil},
+		{change{ID: derive("intro"), Kind: "document", Parent: &guide, Name: "닷빔 소개"}, []welcomeLine{
+			{-1, "닷빔에 오신 것을 환영합니다."},
 			{-1, "조직은 함께 일하는 사람과 작업공간을 묶습니다."},
 			{1, "개인 조직의 ‘개인 작업공간’에서 시작합니다."},
 			{-1, "워크스페이스 안에는 컬렉션이 있고, 컬렉션 안에는 문서가 있습니다."},

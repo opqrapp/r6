@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn update_fixture(beta: bool) -> UpdateSession {
-    let host = UpdateHost { product: "스페이서", version: "0.1.3", build: "100", beta,
+    let host = UpdateHost { product: "닷빔", version: "0.1.3", build: "100", beta,
                             server: 2, address: "https://example.invalid" }
     UpdateSession { host, can_check: true }
 }

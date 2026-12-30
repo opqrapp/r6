@@ -17,7 +17,7 @@ void showEditorFonts(HGInputView *view, NSString *current) {
         item.representedObject = family;
         item.state = [family isEqual:current] ? NSControlStateValueOn : NSControlStateValueOff;
     };
-    NSString *name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"R6ProductName"] ?: @"스페이서";
+    NSString *name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"R6ProductName"] ?: @"닷빔";
     add(@"", [name stringByAppendingString:@" 기본"]);
     [menu addItem:NSMenuItem.separatorItem];
     for (NSString *family in families) {

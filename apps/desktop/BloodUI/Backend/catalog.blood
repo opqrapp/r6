@@ -1,7 +1,31 @@
 namespace outline
 
+// Update the original guide pair in the explorer without writing to synced documents.
+priv fn display_guide_names(mut entries: Vec<WorkspaceEntry>) {
+    let folder = entries.len()
+    for i in 0..entries.len() {
+        let item = entries[i]
+        if item.parent.is_some() { continue }
+        if item.name == "닷빔 가이드" { return }
+        if item.kind == "folder" && item.name == "스페이서 가이드" && !item.personal && !item.draft { folder = i }
+    }
+    if folder == entries.len() { return }
+    let parent: Option<str> = .Some(entries[folder].id.clone())
+    let intro = entries.len()
+    for i in 0..entries.len() {
+        let item = entries[i]
+        if item.parent != parent { continue }
+        if item.name == "닷빔 소개" { return }
+        if item.kind == "document" && item.name == "스페이서 소개" && !item.personal && !item.draft { intro = i }
+    }
+    if intro == entries.len() { return }
+    entries[folder].name = "닷빔 가이드"
+    entries[intro].name = "닷빔 소개"
+}
+
 priv fn explorer_items(mut b: Backend, space: Workspace, move entries: Vec<WorkspaceEntry>)
     -> (Vec<Entry>, bool) needs { Defaults } {
+    if space.default_space && !space.recovery { display_guide_names(mut entries) }
     let initial = welcome_order(entries)
     let welcome = initial.is_some()
     if initial is .Some(ordered) { entries = move ordered }

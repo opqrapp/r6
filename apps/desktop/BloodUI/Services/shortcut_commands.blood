@@ -84,7 +84,7 @@ priv fn shortcut_id(op: u64, a: u64) -> str {
 }
 
 priv fn shortcut_category(op: u64, a: u64) -> str {
-    if op == 130 || (op == 109 && a == 6) { return "스페이서" }
+    if op == 130 || (op == 109 && a == 6) { return "닷빔" }
     if op == 109 && a == 8 { return "파일" }
     if op == 591 || (op == 49 && a == 1) { return "선택" }
     if op == 148 || op == 150 || op == 621 || op == 622 { return "편집" }
@@ -136,9 +136,9 @@ priv fn shortcut_commands(actions: Vec<PanelRow>, defaults: Vec<KeyBinding>) -> 
                                         op, a, stroke, fixed, sync_only })
     }
     // AppKit responder actions are visible and take part in conflict checks.
-    commands.push(system_key("hide:", "스페이서 가리기", "스페이서", 1, "h"))
-    commands.push(system_key("hideOtherApplications:", "다른 항목 가리기", "스페이서", 5, "h"))
-    commands.push(system_key("terminate:", "스페이서 종료", "스페이서", 1, "q"))
+    commands.push(system_key("hide:", "닷빔 가리기", "닷빔", 1, "h"))
+    commands.push(system_key("hideOtherApplications:", "다른 항목 가리기", "닷빔", 5, "h"))
+    commands.push(system_key("terminate:", "닷빔 종료", "닷빔", 1, "q"))
     commands.push(system_key("closePaneOrWindow:", "닫기", "파일", 1, "w"))
     commands.push(system_key("performClose:", "윈도우 닫기", "파일", 3, "w"))
     commands.push(system_key("undo:", "실행 취소", "편집", 1, "z"))

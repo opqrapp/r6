@@ -11,9 +11,9 @@ priv fn welcome_items() -> Vec<WelcomeItem> {
     [
         WelcomeItem { name: "노트" },
         WelcomeItem { name: "첫 노트", lines: [(0, "")] },
-        WelcomeItem { name: "스페이서 가이드" },
-        WelcomeItem { name: "스페이서 소개", lines: [
-            (0, "스페이서에 오신 것을 환영합니다."),
+        WelcomeItem { name: "닷빔 가이드" },
+        WelcomeItem { name: "닷빔 소개", lines: [
+            (0, "닷빔에 오신 것을 환영합니다."),
             (0, "조직은 함께 일하는 사람과 작업공간을 묶습니다."),
             (1, "개인 조직의 ‘개인 작업공간’에서 시작합니다."),
             (0, "워크스페이스 안에는 컬렉션이 있고, 컬렉션 안에는 문서가 있습니다."),

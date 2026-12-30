@@ -2,11 +2,11 @@ namespace outline
 
 test "channel selection respects bundle identities and never treats a saved URL as a server" {
     let beta = channel_number("com.opqrapp.r6.beta", false)
-    let app = channel_settings(beta, "스페이서", "prod", false, "", "")
-    assert beta == CHANNEL_BETA && app.choice == 0 && app.subtitle == "스페이서 Beta"
+    let app = channel_settings(beta, "닷빔", "prod", false, "", "")
+    assert beta == CHANNEL_BETA && app.choice == 0 && app.subtitle == "닷빔 Beta"
     assert app.server == "https://r6-beta.exe.xyz"
     let prod = channel_number("com.opqrapp.r6.prod", false)
-    let switched = channel_settings(prod, "스페이서", "beta", false, "", "")
+    let switched = channel_settings(prod, "닷빔", "beta", false, "", "")
     assert prod == CHANNEL_PROD && switched.choice == CHANNEL_BETA && switched.subtitle == "베타 서버"
     assert switched.server == app.server && channel_origin(prod) == "https://r6-prod.exe.xyz"
     for value in ["", "prod", "Beta", "https://r6-beta.exe.xyz", "https://example.invalid"] {

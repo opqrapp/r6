@@ -115,7 +115,7 @@ priv fn field_input(text: str) -> Input {
 }
 
 priv fn empty_editor() -> Editor {
-    let catalog = Catalog { workspace: "스페이서", selected: 0, entries: [] }
+    let catalog = Catalog { workspace: "닷빔", selected: 0, entries: [] }
     let field = Buffer { id: 0, input: field_input("") }
     Editor { docs: [field], shell: new_shell(move catalog), layout: empty_layout(),
              bounds: area(0.0, 0.0, 0.0, 0.0) }

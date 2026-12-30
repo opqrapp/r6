@@ -15,7 +15,7 @@ priv fn check_welcome_selection() needs { SQLite, Disk, RankEntropy, Defaults } 
     defer close_package(space)
     welcome_document(space)?
     let entries = db_explorer_entries(space)?
-    let names: Vec<str> = ["노트", "첫 노트", "스페이서 가이드", "스페이서 소개", "개요 작성하기", "회사에서 시작하기"]
+    let names: Vec<str> = ["노트", "첫 노트", "닷빔 가이드", "닷빔 소개", "개요 작성하기", "회사에서 시작하기"]
     assert entries.len() == names.len()
     let reversed = Vec.new<WorkspaceEntry>()
     for i in 0..entries.len() { reversed.push(entries[entries.len() - 1 - i].clone()) }
@@ -31,6 +31,19 @@ priv fn check_welcome_selection() needs { SQLite, Disk, RankEntropy, Defaults } 
         assert rows.len() == levels[i].len()
         for j in 0..rows.len() { assert rows[j].depth == levels[i][j] }
     }
+    let legacy = ordered.clone()
+    legacy[2].name = "스페이서 가이드"
+    display_guide_names(mut legacy)
+    assert legacy[2].name == "스페이서 가이드"
+    legacy[3].name = "스페이서 소개"
+    let extra = legacy.clone()
+    extra.push(WorkspaceEntry { id: uuid(), name: "내 노트", kind: "document" })
+    display_guide_names(mut extra)
+    assert extra[2].name == "닷빔 가이드" && extra[3].name == "닷빔 소개" && extra[6].name == "내 노트"
+    let conflict = legacy.clone()
+    conflict.push(WorkspaceEntry { id: uuid(), name: "닷빔 가이드", kind: "folder" })
+    display_guide_names(mut conflict)
+    assert conflict[2].name == "스페이서 가이드"
     reversed[0].personal = true
     assert welcome_order(reversed).is_none()
     reversed[0].personal = false
@@ -45,6 +58,15 @@ priv fn check_welcome_selection() needs { SQLite, Disk, RankEntropy, Defaults } 
     assert initial.welcome && initial.entries.len() == names.len()
     for i in 0..names.len() { assert initial.entries[i].name == names[i] }
     assert initial.selected == initial.entries[1].id
+    b.spaces[0].default_space = true
+    update_entry(space, legacy[2].id, legacy[2].name, legacy[2].parent)?
+    update_entry(space, legacy[3].id, legacy[3].name, legacy[3].parent)?
+    let previous = read_catalog(backend_catalog(mut b, 0)?)?
+    assert previous.welcome && previous.selected == initial.selected
+    for i in 0..names.len() { assert previous.entries[i].name == names[i] && previous.entries[i].id == initial.entries[i].id }
+    assert db_explorer_entries(space)? == legacy
+    update_entry(space, ordered[2].id, ordered[2].name, ordered[2].parent)?
+    update_entry(space, ordered[3].id, ordered[3].name, ordered[3].parent)?
     let guide = initial.entries[3].id
     let _ = backend_open_document(mut b, guide, false)?
     assert read_catalog(backend_catalog(mut b, 0)?)?.selected == guide

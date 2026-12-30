@@ -52,7 +52,7 @@ func TestPersonalWorkspaceConcurrentCreation(t *testing.T) {
 	}
 	notes, firstNote, guide := op.Changes[0], op.Changes[1], op.Changes[2]
 	if notes.Kind != "folder" || notes.Parent != nil || notes.Name != "노트" ||
-		guide.Kind != "folder" || guide.Parent != nil || guide.Name != "스페이서 가이드" ||
+		guide.Kind != "folder" || guide.Parent != nil || guide.Name != "닷빔 가이드" ||
 		firstNote.Kind != "document" || firstNote.Name != "첫 노트" || firstNote.Parent == nil ||
 		*firstNote.Parent != notes.ID || len(firstNote.Rows) != 1 || firstNote.Rows[0].Parent != nil ||
 		!strings.Contains(string(firstNote.Rows[0].Content), `"text":""`) {
@@ -62,7 +62,7 @@ func TestPersonalWorkspaceConcurrentCreation(t *testing.T) {
 		name    string
 		parents []int
 	}{
-		{"스페이서 소개", []int{-1, -1, 1, -1, 3}},
+		{"닷빔 소개", []int{-1, -1, 1, -1, 3}},
 		{"개요 작성하기", []int{-1, 0, 0, -1, -1, -1}},
 		{"회사에서 시작하기", []int{-1, 0, 0, -1, 3, 3}},
 	} {

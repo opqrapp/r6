@@ -68,7 +68,7 @@ void dp_account_cancel(void) {
 uint64_t dp_account_listener(const uint8_t *state, size_t count) {
     if (NSThread.isMainThread) return 0;
     NSString *nonce = stringValue(state, count);
-    NSString *product = [NSBundle.mainBundle objectForInfoDictionaryKey:@"R6ProductName"] ?: @"스페이서";
+    NSString *product = [NSBundle.mainBundle objectForInfoDictionaryKey:@"R6ProductName"] ?: @"닷빔";
     __block R6LoginListener *listener;
     dispatch_sync(dispatch_get_main_queue(), ^{
         dp_account_cancel();

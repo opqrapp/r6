@@ -174,7 +174,7 @@ void dp_updates_start(uint64_t editor) {
     uint8_t address[256] = {0};
     uint64_t server = dp_update_server(address, sizeof(address));
     NSDictionary *settings = @{
-        @"product": [bundle objectForInfoDictionaryKey:@"R6ProductName"] ?: @"스페이서",
+        @"product": [bundle objectForInfoDictionaryKey:@"R6ProductName"] ?: @"닷빔",
         @"version": [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"",
         @"build": [bundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"",
         @"beta": @([NSUserDefaults.standardUserDefaults boolForKey:betaKey]),

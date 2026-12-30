@@ -1,17 +1,17 @@
-# 스페이서 동기화 환경
+# 닷빔 동기화 환경
 
 | 앱과 서버 | 번들 ID | 데이터 | 접속 주소 |
 | --- | --- | --- | --- |
 | 원본 dev | `com.opqrapp.r6.dev` | 로컬 테스트 | `http://127.0.0.1:8787` |
 | 워크트리 dev | `com.opqrapp.r6.dev.<UUID>` | 워크트리별 로컬 편집 | 전용 루프백 주소에서 로그인·조직 관리·공간 등록 허용 |
 | 워크트리 dev 동기화 | `com.opqrapp.r6.dev.<UUID>.sync` | 동기화 실험 | 전용 루프백 주소 |
-| 스페이서 · 운영 서버 (기본) | `com.opqrapp.r6.prod` | 개인 실사용 | `https://r6-prod.exe.xyz` |
-| 스페이서 · 베타 서버 | `com.opqrapp.r6.prod` | 시험 데이터 | `https://r6-beta.exe.xyz` |
+| 닷빔 · 운영 서버 (기본) | `com.opqrapp.r6.prod` | 개인 실사용 | `https://r6-prod.exe.xyz` |
+| 닷빔 · 베타 서버 | `com.opqrapp.r6.prod` | 시험 데이터 | `https://r6-beta.exe.xyz` |
 | 기존 r6 Beta | `com.opqrapp.r6.beta` | 이전 베타 전용 사본 | `https://r6-beta.exe.xyz` |
 
 ## 앱별 저장 공간
 
-스페이서 통합 앱은 **설정 → 앱 → 업데이트 및 서버** 또는 로그인 화면에서 서버를 고릅니다. 앱을 시작할 때 선택한 한 서버만 허용합니다. 변경을 확인하면 열려 있는 문서를 저장하고 다시 실행합니다. 서버 전환은 로그아웃과 다릅니다. 이전 서버의 세션과 미전송 자료를 유지하며 다른 서버에 복사하지 않습니다. 업데이트 구독은 서버와 별도로 이 Mac에 저장합니다.
+닷빔 통합 앱은 **설정 → 앱 → 업데이트 및 서버** 또는 로그인 화면에서 서버를 고릅니다. 앱을 시작할 때 선택한 한 서버만 허용합니다. 변경을 확인하면 열려 있는 문서를 저장하고 다시 실행합니다. 서버 전환은 로그아웃과 다릅니다. 이전 서버의 세션과 미전송 자료를 유지하며 다른 서버에 복사하지 않습니다. 업데이트 구독은 서버와 별도로 이 Mac에 저장합니다.
 
 각 앱은 자기 번들 ID에 연결된 macOS 설정과 키체인을 사용합니다. `~/Library/Application Support/<번들 ID>/`에 워크스페이스와 첨부 파일(`Workspaces/`), 단독 개요 사본(`Outlines/`)을 보관합니다. 다른 앱과 워크트리의 전용 폴더는 열거나 저장 위치로 사용할 수 없습니다. [문서 링크](collaboration.md#문서나-특정-행을-가리키는-링크)는 동기화 서버를 구분합니다.
 
@@ -21,7 +21,7 @@
 
 ## 로그인과 개발 설정
 
-추가 워크트리의 로컬 편집용 앱을 제외한 모든 앱에서 Google 로그인이 필요합니다. 로그인 성공 시 스페이서의 기기 세션을 발급합니다. 처음 가입하면 개인 조직과 멤버십을 만듭니다. 로그인 후 개인 조직의 기본 워크스페이스를 바로 열고 처음 쓰는 계정에는 빈 문서를 준비합니다. 로그인만으로 기존 Mac의 자료를 서버에 올리지 않습니다. [앱 사용법](../apps/desktop/README.md)과 [서버 API](../apps/server/README.md#http-계약)를 참고하세요.
+추가 워크트리의 로컬 편집용 앱을 제외한 모든 앱에서 Google 로그인이 필요합니다. 로그인 성공 시 닷빔의 기기 세션을 발급합니다. 처음 가입하면 개인 조직과 멤버십을 만듭니다. 로그인 후 개인 조직의 기본 워크스페이스를 바로 열고 처음 쓰는 계정에는 빈 문서를 준비합니다. 로그인만으로 기존 Mac의 자료를 서버에 올리지 않습니다. [앱 사용법](../apps/desktop/README.md)과 [서버 API](../apps/server/README.md#http-계약)를 참고하세요.
 
 - Google 프로젝트와 **Desktop app** OAuth 클라이언트를 dev·beta·prod별로 구분합니다. 맥앱은 로그인을 위해 `openid email`을, 사용자 이름과 사진 표시를 위해 `profile`을 요청합니다. 모든 Google 계정으로 가입할 수 있게 하려면 베타와 운영의 대상 사용자를 외부로 설정하고 [공개 전 준비 사항](https://developers.google.com/identity/protocols/oauth2/production-readiness/policy-compliance)을 확인하세요. 테스트 상태에서는 Google이 허용한 계정만 로그인할 수 있습니다.
 - 개발용 Desktop OAuth JSON은 Mac의 `~/.config/r6/google-oauth-dev.json`에 두고 소유자만 읽도록 설정합니다. 저장소·앱 번들·로그·백업에는 넣지 않습니다. 원본 체크아웃에서는 `./script/server.sh dev run`으로 시작하고 Control-C로 종료합니다.

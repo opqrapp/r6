@@ -71,7 +71,7 @@ pub fn oauth_callback(header: [u8], port: u64, expected: [u8], mut code: [u8]) -
 pub fn oauth_reply(accepted: bool, name: [u8], mut output: [u8]) -> u64 {
     let .Ok(product) = try std.text.from_utf8_slice(name) else { return 0 }
     let status = if accepted { "200 OK" } else { "400 Bad Request" }
-    let body = if accepted { "이 탭을 닫고 ${product}로 돌아가세요." } else { "로그인 요청을 확인할 수 없습니다." }
+    let body = if accepted { "이 탭을 닫고 ${product}으로 돌아가세요." } else { "로그인 요청을 확인할 수 없습니다." }
     let reply = "HTTP/1.1 $status\r\nConnection: close\r\nCache-Control: no-store\r\n"
     reply.push("Content-Type: text/plain; charset=utf-8\r\nReferrer-Policy: no-referrer\r\n")
     reply.push("Content-Length: ${body.len()}\r\n\r\n$body")
