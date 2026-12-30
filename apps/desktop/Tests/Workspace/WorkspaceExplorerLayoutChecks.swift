@@ -104,7 +104,8 @@ private func checkExplorerGestures(_ owner: WorkspaceWindow) {
     window.contentView?.layoutSubtreeIfNeeded()
     precondition(owner.sidebarModes(.right) == [.pins] && owner.sidebarModes(.left) == [.favorites])
     precondition(panes.favorites.superview === owner.panelHost(.favorites) && panes.tree.superview === panes)
-    precondition(panes.favorites.toggle.superview?.superview === owner.panelHost(.favorites))
+    let headers = owner.panelHost(.favorites).subviews.compactMap { $0 as? SidebarPanelHeader }
+    precondition(headers.contains { $0.grip.mode == .favorites && !$0.isHidden })
     owner.hidePanel(.pins)
     precondition(owner.isPanelVisible(.favorites) && !scroll.isHiddenOrHasHiddenAncestor)
     owner.showPanel(.pins)

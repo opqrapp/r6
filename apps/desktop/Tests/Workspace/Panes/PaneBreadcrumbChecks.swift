@@ -85,7 +85,7 @@ func checkPaneBreadcrumbs() throws {
     star.performClick(nil)
     precondition(owner.navigation.pins == [.document(doc.id), .branch(rows[3].id)])
     precondition(star.toolTip == "둘째 날 가지를 즐겨찾기에서 제거")
-    precondition(owner.panel.favorites.toggle.toolTip == "즐겨찾기에서 제거")
+    precondition(owner.panel.list.items.map(\.target) == owner.navigation.pins)
     let second = try store.create(.document, name: "비교 자료", parent: nil, rows: rows.map {
         WorkspaceRow(depth: $0.depth, content: $0.content)
     })

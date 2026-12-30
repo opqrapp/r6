@@ -58,7 +58,11 @@ final class SidebarRowView: NSTableRowView {
 
     func updateHighlight() {
         let focused = isSelected && tree?.hasFocus == true
-        sidebarCell?.showActions(hovered || focused)
+        if numberOfColumns > 0 {
+            let cell = view(atColumn: 0)
+            (cell as? SidebarCell)?.showActions(hovered || focused)
+            (cell as? NavigationCell)?.showActions(hovered)
+        }
         needsDisplay = true
     }
 

@@ -49,17 +49,25 @@ test "directional panels keep pinned branches accessible without any document fa
     focus_tool(mut s, 2)
     let f = shell_frame(s, 1200.0, 900.0)
     let .Some(panel) = tool_rect(f, 2) else { assert false; return }
-    s.pointer = ControlPointer { x: panel.x + 55.0, y: panel.y + 30.0 }
+    for hit in f.hits {
+        assert hit.op != 602
+        assert hit.op != 110 || !within(panel, hit.rect.x, hit.rect.y)
+    }
+    s.pointer = ControlPointer { x: panel.x + 55.0, y: panel.y + PANEL_HEADER_HEIGHT + 5.0 }
     let hover = shell_frame(s, 1200.0, 900.0)
     let hits = 0u64
     for hit in hover.hits {
         if hit.op == 601 { assert hit.a == 2 && hit.b == 42; hits += 1 }
-        assert hit.op != 602
+        if hit.op == 602 {
+            let .Some(remove) = shell_hit(hover, hit.rect.x + 5.0, hit.rect.y + 5.0) else { assert false; return }
+            assert remove.op == 602 && remove.a == 42
+            hits += 1
+        }
     }
     for item in pin_menu(s, 42) {
-        if item.op == 602 { assert item.a == 42; hits += 1 }
+        if item.op == 602 { assert item.a == 42 && item.title == "삭제"; hits += 1 }
     }
-    assert hits == 2
+    assert hits == 3
 }
 
 test "directional panels expose ordered document and branch pins with validated insertion points" {

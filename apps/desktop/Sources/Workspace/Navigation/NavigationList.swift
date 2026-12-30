@@ -106,13 +106,15 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let item = item(at: row) else { return nil }
         let cell = makeView(withIdentifier: NavigationCell.key, owner: self) as? NavigationCell ?? NavigationCell()
-        cell.show(item, current: item.target == current)
+        cell.show(item, current: item.target == current) { [weak self, target = item.target] in
+            self?.removePin(target)
+        }
         return cell
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let row = event.type == .keyDown ? selectedRow : row(at: convert(event.locationInWindow, from: nil))
-        guard let item = item(at: row), let controller = panel?.controller else { return nil }
+        guard let item = item(at: row), panel?.controller != nil else { return nil }
         let menu = NSMenu.r6Menu()
         menu.autoenablesItems = false
         func add(_ title: String, _ action: Selector, enabled: Bool = true) {
@@ -131,8 +133,7 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         add("아래로 이동", #selector(movePin(_:)), enabled: row + 1 < items.count)
         menu.items.last?.tag = 1
         menu.addItem(.separator())
-        let pinned = controller.navigation.pins.contains(item.target)
-        add(pinned ? "즐겨찾기에서 제거" : "즐겨찾기에 추가", #selector(togglePin(_:)))
+        add("삭제", #selector(removeItem(_:)))
         return menu
     }
 
@@ -146,9 +147,14 @@ final class NavigationList: NSTableView, NSTableViewDataSource, NSTableViewDeleg
         panel?.controller?.revealDocument(id)
     }
 
-    @objc private func togglePin(_ sender: NSMenuItem) {
+    @objc private func removeItem(_ sender: NSMenuItem) {
         guard let item = sender.representedObject as? SidebarDestination else { return }
-        panel?.controller?.togglePin(item.target)
+        removePin(item.target)
+    }
+
+    private func removePin(_ target: SidebarTarget) {
+        guard let controller = panel?.controller, controller.navigation.pins.contains(target) else { return }
+        controller.togglePin(target)
     }
 
     @objc private func movePin(_ sender: NSMenuItem) {

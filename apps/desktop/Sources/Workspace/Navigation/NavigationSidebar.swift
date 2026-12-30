@@ -45,8 +45,6 @@ final class NavigationSidebar: SidebarColumn {
         shares.action = #selector(showShares)
         locate.target = self
         locate.action = #selector(locateDocument)
-        favorites.toggle.target = self
-        favorites.toggle.action = #selector(pinCurrent)
         tree.onOrganizationMenu = { [weak self] in self?.organizationMenu(for: $0) ?? NSMenu.r6Menu() }
         tree.onWorkspaceMenu = { [weak self] in self?.workspaceMenu(for: $0) ?? NSMenu.r6Menu() }
         find.panel = self
@@ -104,8 +102,6 @@ final class NavigationSidebar: SidebarColumn {
     }
 
     @objc private func locateDocument() { controller?.revealCurrentDocument(nil) }
-
-    @objc private func pinCurrent() { controller?.toggleCurrentPin(nil) }
 
     func revealPin(_ target: SidebarTarget) {
         guard let controller, controller.isPanelVisible(.favorites),

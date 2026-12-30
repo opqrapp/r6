@@ -41,12 +41,17 @@ priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, 
             }
             if hit.op == 116 { return .Some(open_explorer_menu(mut app, hit.a)) }
             if hit.op == 500 { return .Some(present_dock_menu(mut app, hit.a)) }
-            if hit.op == 601 || hit.op == 607 {
-                let rows = pin_menu(app.shell, hit.b)
+            if hit.op == 601 || hit.op == 607 || hit.op == 602 {
+                let key = if hit.op == 602 { hit.a } else { hit.b }
+                let rows = pin_menu(app.shell, key)
                 return .Some(present_sidebar_menu(mut app, rows))
             }
         }
         let id = explorer_at(frame, e.x, e.y)
+        if id != 0 && list_bounds(frame, 2) is .Some(list) && within(list, e.x, e.y) {
+            let rows = pin_menu(app.shell, id)
+            return .Some(present_sidebar_menu(mut app, rows))
+        }
         if id == 0 {
             if !app.shell.catalog.spaces.is_empty() { return .Some(false) }
             let .Some(tree) = frame.tree_body else { return .Some(false) }

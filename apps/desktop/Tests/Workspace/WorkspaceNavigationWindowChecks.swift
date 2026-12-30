@@ -61,7 +61,7 @@ func checkWorkspaceNavigationWindow(_ documents: AuthDocumentController) async t
     let scroll = sidebar.subviews.compactMap { $0 as? NSScrollView }.first!
     let tree = scroll.documentView as! NSOutlineView
     precondition(panel.pins.isEmpty && controller.isPanelVisible(.pins))
-    checkPinHeader(controller)
+    checkPinHeader(controller, other: .branch(other.id))
     try controller.openDocument(a.id)
     let editor = controller.editor!
     editor.allowsMotion = false
@@ -151,14 +151,12 @@ func checkWorkspaceNavigationWindow(_ documents: AuthDocumentController) async t
 }
 
 @MainActor
-private func checkPinHeader(_ controller: WorkspaceWindow) {
+private func checkPinHeader(_ controller: WorkspaceWindow, other: SidebarTarget) {
     let panel = controller.panel
     let favorites = panel.favorites
     let selected = panel.tree.selection
     let editor = controller.editor
     precondition(!controller.isPanelVisible(.favorites) && panel.search.isHidden)
-    precondition(favorites.toggle.toolTip == "즐겨찾기에 추가")
-    precondition(favorites.toggle.accessibilityLabel() == favorites.toggle.toolTip)
     controller.toggleCurrentPin(nil)
     precondition(!controller.isPanelVisible(.favorites) && panel.pins.count == 1)
     let explorer = panel.locate.superview as! SidebarPanelHeader
@@ -166,13 +164,14 @@ private func checkPinHeader(_ controller: WorkspaceWindow) {
     precondition(explorer.frame.maxY == panel.tree.frame.minY)
     controller.rail.favorites.performClick(nil)
     panel.layoutSubtreeIfNeeded()
-    let header = favorites.toggle.superview as! SidebarPanelHeader
-    precondition(header.grip.mode == .favorites && panel.list.accessibilityLabel() == "즐겨찾기")
+    let headers = panel.subviews.compactMap { $0 as? SidebarPanelHeader }
+    let header = headers.first { $0.grip.mode == .favorites }!
+    precondition(!header.subviews.contains { ["즐겨찾기에 추가", "즐겨찾기에서 제거"].contains($0.toolTip ?? "") })
+    precondition(panel.list.accessibilityLabel() == "즐겨찾기" && favorites.hint.isHidden)
     precondition(header.frame.maxY == favorites.frame.minY && favorites.frame.maxY == panel.bounds.maxY)
-    precondition(favorites.toggle.toolTip == "즐겨찾기에서 제거" && favorites.hint.isHidden)
     precondition(!panel.list.isHiddenOrHasHiddenAncestor && panel.tree.isHidden)
     let frame = header.frame
-    favorites.toggle.performClick(nil)
+    checkFavoriteRemoval(controller, other: other)
     panel.layoutSubtreeIfNeeded()
     precondition(panel.pins.isEmpty && !favorites.hint.isHidden && header.frame == frame)
     precondition(favorites.hint.frame.width >= favorites.hint.intrinsicContentSize.width)

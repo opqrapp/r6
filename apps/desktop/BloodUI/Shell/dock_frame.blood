@@ -156,12 +156,6 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
                 let add = area(end, y, slot, 24.0)
                 panel_button(mut f, Hit { rect: add, op: 155 }, "plus", "새 워크스페이스", 14.0)
             }
-        } else if mode == 2 && s.catalog.selected != 0 {
-            end -= 24.0
-            let rect = area(end, y, 24.0, 24.0)
-            let pinned = s.favorites.contains(s.catalog.selected)
-            let label = if pinned { "현재 문서 즐겨찾기 해제" } else { "현재 문서 즐겨찾기 추가" }
-            panel_button(mut f, Hit { rect, op: 110 }, if pinned { "minus" } else { "plus" }, label, 12.0)
         }
         let rect = area(r.x + PANEL_INSET, y, end - r.x - PANEL_INSET, 24.0)
         part(mut f, Hit { rect, op: 500, a: mode, b: 1 }, title, BUTTON, true, true)

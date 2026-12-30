@@ -29,6 +29,7 @@ priv fn control_help(s: Shell, hit: Hit) -> str {
         107 => "앞으로"
         108 => "뒤로"
         110 => "즐겨찾기 전환"
+        602 => "즐겨찾기에서 삭제"
         113 => "명령 팔레트  ${binding_label(effective_keys(s), 113, 0)}"
         115 | 671 => "새 문서"
         155 => "새 워크스페이스"

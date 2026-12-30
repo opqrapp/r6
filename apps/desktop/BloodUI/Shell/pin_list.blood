@@ -6,7 +6,11 @@ priv fn pin_index(items: Vec<PanelRow>, key: u64) -> Option<u64> {
 }
 
 priv fn pin_menu(s: Shell, key: u64) -> Vec<SidebarItem> {
-    let .Some(i) = pin_index(s.pins, key) else { return [] }
+    let remove = SidebarItem { title: "삭제", op: 602, a: key }
+    let .Some(i) = pin_index(s.pins, key) else {
+        if s.favorites.contains(key) { return [remove] }
+        return []
+    }
     let pin: view PanelRow = s.pins[i]
     let rows = Vec.new<SidebarItem>()
     if pin.a != 0 {
@@ -17,8 +21,13 @@ priv fn pin_menu(s: Shell, key: u64) -> Vec<SidebarItem> {
     rows.push(SidebarItem { title: "위로 이동", op: 608, a: key, enabled: i > 0 })
     rows.push(SidebarItem { title: "아래로 이동", op: 609, a: key, enabled: i + 1 < s.pins.len() })
     rows.push(SidebarItem {})
-    rows.push(SidebarItem { title: "즐겨찾기에서 제거", op: 602, a: key })
+    rows.push(remove)
     rows
+}
+
+priv fn pin_remove_button(mut f: ShellFrame, row: Box, key: u64) {
+    let rect = area(row.x + row.w - 30.0, row.y, 23.0, row.h - 2.0)
+    panel_button(mut f, Hit { rect, op: 602, a: key }, "minus", "즐겨찾기에서 삭제", 11.0)
 }
 
 priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
@@ -34,7 +43,9 @@ priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
         document_card(mut f, rect, chosen, false)
         let icon = if pin.op == 601 { "arrow.triangle.branch" } else { "doc.text" }
         symbol(mut f, area(r.x + PANEL_TEXT_X, y, 16.0, rect.h), icon, 14.0, if chosen { BROWSE_TINT } else { BROWSE_NOTE })
-        let w = r.w - 2.0 * PANEL_TEXT_X - 22.0
+        let hover = over_control(f, rect)
+        let right = if hover { 30.0 } else { PANEL_TEXT_X }
+        let w = r.w - PANEL_TEXT_X - 22.0 - right
         let extra = if pin.detail.is_empty() { 0.0 } else { std.f64.min(w * 0.4, units(pin.detail).to_f64() * PANEL_META_SIZE + 6.0) }
         let title = area(r.x + PANEL_TEXT_X + 22.0, y, w - extra, rect.h)
         caption(mut f, title, pin.title, PANEL_TITLE_SIZE, if chosen { BROWSE_SELECTED } else { BROWSE_INK }, chosen, false)
@@ -43,6 +54,7 @@ priv fn pin_list(mut f: ShellFrame, s: Shell, r: Box) {
         if !pin.detail.is_empty() {
             caption(mut f, area(x, y, extra - 3.0, rect.h), pin.detail, PANEL_META_SIZE, BROWSE_NOTE, false, false)
         }
+        if hover { pin_remove_button(mut f, rect, pin.b) }
     }
     side_scrollbar(mut f, r, n, count, start)
 }

@@ -56,7 +56,7 @@
 | 즐겨찾기 또는 ⌘K로 열기 | 현재 트리의 스크롤과 접힘을 보존한다. ‘탐색기에서 보기’를 실행하면 트리 패널과 원본의 상위 경로를 펼친다. |
 | 항목 끌기 | 즐겨찾기는 목록 순서 변경, 트리 안은 권한 있는 현재 공간의 폴더 이동, 편집기는 문서 배치다. 패널 순서 변경과 드롭 대상을 공유하지 않는다. |
 
-**즐겨찾기**는 [현재 공간별 문서·가지 목록](../apps/desktop/Sources/Workspace/Navigation/WorkspaceNavigation.swift)이다. 제목 옆 ＋ 또는 −로 현재 항목을 추가하거나 뺀다. [추가한 항목](../apps/desktop/Sources/Workspace/Navigation/WorkspaceWindowNavigation.swift)은 패널이 열려 있을 때만 스크롤해 보여 준다. 목록이 비면 한 줄로 추가 방법을 안내한다.
+**즐겨찾기**는 [현재 공간별 문서·가지 목록](../apps/desktop/Sources/Workspace/Navigation/WorkspaceNavigation.swift)이다. 탭 아래 별표로 현재 항목을 추가한다. 항목을 오른쪽 클릭해 **삭제**를 선택하거나 포인터를 올려 오른쪽 **−**를 누르면 즐겨찾기에서만 빠진다. [추가한 항목](../apps/desktop/Sources/Workspace/Navigation/WorkspaceWindowNavigation.swift)은 패널이 열려 있을 때만 스크롤해 보여 준다. 목록이 비면 ‘즐겨찾기가 없습니다’로 표시한다.
 
 **공유받은 항목**은 대상이 있을 때만 탐색기 제목 옆에 [기존 메뉴](../apps/desktop/Sources/Workspace/Collaboration/SharedWithMe.swift)를 둔다. 직접 공유받은 문서에서 같은 조직의 다른 자료까지 보이는 일은 없어야 한다. 조직 멤버와 권한 관리는 기존 관리 화면에서 계속 다룬다.
 

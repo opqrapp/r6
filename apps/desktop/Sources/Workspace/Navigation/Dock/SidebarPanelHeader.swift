@@ -38,9 +38,8 @@ final class SidebarPanelHeader: NSView {
         let panel = owner.panel
         switch mode {
         case .pins: actions = [panel.locate, panel.shares, panel.refresh]
-        case .favorites: actions = [panel.favorites.toggle]
         case .organizations: actions = panel.organizations.sidebarActions
-        case .search, .comments, .settings: actions = []
+        case .favorites, .search, .comments, .settings: actions = []
         }
         super.init(frame: .zero)
         for view in [grip, restore, close] { addSubview(view) }
