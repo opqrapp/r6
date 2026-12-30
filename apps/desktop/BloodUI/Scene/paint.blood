@@ -58,6 +58,7 @@ priv fn scene_commands(app: Editor) -> Vec<Draw> {
     }
     draw_pane_drop(mut out, app)
     draw_list_drag(mut out, app)
+    draw_control_hint(mut out, app)
     out
 }
 

@@ -1,0 +1,103 @@
+namespace outline
+
+priv fn control_hint_fixture() -> Editor {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    app.ready = true
+    app.focused = true
+    app.bounds = shell_frame(app.shell, app.width, app.height).panes[0].rect
+    app
+}
+
+test "moving between adjacent split buttons hides the old hint and rejects its late callback" {
+    provide { GlyphMeasure } {
+        let app = control_hint_fixture()
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let right = tree_row(frame, 103, 0)
+        let down = tree_row(frame, 103, 1)
+        let x = right.x + right.w * 0.5
+        let next = down.x + down.w * 0.5
+        let y = right.y + right.h * 0.5
+        assert track_controls(mut app, x, y, false)
+        let out = Vec.new<Draw>()
+        draw_control_hint(mut out, app)
+        assert out.is_empty()
+        assert reveal_control_hint(mut app, x, y)
+        assert !track_controls(mut app, x + 1.0, y, false)
+        assert app.shell.pointer.hint_width > 0.0
+        draw_control_hint(mut out, app)
+        assert out.len() == 3 && out[2].text == "오른쪽으로 분할"
+
+        assert track_controls(mut app, next, y, false)
+        assert !reveal_control_hint(mut app, x, y)
+        assert app.shell.pointer.hint_width == 0.0
+        assert reveal_control_hint(mut app, next, y)
+        let second = Vec.new<Draw>()
+        draw_control_hint(mut second, app)
+        assert second.len() == 3 && second[2].text == "아래로 분할"
+
+        assert track_controls(mut app, -1.0, -1.0, false)
+        assert !reveal_control_hint(mut app, next, y)
+        let after = Vec.new<Draw>()
+        draw_control_hint(mut after, app)
+        assert after.is_empty()
+    }
+}
+
+test "pressing a button hides its hint and losing focus cancels a pending reveal" {
+    provide { GlyphMeasure } {
+        let app = control_hint_fixture()
+        let more = tree_row(shell_frame(app.shell, app.width, app.height), 119, 0)
+        let x = more.x + more.w * 0.5
+        let y = more.y + more.h * 0.5
+        assert track_controls(mut app, x, y, false)
+        assert reveal_control_hint(mut app, x, y)
+        assert track_controls(mut app, x, y, true)
+        assert app.shell.pointer.hint_width == 0.0
+        assert !reveal_control_hint(mut app, x, y)
+        assert track_controls(mut app, x, y, false)
+        app.focused = false
+        assert !reveal_control_hint(mut app, x, y)
+        assert app.shell.pointer.hint_width == 0.0
+    }
+}
+
+test "explorer buttons use their accessible labels when no shortcut hint exists" {
+    provide { GlyphMeasure } {
+        let app = control_hint_fixture()
+        app.shell = tree_shell_fixture()
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let refresh = tree_row(frame, 146, 0)
+        let locate = tree_row(frame, 595, 0)
+        assert track_controls(mut app, refresh.x + 12.0, refresh.y + 12.0, false)
+        assert app.shell.pointer.help == "새로고침"
+        assert track_controls(mut app, locate.x + 12.0, locate.y + 12.0, false)
+        assert app.shell.pointer.help == "현재 문서 위치 보기"
+    }
+}
+
+test "each visible workspace button reveals a hint and clears it over the editor" {
+    provide { GlyphMeasure } {
+        let app = control_hint_fixture()
+        app.shell = tree_shell_fixture()
+        let frame = shell_frame(app.shell, app.width, app.height)
+        app.bounds = frame.panes[0].rect
+        let checked = 0u64
+        for p in frame.parts {
+            if !p.enabled || p.role > RADIO { continue }
+            let x = p.x + p.w * 0.5
+            let y = p.y + p.h * 0.5
+            let .Some(hit) = shell_hit(frame, x, y) else { continue }
+            if hit.op != p.op || hit.a != p.a || hit.b != p.b { continue }
+            assert track_controls(mut app, x, y, false)
+            assert reveal_control_hint(mut app, x, y)
+            let out = Vec.new<Draw>()
+            draw_control_hint(mut out, app)
+            assert out.len() == 3 && !out[2].text.is_empty()
+            assert track_controls(mut app, app.bounds.x + 40.0, app.bounds.y + 50.0, false)
+            assert app.shell.pointer.hint_width == 0.0 && app.shell.pointer.help.is_empty()
+            checked += 1
+        }
+        assert checked >= 8
+    }
+}

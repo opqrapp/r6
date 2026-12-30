@@ -33,6 +33,7 @@ typedef NS_ENUM(uint64_t, HGQuery) {
 - (void)paint;
 @property(nonatomic, strong) CADisplayLink *motionDisplay;
 @property(nonatomic, strong) NSTimer *dragTimer;
+@property(nonatomic) BOOL trackingControlHint;
 @end
 
 @interface HGInputView (Motion)
@@ -43,6 +44,7 @@ typedef NS_ENUM(uint64_t, HGQuery) {
 
 @interface HGInputView (PointerHover)
 - (void)refreshDragCursor;
+- (void)dismissControlHint;
 @end
 
 @interface HGInputView (Commands) <NSMenuItemValidation>

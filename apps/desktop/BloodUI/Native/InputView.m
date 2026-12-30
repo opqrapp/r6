@@ -56,6 +56,7 @@ static NSString *plain(id value) {
     NSAssert(NSThread.isMainThread, @"Only the AppKit thread may dispatch editor events");
     BOOL fromIME = e.op == HGInsert || e.op == HGMark || e.op == HGFinish;
     BOOL viewOnly = e.op == HGDragTick || e.op == 606 || e.op == HGBlink || e.op == HGScroll || e.op == HGResize || e.op == HGPoll || e.op == HGAutosave;
+    if (!viewOnly || e.op == HGScroll || e.op == HGResize) [self dismissControlHint];
     if (!viewOnly && e.op != 35 && [self cancelPicture] && (e.op == HGCancel || e.op == HGUndo)) return YES;
     BOOL wasMarked = !viewOnly && !fromIME && self.hasMarkedText;
     if (fromIME && e.op != HGFinish && !text) return NO;
@@ -181,7 +182,10 @@ static NSString *plain(id value) {
 
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
-    if (!self.window) [self stopMotion];
+    if (!self.window) {
+        [self dismissControlHint];
+        [self stopMotion];
+    }
     [_timer invalidate];
     [self resize];
 }
@@ -224,6 +228,7 @@ static NSString *plain(id value) {
 }
 
 - (void)mouseDown:(NSEvent *)event {
+    [self dismissControlHint];
     [self.window makeFirstResponder:self];
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     if (hg_title_drag(self.handle, p.x, p.y)) {

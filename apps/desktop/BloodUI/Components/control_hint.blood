@@ -1,0 +1,42 @@
+namespace outline
+
+priv fn reveal_control_hint(mut app: Editor, x: f64, y: f64) -> bool needs { GlyphMeasure } {
+    if !app.focused || !app.ready || app.locked || app.switching || app.shell.menu.mode != 0 { return false }
+    let p: view ControlPointer = app.shell.pointer
+    let .Some(hit) = p.target else { return false }
+    if p.down || p.help.is_empty() || !within(hit.rect, x, y) { return false }
+    let width = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(p.help), 11.0, 14)) + 14.0
+    app.shell.pointer.hint_width = width
+    true
+}
+
+@export("hg_control_hint")
+pub fn control_hint(h: u64, x: f64, y: f64) -> bool needs { GlyphMeasure } {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        if x < 0.0 || y < 0.0 {
+            let visible = app.shell.pointer.hint_width > 0.0
+            app.shell.pointer.hint_width = 0.0
+            return visible
+        }
+        reveal_control_hint(mut app, x, y)
+    } ?? false
+}
+
+priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor) {
+    let p: view ControlPointer = app.shell.pointer
+    if !app.focused || p.hint_width == 0.0 || app.shell.menu.mode != 0 || app.switching { return }
+    let .Some(hit) = p.target else { return }
+    let w = std.f64.min(p.hint_width, app.width - 8.0)
+    if w <= 14.0 || app.height < 30.0 { return }
+    let r = hit.rect
+    let x = std.f64.max(4.0, std.f64.min(r.x + (r.w - w) * 0.5, app.width - w - 4.0))
+    let below = r.y + r.h + 5.0
+    let y = if below + 26.0 <= app.height { below } else { std.f64.max(4.0, r.y - 27.0) }
+    let rect = area(x, y, w, 22.0)
+    out.push(Draw { rect, radius: 5.0, color: BORDER, floating: true })
+    out.push(Draw { rect: inset_box(rect, 1.0), radius: 4.0, color: POPOVER, floating: true })
+    out.push(Draw {
+        rect: area(x + 7.0, y + 15.0, w - 14.0, 0.0), text: p.help.clone(),
+        color: INK, face: 14, size: 11.0, clip: .Some(rect), floating: true
+    })
+}

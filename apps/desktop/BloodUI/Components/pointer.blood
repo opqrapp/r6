@@ -5,6 +5,7 @@ priv struct ControlPointer {
     y: f64 = -1.0
     down: bool = false
     help: str = ""
+    hint_width: f64 = 0.0
     target: Option<Hit> = .None
 }
 
@@ -48,13 +49,22 @@ priv fn control_help(s: Shell, hit: Hit) -> str {
 priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     if !app.ready || app.locked { return false }
     if app.shell.menu.mode != 0 { return track_pane_menu(mut app, x, y, down) }
+    // Hover-only actions must participate in the very first hit test.
+    app.shell.pointer.x = x
+    app.shell.pointer.y = y
     let target: Option<Hit> = .None
     let label = ""
     if x >= 0.0 && y >= 0.0 && (app.shell.account_menu != 0 || (overlay_mode(app.shell) || !within(app.bounds, x, y))) {
         let frame = shell_frame(app.shell, app.width, app.height)
         target = shell_hit(frame, x, y)
-        if (app.shell.gallery.active || overlay_mode(app.shell)) && part_at(frame.parts, x, y) is .Some(i) {
-            label = frame.parts[i].label.clone()
+        if part_at(frame.parts, x, y) is .Some(i) {
+            let p: view Part = frame.parts[i]
+            if target.is_some() && (app.shell.gallery.active || overlay_mode(app.shell)) {
+                label = p.label.clone()
+            } else if target is .Some(hit) && p.role <= RADIO && p.op == hit.op && p.a == hit.a && p.b == hit.b {
+                // Preserve shortcut and history hints that include extra context.
+                if p.op != 113 && p.op != 500 && p.op != 515 { label = p.label.clone() }
+            }
         }
     }
     if format_hit(app, x, y) is .Some(p) {
@@ -64,11 +74,10 @@ priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
     let changed = target.is_some() != app.shell.pointer.target.is_some() || app.shell.pointer.down != down
     if target is .Some(hit) && app.shell.pointer.target is .Some(old) {
         changed = changed || hit.op != old.op || hit.a != old.a || hit.b != old.b ||
-                  hit.rect.x != old.rect.x || hit.rect.y != old.rect.y
+                  hit.rect.x != old.rect.x || hit.rect.y != old.rect.y ||
+                  hit.rect.w != old.rect.w || hit.rect.h != old.rect.h
     }
-    app.shell.pointer.x = x
-    app.shell.pointer.y = y
-    if !changed { return false }
+    if !changed && (label.is_empty() || label == app.shell.pointer.help) { return false }
     let help = if !label.is_empty() { label.clone() } else if target is .Some(hit) { control_help(app.shell, hit) } else { "" }
     app.shell.pointer = ControlPointer { x, y, down, help, target }
     true
