@@ -36,8 +36,8 @@ stop_app_at_path() {
 stop_app() {
   local name="${1##*/}" prefix legacy
   stop_app_at_path "$1"
-  for prefix in 파도파도 r6; do
-    legacy="${1%/*}/$prefix${name#PadoPado}"
+  for prefix in PadoPado 파도파도 r6; do
+    legacy="${1%/*}/$prefix${name#Spacer}"
     if [[ -d "$legacy" ]]; then stop_app_at_path "$legacy"; fi
   done
 }

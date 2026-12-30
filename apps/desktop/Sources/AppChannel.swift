@@ -3,7 +3,7 @@ import Foundation
 enum AppChannel: String, CaseIterable, Sendable {
     case dev, beta, prod
 
-    static let productName = Bundle.main.object(forInfoDictionaryKey: "R6ProductName") as? String ?? "파도파도"
+    static let productName = Bundle.main.object(forInfoDictionaryKey: "R6ProductName") as? String ?? "스페이서"
 
     static let current: AppChannel = {
         // Command-line tests run outside an app bundle.

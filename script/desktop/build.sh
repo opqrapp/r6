@@ -9,7 +9,7 @@ usage() {
 
 [[ $# == 3 && $2 =~ ^[1-9][0-9]*$ ]] || usage
 version=$(python3 -c 'import sys; from script.desktop.verify import build_version; print(build_version(sys.argv[1]))' "$1") || usage
-name=PadoPado
+name=Spacer
 build=$2
 public_key=$3
 [[ $public_key =~ ^[A-Za-z0-9+/]{43}=$ ]] || usage

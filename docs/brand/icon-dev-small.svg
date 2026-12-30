@@ -1,15 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="128" height="128" viewBox="0 0 128 128" role="img">
-  <title>파도파도 Dev</title>
-  <defs>
-    <path id="wave" d="M16 48 C56 6 72 90 112 48"/>
-    <linearGradient id="background" x1="0" x2="0" y1="0" y2="1">
-      <stop offset=".875" stop-color="#111D39"/>
-      <stop offset=".875" stop-color="#86C4FF"/>
-    </linearGradient>
-  </defs>
-  <rect width="128" height="128" rx="30.08" fill="url(#background)"/>
-  <g transform="translate(64 56) scale(0.87428575) translate(-64 -64)" fill="none" stroke="#86C4FF" stroke-width="16" stroke-linecap="round">
-    <use xlink:href="#wave"/>
-    <use xlink:href="#wave" y="32"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img">
+  <title>스페이서 Dev</title>
+  <defs><linearGradient id="dev" x1="0" y1="0" x2="0" y2="1"><stop offset="0.875" stop-color="#163799"/><stop offset="0.875" stop-color="#77BCFF"/></linearGradient></defs>
+  <rect width="160" height="160" rx="38" fill="url(#dev)"/>
+  <g transform="translate(8 -2.0) scale(0.9)"><path fill="#77BCFF" d="M30 54 C30 71 45 81 60 87 L105 106 H130 C130 89 115 79 100 73 L55 54Z"/>
+  <g><path fill="#FFFEF2" d="M30 54 C30 38 43 27 61 27 H124 Q132 27 127 34 L115 50 Q112 54 106 54Z"/></g>
+  <g transform="rotate(180 80 80)"><path fill="#FFFEF2" d="M30 54 C30 38 43 27 61 27 H124 Q132 27 127 34 L115 50 Q112 54 106 54Z"/></g></g>
 </svg>

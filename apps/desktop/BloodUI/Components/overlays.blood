@@ -83,7 +83,7 @@ priv fn font_button(mut f: ShellFrame, hit: Hit, label: str, enabled: bool) {
 priv fn font_detail(mut f: ShellFrame, s: Shell, r: Box) {
     detail_header(mut f, r, "편집기 글꼴")
     let x = r.x + 16.0
-    let font = if s.family.is_empty() { "파도파도 기본" } else { s.family.clone() }
+    let font = if s.family.is_empty() { "스페이서 기본" } else { s.family.clone() }
     caption(mut f, area(x + 2.0, r.y + 55.0, 74.0, 18.0), "서체", 13.0, INK, false, false)
     caption(mut f, area(x + 2.0, r.y + 93.0, 74.0, 18.0), "본문 크기", 13.0, INK, false, false)
     let family = area(x + 80.0, r.y + 50.0, 180.0, 28.0)

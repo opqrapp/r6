@@ -37,7 +37,7 @@ void requestServerRestart(uint64_t selection) {
                               NSWindowStyleMaskFullSizeContentView;
     _window = [[NSWindow alloc] initWithContentRect:_view.frame styleMask:style
                                            backing:NSBackingStoreBuffered defer:NO];
-    _window.title = @"파도파도";
+    _window.title = @"스페이서";
     _window.delegate = self;
     _window.releasedWhenClosed = NO;
     _window.contentMinSize = _minimum;

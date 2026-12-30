@@ -3,7 +3,7 @@ import Foundation
 /// Only the requests demo links a server with the matching in-memory model endpoint.
 @MainActor
 enum RequestDemo {
-    static let title = "파도파도 할당 데모"
+    static let title = "스페이서 할당 데모"
     static let people = ["mina", "jun", "yuna", "tae"]
     private static let roles = [
         ("기획자", "demo-planner"),

@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn command_category(op: u64, a: u64) -> str {
-    if op == 130 || (op == 109 && a == 6) { return "파도파도" }
+    if op == 130 || (op == 109 && a == 6) { return "스페이서" }
     if op == 591 || (op == 49 && a == 1) { return "선택" }
     if op == 148 || op == 150 || op == 621 || op == 622 { return "편집" }
     if op == 41 || op == 45 || op == 52 || op == 53 || op == 153 { return "서식" }

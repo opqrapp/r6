@@ -1,10 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="116" height="76" viewBox="6 26 116 76" role="img">
-  <title>파도파도 · PadoPado</title>
-  <defs>
-    <path id="wave" d="M16 48 C56 6 72 90 112 48"/>
-  </defs>
-  <g fill="none" stroke="#86C4FF" stroke-width="16" stroke-linecap="round">
-    <use xlink:href="#wave"/>
-    <use xlink:href="#wave" y="32"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img">
+  <title>스페이서</title>
+  <path fill="#77BCFF" d="M30 54 C30 71 45 81 60 87 L105 106 H130 C130 89 115 79 100 73 L55 54Z"/>
+  <g><path fill="#FFFEF2" d="M30 54 C30 38 43 27 61 27 H124 Q132 27 127 34 L115 50 Q112 54 106 54Z"/></g>
+  <g transform="rotate(180 80 80)"><path fill="#FFFEF2" d="M30 54 C30 38 43 27 61 27 H124 Q132 27 127 34 L115 50 Q112 54 106 54Z"/></g>
 </svg>

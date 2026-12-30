@@ -75,7 +75,7 @@ func (s *server) seedPersonal(r *http.Request, id string) error {
 		parent int
 		text   string
 	}{
-		{-1, "파도파도에 오신 것을 환영합니다."},
+		{-1, "스페이서에 오신 것을 환영합니다."},
 		{0, "떠오른 생각을 한 줄씩 적어 보세요. Return을 누르면 다음 항목이 생깁니다."},
 		{0, "Tab으로 세부 내용을 넣고 Shift + Tab으로 한 단계 위로 옮길 수 있어요."},
 		{-1, "이번 주에 해 보고 싶은 일"},
@@ -98,7 +98,7 @@ func (s *server) seedPersonal(r *http.Request, id string) error {
 			rows[i].Parent = &rows[line.parent].ID
 		}
 	}
-	document := change{ID: derive("document"), Kind: "document", Name: "파도파도 소개", Rows: rows, Removed: []string{}}
+	document := change{ID: derive("document"), Kind: "document", Name: "스페이서 소개", Rows: rows, Removed: []string{}}
 	op := operation{Workspace: id, ID: derive("seed"), Seed: &seed, Changes: []change{document}, Assets: []asset{}}
 	payload, err := json.Marshal(op)
 	if err != nil {

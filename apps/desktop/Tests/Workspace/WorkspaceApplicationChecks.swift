@@ -83,9 +83,9 @@ private func checkAppChannels(_ store: WorkspaceStore) throws {
         } catch is WorkspaceIssue {}
     }
     precondition(Set(AppChannel.allCases.map(\.bundleIdentifier)).count == 3)
-    precondition(AppChannel.dev.name == "파도파도 Dev")
-    precondition(AppChannel.beta.name == "파도파도 Beta")
-    precondition(AppChannel.prod.name == "파도파도")
+    precondition(AppChannel.dev.name == "스페이서 Dev")
+    precondition(AppChannel.beta.name == "스페이서 Beta")
+    precondition(AppChannel.prod.name == "스페이서")
     for channel in AppChannel.allCases {
         for destination in AppChannel.allCases {
             precondition(channel.allows(server: destination.server) == (channel == destination))

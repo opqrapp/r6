@@ -165,7 +165,7 @@ priv fn shortcut_toolbar(mut f: ShellFrame, s: Shell, r: Box) {
     let hint = if s.key_hint.is_empty() || s.field == 261 { "${s.key_results.len()}개 항목   ·   더블클릭 또는 Return으로 변경 · ⇧Return으로 추가" }
                else { s.key_hint.clone() }
     caption(mut f, area(x + 2.0, y - 7.0, r.w - 144.0, 20.0), hint, 12.0, SECONDARY, false, false)
-    caption(mut f, area(x + 2.0, y + 14.0, r.w - 144.0, 20.0), "변경한 단축키는 이 Mac의 모든 파도파도 창에 적용됩니다.", 12.0, SECONDARY, false, false)
+    caption(mut f, area(x + 2.0, y + 14.0, r.w - 144.0, 20.0), "변경한 단축키는 이 Mac의 모든 스페이서 창에 적용됩니다.", 12.0, SECONDARY, false, false)
 }
 
 priv fn shortcut_list(mut f: ShellFrame, s: Shell, r: Box) {

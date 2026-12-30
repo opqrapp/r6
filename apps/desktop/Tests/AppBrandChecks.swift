@@ -4,7 +4,7 @@ import AppKit
 func checkAppBrand(bundled: Bool) {
     if bundled {
         guard let icon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns") else {
-            preconditionFailure("파도파도 앱 아이콘이 없습니다.")
+            preconditionFailure("스페이서 앱 아이콘이 없습니다.")
         }
         precondition(NSImage(contentsOf: icon)?.isValid == true)
         precondition(Bundle.main.url(forResource: "Logo", withExtension: "png") == nil)

@@ -125,7 +125,7 @@ final class UpdatePopoverContent: NSViewController {
             text = ("이미 다운로드한 버전입니다", "받아 둔 파일을 확인한 뒤 앱을 다시 시작할지 묻습니다.", "나중에")
             download.title = "설치 준비"
         case .ready:
-            text = ("업데이트 준비 완료", "열린 문서를 저장하고 파도파도를 다시 시작해 업데이트를 적용할까요?", "나중에")
+            text = ("업데이트 준비 완료", "열린 문서를 저장하고 스페이서를 다시 시작해 업데이트를 적용할까요?", "나중에")
         case .scheduled:
             text = ("종료 시 설치 예정", "앱을 종료할 때 설치됩니다. 지금 다시 시작해 적용할까요?", "나중에")
         case .restarting:
