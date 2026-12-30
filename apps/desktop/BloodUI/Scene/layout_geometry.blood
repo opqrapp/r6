@@ -1,0 +1,98 @@
+namespace outline
+
+@derive(Copy)
+priv struct Box { x: f64, y: f64, w: f64, h: f64 }
+
+// The next fragment owns the shared UTF-16 position at a soft wrap.
+// A hard break consumes one position, including on empty lines.
+priv fn fragment_at(layout: Layout, offset: u64) -> u64 {
+    let lo = 0u64
+    let hi = layout.lines.len()
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2
+        if layout.lines[mid].range.start > offset { hi = mid }
+        else { lo = mid }
+    }
+    lo
+}
+
+priv fn fragment_at_y(layout: Layout, y: f64) -> u64 {
+    let lo = 0u64
+    let hi = layout.lines.len()
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2
+        let header = if layout.lines[mid].header.is_empty() { 0.0 } else { CODE_HEADER }
+        let previous: view Fragment = layout.lines[mid - 1]
+        let bottom = previous.y + previous.h + if previous.style == CODE_STYLE && layout.lines[mid].first {
+            8.0
+        } else { 0.0 }
+        if (layout.lines[mid].y - header + bottom) * 0.5 > y { hi = mid }
+        else { lo = mid }
+    }
+    lo
+}
+
+priv fn fragment_box(line: Fragment, start: u64, end: u64, newline: bool) -> Box {
+    assert line.range.start <= start && start <= end && end <= line.range.start + line.range.len
+    let left = line.x + line.positions[start - line.range.start]
+    let right = line.x + line.positions[end - line.range.start] + if newline { 6.0 } else { 0.0 }
+    let w = if start == end && !newline { 1.5 } else { std.f64.abs(right - left) }
+    let height = if start == end && !newline && !line.labels.is_empty() { std.f64.min(line.h, line_height(line.size)) } else { line.h }
+    Box { x: std.f64.min(left, right), y: line.y + line.h - height, w, h: height }
+}
+
+priv fn caret_box(layout: Layout, offset: u64) -> Box {
+    let at = std.num.min(offset, layout.length)
+    fragment_box(layout.lines[fragment_at(layout, at)], at, at, false)
+}
+
+priv fn first_rect(layout: Layout, range: Span, fallback: u64) -> (Box, Span) {
+    let start = if range.start <= layout.length { range.start } else { std.num.min(fallback, layout.length) }
+    let i = fragment_at(layout, start)
+    let line = layout.lines[i].range
+    let len = std.num.min(range.len, line.start + line.len - start)
+    (fragment_box(layout.lines[i], start, start + len, false), Span { start, len })
+}
+
+// Only whole grapheme boundaries are targets, including for decomposed Hangul.
+// At a soft wrap the last stop belongs to the line below.
+priv fn nearest_stop(line: Fragment, x: f64, length: u64) -> u64 {
+    let soft = !line.hard_break && line.range.start + line.range.len < length
+    let count = line.stops.len() - if soft { 1 } else { 0 }
+    assert count > 0
+    let nearest = 0u64
+    let distance = std.f64.INFINITY
+    for i in 0..count {
+        let at = line.stops[i]
+        let delta = std.f64.abs(line.x + line.positions[at] - x)
+        if delta < distance {
+            nearest = at
+            distance = delta
+        }
+    }
+    line.range.start + nearest
+}
+
+priv fn hit(layout: Layout, x: f64, y: f64) -> u64 {
+    nearest_stop(layout.lines[fragment_at_y(layout, y)], x, layout.length)
+}
+
+priv fn range_boxes(layout: Layout, range: Span) -> Vec<Box> {
+    if range.len == 0 || range.start > layout.length || range.len > layout.length - range.start {
+        return []
+    }
+    let limit = range.start + range.len
+    let first = fragment_at(layout, range.start)
+    let last = fragment_at(layout, limit - 1)
+    let boxes = Vec.with_capacity<Box>(last - first + 1)
+    for i in first..=last {
+        let line = layout.lines[i].range
+        let start = std.num.max(line.start, range.start)
+        let end = std.num.min(line.start + line.len, limit)
+        let newline = layout.lines[i].hard_break && end < limit
+        if end > start || newline {
+            boxes.push(fragment_box(layout.lines[i], start, end, newline))
+        }
+    }
+    boxes
+}

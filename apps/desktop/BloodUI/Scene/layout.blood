@@ -1,0 +1,210 @@
+namespace outline
+
+priv const FONT_SIZE: f64 = 18.0
+
+// The host returns a suggested UTF-16 count and glyph offsets for a chosen
+// slice. Only a measuring pass in this file holds an opaque platform handle.
+priv extern service GlyphMeasure {
+    fn caption(bytes: [u8], size: f64, face: u64) -> f64 = "hg_os_caption_width";
+    fn boundary(bytes: [u8], start: u64, length: u64, sentences: bool, mut result: [u64]) -> bool = "hg_os_boundary";
+    fn languages(mut output: [u8]) -> u64 = "dp_syntax_languages";
+    fn syntax(text: [u8], language: [u8], mut output: [u64]) -> u64 = "dp_syntax";
+    fn equivalent(a: [u8], b: [u8]) -> bool = "hg_os_equivalent";
+    fn hangul(family: [u8]) -> bool = "hg_os_hangul";
+    fn create(bytes: [u8], size: f64, face: u64, spans: [u64], family: [u8],
+              images: [u64], gaps: [u64], indent: f64) -> u64 = "hg_os_shape";
+    fn suggest(handle: u64, start: u64, width: f64, code: bool) -> u64 = "hg_os_suggest";
+    fn offsets(handle: u64, start: u64, mut positions: [f64]) -> bool = "hg_os_offsets";
+    fn close(handle: u64) = "hg_os_release";
+}
+
+priv struct Fragment {
+    text: str
+    range: Span
+    x: f64
+    y: f64
+    row: Line
+    gutter: Gutter = Gutter {}
+    style: u64 = 0
+    first: bool
+    hard_break: bool
+    size: f64
+    h: f64
+    baseline: f64
+    runs: Vec<Run>
+    labels: Vec<InlineLabel> = []
+    syntax: Vec<CodeInk> = []
+    buttons: Vec<LinkButton> = []
+    header: str = ""
+    header_width: f64 = 0.0
+    positions: Vec<f64>
+    stops: Vec<u64>
+}
+
+priv struct CachedRow {
+    text: str
+    x: f64
+    first: u64
+    stop: u64
+    language: str = ""
+    style: u64
+    runs: Vec<Run>
+    labels: Vec<InlineLabel> = []
+}
+
+priv struct Layout {
+    lines: Vec<Fragment>
+    height: f64
+    width: f64
+    length: u64
+    cache: Map<u64, CachedRow>
+    font: f64 = FONT_SIZE
+    inset: f64 = 6.0
+    hover_row: u64 = 0
+    family: str = ""
+    font_ready: bool = false
+    resize: Option<ImageDrag> = .None
+    hangul: bool = false
+    languages: Vec<CodeLanguage> = []
+}
+
+priv fn empty_layout() -> Layout {
+    Layout { lines: [], height: 0.0, width: 0.0, length: 0, cache: Map.new() }
+}
+
+priv fn layout_page(mut layout: Layout, page: Page, tree: Tree, width: f64) needs { GlyphMeasure } {
+    layout_styled(mut layout, page, tree, width, FONT_SIZE, Map.new<u64, Vec<Run>>(), [], 0)
+}
+
+priv fn layout_input(mut layout: Layout, input: Input, width: f64, size: f64) needs { GlyphMeasure } {
+    layout_document(mut layout, input, width, size, [])
+}
+
+priv fn layout_buffer(mut layout: Layout, doc: Buffer, width: f64, size: f64) needs { GlyphMeasure } {
+    layout_document(mut layout, doc.input, width, size, doc.tokens)
+}
+
+priv fn layout_document(mut layout: Layout, input: Input, width: f64, size: f64,
+                        tokens: Vec<Token>) needs { GlyphMeasure } {
+    if input.mark is .Some(mark) {
+        let end = mark.range.start + mark.range.len
+        let runs = transfer_runs(input, mark.target, mark.page, end)
+        let line = mark.page.lines[line_at(mark.page, mark.range.start)]
+        let id = line.id
+        if mark.range.len > 0 {
+            let span = Span { start: mark.range.start - line.start, len: mark.range.len }
+            let marked = apply_runs(runs.lookup(id) ?? [], span, MARKED_FACE, false, "")
+            set_runs(mut runs, id, move marked)
+        }
+        layout_styled(mut layout, mark.page, input.saved.tree, width, size, runs, tokens, id)
+    } else {
+        layout_styled(mut layout, input.base, input.saved.tree, width, size, input.saved.runs, tokens, 0)
+    }
+}
+
+priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
+                      font: f64, formatting: Map<u64, Vec<Run>>, tokens: Vec<Token>,
+                      composing: u64) needs { GlyphMeasure } {
+    assert !page.lines.is_empty() && page.lines[0].start == 0
+    let table = label_table(tokens)
+    let count = page.lines.len()
+    let tail = page.lines[count - 1]
+    let length = tail.start + units(page.text[tail.byte_start..page.text.len()])
+    let next = Layout {
+        lines: Vec.with_capacity<Fragment>(count), height: layout.inset, width,
+        inset: layout.inset, hover_row: layout.hover_row,
+        languages: std.mem.take(mut layout.languages),
+        family: layout.family.clone(), font_ready: layout.font_ready, hangul: layout.hangul,
+        length, font, cache: Map.with_capacity<u64, CachedRow>(count)
+    }
+    let counts = Vec.new<u64>()
+    counts.push(list_start(tree, page.lines[0].index))
+    let first_index = page.lines[0].index
+    let completed_end = if completed_ancestor(tree.rows, first_index) { after(tree.rows, first_index) } else { 0u64 }
+    let previous = 0u64
+    for i in 0..count {
+        let row = page.lines[i]
+        let style = tree.rows[row.index].style
+        let gutter = row_gutter(mut counts, page, tree, i, width, row.index < completed_end)
+        if style == 10 && row.parent && !gutter.completed { completed_end = after(tree.rows, row.index) }
+        let x = gutter.left + marker_width(style, gutter.number)
+        if i > 0 {
+            next.height += if previous == CODE_STYLE { 14.0 }
+                           else if style == CODE_STYLE { 6.0 } else { paragraph_gap(font) }
+        }
+        previous = style
+        let end = if i + 1 < count { page.lines[i + 1].byte_start - 1 } else { page.text.len() }
+        let text = page.text[row.byte_start..end]
+        let labels = row_labels(text, table)
+        if layout.resize is .Some(drag) && drag.target.row == row.id {
+            resize_preview(mut labels, drag)
+        }
+        let language = if style == CODE_STYLE && composing != row.id {
+            tree.rows[row.index].language.clone()
+        } else { "" }
+        if style == CODE_STYLE {
+            next.height += CODE_HEADER
+            if next.languages.is_empty() { next.languages = code_languages() }
+        }
+        let first = next.lines.len()
+        let runs = formatting.lookup(row.id) ?? []
+        if width != layout.width || font != layout.font ||
+           !reuse_row(mut next, mut layout, row, x, text, style, runs, labels, language) {
+            let shown = if style == CODE_STYLE { runs.clone() } else { automatic_links(text, runs) }
+            if style != CODE_STYLE && next.hangul { shown = font_runs(text, shown) }
+            shape_row(mut next, row, x, text, style, shown, labels)
+            if !language.is_empty() && runs.is_empty() { highlight_row(mut next.lines, first, text, language) }
+        }
+        if style == CODE_STYLE {
+            let title = code_title(next.languages, tree.rows[row.index].language)
+            if next.lines[first].header != title {
+                next.lines[first].header_width = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(title), 12.0, 14))
+                next.lines[first].header = move title
+            }
+        }
+        let stop = next.lines.len()
+        assert first < stop
+        for j in first..stop {
+            next.lines[j].gutter = gutter
+            next.lines[j].style = style
+        }
+        next.cache.insert(row.id, CachedRow { text: text.clone(), x, first, stop, style, runs, labels, language })
+    }
+    let n = next.lines.len()
+    let last = next.lines[n - 1].range
+    assert n <= next.length + 1 && last.start + last.len == next.length
+    next.height += next.inset + if previous == CODE_STYLE { 8.0 } else { 0.0 }
+    layout = move next
+}
+
+// Transfer measurements from the last frame only. Byte equality matters:
+// visually identical NFC and NFD syllables occupy different UTF-16 ranges.
+priv fn reuse_row(mut next: Layout, mut old: Layout, row: Line, x: f64, text: str,
+                  style: u64, runs: Vec<Run>, labels: Vec<InlineLabel>, language: str) -> bool {
+    let .Some(cached) = old.cache.remove(row.id) else { return false }
+    if cached.x != x || cached.text != text || cached.style != style || cached.runs != runs ||
+       cached.labels != labels || cached.language != language {
+        return false
+    }
+    for i in cached.first..cached.stop {
+        let start = row.start + (old.lines[i].range.start - old.lines[i].row.start)
+        let len = old.lines[i].range.len
+        let hard_break = if i + 1 == cached.stop { start + len < next.length }
+                         else { old.lines[i].hard_break }
+        let part = Fragment {
+            text: std.mem.take(mut old.lines[i].text), range: Span { start, len },
+            x: old.lines[i].x, y: next.height, row, first: i == cached.first, hard_break,
+            size: old.lines[i].size, h: old.lines[i].h, baseline: old.lines[i].baseline,
+            runs: std.mem.take(mut old.lines[i].runs),
+            labels: std.mem.take(mut old.lines[i].labels),
+            syntax: std.mem.take(mut old.lines[i].syntax),
+            buttons: std.mem.take(mut old.lines[i].buttons),
+            header: std.mem.take(mut old.lines[i].header), header_width: old.lines[i].header_width,
+            positions: std.mem.take(mut old.lines[i].positions),
+            stops: std.mem.take(mut old.lines[i].stops)
+        }
+        next.lines.push(move part)
+        next.height += old.lines[i].h
+    }
+    true
+}

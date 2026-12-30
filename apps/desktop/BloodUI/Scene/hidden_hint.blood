@@ -1,0 +1,44 @@
+namespace outline
+
+priv fn hidden_bullet(app: Editor, x: f64, y: f64) -> u64 {
+    if app.active == 0 || !app.docs[app.active].input.saved.hide_completed ||
+       app.layout.lines.is_empty() || !inside(app, x, y) || app.row_drag.is_some() { return 0 }
+    let py = y - app.bounds.y + app.scroll
+    let line: view Fragment = app.layout.lines[fragment_at_y(app.layout, py)]
+    if !line.first || line.row.hidden_children == 0 { return 0 }
+    let rect = area(line.gutter.left - 27.0, line.y + line.h * 0.5 - 9.0, 18.0, 18.0)
+    if contains_point(rect, x - app.bounds.x, py) { line.row.id } else { 0 }
+}
+
+priv fn hidden_label(count: u64) -> str { "완료 항목 ${count}개 숨김" }
+
+@export("hg_hidden_hint")
+pub fn show_hidden_hint(h: u64, x: f64, y: f64) -> bool needs { GlyphMeasure } {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        if app.hidden_hint == 0 || app.hidden_hint != hidden_bullet(app, x, y) { return false }
+        let .Some(entry) = app.layout.cache.get_view(app.hidden_hint) else { return false }
+        let title = hidden_label(app.layout.lines[entry.first].row.hidden_children)
+        app.hidden_hint_width = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(title), 11.0, 14)) + 14.0
+        true
+    } ?? false
+}
+
+priv fn draw_hidden_hint(mut out: Vec<Draw>, app: Editor) {
+    if !app.focused || app.hidden_hint == 0 || app.hidden_hint_width == 0.0 { return }
+    let .Some(entry) = app.layout.cache.get_view(app.hidden_hint) else { return }
+    let line: view Fragment = app.layout.lines[entry.first]
+    if line.row.hidden_children == 0 { return }
+    let bounds = app.bounds
+    let mid = bounds.y + line.y + line.h * 0.5 - app.scroll
+    let w = app.hidden_hint_width
+    let x = std.f64.max(bounds.x + 3.0, std.f64.min(bounds.x + line.gutter.left - 18.0, bounds.x + bounds.w - 3.0 - w))
+    let y = if mid + 35.0 <= bounds.y + bounds.h - 3.0 { mid + 13.0 } else { std.f64.max(bounds.y + 3.0, mid - 35.0) }
+    out.push(Draw { rect: area(x, y, w, 22.0), radius: 5.0, color: BORDER, clip: .Some(bounds), floating: true })
+    out.push(Draw {
+        rect: area(x + 1.0, y + 1.0, w - 2.0, 20.0), radius: 4.0, color: POPOVER, clip: .Some(bounds), floating: true
+    })
+    out.push(Draw {
+        rect: area(x + 7.0, y + 15.0, w - 14.0, 0.0), text: hidden_label(line.row.hidden_children),
+        color: INK, face: 14, size: 11.0, clip: .Some(bounds), floating: true
+    })
+}

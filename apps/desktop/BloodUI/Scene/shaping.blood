@@ -1,0 +1,104 @@
+namespace outline
+
+// Keep the normal body grid fixed. Large headings follow the system
+// ascender and descender instead. The code font has its own baseline.
+priv fn row_baseline(h: f64, size: f64, style: u64) -> f64 {
+    if style == CODE_STYLE { return 21.0 }
+    if style >= 1 && style <= 6 { return std.f64.round(h * 0.5 + size * 0.378) }
+    std.f64.ceil(h * 0.5 + size * 0.4)
+}
+
+priv fn shape_row(mut layout: Layout, row: Line, x: f64, text: str, style: u64,
+                  runs: Vec<Run>, labels: Vec<InlineLabel>) needs { GlyphMeasure } {
+    let size = row_font(layout.font, style)
+    let h = row_height(layout.font, size, style)
+    let offset = row.start
+    for paragraph in text.split("\n") {
+        let len = units(paragraph)
+        if len == 0 {
+            layout.lines.push(Fragment {
+                text: "", range: caret_at(offset), x, y: layout.height,
+                row, first: offset == row.start, hard_break: offset < layout.length,
+                size, h, baseline: row_baseline(h, size, style), runs: [], positions: [0.0], stops: [0]
+            })
+            layout.height += h
+        } else {
+            shape_paragraph(mut layout, row, x, offset, paragraph, len, style, runs, size, labels)
+        }
+        offset += len + 1
+    }
+}
+
+priv fn shape_paragraph(mut layout: Layout, row: Line, x: f64, offset: u64, text: str, len: u64,
+                        style: u64, runs: Vec<Run>, size: f64, labels: Vec<InlineLabel>) needs { GlyphMeasure } {
+    let h = row_height(layout.font, size, style)
+    let column = offset - row.start
+    let expanded = expand_labels(text, labels, column, len)
+    let faces = Vec.new<u64>()
+    for run in runs {
+        let left = std.num.max(column, run.start)
+        let right = std.num.min(column + len, run.start + run.len)
+        if left >= right || text_face(style, run.marks) == text_face(style, 0) { continue }
+        let begin = measured_index(expanded, left - column)
+        faces.push(begin)
+        faces.push(measured_index(expanded, right - column) - begin)
+        faces.push(text_face(style, run.marks))
+    }
+    let bytes = if expanded.boundaries.is_empty() { std.bytes.of_str(text) }
+                else { std.bytes.of_str(expanded.text) }
+    let tail = if style == CODE_STYLE { 14.0 } else { 0.0 }
+    let width = std.f64.max(1.0, layout.width - x - EDITOR_INSET - tail)
+    let pictures = picture_spans(labels, column, len, expanded, width)
+    let buttons = if style == CODE_STYLE { [] } else { link_buttons(runs, column, len, size) }
+    let gaps = button_spacing(buttons, expanded)
+    let handle = GlyphMeasure.create(bytes, size, text_face(style, 0), faces, std.bytes.of_str(layout.family),
+                                     pictures, gaps, x - EDITOR_INSET)
+    assert handle != 0
+    defer GlyphMeasure.close(handle)
+    let start = 0u64
+    let byte_start = 0u64
+    while start < len {
+        let begin = measured_index(expanded, start)
+        let limit = begin + std.num.min(measured_index(expanded, len) - begin,
+                                        GlyphMeasure.suggest(handle, begin, width, style == CODE_STYLE))
+        let stops = Vec.new<u64>()
+        stops.push(0)
+        let end = byte_start
+        let count = 0u64
+        // Never split a cluster. A single oversized cluster must still make progress.
+        while end < text.len() {
+            let after = std.text.next_grapheme(text, end)
+            let cluster = units(text[end..after])
+            if count > 0 && measured_index(expanded, start + count + cluster) > limit { break }
+            count += cluster
+            end = after
+            stops.push(count)
+            if measured_index(expanded, start + count) >= limit { break }
+        }
+        assert count > 0 && count <= len - start
+        let measured_count = measured_index(expanded, start + count) - begin
+        let positions = Vec.filled<f64>(measured_count + 1, 0.0)
+        let measured = GlyphMeasure.offsets(handle, begin, mut positions)
+        assert measured
+        if measured_count > count {
+            for i in 0..=count { positions[i] = positions[measured_index(expanded, start + i) - begin] }
+            positions.truncate(count + 1)
+        }
+        let range = Span { start: offset + start, len: count }
+        let hard_break = start + count == len && offset + len < layout.length
+        let parts = Vec.new<Run>()
+        copy_runs(mut parts, runs, column + start, column + start + count, 0)
+        let local = clip_labels(labels, column + start, count)
+        let frame = picture_height(local, width, h)
+        layout.lines.push(Fragment {
+            text: text[byte_start..end].clone(), range, x, y: layout.height,
+            size, h: frame, baseline: frame - h + row_baseline(h, size, style), runs: parts,
+            labels: local, buttons: clipped_buttons(buttons, start, count),
+            row, first: range.start == row.start, hard_break, positions, stops
+        })
+        layout.height += frame
+        start += count
+        byte_start = end
+    }
+    assert byte_start == text.len()
+}

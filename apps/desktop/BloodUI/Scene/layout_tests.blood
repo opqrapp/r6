@@ -1,0 +1,167 @@
+namespace outline
+
+test "empty code lines retain their indentation and selectable breaks until folded" {
+    provide { GlyphMeasure } {
+        let tree = Tree { rows: [
+            Row { id: 1, depth: 0, text: "" },
+            Row { id: 2, depth: 1, text: code_lines("코드\n\n"), style: CODE_STYLE },
+            Row { id: 3, depth: 0, text: "" }
+        ], next_id: 4 }
+        let layout = empty_layout()
+        layout_page(mut layout, project(tree, []), tree, 340.0)
+        assert layout.lines.len() == 5 && layout.height == 184.0
+        let expected = [6.0f64, 68.0, 92.0, 116.0, 154.0]
+        for i in 0..5 {
+            assert layout.lines[i].y == expected[i]
+            assert layout.lines[i].first == (i < 2 || i == 4)
+            assert layout.lines[i].text == if i == 1 { "코드" } else { "" }
+        }
+        let inner = caret_box(layout, 5)
+        let outer = caret_box(layout, 6)
+        assert inner.x == 89.0 && inner.y == 116.0
+        assert outer.x == 51.0 && outer.y == 154.0
+        let blanks = range_boxes(layout, Span { start: 4, len: 2 })
+        assert blanks.len() == 2 && blanks[0].w == 6.0 && blanks[1].w == 6.0
+        assert blanks[0].y == 92.0 && blanks[1].y == 116.0
+        let rect = first_rect(layout, Span { start: u64.MAX, len: u64.MAX }, 1)
+        assert rect.1 == Span { start: 1, len: 2 }
+        layout_page(mut layout, project(tree, [1]), tree, 340.0)
+        assert layout.lines.len() == 2 && caret_box(layout, 1).y == 36.0
+        assert layout.lines[0].row.folded && layout.lines[1].row.id == 3
+    }
+}
+
+test "marked text can span lines inside one row before commit and undo" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "앞가" },
+            Row { id: 2, depth: 0, text: "나뒤" },
+            Row { id: 3, depth: 1, text: "끝" }
+        ], Span { start: 1, len: 3 }, [])
+        let layout = empty_layout()
+        assert mark_input(mut doc.input, "송\r\n확정", caret_at(5), caret_at(u64.MAX))
+        if doc.input.mark is .Some(mark) {
+            layout_page(mut layout, mark.page, doc.input.saved.tree, 500.0)
+            assert layout.lines.len() == 3 && layout.lines[0].text == "앞송"
+            assert layout.lines[1].text == "확정뒤" && layout.lines[2].text == "끝"
+            assert layout.lines[0].row.id == 1 && layout.lines[1].row.id == 1
+            assert layout.lines[2].row.id == 3 && hit(layout, 2.0, 90.0) == 7
+            let boxes = range_boxes(layout, mark.range)
+            assert boxes.len() == 2 && boxes[0].x == caret_box(layout, 1).x
+            let end = caret_box(layout, 5)
+            assert boxes[1].x + boxes[1].w == end.x && boxes[1].y == end.y
+        } else { assert false }
+        assert range_boxes(layout, Span { start: u64.MAX, len: 1 }).is_empty()
+        assert range_boxes(layout, Span { start: 2, len: u64.MAX }).is_empty()
+        assert range_boxes(layout, Span { start: 0, len: 2 }).len() == 1
+        assert finish_mark(mut doc.input)
+        layout_page(mut layout, doc.input.base, doc.input.saved.tree, 500.0)
+        for i in 0..3 { assert layout.lines[i].row.id == i + 1 }
+        assert caret_box(layout, doc.input.saved.selection.span.start).y == 36.0
+        assert history_step(mut doc.input, false)
+        layout_page(mut layout, doc.input.base, doc.input.saved.tree, 500.0)
+        let restored = range_boxes(layout, doc.input.saved.selection.span)
+        assert restored.len() == 2 && restored[0].y == 6.0 && restored[1].y == 36.0
+    }
+}
+
+test "soft wraps and every click stay on complete Hangul, emoji and accent clusters" {
+    provide { GlyphMeasure } {
+        let layout = empty_layout()
+        for text in ["", "한글👩🏽‍💻🇰🇷값e\u{301}", "회의 자료를 공유합니다. r6 입력"] {
+            let tree = Tree { rows: [Row { id: 1, depth: 0, text: text.clone() }], next_id: 2 }
+            let page = project(tree, [])
+            let stops = Vec.new<u64>()
+            let at = 0u64
+            stops.push(0)
+            while at < text.len() {
+                at = std.text.next_grapheme(text, at)
+                stops.push(units(text[0..at]))
+            }
+            for w in [80.0f64, 114.0, 170.0, 480.0] {
+                layout_page(mut layout, page, tree, w)
+                let joined = ""
+                for line in layout.lines {
+                    joined.push(line.text)
+                    assert stops.contains(line.range.start)
+                    for x in 0..=500 {
+                        let pos = hit(layout, x.to_f64(), line.y + 15.0)
+                        assert stops.contains(pos) && caret_box(layout, pos).y == line.y
+                    }
+                }
+                assert joined == text
+                for offset in stops {
+                    let box = caret_box(layout, offset)
+                    assert hit(layout, box.x, box.y + 15.0) == offset
+                }
+            }
+        }
+    }
+}
+
+priv fn compare_layout(mut cached: Layout, page: Page, tree: Tree, width: f64) needs { GlyphMeasure } {
+    let full = empty_layout()
+    layout_page(mut cached, page, tree, width)
+    layout_page(mut full, page, tree, width)
+    assert cached.lines.len() == full.lines.len() && cached.height == full.height
+    for i in 0..full.lines.len() {
+        let a: view Fragment = cached.lines[i]
+        let b: view Fragment = full.lines[i]
+        assert a.text == b.text && a.range == b.range && a.row == b.row
+        assert a.first == b.first && a.hard_break == b.hard_break
+        assert a.x == b.x && a.y == b.y && a.stops == b.stops
+        assert a.positions.len() == b.positions.len()
+        for j in 0..a.positions.len() { assert a.positions[j] == b.positions[j] }
+    }
+}
+
+test "cached lines match fresh measurements after edits, indentation, resizing and NFD" {
+    provide { GlyphMeasure } {
+        let doc = sample("", "", [
+            Row { id: 1, depth: 0, text: "앞" },
+            Row { id: 2, depth: 0, text: "한글과 👩🏽‍💻 이모지가 포함된 긴 줄" },
+            Row { id: 3, depth: 0, text: code_lines("가\n\n나"), style: CODE_STYLE }
+        ], caret_at(0), [])
+        let cached = empty_layout()
+        layout_page(mut cached, doc.input.base, doc.input.saved.tree, 180.0)
+        assert mark_input(mut doc.input, "한\n글", caret_at(3), caret_at(u64.MAX))
+        if doc.input.mark is .Some(mark) {
+            compare_layout(mut cached, mark.page, doc.input.saved.tree, 180.0)
+        } else { assert false }
+        assert finish_mark(mut doc.input)
+        compare_layout(mut cached, doc.input.base, doc.input.saved.tree, 180.0)
+        assert change_indent(mut doc.input, true)
+        compare_layout(mut cached, doc.input.base, doc.input.saved.tree, 180.0)
+        compare_layout(mut cached, doc.input.base, doc.input.saved.tree, 260.0)
+        assert history_step(mut doc.input, false) && history_step(mut doc.input, false)
+        compare_layout(mut cached, doc.input.base, doc.input.saved.tree, 260.0)
+        assert insert_input(mut doc.input, "앞", Span { start: 0, len: 1 })
+        compare_layout(mut cached, doc.input.base, doc.input.saved.tree, 260.0)
+        assert cached.lines[0].range.len == 3 && cached.lines[1].range.start == 4
+    }
+}
+
+test "example cursors round trip and the Hanja candidate rectangle stops at the first break" {
+    provide { GlyphMeasure } {
+        let docs = samples()
+        let layout = empty_layout()
+        for i in 0..docs.len() {
+            let selected = docs[i].input.saved.selection.span
+            let original = docs[i].input.base.text.clone()
+            layout_page(mut layout, docs[i].input.base, docs[i].input.saved.tree, 640.0)
+            let box = caret_box(layout, selected.start)
+            assert hit(layout, box.x, box.y + 15.0) == selected.start
+            if i == 2 {
+                let probe = Span { start: selected.start, len: u64.MAX }
+                let (rect, actual) = first_rect(layout, probe, 0)
+                assert rect.x == box.x && actual.len == units("회의 준비")
+            }
+            for value in ["ㄱ", "가", "갑", "값", "갑", "가", "ㄱ"] {
+                assert mark_input(mut docs[i].input, value, caret_at(1), caret_at(u64.MAX))
+                assert docs[i].input.base.text == original
+            }
+            assert cancel_mark(mut docs[i].input)
+            assert docs[i].input.saved.selection.span == selected && docs[i].input.base.text == original
+        }
+    }
+}

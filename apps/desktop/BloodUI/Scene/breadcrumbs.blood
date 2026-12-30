@@ -1,0 +1,122 @@
+namespace outline
+
+priv fn update_path(mut app: Editor) needs { GlyphMeasure } {
+    app.shell.path.clear()
+    for i in 0..app.shell.panes.len() {
+        let tab = app.shell.panes[i].tab
+        let doc = app.shell.panes[i].document
+        app.shell.panes[i].trail.clear()
+        let .Some(index) = buffer_index(app, doc) else { continue }
+        let focus = app.docs[index].input.saved.focus
+        let hide = app.docs[index].input.saved.hide_completed
+        if tab != app.view_tab {
+            for state in app.views {
+                if state.tab != tab || state.document != doc { continue }
+                focus = state.focus
+                hide = state.hide_completed
+                break
+            }
+        }
+        app.shell.panes[i].hide_completed = hide
+        if focus == 0 { continue }
+        let path = focus_path(app.docs[index].input.saved.tree, focus)
+        if app.shell.active == app.shell.panes[i].id { app.shell.path = path.clone() }
+        app.shell.panes[i].trail = move path
+    }
+}
+
+priv fn focus_path(tree: Tree, focus: u64) -> Vec<PanelRow> needs { GlyphMeasure } {
+    let .Some(root) = row_index(tree, focus) else { return [] }
+    let path = Vec.new<PanelRow>()
+    let rows: view Vec<Row> = tree.rows
+    let depth = rows[root].depth + 1
+    let index = root + 1
+    while index > 0 && depth > 0 {
+        index -= 1
+        if rows[index].depth >= depth { continue }
+        let row: view Row = rows[index]
+        let label = if row.text.is_empty() { "빈 행" } else { row.text.clone() }
+        let width = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(label), 13.0, flag(index == root))).to_u64()
+        path.push(PanelRow { title: label, op: 281, a: row.id, b: width })
+        depth = row.depth
+    }
+    path
+}
+
+priv fn navigate_path(mut app: Editor, row: u64) -> bool {
+    let .Some(i) = selected_index(app) else { return false }
+    if row != 0 {
+        let exists = for item in app.shell.path {
+            if row == item.a { break true }
+        } else { false }
+        if !exists { return false }
+    }
+    let current = app.docs[i].input.saved.focus
+    if current == 0 { return false }
+    app.docs[i].input.focus_trail.clear()
+    app.docs[i].input.saved.focus = row
+    let _ = unfold(mut app.docs[i].input.saved.folded, row)
+    refresh_folds(mut app.docs[i].input, 0)
+    if app.shell.sidebar == 18 { app.shell.sidebar = app.shell.previous }
+    app.scroll = 0.0
+    true
+}
+
+priv fn crumb_separator(mut f: ShellFrame, x: f64, rect: Box, gap: f64) {
+    caption(mut f, area(x, rect.y, gap, rect.h), "›", 16.0, SECONDARY, false, true)
+}
+
+priv fn draw_path(mut f: ShellFrame, shell: Shell, pane: Pane, rect: Box) {
+    f.hits.push(Hit { rect, op: 280, a: pane.document, b: pane.id })
+    let path: view Vec<PanelRow> = pane.trail
+    if path.is_empty() {
+        if entry_index(shell.catalog, pane.document) is .Some(i) {
+            let title = shell.catalog.entries[i].heading
+            caption(mut f, area(rect.x + 2.0, rect.y + 3.0, rect.w - 4.0, 18.0), title, 13.0, INK, true, false)
+        }
+        return
+    }
+    let compact = rect.w < 132.0
+    let gap = if compact { 6.0 } else { 12.0 }
+    let home = Box { w: 26.0, ..rect }
+    symbol(mut f, home, "smallcircle.filled.circle", 16.0, SECONDARY)
+    f.hits.push(Hit { rect: home, op: 281, b: pane.id })
+    let x = home.x + home.w
+    let end = rect.x + rect.w
+    let title_width = path[0].b.to_f64() + 12.0
+    let full = title_width
+    for i in 1..path.len() { full += path[i].b.to_f64() + 10.0 + gap }
+    let collapse = full > end - x - gap
+    let hidden = collapse && path.len() > 2
+    if !hidden || !compact {
+        crumb_separator(mut f, x, rect, gap)
+        x += gap
+    }
+    let n = path.len()
+    if hidden {
+        let more = area(x, rect.y, if compact { 18.0 } else { 24.0 }, rect.h)
+        caption(mut f, more, "…", 13.0, SECONDARY, false, true)
+        f.hits.push(Hit { rect: more, op: 282, b: pane.id })
+        x += more.w
+        if !compact {
+            crumb_separator(mut f, x, rect, gap)
+            x += gap
+        }
+        n = 2
+    }
+    while n > 1 {
+        n -= 1
+        let w = path[n].b.to_f64() + 10.0
+        if collapse {
+            let room = std.f64.max(0.0, end - x - gap)
+            w = std.f64.min(w, std.f64.floor(std.f64.max(room * 0.5, room - title_width)))
+        }
+        let link = area(x, rect.y, w, rect.h)
+        caption(mut f, link, path[n].title, 13.0, SECONDARY, false, true)
+        f.hits.push(Hit { rect: link, op: 281, a: path[n].a, b: pane.id })
+        crumb_separator(mut f, x + w, rect, gap)
+        x += w + gap
+    }
+    if !compact { x += 3.0 }
+    caption(mut f, area(x + 2.0, rect.y + 3.0, end - x - 4.0, 18.0), path[0].title, 13.0, INK, true, false)
+}

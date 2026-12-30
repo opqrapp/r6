@@ -1,0 +1,97 @@
+namespace outline
+
+priv extern service Surface {
+    fn glyph(canvas: u64, x: f64, y: f64, side: f64, rgb: u64, opacity: f64, floating: bool, name: [u8]) = "hg_os_symbol";
+    fn begin(canvas: u64, width: f64, height: f64, family: [u8]) = "hg_os_begin";
+    fn clip(canvas: u64, x: f64, y: f64, w: f64, h: f64) = "hg_os_clip";
+    fn fill(canvas: u64, x: f64, y: f64, w: f64, h: f64, radius: f64, rgb: u64, opacity: f64, body: bool, floating: bool) = "hg_os_fill";
+    fn text(canvas: u64, x: f64, y: f64, width: f64, size: f64, rgb: u64, opacity: f64, body: bool,
+            center: bool, face: u64, floating: bool, bytes: [u8]) = "hg_os_text";
+    fn image(canvas: u64, document: u64, key: u64, x: f64, y: f64, w: f64, h: f64, opacity: f64, floating: bool) = "hg_os_image";
+    fn present(canvas: u64) -> bool = "hg_os_present";
+}
+
+priv fn scene_commands(app: Editor) -> Vec<Draw> {
+    if !app.ready || app.locked {
+        let entry = entry_frame(app)
+        return std.mem.take(mut entry.draws)
+    }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let out = std.mem.take(mut frame.draws)
+    let show = app.scroll_ticks > 0 || (app.shell.system_scroll && app.classic_scroll)
+    if frame.peek is .Some(rect) {
+        if app.shell.find.peek is .Some(p) {
+            draw_find_page(mut out, p, rect, show)
+        }
+    }
+    for sheet in app.others {
+        if sheet.local is .Some(input) {
+            draw_page(mut out, input, sheet.layout, sheet.bounds,
+                      sheet.bounds.x, sheet.scroll, false, false, false, show)
+            continue
+        }
+        let first = out.len()
+        draw_page(mut out, app.docs[sheet.index].input, sheet.layout, sheet.bounds,
+                  sheet.bounds.x, sheet.scroll, false, false, false, show)
+        if sheet.pane == app.shell.active && app.shell.attachment_form.is_some() {
+            let tint = SYNTAX_PAIR | (0x364960u64 << 24) | 0xc0d0e1
+            for i in first..out.len() {
+                if out[i].color == INACTIVE_SELECTION { out[i].color = tint }
+            }
+        }
+    }
+    if editable_area(app) {
+        let first = out.len()
+        draw_page(mut out, app.docs[app.active].input, app.layout, app.bounds,
+                  origin_x(app), app.scroll, app.focused && !app.shell.controls.active && (app.active == 0 || !overlay_mode(app.shell)), app.blink, app.active == 0, show)
+        if app.active > 0 && motion_active(app.motion) { present_motion(mut out, first, app) }
+        if app.shell.attachment_form.is_some() || editing_link(app.shell) || editing_account(app.shell) || (overlay_mode(app.shell) && app.active == 0) {
+            for i in first..out.len() { out[i].floating = true }
+        }
+    }
+    draw_peers(mut out, app)
+    draw_completion_fade(mut out, app)
+    if app.active > 0 && !overlay_mode(app.shell) { draw_editor_overlay(mut out, app) }
+    if format_bar(app) is .Some(bar) {
+        let tools = format_frame(app, bar)
+        for draw in tools.draws { out.push(draw.clone()) }
+    }
+    draw_pane_drop(mut out, app)
+    draw_list_drag(mut out, app)
+    out
+}
+
+priv fn paint(app: Editor, canvas: u64) -> bool needs { Surface } {
+    let commands = scene_commands(app)
+    paint_commands(app, canvas, commands, app.width, app.height)
+}
+
+priv fn paint_commands(app: Editor, canvas: u64, commands: Vec<Draw>, width: f64, height: f64) -> bool needs { Surface } {
+    Surface.begin(canvas, width, height, std.bytes.of_str(app.shell.family))
+    for cmd in commands {
+        if cmd.opacity <= 0.0 { continue }
+        let r = cmd.rect
+        let rgb = theme_rgb(app.shell, cmd.color)
+        if cmd.clip is .Some(c) { Surface.clip(canvas, c.x, c.y, c.w, c.h) }
+        if !cmd.symbol.is_empty() {
+            if cmd.clip.is_none() { Surface.clip(canvas, r.x, r.y, r.w, r.h) }
+            Surface.glyph(canvas, r.x, r.y, r.w, rgb, cmd.opacity, cmd.floating, std.bytes.of_str(cmd.symbol))
+        } else if cmd.picture != 0 {
+            Surface.image(canvas, cmd.document, cmd.picture, r.x, r.y, r.w, r.h, cmd.opacity, cmd.floating)
+        } else if cmd.size == 0.0 {
+            Surface.fill(canvas, r.x, r.y, r.w, r.h, cmd.radius, rgb, cmd.opacity, cmd.clip.is_some(), cmd.floating)
+        } else if !cmd.text.is_empty() {
+            let custom = cmd.editor && (cmd.face < 4 || cmd.face == 12) && !app.shell.family.is_empty()
+            let face = if !custom { cmd.face } else if cmd.face == 12 { 15 } else { 8 + cmd.face }
+            Surface.text(canvas, r.x, r.y, r.w, cmd.size, rgb, cmd.opacity, cmd.clip.is_some(),
+                         cmd.centered, face, cmd.floating, std.bytes.of_str(cmd.text))
+        }
+    }
+    Surface.present(canvas)
+}
+
+@export("hg_render")
+pub fn editor_render(h: u64, canvas: u64) -> bool needs { Surface } {
+    if canvas == 0 { return false }
+    std.hot.try_with_box<Editor, bool>(h) { app => paint(app, canvas) } ?? false
+}
