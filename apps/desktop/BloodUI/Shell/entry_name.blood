@@ -30,16 +30,22 @@ priv fn inline_name(mut f: ShellFrame, s: Shell, x: f64, y: f64, width: f64) {
     let hint = if rename { "이름 변경" } else if folder { "컬렉션 이름" } else { "문서 이름" }
     let icon = if rename { "pencil" } else if folder { "rectangle.stack" } else { "doc.text" }
     let left: f64 = if width >= 181.0 { 45.0 } else { 25.0 }
-    if left == 45.0 { symbol(mut f, area(x + 26.0, y + 6.0, 16.0, 16.0), icon, 14.0, SECONDARY) }
-    let rect = area(x + left, y + 2.0, width - left - 51.0, 24.0)
+    if left == 45.0 {
+        let icon_x = if folder { x + 24.0 } else { x + 26.0 }
+        symbol(mut f, area(icon_x, y + 6.0, 16.0, 16.0), icon, 14.0, SECONDARY)
+    }
+    let trailing = if folder { PANEL_INSET } else { 51.0 }
+    let rect = area(x + left, y + 2.0, width - left - trailing, 24.0)
     fill_shell(mut f, inset_box(rect, -2.5), FOCUS, 8.5)
     fill_shell(mut f, rect, SYNTAX_PAIR | (0x3a3636u64 << 24) | 0xffffff, 6.0)
     if s.query.is_empty() {
         caption(mut f, inset_box(rect, 4.0), hint, 13.0, MUTED, false, false)
     }
     f.field = .Some(rect)
-    name_action(mut f, area(x + width - 50.0, rect.y, 22.0, 24.0), true, !s.query.trim().is_empty())
-    name_action(mut f, area(x + width - 28.0, rect.y, 22.0, 24.0), false, true)
+    if !folder {
+        name_action(mut f, area(x + width - 50.0, rect.y, 22.0, 24.0), true, !s.query.trim().is_empty())
+        name_action(mut f, area(x + width - 28.0, rect.y, 22.0, 24.0), false, true)
+    }
     if !s.name_error.is_empty() {
         let red = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
         caption(mut f, area(x + 25.0, y + 28.0, width - 31.0, 20.0), s.name_error, 11.0, red, false, false)

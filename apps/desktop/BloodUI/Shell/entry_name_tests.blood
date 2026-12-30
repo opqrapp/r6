@@ -58,7 +58,7 @@ test "the compact tree scrolls the entire inline error into view with its parent
     explorer_list(mut frame, s, r, 1)
     let parent = row_hit(frame, 1)
     let .Some(field) = frame.field else { assert false; return }
-    assert parent.y == r.y + 6.0 && field.y == parent.y + parent.h + 2.0
+    assert parent.y == r.y + 4.0 && field.y == parent.y + parent.h + 2.0
     assert field.x > r.x && field.x + field.w < r.x + r.w
     let error = for d in frame.draws {
         if d.text != s.name_error { continue }

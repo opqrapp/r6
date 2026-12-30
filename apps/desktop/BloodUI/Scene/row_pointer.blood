@@ -41,7 +41,8 @@ priv fn shell_pointer_cursor(app: Editor, x: f64, y: f64) -> u64 {
     if !within(hit.rect, x, y) { return 0 }
     if space_menu_button(hit.op) || (hit.op >= 710 && hit.op <= 712) { return 1 }
     match hit.op {
-        100 | 111 | 116 | 149 | 672 | 510 | 513 | 601 | 607 | 663 | 664 | 665 | 666 | 667 | 668 | 669 => 1
+        100 | 111 | 116 | 149 | 510 | 513 | 601 | 607 | 663 | 664 | 665 | 666 | 667 | 668 | 669 | 671 | 672 => 1
+        115 => if hit.b == 1 { 1 } else { 0 }
         124 => if hit.b == 0 { 2 } else { 6 }
         125 => 2
         500 => if hit.b == 1 { 7 } else { 1 }
