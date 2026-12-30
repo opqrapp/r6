@@ -1,0 +1,78 @@
+#import "InputView.h"
+
+@implementation HGInputView (PointerHover)
+
+- (void)magnifyWithEvent:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    NSEventPhase phase = event.phase;
+    uint64_t flags = phase == NSEventPhaseNone ? 3 : 0;
+    if (phase & NSEventPhaseBegan) flags |= 1;
+    if (phase & NSEventPhaseEnded) flags |= 2;
+    if (phase & NSEventPhaseCancelled) flags |= 4;
+    uint64_t pane = hg_pane_pinch(self.handle, p.x, p.y, event.magnification, flags);
+    if (pane) [self send:(HGEvent){.op = 104, .b = pane} text:nil];
+}
+
+- (void)cursorUpdate:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    [self cursorAt:p flags:event.modifierFlags];
+}
+
+- (void)refreshDragCursor {
+    NSPoint p = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+    [self cursorAt:p flags:NSEvent.modifierFlags];
+}
+
+- (void)cursorAt:(NSPoint)p flags:(NSEventModifierFlags)flags {
+    if (hg_pane_menu_state(self.handle)) { [NSCursor.arrowCursor set]; return; }
+    uint64_t kind = hg_editor_cursor(self.handle, p.x, p.y, (flags & NSEventModifierFlagCommand) != 0);
+    NSCursor *cursor = kind == 6 ? NSCursor.resizeUpDownCursor : kind == 7 ? NSCursor.openHandCursor :
+                       kind == 8 ? NSCursor.closedHandCursor : kind == 5 ? NSCursor.operationNotAllowedCursor : kind == 4 ? NSCursor.dragCopyCursor :
+                       kind == 3 ? NSCursor.arrowCursor : kind == 2 ? NSCursor.resizeLeftRightCursor : kind == 1 ? NSCursor.pointingHandCursor :
+                       hg_hit(self.handle, p.x, p.y) == UINT64_MAX ? NSCursor.arrowCursor : NSCursor.IBeamCursor;
+    [cursor set];
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    BOOL changed = hg_control_pointer(self.handle, p.x, p.y, false);
+    uint64_t menu = hg_pane_menu_state(self.handle);
+    if (menu == 2) {
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(settleMenuHover) object:nil];
+        [self performSelector:@selector(settleMenuHover) withObject:nil afterDelay:0.24];
+    }
+    [self cursorUpdate:event];
+    if (changed) self.toolTip = [self textForKey:70];
+    BOOL updated = hg_hover_image(self.handle, menu ? -1 : p.x, menu ? -1 : p.y);
+    if (updated && !menu) {
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(showHiddenHint) object:nil];
+        [self performSelector:@selector(showHiddenHint) withObject:nil afterDelay:0.2];
+    }
+    if (updated || changed) [self paint];
+}
+
+- (void)settleMenuHover {
+    if (!self.window.keyWindow || !self.handle || hg_pane_menu_state(self.handle) != 2) return;
+    NSPoint p = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+    if (hg_control_pointer(self.handle, p.x, p.y, false)) [self paint];
+}
+
+- (void)showHiddenHint {
+    if (!self.window.keyWindow || !self.handle || hg_pane_menu_state(self.handle)) return;
+    NSPoint p = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+    if (hg_hidden_hint(self.handle, p.x, p.y)) [self paint];
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    self.toolTip = nil;
+    BOOL changed = hg_control_pointer(self.handle, -1, -1, false);
+    if (hg_hover_image(self.handle, -1, -1) || changed) [self paint];
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    [self send:(HGEvent){.op = HGScroll, .a = event.hasPreciseScrollingDeltas,
+                         .b = (uint64_t)MAX(0, p.y), .x = p.x, .y = event.scrollingDeltaY} text:nil];
+}
+
+@end
