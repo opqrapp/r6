@@ -108,7 +108,8 @@ static void stopApplicationLoop(NSApplication *app) {
     if (dp_find_example_active()) return;
 #endif
     for (NSURL *url in urls) {
-        if (url.isFileURL && [url.pathExtension.lowercaseString isEqualToString:@"r6"]) {
+        if (url.isFileURL && ([url.pathExtension.lowercaseString isEqualToString:@"r6"] ||
+                              [url.pathExtension.lowercaseString isEqualToString:@"r6pages"])) {
             [_view openWhenReady:url];
         } else if (url.isFileURL && [url.pathExtension.lowercaseString isEqualToString:@"r6workspace"]) {
             [_view openWhenReady:url];

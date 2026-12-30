@@ -105,7 +105,7 @@ else
   scheme=r6-dev
   if [[ -n $profile_id ]]; then scheme="r6-$(echo "$identifier" | tr '[:upper:]' '[:lower:]')"; fi
   plutil -replace CFBundleURLTypes.0.CFBundleURLSchemes -json "[\"$scheme\"]" "$info"
-  for type in 0 1; do
+  for type in 0 1 2; do
     plutil -replace "CFBundleDocumentTypes.$type.LSHandlerRank" -string Alternate "$info"
   done
 fi
