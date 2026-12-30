@@ -12,7 +12,7 @@ priv struct ToolGroup { parts: Vec<ToolPart>, focus: u64 = 0 }
 priv struct ToolStack {
     icons: Vec<u64> = []
     active: u64 = 0
-    width: f64 = 232.0
+    width: f64 = DEFAULT_SPACE_WIDTH
     groups: Vec<ToolGroup> = []
     previous: Option<ToolGroup> = .None
 }

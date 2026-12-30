@@ -156,6 +156,7 @@ priv fn control_key(mut app: Editor, e: Event, name: str) -> bool needs { Store,
         if p.op != e.b || p.a != e.c || p.b != e.d || p.label != name { return false }
         return activate_part(mut app, p)
     }
+    if scroll_settings_key(mut app.shell, frame, e.a) { frame = interactive_frame(app) }
     if e.a != 7 && e.a != 9 { return move_stop(mut app.shell.controls, frame.parts, e.a) }
     if !app.shell.controls.active {
         if e.a == 9 && explorer_scope(app) != 0 { return focused_tree_menu(mut app) }
@@ -168,12 +169,12 @@ priv fn control_key(mut app: Editor, e: Event, name: str) -> bool needs { Store,
     let p: view Part = frame.parts[i]
     if e.a == 9 {
         if p.op == 500 { return present_dock_menu(mut app, p.a) }
-        if (p.op >= 664 && p.op <= 669) || space_menu_button(p.op) {
+        if (p.op >= 664 && p.op <= 669) || p.op == 672 || p.op == 710 || p.op == 712 || space_menu_button(p.op) {
             let row = space_row_hit(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
             return space_menu_at(mut app, row)
         }
         if p.op == 601 || p.op == 607 { return present_sidebar_menu(mut app, pin_menu(app.shell, p.b)) }
-        if p.group == 11 && (p.op == 100 || p.op == 149 || p.op == 111) { return open_explorer_menu(mut app, p.a) }
+        if p.group == 11 && (p.op == 100 || p.op == 149 || p.op == 111 || p.op == 116 || p.op == 711) { return open_explorer_menu(mut app, p.a) }
         return false
     }
     let ok = activate_part(mut app, p)

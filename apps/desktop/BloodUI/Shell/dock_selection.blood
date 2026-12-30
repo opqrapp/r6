@@ -135,11 +135,16 @@ priv fn toggle_tool(mut s: Shell, mode: u64, action: u64) -> bool {
 }
 
 priv fn end_search_tool(mut s: Shell) -> bool {
-    let prior = s.previous
-    let same = s.dock.other.icons.contains(prior) == s.dock.other.icons.contains(3)
-    if !toggle_tool(mut s, 3, 2) { return false }
-    if same && prior != 0 && prior != 3 && prior <= 6 { focus_tool(mut s, prior) }
-    true
+    let prior = s.find.return_tool
+    let other = s.dock.other.icons.contains(3)
+    let same = s.dock.other.icons.contains(prior) == other
+    // Restore the tool replaced by search, without hiding an unrelated column.
+    if same && prior >= 1 && prior <= 6 && prior != 3 && !tool_visible(s, prior) {
+        blur_field(mut s)
+        focus_tool(mut s, prior)
+        return true
+    }
+    toggle_tool(mut s, 3, 2)
 }
 
 priv fn toggle_pin(mut s: Shell) -> bool {
@@ -176,7 +181,8 @@ priv fn scroll_tool(mut s: Shell, mode: u64, down: bool, step: u64) -> bool {
 priv fn scroll_tool_range(mut s: Shell, mode: u64, limit: u64, down: bool, step: u64) -> bool {
     let before = std.num.min(dock_offset(s, mode), limit)
     let next = if down { before + std.num.min(limit - before, step) } else { before - std.num.min(step, before) }
-    if mode == 1 && s.pinned { s.explorer_offset = next }
+    if mode > 6 { s.offset = next }
+    else if mode == 1 && s.pinned { s.explorer_offset = next }
     else { s.dock_offsets[mode] = next }
     true
 }

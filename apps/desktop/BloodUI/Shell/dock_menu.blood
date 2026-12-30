@@ -2,7 +2,7 @@ namespace outline
 
 // The move menu and direct manipulation both use the saved groups and the
 // same minimum heights. Rebuild the choices before applying a native menu.
-priv fn dock_menu(s: Shell, mode: u64, height: f64) -> Vec<SidebarItem> {
+priv fn dock_menu(s: Shell, mode: u64, body: Box) -> Vec<SidebarItem> {
     if mode == 0 || mode > 6 { return [] }
     let rows = Vec.new<SidebarItem>()
     let source = s.dock.other.icons.contains(mode)
@@ -18,7 +18,7 @@ priv fn dock_menu(s: Shell, mode: u64, height: f64) -> Vec<SidebarItem> {
             rows.push(SidebarItem { title: "$side 전체 높이로 열기", op: 503, a: mode, b: flag(other) })
         }
         let extra = if part_index(parts, mode).is_some() { 0.0 } else { 7.0 + tool_minimum(mode) }
-        if stack_minimum(parts) + extra > height { continue }
+        if stack_minimum(parts) + extra > stack_bounds(body, left).h { continue }
         for part in parts {
             if part.mode == mode || part.mode > 6 { continue }
             let label = side_title(part.mode)
@@ -47,13 +47,13 @@ priv fn dock_menu(s: Shell, mode: u64, height: f64) -> Vec<SidebarItem> {
 priv fn present_dock_menu(mut app: Editor, mode: u64) -> bool {
     if app.docs[app.active].input.mark.is_some() { return false }
     let body = pane_bounds(app.shell, app.width, app.height)
-    let rows = dock_menu(app.shell, mode, body.h)
+    let rows = dock_menu(app.shell, mode, body)
     present_sidebar_menu(mut app, rows)
 }
 
 priv fn move_dock_tool(mut app: Editor, op: u64, mode: u64, target: u64) -> bool needs { Store } {
     let body = pane_bounds(app.shell, app.width, app.height)
-    let allowed = for item in dock_menu(app.shell, mode, body.h) {
+    let allowed = for item in dock_menu(app.shell, mode, body) {
         if item.op == op && item.b == target { break true }
     } else { false }
     if !allowed { return false }

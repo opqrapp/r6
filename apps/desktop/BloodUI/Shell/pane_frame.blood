@@ -66,7 +66,8 @@ priv fn split_ratio(shell: Shell, width: f64, height: f64, id: u64, x: f64, y: f
 priv fn pane_bounds(shell: Shell, width: f64, height: f64) -> Box {
     let top = if shell.field >= 140 && !overlay_mode(shell) && !editing_link(shell) && !editing_account(shell) && shell.attachment_form.is_none() { 128.0 } else { 40.0 }
     let (main, second) = dock_widths(shell, width)
-    area(if shell.left { main } else { second }, top, width - main - second, height - top - 29.0)
+    let x = if shell.left { main } else { second }
+    area(x, top, width - main - second, height - top - 29.0)
 }
 
 priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
@@ -101,7 +102,7 @@ priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
     pane_tabs(mut f, s, p, strip)
     if p.document == 0 {
         let mid = r.y + r.h * 0.5
-        caption(mut f, area(r.x, mid - 44.0, r.w, 28.0), "탐색기에서 문서를 여세요", 15.0, SECONDARY, false, true)
+        caption(mut f, area(r.x, mid - 44.0, r.w, 28.0), "공간이나 컬렉션에서 문서를 여세요", 15.0, SECONDARY, false, true)
         tool(mut f, area(r.x + r.w * 0.5 - 58.0, mid, 116.0, 34.0), "＋ 새 문서", 115, 0, true)
         return
     }

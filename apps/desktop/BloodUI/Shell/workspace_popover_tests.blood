@@ -1,0 +1,49 @@
+namespace outline
+
+priv fn workspace_form_fixture() -> WorkspaceForm {
+    WorkspaceForm { anchor: area(176.0, 48.0, 26.0, 26.0), owners: [
+        PanelRow { title: "개인", a: 82, b: 1 }, PanelRow { title: "디자인", a: 83, b: 2 }
+    ], document: 2, space: 11 }
+}
+
+test "workspace creation stays anchored without changing the editor or picking a team" {
+    let app = empty_editor()
+    app.shell = tree_shell_fixture()
+    let body = pane_bounds(app.shell, 980.0, 712.0)
+    let tab = current_tab(app.shell)
+    assert open_workspace_form(mut app.shell, workspace_form_fixture(), 0)
+    assert app.shell.target == 0 && overlay_mode(app.shell)
+    let frame = shell_frame(app.shell, 980.0, 712.0)
+    assert frame.field.is_some() && frame.entries.is_empty()
+    let .Some(panel) = frame.side else { assert false; return }
+    assert panel.y > 74.0 && panel.x <= 176.0 && panel.x + panel.w >= 202.0
+    assert tree_row(frame, 546, 0).y > panel.y
+    assert !choose_workspace_owner(mut app, 91)
+    assert choose_workspace_owner(mut app, 83) && app.shell.target == 83
+    app.shell.query = "세미나"
+    let ready = shell_frame(app.shell, 980.0, 712.0)
+    assert tree_row(ready, 128, 0).y > tree_row(ready, 546, 0).y
+    assert cancel_workspace(mut app.shell, true)
+    assert open_workspace_form(mut app.shell, workspace_form_fixture(), 0)
+    assert app.shell.query == "세미나" && app.shell.target == 83
+    assert cancel_workspace(mut app.shell, false)
+    assert current_tab(app.shell) == tab && !overlay_mode(app.shell)
+    let after = pane_bounds(app.shell, 980.0, 712.0)
+    assert after.y == body.y && after.h == body.h
+    assert open_workspace_form(mut app.shell, workspace_form_fixture(), 0)
+    assert app.shell.query.is_empty() && app.shell.target == 0
+}
+
+test "single organization is selected and the workspace form fits a narrow window" {
+    let s = tree_shell_fixture()
+    let form = workspace_form_fixture()
+    let _ = form.owners.try_remove(1)
+    s.left = false
+    assert open_workspace_form(mut s, move form, 0)
+    assert s.target == 82
+    s.name_error = "다른 이름을 입력하세요."
+    let panel = overlay_rect(s, 490.0, 300.0)
+    assert panel.x > 0.0 && panel.x + panel.w < 490.0 && panel.y + panel.h < 300.0
+    s.workspace_form.pending = true
+    assert !cancel_workspace(mut s, false)
+}

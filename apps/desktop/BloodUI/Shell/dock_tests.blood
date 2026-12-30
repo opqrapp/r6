@@ -14,13 +14,13 @@ test "the sidebar shortcut hides and restores both columns including split group
     assert toggle_columns(mut s) && tool_visible(s, 6)
 }
 
-test "a new window keeps the six icons at right and restores the explorer after a temporary search" {
+test "a new window keeps the six icons at left and restores the explorer after a temporary search" {
     let s = tree_shell_fixture()
     assert s.dock.main.icons == [1, 2, 3, 4, 5, 6] && s.dock.other.icons.is_empty()
     let f = shell_frame(s, 1000.0, 690.0)
-    assert shell_hit(f, 21.0, 675.0).is_none()
+    assert shell_hit(f, 979.0, 675.0).is_none()
     for i in 0..6 {
-        let .Some(icon) = shell_hit(f, 835.0 + i.to_f64() * 30.0, 675.0) else { assert false; return }
+        let .Some(icon) = shell_hit(f, 15.0 + i.to_f64() * 30.0, 675.0) else { assert false; return }
         assert icon.op == 500 && icon.a == i + 1 && icon.rect.w == 30.0
     }
     assert shell_command(mut s, 112, 0, 0)
@@ -34,7 +34,7 @@ test "a new window keeps the six icons at right and restores the explorer after 
 test "the local rail disables organizations and the workspace refresh action" {
     let s = shell_fixture()
     let f = shell_frame(s, 1000.0, 690.0)
-    assert shell_hit(f, 925.0, 675.0).is_none()
+    assert shell_hit(f, 105.0, 675.0).is_none()
     let disabled = false
     for p in f.parts {
         if p.op == 500 && p.a == 4 { disabled = !p.enabled }
@@ -69,7 +69,7 @@ test "the two columns preserve groups, heights and icon order across a restart" 
     assert next.tools.len() == 4
     let .Some(a) = tool_rect(next, 2) else { assert false; return }
     let .Some(b) = tool_rect(next, 5) else { assert false; return }
-    assert a.w == 304.0 && b.w == 214.0 && b.x < a.x
+    assert a.w == 304.0 && b.w == 214.0 && a.x < b.x
     assert std.f64.abs(a.h - 210.0) < 0.0001
     assert restored.sidebar == 5 && restored.dock.other.icons[0] == 5
 }
@@ -168,36 +168,41 @@ test "the example find rail opens the opposite column without taking the explore
     assert move_icon(mut s, 3, true, 0)
     let frame = shell_frame(s, 1120.0, 744.0)
     let .Some(tree) = frame.explorer else { assert false; return }
-    assert tree.x == 888.0 && tree.y == 40.0 && tree.w == 232.0 && tree.h == 675.0
+    assert tree.x == 0.0 && tree.y == 40.0 && tree.w == DEFAULT_SPACE_WIDTH && tree.h == 675.0
     let folder = row_hit(frame, 1)
-    let note = row_hit(frame, 2)
-    assert folder.y == 64.0 && folder.h == 22.0 && note.y == 86.0
-    let .Some(button) = shell_hit(frame, 21.0, 730.0) else { assert false; return }
-    assert button.op == 500 && button.a == 3 && button.rect.x == 6.0
+    let root = tree_row(frame, 664, 0)
+    assert root.y == tree.y + PANEL_HEADER_HEIGHT + PANEL_INSET && root.h == PANEL_ROW_HEIGHT
+    assert folder.y == root.y + root.h && folder.h == PANEL_ROW_HEIGHT
+    let .Some(button) = shell_hit(frame, 1099.0, 730.0) else { assert false; return }
+    assert button.op == 500 && button.a == 3 && button.rect.x == 1084.0
     assert button.rect.y == 716.0 && button.rect.w == 30.0 && button.rect.h == 28.0
     assert toggle_tool(mut s, button.a, button.b)
     let opened = shell_frame(s, 1120.0, 744.0)
     let .Some(search) = tool_rect(opened, 3) else { assert false; return }
-    assert search.x == 0.0 && search.w == tree.w && search.y == tree.y
+    assert search.x + search.w == 1120.0 && search.w == s.dock.other.width
+    assert search.y == 0.0 && search.h == tree.y + tree.h
     assert tool_rect(opened, 1).is_some() && s.field == 112 && valid_dock(s.dock)
     let center = pane_bounds(s, 1120.0, 744.0)
-    assert center.x == 232.0 && center.w == 656.0
+    assert center.x == tree.w && center.x + center.w == search.x
     assert shell_command(mut s, 109, 6, 0)
     assert tool_visible(s, 3) && tool_visible(s, 6) && s.field == 0
     assert shell_command(mut s, 112, 0, 0) && shell_command(mut s, 114, 0, 0)
     assert !tool_visible(s, 3) && tool_visible(s, 6) && valid_dock(s.dock)
 }
 
-test "settings keep the native section spacing and fold each section independently" {
+test "settings share the panel grid and fold each section independently" {
     let s = shell_fixture()
     assert shell_command(mut s, 109, 6, 1)
     let f = shell_frame(s, 1120.0, 744.0)
-    let .Some(screen) = shell_hit(f, 941.0, 80.0) else { assert false; return }
-    let .Some(font) = shell_hit(f, 941.0, 185.0) else { assert false; return }
-    let .Some(input) = shell_hit(f, 941.0, 270.0) else { assert false; return }
-    assert screen.a == 30 && screen.rect.y == 69.0 && screen.rect.h == 22.0
-    assert font.op == 291 && font.rect.y == 173.0 && font.rect.h == 27.0
-    assert input.op == 118 && input.a == 9 && input.rect.y == 257.0
+    let .Some(side) = f.side else { assert false; return }
+    let x = side.x + PANEL_TEXT_X + 22.0
+    let y = side.y + PANEL_HEADER_HEIGHT
+    let .Some(screen) = shell_hit(f, x, y + 1.0) else { assert false; return }
+    let .Some(font) = shell_hit(f, x, y + PANEL_ROW_HEIGHT * 4.5) else { assert false; return }
+    let .Some(input) = shell_hit(f, x, y + PANEL_ROW_HEIGHT * 7.5) else { assert false; return }
+    assert screen.a == 30 && screen.rect.y == y && screen.rect.h == PANEL_ROW_HEIGHT
+    assert font.op == 291 && font.rect.y == y + 4.0 * PANEL_ROW_HEIGHT && font.rect.h == PANEL_ROW_HEIGHT
+    assert input.op == 118 && input.a == 9 && input.rect.y == y + 7.0 * PANEL_ROW_HEIGHT
     assert shell_command(mut s, screen.op, screen.a, 0)
     assert settings_rows(s).len() == 5
     assert shell_command(mut s, 118, 32, 0)
@@ -209,11 +214,11 @@ test "settings keep the native section spacing and fold each section independent
 
 test "the alternative dock menu offers only splits that fit the available height" {
     let s = shell_fixture()
-    let short = dock_menu(s, 6, 300.0)
+    let short = dock_menu(s, 6, area(0.0, 40.0, 600.0, 300.0))
     for item in short {
         assert item.op != 504 && item.op != 505
     }
-    let full = dock_menu(s, 6, 675.0)
+    let full = dock_menu(s, 6, area(0.0, 40.0, 600.0, 675.0))
     let directions = 0u64
     for item in full {
         if item.op == 504 || item.op == 505 {
@@ -222,7 +227,7 @@ test "the alternative dock menu offers only splits that fit the available height
         }
     }
     assert directions == 2
-    assert dock_menu(s, 7, 675.0).is_empty()
+    assert dock_menu(s, 7, area(0.0, 40.0, 600.0, 675.0)).is_empty()
 }
 
 test "a detached window inherits hidden columns but a fresh session opens the default explorer" {
@@ -237,4 +242,41 @@ test "a detached window inherits hidden columns but a fresh session opens the de
     let next = shell_fixture()
     restore_dock(mut next, archived_dock(app))
     assert tool_visible(next, 1) && !tool_visible(app.shell, 1)
+}
+
+test "all tools use the same full-height right panel and respect a shared prompt" {
+    for mode in 1..7 {
+        let s = shell_fixture()
+        s.left = false
+        if mode != 1 { assert shell_command(mut s, 109, mode, 0) }
+        let frame = shell_frame(s, 1120.0, 744.0)
+        let .Some(panel) = tool_rect(frame, mode) else { assert false; return }
+        assert panel.y == 0.0 && panel.h == 715.0
+        let .Some(close) = shell_hit(frame, panel.x + panel.w - 18.0, panel.y + 16.0) else { assert false; return }
+        assert close.op == 109 && close.a == mode && close.b == 2
+        assert close.rect.x + close.rect.w == panel.x + panel.w - 6.0
+        assert close.rect.y == panel.y + 4.0 && close.rect.h == 24.0 && close.rect.w == 24.0
+        let background = for d in frame.draws {
+            if d.rect.x == panel.x && d.rect.y == panel.y && d.rect.w == panel.w && d.rect.h == panel.h {
+                break d.color == BROWSE_SIDE
+            }
+        } else { false }
+        assert background
+    }
+    let s = shell_fixture()
+    s.left = false
+    start_prompt(mut s, 541, 1, "워크스페이스 이름 변경", "개인")
+    let prompt = shell_frame(s, 1120.0, 744.0)
+    let .Some(panel) = tool_rect(prompt, 1) else { assert false; return }
+    assert panel.y == 128.0 && panel.y + panel.h == 715.0
+}
+
+test "older dock archives ignore the removed list width without resetting the space panel" {
+    let old = "{\"main\":{\"icons\":[1,2,3,4,5,6],\"active\":1,\"width\":294},\"listWidth\":312,\"focus\":1}"
+    let .Ok(saved) = try std.json.decode<DockLayout>(old) else { assert false; return }
+    let s = shell_fixture()
+    restore_dock(mut s, .Some(saved))
+    assert s.side_width == 294.0 && !std.json.encode(s.dock).contains("listWidth")
+    let body = pane_bounds(s, 1000.0, 690.0)
+    assert body.x == 294.0 && body.w == 706.0
 }

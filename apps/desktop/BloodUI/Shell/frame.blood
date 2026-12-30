@@ -18,7 +18,11 @@ priv struct ShellFrame {
     strips: Vec<Hit> = []
     name_counts: Map<str, u64> = Map.new<str, u64>()
     field: Option<Box> = .None
+    rename_box: Option<Box> = .None
     side: Option<Box> = .None
+    // Index 0 belongs to the single auxiliary sidebar sharing Shell.offset.
+    panel_limits: [u64; 7] = [0, 0, 0, 0, 0, 0, 0]
+    tree_body: Option<Box> = .None
     explorer: Option<Box> = .None
     entries: Vec<Hit> = []
     tools: Vec<Hit> = []
@@ -82,6 +86,7 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
     draw_panes(mut f, shell, body, tabs)
     if shell.menu.mode != 0 { draw_pane_menu(mut f, shell, width, height); return f }
     if overlay_mode(shell) { draw_modal(mut f, shell, width, height); return f }
+    if shell.rename.is_some() { draw_document_rename(mut f, shell, width, height); return f }
     if editing_link(shell) {
         for pane in f.panes {
             if pane.id != shell.active { continue }
@@ -95,7 +100,7 @@ priv fn shell_frame(shell: Shell, width: f64, height: f64) -> ShellFrame {
         f.group = 4
         draw_attachment_form(mut f, shell, body)
     }
-    if shell.account_menu != 0 { draw_account(mut f, shell, width) }
+    if shell.account_menu != 0 { draw_account(mut f, shell, body) }
     else { show_focus(mut f, shell.controls) }
     if shell.preview is .Some(rect) { draw_dock_preview(mut f, rect) }
     f

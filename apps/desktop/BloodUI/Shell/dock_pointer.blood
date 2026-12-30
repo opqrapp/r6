@@ -28,11 +28,11 @@ priv fn rail_drop(s: Shell, width: f64, height: f64, mode: u64, x: f64) -> DockD
 }
 
 priv fn dock_drop(s: Shell, f: ShellFrame, width: f64, height: f64, mode: u64, x: f64, y: f64) -> Option<DockDrop> {
-    if x < 0.0 || x >= width || y < 40.0 || y >= height { return .None }
+    if x < 0.0 || x >= width || y < 0.0 || y >= height { return .None }
     if y >= height - 28.0 { return .Some(rail_drop(s, width, height, mode, x)) }
-    let body = pane_bounds(s, width, height)
-    if y < body.y { return .None }
     let left = x < width * 0.5
+    let body = stack_bounds(pane_bounds(s, width, height), left)
+    if y < body.y { return .None }
     let other = left != s.left
     let (main, second) = dock_widths(s, width)
     let w = if other { second } else { main }
@@ -51,7 +51,7 @@ priv fn dock_drop(s: Shell, f: ShellFrame, width: f64, height: f64, mode: u64, x
         let preview = area(rect.x, if above { rect.y } else { rect.y + half }, rect.w, half)
         return .Some(DockDrop { rect: preview, other, target: part.a, above })
     }
-    let shown = if w == 0.0 { 232.0 } else { w }
+    let shown = if w == 0.0 { DEFAULT_SPACE_WIDTH } else { w }
     let rect = area(if left { 0.0 } else { width - shown }, body.y, shown, body.h)
     .Some(DockDrop { rect, other })
 }
@@ -184,25 +184,22 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
         return .Some(end_dock_drag(mut app, e, g))
     }
     if e.op != 19 && e.op != 20 { return .None }
-    if e.op == 20 { app.shell.files.focused = false; app.shell.files.locate = 0 }
     let y = if e.op == 19 { e.b.to_f64() } else { e.y }
     let body = pane_bounds(app.shell, app.width, app.height)
     if within(body, e.x, y) && e.x >= body.x + 4.0 && e.x < body.x + body.w - 4.0 {
-        if e.op == 20 { clear_preview_selection(mut app.shell) }
+        if e.op == 20 {
+            app.shell.files.focused = false
+            app.shell.files.locate = 0
+            clear_preview_selection(mut app.shell)
+        }
         return .None
     }
     let f = shell_frame(app.shell, app.width, app.height)
     if e.op == 19 {
         for item in f.tools {
             if item.a > 6 || !within(item.rect, e.x, y) { continue }
-            if item.a == 3 && app.shell.field == 112 && !app.shell.find.history {
-                let extra = if find_filters(app.shell.find.options).is_empty() { 0.0 } else { 24.0 }
-                let top = item.rect.y + 87.0 + extra
-                let bottom = item.rect.y + item.rect.h - 34.0
-                if y < top || y >= bottom || app.shell.find.rows.len().to_f64() * 27.0 <= bottom - top {
-                    return .Some(false)
-                }
-                return .Some(wheel_find(mut app, e))
+            if item.a == 3 && !app.shell.find.history {
+                return .Some(wheel_find(mut app, e, item.rect))
             }
             let step = std.f64.clamp(std.f64.abs(e.y) / 15.0, 1.0, 30.0).to_u64()
             if item.a == 1 {
@@ -210,14 +207,24 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
                 let limit = list_limit(app.shell, 1, r)
                 return .Some(scroll_tool_range(mut app.shell, 1, limit, e.y < 0.0, step))
             }
-            return .Some(scroll_tool(mut app.shell, item.a, e.y < 0.0, step))
+            if item.a == 3 { return .Some(scroll_tool(mut app.shell, item.a, e.y < 0.0, step)) }
+            return .Some(scroll_tool_range(mut app.shell, item.a, f.panel_limits[item.a], e.y < 0.0, step))
         }
         return .None
     }
+    // The selected workspace and collection determine which header buttons exist and where they act.
+    let target = shell_hit(f, e.x, y)
+    if target is .Some(hit) {
+        if hit.op == 115 || hit.op == 671 || hit.op == 155 {
+            return .Some(invoke(mut app, hit.op, hit.a, hit.b, ""))
+        }
+    }
+    app.shell.files.focused = false
+    app.shell.files.locate = 0
     if space_press(mut app, f, e) { return .Some(true) }
     clear_preview_selection(mut app.shell)
     if explorer_press(mut app, f, e) { return .Some(true) }
-    let .Some(h) = shell_hit(f, e.x, y) else { return .None }
+    let .Some(h) = target else { return .None }
     if h.op == 125 || h.op == 500 || h.op == 501 {
         let grip = if h.op == 500 { Hit { rect: area(e.x, e.y, 0.0, 0.0), ..h } } else { h }
         app.grip = .Some(grip)

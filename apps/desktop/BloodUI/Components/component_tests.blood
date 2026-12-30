@@ -20,16 +20,17 @@ test "color roles follow system appearance, accessibility and independent night 
 
 test "group focus skips disabled items, wraps, restores the previous stop and rejects a removed target" {
     let s = shell_fixture()
+    s.catalog.synced = true
     let frame = shell_frame(s, 980.0, 640.0)
     let scope = FocusScope {}
     assert move_stop(mut scope, frame.parts, 1)
-    assert scope.stop.group == 1 && scope.stop.op == 120
+    assert scope.stop.group == 1 && scope.stop.op == 109 && scope.stop.a == 8
     assert move_stop(mut scope, frame.parts, 3)
     assert scope.stop.op == 119
     assert move_stop(mut scope, frame.parts, 1) && scope.stop.group == 2
     assert move_stop(mut scope, frame.parts, 2) && scope.stop.op == 119
     assert move_stop(mut scope, frame.parts, 6) && scope.stop.op == 284
-    assert move_stop(mut scope, frame.parts, 3) && scope.stop.op == 120
+    assert move_stop(mut scope, frame.parts, 3) && scope.stop.op == 109 && scope.stop.a == 8
     assert focus_index([], scope.stop).is_none()
     assert !move_stop(mut scope, [], 2)
 }

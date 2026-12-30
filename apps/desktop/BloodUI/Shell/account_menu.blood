@@ -5,14 +5,14 @@ priv struct AccountBadge { key: str = "", name: str = "", initial: str = "", slo
 
 priv fn editing_account(s: Shell) -> bool { s.field == 287 }
 
-priv fn account_bounds(s: Shell, width: f64) -> Box {
+priv fn account_bounds(s: Shell, editor: Box) -> Box {
     let height = match s.account_menu {
         2 => 149.0
         3 => 145.0
         4 => 186.0
         _ => if s.catalog.account.is_empty() { 105.0 } else { 216.0 }
     }
-    area(width - 258.0, 40.0, 248.0, height + if s.account_error.is_empty() { 0.0 } else { 20.0 })
+    area(editor.x + editor.w - 258.0, 40.0, 248.0, height + if s.account_error.is_empty() { 0.0 } else { 20.0 })
 }
 
 priv fn account_badge(mut f: ShellFrame, badge: AccountBadge, r: Box) {
@@ -132,12 +132,12 @@ priv fn account_home(mut f: ShellFrame, s: Shell, body: Box) {
     }
 }
 
-priv fn draw_account(mut f: ShellFrame, s: Shell, width: f64) {
+priv fn draw_account(mut f: ShellFrame, s: Shell, editor: Box) {
     let start = f.draws.len()
     f.parts.clear()
     f.hits.clear()
     f.group = 5
-    let r = account_bounds(s, width)
+    let r = account_bounds(s, editor)
     popover_surface(mut f, r, 13.0)
     let body = inset_box(r, 6.0)
     if s.account_menu == 2 { account_appearance(mut f, s, body) }

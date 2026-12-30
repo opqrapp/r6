@@ -30,14 +30,15 @@ priv fn control_help(s: Shell, hit: Hit) -> str {
         108 => "뒤로"
         110 => "즐겨찾기 전환"
         113 => "명령 팔레트  ${binding_label(effective_keys(s), 113, 0)}"
-        115 => "새 문서"
-        116 => "새 폴더"
+        115 | 671 => "새 문서"
+        155 => "새 워크스페이스"
+        116 | 672 => "새 컬렉션"
         119 => "더 보기"
         120 => "탭 및 패널"
         124 | 125 | 501 => "드래그하여 크기 조절"
         136 => "항목 메뉴"
         512 => "검색어 고정 전환"
-        515 => "검색 기록"
+        515 => if s.find.history { "최근 문서" } else { "검색 기록" }
         519 => "검색어 지우기"
         100 | 111 | 149 => document_name(s, hit.a)
         _ => ""
@@ -91,8 +92,7 @@ pub fn title_drag(h: u64, x: f64, y: f64) -> bool {
     } ?? false
 }
 
-// Only trailing space counts. A second click where a close button just
-// disappeared must not create a new draft.
+// A local strip can focus its pane from the empty space after the tabs.
 @export("hg_tab_space")
 pub fn tab_space(h: u64, x: f64, y: f64) -> u64 {
     std.hot.try_with_box<Editor, u64>(h) { app =>
@@ -110,7 +110,7 @@ pub fn tab_space(h: u64, x: f64, y: f64) -> u64 {
                     start = hit.rect.x + hit.rect.w
                 }
             }
-            let end = r.x + r.w - 82.0
+            let end = r.x + r.w - TAB_ACTION_SPACE
             if end > start + 4.0 && x >= start && x < end { return strip.a }
         }
         0

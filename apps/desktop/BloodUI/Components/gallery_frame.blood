@@ -45,8 +45,9 @@ priv fn gallery_input(mut f: ShellFrame, s: Shell, r: Box) {
 priv fn gallery_navigation(mut f: ShellFrame, s: Shell, r: Box) {
     f.group = 6
     let top = r.y + 39.0
-    if s.panes[0].tabs.is_empty() { tool(mut f, area(r.x, top, 32.0, 30.0), "＋", 106, 1, false) }
-    else { pane_tabs(mut f, s, s.panes[0], area(r.x, top, r.w, 36.0)) }
+    if !s.panes[0].tabs.is_empty() { pane_tabs(mut f, s, s.panes[0], area(r.x, top, r.w, 36.0)) }
+    let add = area(r.x + r.w - 30.0, top + 5.0, 26.0, 26.0)
+    panel_button(mut f, Hit { rect: add, op: 106, a: 1 }, "plus", "예시 탭 추가", 13.0)
     f.group = 7
     let y = top + 47.0
     for item in s.catalog.entries {

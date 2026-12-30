@@ -2,7 +2,7 @@ namespace outline
 
 priv fn side_title(mode: u64) -> str {
     match mode {
-        1 => "탐색기"
+        1 => "공간"
         2 => "즐겨찾기"
         3 => "찾기"
         4 => "조직 관리"
@@ -43,7 +43,7 @@ priv fn side_count(s: Shell) -> u64 {
 
 priv fn side_header(mut f: ShellFrame, s: Shell, r: Box, mode: u64) -> f64 {
     dock_title(mut f, s, mode, r)
-    let y = r.y + 24.0
+    let y = r.y + PANEL_HEADER_HEIGHT
     if mode == 3 { return find_header(mut f, s, r, y) }
     if mode == 11 && s.field == 113 {
         search_field(mut f, area(r.x + 12.0, y, r.w - 24.0, 36.0), true, "")
@@ -53,80 +53,96 @@ priv fn side_header(mut f: ShellFrame, s: Shell, r: Box, mode: u64) -> f64 {
 }
 
 priv fn side_hint(mut f: ShellFrame, r: Box, text: str) {
-    caption(mut f, area(r.x + 16.0, r.y + 12.0, r.w - 32.0, 32.0), text, 13.0, SECONDARY, false, true)
+    if r.h < PANEL_ROW_HEIGHT { return }
+    caption(mut f, area(r.x + PANEL_TEXT_X, r.y, r.w - 2.0 * PANEL_TEXT_X, PANEL_ROW_HEIGHT),
+            text, PANEL_BODY_SIZE, BROWSE_NOTE, false, false)
 }
 
 priv fn side_scrollbar(mut f: ShellFrame, r: Box, n: u64, count: u64, start: u64) {
-    if n <= count || r.h < 28.0 { return }
+    if n <= count || count == 0 || r.h < PANEL_ROW_HEIGHT { return }
     let h = std.f64.max(24.0, r.h * count.to_f64() / n.to_f64())
     let y = r.y + (r.h - h) * start.to_f64() / (n - count).to_f64()
-    fill_shell(mut f, area(r.x + r.w - 5.0, y, 3.0, h), MUTED, 1.5)
+    fill_shell(mut f, area(r.x + r.w - 5.0, y, 3.0, h), BROWSE_META, 1.5)
+}
+
+priv fn panel_row_height(row: PanelRow) -> f64 {
+    if row.detail.is_empty() { PANEL_ROW_HEIGHT } else { PANEL_DETAIL_HEIGHT }
+}
+
+// Count back only as far as the start of one page. A detail on one row
+// must not pad every other row or hide the last item when scrolling.
+priv fn panel_page_start(rows: Vec<PanelRow>, end: u64, height: f64) -> u64 {
+    let start = end
+    let remaining = height
+    while start > 0 {
+        let line = panel_row_height(rows[start - 1])
+        if remaining < line { break }
+        remaining -= line
+        start -= 1
+    }
+    start
 }
 
 priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mode: u64) {
-    if mode == 5 && rows.is_empty() {
-        let ink = SYNTAX_PAIR | (0xaaa6a4u64 << 24) | 0x808080
-        caption(mut f, area(r.x + 14.0, r.y + 8.0, r.w - 28.0, 16.0), "아직 할당된 일이나 멘션,", 13.0, ink, false, false)
-        caption(mut f, area(r.x + 14.0, r.y + 24.0, r.w - 28.0, 16.0), "답글이 없습니다.", 13.0, ink, false, false)
-        return
-    }
     if rows.is_empty() {
         if mode == 4 { return }
-        let text = if mode == 3 || mode == 11 { "일치하는 결과가 없습니다" } else { "표시할 항목이 없습니다" }
+        let text = if mode == 3 || mode == 11 { "일치하는 결과가 없습니다" }
+                   else if mode == 5 { "새 알림이 없습니다" } else { "표시할 항목이 없습니다" }
         side_hint(mut f, r, text)
         return
     }
-    let detailed = for row in rows {
-        if !row.detail.is_empty() { break true }
-    } else { false }
-    let step = if detailed { 54.0 } else { 34.0 }
-    let count = std.num.min(rows.len(), std.f64.floor(r.h / step).to_u64())
-    if count == 0 { return }
     let keyboard = (mode == 3 && s.field == 112) || (mode == 11 && s.field == 113)
     let cursor = std.num.min(s.cursor, rows.len() - 1)
     let palette = mode == 11
     let keys = if palette { effective_keys(s) } else { [] }
-    let start = std.num.min(dock_offset(s, mode), rows.len() - count)
-    if keyboard && s.offset == 0 && cursor >= count { start = cursor + 1 - count }
-    for i in start..start + count {
+    let limit = panel_page_start(rows, rows.len(), r.h)
+    f.panel_limits[if mode <= 6 { mode } else { 0 }] = limit
+    let start = std.num.min(dock_offset(s, mode), limit)
+    if keyboard && s.offset == 0 { start = std.num.min(limit, panel_page_start(rows, cursor + 1, r.h)) }
+    let y = r.y
+    let count = 0u64
+    for i in start..rows.len() {
         let row: view PanelRow = rows[i]
-        let y = r.y + (i - start).to_f64() * step
-        let rect = area(r.x + 9.0, y, r.w - 18.0, step - 2.0)
+        let line = panel_row_height(row)
+        if y + line > r.y + r.h { break }
+        let rect = area(r.x, y, r.w, line)
         let selected = keyboard && cursor == i
-        if row.op != 0 { selection_surface(mut f, rect, selected) }
-        let heading = mode == 17 && detailed && row.detail.is_empty() && row.op == 0
-        let color = if selected { ACCENT } else if heading { SECONDARY } else { INK }
-        let info = !row.detail.is_empty() && step > 34.0
-        let label = area(rect.x + 9.0, y, rect.w - 18.0, if info { 29.0 } else { rect.h })
+        if row.op != 0 { document_card(mut f, rect, selected, false) }
+        let heading = (mode == 17 || mode == 10 || mode == 4) && row.detail.is_empty() && row.op == 0
+        let color = if selected { BROWSE_SELECTED } else if heading { BROWSE_NOTE } else { BROWSE_INK }
+        let label = if row.detail.is_empty() { area(r.x + PANEL_TEXT_X, y, r.w - 2.0 * PANEL_TEXT_X, line) }
+                    else { document_title_box(rect) }
         if palette {
             let key = if fixed_command(row.op) { fixed_label(row.op) } else { binding_label(keys, row.op, row.a) }
             if !key.is_empty() {
                 label.w -= 58.0
-                let key_rect = area(label.x + label.w, y, 58.0, rect.h)
-                keycap(mut f, key_rect, key)
+                keycap(mut f, area(label.x + label.w, y, 58.0, rect.h), key)
             }
         }
-        caption(mut f, label, row.title, if heading { 12.0 } else { 13.0 }, color, heading || selected, false)
-        if info {
-            let desc = area(label.x, y + 26.0, label.w, 22.0)
-            caption(mut f, desc, row.detail, 12.0, SECONDARY, false, false)
+        caption(mut f, label, row.title, if heading { PANEL_BODY_SIZE } else { PANEL_TITLE_SIZE }, color, heading || selected, false)
+        if !row.detail.is_empty() {
+            caption(mut f, document_body_box(rect), row.detail, PANEL_BODY_SIZE, BROWSE_NOTE, false, false)
         }
         if row.op != 0 {
             let hit = Hit { rect, op: row.op, a: row.a, b: row.b }
             part(mut f, hit, row.title, BUTTON, selected, true)
         }
+        count += 1
+        y += line
     }
     side_scrollbar(mut f, r, rows.len(), count, start)
 }
 
 priv fn draw_sidebar(mut f: ShellFrame, s: Shell, rect: Box, mode: u64) {
-    fill_shell(mut f, rect, SIDEBAR, 0.0)
+    let search = mode == 3 && document_search(s.find, rect)
+    fill_shell(mut f, rect, BROWSE_SIDE, 0.0)
     let y = side_header(mut f, s, rect, mode)
     let r = area(rect.x, y, rect.w, rect.y + rect.h - y)
     if r.h <= 0.0 { return }
+    if mode == 1 { f.tree_body = .Some(r) }
     match mode {
         1 | 2 => explorer_list(mut f, s, r, mode)
-        3 => find_list(mut f, s, r)
+        3 => find_list(mut f, s, r, search)
         4 => {
             let rows = Vec.new<PanelRow>()
             for row in s.organizations {

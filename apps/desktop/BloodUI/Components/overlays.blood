@@ -1,10 +1,11 @@
 namespace outline
 
 priv fn overlay_mode(s: Shell) -> bool {
-    s.sidebar == 11 || s.sidebar == 14 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
+    s.field == 540 || s.sidebar == 11 || s.sidebar == 14 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
 }
 
 priv fn overlay_rect(s: Shell, width: f64, height: f64) -> Box {
+    if s.field == 540 { return workspace_bounds(s, width, height) }
     if s.sidebar == 23 { return transfer_bounds(s, width, height) }
     if s.sidebar == 11 {
         let w = std.f64.min(548.0, width - 48.0)
@@ -145,12 +146,15 @@ priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
         }
     }
     popover_surface(mut f, rect, 12.0)
-    match s.sidebar {
-        14 => shortcut_list(mut f, s, rect)
-        15 => replacement_list(mut f, s, rect)
-        23 => draw_transfer_sheet(mut f, s, rect)
-        22 => font_detail(mut f, s, rect)
-        _ => command_list(mut f, s, rect)
+    if s.field == 540 { draw_workspace_form(mut f, s, rect) }
+    else {
+        match s.sidebar {
+            14 => shortcut_list(mut f, s, rect)
+            15 => replacement_list(mut f, s, rect)
+            23 => draw_transfer_sheet(mut f, s, rect)
+            22 => font_detail(mut f, s, rect)
+            _ => command_list(mut f, s, rect)
+        }
     }
     show_focus(mut f, s.controls)
     let sheet = (s.sidebar == 14 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23) && !s.theme.contrast

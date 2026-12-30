@@ -1,0 +1,61 @@
+namespace outline
+
+priv struct WorkspaceForm {
+    anchor: Box = Box { x: 12.0, y: 40.0, w: 20.0, h: 24.0 }
+    owners: Vec<PanelRow> = []
+    pending: bool = false
+    draft: str = ""
+    owner: u64 = 0
+    document: u64 = 0
+    space: u64 = 0
+}
+
+priv fn workspace_bounds(s: Shell, width: f64, height: f64) -> Box {
+    let anchor = s.workspace_form.anchor
+    let w = 336.0
+    let h = if s.name_error.is_empty() { 184.0 } else { 208.0 }
+    let left = if s.left { anchor.x - 10.0 } else { anchor.x + anchor.w - w + 10.0 }
+    let x = std.f64.clamp(left, 10.0, width - w - 10.0)
+    let y = std.f64.clamp(anchor.y + anchor.h + 5.0, 10.0, height - h - 10.0)
+    area(x, y, w, h)
+}
+
+priv fn draw_workspace_form(mut f: ShellFrame, s: Shell, r: Box) {
+    let x = r.x + 18.0
+    let w = r.w - 36.0
+    caption(mut f, area(x, r.y + 13.0, w, 22.0), "새 워크스페이스", 14.0, INK, true, false)
+    caption(mut f, area(x, r.y + 45.0, 46.0, 36.0), "이름", 13.0, SECONDARY, false, false)
+    field_box(mut f, area(x + 44.0, r.y + 45.0, w - 44.0, 36.0))
+    let picker = area(x + 46.0, r.y + 89.0, w - 48.0, 30.0)
+    caption(mut f, area(x, picker.y, 46.0, picker.h), "조직", 13.0, SECONDARY, false, false)
+    let label = "조직 선택"
+    for row in s.workspace_form.owners {
+        if row.a == s.target { label = row.title.clone(); break }
+    }
+    let choose = (s.workspace_form.owners.len() > 1 || s.target == 0) && !s.workspace_form.pending
+    raised_surface(mut f, picker, 7.0, if choose && over_control(f, picker) { control_wash(f) } else { RAISED })
+    caption(mut f, area(picker.x + 9.0, picker.y, picker.w - 36.0, picker.h),
+            label, 13.0, if s.target == 0 { SECONDARY } else { INK }, false, false)
+    if choose {
+        symbol(mut f, area(picker.x + picker.w - 25.0, picker.y, 22.0, picker.h), "chevron.up.chevron.down", 12.0, SECONDARY)
+        part(mut f, Hit { rect: picker, op: 546 }, "조직 · $label", BUTTON, false, true)
+    }
+    if !s.name_error.is_empty() {
+        caption(mut f, area(x, r.y + 122.0, w, 22.0), s.name_error, 12.0,
+                SYNTAX_PAIR | (0xff6961u64 << 24) | 0xc43121, false, false)
+    }
+    let y = r.y + r.h - 46.0
+    let save = area(x + w - 72.0, y, 72.0, 30.0)
+    if s.workspace_form.pending {
+        caption(mut f, save, "만드는 중…", 12.0, SECONDARY, false, true)
+        return
+    }
+    tool(mut f, area(save.x - 70.0, y, 62.0, 30.0), "취소", 114, 0, false)
+    if s.target != 0 && !s.query.trim().is_empty() {
+        tool(mut f, save, "만들기", 128, 0, true)
+    } else {
+        fill_shell(mut f, save, TAB_INACTIVE, 8.0)
+        dialog_label(mut f, save, "만들기", MUTED)
+        part(mut f, Hit { rect: save, op: 128 }, "만들기", BUTTON, false, false)
+    }
+}
