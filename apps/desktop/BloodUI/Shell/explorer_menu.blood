@@ -1,0 +1,60 @@
+namespace outline
+
+priv fn explorer_menu(s: Shell, id: u64) -> Vec<SidebarItem> {
+    let items = Vec.new<SidebarItem>()
+    let kind = 0u64
+    if id != 0 {
+        let .Some(i) = entry_index(s.catalog, id) else { return [] }
+        kind = s.catalog.entries[i].kind
+    }
+    if kind == 0 || kind == 2 {
+        items.push(SidebarItem { title: "새 문서…", symbol: "square.and.pencil", op: 115, a: id, b: 1 })
+        items.push(SidebarItem { title: "새 폴더…", symbol: "folder.badge.plus", op: 116, a: id, b: 1 })
+        items.push(SidebarItem { title: "파일 추가…", symbol: "plus.rectangle.on.folder", op: 144, a: id })
+        items.push(SidebarItem { title: "문서 가져오기…", symbol: "square.and.arrow.down", op: 142, a: id })
+    } else if kind == 3 {
+        items.push(SidebarItem { title: "열기", symbol: "arrow.up.forward.square", op: 149, a: id })
+        items.push(SidebarItem { title: "파일 교체…", symbol: "arrow.triangle.2.circlepath", op: 626, a: id })
+        items.push(SidebarItem {})
+        let enabled = s.catalog.selected != 0
+        items.push(SidebarItem { title: "현재 문서에 첨부", symbol: "paperclip", op: 627, a: id, enabled })
+        items.push(SidebarItem { title: "최신 파일 링크 삽입", symbol: "link", op: 628, a: id, enabled })
+    } else {
+        let pin = s.favorites.contains(id)
+        items.push(SidebarItem { title: "열기", symbol: "arrow.up.forward.square", op: 100, a: id })
+        items.push(SidebarItem { title: if pin { "즐겨찾기에서 제거" } else { "즐겨찾기에 추가" },
+                                 symbol: if pin { "star.slash" } else { "star" }, op: 110, a: id })
+    }
+    items.push(SidebarItem {})
+    if id != 0 {
+        items.push(SidebarItem { title: "오려두기", symbol: "scissors", op: 26 })
+        items.push(SidebarItem { title: "복사", symbol: "doc.on.doc", op: 28 })
+    }
+    items.push(SidebarItem { title: "붙여넣기", symbol: "doc.on.clipboard", op: 27 })
+    if id == 0 { return items }
+    items.push(SidebarItem {})
+    items.push(SidebarItem { title: "이름 변경…", symbol: "pencil", op: 117, a: id })
+    items.push(SidebarItem { title: "이동…", symbol: "folder", op: 158, a: id })
+    if kind == 1 {
+        items.push(SidebarItem { title: "사본 저장…", symbol: "doc.on.doc", op: 141, a: id })
+        if id != s.catalog.selected && s.catalog.selected != 0 {
+            items.push(SidebarItem { title: "가지 이동…", op: 183, a: id })
+            items.push(SidebarItem { title: "가지 복사…", op: 184, a: id })
+        }
+    }
+    if kind != 3 {
+        items.push(SidebarItem { title: "다른 공간 복사…", op: 190, a: id })
+        items.push(SidebarItem { title: "다른 공간 이동…", op: 191, a: id })
+    }
+    items
+}
+
+priv fn open_explorer_menu(mut app: Editor, id: u64) -> bool {
+    clear_preview_selection(mut app.shell)
+    let rows = explorer_menu(app.shell, id)
+    if rows.is_empty() { return false }
+    blur_field(mut app.shell)
+    if !app.shell.files.items.contains(id) { explorer_select(mut app.shell, id, 0) }
+    app.shell.files.focused = true
+    present_sidebar_menu(mut app, rows)
+}

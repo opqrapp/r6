@@ -1,0 +1,202 @@
+namespace outline
+
+// A press owns its source until release. A refresh may change the visible
+// order, but must never silently change which files will be moved.
+priv struct ListDrag {
+    mode: u64 = 0
+    // Only the source owns entries. A receiving window keeps geometry and
+    // temporary disclosure in its own list while its workspace is parked.
+    destination: u64 = u64.MAX
+    origin: u64 = u64.MAX
+    count: u64 = 0
+    loading: u64 = 0
+    polled: u64 = 0
+    workspace: str = ""
+    account: str = ""
+    accountKey: str = ""
+    sources: Vec<Entry> = []
+    active_space: u64 = 0
+    source_space: u64 = 0
+    title: str = ""
+    icon: str = ""
+    active: bool = false
+    copy: bool = false
+    x: f64 = 0.0
+    y: f64 = 0.0
+    target: Option<Hit> = .None
+    hover: u64 = 0
+    hover_space: u64 = 0
+    hover_since: u64 = 0
+    opened: Vec<u64> = []
+    opened_spaces: Vec<u64> = []
+    opened_folders: Vec<Hit> = []
+    edge: u64 = 0
+    scrolled: u64 = 0
+}
+
+priv fn list_bounds(f: ShellFrame, mode: u64) -> Option<Box> {
+    let r = tool_rect(f, mode)?
+    if r.h <= 24.0 { return .None }
+    .Some(area(r.x, r.y + 24.0, r.w, r.h - 24.0))
+}
+
+priv fn source_positions(entries: Vec<Entry>) -> Map<u64, u64> {
+    let positions = Map.new<u64, u64>()
+    for i in 0..entries.len() { positions.insert(entries[i].id, i) }
+    positions
+}
+
+priv fn capture_list_source(mut drag: ListDrag, entries: Vec<Entry>, selected: Vec<u64>, id: u64) -> bool {
+    if selected.len() > 100000 { return false }
+    let ids: Vec<u64> = if selected.contains(id) { selected.clone() } else { [id] }
+    let positions = source_positions(entries)
+    let seen = Set.new<u64>()
+    for item in ids {
+        let .Some(i) = positions.lookup(item) else { return false }
+        let entry: view Entry = entries[i]
+        if entry.parent == u64.MAX || !seen.insert(item) { return false }
+        if item == id {
+            drag.title = entry.name.clone()
+            drag.icon = entry_symbol(entry, false)
+        }
+        drag.sources.push(entry.to_owned())
+    }
+    true
+}
+
+priv fn list_press(s: Shell, g: Hit, e: Event) -> Option<ListDrag> {
+    let drag = ListDrag { x: e.x, y: e.y, workspace: s.catalog.workspace.clone(),
+                          account: s.catalog.account.clone(), accountKey: s.catalog.badge.key.clone() }
+    if g.op == 601 || g.op == 607 {
+        let i = pin_index(s.pins, g.b)?
+        drag.mode = 2
+        drag.title = s.pins[i].title.clone()
+        drag.icon = if g.op == 601 { "arrow.triangle.branch" } else { "doc.text" }
+        return .Some(move drag)
+    }
+    drag.mode = 1
+    drag.active_space = s.catalog.activeSpace
+    drag.source_space = s.catalog.activeSpace
+    if g.op >= 665 && g.op <= 667 {
+        if g.b == s.catalog.activeSpace || g.b != s.spaceTree.selectedSpace { return .None }
+        let .Some(preview) = s.spaceTree.previews.get_view(g.b) else { return .None }
+        if preview.pending || !preview.error.is_empty() { return .None }
+        drag.source_space = g.b
+        if !capture_list_source(mut drag, preview.entries, s.spaceTree.selectedItems, g.a) { return .None }
+    } else {
+        if g.op != 100 && g.op != 111 && g.op != 149 { return .None }
+        if s.files.focused {
+            if !capture_list_source(mut drag, s.catalog.entries, s.files.items, g.a) { return .None }
+        } else if !capture_list_source(mut drag, s.catalog.entries, [], g.a) { return .None }
+    }
+    .Some(move drag)
+}
+
+priv fn begin_list_press(mut app: Editor, g: Hit, e: Event) {
+    let .Some(drag) = list_press(app.shell, g, e) else { return }
+    app.grip = .Some(g)
+    app.shell.files.drag = move drag
+}
+
+priv fn same_list_source(s: Shell, g: Hit) -> bool {
+    let drag: view ListDrag = s.files.drag
+    if drag.workspace != s.catalog.workspace || drag.account != s.catalog.account ||
+       drag.accountKey != s.catalog.badge.key { return false }
+    if drag.mode == 2 {
+        let .Some(i) = pin_index(s.pins, g.b) else { return false }
+        let pin: view PanelRow = s.pins[i]
+        return pin.op == g.op && pin.a == g.a && pin.title == drag.title
+    }
+    if drag.active_space != s.catalog.activeSpace || drag.sources.is_empty() { return false }
+    if drag.source_space != s.catalog.activeSpace {
+        if drag.source_space != s.spaceTree.selectedSpace || g.b != drag.source_space { return false }
+        let .Some(preview) = s.spaceTree.previews.get_view(g.b) else { return false }
+        return !preview.pending && preview.error.is_empty() &&
+               source_unchanged(drag, preview.entries, s.spaceTree.selectedItems, g.a)
+    }
+    if !s.files.focused { return source_unchanged(drag, s.catalog.entries, [g.a], g.a) }
+    source_unchanged(drag, s.catalog.entries, s.files.items, g.a)
+}
+
+priv fn source_unchanged(drag: ListDrag, entries: Vec<Entry>, selected: Vec<u64>, id: u64) -> bool {
+    if !selected.contains(id) || selected.len() != drag.sources.len() { return false }
+    let positions = source_positions(entries)
+    for i in 0..drag.sources.len() {
+        let old: view Entry = drag.sources[i]
+        if selected[i] != old.id { return false }
+        let .Some(at) = positions.lookup(old.id) else { return false }
+        let now: view Entry = entries[at]
+        if now.id != old.id || now.parent != old.parent || now.kind != old.kind ||
+           now.name != old.name || now.draft != old.draft || now.personal != old.personal { return false }
+    }
+    true
+}
+
+priv fn clear_list_drag(mut app: Editor) {
+    clear_receiving_window(mut app)
+    app.grip = .None
+    app.shell.tab_hint = .None
+    restore_list_folds(mut app.shell)
+}
+
+priv fn restore_list_folds(mut s: Shell) {
+    let drag = std.mem.replace(mut s.files.drag, ListDrag {})
+    // On success paste_files will reveal just the destination's ancestors.
+    if drag.workspace != s.catalog.workspace || drag.account != s.catalog.account ||
+       drag.accountKey != s.catalog.badge.key { return }
+    if drag.mode == 1 && drag.active_space != s.catalog.activeSpace { return }
+    for h in drag.opened_folders {
+        if space_folder_open(s, h.a, h.b) { let _ = toggle_space_folder(mut s, h.a, h.b) }
+    }
+    for space in drag.opened_spaces {
+        if space_open(s, space) { let _ = toggle_space(mut s, space) }
+    }
+    for id in drag.opened {
+        if !s.collapsed.contains(id) && entry_index(s.catalog, id).is_some() {
+            s.collapsed.push(id)
+        }
+    }
+}
+
+priv fn explorer_drag_status(app: Editor) -> u64 {
+    let drag: view ListDrag = app.shell.files.drag
+    if drag.mode == 0 || app.grip.is_none() { return 0 }
+    if !drag.active { return 1 }
+    if drag.hover != 0 || drag.edge != 0 || drag.loading != 0 { return 3 }
+    2
+}
+
+priv fn list_cursor(app: Editor) -> u64 {
+    if app.shell.files.drag.target is .Some(h) { return if h.op == 670 && app.shell.files.drag.copy { 4 } else { 3 } }
+    if app.shell.tab_hint.is_some() { 3 } else { 5 }
+}
+
+priv fn draw_list_drag(mut out: Vec<Draw>, app: Editor) {
+    let drag: view ListDrag = app.shell.files.drag
+    if drag.destination != u64.MAX { return }
+    if drag.origin == u64.MAX {
+        if explorer_drag_status(app) < 2 { return }
+    } else {
+        let .Some(i) = window_index(app, drag.origin) else { return }
+        if app.windows[i].shell.files.drag.destination != app.window { return }
+    }
+    if drag.target is .Some(drop) {
+        let r = drop.rect
+        if drop.op == 610 {
+            out.push(Draw { rect: r, color: ACCENT, radius: 1.0, floating: true })
+            out.push(Draw { rect: area(r.x - 3.0, r.y - 2.0, 6.0, 6.0), color: ACCENT, radius: 3.0, floating: true })
+        } else { draw_tab_hint(mut out, r) }
+    }
+    if drag.x < 0.0 || drag.x >= app.width || drag.y < 0.0 || drag.y >= app.height { return }
+    let f = ShellFrame {}
+    let w = std.f64.clamp(units(drag.title).to_f64() * 12.0 + 37.0, 62.0, 206.0)
+    let x = if drag.x + w + 34.0 > app.width { drag.x - w - 12.0 } else { drag.x + 12.0 }
+    let y = if drag.y + 40.0 > app.height { drag.y - 34.0 } else { drag.y + 11.0 }
+    let row = area(x, y, w, 24.0)
+    raised_surface(mut f, row, 6.0, POPOVER)
+    symbol(mut f, area(x + 6.0, y, 16.0, 24.0), drag.icon, 14.0, SECONDARY)
+    caption(mut f, area(x + 27.0, y, w - 32.0, 24.0), drag.title, 13.0, INK, false, false)
+    let count = std.num.max(drag.sources.len(), drag.count)
+    if count > 1 { badge(mut f, area(x + w - 14.0, y - 5.0, 0.0, 15.0), count, false) }
+    for item in f.draws { out.push(Draw { floating: true, ..item.clone() }) }
+}

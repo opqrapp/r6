@@ -1,0 +1,47 @@
+namespace outline
+
+priv fn editing_name(s: Shell) -> bool {
+    s.field >= 115 && s.field <= 117
+}
+
+// Menu, shortcuts and palette follow the selection. The empty area of the
+// explorer has an explicit root menu, even while a nested document is open.
+priv fn name_target(s: Shell, op: u64, id: u64, explicit: u64) -> u64 {
+    if id != 0 || explicit != 0 { return id }
+    if op == 115 || op == 116 { return import_folder(s) }
+    if op == 117 {
+        if s.files.focused && s.files.lead != 0 { return s.files.lead }
+        return s.catalog.selected
+    }
+    id
+}
+
+priv fn name_action(mut f: ShellFrame, r: Box, save: bool, enabled: bool) {
+    let color = if !enabled { MUTED } else if save { ACCENT } else { SECONDARY }
+    if enabled { selection_surface(mut f, r, false) }
+    symbol(mut f, r, if save { "checkmark" } else { "xmark" }, 13.0, color)
+    let hit = Hit { rect: r, op: if save { 128 } else { 114 } }
+    part(mut f, hit, if save { "이름 확인" } else { "취소" }, BUTTON, false, enabled)
+}
+
+priv fn inline_name(mut f: ShellFrame, s: Shell, x: f64, y: f64, width: f64) {
+    let folder = s.field == 116
+    let rename = s.field == 117
+    let hint = if rename { "이름 변경" } else if folder { "폴더 이름" } else { "문서 이름" }
+    let icon = if rename { "pencil" } else if folder { "folder" } else { "doc.text" }
+    let left: f64 = if width >= 181.0 { 45.0 } else { 25.0 }
+    if left == 45.0 { symbol(mut f, area(x + 26.0, y + 6.0, 16.0, 16.0), icon, 14.0, SECONDARY) }
+    let rect = area(x + left, y + 2.0, width - left - 51.0, 24.0)
+    fill_shell(mut f, inset_box(rect, -2.5), FOCUS, 8.5)
+    fill_shell(mut f, rect, SYNTAX_PAIR | (0x3a3636u64 << 24) | 0xffffff, 6.0)
+    if s.query.is_empty() {
+        caption(mut f, inset_box(rect, 4.0), hint, 13.0, MUTED, false, false)
+    }
+    f.field = .Some(rect)
+    name_action(mut f, area(x + width - 50.0, rect.y, 22.0, 24.0), true, !s.query.trim().is_empty())
+    name_action(mut f, area(x + width - 28.0, rect.y, 22.0, 24.0), false, true)
+    if !s.name_error.is_empty() {
+        let red = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
+        caption(mut f, area(x + 25.0, y + 28.0, width - 31.0, 20.0), s.name_error, 11.0, red, false, false)
+    }
+}

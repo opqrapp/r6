@@ -1,0 +1,69 @@
+namespace outline
+
+test "only ancestors of the initial document expand and command deselection moves the lead" {
+    let s = new_shell(Catalog { workspace: "개인", selected: 3, entries: [
+        Entry { id: 1, parent: 0, name: "초안", kind: 2 },
+        Entry { id: 2, parent: 0, name: "기록", kind: 2 },
+        Entry { id: 3, parent: 2, name: "노트", kind: 1 }
+    ] })
+    assert s.collapsed == [1]
+    explorer_select(mut s, 2, 0)
+    explorer_select(mut s, 3, 4)
+    explorer_select(mut s, 3, 4)
+    assert s.files.lead == 2 && s.files.anchor == 2 && s.files.items == [2]
+    explorer_select(mut s, 2, 4)
+    assert s.files.lead == 0 && s.files.anchor == 0 && s.files.items.is_empty()
+}
+
+test "explorer extends selection in visible order and toggles individual entries" {
+    let s = shell_fixture()
+    explorer_select(mut s, 2, 0)
+    explorer_select(mut s, 3, 1)
+    assert s.files.items.len() == 3 && s.files.items[0] == 2
+    assert s.files.items[1] == 4 && s.files.items[2] == 3
+    explorer_select(mut s, 4, 4)
+    assert s.files.items.len() == 2 && !s.files.items.contains(4)
+    explorer_select(mut s, 0, 0)
+    assert s.files.items.is_empty()
+    assert shell_command(mut s, 111, 1, 0)
+    select_all_files(mut s)
+    assert s.files.items.len() == 2 && s.files.items[0] == 1 && s.files.items[1] == 3
+}
+
+test "explorer clipboard is reserved for the focused list outside of input fields" {
+    let app = empty_editor()
+    app.ready = true
+    app.shell = shell_fixture()
+    assert explorer_scope(app) == 0
+    explorer_select(mut app.shell, 0, 0)
+    assert explorer_scope(app) == 1
+    explorer_select(mut app.shell, 2, 0)
+    assert explorer_scope(app) == 2
+    explorer_select(mut app.shell, 3, 4)
+    assert explorer_scope(app) == 3
+    app.shell.field = 117
+    assert explorer_scope(app) == 0
+}
+
+test "explorer focus outlines selected siblings without losing the open document or hover guides" {
+    let s = shell_fixture()
+    explorer_select(mut s, 4, 0)
+    explorer_select(mut s, 3, 4)
+    let f = shell_frame(s, 1000.0, 690.0)
+    let open = row_hit(f, 2)
+    let sibling = row_hit(f, 4)
+    let current = false
+    let outline = false
+    let guide = false
+    for d in f.draws {
+        if d.color == ROW_SELECTION && d.rect.y == open.y + 1.0 { current = true }
+        if d.color == ACCENT && d.rect.y == sibling.y + 1.0 { outline = true }
+        if d.color == BORDER && d.rect.y == sibling.y && d.rect.x == sibling.x + 13.0 { guide = true }
+    }
+    assert current && outline && guide
+    s.files.focused = false
+    let idle = shell_frame(s, 1000.0, 690.0)
+    for d in idle.draws {
+        assert d.rect.x != sibling.x + 13.0 || d.rect.y != sibling.y || d.color != BORDER
+    }
+}

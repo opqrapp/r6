@@ -1,0 +1,48 @@
+namespace outline
+
+test "name commands use the selection or an explicit root without changing the catalog" {
+    let s = shell_fixture()
+    assert name_target(s, 115, 0, 0) == 1 && name_target(s, 116, 0, 0) == 1
+    assert name_target(s, 115, 0, 1) == 0 && name_target(s, 116, 0, 1) == 0
+    assert name_target(s, 117, 0, 0) == 2
+    assert show_field(mut s, 115, 1)
+    let f = shell_frame(s, 1120.0, 744.0)
+    let .Some(box) = f.field else { assert false; return }
+    assert box.h == 24.0 && box.w == 126.0 && box.x == 943.0
+    assert shell_hit(f, box.x + box.w + 12.0, box.y + 8.0).is_none()
+    let .Some(cancel) = shell_hit(f, box.x + box.w + 34.0, box.y + 8.0) else { assert false; return }
+    assert cancel.op == 114
+    s.query = "새 문서"
+    let typed = shell_frame(s, 1120.0, 744.0)
+    let .Some(button) = shell_hit(typed, box.x + box.w + 12.0, box.y + 8.0) else { assert false; return }
+    assert button.op == 128
+    let .Some(field) = typed.field else { assert false; return }
+    assert field.y == box.y && typed.entries.len() == 4
+    assert typed.entries[1].rect.y == box.y + 26.0
+    s.name_error = "이미 사용 중인 이름입니다."
+    let failed = shell_frame(s, 1120.0, 744.0)
+    assert failed.entries[1].rect.y == typed.entries[1].rect.y + 20.0
+    blur_field(mut s)
+    assert s.name_error.is_empty() && s.drafts.len() == 1
+    assert show_field(mut s, 115, 1) && s.query == "새 문서"
+    dismiss_field(mut s)
+    assert s.drafts.is_empty() && s.catalog.entries.len() == 4
+}
+
+test "save control is scoped to the selected document and disables read-only input" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    assert !save_indicator(app).visible
+    app.docs.push(Buffer { id: 2, input: ready_input("설계") })
+    let f = ShellFrame {}
+    let rect = area(20.0, 5.0, 25.0, 22.0)
+    save_button(mut f, save_indicator(app), rect)
+    assert f.parts.len() == 1 && !f.parts[0].enabled && f.hits.is_empty()
+    app.writable = true
+    app.docs[1].input.version += 1
+    assert save_indicator(app).dirty
+    app.docs[1].save_failed = true
+    save_button(mut f, save_indicator(app), rect)
+    assert f.parts[1].enabled && f.parts[1].label.contains("다시 시도")
+    assert f.hits.len() == 1 && f.hits[0].op == 140
+}

@@ -1,0 +1,95 @@
+namespace outline
+
+priv struct ExplorerSelection {
+    focused: bool = false
+    locate: u64 = 0
+    items: Vec<u64> = []
+    anchor: u64 = 0
+    lead: u64 = 0
+    prefix: str = ""
+    typed: u64 = 0
+    cut: Vec<u64> = []
+    drag: ListDrag = ListDrag {}
+}
+
+priv fn explorer_scope(app: Editor) -> u64 {
+    if !app.ready || app.locked || app.switching || app.shell.file || app.shell.field != 0 ||
+       overlay_mode(app.shell) || !tool_visible(app.shell, 1) || app.docs[app.active].input.mark.is_some() {
+        return 0
+    }
+    // 4 and 5 own keyboard focus without exposing the editor's clipboard.
+    if app.shell.spaceTree.headerOp != 0 { return 5 }
+    if app.shell.spaceTree.selectedSpace != 0 { return 4 }
+    if !app.shell.files.focused { return 0 }
+    std.num.min(app.shell.files.items.len() + 1, 3u64)
+}
+
+priv fn explorer_select(mut s: Shell, id: u64, flags: u64) {
+    s.files.prefix = ""
+    clear_preview_selection(mut s)
+    let extend = (flags & 1) != 0
+    let add = (flags & 4) != 0
+    s.files.focused = true
+    s.files.locate = 0
+    s.files.lead = id
+    if extend && id != 0 && s.files.anchor != 0 {
+        let order = catalog_order(s, false)
+        let anchor = order.len()
+        let end = order.len()
+        for i in 0..order.len() {
+            let value = s.catalog.entries[order[i].index].id
+            if value == s.files.anchor { anchor = i }
+            if value == id { end = i }
+        }
+        if anchor < order.len() && end < order.len() {
+            if !add { s.files.items.clear() }
+            let lower = std.num.min(anchor, end)
+            let upper = std.num.max(anchor, end)
+            for i in lower..=upper {
+                let value = s.catalog.entries[order[i].index].id
+                if !add || !s.files.items.contains(value) { s.files.items.push(value) }
+            }
+            return
+        }
+    }
+    s.files.anchor = id
+    if !add || id == 0 { s.files.items.clear() }
+    if id != 0 { toggle_id(mut s.files.items, id) }
+    if add && !s.files.items.contains(id) {
+        s.files.lead = if s.files.items.is_empty() { 0 } else { s.files.items[s.files.items.len() - 1] }
+        s.files.anchor = s.files.lead
+    }
+}
+
+priv fn explorer_press(mut app: Editor, f: ShellFrame, e: Event) -> bool needs { GlyphMeasure } {
+    let .Some(r) = f.explorer else { return false }
+    if !within(r, e.x, e.y) { return false }
+    if f.field is .Some(field) && within(field, e.x, e.y) { return false }
+    let id = explorer_at(f, e.x, e.y)
+    if shell_hit(f, e.x, e.y) is .Some(hit) && hit.op == 136 { return false }
+    if id == 0 && (e.y < r.y + 24.0 || shell_hit(f, e.x, e.y).is_some()) { return false }
+    if !finish_active(mut app) { return true }
+    if app.shell.field != 0 { blur_field(mut app.shell); reflow(mut app) }
+    let modified = (e.b & 5) != 0
+    if !modified && id != 0 && app.shell.files.items.len() > 1 && app.shell.files.items.contains(id) {
+        app.shell.files.focused = true
+        app.shell.files.lead = id
+    } else { explorer_select(mut app.shell, id, e.b) }
+    // Blurring the inline editor can move the rows. Keep the hit from the original frame.
+    app.grip = .None
+    app.side_drag = false
+    if id != 0 && !modified && shell_hit(f, e.x, e.y) is .Some(h) {
+        begin_list_press(mut app, h, e)
+    }
+    true
+}
+
+priv fn select_all_files(mut s: Shell) {
+    let order = catalog_order(s, false)
+    s.files.items.clear()
+    for item in order { s.files.items.push(s.catalog.entries[item.index].id) }
+    if !s.files.items.is_empty() {
+        s.files.anchor = s.files.items[0]
+        s.files.lead = s.files.items[s.files.items.len() - 1]
+    }
+}

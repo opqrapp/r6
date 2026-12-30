@@ -1,0 +1,109 @@
+namespace outline
+
+priv fn row_hit(frame: ShellFrame, id: u64) -> Box {
+    for hit in frame.entries {
+        if hit.a == id { return hit.rect }
+    }
+    assert false
+    area(0.0, 0.0, 0.0, 0.0)
+}
+
+test "folder actions open inline without creating a record and preserve each original draft" {
+    let s = shell_fixture()
+    let frame = shell_frame(s, 1100.0, 740.0)
+    let row = row_hit(frame, 1)
+    let menu = explorer_menu(s, 1)
+    let new: view SidebarItem = menu[0]
+    assert new.op == 115 && new.a == 1
+    assert shell_command(mut s, new.op, new.a, 0)
+    let field = shell_frame(s, 1100.0, 740.0)
+    let .Some(bounds) = field.field else { assert false; return }
+    assert bounds.y > row.y && bounds.x > row.x && field.entries.len() == s.catalog.entries.len()
+    s.query = "새 노트"
+    blur_field(mut s)
+    assert s.drafts.len() == 1 && s.field == 0 && s.catalog.entries.len() == 4
+    assert shell_command(mut s, 115, 0, 0) && s.query.is_empty()
+    s.query = "첫 번째"
+    assert shell_command(mut s, 115, 1, 0) && s.query == "새 노트"
+    assert shell_command(mut s, 114, 0, 0)
+    assert shell_command(mut s, 115, 1, 0) && s.query.is_empty()
+    assert shell_command(mut s, 115, 0, 0) && s.query == "첫 번째"
+    assert shell_command(mut s, 117, 3, 0) && s.query == "읽을 책"
+    let rename = shell_frame(s, 1100.0, 740.0)
+    assert rename.entries.len() == 3 && rename.field.is_some()
+}
+
+test "explorer drops validate kind, ancestor chain, and target geometry" {
+    let s = shell_fixture()
+    s.catalog.entries.push(Entry { id: 5, parent: 1, kind: 2, name: "하위" })
+    let f = shell_frame(s, 1100.0, 740.0)
+    let folder = row_hit(f, 1)
+    let child = row_hit(f, 5)
+    let x = folder.x + 20.0
+    let y = folder.y + 10.0
+    assert explorer_at(f, x, y) == 1
+    assert explorer_at(f, folder.x + folder.w + 12.0, y) == 0
+    let .Some(move_doc) = explorer_drop(s, f, 3, x, y, false) else { assert false; return }
+    assert move_doc.op == 137 && move_doc.a == 3 && move_doc.b == 1
+    assert explorer_drop(s, f, 2, x, y, true).is_none()
+    let .Some(root) = explorer_drop(s, f, 4, x, 500.0, false) else { assert false; return }
+    assert root.op == 137 && root.b == 0
+    assert explorer_drop(s, f, 2, x, y, false).is_none()
+    assert explorer_drop(s, f, 4, x, y, true).is_none()
+    assert explorer_drop(s, f, 1, x, child.y + 10.0, false).is_none()
+    assert explorer_drop(s, f, 3, x, row_hit(f, 2).y + 10.0, false).is_none()
+    assert explorer_drop(s, f, 3, 0.0, 0.0, true).is_none()
+}
+
+test "only documents offer a copy or another document as a selection destination" {
+    let s = shell_fixture()
+    for id in 1..=4 {
+        let branch = 0u64
+        let copy = 0u64
+        for hit in explorer_menu(s, id) {
+            if hit.op == 183 || hit.op == 184 { assert hit.a == id; branch += 1 }
+            if hit.op == 141 { assert hit.a == id; copy += 1 }
+        }
+        assert branch == if id == 3 { 2 } else { 0 }
+        assert copy == if id == 2 || id == 3 { 1 } else { 0 }
+    }
+}
+
+test "the pinned explorer and opposite sidebar keep distinct bounds and independent scrolling" {
+    let s = shell_fixture()
+    assert shell_command(mut s, 109, 6, 0) && shell_command(mut s, 118, 7, 0)
+    assert s.pinned && s.sidebar == 6
+    for _ in 0..2 {
+        let frame = shell_frame(s, 780.0, 480.0)
+        let .Some(pin) = frame.explorer else { assert false; return }
+        let .Some(side) = frame.side else { assert false; return }
+        let page = frame.panes[0].rect
+        let left = if s.left { side } else { pin }
+        let right = if s.left { pin } else { side }
+        assert left.x + left.w == page.x && page.x + page.w == right.x
+        let target = row_hit(frame, 1)
+        assert within(pin, target.x, target.y)
+        assert explorer_drop(s, frame, 3, target.x, target.y, false).is_some()
+        assert shell_command(mut s, 118, 6, 0)
+    }
+    assert shell_command(mut s, 123, 3, 1) && s.explorer_offset == 1 && s.offset == 0
+    assert shell_command(mut s, 123, 1, 2) && s.explorer_offset == 1 && s.offset == 2
+    assert shell_command(mut s, 115, 1, 0) && s.sidebar == 6
+    let editing = shell_frame(s, 780.0, 480.0)
+    let .Some(name) = editing.field else { assert false; return }
+    let .Some(pin) = editing.explorer else { assert false; return }
+    assert within(pin, name.x, name.y) && name.x + name.w <= pin.x + pin.w
+}
+
+test "workspace transfer actions are offered for documents and folders" {
+    let s = shell_fixture()
+    for id in 1..=4 {
+        let count = 0u64
+        for hit in explorer_menu(s, id) {
+            if hit.op != 190 && hit.op != 191 { continue }
+            assert hit.a == id
+            count += 1
+        }
+        assert count == if id == 4 { 0 } else { 2 }
+    }
+}
