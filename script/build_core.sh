@@ -8,9 +8,6 @@ mkdir -p "$output"
 cd packages/outline
 export PATH="$PATH:$HOME/.blood/bin"
 if [[ "${1:-}" == --test ]]; then
-  # Blood 0.0.22's test linker cannot read the arm64e.x1 target in the macOS 27 SDK.
-  sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
-  if [[ -d "$sdk" ]]; then export SDKROOT="${SDKROOT:-$sdk}"; fi
   blood test --release
 fi
 blood build outline --release --target macos-arm64 --emit staticlib \

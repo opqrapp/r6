@@ -7,10 +7,7 @@ mode=${1:-dev}
 out=".build/desktop-blood/${mode#--}"
 export PATH="$PATH:$HOME/.blood/bin"
 "$ui/core.sh" "${1:-}"
-(cd "$ui"; blood pkg fetch --frozen)
-renderer=$(awk '/name: "ui"/ { ui=1 } ui && /hash:/ { split($0,a,":"); gsub(/"/,"",a[3]); print a[3]; exit }' "$ui/package.lock")
-[[ "$renderer" =~ ^[0-9a-f]{64}$ ]]
-mac="$ui/.blood/pkgs/$renderer/mac"
+source "$ui/renderer.sh"
 flags=(-mmacosx-version-min=15.0 -arch arm64 -fobjc-arc -std=c23 -O2 -I"$mac" -I"$out")
 objects=()
 extra=(-D R6_BLOOD_DESKTOP)
@@ -53,11 +50,13 @@ if [[ -z ${1:-} ]]; then
     {
         xcrun clang --version
         (cd -P "$(xcrun --show-sdk-path)" && pwd)
-        printf '%s\n' "${flags[@]}"
+        printf '%s\n' "$renderer" "${flags[@]}"
     } > "$out/clang.next"
     if cmp -s "$out/clang.next" "$out/clang.config"; then
         rm "$out/clang.next"
     else
+        # Clang dependency files can still refer to a retired package cache.
+        rm -f "$out"/*.d
         mv "$out/clang.next" "$out/clang.config"
     fi
     xcrun make -s -f "$ui/Native.mk" -j8 ui="$ui" mac="$mac" out="$out" flags="${flags[*]}" objects="${objects[*]}"
