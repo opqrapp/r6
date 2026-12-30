@@ -7,15 +7,24 @@ test "the preview menu shows only actions valid in the owning workspace" {
     assert doc[0].op == 666 && doc[0].b == 12 && doc[0].a == 2
     assert doc.len() == 3 && doc[2].op == 676
     let root = space_item_menu(s, Hit { op: 664, a: 12, b: 0, ..hit })
-    assert root.len() == 5 && root[0].op == 669
-    for i in 1..root.len() { assert root[i].a == 0 && root[i].b == 12 && root[i].op == 670 + i }
+    assert root.len() == 2 && root[0].op == 669
+    assert root[1].op == 672 && root[1].a == 0 && root[1].b == 12
+    let collection = space_item_menu(s, Hit { op: 665, a: 1, ..hit })
+    assert collection.len() == 5 && collection[0].op == 671 && collection[1].op == 674
+    assert collection[0].a == 1 && collection[0].b == 12 && collection[1].a == 1 && collection[1].b == 12
+    assert collection[3].op == 676 && collection[4].op == 677
     let file = space_item_menu(s, Hit { op: 667, a: 4, ..hit })
     assert file[0].op == 667 && file[1].op == 675 && file[4].op == 677
     let readonly = space_item_menu(s, Hit { b: 13, ..hit })
     assert readonly.len() == 1 && readonly[0].op == 666
     assert space_item_menu(s, Hit { op: 665, b: 13, ..hit }).is_empty()
     assert space_item_menu(s, Hit { op: 668, ..hit }).is_empty()
-    assert !valid_space_action(671, 3, 1) && !valid_space_action(675, 2, 2)
+    assert valid_space_action(672, 0, 0) && !valid_space_action(672, 1, 2)
+    for op in [671u64, 674] {
+        assert valid_space_action(op, 1, 2) && !valid_space_action(op, 0, 0) && !valid_space_action(op, 3, 1)
+    }
+    assert !valid_space_action(673, 0, 0) && !valid_space_action(673, 1, 2)
+    assert !valid_space_action(675, 2, 2)
     assert valid_space_action(675, 4, 3) && !valid_space_action(676, 0, 0)
 }
 

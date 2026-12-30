@@ -29,7 +29,14 @@ struct TransferPlan {
         self.folder = folder
         roots = [root] + including
         items = try source.transferSelection(roots)
-        if move { try source.checkTransferRemoval(items) }
+        if move {
+            try source.checkTransferRemoval(items)
+        } else {
+            let rootIDs = Set(roots.map(\.id))
+            for item in items {
+                try item.kind.validateCreation(atRoot: folder == nil && rootIDs.contains(item.id))
+            }
+        }
         links = try source.transferLinks(items)
         guard items.count + links.values.reduce(0, { $0 + $1.count }) <= 1024 else { throw SyncFailure.size }
         let entries = try target.explorerEntries()

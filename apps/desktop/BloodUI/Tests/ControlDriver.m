@@ -178,9 +178,12 @@ static void entryActions(uint64_t app) {
     assert(hg_query(app,9) == doc && hg_query(app,23) == tab);
 }
 
-static void spaceTreeChecks(uint64_t app) {
+static uint64_t spaceTreeChecks(uint64_t app) {
     uint64_t document = hg_query(app, 9), tab = hg_query(app, 23);
     assert(document && findPart(app,100,document));
+    assert(!hg_action(app,115,0,0,0,0,0,0,NULL,0));
+    assert(!hg_action(app,115,0,1,0,0,0,0,NULL,0));
+    assert(!hg_query(app,13) && hg_query(app,9) == document && hg_query(app,23) == tab);
     for (NSInteger op = 713; op <= 716; ++op) assert(!findPart(app,op,-1));
     clickPart(app,664,0);
     assert(!findPart(app,100,document) && hg_query(app,23) == tab);
@@ -194,6 +197,7 @@ static void spaceTreeChecks(uint64_t app) {
     NSInteger folder = [findPart(app,111,-1)[@"a"] integerValue];
     assert(folder > 0);
     assert(!findPart(app,595,0));
+    assert(!hg_action(app,116,(uint64_t)folder,1,0,0,0,0,NULL,0) && !hg_query(app,13));
     clickPart(app,100,document);
     assert(![findPart(app,111,folder)[@"selected"] boolValue]);
     clickPart(app,115,folder);
@@ -226,14 +230,15 @@ static void spaceTreeChecks(uint64_t app) {
     assert(!hg_query(app,13) && hg_query(app,23) == tab && hg_query(app,9) == document);
     clickPart(app,109,3);
     assert(findPart(app,100,document) && hg_query(app,9) == document);
+    return (uint64_t)folder;
 }
 
-void test_control_events(uint64_t app) {
+uint64_t test_control_events(uint64_t app) {
     galleryChecks(app);
     modalChecks(app);
     paneMenuChecks(app);
     entryActions(app);
-    spaceTreeChecks(app);
+    uint64_t collection = spaceTreeChecks(app);
     NSDictionary *tab = findPart(app,126,(NSInteger)hg_query(app,23));
     assert(tab && hg_title_drag(app, 89, 20) && !hg_title_drag(app, [tab[@"x"] doubleValue] + 12, 20));
     assert(!hg_title_drag(app, 89, 40));
@@ -267,4 +272,5 @@ void test_control_events(uint64_t app) {
     assert(hg_action(app,2,1,0,UINT64_MAX,0,0,0,(const uint8_t *)"ㅎ",3));
     assert(!command(app,1) && !hg_query(app,73));
     assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
+    return collection;
 }

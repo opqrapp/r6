@@ -30,7 +30,6 @@ priv fn palette_actions() -> Vec<PanelRow> {
         PanelRow { title: "키보드 단축키 보기…", op: 130 },
         PanelRow { title: "열기…", op: 631 },
         PanelRow { title: "새 컬렉션…", op: 116 },
-        PanelRow { title: "파일 추가…", op: 144 },
         PanelRow { title: "문서 가져오기…", op: 142 },
         PanelRow { title: "파일 첨부…", op: 186 },
         PanelRow { title: "이미지로 붙여넣기", op: 622 },
@@ -172,6 +171,8 @@ priv fn palette_matches(s: Shell) -> Vec<PanelRow> {
     let .Some(first) = actions.try_remove(0) else { return prefix }
     if (try actions.insert(3, move first)) is .Err(_) { return prefix }
     for row in move actions {
+        if (row.op == 115 || row.op == 142) && !s.file && !can_create_entry(s, 115, import_folder(s)) { continue }
+        if row.op == 116 && !can_create_entry(s, 116, 0) { continue }
         if row.op == 113 || (row.op == 621 && !s.palette.image) || (row.op == 148 && !s.palette.link) { continue }
         if row.op == 622 && (!s.palette.attach || !s.palette.paste) { continue }
         if row.op == 186 && !s.palette.attach { continue }

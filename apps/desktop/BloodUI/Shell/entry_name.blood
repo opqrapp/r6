@@ -8,12 +8,21 @@ priv fn editing_name(s: Shell) -> bool {
 // explorer has an explicit root menu, even while a nested document is open.
 priv fn name_target(s: Shell, op: u64, id: u64, explicit: u64) -> u64 {
     if id != 0 || explicit != 0 { return id }
-    if op == 115 || op == 116 { return import_folder(s) }
+    if op == 115 { return import_folder(s) }
     if op == 117 {
         if s.files.focused && s.files.lead != 0 { return s.files.lead }
         return s.catalog.selected
     }
     id
+}
+
+priv fn can_create_entry(s: Shell, op: u64, parent: u64) -> bool {
+    if !s.catalog.spaces.is_empty() && !can_organize_space(s, s.catalog.activeSpace) { return false }
+    if op == 116 { return parent == 0 }
+    if op != 115 || parent == 0 { return false }
+    let .Some(i) = entry_index(s.catalog, parent) else { return false }
+    let entry: view Entry = s.catalog.entries[i]
+    entry.kind == 2 && entry.parent != u64.MAX
 }
 
 priv fn name_action(mut f: ShellFrame, r: Box, save: bool, enabled: bool) {

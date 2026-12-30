@@ -17,6 +17,7 @@ struct DesktopClipboard {
         let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })
         for item in items {
             let source = item.entry
+            if !move { try source.kind.validateCreation(atRoot: parent == nil) }
             guard let now = byID[source.id], now.kind == source.kind, now.visibility == source.visibility,
                   now.assetID == source.assetID, !move || (now.name == source.name && now.parent == source.parent)
             else { throw WorkspaceIssue("원본 항목이 바뀌었습니다. 다시 선택해 주세요.") }

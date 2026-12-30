@@ -22,15 +22,28 @@ test "folder actions open inline without creating a record and preserve each ori
     s.query = "새 노트"
     blur_field(mut s)
     assert s.drafts.len() == 1 && s.field == 0 && s.catalog.entries.len() == 4
-    assert shell_command(mut s, 115, 0, 0) && s.query.is_empty()
+    assert shell_command(mut s, 116, 0, 0) && s.query.is_empty()
     s.query = "첫 번째"
     assert shell_command(mut s, 115, 1, 0) && s.query == "새 노트"
     assert shell_command(mut s, 114, 0, 0)
     assert shell_command(mut s, 115, 1, 0) && s.query.is_empty()
-    assert shell_command(mut s, 115, 0, 0) && s.query == "첫 번째"
+    assert shell_command(mut s, 116, 0, 0) && s.query == "첫 번째"
     assert shell_command(mut s, 117, 3, 0) && s.query == "읽을 책"
     let rename = shell_frame(s, 1100.0, 740.0)
     assert rename.entries.len() == 4 && rename.field.is_some()
+}
+
+test "workspace and collection menus have scoped creation and import actions" {
+    let s = shell_fixture()
+    let root = explorer_menu(s, 0)
+    assert root.len() == 3 && root[0].op == 116 && root[0].a == 0 && root[0].b == 1
+    assert root[2].op == 27
+    let collection = explorer_menu(s, 1)
+    assert collection[0].op == 115 && collection[0].a == 1 && collection[0].b == 1
+    assert collection[1].op == 142 && collection[1].a == 1
+    for item in collection { assert item.op != 116 && item.op != 144 }
+    let file = explorer_menu(s, 4)
+    assert file[0].op == 149 && file[1].op == 626
 }
 
 test "explorer drops validate kind, ancestor chain, and target geometry" {

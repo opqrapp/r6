@@ -71,7 +71,7 @@ priv fn show_tab_choices(mut s: Shell, writable: bool) -> bool {
         let title = menu_entry_path(s, entry, folders)
         rows.push(PaneItem { title, icon: "doc.text", leaf: entry.name.clone(), op: 605, a: entry.id })
     }
-    if writable {
+    if writable && can_create_entry(s, 115, import_folder(s)) {
         let divider = !rows.is_empty()
         rows.push(PaneItem { title: "새 문서…", icon: "plus", op: 115, divider })
     }

@@ -41,7 +41,8 @@ extension ServiceChecks {
         tabs.editing.removeAll()
         let roots = try DesktopSpaceDrop.roots(captured, store: source, tabs: tabs)
         try check(roots == [folder, other])
-        try checkDragReceipt(source, roots: roots)
+        try check((try? TransferPlan(source: source, target: fixture, root: other, move: false)) == nil)
+        try checkDragReceipt(source, roots: [child, other])
         try source.update(child.id, name: "바뀐 이름", parent: folder.id)
         try check((try? DesktopSpaceDrop.resolve(captured, in: source)) == nil)
         cache.reset(keepingIDs: true)
@@ -103,7 +104,7 @@ extension ServiceChecks {
         try cache.finish(key, job: cache.begin(key), entries: target.entries(), service: service)
         let result = try transferred.map { try cache.captured($0, space: space, window: 0) }
         try check(result.map(\.name) == roots.map(\.name) && result.allSatisfy { $0.parent == folder.id })
-        try check(source.entries().count == 3 && target.entries().count == 5)
+        try check(source.entries().count == 3 && target.entries().count == 4)
     }
 
     private func checkSpaceAccess() throws {

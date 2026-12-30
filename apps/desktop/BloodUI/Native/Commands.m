@@ -11,6 +11,8 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
     HGMultiplePanes = 1 << 4,
     HGMultipleTabs = 1 << 5,
     HGBranchPinned = 1 << 6,
+    HGNewDocument = 1 << 7,
+    HGNewCollection = 1 << 8,
 };
 
 @implementation HGInputView (Commands)
@@ -157,7 +159,7 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
     if (item.action == @selector(openFindExample:)) return dp_find_example_available() && hg_query(self.handle, HGReady) == 1;
     if (dp_find_example_active()) {
         if (item.action == @selector(chooseOutline:) || item.tag == 250) return NO;
-        if (item.action == @selector(performCommand:) && [@[@142,@143,@144,@145,@186,@629] containsObject:@(item.tag)])
+        if (item.action == @selector(performCommand:) && [@[@142,@143,@145,@186,@629] containsObject:@(item.tag)])
             return NO;
     }
 #endif
@@ -176,11 +178,13 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
         if (item.tag == 622) return [self canPastePicture:NSPasteboard.generalPasteboard];
         if (item.tag == 621) return hg_query(self.handle, 33) == 1;
         if (item.tag == 187 && hg_query(self.handle, 35)) return NO;
-        if (item.tag == 629 || item.tag == 115) return YES;
+        if (item.tag == 629 || (item.tag == 115 && hg_query(self.handle, 20))) return YES;
         if (hg_query(self.handle, 20) && item.tag >= 100 &&
             ![@[@101,@118,@140,@141,@143,@147,@148,@153,@187,@590,@591,@592,@593,@599] containsObject:@(item.tag)]) return NO;
         uint64_t option = [item.representedObject unsignedLongLongValue];
         switch (item.tag) {
+            case 115: case 142: return (hg_query(self.handle, 84) & HGNewDocument) != 0;
+            case 116: return (hg_query(self.handle, 84) & HGNewCollection) != 0;
             case 250: return (hg_query(self.handle, 84) & HGAccountPresent) != 0;
             case 594:
                 item.title = hg_query(self.handle, 84) & HGSidebarVisible ? @"사이드바 가리기" : @"사이드바 보기";

@@ -320,12 +320,11 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
             start_prompt(mut app.shell, 141, source, "사본 이름", "$name 사본")
             true
         }
-        142 | 144 => {
-            if text.is_empty() {
-                let folder = if a != 0 { a } else { import_folder(app.shell) }
-                return set_effect(mut app, op, std.text.show(folder))
-            }
-            let added = catalog_change(mut app, if op == 142 { 12 } else { 9 }, 0, a, text)
+        142 => {
+            let folder = if text.is_empty() && a == 0 { import_folder(app.shell) } else { a }
+            if !can_create_entry(app.shell, 115, folder) { return false }
+            if text.is_empty() { return set_effect(mut app, op, std.text.show(folder)) }
+            let added = catalog_change(mut app, 12, 0, folder, text)
             if added { reveal_parent(mut app.shell, a) }
             added
         }

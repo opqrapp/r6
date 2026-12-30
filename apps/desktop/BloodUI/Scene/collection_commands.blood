@@ -3,14 +3,7 @@ namespace outline
 priv fn create_numbered_document(mut app: Editor, parent: u64) -> bool needs { Store } {
     if !app.ready || !app.writable || app.locked || app.switching || app.panel_pending ||
        app.shell.file || overlay_mode(app.shell) { return false }
-    if !app.shell.catalog.spaces.is_empty() && !can_organize_space(app.shell, app.shell.catalog.activeSpace) {
-        return false
-    }
-    if parent != 0 {
-        let .Some(i) = entry_index(app.shell.catalog, parent) else { return false }
-        let entry: view Entry = app.shell.catalog.entries[i]
-        if entry.kind != 2 || entry.parent == u64.MAX { return false }
-    }
+    if !can_create_entry(app.shell, 115, parent) { return false }
     if !catalog_change(mut app, 4, parent, parent, "") { return false }
     if app.shell.field != 0 { blur_field(mut app.shell) }
     release_file_focus(mut app.shell)

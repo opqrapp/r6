@@ -129,7 +129,7 @@ test "loading rows accept drops, empty workspaces stay compact and only failed p
 test "a root draft and a rename are temporary rows even in a collapsed workspace" {
     let s = tree_shell_fixture()
     assert toggle_space(mut s, 11)
-    assert show_field(mut s, 115, 0)
+    assert show_field(mut s, 116, 0)
     let f = shell_frame(s, 1100.0, 740.0)
     let header = tree_row(f, 664, 11)
     let .Some(field) = f.field else { assert false; return }

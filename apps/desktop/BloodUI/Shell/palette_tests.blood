@@ -9,10 +9,12 @@ test "the command palette filters image and link actions using the originating e
     app.shell.palette = palette_context(app)
     assert app.shell.palette.attach && !app.shell.palette.link && !app.shell.palette.image
     let rows = palette_matches(app.shell)
-    assert rows.len() >= 9 && rows[7].op == 186 && rows[8].op == 150
+    assert rows.len() >= 8 && rows[6].op == 186 && rows[7].op == 150
     for row in rows { assert row.op != 113 && row.op != 621 && row.op != 622 && row.op != 148 }
     app.shell.palette.paste = true
-    assert palette_matches(app.shell)[8].op == 622
+    assert palette_matches(app.shell)[7].op == 622
+    explorer_select(mut app.shell, 3, 0)
+    for row in palette_matches(app.shell) { assert row.op != 115 && row.op != 142 && row.op != 144 }
     app.shell.query = "분할"
     let matches = palette_matches(app.shell)
     assert matches.len() == 4

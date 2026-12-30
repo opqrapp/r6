@@ -2,7 +2,7 @@ namespace outline
 
 test "name commands use the selection or an explicit root without changing the catalog" {
     let s = shell_fixture()
-    assert name_target(s, 115, 0, 0) == 1 && name_target(s, 116, 0, 0) == 1
+    assert name_target(s, 115, 0, 0) == 1 && name_target(s, 116, 0, 0) == 0
     assert name_target(s, 115, 0, 1) == 0 && name_target(s, 116, 0, 1) == 0
     assert name_target(s, 117, 0, 0) == 2
     s.catalog.entries.push(Entry { id: 5, parent: 1, kind: 2, name: "하위" })
@@ -51,7 +51,9 @@ test "save control is scoped to the selected document and disables read-only inp
 
 test "the compact tree scrolls the entire inline error into view with its parent" {
     let s = shell_fixture()
-    assert show_field(mut s, 116, 1)
+    assert !show_field(mut s, 116, 1)
+    assert !show_field(mut s, 115, 0)
+    assert show_field(mut s, 115, 1)
     s.name_error = "이미 사용 중인 이름입니다."
     let r = area(0.0, 32.0, 180.0, 80.0)
     let frame = ShellFrame {}
