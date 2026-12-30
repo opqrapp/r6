@@ -1,0 +1,153 @@
+namespace outline
+
+// Keep only navigation state. Closing a tab must release its document,
+// attachment buffers and undo chain when no other view still needs them.
+priv struct ClosedTab {
+    tab: Tab
+    pane: u64
+    index: u64
+    shared: bool
+    zoom: bool
+    hide: bool
+    location: Option<PaneLocation>
+    parent: Option<PaneSplit> = .None
+    siblings: Vec<u64> = []
+}
+
+priv fn matching_views(s: Shell, document: u64) -> u64 {
+    let count = 0u64
+    for pane in s.panes {
+        for tab in pane.tabs { if tab.document == document { count += 1 } }
+    }
+    count
+}
+
+priv fn closed_tab_record(app: Editor, id: u64) -> Option<ClosedTab> {
+    let (i, j) = tab_location(app.shell, id)?
+    let tab = app.shell.panes[i].tabs[j]
+    let entry = entry_index(app.shell.catalog, tab.document)?
+    if app.shell.catalog.entries[entry].draft { return .None }
+    let count = matching_views(app.shell, tab.document)
+    for window in app.windows { count += matching_views(window.shell, tab.document) }
+    let hide = false
+    if app.view_tab == id && app.active > 0 { hide = app.docs[app.active].input.saved.hide_completed }
+    else {
+        for state in app.views {
+            if state.tab == id { hide = state.hide_completed; break }
+        }
+    }
+    let pane = app.shell.panes[i].id
+    let record = ClosedTab {
+        tab, pane, index: j, shared: count > 1, zoom: app.shell.zoom && app.shell.active == pane,
+        hide, location: tab_location_record(app, id, 0, tab.document)
+    }
+    for cut in app.shell.splits {
+        if cut.first != pane && cut.last != pane { continue }
+        record.parent = .Some(cut)
+        let stack: Vec<u64> = [if cut.first == pane { cut.last } else { cut.first }]
+        while !stack.is_empty() {
+            let .Some(node) = stack.try_pop() else { break }
+            if cut_for(app.shell, node) is .Some(pair) { stack.push(pair.last); stack.push(pair.first) }
+            else { record.siblings.push(node) }
+        }
+        break
+    }
+    .Some(move record)
+}
+
+priv fn closing_tab_id(app: Editor, op: u64, target: u64) -> u64 {
+    if op == 105 && target != 0 {
+        let .Some(i) = pane_index(app.shell, target) else { return 0 }
+        app.shell.panes[i].tab
+    } else if op == 101 && target != 0 { target } else { current_tab(app.shell) }
+}
+
+priv fn close_workspace_tab(mut app: Editor, op: u64, target: u64) -> bool {
+    let id = closing_tab_id(app, op, target)
+    let .Some((i, j)) = tab_location(app.shell, id) else { return false }
+    if tab_count(app.shell) == 1 { return set_effect(mut app, 101, "") }
+    let document = app.shell.panes[i].tabs[j].document
+    let record = closed_tab_record(app, id)
+    if !close_tab(mut app.shell, id) { return false }
+    if record is .Some(closed) {
+        if app.shell.closed_tabs.len() == 12 { let _ = app.shell.closed_tabs.try_remove(0) }
+        app.shell.closed_tabs.push(move closed)
+    } else if app.shell.closed.contains(document) {
+        toggle_id(mut app.shell.closed, document)
+    }
+    true
+}
+
+priv fn revive_divider(mut s: Shell, closed: ClosedTab, bounds: Box) -> bool {
+    let .Some(cut) = closed.parent else { return false }
+    if s.panes.len() >= 64 || cut_for(s, cut.id).is_some() { return false }
+    let before = cut.first == closed.pane
+    let sibling = if before { cut.last } else { cut.first }
+    if pane_index(s, sibling).is_none() && cut_for(s, sibling).is_none() {
+        let found: Option<u64> = for id in closed.siblings {
+            if pane_index(s, id).is_some() { break .Some(id) }
+        } else { .None }
+        let .Some(id) = found else { return false }
+        sibling = id
+    }
+    if before { cut.last = sibling } else { cut.first = sibling }
+    replace_child(mut s, sibling, cut.id)
+    s.splits.push(cut)
+    s.panes.push(Pane { id: closed.pane, tabs: [closed.tab], tab: closed.tab.id, document: closed.tab.document })
+    if split_geometry(s, bounds).len() == 1 {
+        let removed = close_pane(mut s, closed.pane)
+        assert removed
+        return false
+    }
+    order_panes(mut s)
+    let focused = focus_pane(mut s, closed.pane)
+    assert focused
+    s.zoom = closed.zoom
+    true
+}
+
+priv fn revive_tab(mut s: Shell, closed: ClosedTab, bounds: Box) -> bool {
+    if tab_count(s) >= 128 || tab_location(s, closed.tab.id).is_some() { return false }
+    if pane_index(s, closed.pane) is .Some(i) {
+        let before = if closed.index < s.panes[i].tabs.len() { s.panes[i].tabs[closed.index].id } else { 0u64 }
+        return receive_tab(mut s, closed.tab, closed.pane, before)
+    }
+    if revive_divider(mut s, closed, bounds) { return true }
+    let active = s.active
+    receive_tab(mut s, closed.tab, active, 0)
+}
+
+priv fn reopen_tab(mut app: Editor) -> bool needs { Store } {
+    while !app.shell.closed_tabs.is_empty() {
+        let last = app.shell.closed_tabs.len() - 1
+        let closed = app.shell.closed_tabs[last].clone()
+        let doc = closed.tab.document
+        if entry_index(app.shell.catalog, doc).is_none() {
+            let _ = app.shell.closed_tabs.try_pop()
+            continue
+        }
+        if !save_all(mut app) { return false }
+        blur_field(mut app.shell)
+        if !closed.shared && local_tab(app.shell, doc) != 0 {
+            let existing = local_tab(app.shell, doc)
+            let _ = app.shell.closed_tabs.try_pop()
+            return select_tab(mut app.shell, existing)
+        }
+        if all_tabs(app) >= 128 || !load_buffer(mut app, doc, false) { return false }
+        let bounds = pane_bounds(app.shell, app.width, app.height)
+        if !revive_tab(mut app.shell, closed, bounds) { return false }
+        let _ = app.shell.closed_tabs.try_pop()
+        if app.shell.closed.contains(doc) { toggle_id(mut app.shell.closed, doc) }
+        for j in 0..app.views.len() {
+            if app.views[j].tab == closed.tab.id { let _ = app.views.try_remove(j); break }
+        }
+        if closed.location is .Some(record) && buffer_index(app, doc) is .Some(index) &&
+           pane_view_record(app.docs[index].input.saved.tree, doc, closed.hide, record) is .Some(state) {
+            if app.views.len() >= 128 { let _ = app.views.try_remove(0) }
+            app.views.push(move state)
+        }
+        return true
+    }
+    let .Some(row) = reopen_action(app.shell) else { return false }
+    shell_action(mut app, 100, row.a, 0)
+}

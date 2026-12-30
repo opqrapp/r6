@@ -1,0 +1,114 @@
+namespace outline
+
+test "detached tabs keep distinct IDs and restore into the primary window" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    let first = current_tab(app.shell)
+    assert shell_command(mut app.shell, 100, 3, 0)
+    let second = current_tab(app.shell)
+    let window = create_window(mut app)
+    assert window != 0 && window != second && first != second
+    assert !move_between_windows(mut app, second, window, 999, 0)
+    assert move_between_windows(mut app, second, window, 0, 0)
+    assert current_tab(app.shell) == first && all_tabs(app) == 2
+    app.shell.panes[0].preview = first
+    let (opened, archive) = archive_windows(app)
+    let restored = shell_fixture()
+    let .Some(snapshot) = archive else { assert false; return }
+    assert restore_panes(mut restored, opened, snapshot)
+    assert restored.panes.len() == 2 && restored.splits.len() == 1
+    assert !restored.splits[0].down && restored.splits[0].ratio == 0.5
+    assert restored.panes[0].preview == first
+    assert tab_count(restored) == 2 && current_tab(restored) == first
+    assert select_tab(mut restored, second) && restored.catalog.selected == 3
+}
+
+test "dragging a tab to an edge splits the group without duplicating the document" {
+    let s = shell_fixture()
+    let first = current_tab(s)
+    assert shell_command(mut s, 100, 3, 0)
+    let second = current_tab(s)
+    let r = pane_bounds(s, 900.0, 740.0)
+    let (target, before, edge) = drop_target(s, 900.0, 740.0, r.x + 1.0, r.y + 240.0)
+    assert target == s.active && before == 0 && edge == 2
+    let .Some(plan) = tab_plan(s, 900.0, 740.0, second, false, r.x + 1.0, r.y + 240.0) else { assert false; return }
+    assert split_dragged_tab(mut s, second, plan)
+    assert tab_count(s) == 2 && s.panes.len() == 2 && current_tab(s) == second
+    assert tab_location(s, first).is_some()
+    assert swap_panes(mut s, 0, 1)
+    assert select_tab(mut s, first) && s.catalog.selected == 2
+}
+
+test "split view folds and breadcrumbs follow their own tab selection" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.ready = true
+        app.shell = shell_fixture()
+        let demo = sample("", "", [
+            Row { id: 1, depth: 0, text: "회의" },
+            Row { id: 2, depth: 1, text: "오늘" },
+            Row { id: 3, depth: 2, text: "논의 내용" },
+            Row { id: 4, depth: 0, text: "이후" }
+        ], caret_at(3), [])
+        app.docs.push(Buffer { id: 2, input: move demo.input })
+        app.width = 1200.0
+        app.height = 700.0
+        reflow(mut app)
+        assert split_pane(mut app.shell, 0)
+        reflow(mut app)
+        assert focus_selection(mut app.docs[1].input, 0)
+        reflow(mut app)
+        assert app.shell.path.len() == 2 && app.shell.path[0].a == 2
+        assert app.others.len() == 1 && app.others[0].layout.lines.len() == 4
+        assert app.layout.lines.len() == 2
+        let active = current_tab(app.shell)
+        assert focus_pane(mut app.shell, 1)
+        reflow(mut app)
+        assert app.shell.path.is_empty() && app.layout.lines.len() == 4
+        assert app.others[0].layout.lines.len() == 2
+        assert select_tab(mut app.shell, active)
+        reflow(mut app)
+        assert navigate_path(mut app, 1)
+        reflow(mut app)
+        assert app.shell.path.len() == 1 && app.layout.lines.len() == 3
+        assert navigate_path(mut app, 0)
+        reflow(mut app)
+        assert app.layout.lines.len() == 4 && app.shell.path.is_empty()
+    }
+}
+
+test "workspace restoration excludes other packages while retaining their live panes" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    assert split_pane(mut app.shell, 0)
+    assert shell_command(mut app.shell, 100, 3, 0)
+    app.shell.catalog.entries[2].parent = u64.MAX
+    assert other_space(app.shell, 3)
+    assert local_tab(app.shell, 3) != 0
+    let (opened, archive) = archive_windows(app)
+    let .Some(snapshot) = archive else { assert false; return }
+    let restored = shell_fixture()
+    assert restore_panes(mut restored, opened, snapshot)
+    assert local_tab(restored, 3) == 0 && restored.panes.len() == 2
+    assert tab_count(app.shell) == 3 && app.shell.catalog.selected == 3
+}
+
+test "workspace removal closes only saved tabs from the removed package" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    let first = current_tab(app.shell)
+    assert shell_command(mut app.shell, 100, 3, 0)
+    let second = current_tab(app.shell)
+    let window = create_window(mut app)
+    assert move_between_windows(mut app, second, window, 0, 0)
+    app.shell.catalog.entries[2].id = 7
+    assert missing_tabs(app, app.shell).is_empty()
+    let demo = sample("", "", [Row { id: 1, depth: 0, text: "저장 전" }], caret_at(1), [])
+    app.docs.push(Buffer { id: 3, input: move demo.input })
+    app.docs[1].input.version = 1
+    assert missing_tabs(app, app.windows[0].shell).is_empty()
+    app.docs[1].saved = 1
+    let removed = missing_tabs(app, app.windows[0].shell)
+    assert removed.len() == 1 && removed[0] == second
+    assert current_tab(app.shell) == first
+}

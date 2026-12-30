@@ -1,0 +1,73 @@
+namespace outline
+
+test "reopening a shared tab restores its former divider, zoom and independent view" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    app.docs.push(Buffer { id: 2, input: location_example() })
+    assert split_pane(mut app.shell, 2)
+    let pane = app.shell.active
+    let cut = app.shell.root
+    let tab = current_tab(app.shell)
+    assert resize_split(mut app.shell, cut, 380)
+    app.shell.zoom = true
+    app.active = 1
+    app.view_tab = tab
+    app.scroll = 42.0
+    assert close_workspace_tab(mut app, 101, tab)
+    assert app.shell.panes.len() == 1 && !app.shell.zoom
+    assert app.shell.closed_tabs.len() == 1 && app.shell.closed_tabs[0].shared
+    let record = app.shell.closed_tabs[0].clone()
+    let .Some(anchor) = record.location else { assert false; return }
+    assert anchor.offset == 42.0 && anchor.caret == 3
+    let narrow = app.shell.clone()
+    assert revive_tab(mut narrow, record, area(0.0, 0.0, 400.0, 500.0))
+    assert narrow.panes.len() == 1 && current_tab(narrow) == tab && tab_count(narrow) == 2
+    assert revive_tab(mut app.shell, record, area(0.0, 0.0, 1200.0, 650.0))
+    assert app.shell.panes[0].id == pane && app.shell.root == cut && app.shell.zoom
+    assert app.shell.splits[0].ratio == 0.38 && current_tab(app.shell) == tab
+}
+
+test "reopening a middle tab keeps its index, and close pane only closes its selected tab" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    let first = current_tab(app.shell)
+    assert open_tab(mut app.shell, 3, 1, false)
+    let middle = current_tab(app.shell)
+    assert open_tab(mut app.shell, 2, 1, true)
+    let last = current_tab(app.shell)
+    assert select_tab(mut app.shell, middle)
+    assert close_workspace_tab(mut app, 105, 1)
+    assert current_tab(app.shell) == last && tab_count(app.shell) == 2
+    let record = app.shell.closed_tabs[0].clone()
+    assert revive_tab(mut app.shell, record, area(0.0, 0.0, 900.0, 650.0))
+    assert current_tab(app.shell) == middle && app.shell.panes[0].tabs[0].id == first
+    assert app.shell.panes[0].tabs[1].id == middle && app.shell.panes[0].tabs[2].id == last
+}
+
+test "the final tab closes through the window delegate and draft tabs stay out of history" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    assert open_tab(mut app.shell, 3, 1, false)
+    app.shell.catalog.entries[2].draft = true
+    assert close_workspace_tab(mut app, 101, 0)
+    assert app.shell.closed.is_empty() && app.shell.closed_tabs.is_empty()
+    assert !close_workspace_tab(mut app, 101, 999)
+    assert app.effect == 0
+    assert close_workspace_tab(mut app, 101, 0)
+    assert app.effect == 101 && tab_count(app.shell) == 1
+}
+
+test "moving and replacing a preview preserves its strip slot and the selected background tab" {
+    let s = shell_fixture()
+    let first = current_tab(s)
+    assert open_tab(mut s, 3, 1, false)
+    let previous = current_tab(s)
+    s.panes[0].preview = previous
+    assert select_tab(mut s, first)
+    assert move_tab(mut s, previous, first)
+    assert s.panes[0].preview == previous && current_tab(s) == first
+    assert replace_preview(mut s, previous, 2)
+    assert s.panes[0].tabs[0].id == current_tab(s) && s.panes[0].tabs[1].id == first
+    assert current_tab(s) != previous && s.panes[0].preview == current_tab(s)
+    assert !replace_preview(mut s, previous, 3)
+}

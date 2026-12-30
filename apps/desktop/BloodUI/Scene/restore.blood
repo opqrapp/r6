@@ -1,0 +1,93 @@
+namespace outline
+
+priv fn resume_panes(mut app: Editor, opened: Vec<u64>, snapshot: PaneArchive) needs { Store } {
+    if opened.is_empty() || opened.len() > 128 { return }
+    for id in opened {
+        if id == 0 { continue }
+        if entry_index(app.shell.catalog, id).is_none() || !load_buffer(mut app, id, false) { return }
+    }
+    if !restore_panes(mut app.shell, opened, snapshot) { return }
+    restore_locations(mut app, opened, snapshot)
+    restore_parked_tabs(mut app, snapshot)
+}
+
+priv fn refresh_names(mut app: Editor) {
+    for i in 1..app.docs.len() {
+        for j in 0..app.docs[i].tokens.len() {
+            let target = app.docs[i].tokens[j].target
+            if target == 0 { continue }
+            let name = document_name(app.shell, target)
+            if !name.is_empty() { app.docs[i].tokens[j].name = move name }
+        }
+    }
+}
+
+priv fn missing_tabs(app: Editor, s: Shell) -> Vec<u64> {
+    let closed = Vec.new<u64>()
+    for pane in s.panes {
+        for tab in pane.tabs {
+            if entry_index(app.shell.catalog, tab.document).is_some() { continue }
+            if buffer_index(app, tab.document) is .Some(i) &&
+               (pending(app.docs[i]) || app.docs[i].input.mark.is_some()) { continue }
+            closed.push(tab.id)
+        }
+    }
+    closed
+}
+
+priv fn prune_missing(mut app: Editor) needs { Store } {
+    let closed = missing_tabs(app, app.shell)
+    let changed = !closed.is_empty()
+    for id in closed { let _ = close_tab(mut app.shell, id) }
+    for i in 0..app.windows.len() {
+        let tabs = missing_tabs(app, app.windows[i].shell)
+        for id in tabs {
+            let _ = close_tab(mut app.windows[i].shell, id)
+            changed = true
+        }
+    }
+    if changed { collect_documents(mut app) }
+}
+
+// The caller has confirmed discarding this document only. Keep the previous
+// buffer and its undo history until a complete replacement has been decoded.
+priv fn recover_document(mut app: Editor, id: u64) -> bool needs { Store } {
+    let .Some(i) = buffer_index(app, id) else { return false }
+    if i == 0 { return false }
+    if entry_index(app.shell.catalog, id).is_none() {
+        app.docs[i].saved = app.docs[i].input.version
+        prune_missing(mut app)
+        return true
+    }
+    let (ok, data) = request(if app.shell.file { 38 } else { 17 }, id, 0, "")
+    if !ok { app.shell.message = move data; return false }
+    let .Some(input) = document_input(data) else { return false }
+    let tokens = if app.shell.file { [] } else { document_tokens(id) }
+    app.docs[i] = Buffer { id, input, tokens }
+    app.shell.message = "저장된 버전을 다시 읽었습니다."
+    true
+}
+
+priv fn current_row(app: Editor) -> u64 {
+    let .Some(i) = selected_index(app) else { return 0 }
+    let at = app.docs[i].input.saved.selection.span.start
+    let row = line_at(app.docs[i].input.base, at)
+    app.docs[i].input.base.lines[row].id
+}
+
+priv fn jump_to_row(mut s: Input, id: u64) {
+    let .Some(index) = row_index(s.saved.tree, id) else { return }
+    if s.saved.hide_completed && (s.saved.tree.rows[index].style == 10 ||
+       completed_ancestor(s.saved.tree.rows, index)) { let _ = set_completed_filter(mut s, false) }
+    s.focus_trail.clear()
+    s.saved.focus = 0
+    reveal_ancestors(mut s.saved, index)
+    refresh_folds(mut s, 0)
+    for line in s.base.lines {
+        if line.id == id {
+            let start = line.start
+            let _ = move_input(mut s, start, 0)
+            return
+        }
+    }
+}

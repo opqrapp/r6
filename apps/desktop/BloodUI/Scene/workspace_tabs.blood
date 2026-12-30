@@ -1,0 +1,89 @@
+namespace outline
+
+priv fn request_recovery(mut app: Editor, path: str) -> bool needs { Store } {
+    if app.panel_pending || app.shell.field != 0 || app.switching {
+        app.shell.message = "진행 중인 작업을 마친 후 다시 시도하세요."
+        return false
+    }
+    if path.is_empty() {
+        let (ok, folder) = request(643, 0, 0, "")
+        if !ok { app.shell.message = move folder; return false }
+        return set_effect(mut app, 145, folder)
+    }
+    if !app.shell.catalog.synced || !path.starts_with("/") { return false }
+    app.shell.sidebar = 10
+    return panel_action(mut app, 145, 0, path)
+}
+
+// Inactive packages contribute only their live tab titles to the catalog.
+// Their sentinel parent is never an explorer directory or a writable target.
+priv fn other_space(s: Shell, id: u64) -> bool {
+    let .Some(i) = entry_index(s.catalog, id) else { return false }
+    s.catalog.entries[i].parent == u64.MAX
+}
+
+priv fn adopt_space(mut app: Editor, catalog: Catalog) needs { Store } {
+    let selected = app.shell.catalog.selected
+    reset_previews(mut app, catalog)
+    app.shell.catalog = catalog.clone()
+    reveal_active_space(mut app.shell)
+    app.shell.catalog.selected = selected
+    app.shell.files = ExplorerSelection {}
+    reset_find_space(mut app.shell)
+    app.shell.results.clear()
+    app.shell.rows.clear()
+    app.shell.inbox.clear()
+    app.shell.organizations.clear()
+    app.shell.offset = 0
+    app.shell.explorer_offset = 0
+    app.shell.sidebar = 1
+    app.shell.message = ""
+    app.panel_pending = false
+    app.switching = false
+    prune_missing(mut app)
+    let (ok, data) = request(13, 0, 0, "")
+    app.writable = false
+    if ok && (try std.json.decode<State>(data)) is .Ok(info) {
+        app.writable = info.writable
+        for id in info.stale {
+            if buffer_index(app, id).is_some() { let _ = load_buffer(mut app, id, true) }
+        }
+    }
+}
+
+priv fn follow_tab_store(mut app: Editor) -> bool needs { Store } {
+    let id = app.shell.catalog.selected
+    if app.shell.file || id == 0 || !other_space(app.shell, id) { return true }
+    if app.switching || !save_all(mut app) { return false }
+    preferences(mut app, true)
+    let (ok, data) = request(60, id, 0, "")
+    if !ok {
+        app.shell.message = move data
+        app.writable = false
+        return false
+    }
+    let .Ok(catalog) = try std.json.decode<Catalog>(data) else { return false }
+    adopt_space(mut app, catalog)
+    true
+}
+
+priv fn switch_workspace(mut app: Editor, jump: u64, skip_creation: bool) -> bool needs { Store } {
+    let (ok, data) = request(1, 0, 0, "")
+    if !ok { app.shell.message = move data; return false }
+    let .Ok(catalog) = try std.json.decode<Catalog>(data) else { return false }
+    blur_field(mut app.shell)
+    adopt_space(mut app, catalog)
+    if jump != 0 { return true }
+    let id = catalog.selected
+    if id == 0 && skip_creation { return true }
+    if id == 0 {
+        app.shell.message = "새 워크스페이스의 첫 문서를 만드세요."
+        let _ = shell_command(mut app.shell, 115, 0, 0)
+        app.docs[0].input = field_input(app.shell.query)
+        return true
+    }
+    if !load_buffer(mut app, id, false) { return false }
+    let existing = local_tab(app.shell, id)
+    if existing != 0 { return select_tab(mut app.shell, existing) }
+    shell_command(mut app.shell, 100, id, 0)
+}

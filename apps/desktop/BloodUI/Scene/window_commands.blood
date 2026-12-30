@@ -1,0 +1,164 @@
+namespace outline
+
+priv fn window_command(mut app: Editor, op: u64, a: u64, b: u64) -> bool needs { Store } {
+    if app.shell.file || app.switching { return false }
+    if op == 270 || op == 271 { return detach(mut app, a, op == 271) }
+    if op == 272 { return reopen_tab(mut app) }
+    let .Some(i) = pane_index(app.shell, app.shell.active) else { return false }
+    if op == 273 {
+        balance_panes(mut app.shell)
+        return true
+    }
+    if op == 274 {
+        let id = current_tab(app.shell)
+        let .Some((_, j)) = tab_location(app.shell, id) else { return false }
+        let count = app.shell.panes[i].tabs.len()
+        if count < 2 { return false }
+        if (a == 0 && j == 0) || (a == 1 && j + 1 == count) { return false }
+        let to = if a == 0 { j - 1 } else { j + 1 }
+        let target = app.shell.panes[i].tabs[to].id
+        return move_tab(mut app.shell, id, target)
+    }
+    if op == 275 || op == 276 || op == 278 {
+        let count = app.shell.panes.len()
+        if count < 2 { return false }
+        let j = if b != 0 { pane_index(app.shell, b) ?? i }
+                else if a == 0 { (i + count - 1) % count } else { (i + 1) % count }
+        let dest = app.shell.panes[j].id
+        if op == 275 { return focus_pane(mut app.shell, dest) }
+        if op == 278 { return swap_panes(mut app.shell, i, j) }
+        let tab = current_tab(app.shell)
+        return relocate_tab(mut app.shell, tab, dest, 0)
+    }
+    if op == 277 {
+        if !app.shell.closed.is_empty() && app.shell.closed.contains(a) { toggle_id(mut app.shell.closed, a) }
+        let opened = preview_document(mut app, a, b != 0)
+        if opened && b != 0 { release_file_focus(mut app.shell) }
+        return opened
+    }
+    false
+}
+
+priv fn swap_panes(mut s: Shell, i: u64, j: u64) -> bool {
+    if i == j { return false }
+    let a = s.panes[i].id
+    let b = s.panes[j].id
+    for split in mut s.splits {
+        if split.first == a { split.first = b } else if split.first == b { split.first = a }
+        if split.last == a { split.last = b } else if split.last == b { split.last = a }
+    }
+    order_panes(mut s)
+    s.zoom = false
+    focus_pane(mut s, a)
+}
+
+priv fn relocate_tab(mut s: Shell, tab: u64, dest: u64, before: u64) -> bool {
+    let .Some((i, j)) = tab_location(s, tab) else { return false }
+    let .Some(w) = pane_index(s, dest) else { return false }
+    if before == tab { return false }
+    let value = s.panes[i].tabs[j]
+    let at = s.panes[w].tabs.len()
+    if before != 0 {
+        let .Some((target, k)) = tab_location(s, before) else { return false }
+        if target != w { return false }
+        at = k
+    }
+    let .Ok(_) = try s.panes[w].tabs.insert(at, value) else { return false }
+    if i == w {
+        // Reordering a background tab keeps the current editor and temporary preview.
+        let old = if j >= at { j + 1 } else { j }
+        return s.panes[i].tabs.try_remove(old).is_some()
+    }
+    if !remove_tab(mut s, i, j) { return false }
+    select_tab(mut s, tab)
+}
+
+priv fn preview_document(mut app: Editor, doc: u64, permanent: bool) -> bool needs { Store } {
+    let .Some(entry) = entry_index(app.shell.catalog, doc) else { return false }
+    if app.shell.catalog.entries[entry].kind != 1 { return shell_action(mut app, 100, doc, 0) }
+    let .Some(i) = pane_index(app.shell, app.shell.active) else { return false }
+    if !save_all(mut app) { return false }
+    blur_field(mut app.shell)
+    let id = local_tab(app.shell, doc)
+    if id != 0 {
+        if permanent { pin_preview(mut app.shell, id) }
+        return select_tab(mut app.shell, id)
+    }
+    for j in 0..app.windows.len() {
+        let existing = local_tab(app.windows[j].shell, doc)
+        if existing == 0 { continue }
+        if permanent { pin_preview(mut app.windows[j].shell, existing) }
+        app.window_target = app.windows[j].id
+        return select_tab(mut app.windows[j].shell, existing)
+    }
+    let previous = app.shell.panes[i].preview
+    if !permanent && previous != 0 {
+        // Load first so an unavailable replacement cannot destroy the old preview.
+        if !load_buffer(mut app, doc, false) { return false }
+        return replace_preview(mut app.shell, previous, doc)
+    }
+    if !shell_action(mut app, 100, doc, 0) { return false }
+    if !permanent { app.shell.panes[i].preview = current_tab(app.shell) }
+    true
+}
+
+priv fn replace_preview(mut s: Shell, previous: u64, doc: u64) -> bool {
+    let .Some((i, j)) = tab_location(s, previous) else { return false }
+    if s.panes[i].preview != previous || s.next_id == u64.MAX { return false }
+    let id = s.next_id
+    s.next_id += 1
+    s.panes[i].tabs[j] = Tab { id, document: doc }
+    s.panes[i].preview = id
+    select_tab(mut s, id)
+}
+
+priv fn pin_preview(mut s: Shell, id: u64) {
+    for pane in mut s.panes {
+        if pane.preview == id { pane.preview = 0 }
+    }
+}
+
+@export("hg_tab_at")
+pub fn tab_at(h: u64, x: f64, y: f64) -> u64 {
+    std.hot.try_with_box<Editor, u64>(h) { app =>
+        if !app.ready || app.locked || app.shell.file { return 0 }
+        let frame = shell_frame(app.shell, app.width, app.height)
+        if shell_hit(frame, x, y) is .Some(g) && g.op == 126 { return g.a }
+        0
+    } ?? 0
+}
+
+@export("hg_drop_tab")
+pub fn drop_tab(h: u64, tab: u64, dest: u64, x: f64, y: f64) -> bool needs { Store, GlyphMeasure } {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        app.grip = .None
+        app.shell.pane_hint = .None
+        if !app.ready || app.locked || app.shell.file || app.switching ||
+           tab_location(app.shell, tab).is_none() { return false }
+        let source = app.window
+        if !show_window(mut app, dest) { return false }
+        let plan = tab_plan(app.shell, app.width, app.height, tab, dest != source, x, y)
+        if !show_window(mut app, source) { return false }
+        let .Some(d) = plan else { return false }
+        if !finish_active(mut app) || !save_all(mut app) { return false }
+        let ok = if source != dest { move_between_windows(mut app, tab, dest, d.pane, d.before) }
+                 else if d.edge < 4 { split_dragged_tab(mut app.shell, tab, d) }
+                 else { relocate_tab(mut app.shell, tab, d.pane, d.before) }
+        if !ok { return false }
+        reflow(mut app)
+        preferences(mut app, true)
+        true
+    } ?? false
+}
+
+priv fn local_tab(s: Shell, doc: u64) -> u64 {
+    let found = 0u64
+    for pane in s.panes {
+        for tab in pane.tabs {
+            if tab.document != doc { continue }
+            if pane.id == s.active { return tab.id }
+            if found == 0 { found = tab.id }
+        }
+    }
+    found
+}

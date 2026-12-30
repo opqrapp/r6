@@ -1,0 +1,115 @@
+namespace outline
+
+// One bounded offscreen page per gesture. Only a platform window is needed
+// to follow the pointer outside the source Metal surface.
+priv fn thumbnail_height(app: Editor) -> f64 {
+    let body = pane_bounds(app.shell, app.width, app.height)
+    32.0 + std.f64.clamp(272.0 * body.h / std.f64.max(1.0, body.w), 120.0, 192.0)
+}
+
+@export("hg_tab_bounds")
+pub fn tab_bounds(h: u64, tab: u64, mut out: [f64]) -> bool {
+    if out.len() < 8 { return false }
+    let result = std.hot.try_with_box<Editor, Vec<f64>>(h) { app =>
+        if !app.ready || app.locked || app.switching || app.shell.file { return [] }
+        let .Some((i, _)) = tab_location(app.shell, tab) else { return [] }
+        let frame = shell_frame(app.shell, app.width, app.height)
+        for strip in frame.strips {
+            if strip.a != app.shell.panes[i].id { continue }
+            let r = strip.rect
+            for hit in frame.hits {
+                if hit.op != 126 || hit.a != tab { continue }
+                let t = hit.rect
+                return [272.0, thumbnail_height(app), t.x + t.w * 0.5, t.y + t.h * 0.5, r.x, r.y, r.w, r.h]
+            }
+        }
+        []
+    } ?? []
+    result.len() == 8 && std.slice.copy_from(mut out, result) == 8
+}
+
+priv fn thumbnail_row(text: str, depth: u64) -> str {
+    let result = ""
+    for _ in 0..std.num.min(depth, 6u64) { result.push("  ") }
+    result.push("• ")
+    let stop = 0u64
+    for _ in 0..72 {
+        if stop == text.len() { break }
+        let end = std.text.next_grapheme(text, stop)
+        if end > 1024 || text[stop..end] == "\n" || text[stop..end] == "\u{2028}" { break }
+        stop = end
+    }
+    result.push(text[0..stop])
+    result
+}
+
+priv fn thumbnail_body(mut f: ShellFrame, input: Input, start: u64, height: f64) needs { GlyphMeasure } {
+    if input.base.filtered_empty { return }
+    let y = 58.0f64
+    let count = input.base.lines.len()
+    let first = std.num.min(count, start)
+    let stop = first + std.num.min(10u64, count - first)
+    for j in first..stop {
+        let index = input.base.lines[j].index
+        let row: view Row = input.saved.tree.rows[index]
+        let value = thumbnail_row(row.text, row.depth)
+        let offset = 0u64
+        while offset < value.len() && y + 12.0 <= height - 10.0 {
+            let end = value.len()
+            while end > offset && GlyphMeasure.caption(std.bytes.of_str(value[offset..end]), 10.0, 0) > 244.0 {
+                end = std.text.prev_grapheme(value, end)
+            }
+            if end == offset { break }
+            caption(mut f, area(14.0, y, 244.0, 12.0), value[offset..end].clone(), 10.0, SECONDARY, false, false)
+            y += 12.0
+            offset = end
+        }
+        if y + 12.0 > height - 10.0 { break }
+    }
+}
+
+priv fn thumbnail_start(layout: Layout, scroll: f64, page: Page) -> u64 {
+    if layout.lines.is_empty() { return 0 }
+    let line = fragment_at_y(layout, scroll)
+    line_at(page, layout.lines[line].range.start)
+}
+
+priv fn tab_thumbnail(app: Editor, tab: u64) -> Vec<Draw> needs { GlyphMeasure } {
+    let .Some((i, j)) = tab_location(app.shell, tab) else { return [] }
+    let doc = app.shell.panes[i].tabs[j].document
+    let .Some(index) = buffer_index(app, doc) else { return [] }
+    let height = thumbnail_height(app)
+    let f = ShellFrame {}
+    fill_shell(mut f, area(0.0, 0.0, 272.0, height), FOOTER, 0.0)
+    let hint = if app.window != 0 && tab_count(app.shell) == 1 { "창 이동" } else { "새 창으로 분리" }
+    caption(mut f, area(0.0, 7.0, 272.0, 18.0), hint, 12.0, INK, true, true)
+    let box = area(5.0, 33.0, 262.0, height - 38.0)
+    fill_shell(mut f, box, ACCENT, 7.0)
+    fill_shell(mut f, inset_box(box, 1.5), CANVAS, 5.5)
+    let name = fitted_tab_name(document_name(app.shell, doc), 244.0 * 13.0 / 11.0, 1, false)
+    caption(mut f, area(14.0, 40.0, 244.0, 18.0), name, 11.0, INK, true, false)
+    let input: view Input = app.docs[index].input
+    if tab == app.view_tab {
+        let start = thumbnail_start(app.layout, app.scroll, input.base)
+        thumbnail_body(mut f, input, start, height)
+    } else if inactive_projection(app, index, tab) is .Some(other) {
+        let start = 0u64
+        for sheet in app.others {
+            if sheet.tab == tab { start = thumbnail_start(sheet.layout, sheet.scroll, other.base); break }
+        }
+        thumbnail_body(mut f, other, start, height)
+    } else {
+        thumbnail_body(mut f, input, 0, height)
+    }
+    std.mem.take(mut f.draws)
+}
+
+@export("hg_tab_render")
+pub fn render_tab_thumbnail(h: u64, tab: u64, canvas: u64) -> bool needs { Surface, GlyphMeasure } {
+    if canvas == 0 { return false }
+    std.hot.try_with_box<Editor, bool>(h) { app =>
+        if !app.ready || app.locked || app.switching || app.shell.file { return false }
+        let draws = tab_thumbnail(app, tab)
+        !draws.is_empty() && paint_commands(app, canvas, draws, 272.0, thumbnail_height(app))
+    } ?? false
+}

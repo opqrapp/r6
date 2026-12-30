@@ -1,0 +1,86 @@
+namespace outline
+
+priv struct TabView {
+    hide_completed: bool = false
+    focus_trail: Vec<u64> = []
+    tab: u64
+    document: u64
+    offset: f64
+    selection: Selection
+    focus: u64
+    folded: Vec<u64>
+    branches: BranchSelection
+}
+
+priv fn remember_view(mut app: Editor) {
+    let tab = app.view_tab
+    let i = app.active
+    if tab == 0 || i == 0 || i >= app.docs.len() || app.docs[i].input.mark.is_some() { return }
+    let _ = hide_waiting(mut app.docs[i].input)
+    let state = TabView {
+        tab, document: app.docs[i].id, offset: app.scroll,
+        selection: app.docs[i].input.saved.selection,
+        hide_completed: app.docs[i].input.saved.hide_completed,
+        focus_trail: app.docs[i].input.focus_trail.clone(),
+        focus: app.docs[i].input.saved.focus,
+        folded: app.docs[i].input.saved.folded.clone(), branches: app.docs[i].input.branches.clone()
+    }
+    for j in 0..app.views.len() {
+        if app.views[j].tab == tab { app.views[j] = move state; return }
+    }
+    if app.views.len() >= 128 { let _ = app.views.try_remove(0) }
+    app.views.push(move state)
+}
+
+priv fn restore_view(mut app: Editor, tab: u64) {
+    if tab == app.view_tab { return }
+    remember_view(mut app)
+    app.view_tab = tab
+    if tab == 0 { return }
+    let .Some(i) = selected_index(app) else { return }
+    if app.docs[i].input.mark.is_some() { return }
+    app.docs[i].input.branches = BranchSelection {}
+    app.docs[i].input.expansion.clear()
+    for state in app.views {
+        if state.tab != tab || state.document != app.docs[i].id { continue }
+        app.docs[i].offset = state.offset
+        let focus = state.focus
+        if focus != 0 && row_index(app.docs[i].input.saved.tree, focus).is_none() { focus = 0 }
+        app.docs[i].input.focus_trail = state.focus_trail.clone()
+        if focus != app.docs[i].input.saved.focus || state.folded != app.docs[i].input.saved.folded ||
+           state.hide_completed != app.docs[i].input.saved.hide_completed {
+            app.docs[i].input.saved.hide_completed = state.hide_completed
+            app.docs[i].input.saved.focus = focus
+            app.docs[i].input.saved.folded = state.folded.clone()
+            refresh_folds(mut app.docs[i].input, 0)
+        }
+        if valid_page_span(app.docs[i].input.base, state.selection.span) {
+            app.docs[i].input.saved.selection = state.selection
+            if state.branches.end != 0 && row_index(app.docs[i].input.saved.tree, state.branches.end).is_some() {
+                app.docs[i].input.branches = state.branches.clone()
+            }
+        }
+        return
+    }
+}
+
+// Split panes show their own fold and focus projection of the current tree.
+// A projection has no undo stack and is never a target for edits or saves.
+priv fn inactive_projection(app: Editor, index: u64, tab: u64) -> Option<Input> {
+    let input: view Input = app.docs[index].input
+    if tab == app.view_tab || input.mark.is_some() { return .None }
+    for view_state in app.views {
+        if view_state.tab != tab || view_state.document != app.docs[index].id { continue }
+        let focus = view_state.focus
+        if focus != 0 && row_index(input.saved.tree, focus).is_none() { focus = 0 }
+        let saved = input.saved.clone()
+        saved.focus = focus
+        saved.hide_completed = view_state.hide_completed
+        saved.folded = view_state.folded.clone()
+        let base = project_display(saved.tree, saved.folded, saved.focus, saved.hide_completed)
+        saved.selection = if valid_page_span(base, view_state.selection.span) { view_state.selection }
+                          else { Selection { span: caret_at(0) } }
+        return .Some(Input { saved, base, ready: true })
+    }
+    .None
+}

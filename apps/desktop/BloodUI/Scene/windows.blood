@@ -1,0 +1,194 @@
+namespace outline
+
+// Windows share one document store, IME projection and undo chain per document.
+// Only window-local UI state is exchanged when AppKit addresses another view.
+priv struct ParkedWindow {
+    id: u64
+    shell: Shell
+    field: Buffer
+    width: f64
+    height: f64
+    focused: bool = false
+    find: str = ""
+    scroll: f64 = 0.0
+    layout: Layout
+    others: Vec<Sheet> = []
+    motion: EditorMotion = EditorMotion {}
+    completion_fade: Option<CompletionFade> = .None
+    row_source: Option<RowDragSource> = .None
+    row_pointer: Option<Event> = .None
+    row_target: Option<Box> = .None
+    row_drag: Option<u64> = .None
+    row_disclosure: bool = false
+    row_dragged: bool = false
+    row_press_x: f64 = 0.0
+    row_press_y: f64 = 0.0
+    row_copy: bool = false
+    side_drag: bool = false
+    hover: Option<u64> = .None
+    hidden_hint: u64 = 0
+    hidden_hint_width: f64 = 0.0
+    grip: Option<Hit> = .None
+    dragging: bool = false
+    text_drag: Option<TextDrag> = .None
+    attachment: Option<AttachmentTarget> = .None
+    resizing: Option<ImageDrag> = .None
+}
+
+priv fn window_index(app: Editor, id: u64) -> Option<u64> {
+    for i in 0..app.windows.len() {
+        if app.windows[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn current_tab(s: Shell) -> u64 {
+    let .Some(i) = pane_index(s, s.active) else { return 0 }
+    s.panes[i].tab
+}
+
+priv fn show_window(mut app: Editor, id: u64) -> bool needs { GlyphMeasure } {
+    if id == app.window { return true }
+    let .Some(i) = window_index(app, id) else { return false }
+    let .Some(other) = app.windows.try_remove(i) else { return false }
+    remember_view(mut app)
+    std.mem.swap(mut app.window, mut other.id)
+    std.mem.swap(mut app.width, mut other.width)
+    std.mem.swap(mut app.height, mut other.height)
+    std.mem.swap(mut app.focused, mut other.focused)
+    std.mem.swap(mut app.find, mut other.find)
+    std.mem.swap(mut app.motion, mut other.motion)
+    std.mem.swap(mut app.completion_fade, mut other.completion_fade)
+    std.mem.swap(mut app.row_source, mut other.row_source)
+    std.mem.swap(mut app.row_pointer, mut other.row_pointer)
+    std.mem.swap(mut app.row_target, mut other.row_target)
+    std.mem.swap(mut app.row_drag, mut other.row_drag)
+    std.mem.swap(mut app.row_disclosure, mut other.row_disclosure)
+    std.mem.swap(mut app.row_dragged, mut other.row_dragged)
+    std.mem.swap(mut app.row_press_x, mut other.row_press_x)
+    std.mem.swap(mut app.row_press_y, mut other.row_press_y)
+    std.mem.swap(mut app.row_copy, mut other.row_copy)
+    std.mem.swap(mut app.side_drag, mut other.side_drag)
+    std.mem.swap(mut app.hover, mut other.hover)
+    std.mem.swap(mut app.hidden_hint, mut other.hidden_hint)
+    std.mem.swap(mut app.hidden_hint_width, mut other.hidden_hint_width)
+    std.mem.swap(mut app.grip, mut other.grip)
+    std.mem.swap(mut app.dragging, mut other.dragging)
+    std.mem.swap(mut app.text_drag, mut other.text_drag)
+    std.mem.swap(mut app.attachment, mut other.attachment)
+    std.mem.swap(mut app.resizing, mut other.resizing)
+    std.mem.swap(mut app.scroll, mut other.scroll)
+    std.mem.swap(mut app.layout, mut other.layout)
+    std.mem.swap(mut app.others, mut other.others)
+    std.mem.swap(mut app.docs[0], mut other.field)
+    // Keep a single set of workspace-wide data, including the next unique ID.
+    std.mem.swap(mut app.shell, mut other.shell)
+    std.mem.swap(mut app.shell.catalog, mut other.shell.catalog)
+    std.mem.swap(mut app.shell.catalog.selected, mut other.shell.catalog.selected)
+    std.mem.swap(mut app.shell.next_id, mut other.shell.next_id)
+    std.mem.swap(mut app.shell.favorites, mut other.shell.favorites)
+    std.mem.swap(mut app.shell.pins, mut other.shell.pins)
+    std.mem.swap(mut app.shell.closed, mut other.shell.closed)
+    std.mem.swap(mut app.shell.replacements, mut other.shell.replacements)
+    app.shell.unread_count = other.shell.unread_count
+    app.shell.invitation_count = other.shell.invitation_count
+    app.shell.font = other.shell.font
+    app.shell.family = other.shell.family.clone()
+    app.shell.motion = other.shell.motion
+    app.shell.system_scroll = other.shell.system_scroll
+    app.shell.night = other.shell.night
+    app.shell.theme = other.shell.theme
+    app.windows.push(move other)
+    app.active = 0
+    app.view_tab = 0
+    app.preferred = .None
+    reflow(mut app)
+    true
+}
+
+priv fn all_tabs(app: Editor) -> u64 {
+    let count = tab_count(app.shell)
+    for saved in app.windows { count += tab_count(saved.shell) }
+    count
+}
+
+priv fn create_window(mut app: Editor) -> u64 {
+    if app.windows.len() >= 15 || app.shell.next_id > u64.MAX - 2 { return 0 }
+    let id = app.shell.next_id
+    app.shell.next_id += 1
+    let shell = new_shell(Catalog { workspace: "", entries: [], selected: 0 })
+    inherit_dock(mut shell, app.shell)
+    let field = Buffer { id: 0, input: field_input("") }
+    app.windows.push(ParkedWindow { id, shell, field, width: app.width, height: app.height, layout: empty_layout() })
+    id
+}
+
+priv fn receive_tab(mut s: Shell, tab: Tab, pane: u64, before: u64) -> bool {
+    let .Some(i) = pane_index(s, pane) else { return false }
+    if before == 0 { s.panes[i].tabs.push(tab) }
+    else {
+        let .Some((dest, j)) = tab_location(s, before) else { return false }
+        if dest != i { return false }
+        let .Ok(_) = try s.panes[i].tabs.insert(j, tab) else { return false }
+    }
+    select_tab(mut s, tab.id)
+}
+
+priv fn move_between_windows(mut app: Editor, id: u64, dest: u64, pane: u64, before: u64) -> bool {
+    let .Some((i, j)) = tab_location(app.shell, id) else { return false }
+    let .Some(w) = window_index(app, dest) else { return false }
+    let target = if pane == 0 { app.windows[w].shell.active } else { pane }
+    let tab = app.shell.panes[i].tabs[j]
+    if !receive_tab(mut app.windows[w].shell, tab, target, before) { return false }
+    let removed = remove_tab(mut app.shell, i, j)
+    assert removed
+    app.windows[w].shell.zoom = false
+    app.window_target = dest
+    true
+}
+
+priv fn detach(mut app: Editor, tab: u64, copy: bool) -> bool needs { Store } {
+    if !save_all(mut app) || app.switching || app.shell.file || app.shell.field != 0 { return false }
+    let id = if tab == 0 { current_tab(app.shell) } else { tab }
+    let .Some((i, j)) = tab_location(app.shell, id) else { return false }
+    if !copy && app.window != 0 && tab_count(app.shell) == 1 {
+        return move_between_windows(mut app, id, 0, 0, 0)
+    }
+    if copy && all_tabs(app) >= 128 { return false }
+    let dest = create_window(mut app)
+    if dest == 0 { return false }
+    if !copy { return move_between_windows(mut app, id, dest, 0, 0) }
+    let item = Tab { id: app.shell.next_id, document: app.shell.panes[i].tabs[j].document }
+    app.shell.next_id += 1
+    let next = app.windows.len() - 1
+    let ok = receive_tab(mut app.windows[next].shell, item, 1, 0)
+    assert ok
+    app.window_target = dest
+    true
+}
+
+@export("hg_use_window")
+pub fn use_window(h: u64, id: u64) -> bool needs { GlyphMeasure } {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app => show_window(mut app, id) } ?? false
+}
+
+@export("hg_close_window")
+pub fn close_window(h: u64, id: u64) -> bool needs { Store, GlyphMeasure } {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        if app.closing_draft.is_some() || id == 0 || !show_window(mut app, id) || !finish_active(mut app) || !save_all(mut app) { return false }
+        if !show_window(mut app, 0) { return false }
+        let .Some(i) = window_index(app, id) else { return false }
+        let .Some(old) = app.windows.try_remove(i) else { return false }
+        for pane in old.shell.panes {
+            for tab in pane.tabs { closed_document(mut app.shell, tab.document) }
+        }
+        if !old.shell.catalog.spaces.is_empty() || !old.shell.spaceTree.openSpaces.is_empty() {
+            let _ = request(646, 0, id, "")
+        }
+        if app.panel_owner == id { app.panel_owner = 0 }
+        collect_documents(mut app)
+        reflow(mut app)
+        preferences(mut app, true)
+        true
+    } ?? false
+}

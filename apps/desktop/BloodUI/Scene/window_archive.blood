@@ -1,0 +1,123 @@
+namespace outline
+
+priv fn archive_windows(app: Editor) -> (Vec<u64>, Option<PaneArchive>) {
+    let (opened, snapshot) = archive_layout(app)
+    let .Some(archive) = snapshot else { return ([], .None) }
+    let hidden = Vec.new<u64>()
+    let locations = Vec.new<PaneLocation>()
+    let slot = 0u64
+    for group in archive.groups {
+        for tab in group.tabs {
+            assert slot < opened.len()
+            if tab_location_record(app, tab, slot, opened[slot]) is .Some(record) {
+                locations.push(move record)
+            }
+            slot += 1
+            if tab == app.view_tab && app.active > 0 {
+                if app.docs[app.active].input.saved.hide_completed { hidden.push(tab) }
+                continue
+            }
+            for value in app.views {
+                if value.tab == tab && value.hide_completed { hidden.push(tab); break }
+            }
+        }
+    }
+    archive.hidden = .Some(move hidden)
+    archive.locations = .Some(move locations)
+    (move opened, .Some(move archive))
+}
+
+// HGStop is delivered to the primary view, even when a detached window
+// was frontmost. Leave the shared session bound to its caller after saving.
+priv fn save_front_layout(mut app: Editor, front: u64) needs { Store, GlyphMeasure } {
+    let caller = app.window
+    let resume = if app.windows.len() == 1 { std.num.max(app.window, app.windows[0].id) } else { front }
+    if resume != caller { let _ = show_window(mut app, resume) }
+    write_preferences(mut app, true)
+    if caller != app.window {
+        let returned = show_window(mut app, caller)
+        assert returned
+    }
+}
+
+// With one detached window, AppKit reopens its tabs after normal quit.
+// Keep the merged archive intact for recovery. Never park a draft, an
+// empty landing window, or more tabs than Reopen Closed Tab can retain.
+priv fn parked_tabs(app: Editor) -> Option<Vec<u64>> {
+    if app.windows.len() != 1 || app.window == 0 || app.shell.catalog.selected == 0 { return .None }
+    let ids = Vec.new<u64>()
+    for pane in app.windows[0].shell.panes {
+        for tab in pane.tabs {
+            let i = entry_index(app.shell.catalog, tab.document)?
+            let entry: view Entry = app.shell.catalog.entries[i]
+            if entry.draft || entry.parent == u64.MAX || ids.len() >= 12 { return .None }
+            ids.push(tab.id)
+        }
+    }
+    if ids.is_empty() { .None } else { .Some(move ids) }
+}
+
+priv fn restore_parked_tabs(mut app: Editor, snapshot: PaneArchive) {
+    let .Some(tabs) = snapshot.parked else { return }
+    if tabs.len() > 12 || tabs.len() >= tab_count(app.shell) { return }
+    let seen = Set.new<u64>()
+    for tab in tabs {
+        let .Some((i, j)) = tab_location(app.shell, tab) else { return }
+        if app.shell.panes[i].id == app.shell.active || !seen.insert(tab) { return }
+        let document = app.shell.panes[i].tabs[j].document
+        let .Some(index) = entry_index(app.shell.catalog, document) else { return }
+        if app.shell.catalog.entries[index].draft { return }
+    }
+    for tab in tabs {
+        let closed = close_workspace_tab(mut app, 101, tab)
+        assert closed
+    }
+}
+
+// Every new window starts with pane 1. The window's reserved ID is unique
+// across all trees and can replace this local ID in the combined snapshot.
+priv fn window_layout(s: Shell, window: u64, excluded: Set<u64>) -> Shell {
+    let tree = drag_tree(s)
+    tree.zoom = s.zoom
+    tree.sidebar = s.sidebar
+    tree.pinned = s.pinned
+    if !excluded.is_empty() {
+        for pane in s.panes {
+            for tab in pane.tabs {
+                if excluded.contains(tab.document) { let _ = close_tab(mut tree, tab.id) }
+            }
+        }
+    }
+    if window != 0 && pane_index(tree, 1) is .Some(i) {
+        replace_child(mut tree, 1, window)
+        tree.panes[i].id = window
+        if tree.active == 1 { tree.active = window }
+    }
+    tree
+}
+
+// PaneLayout.appendWindow in main joins the frontmost layout and each
+// remaining layout at a vertical divider. Never mutate the live split trees.
+priv fn archive_layout(app: Editor) -> (Vec<u64>, Option<PaneArchive>) {
+    let excluded = Set.new<u64>()
+    for entry in app.shell.catalog.entries {
+        if entry.parent == u64.MAX { let _ = excluded.insert(entry.id) }
+    }
+    if app.windows.is_empty() && excluded.is_empty() { return archive_panes(app.shell) }
+    let layout = window_layout(app.shell, app.window, excluded)
+    let next = app.shell.next_id
+    for other in app.windows {
+        let tree = window_layout(other.shell, other.id, excluded)
+        if tree.catalog.selected == 0 { continue }
+        if layout.catalog.selected == 0 { layout = move tree; continue }
+        if layout.panes.len() + tree.panes.len() > 64 || next > u64.MAX - 512 {
+            return ([], .None)
+        }
+        for pane in tree.panes { layout.panes.push(pane.clone()) }
+        for cut in tree.splits { layout.splits.push(cut) }
+        layout.splits.push(PaneSplit { id: next, first: layout.root, last: tree.root, down: false })
+        layout.root = next
+        next += 1
+    }
+    archive_panes(layout)
+}

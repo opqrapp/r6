@@ -1,0 +1,150 @@
+namespace outline
+
+// An insertion line belongs to a strip, all other destinations use the full
+// tile. Retain the ID of the next hidden tab when dropping on a scrolled strip.
+@derive(Copy)
+priv struct DropSite {
+    pane: u64
+    rect: Box
+    before: u64 = 0
+    edge: u64 = 4
+    strip: bool = false
+    drift: bool = false
+}
+
+priv fn drop_direction(rect: Box, x: f64, y: f64) -> u64 {
+    if !within(rect, x, y) { return 4 }
+    let dx = (x - rect.x) / rect.w - 0.5
+    let dy = (y - rect.y) / rect.h - 0.5
+    if std.f64.max(std.f64.abs(dx), std.f64.abs(dy)) <= 0.25 { return 4 }
+    if std.f64.abs(dx) > std.f64.abs(dy) { return if dx < 0.0 { 2 } else { 0 } }
+    if dy < 0.0 { 3 } else { 1 }
+}
+
+priv fn drop_site(s: Shell, w: f64, h: f64, x: f64, y: f64) -> Option<DropSite> {
+    if s.file || s.gallery.active || overlay_mode(s) || w < 490.0 || h < 300.0 { return .None }
+    let body = pane_bounds(s, w, h)
+    let geometry = pane_geometry(s, body)
+    let f = ShellFrame {}
+    let tabs = toolbar(mut f, s, w, body)
+    let integrated = use_title_strips(s, geometry, body, tabs)
+    for node in geometry {
+        if node.divider.is_some() { continue }
+        let rect = node.rect
+        let r = if integrated && rect.y == body.y { title_strip(tabs, rect) } else { Box { h: 34.0, ..rect } }
+        if within(r, x, y) {
+            let i = pane_index(s, node.id)?
+            let p: view Pane = s.panes[i]
+            let range = tab_range(p, r)
+            let index = range.first
+            let marker = r.x + 4.0
+            while index < range.first + range.count && x > marker + range.width * 0.5 {
+                marker += range.width
+                index += 1
+            }
+            let before = if index < p.tabs.len() { p.tabs[index].id } else { 0u64 }
+            let line = area(std.f64.max(r.x, marker - 2.0), r.y + 1.0, 4.0, r.h - 2.0)
+            return .Some(DropSite { pane: node.id, before, strip: true, rect: line })
+        }
+        if within(rect, x, y) {
+            let edge = drop_direction(rect, x, y)
+            return .Some(DropSite { pane: node.id, rect, edge, drift: y <= r.y + r.h + 12.0 })
+        }
+    }
+    .None
+}
+
+priv fn drop_target(s: Shell, w: f64, h: f64, x: f64, y: f64) -> (u64, u64, u64) {
+    let .Some(d) = drop_site(s, w, h, x, y) else { return (0, 0, 4) }
+    (d.pane, d.before, d.edge)
+}
+
+// Copy only bounded pane topology. Previewing a drop never touches a live
+// selection, the document cache, or the visit history.
+priv fn drag_tree(s: Shell) -> Shell {
+    let panes = Vec.new<Pane>()
+    for p in s.panes {
+        panes.push(Pane { id: p.id, tab: p.tab, document: p.document, tabs: p.tabs.clone(), preview: p.preview })
+    }
+    let catalog = Catalog { workspace: "", selected: s.catalog.selected, entries: [] }
+    Shell { catalog, panes: move panes, root: s.root, active: s.active, splits: s.splits.clone(), next_id: s.next_id }
+}
+
+priv fn tile_for(s: Shell, body: Box, id: u64) -> Option<Box> {
+    for node in pane_geometry(s, body) {
+        if node.id == id && node.divider.is_none() { return .Some(node.rect) }
+    }
+    .None
+}
+
+priv fn tab_split_preview(s: Shell, body: Box, d: DropSite, tab: u64) -> Option<Box> {
+    let next = drag_tree(s)
+    if tab != 0 {
+        let (i, j) = tab_location(next, tab)?
+        if !remove_tab(mut next, i, j) { return .None }
+    }
+    if !focus_pane(mut next, d.pane) || !can_split(next, body, d.edge) ||
+       !split_pane(mut next, d.edge) { return .None }
+    tile_for(next, body, next.active)
+}
+
+// The validated plan closes the source first, so even at the tab limit the
+// destination can be created. Keep the original tab ID and its editor state.
+priv fn split_dragged_tab(mut s: Shell, tab: u64, d: DropSite) -> bool {
+    let .Some((i, j)) = tab_location(s, tab) else { return false }
+    let value = s.panes[i].tabs[j]
+    if !remove_tab(mut s, i, j) { return false }
+    let inserted = insert_split_tab(mut s, d.pane, d.edge, value)
+    assert inserted
+    inserted
+}
+
+priv fn tab_indicator(s: Shell, width: f64, height: f64, x: f64, y: f64) -> Option<Box> {
+    let d = drop_site(s, width, height, x, y)?
+    if d.edge == 4 { return .Some(d.rect) }
+    tab_split_preview(s, pane_bounds(s, width, height), d, 0)
+}
+
+priv fn tab_plan(s: Shell, w: f64, h: f64, tab: u64, external: bool, x: f64, y: f64) -> Option<DropSite> {
+    let d = drop_site(s, w, h, x, y)?
+    if external {
+        if !d.strip || tab_count(s) >= 128 { return .None }
+        return .Some(d)
+    }
+    let (i, j) = tab_location(s, tab)?
+    let p: view Pane = s.panes[i]
+    if p.id == d.pane {
+        if d.strip {
+            let after = if j + 1 < p.tabs.len() { p.tabs[j + 1].id } else { 0u64 }
+            if d.before == tab || d.before == after { return .None }
+        } else if d.drift || d.edge == 4 || p.tabs.len() == 1 { return .None }
+    }
+    if d.edge == 4 { return .Some(d) }
+    let rect = tab_split_preview(s, pane_bounds(s, w, h), d, tab)?
+    .Some(DropSite { rect, ..d })
+}
+
+@export("hg_tab_strip")
+pub fn tab_strip(h: u64, x: f64, y: f64) -> bool {
+    std.hot.try_with_box<Editor, bool>(h) { app =>
+        let .Some(d) = drop_site(app.shell, app.width, app.height, x, y) else { return false }
+        d.strip
+    } ?? false
+}
+
+@export("hg_tab_hover")
+pub fn tab_hover(h: u64, tab: u64, x: f64, y: f64) -> bool {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        app.shell.pane_hint = .None
+        if tab == 0 || !app.ready || app.locked || app.switching { return true }
+        let external = tab_location(app.shell, tab).is_none()
+        let drag = if external { 0u64 } else { tab }
+        if tab_plan(app.shell, app.width, app.height, tab, external, x, y) is .Some(d) {
+            let title = if d.strip { "" } else if d.edge == 4 { "탭 이동" } else { "나란히 열기" }
+            app.shell.pane_hint = .Some(PaneHint { drag, rect: .Some(d.rect), title })
+        } else if drag != 0 {
+            app.shell.pane_hint = .Some(PaneHint { drag })
+        }
+        true
+    } ?? false
+}

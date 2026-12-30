@@ -1,0 +1,79 @@
+namespace outline
+
+test "tab reordering ignores both halves of its own slot and the tolerance below the strip" {
+    let s = shell_fixture()
+    let first = current_tab(s)
+    assert open_tab(mut s, 3, 1, false)
+    let second = current_tab(s)
+    let strips = shell_frame(s, 1120.0, 744.0).strips
+    let r = strips[0].rect
+    let x = r.x + 4.0
+    assert tab_plan(s, 1120.0, 744.0, first, false, x, 15.0).is_none()
+    assert tab_plan(s, 1120.0, 744.0, first, false, x + 249.0, 15.0).is_none()
+    let line = tab_plan(s, 1120.0, 744.0, first, false, x + 250.0, 15.0)
+    let .Some(d) = line else { assert false; return }
+    assert d.strip && d.before == 0 && d.rect.w == 4.0 && d.rect.y == 1.0 && d.rect.h == 38.0
+    assert current_tab(s) == second
+    assert tab_plan(s, 1120.0, 744.0, first, false, x, 52.0).is_none()
+    let .Some(split) = tab_plan(s, 1120.0, 744.0, first, false, x, 53.0) else { assert false; return }
+    assert split.edge == 3 && !split.strip
+    assert tab_plan(s, 1120.0, 744.0, first, false, 450.0, 350.0).is_none()
+    assert tab_plan(s, 1120.0, 744.0, first, true, 450.0, 350.0).is_none()
+    assert tab_plan(s, 1120.0, 744.0, first, true, x, 15.0).is_some()
+    s.panes[0].preview = first
+    assert relocate_tab(mut s, first, d.pane, d.before)
+    assert s.panes[0].tabs[1].id == first && current_tab(s) == second && s.panes[0].preview == first
+}
+
+test "trailing strip margin inserts before the next hidden tab" {
+    let s = shell_fixture()
+    for _ in 0..8 { assert open_tab(mut s, 3, 1, true) }
+    let f = shell_frame(s, 1120.0, 744.0)
+    assert scroll_tabs(mut s, f.strips[0], 1.0)
+    let r = f.strips[0].rect
+    let range = tab_range(s.panes[0], r)
+    let hidden = s.panes[0].tabs[range.first + range.count].id
+    let x = r.x + 4.0 + range.width * range.count.to_f64()
+    let .Some(d) = drop_site(s, 1120.0, 744.0, x + 18.0, 20.0) else { assert false; return }
+    assert d.before == hidden && d.rect.x == x - 2.0
+}
+
+test "edge plans reject impossible splits without changing ownership and keep tab identity at capacity" {
+    let s = shell_fixture()
+    let first = current_tab(s)
+    assert tab_plan(s, 1120.0, 744.0, first, false, 20.0, 340.0).is_none()
+    for _ in 1..128 { assert open_tab(mut s, 3, 1, true) }
+    let tab = current_tab(s)
+    assert tab_plan(s, 750.0, 744.0, tab, false, 20.0, 340.0).is_none()
+    assert current_tab(s) == tab && s.panes.len() == 1
+    let .Some(d) = tab_plan(s, 1120.0, 744.0, tab, false, 20.0, 340.0) else { assert false; return }
+    let next = s.next_id
+    assert split_dragged_tab(mut s, tab, d)
+    assert s.next_id == next + 2 && s.visits[s.visit] == tab
+    assert current_tab(s) == tab && tab_count(s) == 128 && s.panes.len() == 2
+    let .Some(moved) = tile_for(s, pane_bounds(s, 1120.0, 744.0), s.active) else { assert false; return }
+    assert moved.w == d.rect.w && moved.x == d.rect.x
+}
+
+test "thumbnail keeps the selected document and projected Hangul rows intact" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        app.shell = shell_fixture()
+        app.width = 1120.0
+        app.height = 744.0
+        let tab = current_tab(app.shell)
+        let demo = sample("", "", [
+            Row { id: 1, depth: 0, text: "계획" },
+            Row { id: 2, depth: 1, text: "오늘 확인" }
+        ], caret_at(0), [])
+        app.docs.push(Buffer { id: 2, input: move demo.input })
+        assert open_tab(mut app.shell, 3, 1, false)
+        let before = current_tab(app.shell)
+        let draws = tab_thumbnail(app, tab)
+        assert draws[1].text == "새 창으로 분리" && draws[4].text == "오늘 할 일"
+        assert draws[5].text == "• 계획" && draws[6].text == "  • 오늘 확인"
+        assert current_tab(app.shell) == before && app.shell.catalog.selected == 3
+        assert thumbnail_height(app) >= 152.0 && thumbnail_height(app) <= 224.0
+        assert thumbnail_row("첫 줄\u{2028}둘째", 10) == "            • 첫 줄"
+    }
+}
