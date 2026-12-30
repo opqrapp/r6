@@ -1,0 +1,179 @@
+namespace outline
+
+// The controls use the same fragment offsets as the IME. Both fixed and
+// automatic widths can change when the pane wraps during a resize.
+priv struct ImageTools {
+    target: AttachmentTarget
+    picture: Box
+    toolbar: Box
+    grip: Box
+    selected: bool
+    buttons: Vec<str>
+    automatic: bool
+}
+
+priv fn image_tools(app: Editor) -> Option<ImageTools> {
+    if app.active == 0 || !app.focused || app.layout.lines.is_empty() { return .None }
+    let doc: view Buffer = app.docs[app.active]
+    if doc.input.mark.is_some() { return .None }
+    let at = doc.input.saved.selection.span.start
+    if app.resizing is .Some(drag) {
+        let entry = app.layout.cache.get_view(drag.target.row)?
+        at = app.layout.lines[entry.first].row.start + drag.target.start
+    } else if app.hover is .Some(hover) && hover < app.layout.length { at = hover }
+    else if doc.input.saved.selection.span.len != 1 { return .None }
+    let line: view Fragment = app.layout.lines[fragment_at(app.layout, at)]
+    let box = app.bounds
+    for label in line.labels {
+        if line.range.start + label.at != at { continue }
+        let photo = label.image?
+        let target = attachment_target(doc, line, label)?
+        let x = box.x + line.x + line.positions[label.at]
+        let width = line.positions[label.at + 1] - line.positions[label.at]
+        let (_, height) = picture_size(photo, width)
+        let y = box.y + line.y + line.h - app.scroll - height - 24.0
+        let picture = area(x, y, width, height + 24.0)
+        let top = std.f64.max(y, box.y)
+        let bottom = std.f64.min(y + height, box.y + box.h)
+        if top >= bottom { return .None }
+        let editing = app.writable && !doc.conflict
+        let local = image_grip(app, x + width - box.x, y - box.y + app.scroll, height)
+        let grip = area(local.x + box.x, local.y + box.y - app.scroll, local.w, local.h)
+        let selection = doc.input.saved.selection.span
+        let selected = selection.start == at && selection.len == 1
+        let tail = at - line.row.start + 1 == units(doc.input.saved.tree.rows[line.row.index].text)
+        let buttons = Vec.new<str>()
+        let toolbar = image_toolbar(box, picture, top, bottom, grip, editing, tail)
+        if app.resizing is .Some(drag) {
+            buttons.push("${drag.width}pt")
+            toolbar = area(std.f64.max(box.x, grip.x - 53.0), grip.y + grip.h * 0.5 - 12.0, 52.0, 24.0)
+        } else {
+            if toolbar.w > 28.0 {
+                buttons.push("열기")
+                if editing { buttons.push("설명") }
+            }
+            buttons.push("•••")
+        }
+        return .Some(ImageTools { target, picture, toolbar, buttons, grip, selected, automatic: label.preferred == 0 })
+    }
+    .None
+}
+
+priv fn image_toolbar(bounds: Box, image: Box, top: f64, bottom: f64, grip: Box,
+                      editing: bool, tail: bool) -> Box {
+    let width = if editing { 88.0 } else { 60.0 }
+    let right = std.f64.min(bounds.x + bounds.w, image.x + image.w)
+    let left = std.f64.max(bounds.x, image.x)
+    let bar = area(right - width - 5.0, top + 5.0, width, 32.0)
+    if bar.x < left || bar.y + bar.h > bottom || (grip.h > 0.0 && bar.y + bar.h > grip.y) {
+        if tail && right + width + 4.0 <= bounds.x + bounds.w && bottom - top >= 32.0 {
+            bar = area(right + 4.0, top, width, 32.0)
+        } else if right - left >= width + 26.0 && bottom - top >= 32.0 {
+            bar = area(right - width - 23.0, top, width, 32.0)
+        } else {
+            bar = area(left + 1.0, top, 28.0, 28.0)
+        }
+    }
+    if bar.x + bar.w > bounds.x + bounds.w || bar.y + bar.h > bounds.y + bounds.h ||
+       (grip.h > 0.0 && bar.x < grip.x + grip.w && bar.x + bar.w > grip.x && bar.y + bar.h > grip.y) {
+        bar.w = 0.0
+    }
+    bar
+}
+
+priv fn draw_image_tools(mut out: Vec<Draw>, app: Editor) {
+    let .Some(tools) = image_tools(app) else { return }
+    let b = tools.picture
+    let surface = SYNTAX_PAIR | (0x202020u64 << 24) | 0x202020
+    if tools.selected {
+        for rect in [area(b.x - 1.0, b.y - 1.0, b.w + 2.0, 2.0), area(b.x - 1.0, b.y + b.h - 1.0, b.w + 2.0, 2.0),
+                     area(b.x - 1.0, b.y, 2.0, b.h), area(b.x + b.w - 1.0, b.y, 2.0, b.h)] {
+            out.push(Draw { rect, color: ACCENT, floating: true, clip: .Some(app.bounds) })
+        }
+    }
+    if tools.grip.h > 0.0 {
+        let h = std.f64.min(34.0, tools.grip.h)
+        let x = tools.grip.x + 6.0
+        let y = tools.grip.y + (tools.grip.h - h) * 0.5
+        let fill = if tools.selected || app.resizing.is_some() { ACCENT } else { surface }
+        out.push(Draw {
+            rect: area(x - 0.6, y - 0.6, 7.2, h + 1.2), color: ON_ACCENT, radius: 3.6, floating: true
+        })
+        out.push(Draw { rect: area(x + 0.6, y + 0.6, 4.8, h - 1.2), color: fill, radius: 2.4, floating: true })
+    }
+    let bar = tools.toolbar
+    if bar.w == 0.0 { return }
+    out.push(Draw { rect: bar, radius: 8.0, color: surface, floating: true })
+    if app.resizing.is_some() {
+        out.push(Draw {
+            rect: area(bar.x, bar.y + 16.0, bar.w, 0.0), text: tools.buttons[0].clone(), size: 12.0,
+            face: 13, centered: true, color: ON_ACCENT, floating: true
+        })
+        return
+    }
+    let inset = if bar.w > 28.0 { 2.0 } else { 0.0 }
+    for i in 0..tools.buttons.len() {
+        let icon = if i + 1 == tools.buttons.len() { "ellipsis" }
+                   else if i == 0 { "plus.magnifyingglass" } else { "captions.bubble" }
+        out.push(Draw {
+            rect: area(bar.x + inset + i.to_f64() * 28.0 + 6.0, bar.y + inset + 6.0, 16.0, 16.0),
+            symbol: icon, color: ON_ACCENT, floating: true
+        })
+    }
+}
+
+priv fn image_tool_click(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    let tools = image_tools(app)?
+    if app.resizing.is_some() || !contains_point(tools.toolbar, e.x, e.y) { return .None }
+    let inset = if tools.toolbar.w > 28.0 { 2.0 } else { 0.0 }
+    let offset = e.x - tools.toolbar.x - inset
+    if offset < 0.0 || offset >= tools.toolbar.w - 2.0 * inset { return .None }
+    let button = (offset / 28.0).to_u64()
+    app.attachment = .Some(tools.target)
+    if button + 1 == tools.buttons.len() {
+        let menu = AttachmentMenu {
+            x: tools.toolbar.x, y: tools.toolbar.y + tools.toolbar.h + 2.0,
+            image: true, automatic: tools.automatic, writable: app.writable && !app.docs[app.active].conflict
+        }
+        return .Some(set_effect(mut app, 205, std.json.encode(menu)))
+    }
+    .Some(invoke(mut app, if button == 0 { 299 } else { 296 }, 0, 0, ""))
+}
+
+priv fn hovered_image(app: Editor, x: f64, y: f64) -> Option<u64> {
+    if !app.ready || app.locked || app.active == 0 || !inside(app, x, y) ||
+       app.layout.lines.is_empty() || app.docs[app.active].input.mark.is_some() { return .None }
+    if app.hover.is_some() && image_tools(app) is .Some(tools) {
+        let r = tools.toolbar
+        if contains_point(area(r.x - 4.0, r.y - 4.0, r.w + 8.0, r.h + 8.0), x, y) { return app.hover }
+    }
+    let py = y - app.bounds.y + app.scroll
+    let index = fragment_at_y(app.layout, py)
+    let line: view Fragment = app.layout.lines[index]
+    let px = x - app.bounds.x - line.x
+    for label in line.labels {
+        if px < line.positions[label.at] || px >= line.positions[label.at + 1] { continue }
+        let .Some(photo) = label.image else { continue }
+        let width = line.positions[label.at + 1] - line.positions[label.at]
+        let (_, height) = picture_size(photo, width)
+        if py >= line.y + line.h - height - 24.0 && py < line.y + line.h {
+            return .Some(line.range.start + label.at)
+        }
+    }
+    .None
+}
+
+@export("hg_hover_image")
+pub fn hover_image(h: u64, x: f64, y: f64) -> bool {
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        let next = hovered_image(app, x, y)
+        let row = hover_grip(app, x, y)
+        let hidden = hidden_bullet(app, x, y)
+        if app.hover == next && app.layout.hover_row == row && app.hidden_hint == hidden { return false }
+        if app.hidden_hint != hidden { app.hidden_hint_width = 0.0 }
+        app.hidden_hint = hidden
+        app.layout.hover_row = row
+        app.hover = next
+        true
+    } ?? false
+}

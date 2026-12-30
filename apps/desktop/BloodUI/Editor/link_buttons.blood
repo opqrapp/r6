@@ -1,0 +1,73 @@
+namespace outline
+
+// A link can cross a style boundary or wrap onto a new line. Only the
+// final composed character reserves space for its open button.
+priv struct LinkButton {
+    end: u64
+    href: str
+    side: f64
+    reserve: bool
+}
+
+priv fn link_buttons(runs: Vec<Run>, column: u64, len: u64, size: f64) -> Vec<LinkButton> {
+    let buttons = Vec.new<LinkButton>()
+    for i in 0..runs.len() {
+        let run: view Run = runs[i]
+        if run.href.is_empty() || run.start >= column + len { continue }
+        let end = run.start + run.len
+        if end <= column { continue }
+        if end < column + len && i + 1 < runs.len() &&
+           runs[i + 1].start == end && runs[i + 1].href == run.href { continue }
+        let font = if (run.marks & 8) != 0 { size * 0.9 } else { size }
+        let side = std.f64.clamp(std.f64.round(font * 0.9) + 5.0, 16.0, 30.0)
+        buttons.push(LinkButton {
+            end: std.num.min(end - column, len), href: run.href.clone(), side, reserve: end < column + len
+        })
+    }
+    buttons
+}
+
+priv fn button_spacing(buttons: Vec<LinkButton>, expanded: LabelText) -> Vec<u64> {
+    let gaps = Vec.new<u64>()
+    for button in buttons {
+        if !button.reserve { continue }
+        gaps.push(measured_index(expanded, button.end) - 1)
+        gaps.push(button.side.to_u64())
+    }
+    gaps
+}
+
+priv fn clipped_buttons(buttons: Vec<LinkButton>, start: u64, count: u64) -> Vec<LinkButton> {
+    let result = Vec.new<LinkButton>()
+    for item in buttons {
+        if item.end > start + count { break }
+        if item.end <= start { continue }
+        result.push(LinkButton {
+            end: item.end - start, href: item.href.clone(), side: item.side, reserve: item.reserve
+        })
+    }
+    result
+}
+
+priv fn link_box(line: Fragment, item: LinkButton, y: f64) -> Box {
+    let x = line.x + line.positions[item.end] - if item.reserve { item.side } else { 0.0 }
+    let mid = y + line.baseline - line.size * 0.352
+    area(x, mid - item.side * 0.5, item.side, item.side)
+}
+
+priv fn link_button_hit(line: Fragment, x: f64, y: f64) -> str {
+    for item in line.buttons {
+        if contains_point(link_box(line, item, line.y), x, y) { return item.href.clone() }
+    }
+    ""
+}
+
+priv fn draw_link_buttons(mut out: Vec<Draw>, line: Fragment, y: f64) {
+    for button in line.buttons {
+        let r = link_box(line, button, y)
+        out.push(Draw {
+            rect: area(r.x + 1.5, r.y + 1.5, r.w - 3.0, r.h - 3.0),
+            color: ACCENT, body: true, symbol: "arrow.up.right.square"
+        })
+    }
+}

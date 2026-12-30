@@ -1,0 +1,77 @@
+namespace outline
+
+priv fn image_grip(app: Editor, right: f64, top: f64, height: f64) -> Box {
+    let visible = std.f64.max(top, app.scroll)
+    let bottom = std.f64.min(top + height, app.scroll + app.bounds.h)
+    if !app.writable || app.docs[app.active].conflict || right > app.bounds.w || visible >= bottom {
+        return area(0.0, 0.0, 0.0, 0.0)
+    }
+    let h = std.f64.min(46.0, bottom - visible)
+    area(right - 18.0, (visible + bottom - h) * 0.5, 18.0, h)
+}
+
+priv fn image_down(mut app: Editor, index: u64, e: Event, y: f64) -> bool {
+    let i = app.active
+    let line: view Fragment = app.layout.lines[index]
+    let x = e.x - app.bounds.x
+    for label in line.labels {
+        let .Some(photo) = label.image else { continue }
+        let left = line.x + line.positions[label.at]
+        let width = line.positions[label.at + 1] - line.positions[label.at]
+        let bottom = line.y + line.h
+        let (_, height) = picture_size(photo, width)
+        if x < left || x >= left + width || y < bottom - height - 24.0 || y >= bottom { continue }
+        if e.a >= 2 {
+            app.effect = 201
+            app.payload = std.text.show(label.scalar)
+            return true
+        }
+        let grip = image_grip(app, left + width, bottom - height - 24.0, height)
+        if width >= 48.0 && contains_point(grip, x, y) {
+            let .Some(target) = attachment_target(app.docs[i], line, label) else { return false }
+            let maximum = std.f64.clamp(960.0 * photo.width.to_f64() / photo.height.to_f64(), 48.0, 480.0)
+            let limit = std.f64.clamp(app.bounds.w - line.x - EDITOR_INSET, 48.0, maximum)
+            let initial = std.f64.round(width).to_u64()
+            app.attachment = .Some(target)
+            app.resizing = .Some(ImageDrag { target, origin: e.x, initial, maximum: limit.to_u64(), width: initial })
+            return true
+        }
+        let span = Span { start: line.range.start + label.at, len: 1 }
+        return select_input(mut app.docs[i].input, span)
+    }
+    false
+}
+
+priv fn resize_preview(mut labels: Vec<InlineLabel>, drag: ImageDrag) {
+    if drag.initial == drag.width { return }
+    for label in mut labels {
+        if label.at != drag.target.start || label.scalar != drag.target.scalar { continue }
+        let .Some(image) = label.image else { return }
+        let photo = image.clone()
+        photo.preferred = drag.width
+        label.image = .Some(move photo)
+        return
+    }
+}
+
+priv fn drag_width(drag: ImageDrag, x: f64) -> u64 {
+    let delta = x - drag.origin
+    if drag.width == drag.initial && std.f64.abs(delta) < 3.0 { return drag.initial }
+    std.f64.clamp(std.f64.round(drag.initial.to_f64() + delta), 48.0, drag.maximum.to_f64()).to_u64()
+}
+
+priv fn drag_image(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
+    let .Some(drag) = std.mem.replace(mut app.resizing, .None) else { return false }
+    let ok = app.writable && attachment_index(app.docs[app.active], drag.target).is_some()
+    if ok {
+        let width = drag_width(drag, e.x)
+        if e.op == 21 {
+            drag.width = width
+            app.resizing = .Some(move drag)
+        } else if width != drag.initial {
+            ok = commit_attachment(mut app, 295, "$width")
+        }
+    }
+    reflow(mut app)
+    ok
+}

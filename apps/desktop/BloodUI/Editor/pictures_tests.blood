@@ -1,0 +1,60 @@
+namespace outline
+
+test "inline image width comes from the typesetter and a composed replacement retains one offset" {
+    provide { GlyphMeasure } {
+        let picture = Picture { document: 7, key: 9011, width: 800, height: 400, preferred: 240, caption: "사진 설명" }
+        let doc = Buffer {
+            id: 7, input: ready_input("앞\u{e005}뒤"),
+            tokens: [Token { scalar: 0xe005, kind: 3, name: "한글.png", target: 0, image: .Some(picture) }]
+        }
+        let layout = empty_layout()
+        layout_buffer(mut layout, doc, 620.0, 18.0)
+        assert layout.lines.len() == 1 && layout.lines[0].h == 144.0
+        assert layout.length == 3 && layout.lines[0].range.len == 3
+        let left = caret_box(layout, 1)
+        let right = caret_box(layout, 2)
+        assert right.x - left.x == 240.0
+        assert left.h == 24.0 && left.y == layout.lines[0].y + 120.0
+        assert label_hit(layout.lines[0], left.x + 20.0) == .Some(0xe005)
+        let out = Vec.new<Draw>()
+        draw_fragment(mut out, layout.lines[0], 620.0, 6.0, false, true)
+        let count = 0u64
+        let symbol = false
+        let caption = false
+        for draw in out {
+            if draw.symbol == "photo" {
+                assert draw.rect.x == left.x + 6.0 && draw.rect.w == 14.0
+                symbol = true
+            }
+            if draw.text == "사진 설명" {
+                assert draw.rect.x == left.x + 24.0 && draw.size == 13.0
+                assert draw.face == 14 && !draw.centered
+                caption = true
+            }
+            if draw.picture != 0 {
+                count += 1
+                assert draw.picture == 9011 && draw.document == 7
+                assert draw.rect.w == 240.0 && draw.rect.h == 120.0 && draw.rect.x == left.x
+            }
+        }
+        assert count == 1 && symbol && caption
+        assert mark_input(mut doc.input, "글", caret_at(1), caret_at(1))
+        layout_buffer(mut layout, doc, 620.0, 18.0)
+        assert layout.lines[0].labels[0].at == 2 && layout.length == 4
+        assert cancel_mark(mut doc.input)
+        assert select_input(mut doc.input, Span { start: 1, len: 1 })
+        assert plain_selection(doc) == "한글.png" && !rich_clipboard(doc, false).contains("9011")
+        layout_buffer(mut layout, doc, 180.0, 18.0)
+        let i = fragment_at(layout, 1)
+        assert i > 0 && layout.lines[i].h == 63.0
+        assert layout.lines[i].positions[1] == 78.0
+    }
+}
+
+test "thumbnail dimensions preserve aspect within the original editor caps" {
+    let normal = Picture { document: 1, key: 2, width: 200, height: 100, preferred: 0, caption: "" }
+    assert picture_size(normal, 400.0) == (190, 95.0)
+    assert picture_size(normal, 100.0) == (100, 50.0)
+    let tall = Picture { document: 1, key: 3, width: 100, height: 5000, preferred: 480, caption: "" }
+    assert picture_size(tall, 500.0) == (48, 960.0)
+}

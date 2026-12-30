@@ -1,0 +1,179 @@
+namespace outline
+
+// The form is bound to one occurrence. Equal attachment tokens in another
+// row, or in a reopened document, must never receive this draft.
+@derive(std.Json)
+priv struct AttachmentFields { name: str, width: str, caption: str }
+
+priv struct AttachmentForm {
+    target: AttachmentTarget
+    fields: AttachmentFields
+    anchor: Box
+}
+
+priv fn selected_picture(app: Editor) -> Option<AttachmentTarget> {
+    if !app.writable || app.shell.field != 0 { return .None }
+    let i = selected_index(app)?
+    let doc: view Buffer = app.docs[i]
+    let span = doc.input.saved.selection.span
+    if doc.conflict || doc.input.mark.is_some() || span.len != 1 || branch_mode(doc.input) { return .None }
+    let line = doc.input.base.lines[line_at(doc.input.base, span.start)]
+    for token in doc.tokens {
+        if token.image.is_none() { continue }
+        let target = AttachmentTarget {
+            document: doc.id, session: token.session, version: doc.input.version, row: line.id,
+            index: line.index, start: span.start - line.start, scalar: token.scalar
+        }
+        if attachment_index(doc, target).is_some() { return .Some(target) }
+    }
+    .None
+}
+
+priv fn attachment_anchor(app: Editor, target: AttachmentTarget) -> Box {
+    let fallback = area(12.0, 8.0, 0.0, 0.0)
+    if app.active == 0 { return fallback }
+    picture_anchor(app.layout, target, app.scroll) ?? fallback
+}
+
+priv fn picture_anchor(layout: Layout, target: AttachmentTarget, scroll: f64) -> Option<Box> {
+    if layout.lines.is_empty() { return .None }
+    let .Some(cache) = layout.cache.get_view(target.row) else { return .None }
+    let at = layout.lines[cache.first].row.start + target.start
+    if at >= layout.length { return .None }
+    let line: view Fragment = layout.lines[fragment_at(layout, at)]
+    if line.row.id != target.row || at < line.range.start { return .None }
+    let column = at - line.range.start
+    if column + 1 >= line.positions.len() { return .None }
+    let width = line.positions[column + 1] - line.positions[column]
+    let height = line.h
+    for label in line.labels {
+        if label.at != column { continue }
+        height = 24.0
+        if label.image is .Some(photo) {
+            let (_, h) = picture_size(photo, width)
+            height += h
+        }
+        break
+    }
+    .Some(area(line.x + line.positions[column], line.y + line.h - height - scroll, width, height))
+}
+
+priv fn field_value(values: AttachmentFields, op: u64) -> str {
+    if op == 297 { values.name.clone() }
+    else if op == 295 { values.width.clone() }
+    else { values.caption.clone() }
+}
+
+priv fn record_field(mut values: AttachmentFields, op: u64, value: str) {
+    assert op >= 295 && op <= 297
+    if op == 297 { values.name = value.clone() }
+    else if op == 295 { values.width = value.clone() }
+    else { values.caption = value.clone() }
+}
+
+priv fn next_attachment_field(op: u64, back: bool) -> u64 {
+    assert op >= 295 && op <= 297
+    295 + (op - 295 + if back { 2u64 } else { 1u64 }) % 3
+}
+
+priv fn focus_attachment_field(mut app: Editor, op: u64) -> bool {
+    if op < 295 || op > 297 || app.docs[0].input.mark.is_some() { return false }
+    let .Some(form) = std.mem.replace(mut app.shell.attachment_form, .None) else { return false }
+    record_field(mut form.fields, app.shell.field, app.docs[0].input.base.text)
+    app.shell.field = op
+    app.shell.query = field_value(form.fields, op)
+    app.shell.attachment_form = .Some(move form)
+    true
+}
+
+priv fn begin_attachment_form(mut app: Editor, target: AttachmentTarget, op: u64, i: u64, j: u64) {
+    let token: view Token = app.docs[i].tokens[j]
+    let width = if token.preferred == 0 { "" } else { std.text.show(token.preferred) }
+    let fields = AttachmentFields { name: token.name.clone(), width, caption: token.caption.clone() }
+    let anchor = attachment_anchor(app, target)
+    for k in 0..app.shell.attachment_drafts.len() {
+        if app.shell.attachment_drafts[k].target != target { continue }
+        if app.shell.attachment_drafts.try_remove(k) is .Some(draft) { fields = move draft.fields }
+        break
+    }
+    let value = field_value(fields, op)
+    start_prompt(mut app.shell, op, target.document, "표시 설정", value)
+    app.shell.message = ""
+    app.shell.attachment_form = .Some(AttachmentForm { target, fields, anchor })
+}
+
+priv fn suspend_attachment(mut s: Shell) {
+    let .Some(form) = std.mem.replace(mut s.attachment_form, .None) else { return }
+    record_field(mut form.fields, s.field, s.query)
+    if s.attachment_drafts.len() >= 32 { let _ = s.attachment_drafts.try_remove(0) }
+    s.attachment_drafts.push(move form)
+}
+
+priv fn submit_attachment_form(mut app: Editor) -> bool needs { Store } {
+    let .Some(form) = app.shell.attachment_form else { return false }
+    if app.attachment != .Some(form.target) || app.docs[0].input.mark.is_some() { return false }
+    let fields = form.fields.clone()
+    record_field(mut fields, app.shell.field, app.docs[0].input.base.text)
+    if fields.name.trim().is_empty() {
+        app.shell.message = "표시 이름을 입력하세요."
+        let _ = focus_attachment_field(mut app, 297)
+        return false
+    }
+    commit_attachment(mut app, 620, std.json.encode(fields))
+}
+
+priv fn draw_attachment_form(mut f: ShellFrame, s: Shell, body: Box) {
+    let .Some(form) = s.attachment_form else { return }
+    let pane = body
+    for view_rect in f.panes {
+        if view_rect.id == s.active { pane = view_rect.rect; break }
+    }
+    let h = 128.0
+    let w = std.f64.min(360.0, std.f64.max(200.0, pane.w - 8.0))
+    let left = if pane.w >= w + 8.0 { pane.x } else { body.x }
+    let right = if pane.w >= w + 8.0 { pane.x + pane.w } else { body.x + body.w }
+    let x = std.f64.clamp(pane.x + form.anchor.x, left + 4.0, std.f64.max(left + 4.0, right - w - 4.0))
+    let top = if pane.h >= h + 8.0 { pane.y } else { body.y }
+    let bottom = if pane.h >= h + 8.0 { pane.y + pane.h } else { body.y + body.h }
+    let anchor = pane.y + form.anchor.y
+    let below = anchor + form.anchor.h + 4.0
+    let above = anchor - h - 4.0
+    let preferred = if below + h <= bottom - 4.0 || above < top + 4.0 { below } else { above }
+    let y = std.f64.floor(std.f64.clamp(preferred, top + 4.0, std.f64.max(top + 4.0, bottom - h - 4.0)))
+    let start = f.draws.len()
+    let panel = area(x, y, w, h)
+    fill_shell(mut f, panel, BORDER, 10.0)
+    fill_shell(mut f, area(x + 1.0, y + 1.0, w - 2.0, h - 2.0), CANVAS, 9.0)
+    f.hits.push(Hit { rect: panel, op: 620, a: s.field })
+    let ops: Vec<u64> = [297, 295, 296]
+    let labels: Vec<str> = ["표시 이름", "너비", "설명"]
+    for i in 0..3 {
+        let op = ops[i]
+        let row = y + 8.0 + 27.0 * i.to_f64()
+        caption(mut f, area(x + 10.0, row + 3.0, 54.0, 19.0), labels[i], 12.0, INK, false, false)
+        let box = area(x + 68.0, row, w - 76.0, 24.0)
+        let active = s.field == op
+        let value = if active { "" } else { field_value(form.fields, op) }
+        let hint = if op == 295 { "자동 · 48~480pt" } else { labels[i].clone() }
+        fill_shell(mut f, inset_box(box, -1.0), if active { FOCUS } else { BORDER }, 7.0)
+        fill_shell(mut f, box, CANVAS, 6.0)
+        if active { f.field = .Some(box) }
+        if !active || s.query.is_empty() {
+            let text = if value.is_empty() { hint.clone() } else { value.clone() }
+            let ink = if value.is_empty() { MUTED } else { INK }
+            caption(mut f, area(box.x + 6.0, row, box.w - 12.0, box.h), text, 13.0, ink, false, false)
+        }
+        part(mut f, Hit { rect: box, op: 620, a: op }, labels[i], BUTTON, active, true)
+    }
+    let status = if s.message.is_empty() { "이 위치에만 적용" } else { s.message.clone() }
+    let red = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
+    let ink = if s.message.is_empty() { SECONDARY } else { red }
+    caption(mut f, area(x + 10.0, y + 96.0, w - 148.0, 17.0), status, 11.0, ink, false, false)
+    let cancel = area(x + w - 136.0, y + 89.0, 60.0, 29.0)
+    dialog_button(mut f, Hit { rect: cancel, op: 114 }, "취소", true)
+    tool(mut f, area(x + w - 70.0, y + 90.0, 62.0, 28.0), "적용", 128, 0, true)
+    for i in start..f.draws.len() {
+        f.draws[i].floating = true
+        if !s.theme.contrast { f.draws[i].color = sheet_color(f.draws[i].color) }
+    }
+}

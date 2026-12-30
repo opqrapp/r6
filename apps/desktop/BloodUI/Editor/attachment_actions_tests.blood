@@ -1,0 +1,166 @@
+namespace outline
+
+priv fn image_test_editor() -> Editor needs { GlyphMeasure } {
+    let app = empty_editor()
+    let photo = Picture { document: 9, key: 30, width: 400, height: 200, preferred: 0, caption: "" }
+    let token = Token { scalar: 0xe002, kind: 3, target: 0, session: 9, name: "회의.png", image: .Some(photo) }
+    let doc = Buffer { id: 9, input: ready_input("🌱\u{e002}\u{e002}"), tokens: [token] }
+    app.docs.push(move doc)
+    app.active = 1
+    app.ready = true
+    app.writable = true
+    app.bounds = area(10.0, 40.0, 740.0, 520.0)
+    layout_buffer(mut app.layout, app.docs[1], app.bounds.w, 18.0)
+    app
+}
+
+test "an image click selects one UTF-16 unit and double click opens the original" {
+    provide { GlyphMeasure } {
+        let app = image_test_editor()
+        let x = caret_box(app.layout, 3).x + app.bounds.x + 9.0
+        let e = marker_event(20, 0, x, 80.0)
+        assert pointer_down(mut app, e)
+        assert app.docs[1].input.saved.selection.span == (Span { start: 3, len: 1 })
+        assert app.effect == 0 && app.resizing.is_none()
+        assert pointer_down(mut app, Event { a: 2, ..e })
+        assert app.effect == 201 && app.payload == "57346"
+        app.writable = false
+        assert attachment_menu(mut app, marker_event(36, 0, x, 80.0))
+        assert app.effect == 205
+        let .Ok(menu) = try std.json.decode<AttachmentMenu>(app.payload) else { assert false; return }
+        assert !menu.writable && menu.image && menu.automatic
+        assert mark_input(mut app.docs[1].input, "글", caret_at(1), caret_at(2))
+        assert !attachment_menu(mut app, marker_event(36, 0, x, 80.0))
+    }
+}
+
+test "resize preview affects just the grabbed occurrence and a cancelled drag has no undo entry" {
+    provide { GlyphMeasure } {
+        let app = image_test_editor()
+        let x = caret_box(app.layout, 4).x + app.bounds.x - 5.0
+        assert pointer_down(mut app, marker_event(20, 0, x, 107.5))
+        let .Some(drag) = app.resizing else { assert false; return }
+        assert drag.target.start == 3 && drag.initial == 190 && drag.maximum == 480
+        assert drag_width(drag, x - 2.0) == 190 && drag_width(drag, x + 3.0) == 193
+        assert drag_width(drag, x - 400.0) == 48 && drag_width(drag, x + 400.0) == 480
+        let preview = drag.clone()
+        preview.width = drag_width(drag, x + 40.0)
+        app.layout.resize = .Some(move preview)
+        let first = caret_box(app.layout, 3)
+        let last = caret_box(app.layout, 4)
+        layout_buffer(mut app.layout, app.docs[1], app.bounds.w, 18.0)
+        assert caret_box(app.layout, 3).x == first.x
+        assert caret_box(app.layout, 4).x == last.x + 40.0
+        app.resizing = .None
+        layout_buffer(mut app.layout, app.docs[1], app.bounds.w, 18.0)
+        assert caret_box(app.layout, 4).x == last.x
+        assert app.docs[1].input.version == 0 && app.docs[1].input.prior.is_empty()
+    }
+}
+
+test "a display edit preserves the selection and rejects stale tokens including a reopened session" {
+    provide { GlyphMeasure } {
+        let app = image_test_editor()
+        let x = caret_box(app.layout, 3).x + app.bounds.x + 9.0
+        assert attachment_menu(mut app, marker_event(36, 0, x, 80.0))
+        let .Some(target) = app.attachment else { assert false; return }
+        assert target.start == 3 && attachment_index(app.docs[1], target) == .Some(0)
+        app.docs[1].tokens[0].session = 10
+        assert attachment_index(app.docs[1], target).is_none()
+        app.docs[1].tokens[0].session = 9
+        let before = app.docs[1].input.saved.selection
+        replace_attachment(mut app.docs[1].input, target, "\u{e003}")
+        assert app.docs[1].input.saved.selection == before && app.docs[1].input.version == 1
+        assert app.docs[1].input.base.text == "🌱\u{e002}\u{e003}" && missing_labels(app.docs[1])
+        assert attachment_index(app.docs[1], target).is_none()
+        assert history_step(mut app.docs[1].input, false)
+        assert app.docs[1].input.base.text == "🌱\u{e002}\u{e002}" && !missing_labels(app.docs[1])
+        assert history_step(mut app.docs[1].input, true)
+        assert app.docs[1].input.base.text == "🌱\u{e002}\u{e003}"
+    }
+}
+
+test "audio uses its display caption and fixed width but exports the original name" {
+    provide { GlyphMeasure } {
+        let token = Token { scalar: 0xe002, kind: 3, target: 0, name: "회의.wav", audio: true,
+                            preferred: 125, caption: "녹음 요약" }
+        let doc = Buffer { id: 5, input: ready_input("\u{e002}"), tokens: [token] }
+        let layout = empty_layout()
+        layout_buffer(mut layout, doc, 560.0, 18.0)
+        assert layout.lines[0].positions[1] == 125.0 && layout.length == 1
+        assert layout.lines[0].labels[0].title == "녹음 요약" && layout.lines[0].labels[0].icon == "waveform"
+        assert plain_captions(doc, doc.input.base.text) == "회의.wav"
+    }
+}
+
+test "selected image tools stay within the pane and show one live width during a drag" {
+    provide { GlyphMeasure } {
+        let app = image_test_editor()
+        app.focused = true
+        assert select_input(mut app.docs[1].input, Span { start: 3, len: 1 })
+        let .Some(tools) = image_tools(app) else { assert false; return }
+        assert tools.buttons.len() == 3 && tools.buttons[1] == "설명" && tools.automatic
+        assert tools.toolbar.x > tools.picture.x && tools.toolbar.y >= tools.picture.y
+        assert tools.toolbar.w == 88.0 && tools.toolbar.h == 32.0
+        assert tools.grip.w == 18.0 && tools.grip.h == 46.0
+        let out = Vec.new<Draw>()
+        draw_image_tools(mut out, app)
+        assert out.len() == 10
+        for command in out { assert command.floating }
+        app.writable = false
+        let .Some(readonly) = image_tools(app) else { assert false; return }
+        assert readonly.buttons.len() == 2 && readonly.buttons[1] == "•••"
+        app.writable = true
+        let x = caret_box(app.layout, 4).x + app.bounds.x - 5.0
+        assert pointer_down(mut app, marker_event(20, 0, x, 107.5))
+        let .Some(active) = image_tools(app) else { assert false; return }
+        assert active.buttons.len() == 1 && active.buttons[0] == "190pt"
+        app.scroll = 300.0
+        assert image_tools(app).is_none()
+    }
+}
+
+test "attachment form cycles three fields and resumes only the same suspended occurrence" {
+    provide { GlyphMeasure } {
+        let app = image_test_editor()
+        app.shell = new_shell(Catalog { selected: 9, workspace: "검사", entries: [
+            Entry { id: 9, parent: 0, kind: 1, name: "그림" }
+        ] })
+        assert select_input(mut app.docs[1].input, Span { start: 3, len: 1 })
+        let .Some(target) = selected_picture(app) else { assert false; return }
+        begin_attachment_form(mut app, target, 297, 1, 0)
+        assert app.shell.query == "회의.png" && next_attachment_field(297, false) == 295
+        app.docs[0].input = field_input("한글 이미지")
+        assert focus_attachment_field(mut app, 295) && app.shell.query.is_empty()
+        app.docs[0].input = field_input("123")
+        assert next_attachment_field(295, false) == 296 && next_attachment_field(296, true) == 295
+        assert focus_attachment_field(mut app, 296)
+        app.shell.query = "한글 설명"
+        let frame = shell_frame(app.shell, 780.0, 480.0)
+        let .Some(field) = frame.field else { assert false; return }
+        assert field.w > 120.0 && field.y + field.h < 480.0
+        let .Some(hit) = shell_hit(frame, field.x, field.y) else { assert false; return }
+        assert hit.op == 620 && hit.a == 296
+        blur_field(mut app.shell)
+        assert app.shell.attachment_drafts.len() == 1 && app.shell.attachment_form.is_none()
+        begin_attachment_form(mut app, target, 297, 1, 0)
+        assert app.shell.query == "한글 이미지" && app.shell.attachment_drafts.is_empty()
+        let .Some(form) = app.shell.attachment_form else { assert false; return }
+        assert form.fields.width == "123" && form.fields.caption == "한글 설명"
+        dismiss_field(mut app.shell)
+        assert app.shell.attachment_drafts.is_empty() && app.docs[1].input.prior.is_empty()
+    }
+}
+
+test "trusted clipboard image inserts before a branch without replacing any of its children" {
+    let s = branch_sample()
+    assert enter_branches(mut s)
+    let old = s.saved.tree.rows.len()
+    let before = s.base.text.clone()
+    assert !apply_attachment(mut s, "a")
+    assert !apply_attachment(mut s, "\u{e002}\u{e003}")
+    assert apply_attachment(mut s, "\u{e002}")
+    assert s.saved.tree.rows.len() == old + 1 && branch_mode(s)
+    assert s.saved.tree.rows[0].text == "\u{e002}"
+    assert history_step(mut s, false) && s.base.text == before
+}

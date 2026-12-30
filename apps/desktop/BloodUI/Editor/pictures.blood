@@ -1,0 +1,94 @@
+namespace outline
+
+// A workspace image is one UTF-16 character, even when a long caption
+// and a large thumbnail occupy a full line. Only the opaque key is drawn.
+@derive(std.Json, Eq)
+priv struct Picture {
+    document: u64
+    key: u64
+    width: u64
+    height: u64
+    preferred: u64
+    caption: str
+}
+
+priv fn picture_size(photo: Picture, available: f64) -> (u64, f64) {
+    assert photo.width > 0 && photo.height > 0
+    let ratio = photo.width.to_f64() / photo.height.to_f64()
+    let maximum = std.f64.clamp(960.0 * ratio, 48.0, 480.0)
+    let automatic = std.f64.min(190.0, 220.0 * ratio)
+    let desired = if photo.preferred > 0 { photo.preferred.to_f64() } else { automatic }
+    let width = std.f64.min(std.f64.max(1.0, available), std.f64.clamp(desired, 48.0, maximum)).to_u64()
+    (width, std.f64.min(960.0, width.to_f64() / ratio))
+}
+
+priv fn picture_spans(labels: Vec<InlineLabel>, column: u64, len: u64,
+                      expanded: LabelText, width: f64) -> Vec<u64> {
+    let result = Vec.new<u64>()
+    for label in labels {
+        if label.at < column || label.at >= column + len { continue }
+        let w = 0u64
+        if label.image is .Some(image) { w = picture_size(image, width).0 }
+        else if label.preferred != 0 {
+            let minimum = if label.kind == 1 { 23u64 } else { 48u64 }
+            w = std.num.min(width.to_u64(), std.num.clamp(label.preferred, minimum, 480u64))
+        } else { continue }
+        result.push(measured_index(expanded, label.at - column))
+        result.push(w)
+    }
+    result
+}
+
+priv fn picture_height(labels: Vec<InlineLabel>, width: f64, height: f64) -> f64 {
+    let h = height
+    for label in labels {
+        if label.kind != 4 { h = std.f64.max(h, 24.0) }
+        let .Some(image) = label.image else { continue }
+        let (_, pixels) = picture_size(image, width)
+        h = std.f64.max(h, pixels + 24.0)
+    }
+    h
+}
+
+priv fn draw_picture(mut out: Vec<Draw>, label: InlineLabel, photo: Picture,
+                     x: f64, bottom: f64, width: f64) {
+    let (_, height) = picture_size(photo, width)
+    let h = std.f64.min(height, width * photo.height.to_f64() / photo.width.to_f64())
+    let w = std.f64.min(width, h * photo.width.to_f64() / photo.height.to_f64())
+    let rect = area(x + (width - w) * 0.5, bottom - h - 24.0, w, h)
+    let text = if photo.caption.is_empty() { label.title.clone() } else {
+        std.text.replace(normalize(photo.caption), "\n", " ")
+    }
+    draw_file_caption(mut out, label, x, bottom, width, text)
+    out.push(Draw { rect, color: CANVAS, body: true, picture: photo.key, document: photo.document })
+}
+
+priv fn draw_file_caption(mut out: Vec<Draw>, label: InlineLabel, x: f64, bottom: f64, width: f64, text: str) {
+    let tint = SYNTAX_PAIR | (0x1f2d3fu64 << 24) | 0xdeedfc
+    let extra = if label.image.is_some() { 6.0 } else { 0.0 }
+    out.push(Draw { rect: area(x, bottom - 24.0 - extra, width, 24.0 + extra), radius: 6.0, color: tint, body: true })
+    if width >= 20.0 {
+        out.push(Draw {
+            rect: area(x + 6.0, bottom - 19.0, 14.0, 14.0), symbol: label.icon.clone(), color: SECONDARY, body: true
+        })
+    }
+    if width > 30.0 {
+        out.push(Draw {
+            rect: area(x + 24.0, bottom - 8.0, width - 30.0, 0.0), text: text.clone(),
+            color: INK, size: 13.0, face: 14, body: true
+        })
+    }
+}
+
+priv fn draw_page_link(mut out: Vec<Draw>, label: InlineLabel, x: f64, bottom: f64, width: f64) {
+    if width < 16.0 { return }
+    out.push(Draw {
+        rect: area(x, bottom - 20.0, 16.0, 16.0), symbol: label.icon.clone(), color: ACCENT, body: true
+    })
+    if width <= 21.0 { return }
+    out.push(Draw {
+        rect: area(x + 21.0, bottom - 6.0, width - 21.0, 0.0), text: label.title.clone(),
+        color: ACCENT, size: 17.0, face: 14, body: true
+    })
+    out.push(Draw { rect: area(x + 21.0, bottom - 4.0, width - 21.0, 1.0), color: ACCENT, body: true })
+}

@@ -1,0 +1,132 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv struct AttachmentTarget {
+    document: u64
+    session: u64
+    version: u64
+    row: u64
+    index: u64
+    start: u64
+    scalar: u64
+}
+
+priv struct ImageDrag {
+    target: AttachmentTarget
+    origin: f64
+    initial: u64
+    maximum: u64
+    width: u64
+}
+
+@derive(std.Json)
+priv struct AttachmentEdit { session: u64, start: u64, scalar: u64, op: u64, value: str }
+
+@derive(std.Json, Copy)
+priv struct AttachmentMenu { x: f64, y: f64, writable: bool, image: bool, automatic: bool }
+
+priv fn missing_labels(doc: Buffer) -> bool {
+    if !has_tokens(doc.input.base.text) { return false }
+    let known = Map.new<u64, bool>()
+    for token in doc.tokens { known.insert(token.scalar, true) }
+    for c in doc.input.base.text.chars() {
+        if c >= 0xe000 && c <= 0xf8ff && !known.contains(c.to_u64()) { return true }
+    }
+    false
+}
+
+priv fn attachment_target(doc: Buffer, line: Fragment, label: InlineLabel) -> Option<AttachmentTarget> {
+    if doc.input.mark.is_some() || (label.kind != 3 && label.kind != 2) { return .None }
+    for token in doc.tokens {
+        if token.scalar != label.scalar { continue }
+        return .Some(AttachmentTarget {
+            document: doc.id, session: token.session, version: doc.input.version,
+            row: line.row.id, index: line.row.index,
+            start: line.range.start - line.row.start + label.at, scalar: label.scalar
+        })
+    }
+    .None
+}
+
+priv fn attachment_index(doc: Buffer, target: AttachmentTarget) -> Option<u64> {
+    if doc.id != target.document || doc.input.version != target.version || doc.input.mark.is_some() ||
+       target.index >= doc.input.saved.tree.rows.len() { return .None }
+    let row: view Row = doc.input.saved.tree.rows[target.index]
+    if row.id != target.row { return .None }
+    let unit = substring(row.text, Span { start: target.start, len: 1 })
+    if !has_tokens(unit) { return .None }
+    for c in unit.chars() { if c.to_u64() != target.scalar { return .None } }
+    for i in 0..doc.tokens.len() {
+        if doc.tokens[i].scalar == target.scalar && doc.tokens[i].session == target.session { return .Some(i) }
+    }
+    .None
+}
+
+priv fn attachment_menu(mut app: Editor, e: Event) -> bool {
+    if app.active == 0 || !inside(app, e.x, e.y) || app.layout.lines.is_empty() { return false }
+    let y = e.y - app.bounds.y + app.scroll
+    let index = fragment_at_y(app.layout, y)
+    let line: view Fragment = app.layout.lines[index]
+    if y < line.y || y >= line.y + line.h { return false }
+    let x = e.x - app.bounds.x - line.x
+    for label in line.labels {
+        if x < line.positions[label.at] || x >= line.positions[label.at + 1] { continue }
+        let .Some(target) = attachment_target(app.docs[app.active], line, label) else { return false }
+        let menu = AttachmentMenu {
+            x: e.x, y: e.y, writable: app.writable && !app.docs[app.active].conflict,
+            image: label.image.is_some(), automatic: label.preferred == 0
+        }
+        app.attachment = .Some(target)
+        app.effect = 205
+        app.payload = std.json.encode(menu)
+        return true
+    }
+    false
+}
+
+priv fn attachment_action(mut app: Editor, op: u64, a: u64) -> bool needs { Store } {
+    let .Some(target) = app.attachment else { return false }
+    let .Some(i) = selected_index(app) else { return false }
+    let .Some(j) = attachment_index(app.docs[i], target) else { return false }
+    if op == 299 {
+        if !save_all(mut app) || a > 2 { return false }
+        if a == 0 { return open_token(mut app, target.scalar) }
+        let (ok, path) = request(35, target.document, target.scalar, "")
+        if !ok { app.shell.message = move path; return false }
+        return set_effect(mut app, 205 + a, path)
+    }
+    if !app.writable || app.docs[i].conflict { return false }
+    if op == 298 { return commit_attachment(mut app, 295, "") }
+    begin_attachment_form(mut app, target, op, i, j)
+    true
+}
+
+priv fn replace_attachment(mut s: Input, target: AttachmentTarget, value: str) {
+    assert units(value) == 1 && has_tokens(value)
+    let next = s.saved.clone()
+    let span = Span { start: target.start, len: 1 }
+    let updated = splice(next.tree.rows[target.index].text, span, value)
+    next.tree.rows[target.index].text = move updated
+    let page = project_waiting(next.tree, next.folded, next.focus, next.hide_completed, next.waiting_rows)
+    record_snapshot(mut s, move next, move page)
+}
+
+priv fn commit_attachment(mut app: Editor, op: u64, text: str) -> bool needs { Store } {
+    let .Some(target) = app.attachment else { return false }
+    let .Some(i) = selected_index(app) else { return false }
+    if !app.writable || app.docs[i].conflict || attachment_index(app.docs[i], target).is_none() {
+        app.shell.message = "첨부가 바뀌었거나 편집 권한이 없습니다."
+        return false
+    }
+    if !save_all(mut app) { return false }
+    let edit = AttachmentEdit { session: target.session, start: target.start, scalar: target.scalar, op, value: text.clone() }
+    let (ok, data) = request(36, target.document, target.row, std.json.encode(edit))
+    if !ok { app.shell.message = move data; return false }
+    app.attachment = .None
+    if data.is_empty() { return true }
+    if !has_tokens(data) || units(data) != 1 { return false }
+    replace_attachment(mut app.docs[i].input, target, data)
+    app.docs[i].saved = app.docs[i].input.version
+    app.docs[i].tokens = document_tokens(target.document)
+    true
+}

@@ -1,0 +1,151 @@
+namespace outline
+
+@derive(Eq)
+priv struct InlineLabel {
+    at: u64
+    scalar: u64
+    kind: u64
+    title: str
+    preferred: u64 = 0
+    icon: str = ""
+    image: Option<Picture> = .None
+}
+
+// An attachment occupies one UTF-16 unit. Its label has independent
+// typography and may be wider than the surrounding body font.
+priv struct LabelText { text: str, boundaries: Vec<u64> }
+
+priv fn label_table(tokens: Vec<Token>) -> Map<u64, InlineLabel> needs { GlyphMeasure } {
+    let labels = Map.new<u64, InlineLabel>()
+    for token in tokens {
+        if token.scalar < 0xe000 || token.scalar > 0xf8ff { continue }
+        let page = token.kind == 1
+        let name = if (token.kind == 3 || token.kind == 2) && !token.caption.is_empty() {
+            token.caption.clone()
+        } else { token.name.clone() }
+        if token.kind != 4 { name = std.text.replace(normalize(name), "\n", " ") }
+        if name.is_empty() { continue }
+        let image: Option<Picture> = .None
+        if token.image is .Some(photo) {
+            if token.kind == 3 && photo.width > 0 && photo.height > 0 && photo.key != 0 && photo.document != 0 {
+                image = .Some(photo.clone())
+            }
+        }
+        let icon = if page { "doc.text" } else if token.kind == 2 { "link" }
+                   else if token.audio { "waveform" } else if image.is_some() { "photo" } else { "doc" }
+        let preferred = if token.kind == 3 || token.kind == 2 { token.preferred } else { 0u64 }
+        if preferred == 0 && token.kind != 4 && image.is_none() {
+            let size = if page { 17.0 } else { 13.0 }
+            let natural = std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(name), size, 14))
+            let width = natural + if page { 23.0 } else { 36.0 }
+            preferred = std.f64.clamp(width, if page { 23.0 } else { 48.0 }, 250.0).to_u64()
+        }
+        labels.insert(token.scalar, InlineLabel {
+            at: 0, scalar: token.scalar, kind: token.kind, title: name, image, preferred, icon
+        })
+    }
+    labels
+}
+
+priv fn row_labels(text: str, table: Map<u64, InlineLabel>) -> Vec<InlineLabel> {
+    if table.is_empty() { return [] }
+    let result = Vec.new<InlineLabel>()
+    let at = 0u64
+    for c in text.chars() {
+        if c >= 0xe000 && c <= 0xf8ff {
+            if table.lookup(c.to_u64()) is .Some(label) {
+                result.push(InlineLabel { at, ..label })
+            }
+        }
+        at += if c > 0xffff { 2 } else { 1 }
+    }
+    result
+}
+
+priv fn clip_labels(labels: Vec<InlineLabel>, start: u64, count: u64) -> Vec<InlineLabel> {
+    let out = Vec.new<InlineLabel>()
+    for label in labels {
+        if label.at < start { continue }
+        if label.at >= start + count { break }
+        out.push(InlineLabel { at: label.at - start, ..label.clone() })
+    }
+    out
+}
+
+priv fn expand_labels(source: str, labels: Vec<InlineLabel>, column: u64, length: u64) -> LabelText {
+    let local = clip_labels(labels, column, length)
+    if local.is_empty() { return LabelText { text: "", boundaries: [] } }
+    let text = ""
+    let boundaries = Vec.with_capacity<u64>(length + 1)
+    boundaries.push(0)
+    let start = 0u64
+    let pos = 0u64
+    let next = 0u64
+    for c in source.chars() {
+        if next < local.len() && local[next].at == start {
+            if local[next].image.is_some() || local[next].preferred != 0 {
+                text.push("\u{fffc}")
+                pos += 1
+            } else {
+                text.push(local[next].title)
+                pos += units(local[next].title)
+            }
+            next += 1
+        } else {
+            text.push_char(c)
+            if c > 0xffff {
+                pos += 1
+                start += 1
+                boundaries.push(pos)
+            }
+            pos += 1
+        }
+        start += 1
+        boundaries.push(pos)
+    }
+    assert boundaries.len() == length + 1 && next == local.len()
+    LabelText { text, boundaries }
+}
+
+priv fn measured_index(expanded: LabelText, at: u64) -> u64 {
+    if expanded.boundaries.is_empty() { at } else { expanded.boundaries[at] }
+}
+
+priv fn expand_runs(mut runs: Vec<Run>, expanded: LabelText) {
+    for run in mut runs {
+        let start = measured_index(expanded, run.start)
+        let end = measured_index(expanded, run.start + run.len)
+        run.start = start
+        run.len = end - start
+    }
+}
+
+priv fn label_hit(line: Fragment, x: f64) -> Option<u64> {
+    for label in line.labels {
+        if label.kind == 4 { continue }
+        let left = line.x + line.positions[label.at]
+        let right = line.x + line.positions[label.at + 1]
+        if x >= left && x < right { return .Some(label.scalar) }
+    }
+    .None
+}
+
+// Raw private-use symbols are meaningful only in the originating workspace.
+// Other applications receive captions. IME surrounding text remains unchanged.
+priv fn plain_selection(doc: Buffer) -> str {
+    plain_captions(doc, requested_text(doc.input, true))
+}
+
+priv fn plain_captions(doc: Buffer, selected: str) -> str {
+    if !has_tokens(selected) { return selected.clone() }
+    let names = Map.new<u64, str>()
+    for token in doc.tokens {
+        if !token.name.is_empty() && !has_tokens(token.name) { names.insert(token.scalar, token.name.clone()) }
+    }
+    let out = ""
+    for c in selected.chars() {
+        if c >= 0xe000 && c <= 0xf8ff { out.push(names.lookup(c.to_u64()) ?? "첨부") }
+        else { out.push_char(c) }
+    }
+    out
+}
