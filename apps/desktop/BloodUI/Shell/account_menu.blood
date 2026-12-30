@@ -1,0 +1,150 @@
+namespace outline
+
+@derive(std.Json)
+priv struct AccountBadge { key: str = "", name: str = "", initial: str = "", slot: u64 = 0, portrait: u64 = 0 }
+
+priv fn editing_account(s: Shell) -> bool { s.field == 287 }
+
+priv fn account_bounds(s: Shell, width: f64) -> Box {
+    let height = match s.account_menu {
+        2 => 149.0
+        3 => 145.0
+        4 => 186.0
+        _ => if s.catalog.account.is_empty() { 105.0 } else { 216.0 }
+    }
+    area(width - 258.0, 40.0, 248.0, height + if s.account_error.is_empty() { 0.0 } else { 20.0 })
+}
+
+priv fn account_badge(mut f: ShellFrame, badge: AccountBadge, r: Box) {
+    if badge.portrait != 0 {
+        f.draws.push(Draw { rect: r, clip: .Some(r), color: INK, picture: badge.portrait })
+        return
+    }
+    let colors = [0x2563D7u64, 0xAD328F, 0x027D65, 0x8143C3, 0xB95110, 0x006F9F,
+                  0xC33550, 0x497820, 0x5849C0, 0x965277, 0x167472, 0xA34460]
+    let rgb = colors[badge.slot % colors.len()]
+    fill_shell(mut f, r, SYNTAX_PAIR | (rgb << 24) | rgb, r.w * 0.5)
+    caption(mut f, r, badge.initial, 13.0, ON_ACCENT, true, true)
+}
+
+priv fn account_mode_hint(s: Shell) -> str {
+    let modes = ["시스템", "라이트", "다크"]
+    let mode = if s.theme.writing { "야간 집필" } else { modes[s.theme.mode] }
+    "$mode  ›"
+}
+
+priv fn measure_account_hints(mut s: Shell) needs { GlyphMeasure } {
+    let binding = binding_label(effective_keys(s), 109, 6)
+    s.settings_hint_width = std.f64.min(find_measure(binding, 12.0), 116.0)
+    s.mode_hint_width = find_measure(account_mode_hint(s), 12.0)
+}
+
+priv fn account_row(mut f: ShellFrame, hit: Hit, name: str, icon: str, hint: str, w: f64) {
+    let r = hit.rect
+    if over_control(f, r) { fill_shell(mut f, r, control_wash(f), 6.0) }
+    symbol(mut f, area(r.x + 11.0, r.y, 16.0, r.h), icon, 16.0, SECONDARY)
+    caption(mut f, area(r.x + 37.0, r.y, r.w - 51.0 - w, r.h), name, 13.0, INK, false, false)
+    if w > 0.0 {
+        caption(mut f, area(r.x + r.w - w - 11.0, r.y, w, r.h), hint, 12.0, SECONDARY, false, true)
+    }
+    let role = if hit.op == 118 && hit.a >= 20 { RADIO } else { BUTTON }
+    part(mut f, hit, name, role, role == RADIO && !hint.is_empty(), true)
+}
+
+priv fn account_label(mut f: ShellFrame, body: Box, offset: f64, value: str) {
+    caption(mut f, area(body.x + 10.0, body.y + offset, body.w - 20.0, 20.0), value, 12.0, SECONDARY, false, false)
+}
+
+priv fn account_header(mut f: ShellFrame, body: Box, name: str) {
+    let back = Hit { rect: Box { h: 32.0, ..body }, op: 284, a: 1 }
+    account_row(mut f, back, name, "chevron.left", "", 0.0)
+    fill_shell(mut f, area(body.x + 8.0, body.y + 36.0, body.w - 16.0, 1.0), BORDER, 0.0)
+}
+
+priv fn account_appearance(mut f: ShellFrame, s: Shell, body: Box) {
+    account_header(mut f, body, "화면 모드")
+    let names = ["시스템 설정 따르기", "라이트", "다크"]
+    let icons = ["desktopcomputer", "sun.max", "moon"]
+    for i in 0..3 {
+        let rect = area(body.x, body.y + 41.0 + 32.0 * i.to_f64(), body.w, 32.0)
+        let hit = Hit { rect, op: 118, a: 20 + i }
+        let checked = !s.theme.writing && s.theme.mode == i
+        account_row(mut f, hit, names[i], icons[i], if checked { "✓" } else { "" }, if checked { 10.0 } else { 0.0 })
+    }
+}
+
+priv fn account_profile(mut f: ShellFrame, s: Shell, body: Box) {
+    account_header(mut f, body, "내 프로필")
+    account_label(mut f, body, 41.0, s.catalog.account)
+    account_label(mut f, body, 61.0, "표시 이름")
+    let field = area(body.x + 7.0, body.y + 83.0, body.w - 59.0, 24.0)
+    input_surface(mut f, inset_box(field, -2.0), true)
+    f.field = .Some(area(field.x + 5.0, field.y, field.w - 10.0, field.h))
+    let save = area(body.x + body.w - 51.0, field.y, 22.0, 24.0)
+    let enabled = !s.query.trim().is_empty()
+    symbol(mut f, save, "checkmark", 13.0, if enabled { ACCENT } else { MUTED })
+    part(mut f, Hit { rect: save, op: 128 }, "확인", BUTTON, false, enabled)
+    let cancel = area(save.x + 22.0, save.y, 22.0, 24.0)
+    pane_button(mut f, Hit { rect: cancel, op: 284, a: 1, b: 1 }, "xmark", "취소", 12.0, false)
+    account_label(mut f, body, 109.0, "이 Mac에서만 표시됩니다.")
+}
+
+priv fn account_logout(mut f: ShellFrame, s: Shell, body: Box) {
+    account_header(mut f, body, "로그아웃")
+    account_label(mut f, body, 41.0, s.catalog.account)
+    account_label(mut f, body, 61.0, "열린 문서를 저장하고 창을 모두 닫습니다.")
+    account_label(mut f, body, 81.0, "미전송 변경은 이 Mac에 남습니다.")
+    fill_shell(mut f, area(body.x + 8.0, body.y + 105.0, body.w - 16.0, 1.0), BORDER, 0.0)
+    let cancel = Hit { rect: area(body.x, body.y + 110.0, body.w, 32.0), op: 284, a: 1, b: 1 }
+    account_row(mut f, cancel, "취소", "xmark", "", 0.0)
+    let confirm = Hit { rect: area(body.x, body.y + 142.0, body.w, 32.0), op: 284, a: 5 }
+    account_row(mut f, confirm, "이 Mac에서 로그아웃", "rectangle.portrait.and.arrow.right", "", 0.0)
+}
+
+priv fn account_home(mut f: ShellFrame, s: Shell, body: Box) {
+    let signed_in = !s.catalog.account.is_empty()
+    let y = body.y
+    if signed_in {
+        let profile = area(body.x, y, body.w, 58.0)
+        if over_control(f, profile) { fill_shell(mut f, profile, control_wash(f), 6.0) }
+        let badge = s.catalog.badge
+        account_badge(mut f, badge, area(body.x + 9.0, y + 10.0, 38.0, 38.0))
+        caption(mut f, area(body.x + 57.0, y + 10.0, body.w - 88.0, 20.0), badge.name, 14.0, INK, true, false)
+        caption(mut f, area(body.x + 57.0, y + 30.0, body.w - 88.0, 18.0), s.catalog.account, 12.0, SECONDARY, false, false)
+        symbol(mut f, area(body.x + body.w - 26.0, y, 16.0, profile.h), "pencil", 16.0, SECONDARY)
+        part(mut f, Hit { rect: profile, op: 284, a: 3 }, "내 프로필 편집", BUTTON, false, true)
+        y += 58.0
+    } else {
+        caption(mut f, area(body.x + 10.0, y, body.w - 20.0, 20.0), "이 Mac에서 사용 중", 12.0, SECONDARY, false, false)
+        y += 20.0
+    }
+    fill_shell(mut f, area(body.x + 8.0, y + 4.0, body.w - 16.0, 1.0), BORDER, 0.0)
+    let settings = Hit { rect: area(body.x, y + 9.0, body.w, 32.0), op: 109, a: 6 }
+    account_row(mut f, settings, "설정…", "gearshape", binding_label(effective_keys(s), 109, 6), s.settings_hint_width)
+    let theme = Hit { rect: area(body.x, y + 41.0, body.w, 32.0), op: 284, a: 2 }
+    account_row(mut f, theme, "화면 모드", "circle.lefthalf.filled", account_mode_hint(s), s.mode_hint_width)
+    if signed_in {
+        let orgs = Hit { rect: area(body.x, y + 73.0, body.w, 32.0), op: 109, a: 4 }
+        account_row(mut f, orgs, "조직 관리", "building.2", "", 0.0)
+        fill_shell(mut f, area(body.x + 8.0, y + 109.0, body.w - 16.0, 1.0), BORDER, 0.0)
+        let logout = Hit { rect: area(body.x, y + 114.0, body.w, 32.0), op: 284, a: 4 }
+        account_row(mut f, logout, "로그아웃…", "rectangle.portrait.and.arrow.right", "", 0.0)
+    }
+}
+
+priv fn draw_account(mut f: ShellFrame, s: Shell, width: f64) {
+    let start = f.draws.len()
+    f.parts.clear()
+    f.hits.clear()
+    f.group = 5
+    let r = account_bounds(s, width)
+    popover_surface(mut f, r, 13.0)
+    let body = inset_box(r, 6.0)
+    if s.account_menu == 2 { account_appearance(mut f, s, body) }
+    else if s.account_menu == 3 { account_profile(mut f, s, body) }
+    else if s.account_menu == 4 { account_logout(mut f, s, body) }
+    else { account_home(mut f, s, body) }
+    if !s.account_error.is_empty() { account_label(mut f, body, body.h - 20.0, s.account_error) }
+    show_focus(mut f, s.controls)
+    for i in start..f.draws.len() { f.draws[i].floating = true }
+}

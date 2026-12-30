@@ -1,0 +1,212 @@
+namespace outline
+
+priv fn restore_dock(mut s: Shell, snapshot: Option<DockLayout>) {
+    if snapshot is .Some(saved) {
+        if valid_dock(saved) {
+            s.dock = saved.clone()
+            s.dock.main.width = std.f64.min(saved.main.width, 400.0)
+            s.dock.other.width = std.f64.min(saved.other.width, 400.0)
+            s.side_width = s.dock.main.width
+            s.sidebar = saved.focus
+            s.pinned = saved.other.icons.contains(1)
+            return
+        }
+    }
+    // Migrate the single-column layout without changing the archived tool.
+    s.dock = DockLayout {}
+    s.dock.main.width = s.side_width
+    if s.sidebar <= 6 { s.dock.main.active = s.sidebar }
+    if s.pinned {
+        let selected = s.sidebar
+        let _ = place_tool(mut s, 1, true, 0, false)
+        if selected != 1 { s.sidebar = selected }
+    }
+    s.dock.focus = if s.sidebar <= 6 { s.sidebar } else { s.dock.main.active }
+}
+
+priv fn cache_tools(mut s: Shell) {
+    if s.sidebar == 4 { s.organizations = s.rows.clone() }
+    if s.sidebar == 5 { s.inbox = s.rows.clone() }
+}
+
+priv fn stack_mode(s: Shell, other: bool) -> u64 {
+    let active = s.sidebar
+    if (s.hidden_columns & (1u64 << flag(other))) != 0 &&
+       !(active >= 1 && active <= 6 && s.dock.other.icons.contains(active) == other) { return 0 }
+    if overlay_mode(s) {
+        return if other { s.dock.other.active } else { s.dock.main.active }
+    }
+    if active > 6 || active == 0 { return if other { s.dock.other.active } else { active } }
+    if other == s.dock.other.icons.contains(active) { return active }
+    if other { s.dock.other.active } else { s.dock.main.active }
+}
+
+priv fn shown_tools(s: Shell, other: bool) -> Vec<ToolPart> {
+    let mode = stack_mode(s, other)
+    if other { tool_parts(s.dock.other, mode) } else { tool_parts(s.dock.main, mode) }
+}
+
+priv fn tool_visible(s: Shell, mode: u64) -> bool {
+    part_index(shown_tools(s, s.dock.other.icons.contains(mode)), mode).is_some()
+}
+
+priv fn focus_tool(mut s: Shell, mode: u64) {
+    if mode == 0 || mode > 6 { return }
+    reveal_tool_column(mut s, mode)
+    if s.dock.other.icons.contains(mode) { select_tool(mut s.dock.other, mode) }
+    else { select_tool(mut s.dock.main, mode) }
+    s.dock.focus = mode
+    s.sidebar = mode
+    if mode == 4 { s.rows = s.organizations.clone() }
+    if mode == 5 { s.rows = s.inbox.clone() }
+}
+
+priv fn reveal_tool_column(mut s: Shell, mode: u64) {
+    s.hidden_columns = s.hidden_columns & if s.dock.other.icons.contains(mode) { 1 } else { 2 }
+    s.last_tool = mode
+}
+
+// Hiding both columns only changes visibility. Split groups, selected
+// tools and their widths are still the user's saved arrangement.
+priv fn toggle_columns(mut s: Shell) -> bool {
+    if s.file || s.sidebar > 6 { return false }
+    if stack_mode(s, false) != 0 || stack_mode(s, true) != 0 {
+        if s.sidebar != 0 { s.last_tool = s.sidebar }
+        blur_field(mut s)
+        release_file_focus(mut s)
+        clear_preview_selection(mut s)
+        s.sidebar = 0
+        s.hidden_columns = 3
+        return true
+    }
+    s.hidden_columns = 0
+    let selected = if s.dock.focus != 0 { s.dock.focus }
+                   else if s.dock.main.active != 0 { s.dock.main.active }
+                   else if s.dock.other.active != 0 { s.dock.other.active }
+                   else { s.last_tool }
+    if selected == 3 { return show_field(mut s, 112, 0) }
+    focus_tool(mut s, selected)
+    true
+}
+
+priv fn rail_action(s: Shell, mode: u64, action: u64) -> u64 {
+    if mode == 6 && action == 0 && tool_visible(s, 6) { 2 } else { action }
+}
+
+priv fn toggle_tool(mut s: Shell, mode: u64, action: u64) -> bool {
+    if mode > 10 && mode != 17 { return false }
+    let target = if mode == 0 { s.sidebar } else { mode }
+    let visible = if target >= 1 && target <= 6 { tool_visible(s, target) } else { s.sidebar == target }
+    let closing = action == 2 || (action == 0 && visible)
+    blur_field(mut s)
+    s.offset = 0
+    if target == 0 || target > 6 {
+        s.sidebar = if closing { 0 } else { target }
+        if closing { select_tool(mut s.dock.main, 0); s.dock.focus = s.dock.other.active }
+        return true
+    }
+    let other = s.dock.other.icons.contains(target)
+    if action == 3 {
+        if other {
+            if !restore_group(mut s.dock.other) { return false }
+            s.sidebar = s.dock.other.active
+        } else {
+            if !restore_group(mut s.dock.main) { return false }
+            s.sidebar = s.dock.main.active
+        }
+        s.dock.focus = s.sidebar
+        return true
+    }
+    if closing {
+        s.last_tool = target
+        if other { select_tool(mut s.dock.other, 0); s.sidebar = s.dock.main.active }
+        else { select_tool(mut s.dock.main, 0); s.sidebar = s.dock.other.active }
+        if (s.hidden_columns & (1u64 << flag(!other))) != 0 { s.sidebar = 0 }
+        if !tool_visible(s, 1) {
+            release_file_focus(mut s)
+            clear_preview_selection(mut s)
+        }
+        s.dock.focus = s.sidebar
+        return true
+    }
+    if target == 3 { return show_field(mut s, 112, 0) }
+    focus_tool(mut s, target)
+    true
+}
+
+priv fn end_search_tool(mut s: Shell) -> bool {
+    let prior = s.previous
+    let same = s.dock.other.icons.contains(prior) == s.dock.other.icons.contains(3)
+    if !toggle_tool(mut s, 3, 2) { return false }
+    if same && prior != 0 && prior != 3 && prior <= 6 { focus_tool(mut s, prior) }
+    true
+}
+
+priv fn toggle_pin(mut s: Shell) -> bool {
+    let selected = s.sidebar
+    let other = !s.dock.other.icons.contains(1)
+    if !place_tool(mut s, 1, other, 0, false) { return false }
+    if other && selected == 1 { s.sidebar = s.dock.main.active }
+    else if selected > 1 && !s.dock.other.icons.contains(selected) && other {
+        s.sidebar = selected
+        if selected <= 6 { s.dock.focus = selected }
+    }
+    true
+}
+
+priv fn dock_offset(s: Shell, mode: u64) -> u64 {
+    if mode > 6 { return s.offset }
+    if mode == 1 && s.pinned { return s.explorer_offset }
+    s.dock_offsets[mode]
+}
+
+priv fn scroll_tool(mut s: Shell, mode: u64, down: bool, step: u64) -> bool {
+    if mode == 0 || mode > 6 { return false }
+    let count = match mode {
+        1 => space_tree_count(s)
+        2 => std.num.max(s.favorites.len(), s.pins.len())
+        3 => std.num.max(s.find.rows.len(), s.results.len())
+        4 => s.organizations.len()
+        5 => s.inbox.len()
+        _ => settings_rows(s).len()
+    }
+    scroll_tool_range(mut s, mode, count, down, step)
+}
+
+priv fn scroll_tool_range(mut s: Shell, mode: u64, limit: u64, down: bool, step: u64) -> bool {
+    let before = std.num.min(dock_offset(s, mode), limit)
+    let next = if down { before + std.num.min(limit - before, step) } else { before - std.num.min(step, before) }
+    if mode == 1 && s.pinned { s.explorer_offset = next }
+    else { s.dock_offsets[mode] = next }
+    true
+}
+
+// A detached window starts with the same tools, then owns its own scroll,
+// selection and request state. Drafts and command prompts never move with it.
+priv fn inherit_dock(mut child: Shell, source: Shell) {
+    child.left = source.left
+    child.dock = source.dock.clone()
+    child.hidden_columns = source.hidden_columns
+    child.last_tool = source.last_tool
+    child.side_width = source.side_width
+    child.pinned = source.pinned
+    child.sidebar = if source.sidebar == 0 { 0u64 } else { child.dock.focus }
+    child.organizations = source.organizations.clone()
+    child.inbox = source.inbox.clone()
+    if child.sidebar == 4 { child.rows = child.organizations.clone() }
+    if child.sidebar == 5 { child.rows = child.inbox.clone() }
+}
+
+priv fn archived_dock(app: Editor) -> Option<DockLayout> {
+    let dock = if app.window != 0 && window_index(app, 0) is .Some(i) {
+        app.windows[i].shell.dock.clone()
+    } else { app.shell.dock.clone() }
+    // Closing Settings or hiding the stock column is a window-local action.
+    // Preserve saved widths and any explicitly rearranged or split groups.
+    if dock.main.icons == [1, 2, 3, 4, 5, 6] && dock.other.icons.is_empty() &&
+       dock.main.groups.is_empty() && dock.main.previous.is_none() {
+        dock.main.active = 1
+        dock.focus = 1
+    }
+    .Some(move dock)
+}

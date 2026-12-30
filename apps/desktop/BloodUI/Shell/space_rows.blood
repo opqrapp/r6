@@ -1,0 +1,144 @@
+namespace outline
+
+priv fn space_notice(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, x: f64) {
+    let space = item.space
+    let hit = Hit { rect: r, op: 668, a: space }
+    let label = "빈 워크스페이스"
+    let retry = false
+    let color = SECONDARY
+    if space == 0 {
+        label = s.catalog.spaces[item.index].name.clone()
+        hit.b = s.catalog.spaces[item.index].organization
+    } else if space != s.catalog.activeSpace {
+        if s.spaceTree.previews.get_view(space) is .Some(preview) {
+            if !preview.error.is_empty() {
+                retry = true
+                label = preview.error.clone()
+                color = SYNTAX_PAIR | (0xff453au64 << 24) | 0xff3b30
+            } else if preview.pending { label = "불러오는 중…" }
+        } else { label = "불러오는 중…" }
+    }
+    caption(mut f, area(x + 47.0, r.y, r.x + r.w - x - 53.0, r.h), label, 12.0, color, false, false)
+    // Notices reserve their drop geometry, but only a failure has a keyboard action.
+    if !retry { f.hits.push(hit) }
+    part(mut f, hit, label, LIST_ITEM, false, retry)
+}
+
+// Ellipsis buttons preserve both IDs of their row. Keyboard activation,
+// secondary clicks and drag targets resolve to the same workspace and item.
+priv fn space_menu_button(op: u64) -> bool { op >= 679 && op <= 682 }
+
+priv fn space_row_hit(hit: Hit) -> Hit {
+    if space_menu_button(hit.op) { return Hit { op: hit.op - 15, ..hit } }
+    hit
+}
+
+priv fn space_has_menu(s: Shell, h: Hit) -> bool {
+    if h.op == 664 { return h.a != s.catalog.activeSpace || can_organize_space(s, h.a) }
+    if h.op == 665 { return can_organize_space(s, h.b) }
+    h.op == 666 || h.op == 667
+}
+
+priv fn space_row(mut f: ShellFrame, s: Shell, item: ListedEntry, r: Box, guides: bool) {
+    let indent = std.f64.min(item.depth.to_f64() * 10.0, r.w - 123.0)
+    let x = r.x + indent
+    let op = item.op
+    let id = item.space
+    let selected = false
+    let expanded = false
+    let current = false
+    let icon = ""
+    let label = ""
+    let hit = Hit { rect: r, op, a: id }
+    if op == 668 {
+        explorer_background(mut f, r, indent, false, false, false, guides)
+        space_notice(mut f, s, item, r, x)
+        return
+    }
+    if op == 663 || op == 664 {
+        let space: view ExplorerSpace = s.catalog.spaces[item.index]
+        if op == 663 {
+            hit.a = space.organization
+            label = space.group.clone()
+            icon = if space.personal { "person" } else { "building.2" }
+            expanded = space_group_open(s, hit.a)
+        } else {
+            label = space.name.clone()
+            current = id == s.catalog.activeSpace
+            icon = if space.shared { "person.2" } else if current { "square.3.layers.3d.top.filled" }
+                   else { "square.3.layers.3d" }
+            expanded = space_open(s, id)
+        }
+        selected = s.spaceTree.headerOp == op && s.spaceTree.headerID == hit.a
+    } else {
+        let .Some(preview) = s.spaceTree.previews.get_view(id) else { return }
+        let entry: view Entry = preview.entries[item.index]
+        hit.a = entry.id
+        hit.b = id
+        label = entry.name.clone()
+        icon = entry_symbol(entry, false)
+        selected = s.spaceTree.selectedSpace == id && s.spaceTree.selectedItems.contains(entry.id)
+        if op == 665 { expanded = space_folder_open(s, id, entry.id) }
+    }
+    explorer_background(mut f, r, indent, false, selected, selected, guides)
+    if op <= 665 {
+        let arrow = if expanded { "chevron.down" } else { "chevron.right" }
+        symbol(mut f, area(x + 4.0, r.y, 17.0, r.h), arrow, 9.0, SECONDARY)
+    }
+    let button = (selected || over_control(f, r)) && space_has_menu(s, hit)
+    let right = r.x + r.w - if button { 30.0 } else { 6.0 }
+    symbol(mut f, area(x + 25.0, r.y, 15.0, r.h), icon, 14.0, if current { INK } else { SECONDARY })
+    caption(mut f, area(x + 47.0, r.y, right - x - 47.0, r.h), label, 13.0, INK, false, false)
+    part(mut f, hit, label, LIST_ITEM, selected, true)
+    if button {
+        let action = Hit { rect: area(right, r.y, 23.0, 22.0), op: op + 15, a: hit.a, b: hit.b }
+        panel_button(mut f, action, "ellipsis", "$label 작업", 14.0)
+    }
+}
+
+// Resolve a document or attachment to its enclosing folder. If the parent
+// has scrolled out of view, keep feedback on the row under the pointer.
+priv fn space_drop(s: Shell, f: ShellFrame, x: f64, y: f64) -> Option<Hit> {
+    let list = list_bounds(f, 1)?
+    if !within(list, x, y) { return .None }
+    let hit = space_row_hit(shell_hit(f, x, y)?)
+    if hit.op < 664 || hit.op > 669 || hit.a == 0 { return .None }
+    let space = hit.a
+    let target = 0u64
+    if hit.op == 668 {
+        if s.spaceTree.previews.get_view(space) is .Some(preview) && !preview.error.is_empty() {
+            return .None
+        }
+    } else if hit.op >= 665 && hit.op <= 667 {
+        space = hit.b
+        let .Some(preview) = s.spaceTree.previews.get_view(space) else { return .None }
+        if preview.pending || !preview.error.is_empty() { return .None }
+        let .Some(parent) = preview_parent(preview.entries, hit.a) else { return .None }
+        target = parent
+    }
+    let r = hit.rect
+    for row in f.hits {
+        if row.op == hit.op && row.a == hit.a && row.b == hit.b { r = row.rect }
+        let root = target == 0 && row.op == 664 && row.a == space
+        let folder = target != 0 && row.op == 665 && row.b == space && row.a == target
+        if root || folder {
+            r = row.rect
+            break
+        }
+    }
+    let rect = area(r.x + 5.0, r.y + 1.0, r.w - 10.0, r.h - 2.0)
+    .Some(Hit { rect, op: 670, a: space, b: target })
+}
+
+priv fn preview_parent(entries: Vec<Entry>, id: u64) -> Option<u64> {
+    for entry in entries {
+        if entry.id != id { continue }
+        if entry.kind == 2 { return .Some(id) }
+        if entry.parent == 0 { return .Some(0) }
+        for parent in entries {
+            if parent.id == entry.parent && parent.kind == 2 { return .Some(parent.id) }
+        }
+        return .None
+    }
+    .None
+}

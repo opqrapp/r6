@@ -1,0 +1,240 @@
+namespace outline
+
+test "the sidebar shortcut hides and restores both columns including split groups" {
+    let s = shell_fixture()
+    assert place_tool(mut s, 2, false, 1, true)
+    assert place_tool(mut s, 6, true, 0, false)
+    let layout = std.json.encode(s.dock)
+    assert toggle_columns(mut s) && shell_frame(s, 1100.0, 800.0).tools.is_empty()
+    assert toggle_columns(mut s) && shell_frame(s, 1100.0, 800.0).tools.len() == 3
+    assert s.sidebar == 6 && layout == std.json.encode(s.dock)
+    assert toggle_columns(mut s) && toggle_tool(mut s, 1, 0)
+    assert tool_visible(s, 1) && tool_visible(s, 2) && !tool_visible(s, 6)
+    assert toggle_tool(mut s, 1, 0) && !tool_visible(s, 6) && !tool_visible(s, 1)
+    assert toggle_columns(mut s) && tool_visible(s, 6)
+}
+
+test "a new window keeps the six icons at right and restores the explorer after a temporary search" {
+    let s = tree_shell_fixture()
+    assert s.dock.main.icons == [1, 2, 3, 4, 5, 6] && s.dock.other.icons.is_empty()
+    let f = shell_frame(s, 1000.0, 690.0)
+    assert shell_hit(f, 21.0, 675.0).is_none()
+    for i in 0..6 {
+        let .Some(icon) = shell_hit(f, 835.0 + i.to_f64() * 30.0, 675.0) else { assert false; return }
+        assert icon.op == 500 && icon.a == i + 1 && icon.rect.w == 30.0
+    }
+    assert shell_command(mut s, 112, 0, 0)
+    assert tool_visible(s, 3) && !tool_visible(s, 1)
+    assert shell_command(mut s, 114, 0, 0) && tool_visible(s, 1) && !tool_visible(s, 3)
+    explorer_select(mut s, 2, 0)
+    assert toggle_tool(mut s, 1, 0) && !s.files.focused
+    assert toggle_tool(mut s, 1, 0) && !s.files.focused && tool_visible(s, 1)
+}
+
+test "the local rail disables organizations and the workspace refresh action" {
+    let s = shell_fixture()
+    let f = shell_frame(s, 1000.0, 690.0)
+    assert shell_hit(f, 925.0, 675.0).is_none()
+    let disabled = false
+    for p in f.parts {
+        if p.op == 500 && p.a == 4 { disabled = !p.enabled }
+        assert p.op != 146
+    }
+    assert disabled
+}
+
+test "the two columns preserve groups, heights and icon order across a restart" {
+    let s = shell_fixture()
+    assert place_tool(mut s, 2, false, 1, true)
+    assert place_tool(mut s, 6, true, 0, false)
+    assert place_tool(mut s, 5, true, 6, false)
+    assert valid_dock(s.dock)
+    let frame = shell_frame(s, 1300.0, 800.0)
+    assert frame.tools.len() == 4
+    let .Some(top) = tool_rect(frame, 2) else { assert false; return }
+    let .Some(bottom) = tool_rect(frame, 1) else { assert false; return }
+    assert top.y + top.h + 7.0 == bottom.y
+    let .Some(grip) = shell_hit(frame, top.x + 70.0, bottom.y - 3.5) else { assert false; return }
+    assert grip.op == 501
+    assert resize_group(mut s.dock.main, frame, grip, top.y + 210.0 + 3.5)
+    assert shell_command(mut s, 125, 304, 0)
+    assert shell_command(mut s, 125, 214, 1)
+    assert move_icon(mut s, 5, true, 0)
+    assert s.dock.other.icons[0] == 5
+    let encoded = std.json.encode(s.dock)
+    let .Ok(read) = try std.json.decode<DockLayout>(encoded) else { assert false; return }
+    let restored = shell_fixture()
+    restore_dock(mut restored, .Some(read))
+    let next = shell_frame(restored, 1300.0, 800.0)
+    assert next.tools.len() == 4
+    let .Some(a) = tool_rect(next, 2) else { assert false; return }
+    let .Some(b) = tool_rect(next, 5) else { assert false; return }
+    assert a.w == 304.0 && b.w == 214.0 && b.x < a.x
+    assert std.f64.abs(a.h - 210.0) < 0.0001
+    assert restored.sidebar == 5 && restored.dock.other.icons[0] == 5
+}
+
+test "maximize and restore retain relative sizes and detach just the moved member" {
+    let s = shell_fixture()
+    assert place_tool(mut s, 2, false, 1, false)
+    assert place_tool(mut s, 6, false, 2, false)
+    assert place_tool(mut s, 6, false, 1, true)
+    let parts = shown_tools(s, false)
+    assert parts.len() == 3 && parts[0].mode == 6 && parts[0].weight == 0.25
+    assert place_tool(mut s, 1, false, 0, false)
+    assert shown_tools(s, false).len() == 1 && s.dock.main.previous.is_some()
+    assert shell_command(mut s, 109, 1, 3)
+    assert shown_tools(s, false).len() == 3 && s.sidebar == 6
+    assert place_tool(mut s, 1, true, 0, false)
+    assert shown_tools(s, false).len() == 2 && shown_tools(s, false)[0].weight == 0.5
+    assert shell_command(mut s, 109, 6, 2) && !tool_visible(s, 2)
+    assert tool_visible(s, 1)
+    assert shell_command(mut s, 109, 2, 0) && tool_visible(s, 6)
+    assert valid_dock(s.dock)
+    let old = std.json.encode(s.dock)
+    assert !place_tool(mut s, 1, false, 3, true)
+    assert !move_icon(mut s, 1, false, 99)
+    assert old == std.json.encode(s.dock)
+}
+
+test "drag targets choose the screen edge, split headers and rail independent of mirroring" {
+    let s = shell_fixture()
+    for _ in 0..2 {
+        let frame = shell_frame(s, 1100.0, 720.0)
+        let .Some(r) = tool_rect(frame, 1) else { assert false; return }
+        let .Some(above) = dock_drop(s, frame, 1100.0, 720.0, 2, r.x + 42.0, r.y + 24.0) else { assert false; return }
+        assert above.above && above.target == 1 && !above.other
+        let edge = if s.left { 1099.0 } else { 1.0 }
+        let .Some(full) = dock_drop(s, frame, 1100.0, 720.0, 2, edge, 300.0) else { assert false; return }
+        assert full.other && full.target == 0
+        let .Some(icon) = dock_drop(s, frame, 1100.0, 720.0, 2, edge, 700.0) else { assert false; return }
+        assert icon.other && icon.icon.is_some()
+        assert dock_drop(s, frame, 1100.0, 720.0, 2, 550.0, 300.0).is_none()
+        assert shell_command(mut s, 118, 6, 0)
+    }
+}
+
+test "tool content, offsets and compact fallback are isolated by panel" {
+    let s = shell_fixture()
+    assert place_tool(mut s, 4, true, 0, false)
+    s.rows = [PanelRow { title: "조직 목록" }]
+    cache_tools(mut s)
+    assert place_tool(mut s, 5, true, 4, false)
+    s.rows = [PanelRow { title: "받은 댓글" }]
+    cache_tools(mut s)
+    assert place_tool(mut s, 6, false, 1, false)
+    assert scroll_tool(mut s, 6, true, 3) && scroll_tool(mut s, 1, true, 1)
+    assert dock_offset(s, 6) == 3 && dock_offset(s, 1) == 1
+    let compact = shell_frame(s, 680.0, 300.0)
+    assert compact.panes[0].rect.w >= 260.0
+    let frame = shell_frame(s, 1100.0, 800.0)
+    assert frame.tools.len() == 4
+    let found = 0u64
+    for d in frame.draws {
+        if d.text == "조직 목록" || d.text == "받은 댓글" { found += 1 }
+    }
+    assert found == 2
+    let broken = s.dock.clone()
+    broken.main.icons[0] = 6
+    assert !valid_dock(broken)
+    let clean = shell_fixture()
+    restore_dock(mut clean, .Some(broken))
+    assert valid_dock(clean.dock) && clean.sidebar == 1 && clean.dock.other.icons.is_empty()
+}
+
+test "switching windows retains the visible tools, service rows and scrolling for each window" {
+    provide { GlyphMeasure } {
+        let app = empty_editor()
+        assert place_tool(mut app.shell, 4, false, 1, false)
+        app.shell.rows = [PanelRow { title: "내 조직" }]
+        cache_tools(mut app.shell)
+        assert scroll_tool(mut app.shell, 4, true, 1)
+        let other = create_window(mut app)
+        assert other != 0 && show_window(mut app, other)
+        assert place_tool(mut app.shell, 4, true, 0, false)
+        app.shell.rows = [PanelRow { title: "다른 조직" }]
+        cache_tools(mut app.shell)
+        assert show_window(mut app, 0)
+        assert app.shell.organizations[0].title == "내 조직"
+        assert dock_offset(app.shell, 4) == 1 && shown_tools(app.shell, false).len() == 2
+        assert show_window(mut app, other)
+        assert app.shell.organizations[0].title == "다른 조직"
+        assert dock_offset(app.shell, 4) == 0 && shown_tools(app.shell, true)[0].mode == 4
+    }
+}
+
+test "the example find rail opens the opposite column without taking the explorer's space" {
+    let s = shell_fixture()
+    assert move_icon(mut s, 3, true, 0)
+    let frame = shell_frame(s, 1120.0, 744.0)
+    let .Some(tree) = frame.explorer else { assert false; return }
+    assert tree.x == 888.0 && tree.y == 40.0 && tree.w == 232.0 && tree.h == 675.0
+    let folder = row_hit(frame, 1)
+    let note = row_hit(frame, 2)
+    assert folder.y == 64.0 && folder.h == 22.0 && note.y == 86.0
+    let .Some(button) = shell_hit(frame, 21.0, 730.0) else { assert false; return }
+    assert button.op == 500 && button.a == 3 && button.rect.x == 6.0
+    assert button.rect.y == 716.0 && button.rect.w == 30.0 && button.rect.h == 28.0
+    assert toggle_tool(mut s, button.a, button.b)
+    let opened = shell_frame(s, 1120.0, 744.0)
+    let .Some(search) = tool_rect(opened, 3) else { assert false; return }
+    assert search.x == 0.0 && search.w == tree.w && search.y == tree.y
+    assert tool_rect(opened, 1).is_some() && s.field == 112 && valid_dock(s.dock)
+    let center = pane_bounds(s, 1120.0, 744.0)
+    assert center.x == 232.0 && center.w == 656.0
+    assert shell_command(mut s, 109, 6, 0)
+    assert tool_visible(s, 3) && tool_visible(s, 6) && s.field == 0
+    assert shell_command(mut s, 112, 0, 0) && shell_command(mut s, 114, 0, 0)
+    assert !tool_visible(s, 3) && tool_visible(s, 6) && valid_dock(s.dock)
+}
+
+test "settings keep the native section spacing and fold each section independently" {
+    let s = shell_fixture()
+    assert shell_command(mut s, 109, 6, 1)
+    let f = shell_frame(s, 1120.0, 744.0)
+    let .Some(screen) = shell_hit(f, 941.0, 80.0) else { assert false; return }
+    let .Some(font) = shell_hit(f, 941.0, 185.0) else { assert false; return }
+    let .Some(input) = shell_hit(f, 941.0, 270.0) else { assert false; return }
+    assert screen.a == 30 && screen.rect.y == 69.0 && screen.rect.h == 22.0
+    assert font.op == 291 && font.rect.y == 173.0 && font.rect.h == 27.0
+    assert input.op == 118 && input.a == 9 && input.rect.y == 257.0
+    assert shell_command(mut s, screen.op, screen.a, 0)
+    assert settings_rows(s).len() == 5
+    assert shell_command(mut s, 118, 32, 0)
+    assert settings_rows(s).len() == 2
+    s.catalog.synced = true
+    assert settings_rows(s).len() == 4
+    assert settings_menu(s, 34).len() == 4
+}
+
+test "the alternative dock menu offers only splits that fit the available height" {
+    let s = shell_fixture()
+    let short = dock_menu(s, 6, 300.0)
+    for item in short {
+        assert item.op != 504 && item.op != 505
+    }
+    let full = dock_menu(s, 6, 675.0)
+    let directions = 0u64
+    for item in full {
+        if item.op == 504 || item.op == 505 {
+            assert item.a == 6 && item.b == 1
+            directions += 1
+        }
+    }
+    assert directions == 2
+    assert dock_menu(s, 7, 675.0).is_empty()
+}
+
+test "a detached window inherits hidden columns but a fresh session opens the default explorer" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    assert toggle_columns(mut app.shell)
+    let child = shell_fixture()
+    inherit_dock(mut child, app.shell)
+    assert !tool_visible(child, 1) && toggle_columns(mut child) && tool_visible(child, 1)
+    assert toggle_columns(mut app.shell)
+    assert toggle_tool(mut app.shell, 1, 0)
+    let next = shell_fixture()
+    restore_dock(mut next, archived_dock(app))
+    assert tool_visible(next, 1) && !tool_visible(app.shell, 1)
+}

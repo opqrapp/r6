@@ -1,0 +1,76 @@
+namespace outline
+
+// The move menu and direct manipulation both use the saved groups and the
+// same minimum heights. Rebuild the choices before applying a native menu.
+priv fn dock_menu(s: Shell, mode: u64, height: f64) -> Vec<SidebarItem> {
+    if mode == 0 || mode > 6 { return [] }
+    let rows = Vec.new<SidebarItem>()
+    let source = s.dock.other.icons.contains(mode)
+    let restore = if source { s.dock.other.previous.is_some() } else { s.dock.main.previous.is_some() }
+    if restore && tool_visible(s, mode) {
+        rows.push(SidebarItem { title: "이전 분할로 돌아가기", op: 502, a: mode })
+    }
+    for left in [true, false] {
+        let side = if left { "왼쪽" } else { "오른쪽" }
+        let other = left != s.left
+        let parts = shown_tools(s, other)
+        if parts.len() != 1 || parts[0].mode != mode {
+            rows.push(SidebarItem { title: "$side 전체 높이로 열기", op: 503, a: mode, b: flag(other) })
+        }
+        let extra = if part_index(parts, mode).is_some() { 0.0 } else { 7.0 + tool_minimum(mode) }
+        if stack_minimum(parts) + extra > height { continue }
+        for part in parts {
+            if part.mode == mode || part.mode > 6 { continue }
+            let label = side_title(part.mode)
+            rows.push(SidebarItem { title: "$label 위에 놓기", op: 504, a: mode, b: part.mode })
+            rows.push(SidebarItem { title: "$label 아래에 놓기", op: 505, a: mode, b: part.mode })
+        }
+    }
+    if !rows.is_empty() { rows.push(SidebarItem {}) }
+    for left in [true, false] {
+        let other = left != s.left
+        let icons: view Vec<u64> = if other { s.dock.other.icons } else { s.dock.main.icons }
+        if other != source {
+            let side = if left { "왼쪽" } else { "오른쪽" }
+            rows.push(SidebarItem { title: "아이콘을 ${side}으로 이동", op: 506, a: mode, b: flag(other) })
+            continue
+        }
+        for i in 0..icons.len() {
+            if icons[i] != mode { continue }
+            if i > 0 { rows.push(SidebarItem { title: "아이콘 한 칸 왼쪽으로", op: 507, a: mode, b: i - 1 }) }
+            if i + 1 < icons.len() { rows.push(SidebarItem { title: "아이콘 한 칸 오른쪽으로", op: 507, a: mode, b: i + 1 }) }
+        }
+    }
+    rows
+}
+
+priv fn present_dock_menu(mut app: Editor, mode: u64) -> bool {
+    if app.docs[app.active].input.mark.is_some() { return false }
+    let body = pane_bounds(app.shell, app.width, app.height)
+    let rows = dock_menu(app.shell, mode, body.h)
+    present_sidebar_menu(mut app, rows)
+}
+
+priv fn move_dock_tool(mut app: Editor, op: u64, mode: u64, target: u64) -> bool needs { Store } {
+    let body = pane_bounds(app.shell, app.width, app.height)
+    let allowed = for item in dock_menu(app.shell, mode, body.h) {
+        if item.op == op && item.b == target { break true }
+    } else { false }
+    if !allowed { return false }
+    if op == 502 { return shell_action(mut app, 109, mode, 3) }
+    let other = app.shell.dock.other.icons.contains(mode)
+    if op == 506 {
+        let count = if other { app.shell.dock.main.icons.len() } else { app.shell.dock.other.icons.len() }
+        if !move_icon(mut app.shell, mode, !other, count) { return false }
+    } else if op == 507 {
+        if !move_icon(mut app.shell, mode, other, target) { return false }
+    } else {
+        let full = op == 503
+        let side = if full { target == 1 } else { app.shell.dock.other.icons.contains(target) }
+        blur_field(mut app.shell)
+        if !place_tool(mut app.shell, mode, side, if full { 0 } else { target }, op == 504) { return false }
+        if mode == 4 || mode == 5 { let _ = panel_action(mut app, 0, 0, "") }
+    }
+    preferences(mut app, true)
+    true
+}

@@ -1,0 +1,201 @@
+namespace outline
+
+// The status bar has its own order. Only explicit splits create groups.
+// A stack's focused tool selects the entire group containing that tool.
+@derive(std.Json, Copy)
+priv struct ToolPart { mode: u64, weight: f64 = 1.0 }
+
+@derive(std.Json)
+priv struct ToolGroup { parts: Vec<ToolPart>, focus: u64 = 0 }
+
+@derive(std.Json)
+priv struct ToolStack {
+    icons: Vec<u64> = []
+    active: u64 = 0
+    width: f64 = 232.0
+    groups: Vec<ToolGroup> = []
+    previous: Option<ToolGroup> = .None
+}
+
+@derive(std.Json)
+priv struct DockLayout {
+    main: ToolStack = ToolStack { icons: [1, 2, 3, 4, 5, 6], active: 1 }
+    other: ToolStack = ToolStack {}
+    focus: u64 = 1
+}
+
+priv fn part_index(parts: Vec<ToolPart>, mode: u64) -> Option<u64> {
+    for i in 0..parts.len() {
+        if parts[i].mode == mode { return .Some(i) }
+    }
+    .None
+}
+
+priv fn tool_group(stack: ToolStack, mode: u64) -> Option<u64> {
+    for i in 0..stack.groups.len() {
+        if part_index(stack.groups[i].parts, mode).is_some() { return .Some(i) }
+    }
+    .None
+}
+
+priv fn tool_parts(stack: ToolStack, mode: u64) -> Vec<ToolPart> {
+    if mode == 0 { return [] }
+    if tool_group(stack, mode) is .Some(index) { return stack.groups[index].parts.clone() }
+    [ToolPart { mode }]
+}
+
+priv fn valid_group(group: ToolGroup, icons: Vec<u64>) -> bool {
+    if group.parts.len() < 2 || group.parts.len() > icons.len() { return false }
+    let seen = Set.new<u64>()
+    let sum = 0.0
+    for p in group.parts {
+        if !icons.contains(p.mode) || !seen.insert(p.mode) || !(p.weight > 0.0) { return false }
+        sum += p.weight
+    }
+    std.f64.abs(sum - 1.0) < 0.000001
+}
+
+priv fn valid_stack(stack: ToolStack) -> bool {
+    if !(stack.width >= 180.0 && stack.width <= 560.0) { return false }
+    if stack.active != 0 && !stack.icons.contains(stack.active) { return false }
+    let seen = Set.new<u64>()
+    for group in stack.groups {
+        if !valid_group(group, stack.icons) { return false }
+        for p in group.parts {
+            if !seen.insert(p.mode) { return false }
+        }
+    }
+    let .Some(prev) = stack.previous else { return true }
+    if stack.active == 0 || seen.contains(stack.active) || !valid_group(prev, stack.icons) { return false }
+    if part_index(prev.parts, prev.focus).is_none() { return false }
+    let peers = Vec.new<u64>()
+    for p in prev.parts {
+        if p.mode != stack.active { peers.push(p.mode) }
+    }
+    let parts = tool_parts(stack, peers[0])
+    if parts.len() != peers.len() { return false }
+    for i in 0..parts.len() {
+        if parts[i].mode != peers[i] { return false }
+    }
+    true
+}
+
+priv fn valid_dock(d: DockLayout) -> bool {
+    if d.main.icons.len() + d.other.icons.len() != 6 { return false }
+    for mode in 1..=6 {
+        if d.main.icons.contains(mode) == d.other.icons.contains(mode) { return false }
+    }
+    if d.focus != 0 && d.main.active != d.focus && d.other.active != d.focus { return false }
+    valid_stack(d.main) && valid_stack(d.other)
+}
+
+priv fn select_tool(mut stack: ToolStack, mode: u64) {
+    if stack.active != mode { stack.previous = .None }
+    stack.active = mode
+}
+
+priv fn detach_tool(mut stack: ToolStack, mode: u64) {
+    let active = mode == stack.active
+    if tool_group(stack, mode) is .Some(index) {
+        let .Some(group) = stack.groups.try_remove(index) else { return }
+        let .Some(i) = part_index(group.parts, mode) else { return }
+        let _ = group.parts.try_remove(i)
+        if active { stack.active = group.parts[0].mode }
+        if group.parts.len() > 1 {
+            let sum = 0.0
+            for p in group.parts { sum += p.weight }
+            for p in mut group.parts { p.weight /= sum }
+            stack.groups.push(move group)
+        }
+    } else if active {
+        stack.active = 0
+        if stack.previous is .Some(previous) {
+            for p in previous.parts {
+                if p.mode != mode { stack.active = p.mode; break }
+            }
+        }
+    }
+    if active { stack.previous = .None }
+    else if stack.previous is .Some(previous) && part_index(previous.parts, mode).is_some() {
+        stack.previous = .None
+    }
+}
+
+priv fn maximize_tool(mut stack: ToolStack, mode: u64) {
+    let grouped = tool_group(stack, mode).is_some()
+    if !grouped && stack.active == mode { return }
+    let parts = tool_parts(stack, if grouped { mode } else { stack.active })
+    let focus = if part_index(parts, stack.active).is_some() { stack.active } else { mode }
+    detach_tool(mut stack, mode)
+    select_tool(mut stack, mode)
+    if parts.len() > 1 { stack.previous = .Some(ToolGroup { parts, focus }) }
+}
+
+priv fn restore_group(mut stack: ToolStack) -> bool {
+    let .Some(prev) = std.mem.replace(mut stack.previous, .None) else { return false }
+    for p in prev.parts {
+        if tool_group(stack, p.mode) is .Some(i) {
+            let _ = stack.groups.try_remove(i)
+            break
+        }
+    }
+    stack.active = prev.focus
+    stack.groups.push(ToolGroup { parts: move prev.parts })
+    true
+}
+
+priv fn split_tool(mut stack: ToolStack, mode: u64, target: u64, above: bool) -> bool {
+    if mode == target || part_index(tool_parts(stack, stack.active), target).is_none() { return false }
+    let parts = tool_parts(stack, target)
+    let added = ToolPart { mode }
+    if part_index(parts, mode) is .Some(old) {
+        let .Some(part) = parts.try_remove(old) else { return false }
+        added = part
+    } else {
+        detach_tool(mut stack, mode)
+        let .Some(i) = part_index(parts, target) else { return false }
+        parts[i].weight *= 0.5
+        added.weight = parts[i].weight
+    }
+    let .Some(i) = part_index(parts, target) else { return false }
+    let position = if above { i } else { i + 1 }
+    let .Ok(_) = try parts.insert(position, added) else { return false }
+    if tool_group(stack, target) is .Some(j) { stack.groups[j].parts = move parts }
+    else { stack.groups.push(ToolGroup { parts }) }
+    stack.previous = .None
+    stack.active = mode
+    true
+}
+
+// target 0 means a full column. The caller validates both stacks before
+// committing, so a stale drop cannot strand a tool between two sides.
+priv fn place_tool(mut s: Shell, mode: u64, other: bool, target: u64, above: bool) -> bool {
+    if mode == 0 || mode > 6 { return false }
+    let d = s.dock.clone()
+    let crossing = d.other.icons.contains(mode) != other
+    if crossing {
+        if other {
+            detach_tool(mut d.main, mode)
+            toggle_id(mut d.main.icons, mode)
+            d.other.icons.push(mode)
+        } else {
+            detach_tool(mut d.other, mode)
+            toggle_id(mut d.other.icons, mode)
+            d.main.icons.push(mode)
+        }
+    }
+    if other {
+        if target == 0 { maximize_tool(mut d.other, mode) }
+        else if !split_tool(mut d.other, mode, target, above) { return false }
+    } else {
+        if target == 0 { maximize_tool(mut d.main, mode) }
+        else if !split_tool(mut d.main, mode, target, above) { return false }
+    }
+    d.focus = mode
+    if !valid_dock(d) { return false }
+    s.dock = move d
+    reveal_tool_column(mut s, mode)
+    s.sidebar = mode
+    s.pinned = s.dock.other.icons.contains(1)
+    true
+}

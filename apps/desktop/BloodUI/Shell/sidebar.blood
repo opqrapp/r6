@@ -1,0 +1,145 @@
+namespace outline
+
+priv fn side_title(mode: u64) -> str {
+    match mode {
+        1 => "탐색기"
+        2 => "즐겨찾기"
+        3 => "찾기"
+        4 => "조직 관리"
+        5 => "인박스"
+        6 => "설정"
+        7 => "댓글"
+        8 => "공유"
+        9 => "웹 게시"
+        10 => "워크스페이스"
+        11 => "명령 팔레트"
+        12 => "더 보기"
+        13 => "탭 및 패널"
+        14 => "키보드 단축키"
+        15 => "입력 치환"
+        16 => "소프트웨어 업데이트"
+        17 => "접속자 및 열람 기록"
+        18 => "현재 가지 경로"
+        19 => "대상 문서 선택"
+        20 => "패널 이동 및 교환"
+        21 => "새 탭"
+        _ => ""
+    }
+}
+
+priv fn side_count(s: Shell) -> u64 {
+    match s.sidebar {
+        1 => space_tree_count(s)
+        2 => std.num.max(s.favorites.len(), s.pins.len())
+        3 => std.num.max(s.find.rows.len(), s.results.len())
+        6 => settings_rows(s).len()
+        14 => if s.key_revision == 0 { palette_actions().len() } else { s.key_results.len() }
+        15 => s.replacements.rules.len()
+        11 => shell_choices(s).len()
+        19 => s.choices.len()
+        _ => s.rows.len()
+    }
+}
+
+priv fn side_header(mut f: ShellFrame, s: Shell, r: Box, mode: u64) -> f64 {
+    dock_title(mut f, s, mode, r)
+    let y = r.y + 24.0
+    if mode == 3 { return find_header(mut f, s, r, y) }
+    if mode == 11 && s.field == 113 {
+        search_field(mut f, area(r.x + 12.0, y, r.w - 24.0, 36.0), true, "")
+        return y + 46.0
+    }
+    y
+}
+
+priv fn side_hint(mut f: ShellFrame, r: Box, text: str) {
+    caption(mut f, area(r.x + 16.0, r.y + 12.0, r.w - 32.0, 32.0), text, 13.0, SECONDARY, false, true)
+}
+
+priv fn side_scrollbar(mut f: ShellFrame, r: Box, n: u64, count: u64, start: u64) {
+    if n <= count || r.h < 28.0 { return }
+    let h = std.f64.max(24.0, r.h * count.to_f64() / n.to_f64())
+    let y = r.y + (r.h - h) * start.to_f64() / (n - count).to_f64()
+    fill_shell(mut f, area(r.x + r.w - 5.0, y, 3.0, h), MUTED, 1.5)
+}
+
+priv fn panel_list(mut f: ShellFrame, s: Shell, r: Box, rows: Vec<PanelRow>, mode: u64) {
+    if mode == 5 && rows.is_empty() {
+        let ink = SYNTAX_PAIR | (0xaaa6a4u64 << 24) | 0x808080
+        caption(mut f, area(r.x + 14.0, r.y + 8.0, r.w - 28.0, 16.0), "아직 할당된 일이나 멘션,", 13.0, ink, false, false)
+        caption(mut f, area(r.x + 14.0, r.y + 24.0, r.w - 28.0, 16.0), "답글이 없습니다.", 13.0, ink, false, false)
+        return
+    }
+    if rows.is_empty() {
+        if mode == 4 { return }
+        let text = if mode == 3 || mode == 11 { "일치하는 결과가 없습니다" } else { "표시할 항목이 없습니다" }
+        side_hint(mut f, r, text)
+        return
+    }
+    let detailed = for row in rows {
+        if !row.detail.is_empty() { break true }
+    } else { false }
+    let step = if detailed { 54.0 } else { 34.0 }
+    let count = std.num.min(rows.len(), std.f64.floor(r.h / step).to_u64())
+    if count == 0 { return }
+    let keyboard = (mode == 3 && s.field == 112) || (mode == 11 && s.field == 113)
+    let cursor = std.num.min(s.cursor, rows.len() - 1)
+    let palette = mode == 11
+    let keys = if palette { effective_keys(s) } else { [] }
+    let start = std.num.min(dock_offset(s, mode), rows.len() - count)
+    if keyboard && s.offset == 0 && cursor >= count { start = cursor + 1 - count }
+    for i in start..start + count {
+        let row: view PanelRow = rows[i]
+        let y = r.y + (i - start).to_f64() * step
+        let rect = area(r.x + 9.0, y, r.w - 18.0, step - 2.0)
+        let selected = keyboard && cursor == i
+        if row.op != 0 { selection_surface(mut f, rect, selected) }
+        let heading = mode == 17 && detailed && row.detail.is_empty() && row.op == 0
+        let color = if selected { ACCENT } else if heading { SECONDARY } else { INK }
+        let info = !row.detail.is_empty() && step > 34.0
+        let label = area(rect.x + 9.0, y, rect.w - 18.0, if info { 29.0 } else { rect.h })
+        if palette {
+            let key = if fixed_command(row.op) { fixed_label(row.op) } else { binding_label(keys, row.op, row.a) }
+            if !key.is_empty() {
+                label.w -= 58.0
+                let key_rect = area(label.x + label.w, y, 58.0, rect.h)
+                keycap(mut f, key_rect, key)
+            }
+        }
+        caption(mut f, label, row.title, if heading { 12.0 } else { 13.0 }, color, heading || selected, false)
+        if info {
+            let desc = area(label.x, y + 26.0, label.w, 22.0)
+            caption(mut f, desc, row.detail, 12.0, SECONDARY, false, false)
+        }
+        if row.op != 0 {
+            let hit = Hit { rect, op: row.op, a: row.a, b: row.b }
+            part(mut f, hit, row.title, BUTTON, selected, true)
+        }
+    }
+    side_scrollbar(mut f, r, rows.len(), count, start)
+}
+
+priv fn draw_sidebar(mut f: ShellFrame, s: Shell, rect: Box, mode: u64) {
+    fill_shell(mut f, rect, SIDEBAR, 0.0)
+    let y = side_header(mut f, s, rect, mode)
+    let r = area(rect.x, y, rect.w, rect.y + rect.h - y)
+    if r.h <= 0.0 { return }
+    match mode {
+        1 | 2 => explorer_list(mut f, s, r, mode)
+        3 => find_list(mut f, s, r)
+        4 => {
+            let rows = Vec.new<PanelRow>()
+            for row in s.organizations {
+                if row.op != 154 { rows.push(row.clone()) }
+            }
+            panel_list(mut f, s, r, rows, mode)
+        }
+        5 => panel_list(mut f, s, r, s.inbox, mode)
+        6 => settings_list(mut f, s, r)
+        11 => panel_list(mut f, s, r, shell_choices(s), mode)
+        19 => panel_list(mut f, s, r, s.choices, mode)
+        14 => shortcut_list(mut f, s, r)
+        15 => replacement_list(mut f, s, r)
+        _ => panel_list(mut f, s, r, s.rows, mode)
+    }
+}
