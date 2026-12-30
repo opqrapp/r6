@@ -12,7 +12,7 @@ extension DesktopService {
             guard space.binding.account?.localOnly != true, item.kind == .document, !item.isPrivateEntry,
                   space.binding.account?.documentID == nil else {
                 return PanelResult(rows: [DesktopRow("동기화된 일반 문서를 선택하세요.",
-                                                       "로컬 전용 공간과 비공개 초안에서는 사용할 수 없습니다.")])
+                                                       "로컬 전용 공간과 개인 문서에서는 사용할 수 없습니다.")])
             }
             if request.panel == 9 { return try await publication(request, item: item, space: space, library: library) }
             return try await sharing(request, item: item, space: space, library: library)

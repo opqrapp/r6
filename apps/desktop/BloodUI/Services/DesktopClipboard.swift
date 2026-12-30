@@ -21,7 +21,7 @@ struct DesktopClipboard {
                   now.assetID == source.assetID, !move || (now.name == source.name && now.parent == source.parent)
             else { throw WorkspaceIssue("원본 항목이 바뀌었습니다. 다시 선택해 주세요.") }
             guard WorkspaceStore.allowsParent(parent, for: source.id, in: byID) else {
-                throw WorkspaceIssue("폴더를 자기 자신이나 하위 폴더로 옮길 수 없습니다.")
+                throw WorkspaceIssue("컬렉션을 자기 자신이나 하위 컬렉션으로 옮길 수 없습니다.")
             }
         }
     }
@@ -121,7 +121,7 @@ extension DesktopService {
             result = source.id
         } else {
             let rows = item.rows?.map { WorkspaceRow(depth: $0.depth, content: $0.content) }
-            result = try store.createDraft(name: name, parent: parent, rows: rows, saved: source.visibility == .personal).id
+            result = try store.createDraft(name: name, parent: parent, rows: rows, saved: true).id
         }
         privateSpace?.privateSync.wake()
         return [result]
@@ -140,7 +140,7 @@ extension DesktopService {
         if op == 63 {
             guard let captured = fileClipboard,
                   try UUID(uuidString: decoded(data)) == captured.marker else {
-                throw WorkspaceIssue("이 공간의 탐색기에서 항목을 다시 복사하세요.")
+                throw WorkspaceIssue("이 공간에서 항목을 다시 복사하세요.")
             }
             if captured.store != store.id { return Data("review".utf8) }
             clip = captured
@@ -152,10 +152,10 @@ extension DesktopService {
         // Cross-workspace transfers expand whole trees and handle private
         // ledgers in the review flow. Never insert a partial tree locally.
         if !clip.move && clip.items.contains(where: { $0.entry.kind == .folder }) {
-            throw WorkspaceIssue("같은 공간의 폴더는 오려두기로 이동할 수 있습니다.")
+            throw WorkspaceIssue("같은 공간의 컬렉션은 오려두기로 이동할 수 있습니다.")
         }
         if clip.items.count > 1 && clip.items.contains(where: { $0.entry.isPrivateEntry }) {
-            throw WorkspaceIssue("같은 공간의 개인 문서와 초안은 한 번에 하나씩 붙여넣을 수 있습니다.")
+            throw WorkspaceIssue("같은 공간의 개인 문서는 한 번에 하나씩 붙여넣을 수 있습니다.")
         }
         let target = try destination == 0 ? nil : entry(destination)
         let parent = target?.kind == .folder ? target?.id : target?.parent

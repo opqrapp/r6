@@ -45,22 +45,3 @@ final class DesktopPrivateTabs: PrivateTabContext {
         notice = "다른 기기와 변경이 겹쳐 이 Mac의 내용을 ‘\(backup)’에 보관했습니다."
     }
 }
-
-extension DesktopService {
-    // An explicit save changes close behavior without publishing a private
-    // document, moving it, or changing its persistent ID.
-    func keepPrivateDocument(_ handle: UInt64) throws -> Data {
-        let store = try requireStore(write: true)
-        let item = try entry(handle)
-        guard item.kind == .document, item.isPrivateEntry,
-              let document = documents[item.id], document.revision == item.revision else {
-            throw WorkspaceStoreError.conflict
-        }
-        if item.isDraft {
-            document.revision = try store.saveDraft(item.id, revision: document.revision)
-            privateSpace?.privateTabUpdates()
-            privateSpace?.privateSync.wake()
-        }
-        return try catalog(selected: handle)
-    }
-}

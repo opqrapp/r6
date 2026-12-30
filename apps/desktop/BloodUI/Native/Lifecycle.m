@@ -72,7 +72,6 @@ static char pollKey, queueKey, fontKey;
 }
 
 - (BOOL)flushEdits {
-    if (hg_query(self.handle, 83)) return NO;
     if (self.hasMarkedText && ![self send:(HGEvent){.op = HGCopy} text:nil]) return NO;
     if (!hg_query(self.handle, HGDirty)) return YES;
     if (hg_query(self.handle, 35)) {
@@ -236,7 +235,6 @@ static char pollKey, queueKey, fontKey;
         return;
     }
 #endif
-    if (effect == 649) { confirmDraftClose(self, payload); return; }
     if (effect == 511) { showSidebarMenu(self, payload); return; }
     if (effect == 662) { showComponentGallery(); return; }
     if (effect == 622) { [self beginPicture]; return; }

@@ -116,7 +116,7 @@ extension DesktopService {
             try WorkspaceStore.validateName(name, parent: item.parent, in: main.explorerEntries())
             let page = WorkspaceEntry(id: UUID().uuidString, parent: item.isPrivateEntry ? nil : item.parent,
                                       name: name, kind: .document, revision: 1,
-                                      visibility: item.isPrivateEntry ? .draft : .workspace)
+                                      visibility: item.isPrivateEntry ? .personal : .workspace)
             // The page row and the source link commit in the same SQLite transaction.
             try document.content.withPageLink(to: page.id) { token in try save(token, creating: page) }
             selected = number(page.id)

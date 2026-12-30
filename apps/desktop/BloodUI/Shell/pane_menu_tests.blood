@@ -30,7 +30,7 @@ test "narrow menu exposes selected tab, nested pane targets and safe cancellatio
     close_pane_menu(mut s)
     assert show_more_menu(mut s, .None)
     step_pane_list(mut s.menu.main, false, 300.0)
-    assert s.menu.main.index == 1
+    assert s.menu.main.index == 1 && s.menu.main.rows[1].op == 110
     let last = s.menu.main.rows.len() - 1
     assert pane_menu_select(mut s, last, false, true)
     assert s.menu.child.rows.len() == 1 && s.menu.child.rows[0].b == home

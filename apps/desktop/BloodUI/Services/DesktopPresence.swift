@@ -152,7 +152,7 @@ extension DesktopService {
               phase == .ready, !paused, sync != nil, let space = opened, let library,
               !library.offline, api == library.api,
               let access = library.access(for: space.binding, at: space.store.url) else {
-            return [DesktopRow("동기화된 문서를 열어 주세요.", "비공개 초안에서는 접속 상태를 공유하지 않습니다.")]
+            return [DesktopRow("동기화된 문서를 열어 주세요.", "개인 문서에서는 접속 상태를 공유하지 않습니다.")]
         }
         if !presence.status.isEmpty { return [DesktopRow(presence.status)] }
         guard library.accessRevision == presence.revision else { return [DesktopRow("권한을 확인하는 중…")] }

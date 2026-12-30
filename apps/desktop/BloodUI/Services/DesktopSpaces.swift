@@ -15,17 +15,16 @@ struct DesktopExplorerItem: Codable {
     let parent: UInt64
     let kind: UInt64
     let name: String
-    let draft: Bool
     var personal: Bool?
     var heading: String? = ""
+    var excerpt: String?
 
     init(_ item: WorkspaceEntry, number: (String) -> UInt64) {
         id = number(item.id)
         parent = item.parent.map(number) ?? 0
         kind = item.desktopExplorerKind
         name = item.name
-        draft = item.isDraft
-        personal = item.visibility == .personal
+        personal = item.isPrivateEntry
     }
 
     // A retained tab from another space is not an active explorer item.
@@ -34,8 +33,7 @@ struct DesktopExplorerItem: Codable {
         parent = .max
         kind = 1
         self.name = name
-        draft = visibility == .draft
-        personal = visibility == .personal
+        personal = visibility != .workspace
     }
 
     static func ordered(_ lhs: WorkspaceEntry, _ rhs: WorkspaceEntry) -> Bool {

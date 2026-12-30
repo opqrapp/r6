@@ -9,9 +9,30 @@ final class DesktopDocument {
     var pictures = [UInt32: DesktopPicture]()
     var revision: Int64
     var bytes: Data
+    private(set) var excerpts: [String]
+
+    // Only inspect already loaded rows. Never include attachment metadata or link destinations.
+    static func previewLines(_ rows: [WorkspaceRow]) -> [String] {
+        rows.prefix(4).compactMap { row in
+            var line = ""
+            for part in row.content.prefix(16) where part.type == .text {
+                guard let text = part.text else { continue }
+                line += String(decoding: text.utf8.prefix(512), as: UTF8.self)
+                if line.utf8.count >= 512 { break }
+            }
+            let first = line.prefix { !$0.isNewline }.trimmingCharacters(in: .whitespaces)
+            return first.isEmpty ? nil : String(first.prefix(64))
+        }
+    }
+
+    func excerpt(for item: WorkspaceEntry, excluding title: String? = nil) -> String? {
+        guard revision == item.revision, item.kind == .document else { return nil }
+        return excerpts.first { $0 != item.name && $0 != title }
+    }
 
     init(_ snapshot: WorkspaceSnapshot) throws {
         revision = snapshot.revision
+        excerpts = Self.previewLines(snapshot.rows)
         bytes = try content.load(snapshot.rows).data()
     }
 
@@ -22,6 +43,7 @@ final class DesktopDocument {
             content.updateIDs(tree.rows)
             let rows = try content.rows(tree.rows)
             revision = try store.save(id, revision: revision, rows: rows)
+            excerpts = Self.previewLines(rows)
             bytes = data
         } catch {
             content.ids = old
@@ -87,14 +109,20 @@ extension DesktopService {
         let store = try requireStore()
         let source = try store.explorerEntries().sorted(by: DesktopExplorerItem.ordered)
         var items = [DesktopExplorerItem]()
+        var visiblePrivate = [UInt64: WorkspaceEntry]()
         for item in source where try matches(item, query) {
             var entry = DesktopExplorerItem(item, number: number)
             #if !R6_RELEASE
             entry.heading = store.findExampleTitles?[item.id] ?? ""
             #endif
+            if let loaded = documents[item.id] {
+                entry.excerpt = loaded.excerpt(for: item, excluding: entry.heading)
+            }
+            if item.isPrivateEntry && item.kind == .document { visiblePrivate[entry.id] = item }
             items.append(entry)
         }
         if query.isEmpty {
+            tabs.visiblePrivateDocuments = visiblePrivate
             if target != 0 { selected = target }
             if !items.contains(where: { $0.id == selected && $0.kind == 1 }) {
                 selected = items.first(where: { $0.kind == 1 })?.id ?? 0
@@ -135,6 +163,7 @@ extension DesktopService {
 
     func modify(_ op: UInt64, id: UInt64, parent: UInt64, data: Data, copy: Data? = nil) throws -> Data {
         let store = try requireStore(organize: true)
+        guard try !WorkspaceStore.hasDocumentScope(store.db) else { throw AccountError.rejected(403) }
         let all = try store.explorerEntries()
         let source = try (6...8).contains(op) ? entry(id) : nil
         let destination: WorkspaceEntry?
@@ -148,6 +177,11 @@ extension DesktopService {
         let names = Set(all.lazy.filter { $0.parent == owner }.map { $0.name.workspaceNameKey })
         let name: String
         switch op {
+        case 4 where text.isEmpty:
+            // At most N occupied sibling names can rule out N candidates.
+            var index = 1
+            while names.contains("제목 없음 \(index)") { index += 1 }
+            name = "제목 없음 \(index)"
         case 7: name = source?.name ?? ""
         case 8: name = text.isEmpty ? WorkspaceStore.availableName((source?.name ?? "") + " 사본", excluding: names) : text
         case 9:
@@ -218,7 +252,7 @@ extension DesktopService {
         let created: WorkspaceEntry
         if source?.isPrivateEntry ?? (destination?.isPrivateEntry == true) {
             created = try store.createDraft(name: name, parent: owner, rows: rows,
-                                            saved: source?.visibility == .personal)
+                                            saved: true)
         } else {
             created = try store.create(.document, name: name, parent: owner, rows: rows)
         }

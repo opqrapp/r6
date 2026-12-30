@@ -41,7 +41,7 @@ priv fn save_front_layout(mut app: Editor, front: u64) needs { Store, GlyphMeasu
 }
 
 // With one detached window, AppKit reopens its tabs after normal quit.
-// Keep the merged archive intact for recovery. Never park a draft, an
+// Keep the merged archive intact for recovery. Never park an
 // empty landing window, or more tabs than Reopen Closed Tab can retain.
 priv fn parked_tabs(app: Editor) -> Option<Vec<u64>> {
     if app.windows.len() != 1 || app.window == 0 || app.shell.catalog.selected == 0 { return .None }
@@ -50,7 +50,7 @@ priv fn parked_tabs(app: Editor) -> Option<Vec<u64>> {
         for tab in pane.tabs {
             let i = entry_index(app.shell.catalog, tab.document)?
             let entry: view Entry = app.shell.catalog.entries[i]
-            if entry.draft || entry.parent == u64.MAX || ids.len() >= 12 { return .None }
+            if entry.parent == u64.MAX || ids.len() >= 12 { return .None }
             ids.push(tab.id)
         }
     }
@@ -65,8 +65,7 @@ priv fn restore_parked_tabs(mut app: Editor, snapshot: PaneArchive) {
         let .Some((i, j)) = tab_location(app.shell, tab) else { return }
         if app.shell.panes[i].id == app.shell.active || !seen.insert(tab) { return }
         let document = app.shell.panes[i].tabs[j].document
-        let .Some(index) = entry_index(app.shell.catalog, document) else { return }
-        if app.shell.catalog.entries[index].draft { return }
+        if entry_index(app.shell.catalog, document).is_none() { return }
     }
     for tab in tabs {
         let closed = close_workspace_tab(mut app, 101, tab)

@@ -6,16 +6,13 @@ priv struct SaveIndicator {
     writable: bool = true
     failed: bool = false
     dirty: bool = false
-    draft: bool = false
 }
 
 priv fn save_indicator(app: Editor) -> SaveIndicator {
     let .Some(i) = selected_index(app) else { return SaveIndicator { visible: false } }
     let doc: view Buffer = app.docs[i]
-    let entry = entry_index(app.shell.catalog, doc.id)
-    let draft = if entry is .Some(j) { app.shell.catalog.entries[j].draft } else { false }
     SaveIndicator { writable: app.writable && !app.locked, failed: doc.save_failed || doc.conflict,
-                    dirty: pending(doc), draft }
+                    dirty: pending(doc) }
 }
 
 priv fn save_button(mut f: ShellFrame, state: SaveIndicator, rect: Box) {
@@ -23,7 +20,6 @@ priv fn save_button(mut f: ShellFrame, state: SaveIndicator, rect: Box) {
     let title = if state.failed { "저장 실패 · 다시 시도" }
                 else if !state.writable { "보기 전용" }
                 else if state.dirty { "저장 대기 중 · 지금 저장" }
-                else if state.draft { "초안 자동 저장됨 · 지금 저장" }
                 else { "이 Mac에 저장됨 · 지금 저장" }
     let icon = if state.failed { "exclamationmark.circle" }
                else if state.writable { "internaldrive" } else { "lock" }

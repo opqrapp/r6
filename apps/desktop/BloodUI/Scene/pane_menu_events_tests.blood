@@ -92,7 +92,7 @@ test "a nested menu handles arrow keys and returns focus to the opener only afte
     assert show_more_menu(mut app.shell, .None)
     app.shell.menu.opener = .Some(ControlStop { group: 2, op: 119 })
     assert navigate_pane_menu(mut app, pane_menu_key(23, 1), "")
-    assert app.shell.menu.main.index == 1
+    assert app.shell.menu.main.index == 1 && app.shell.menu.main.rows[1].op == 110
     assert navigate_pane_menu(mut app, pane_menu_key(14, 3), "")
     let parent = app.shell.menu.main.index
     assert navigate_pane_menu(mut app, pane_menu_key(14, 1), "")
@@ -106,22 +106,21 @@ test "a nested menu handles arrow keys and returns focus to the opener only afte
     assert app.shell.menu.mode == 0 && app.shell.controls.active && app.shell.controls.stop.op == 119
 }
 
-test "open tabs distinguish save state and draft checks while preserving full accessible paths" {
+test "open tabs distinguish save state while preserving full accessible paths" {
     provide { GlyphMeasure } {
         let app = empty_editor()
         app.shell = shell_fixture()
         app.width = 490.0
-        app.shell.catalog.entries[0].draft = true
         app.shell.catalog.entries[0].name = "오늘의 긴 이름을 가진 문서 👩🏽‍💻 긴 경로와 겹치는 이름 구분하기 프로젝트 주간 회의 기록 모음 👨‍👩‍👧‍👦"
         app.docs.push(Buffer { id: 2, input: field_input("") })
         app.docs[1].input.version = 1
         assert show_open_tabs(mut app.shell)
         prepare_pane_menu(mut app)
         let row = app.shell.menu.main.rows[0].clone()
-        assert row.title.starts_with("1   저장 대기 · ") && row.icon == "checkmark" && row.draft
+        assert row.title.starts_with("1   저장 대기 · ") && row.icon == "checkmark"
         assert row.visible.contains("…") && row.visible.ends_with("👨‍👩‍👧‍👦")
         let w = GlyphMeasure.caption(std.bytes.of_str(row.visible), 13.0, 0)
-        assert w + pane_item_lead(row) + pane_item_trail(row) + 10.0 <= app.shell.menu.main.width
+        assert w + PANE_ITEM_LEAD + pane_item_trail(row) + 10.0 <= app.shell.menu.main.width
         let f = shell_frame(app.shell, app.width, app.height)
         assert f.parts[0].label == row.title
         app.docs[1].save_failed = true
@@ -135,14 +134,10 @@ test "open tabs distinguish save state and draft checks while preserving full ac
         assert app.shell.menu.main.rows[0].title.ends_with(" › 이번 주")
         close_pane_menu(mut app.shell)
         app.shell.catalog.entries.push(Entry { id: 51, name: "다른 공간", parent: u64.MAX, kind: 1 })
-        let draft = sample("", "", [
-            Row { id: 1, depth: 0, text: "첫 줄👩🏽‍💻\u{2028}다음 줄", style: CODE_STYLE }
-        ], caret_at(0), [])
-        app.docs[1].input = move draft.input
         assert show_tab_choices(mut app.shell, false)
         prepare_pane_menu(mut app)
         assert app.shell.menu.main.rows.len() == 2
-        assert app.shell.menu.main.rows[1].title.ends_with(" · 첫 줄👩🏽‍💻")
+        assert app.shell.menu.main.rows[0].title.ends_with(app.shell.catalog.entries[0].name)
     }
 }
 

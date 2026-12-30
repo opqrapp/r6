@@ -7,22 +7,14 @@ extension ServiceChecks {
         let right = try find("오른쪽", in: call(4, text: "오른쪽")).id
         try call(2, left)
         try call(2, right)
-        try call(648, left, success: false)
-        let draft = try list(call(26, text: "닫아도 유지할 문서")).selected
-        try call(2, draft)
-        try call(3, draft, text: #"{"version":2,"rows":[{"id":1,"parent":0,"style":0,"text":"개인 기록"}]}"#)
-        let auto = try service.entry(draft)
-        try check(auto.isDraft)
-        struct Prompt: Decodable { let token: String }
-        let prompt = try JSONDecoder().decode(Prompt.self, from: call(649, draft))
-        try call(648, draft)
-        // Another window saved the private document while the sheet was presented.
-        try call(650, draft, parent: 1, text: prompt.token, success: false)
-        try call(649, draft, success: false)
-        let saved = try service.entry(draft)
-        try check(saved.id == auto.id && saved.parent == auto.parent && !saved.isDraft && saved.isPrivateEntry)
-        try call(648, draft)
-        try check(service.entry(draft).revision == saved.revision)
+        for op: UInt64 in [26, 648, 649, 650, 651] { try call(op, left, success: false) }
+        let collection = try find("자동 이름", in: call(5, text: "자동 이름")).id
+        let first = try list(call(4, parent: collection)).selected
+        let second = try list(call(4, parent: collection)).selected
+        let automatic = try service.entry(first)
+        try check(automatic.name == "제목 없음 1" && !automatic.isPrivateEntry)
+        try check(service.entry(second).name == "제목 없음 2" && automatic.parent == service.entry(collection).id)
+        try call(4, parent: first, success: false)
         let layout: [String: Any] = [
             "opened": [left, 999_999_999, right, left],
             "archive": ["locations": [["slot": 0], ["slot": 2], ["slot": 3], ["slot": 7]]]

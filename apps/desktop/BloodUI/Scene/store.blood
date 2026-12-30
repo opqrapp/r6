@@ -142,13 +142,13 @@ priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool) -> 
 
 priv fn catalog_change(mut app: Editor, op: u64, id: u64, parent: u64, data: str) -> bool needs { Store } {
     if !save_all(mut app) { return false }
-    if (op == 4 || op == 8 || op == 12 || op == 26) && all_tabs(app) >= 128 {
+    if (op == 4 || op == 8 || op == 12) && all_tabs(app) >= 128 {
         app.shell.message = "열린 탭을 하나 닫아 주세요."
         return false
     }
     let (ok, value) = request(op, id, parent, data)
     if !ok { app.shell.message = move value; return false }
-    apply_catalog(mut app, value, false, op == 4 || op == 8 || op == 12 || op == 26)
+    apply_catalog(mut app, value, false, op == 4 || op == 8 || op == 12)
 }
 
 priv fn start_store(mut app: Editor, retry: bool) -> bool needs { Store } {
@@ -237,20 +237,4 @@ priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasur
         changed = true
     }
     changed
-}
-
-priv fn explicit_save(mut app: Editor) -> bool needs { Store } {
-    if !save_all(mut app) { return false }
-    let id = app.shell.catalog.selected
-    if app.shell.file || id == 0 { return true }
-    let .Some(i) = entry_index(app.shell.catalog, id) else { return false }
-    if !app.shell.catalog.entries[i].draft { return true }
-    if app.switching || app.locked || !app.writable || other_space(app.shell, id) { return false }
-    let .Some(doc) = buffer_index(app, id) else { return false }
-    if app.docs[doc].input.mark.is_some() || app.docs[doc].conflict { return false }
-    let (ok, data) = request(648, id, 0, "")
-    if !ok { app.shell.message = move data; return false }
-    if !apply_catalog(mut app, data, false, false) { return false }
-    app.shell.message = "저장됨"
-    true
 }

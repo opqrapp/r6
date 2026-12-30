@@ -18,7 +18,7 @@ struct DesktopSpaceDrop: Decodable {
             let entry = try resolve(item.id)
             let row = DesktopExplorerItem(entry, number: number)
             guard item.id == row.id, item.parent == row.parent, item.kind == row.kind,
-                  item.name == row.name, item.draft == row.draft,
+                  item.name == row.name,
                   (item.personal ?? false) == (row.personal ?? false) else {
                 throw AccountError.transfer("changed")
             }

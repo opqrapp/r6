@@ -85,6 +85,14 @@ private final class PanelOperation {
             return try PanelResult(rows: rows).data()
         }
         guard let library = service.library, let space = service.opened else { throw AccountError.authentication }
+        // Report name errors before the network request. Revalidate after refreshing access.
+        if panel == 10 && request.command == 540 {
+            guard let target = service.tabs.administration.actions[request.target], target.command == 540 else {
+                throw WorkspaceIssue("워크스페이스를 만들 조직을 다시 선택하세요.")
+            }
+            try target.validate(profile: library.profile, choices: library.choices, trash: library.trash,
+                                name: request.text, document: document)
+        }
         changing = request.command != 0
         task = Task { [generation] in
             do {
@@ -114,19 +122,11 @@ extension DesktopService {
         #endif
         case 27: return try copyLink(document: id, row: parent)
         case 28: return try updatePresence(id, data: data)
-        case 26:
-            let store = try requireStore(organize: true)
-            guard opened?.binding.account?.documentID == nil else { throw AccountError.rejected(403) }
-            try store.prepareDraftFolder()
-            let draft: WorkspaceEntry
-            if parent == 1 {
-                draft = try store.newPrivateTab()
-            } else {
-                guard let folder = try store.privateTabStore().draftFolder() else { throw WorkspaceStoreError.invalidEntry }
-                draft = try store.createDraft(name: decoded(data), parent: folder.id, recreateFolder: true)
-            }
-            privateSpace?.privateSync.wake()
-            return try catalog(selected: number(draft.id))
+        case 652:
+            guard let library, !library.offline else { throw WorkspaceIssue("인터넷에 연결한 뒤 다시 시도하세요.") }
+            let rows = try tabs.administration.creationChoices(profile: library.profile, document: id,
+                                                               issue: issueID)
+            return try PanelResult(rows: rows).data()
         case 20:
             let query = try JSONDecoder().decode(DesktopRequest.self, from: data)
             return try PanelOperation.shared.run(self, request: query, document: id)

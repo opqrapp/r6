@@ -118,7 +118,7 @@ extension DesktopService {
     }
 
     private func folderChoices(_ selection: DesktopTransfer.Selection, target: WorkspaceStore) throws -> [DesktopRow] {
-        var rows = [DesktopRow(selection.destination.name, "대상 폴더 선택")]
+        var rows = [DesktopRow(selection.destination.name, "대상 컬렉션 선택")]
         var next = selection
         next.choseFolder = true
         rows.append(option(next, "최상위", selection.destination.name))

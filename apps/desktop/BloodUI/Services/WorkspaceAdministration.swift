@@ -44,6 +44,28 @@ final class WorkspaceAdministration {
 
     var actions = [UInt64: Target]()
 
+    func creationChoices(profile: AccountProfile, document: UInt64,
+                         issue: () -> UInt64) throws -> [DesktopRow] {
+        // Retain valid targets when a popover is suspended. Other admin actions stay intact.
+        var reusable = [String: UInt64]()
+        for (key, target) in actions where target.command == 540 {
+            if target.document == document && profile.managedOrganization(target.group.id) == target.group {
+                reusable[target.group.id] = key
+            } else {
+                actions.removeValue(forKey: key)
+            }
+        }
+        var rows = [DesktopRow]()
+        for group in profile.organizations where group.role == "admin" {
+            let key = reusable[group.id] ?? issue()
+            actions[key] = Target(command: 540, document: document, group: group, workspace: nil)
+            let personal = group.id == profile.personalOrganizationID
+            rows.append(DesktopRow(profile.organizationTitle(group), op: 546, a: key, b: personal ? 1 : 2))
+        }
+        guard !rows.isEmpty else { throw WorkspaceIssue("워크스페이스를 만들 수 있는 조직이 없습니다.") }
+        return rows
+    }
+
     // Include recovery copies. Hold every package lease until the server
     // acknowledges the revision so a writer cannot race the outbox checks.
     func checkedCopies(of remote: AccountWorkspace, in library: WorkspaceLibrary,
@@ -95,9 +117,7 @@ extension DesktopService {
             }
             rows.append(DesktopRow(label))
             if canManage {
-                let shared = group.id != library.profile.personalOrganizationID
-                rows.append(DesktopRow("＋ \(label)에 새 공간", shared ? "조직 전체에 문서와 첨부 공유" : "개인 조직",
-                                       op: 540, a: key(540)))
+                rows.append(DesktopRow("＋ \(label)에 새 공간", op: 540, a: key(540)))
             }
             for choice in choices where choice.organizationID == group.id {
                 let selected = choice.id == current && (choice.copy == nil || choice.copy?.localID == opened?.store.id)
@@ -143,15 +163,11 @@ extension DesktopService {
             }
             return PanelResult(rows: workspaceRows(library, document: document, current: current))
         }
-        let target: WorkspaceAdministration.Target
-        if request.command == 155, let group = library.profile.managedOrganization(library.profile.personalOrganizationID) {
-            target = .init(command: 540, document: document, group: group, workspace: nil)
-        } else {
-            guard let pick = admin.actions.removeValue(forKey: request.target), pick.command == request.command else {
-                throw WorkspaceIssue("워크스페이스 목록에서 다시 선택하세요.")
-            }
-            target = pick
+        guard let target = admin.actions[request.target],
+              target.command == request.command else {
+            throw WorkspaceIssue("워크스페이스 목록에서 다시 선택하세요.")
         }
+        if target.command != 540 { admin.actions.removeValue(forKey: request.target) }
         try await library.refresh()
         try check()
         guard !library.offline else { throw WorkspaceIssue("서버에 연결된 상태에서 다시 시도하세요.") }
@@ -161,6 +177,7 @@ extension DesktopService {
         if target.command == 540 {
             let next = try await library.create(name: name, organizationID: target.group.id)
             try check()
+            admin.actions.removeValue(forKey: request.target)
             try activate(next, in: library)
             return PanelResult(rows: [], switched: true)
         }

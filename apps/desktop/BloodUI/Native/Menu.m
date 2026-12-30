@@ -53,7 +53,7 @@ static void fileMenu(NSMenu *file, BOOL sync) {
         [file addItem:NSMenuItem.separatorItem];
     }
     command(file, @"새 문서", @"n", 115, 0);
-    modified(file, @"새 폴더…", @"n", 116, 0, NSEventModifierFlagOption | NSEventModifierFlagCommand);
+    modified(file, @"새 컬렉션…", @"n", 116, 0, NSEventModifierFlagOption | NSEventModifierFlagCommand);
     command(file, @"파일 추가…", @"", 144, 0);
     command(file, @"문서 가져오기…", @"", 142, 0);
     command(file, @"파일 첨부…", @"", 186, 0);
@@ -128,7 +128,7 @@ static void outlineMenu(NSMenu *outline) {
 
 static void viewMenu(NSMenu *view) {
     command(view, @"명령 팔레트…", @"P", 113, 0);
-    command(view, @"찾기…", @"k", 112, 0);
+    command(view, @"모든 공간 검색…", @"k", 112, 0);
     command(view, @"현재 문서에서 찾기…", @"f", 147, 0);
     command(view, @"완료된 항목 숨기기", @"", 590, 0);
 #ifndef R6_RELEASE
@@ -136,7 +136,7 @@ static void viewMenu(NSMenu *view) {
         [view addItemWithTitle:@"검색 예시 열기" action:@selector(openFindExample:) keyEquivalent:@""];
 #endif
     modified(view, @"사이드바 가리기", @"s", 594, 0, NSEventModifierFlagControl | NSEventModifierFlagCommand);
-    command(view, @"탐색기에서 보기", @"", 595, 0);
+    command(view, @"컬렉션에서 보기", @"", 595, 0);
     command(view, @"문서 토의 보기", @"", 109, 7);
     command(view, @"인박스 보기", @"", 109, 5);
 }
@@ -221,7 +221,6 @@ static void extraMenu(NSMenu *extra, BOOL sync) {
     NSMenu *file = submenu(extra, @"문서 및 파일");
     command(file, @"문서 링크 복사", @"", 234, 0);
     command(file, @"현재 행 링크 복사", @"", 235, 0);
-    command(file, @"새 개인 초안", @"", 230, 0);
     command(file, @"저장된 버전 다시 읽기…", @"", 187, 0);
     command(file, @"내보내기…", @"", 143, 0);
     command(file, @"이름 변경", @"", 117, 0);
@@ -230,7 +229,7 @@ static void extraMenu(NSMenu *extra, BOOL sync) {
     if (sync) command(file, @"서버판 따로 가져오기…", @"", 145, 3);
 
     NSMenu *tools = submenu(extra, @"작업 공간");
-    command(tools, @"탐색기", @"E", 109, 1);
+    command(tools, @"공간", @"E", 109, 1);
     command(tools, @"즐겨찾기", @"", 109, 2);
     command(tools, @"열람 및 접속자", @"", 109, 17);
     command(tools, @"조직", @"", 109, 4);

@@ -34,9 +34,9 @@ priv fn tab_document_path(s: Shell, doc: u64, leaf: str) -> str {
     name
 }
 
-priv fn title_width(w: f64, draft: bool) -> f64 {
+priv fn title_width(w: f64) -> f64 {
     let lead = if w < 130.0 { 6.0 } else { 11.0 }
-    w - lead - 49.0 - if draft { 18.0 } else { 0.0 }
+    w - lead - 49.0
 }
 
 // Walk whole graphemes. A filename containing decomposed Hangul or emoji
@@ -73,9 +73,9 @@ priv fn prepare_tab_titles(mut s: Shell, frame: ShellFrame) needs { GlyphMeasure
         let doc = s.panes[i].tabs[j].document
         let .Some(index) = entry_index(s.catalog, doc) else { continue }
         let entry: view Entry = s.catalog.entries[index]
-        let width = title_width(p.w, entry.draft)
+        let width = title_width(p.w)
         // A root document can have duplicate tabs even when its path equals its name.
-        let middle = entry.draft || (frame.name_counts.lookup(entry.name) ?? 0) > 1
+        let middle = (frame.name_counts.lookup(entry.name) ?? 0) > 1
         if s.tab_titles.remove(p.a) is .Some(old) {
             if old.full == p.label && old.width == width && old.selected == p.selected && old.middle == middle {
                 labels.insert(p.a, move old)

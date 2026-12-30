@@ -1,18 +1,5 @@
 namespace outline
 
-priv fn describe_draft_choices(mut app: Editor) {
-    for i in 0..app.shell.menu.main.rows.len() {
-        let item: view PaneItem = app.shell.menu.main.rows[i]
-        if item.icon != "lock.doc" { continue }
-        let .Some(index) = buffer_index(app, item.a) else { continue }
-        let doc: view Buffer = app.docs[index]
-        if doc.input.saved.tree.rows.is_empty() { continue }
-        let excerpt = pane_excerpt(plain_captions(doc, doc.input.saved.tree.rows[0].text), 48)
-        let title = if excerpt.is_empty() { item.leaf.clone() } else { "${item.leaf} · $excerpt" }
-        app.shell.menu.main.rows[i].title = move title
-    }
-}
-
 priv fn pane_tab_branch(app: Editor, pane: Pane, tab: u64, doc: Buffer) -> str {
     if pane.tab == tab {
         return if pane.trail.is_empty() { "" } else { plain_captions(doc, pane.trail[0].title) }
@@ -61,14 +48,14 @@ priv fn measure_pane_list(mut list: PaneList, nested: bool, width: f64, height: 
         reserve = reserve || row.child
         if !scrolling {
             let text = GlyphMeasure.caption(std.bytes.of_str(row.title), 13.0, 0)
-            natural = std.f64.max(natural, 12.0 + pane_item_lead(row) + text + pane_item_trail(row))
+            natural = std.f64.max(natural, 12.0 + PANE_ITEM_LEAD + text + pane_item_trail(row))
         }
     }
     let limit = std.f64.min(pane_list_limit(width, reserve), available)
     list.width = if scrolling { limit } else { std.f64.min(std.f64.ceil(natural), limit) }
     for i in list.offset..end {
         let row: view PaneItem = list.rows[i]
-        let room = list.width - 10.0 - pane_item_lead(row) - pane_item_trail(row)
+        let room = list.width - 10.0 - PANE_ITEM_LEAD - pane_item_trail(row)
         let visible = fitted_tab_name(row.title, room, 0, true)
         list.rows[i].visible = move visible
     }
@@ -78,7 +65,6 @@ priv fn measure_pane_list(mut list: PaneList, nested: bool, width: f64, height: 
 priv fn prepare_pane_menu(mut app: Editor) needs { GlyphMeasure } {
     if app.shell.menu.main.measured == u64.MAX {
         if app.shell.menu.mode == 120 { describe_open_tabs(mut app) }
-        if app.shell.menu.mode == 106 { describe_draft_choices(mut app) }
     }
     measure_pane_list(mut app.shell.menu.main, false, app.width, app.height, app.width)
     if app.shell.menu.child.rows.is_empty() || app.shell.menu.child.measured == app.shell.menu.child.offset { return }
@@ -92,3 +78,5 @@ priv fn prepare_pane_menu(mut app: Editor) needs { GlyphMeasure } {
         break
     }
 }
+
+// Keep live typing local to the active catalog. Skip uncommitted IME input and attachment tokens.

@@ -102,7 +102,6 @@ void finishAttachment(NSURL *file, NSURL *target);
 void adjustLoginWindow(HGInputView *view);
 void updateLoginProgress(HGInputView *view, BOOL running);
 void registerWorkspace(HGInputView *view);
-void confirmDraftClose(HGInputView *view, NSString *payload);
 HGInputView *explorerDestination(HGInputView *source, HGEvent *event, NSPoint press);
 HGInputView *pollTarget(HGInputView *view);
 BOOL flushWorkspaceWindows(void);

@@ -26,7 +26,6 @@ final class DesktopService {
     let sidebarSpaces = DesktopSpaces()
     var fileClipboard: DesktopClipboard?
     let shortcuts = DesktopShortcuts()
-    let draftClose = DesktopDraftClose()
     var grants = [UInt64: DesktopGrant]()
     var changed = false
     var result = Data()

@@ -21,6 +21,7 @@ extension ServiceChecks {
                                               trash: item.deleted == true ? [current] : [], name: name, document: 12)) != nil
             try check(valid == expected)
         }
+        try checkCreationMenu(account)
         try validate(540, "새 작업", expected: true)
         try validate(540, "회의", expected: false)
         try validate(541, "../이름", expected: false)
@@ -42,6 +43,29 @@ extension ServiceChecks {
         try validate(543, "복원", expected: false)
         try WorkspaceAdministration.checkUploaded(store)
         try checkRecoveryCopies(store)
+    }
+
+    private func checkCreationMenu(_ owner: AccountProfile) throws {
+        let team = AccountOrganization(id: UUID().uuidString, name: "팀", role: "admin")
+        let member = AccountOrganization(id: UUID().uuidString, name: "팀", role: "member")
+        let guest = AccountOrganization(id: UUID().uuidString, name: "공유 문서", role: "guest")
+        let profile = AccountProfile(userID: owner.userID, email: owner.email,
+                                     personalOrganizationID: owner.personalOrganizationID,
+                                     organizations: owner.organizations + [team, member, guest])
+        let admin = WorkspaceAdministration()
+        func choices(_ account: AccountProfile, _ doc: UInt64 = 12) throws -> [DesktopRow] {
+            try admin.creationChoices(profile: account, document: doc, issue: service.issueID)
+        }
+        let rows = try choices(profile)
+        try check(rows.count == 2 && rows[0].b == 1 && rows[1].b == 2)
+        try check(rows[1].title == profile.organizationTitle(team) && rows[1].a != rows[0].a)
+        let token = rows[1].a
+        try check(admin.actions[token]?.group == team && admin.actions[token]?.command == 540)
+        try check(choices(profile)[1].a == token)
+        try check(choices(owner).count == 1 && admin.actions[token] == nil)
+        let next = try choices(profile)[1].a
+        try check(next != token && choices(profile, 13)[1].a != next)
+        try check(admin.actions[next] == nil)
     }
 }
 #endif

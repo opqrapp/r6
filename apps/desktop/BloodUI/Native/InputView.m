@@ -22,7 +22,6 @@ static NSString *plain(id value) {
     NSPoint _startPoint;
     BOOL _tabDrag;
     __weak HGInputView *_explorerTarget;
-    uint64_t _tabSpacePane;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame handle:(uint64_t)handle {
@@ -227,18 +226,12 @@ static NSString *plain(id value) {
 - (void)mouseDown:(NSEvent *)event {
     [self.window makeFirstResponder:self];
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    uint64_t previousPane = _tabSpacePane;
-    uint64_t pane = hg_tab_space(self.handle, p.x, p.y);
-    _tabSpacePane = event.clickCount == 1 ? pane : 0;
-    if (pane && event.clickCount == 2) {
-        if (pane == previousPane) [self send:(HGEvent){.op = 106, .a = pane, .b = 1} text:nil];
-        return;
-    }
     if (hg_title_drag(self.handle, p.x, p.y)) {
         if (event.clickCount == 2) [self.window performZoom:nil];
         else [self.window performWindowDragWithEvent:event];
         return;
     }
+    uint64_t pane = hg_tab_space(self.handle, p.x, p.y);
     if (pane) {
         [self send:(HGEvent){.op = 102, .a = pane} text:nil];
         return;

@@ -11,6 +11,7 @@ final class TabStore {
     var keys = [UInt64: String]()
     var editing = Set<String>()
     var privateIDs = [String]()
+    var visiblePrivateDocuments = [UInt64: WorkspaceEntry]()
     var previews = [String: AttachmentOrigin]()
 
     func retain(_ handles: Set<UInt64>) {

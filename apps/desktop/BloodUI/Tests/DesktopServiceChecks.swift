@@ -32,6 +32,7 @@ struct ServiceChecks {
         let id: UInt64
         let parent: UInt64
         let name: String
+        let excerpt: String?
     }
 
     struct Catalog: Decodable {
@@ -72,6 +73,7 @@ struct ServiceChecks {
 
     func exercise() throws {
         guard let store = service.fixture else { throw WorkspaceStoreError.corrupt }
+        try checkPersonalDocuments(store)
         let initial = try list(call(1))
         try check(initial.entries.count == 1 && initial.selected != 0)
         let folder = try find("폴더", in: call(5, text: "폴더")).id
@@ -84,6 +86,12 @@ struct ServiceChecks {
         let original = try store.load(uuid).rows.first?.id
         let content = #"{"version":2,"rows":[{"id":1,"parent":0,"style":0,"text":"한글 👩🏻‍💻"},{"id":2,"parent":1,"style":0,"text":"하위 항목"}]}"#
         try call(3, doc, text: content)
+        try check(find("문서", in: call(1)).excerpt == "한글 👩🏻‍💻")
+        var entry = try service.entry(doc)
+        entry.name = "한글 👩🏻‍💻"
+        try check(service.documents[uuid]?.excerpt(for: entry) == "하위 항목")
+        entry.revision = .max
+        try check(service.documents[uuid]?.excerpt(for: entry) == nil)
         let snapshot = try store.load(uuid)
         try check(snapshot.rows.first?.id == original && snapshot.rows.last?.depth == 1)
         try check(call(2, doc) == Data(content.utf8))
@@ -179,8 +187,17 @@ struct ServiceChecks {
 
     private func privateDocument(_ store: WorkspaceStore, content: String) throws {
         try store.prepareDraftFolder()
-        let drafts = try find("초안", in: call(1)).id
-        let id = try find("나만의 글", in: call(4, parent: drafts, text: "나만의 글")).id
+        guard let folder = try store.privateTabStore().draftFolder() else { throw WorkspaceStoreError.corrupt }
+        let legacy = try store.createDraft(name: "나만의 글", parent: folder.id)
+        try store.keepLegacyPersonalDocuments()
+        let catalog = try call(1)
+        let id = try find("나만의 글", in: catalog).id
+        try check(!list(catalog).entries.contains { $0.name == "초안" })
+        let saved = try service.entry(id)
+        try check(saved.visibility == .personal && saved.id == legacy.id && saved.parent == nil)
+        try check(store.privateTabStore().savedDocumentIDs().contains(legacy.id))
+        try store.keepLegacyPersonalDocuments()
+        try check(service.entry(id) == saved)
         try call(2, id)
         try call(3, id, text: content)
         try checkDraftSync(store, id)
