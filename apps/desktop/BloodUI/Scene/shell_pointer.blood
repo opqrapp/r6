@@ -1,0 +1,149 @@
+namespace outline
+
+priv fn shell_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if app.resizing.is_some() && (e.op == 21 || e.op == 22) { return .Some(drag_image(mut app, e)) }
+    if e.op == 20 && image_tool_click(mut app, e) is .Some(ok) { return .Some(ok) }
+    if e.op == 36 && attachment_menu(mut app, e) { return .Some(true) }
+    if dock_pointer(mut app, e) is .Some(ok) { return .Some(ok) }
+    if list_pointer(mut app, e) is .Some(ok) { return .Some(ok) }
+    if e.op == 36 {
+        let frame = shell_frame(app.shell, app.width, app.height)
+        if shell_hit(frame, e.x, e.y) is .Some(hit) {
+            if hit.op == 126 {
+                if hit.a != current_tab(app.shell) && !invoke(mut app, 126, hit.a, 0, "") { return .Some(false) }
+                if !show_more_menu(mut app.shell, .Some(area(e.x, e.y, 0.0, 0.0))) { return .Some(false) }
+                if app.window != 0 && tab_count(app.shell) == 1 {
+                    let last = app.shell.menu.main.rows.len() - 1
+                    app.shell.menu.main.rows[last].title = "기본 창으로 이동"
+                }
+                return .Some(true)
+            }
+            if grip_pane(hit) {
+                let point = area(e.x, e.y, 0.0, 0.0)
+                return .Some(show_pane_context(mut app.shell, hit.b, .Some(point)))
+            }
+            if (hit.op >= 663 && hit.op <= 669) || space_menu_button(hit.op) {
+                return .Some(space_menu_at(mut app, space_row_hit(hit)))
+            }
+            if hit.op == 500 { return .Some(present_dock_menu(mut app, hit.a)) }
+            if hit.op == 601 || hit.op == 607 {
+                let rows = pin_menu(app.shell, hit.b)
+                return .Some(present_sidebar_menu(mut app, rows))
+            }
+        }
+        let id = explorer_at(frame, e.x, e.y)
+        if id == 0 {
+            if !app.shell.catalog.spaces.is_empty() { return .Some(false) }
+            let .Some(tree) = frame.explorer else { return .Some(false) }
+            if !within(tree, e.x, e.y) || e.y < tree.y + 24.0 { return .Some(false) }
+            if frame.field is .Some(field) && within(field, e.x, e.y) { return .Some(false) }
+        }
+        return .Some(invoke(mut app, 136, id, 0, ""))
+    }
+    if e.op == 22 {
+        app.dragging = false
+        let grip = std.mem.replace(mut app.grip, .None)
+        if grip is .Some(h) {
+            if grip_pane(h) { return .Some(end_pane_drag(mut app, h, e)) }
+            if h.op == 124 || h.op == 125 { preferences(mut app, true) }
+            if h.op == 126 {
+                if e.a >= 2 { pin_preview(mut app.shell, h.a) }
+                return .Some(invoke(mut app, 126, h.a, h.b, ""))
+            }
+        }
+        return .Some(true)
+    }
+    if e.op == 21 && app.grip is .Some(g) {
+        if grip_pane(g) {
+            preview_pane_drag(mut app, g, e)
+            return .Some(true)
+        }
+        if g.op == 124 {
+            let ratio = split_ratio(app.shell, app.width, app.height, g.a, e.x + g.rect.x, e.y + g.rect.y)
+            return .Some(ratio != 0 && invoke(mut app, 124, g.a, ratio, ""))
+        }
+        if g.op == 125 {
+            let width = if app.shell.left { e.x } else { app.width - e.x }
+            return .Some(invoke(mut app, 125, std.f64.clamp(width, 180.0, 400.0).to_u64(), 0, ""))
+        }
+        return .Some(true)
+    }
+    if e.op != 19 && e.op != 20 { return .None }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    if e.op == 19 {
+        app.hover = .None
+        app.scroll_ticks = 2
+        for strip in frame.strips {
+            if within(strip.rect, e.x, e.b.to_f64()) {
+                if e.a != 0 { return .Some(true) }
+                return .Some(scroll_tabs(mut app.shell, strip, e.y))
+            }
+        }
+        if frame.explorer is .Some(pinned) && within(pinned, e.x, e.b.to_f64()) {
+            let step = std.f64.clamp(std.f64.abs(e.y) / 15.0, 1.0, 30.0).to_u64()
+            return .Some(shell_command(mut app.shell, 123, 2 + flag(e.y < 0.0), step))
+        }
+        if frame.side is .Some(side) && within(side, e.x, e.b.to_f64()) {
+            let step = std.f64.clamp(std.f64.abs(e.y) / 15.0, 1.0, 30.0).to_u64()
+            return .Some(shell_command(mut app.shell, 123, flag(e.y < 0.0), step))
+        }
+        let delta = e.y * if e.a == 1 { 1.0 } else { 30.0 }
+        if frame.peek is .Some(rect) && within(rect, e.x, e.b.to_f64()) {
+            return .Some(scroll_preview(mut app.shell.find, rect.h, delta))
+        }
+        for j in 0..app.others.len() {
+            let rect = app.others[j].bounds
+            if !within(rect, e.x, e.b.to_f64()) { continue }
+            let limit = std.f64.max(0.0, app.others[j].layout.height - rect.h)
+            app.others[j].scroll = std.f64.clamp(app.others[j].scroll - delta, 0.0, limit)
+            for state in mut app.views {
+                if state.tab == app.others[j].tab { state.offset = app.others[j].scroll; break }
+            }
+            return .Some(true)
+        }
+        if app.active == 0 { return .Some(false) }
+        let offset = app.scroll - delta
+        set_scroll(mut app, offset)
+        return .Some(true)
+    }
+    app.grip = .None
+    if shell_hit(frame, e.x, e.y) is .Some(h) {
+        if h.op == 620 && inside(app, e.x, e.y) { return .None }
+        if explorer_at(frame, e.x, e.y) != 0 && (h.op == 100 || h.op == 111 || h.op == 149) {
+            begin_list_press(mut app, h, e)
+            return .Some(true)
+        }
+        if grip_pane(h) {
+            if e.a >= 2 {
+                if app.shell.active != h.b && !invoke(mut app, 102, h.b, 0, "") { return .Some(false) }
+                return .Some(invoke(mut app, 104, 0, 0, ""))
+            }
+            app.side_drag = false
+            app.grip = .Some(Hit { rect: area(e.x, e.y, 0.0, 0.0), ..h })
+            return .Some(true)
+        }
+        if h.op == 124 {
+            let dx = h.rect.x + h.rect.w * 0.5 - e.x
+            let dy = h.rect.y + h.rect.h * 0.5 - e.y
+            app.grip = .Some(Hit { rect: area(dx, dy, 0.0, 0.0), ..h })
+            return .Some(true)
+        }
+        if h.op == 125 || h.op == 126 {
+            app.grip = .Some(h)
+            return .Some(true)
+        }
+        if (app.shell.field == 112 || app.shell.field == 113) &&
+           !pane_menu_command(h.op) && h.op != 128 && h.op != 121 && h.op != 122 && (h.op < 510 || h.op > 519) {
+            if !finish_active(mut app) { return .Some(false) }
+            dismiss_field(mut app.shell)
+        }
+        return .Some(invoke(mut app, h.op, h.a, h.b, ""))
+    }
+    if inside(app, e.x, e.y) { return .None }
+    for pane in frame.panes {
+        if !within(pane.rect, e.x, e.y) { continue }
+        if !invoke(mut app, 102, pane.id, 0, "") { return .Some(false) }
+        return .None
+    }
+    .Some(false)
+}

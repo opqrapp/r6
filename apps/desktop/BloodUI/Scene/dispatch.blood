@@ -1,0 +1,340 @@
+namespace outline
+
+priv fn finish_active(mut app: Editor) -> bool {
+    let i = app.active
+    if !app.docs[i].input.mark.is_some() { return true }
+    finish_mark(mut app.docs[i].input)
+}
+
+priv fn invoke(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool needs { Store, GlyphMeasure } {
+    if app.shell.file && !file_command(op) { return false }
+    if op == 294 { return toggle_follow(mut app, a, b) }
+    if app.following.client != 0 { app.following = Follow {} }
+    if field_search_command(op) && app.shell.field == 112 && app.docs[0].input.mark.is_some() { return false }
+    if op >= 40 && op <= 60 && (app.shell.field != 0 || explorer_scope(app) >= 4) { return false }
+    if editing_name(app.shell) && (op == 128 || op == 114) && app.docs[0].input.mark.is_some() { return false }
+    if (app.shell.attachment_form.is_some() || editing_account(app.shell)) &&
+       (op == 128 || op == 620) && app.docs[0].input.mark.is_some() {
+        let _ = finish_active(mut app)
+        app.shell.query = app.docs[0].input.base.text.clone()
+        reflow(mut app)
+        return true
+    }
+    if !finish_active(mut app) { return false }
+    let field = app.shell.field
+    let before = app.shell.catalog.selected
+    let tab = current_tab(app.shell)
+    if field == 112 && op == 114 {
+        remember_find_position(mut app.shell)
+        if !app.shell.find.pending { remember_query(mut app.shell.find) }
+    }
+    let ok = run_command(mut app, op, a, b, text)
+    if field == 112 && app.shell.field != 112 {
+        let _ = request(641, 0, app.shell.find.ticket, "")
+        app.shell.find.fetching = .None
+    }
+    if tab != 0 && buffer_index(app, before) is .Some(i) && pending(app.docs[i]) {
+        pin_preview(mut app.shell, tab)
+    }
+    if app.shell.field != field || (op == 128 && field == 193) || op == 117 || op == 115 || op == 116 ||
+       ((op == 112 || op == 147) && app.shell.field == 112) {
+        app.docs[0].input = field_input(app.shell.query)
+        if op == 630 && app.shell.field == 112 {
+            let _ = move_input(mut app.docs[0].input, units(app.shell.query), 0)
+        }
+        app.docs[0].offset = 0.0
+    }
+    if app.ready && before != app.shell.catalog.selected && !follow_tab_store(mut app) {
+        reflow(mut app)
+        return false
+    }
+    if app.ready && (before != app.shell.catalog.selected || op == 101 || op == 105) {
+        collect_documents(mut app)
+        preferences(mut app, true)
+    }
+    reflow(mut app)
+    if field != app.shell.field || before != app.shell.catalog.selected ||
+       op == 128 || op == 186 || op == 623 || (op >= 590 && op <= 602) || (op >= 40 && op <= 60) { reveal(mut app) }
+    ok
+}
+
+priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    let hide = false
+    if e.op == 30 {
+        let classic = e.a == 1
+        hide = classic != app.classic_scroll || app.scroll_ticks == 1
+        app.classic_scroll = classic
+        if app.scroll_ticks > 0 { app.scroll_ticks -= 1 }
+    }
+    if app.shell.file {
+        if e.op == 32 { return .Some(true) }
+        if e.op == 30 { return .Some(hide) }
+        if e.op == 33 { return .Some(finish_active(mut app) && save_all(mut app)) }
+    }
+    if e.op == 32 {
+        let started = start_store(mut app, false)
+        reflow(mut app)
+        return .Some(started)
+    }
+    if e.op == 30 {
+        let changed = poll_store(mut app, e)
+        if changed {
+            reflow(mut app)
+            track_peer(mut app)
+        }
+        if app.reveal_pending { reveal(mut app); app.reveal_pending = false }
+        return .Some(changed || hide)
+    }
+    if e.op == 31 { return .Some(save_all(mut app)) }
+    if e.op == 33 {
+        if !finish_active(mut app) || !save_all(mut app) { return .Some(false) }
+        if app.ready && !app.locked { save_front_layout(mut app, e.a) }
+        let _ = request(14, 0, 0, "")
+        return .Some(true)
+    }
+    if e.op == 34 { app.effect = 0; app.payload = ""; return .Some(true) }
+    if e.op == 16 {
+        if e.x <= 0.0 || e.y <= 0.0 { return .Some(false) }
+        app.width = e.x
+        app.height = e.y
+        reflow(mut app)
+        return .Some(true)
+    }
+    if e.op == 18 { app.blink = !app.blink; return .Some(true) }
+    if e.op == 17 {
+        app.focused = e.a == 1
+        if app.focused && app.ready && !app.locked { let _ = refresh_shortcuts(mut app) }
+        if !app.focused {
+            if app.shell.sidebar == 14 && app.shell.recording && app.shell.key_revision != 0 {
+                if app.shell.key_mode == 269 { let _ = invoke(mut app, 260, 0, 0, "") }
+                else { pause_shortcut_recorder(mut app.shell) }
+            }
+            if app.shell.account_menu != 0 { close_account(mut app.shell, true) }
+            app.shell.held = .None
+            app.shell.pointer = ControlPointer {}
+            app.hover = .None
+            app.shell.tab_hint = .None
+            app.shell.pane_hint = .None
+            app.grip = .None
+            app.side_drag = false
+            app.shell.preview = .None
+            app.dragging = false
+            if !finish_active(mut app) { return .Some(false) }
+            reflow(mut app)
+            if dirty(app) { return .Some(save_all(mut app)) }
+        }
+        return .Some(true)
+    }
+    if !app.ready || app.locked {
+        return .Some(login_event(mut app, e))
+    }
+    if app.switching { return .Some(false) }
+    if e.op == 689 {
+        if app.shell.field != 113 || !app.shell.palette.attach { return .Some(false) }
+        app.shell.palette.paste = true
+        reflow(mut app)
+        return .Some(true)
+    }
+    if app.shell.sidebar == 23 {
+        if button_event(mut app, e) is .Some(done) { return .Some(done) }
+        return transfer_event(mut app, e)
+    }
+    if e.op == 35 {
+        return .None
+    }
+    if app.shell.account_menu != 0 && (e.op == 20 || e.op == 36 || e.op == 19) {
+        if e.op == 19 { return .Some(true) }
+        if !within(account_bounds(app.shell, app.width), e.x, e.y) {
+            close_account(mut app.shell, true)
+            reflow(mut app)
+            return .Some(true)
+        }
+        if e.op == 36 { return .Some(true) }
+        if editing_account(app.shell) && inside(app, e.x, e.y) { return .None }
+        if button_event(mut app, e) is .Some(ok) { return .Some(ok) }
+        return .Some(true)
+    }
+    if editing_link(app.shell) && e.op == 20 {
+        if inside(app, e.x, e.y) { return .None }
+        if button_event(mut app, e) is .Some(ok) { return .Some(ok) }
+        return .Some(invoke(mut app, 114, 0, 0, ""))
+    }
+    if format_pointer(mut app, e) is .Some(done) { return .Some(done) }
+    if button_event(mut app, e) is .Some(done) { return .Some(done) }
+    if overlay_mode(app.shell) { return modal_event(mut app, e) }
+    shell_pointer(mut app, e)
+}
+
+priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
+    if draft_event(mut app, e, text) is .Some(handled) { return handled }
+    if e.op == 606 { return completion_tick(mut app, e) }
+    if row_drag_event(mut app, e) is .Some(done) { return done }
+    if explorer_drag_event(mut app, e) is .Some(done) {
+        if e.op == 39 && app.shell.files.drag.loading != 0 && poll_receiving_space(mut app, e.c) { return true }
+        return done
+    }
+    if e.op == 39 { return selection_scroll_tick(mut app, e) }
+    if app.dragging && (e.op == 5 || e.op == 38 || e.op == 17 || e.op == 20 || e.op == 22) {
+        app.text_drag = .None
+        app.dragging = false
+        if e.op == 5 { return true }
+    }
+    if app.shell.menu.mode != 0 && pane_menu_event(mut app, e, text) is .Some(done) { return done }
+    if account_key_event(mut app, e) is .Some(done) { return done }
+    if e.op == 5 && app.shell.format.rows {
+        app.shell.format.rows = false
+        app.shell.format.pressed = .None
+        return true
+    }
+    if e.op < 18 || e.op == 19 || e.op == 23 || e.op == 24 || (e.op >= 40 && e.op < 660) {
+        app.shell.format.rows = false
+        app.shell.format.anchor = .None
+        app.shell.format.pressed = .None
+    }
+    if e.op == 660 || e.op == 661 { return control_key(mut app, e, text) }
+    if e.op == 20 || e.op == 36 || e.op == 17 || e.op == 2 || e.op == 3 || e.op >= 40 {
+        app.shell.controls.active = false
+    }
+    if app.following.client != 0 && stop_on_input(mut app, e) { return true }
+    if e.op != 35 && e.op != 18 && e.op != 30 && e.op != 31 { cancel_chord(mut app.shell) }
+    if app.resizing.is_some() && (e.op == 5 || e.op == 20 || e.op == 38 || (e.op == 17 && e.a == 0)) {
+        app.resizing = .None
+        reflow(mut app)
+        if e.op == 5 { return true }
+    }
+    if e.op == 37 { return true }
+    if e.op == 38 {
+        app.shell.preview = .None
+        app.shell.pane_hint = .None
+        app.shell.tab_hint = .None
+        app.window_target = u64.MAX
+        app.grip = .None
+        app.side_drag = false
+        return true
+    }
+    if e.op == 5 && app.grip.is_some() {
+        app.shell.preview = .None
+        app.shell.tab_hint = .None
+        app.shell.pane_hint = .None
+        app.side_drag = false
+        app.grip = .None
+        return true
+    }
+    if e.op == 5 && app.shell.field == 0 && app.docs[app.active].input.mark.is_none() &&
+       close_chooser(mut app.shell) {
+        reflow(mut app)
+        return true
+    }
+    if explorer_key(mut app, e, text) is .Some(done) { return done }
+    if e.op == 5 && !overlay_mode(app.shell) && explorer_scope(app) > 0 { return invoke(mut app, 554, 0, 0, "") }
+    if app.shell.sidebar != 23 && ((e.op < 16 && e.op != 4) || e.op == 23 || e.op == 24) {
+        app.shell.files.focused = false
+    }
+    if control(mut app, e) is .Some(done) { return done }
+    if e.op == 35 {
+        if app.docs[app.active].input.mark.is_some() { return false }
+        app.shell.key_context = key_context(app.docs[app.active].input, app.writable)
+        let .Some(h) = shortcut_input(mut app, text, e.a) else { return false }
+        if h.op == 139 {
+            preferences(mut app, true)
+            app.menu_revision += 1
+        } else if h.op != 0 {
+            let op = if h.op == 115 && app.shell.file { 629u64 } else { h.op }
+            let _ = invoke(mut app, op, h.a, h.b, "")
+        }
+        return true
+    }
+    if e.op >= 40 { return invoke(mut app, e.op, e.a, e.b, text) }
+    if !editable_area(app) { return false }
+    let i = app.active
+    if app.docs[i].input.base.filtered_empty && e.op != 6 && e.op != 7 { return false }
+    let marked = app.docs[i].input.mark.is_some()
+    app.blink = true
+    if e.op != 23 || e.a > 1 { app.preferred = .None }
+    if i == 0 && !marked {
+        if e.op == 24 && app.shell.attachment_form.is_some() {
+            let next = next_attachment_field(app.shell.field, e.a != 0)
+            return invoke(mut app, 620, next, 0, "")
+        }
+        if e.op == 8 { return invoke(mut app, 128, 0, 0, "") }
+        if e.op == 5 { return invoke(mut app, 114, 0, 0, "") }
+        if e.op == 23 && e.a < 2 { return invoke(mut app, 121 + e.a, 0, 0, "") }
+    }
+    if marked && i == 0 && (e.op == 8 || e.op == 24) {
+        let _ = finish_active(mut app)
+        app.shell.query = requested_text(app.docs[0].input, false)
+        if app.shell.field == 112 { search_catalog(mut app) }
+        reflow(mut app)
+        return true
+    }
+    if i == 0 && (text.contains("\n") || text.contains("\r") || e.op == 24) { return false }
+    if branch_event(mut app, e, text) is .Some(done) { return done }
+    if i > 0 && !app.writable {
+        if e.op != 1 && e.op != 11 && e.op != 14 && e.op != 15 && e.op != 20 &&
+           e.op != 21 && e.op != 23 && e.op != 28 { return false }
+    }
+    if marked && e.op >= 20 {
+        if !finish_active(mut app) { return false }
+        reflow(mut app)
+    }
+    if !app.shell.file && i > 0 && app.writable && !marked && (e.op == 8 || (e.op == 20 && page_button_hit(app, e))) &&
+       select_page_command(mut app.docs[i].input) {
+        return invoke(mut app, 157, 0, 0, "")
+    }
+    let ok = command(mut app, e, text)
+    if ok && (e.op == 6 || e.op == 7) && i > 0 && !app.shell.file && missing_labels(app.docs[i]) {
+        let _ = save_all(mut app)
+    }
+    if i == 0 {
+        let current = requested_text(app.docs[0].input, false)
+        if editing_name(app.shell) && app.shell.query != current { app.shell.name_error = "" }
+        app.shell.query = move current
+        if app.shell.format.link is .Some(link) {
+            app.shell.format.link = .Some(LinkAnchor { error: false, ..link })
+        }
+        if app.shell.attachment_form.is_some() { app.shell.message = "" }
+        if editing_account(app.shell) { app.shell.account_error = "" }
+        if app.shell.field == 112 && (marked || app.docs[0].input.mark.is_some() ||
+           app.shell.query != app.shell.find.options.term) {
+            remember_find_position(mut app.shell)
+            search_catalog(mut app)
+        }
+        if app.shell.field == 260 { let _ = filter_shortcuts(mut app) }
+        if app.shell.field == 261 { refresh_shortcut_preview(mut app) }
+        if app.shell.field == 113 && ok && e.op != 20 && e.op != 21 && e.op != 23 { app.shell.cursor = 0; app.shell.offset = 0 }
+    } else if pending(app.docs[i]) {
+        let tab = current_tab(app.shell)
+        pin_preview(mut app.shell, tab)
+        if app.shell.file { app.shell.message = "저장 대기" }
+    }
+    let selection_only = e.op == 1 || e.op == 11 || e.op == 14 || e.op == 15 ||
+                         e.op == 21 || e.op == 23 || e.op == 28
+    if !selection_only || marked || i == 0 { reflow(mut app) }
+    if app.resizing.is_none() && app.row_drag.is_none() && e.op != 21 { reveal(mut app) }
+    ok
+}
+
+@export("hg_action")
+pub fn editor_action(h: u64, op: u64, a: u64, b: u64, c: u64, d: u64,
+                     x: f64, y: f64, data: [u8]) -> bool needs { Store, GlyphMeasure } {
+    if op == 0 || !std.f64.is_finite(x) || !std.f64.is_finite(y) { return false }
+    if op > 299 && (op < 500 || op > 519) && (op < 530 || op > 569) &&
+       (op < 590 || op > 610) && (op < 620 || op > 631) &&
+       op != 650 && (op < 660 || op == 670 || op > 677) && !space_menu_button(op) { return false }
+    let .Ok(text) = try std.text.from_utf8_slice(data) else { return false }
+    let event = Event { op, a, b, c, d, x, y }
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        if app.shell.gallery.active { return gallery_event(mut app, event, text) }
+        if app.ready && !app.locked && !app.switching && app.closing_draft.is_none() && app.shell.field == 0 &&
+           ((op == 17 && a == 1) || (op != 17 && op != 16 && op != 18 && op != 30 && op != 31 && op != 38)) &&
+           app.shell.sidebar != 23 && other_space(app.shell, app.shell.catalog.selected) {
+            if !follow_tab_store(mut app) { return false }
+            reflow(mut app)
+        }
+        let ok = animated_dispatch(mut app, event, text)
+        if app.shell.menu.mode != 0 { prepare_pane_menu(mut app) }
+        app.shell.save = save_indicator(app)
+        report_edits(mut app)
+        ok
+    } ?? false
+}

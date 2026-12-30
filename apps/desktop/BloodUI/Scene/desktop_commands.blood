@@ -1,0 +1,350 @@
+namespace outline
+
+priv fn selected_index(app: Editor) -> Option<u64> {
+    let id = app.shell.catalog.selected
+    if id == 0 { return .None }
+    buffer_index(app, id)
+}
+
+priv fn set_effect(mut app: Editor, kind: u64, text: str) -> bool {
+    app.effect = kind
+    app.payload = text.clone()
+    true
+}
+
+priv fn shell_action(mut app: Editor, op: u64, a: u64, b: u64) -> bool needs { Store } {
+    if (op == 103 || op == 106 || (op == 100 && local_tab(app.shell, a) == 0)) && all_tabs(app) >= 128 {
+        app.shell.message = "열린 탭을 하나 닫아 주세요."
+        return false
+    }
+    if op == 103 && !can_split(app.shell, pane_bounds(app.shell, app.width, app.height), a) {
+        app.shell.message = "패널을 나눌 공간이 부족합니다."
+        return false
+    }
+    let old = app.shell.catalog.selected
+    if op == 113 { app.shell.palette = palette_context(app) }
+    let id = name_target(app.shell, op, a, b)
+    if op == 100 {
+        let .Some(i) = entry_index(app.shell.catalog, a) else { return false }
+        if app.shell.catalog.entries[i].kind == 3 {
+            let (ok, path) = request(10, a, 0, "")
+            if !ok { app.shell.message = move path; return false }
+            return set_effect(mut app, 149, path)
+        }
+        if app.shell.catalog.entries[i].kind == 2 { return shell_command(mut app.shell, 111, a, 0) }
+        if !load_buffer(mut app, a, false) { return false }
+    }
+    if op <= 108 || op == 126 || op == 127 {
+        if !save_all(mut app) { return false }
+        blur_field(mut app.shell)
+    }
+    if op == 101 || op == 105 {
+        if !request_tab_close(mut app, op, id) { return false }
+    } else if !shell_command(mut app.shell, op, id, b) { return false }
+    if op == 109 && a == 6 && app.shell.sidebar == 6 && b != 2 {
+        focus_settings(mut app.shell)
+    }
+    if op == 109 && app.shell.sidebar == 2 { let _ = branch_pins(mut app, 69, 0) }
+    if op == 112 || (op == 109 && app.shell.field == 112) { search_catalog(mut app) }
+    if op >= 133 && op <= 135 {
+        preferences(mut app, true)
+        app.menu_revision += 1
+    }
+    let changed = old != app.shell.catalog.selected
+    if changed && !follow_tab_store(mut app) { return false }
+    if changed || op == 109 {
+        let side = app.shell.sidebar
+        if side == 4 || side == 5 || (side >= 7 && side <= 10) || side == 17 {
+            let _ = panel_action(mut app, 0, 0, "")
+        }
+    }
+    if (op >= 100 && op <= 108 && !changed) || op == 126 || op == 127 || op == 109 || op == 110 || op == 111 || op == 118 || op == 129 {
+        preferences(mut app, true)
+    }
+    true
+}
+
+priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool needs { Store, GlyphMeasure } {
+    if (op == 103 || op == 104 || op == 110 || op == 590 || op == 600) && b != 0 && b != app.shell.active {
+        if !shell_action(mut app, 102, b, 0) { return false }
+        restore_view(mut app, current_tab(app.shell))
+    }
+    if op == 600 && b != 0 {
+        let .Some(i) = selected_index(app) else { return false }
+        let focus = app.docs[i].input.saved.focus
+        if a != app.docs[i].id || focus == 0 || !save_all(mut app) { return false }
+        return update_pins(mut app, 70, a, focus)
+    }
+    if op == 118 && a == 34 {
+        return present_sidebar_menu(mut app, settings_menu(app.shell, a))
+    }
+    if op == 284 { return account_action(mut app, a) }
+    if op == 250 { return account_action(mut app, 4) }
+    if editing_account(app.shell) {
+        if op == 128 { return save_display_name(mut app) }
+        if op == 114 { return account_action(mut app, 1) }
+    }
+    if op != 118 && app.shell.account_menu != 0 { close_account(mut app.shell, true) }
+    if op >= 502 && op <= 507 { return move_dock_tool(mut app, op, a, b) }
+    if op == 136 { return open_explorer_menu(mut app, a) }
+    if space_menu_button(op) {
+        let row = space_row_hit(Hit { rect: area(0.0, 0.0, 0.0, 0.0), op, a, b })
+        return space_menu_at(mut app, row)
+    }
+    if op >= 671 && op <= 677 { return request_space_action(mut app, op, a, b) }
+    if op >= 663 && op <= 669 { return space_command(mut app, op, a, b) }
+    if op == 662 { return set_effect(mut app, 662, "") }
+    if op == 630 { return start_example(mut app) }
+    if op == 147 && !app.shell.file {
+        if selected_index(app).is_none() { return false }
+        remember_find_position(mut app.shell)
+        app.shell.find.options.flags = app.shell.find.options.flags | 1
+        app.shell.find.options.occurrence = ""
+        return shell_action(mut app, 112, 0, 0)
+    }
+    if op == 106 {
+        if a != 0 && app.shell.active != a && !shell_action(mut app, 102, a, 0) { return false }
+        if b == 1 && app.writable { return catalog_change(mut app, 26, 0, 1, "") }
+        return show_tab_choices(mut app.shell, app.writable)
+    }
+    if op == 603 { return show_pane_choices(mut app.shell) }
+    if op == 604 {
+        let bounds = pane_bounds(app.shell, app.width, app.height)
+        if !save_all(mut app) || !choose_pane(mut app.shell, a, b, bounds) { return false }
+        preferences(mut app, true)
+        return true
+    }
+    if op == 605 {
+        let pane = app.shell.active
+        if app.shell.menu.mode != 106 || app.shell.menu.owner != pane || all_tabs(app) >= 128 { return false }
+        let .Some(i) = entry_index(app.shell.catalog, a) else { return false }
+        if app.shell.catalog.entries[i].kind != 1 || !save_all(mut app) || !load_buffer(mut app, a, false) ||
+           !open_tab(mut app.shell, a, pane, true) { return false }
+        blur_field(mut app.shell)
+        close_pane_menu(mut app.shell)
+        preferences(mut app, true)
+        return true
+    }
+    if op == 109 && a == 0 && close_chooser(mut app.shell) { return true }
+    if op >= 590 && op <= 599 { return editor_menu(mut app, op, a) }
+    if op >= 550 && op <= 554 { return file_clipboard(mut app, op, text) }
+    if app.shell.field == 112 && (op == 121 || op == 122) { return step_find(mut app, op) }
+    if op >= 540 && op <= 544 { return workspace_admin(mut app, op, a) }
+    if op >= 530 && op <= 533 { return comment_prompt(mut app.shell, op, a) }
+    if op >= 510 && op <= 519 { return find_action(mut app, op, a, b) }
+    if op >= 260 && op <= 269 { return shortcut_action(mut app, op, a, b) }
+    if op == 130 { return open_shortcut_settings(mut app) }
+    if op == 114 && app.shell.field == 261 {
+        app.shell.key_paused = false
+        app.shell.key_draft = .None
+        app.shell.key_hint = ""
+        if b == 0 { finish_shortcut_field(mut app.shell); return true }
+    }
+    if op == 281 { return navigate_path(mut app, a) }
+    if op == 282 {
+        if app.shell.sidebar != 18 { app.shell.previous = app.shell.sidebar }
+        app.shell.rows = app.shell.path.clone()
+        app.shell.sidebar = 18
+        app.shell.offset = 0
+        return true
+    }
+    if op == 631 || op == 629 { return set_effect(mut app, op, "") }
+    if op == 625 { return discard_untitled(mut app, a) }
+    if op == 140 && app.shell.untitled { return set_effect(mut app, 624, "") }
+    if op == 187 && app.shell.untitled { return false }
+    if op == 624 { return save_file_as(mut app, a, text) }
+    if op == 622 { return can_attach(app) && save_all(mut app) && set_effect(mut app, op, "") }
+    if op == 623 { return insert_attachment(mut app, 67, a, b, "") }
+    if op == 626 || op == 627 || op == 628 {
+        let .Some(i) = entry_index(app.shell.catalog, a) else { return false }
+        if app.shell.catalog.entries[i].kind != 3 { return false }
+        if op == 626 {
+            if text.is_empty() { return set_effect(mut app, op, std.text.show(a)) }
+            return catalog_change(mut app, op, a, 0, text)
+        }
+        let document = app.shell.catalog.selected
+        app.shell.files.focused = false
+        return insert_attachment(mut app, op, a, document, "")
+    }
+    if op == 620 { return focus_attachment_field(mut app, a) }
+    if op == 621 {
+        let .Some(target) = selected_picture(app) else { return false }
+        app.attachment = .Some(target)
+        return attachment_action(mut app, 297, 0)
+    }
+    if op >= 295 && op <= 299 { return attachment_action(mut app, op, a) }
+    if op == 291 && a == 0 && !app.shell.file {
+        blur_field(mut app.shell)
+        if !overlay_mode(app.shell) { app.shell.previous = app.shell.sidebar }
+        app.shell.sidebar = 22
+        return true
+    }
+    if op == 291 { return set_effect(mut app, 204, app.shell.family.clone()) }
+    if op == 292 || (op == 293 && app.shell.file) {
+        let size = if op == 293 { a.to_f64() } else { app.shell.font }
+        if !font_setting(mut app.shell, size, text) { return false }
+        if op == 292 { preferences(mut app, true) }
+        return true
+    }
+    if op == 153 { return show_languages(mut app, current_row(app)) }
+    if op == 290 { return choose_language(mut app, a, b, text) }
+    if op >= 270 && op <= 278 {
+        let ok = window_command(mut app, op, a, b)
+        if ok { preferences(mut app, true) }
+        return ok
+    }
+    if op >= 40 && op <= 60 {
+        if app.active == 0 && op >= 56 { return false }
+        let .Some(i) = selected_index(app) else { return false }
+        if !app.writable && op != 43 && op != 44 && op != 48 && op != 49 { return false }
+        if op == 44 { return edit_command(mut app.docs[i].input, op, a, b, app.find) }
+        return edit_command(mut app.docs[i].input, op, a, b, text)
+    }
+    if op == 251 && app.shell.sidebar == 16 && (a == 1 || a == 2) {
+        let name = if a == 1 { "베타" } else { "운영" }
+        let title = "$name 서버로 재시작 · 미전송 변경은 이 Mac에 남고 미확정 초안은 사라집니다. ‘전환’ 입력"
+        start_prompt(mut app.shell, op, a, title, "")
+        return true
+    }
+    if op == 192 || (op >= 194 && op <= 199) {
+        if app.panel_pending || !save_all(mut app) { return false }
+        blur_field(mut app.shell)
+        app.shell.sidebar = 16
+        return updates_panel(mut app, op)
+    }
+    if (op == 219 || op == 240) && text.is_empty() { return set_effect(mut app, op, std.text.show(a)) }
+    if op == 241 {
+        if app.shell.sidebar != 9 || app.shell.catalog.selected != a { return false }
+        for row in app.shell.rows {
+            if row.op == 241 && row.a == a { return set_effect(mut app, 241, row.detail) }
+        }
+        return false
+    }
+    if op == 234 || op == 235 {
+        if !save_all(mut app) { return false }
+        let id = app.shell.catalog.selected
+        if a != 0 && id != a { return false }
+        let (ok, link) = request(27, id, if op == 235 { current_row(app) } else { 0 }, "")
+        if !ok { app.shell.message = move link; return false }
+        return set_effect(mut app, 241, link)
+    }
+    if op == 239 {
+        app.shell.sidebar = 10
+        return panel_action(mut app, op, 0, text)
+    }
+    if op == 233 {
+        app.shell.sidebar = 10
+        if !text.is_empty() { return panel_action(mut app, op, 0, text) }
+    }
+    if op == 190 || op == 191 {
+        app.shell.sidebar = 10
+        return panel_action(mut app, op, a, text)
+    }
+    if op == 150 && a == 0 {
+        app.shell.sidebar = 7
+        if !panel_action(mut app, 0, 0, "") { return false }
+        for row in app.shell.rows {
+            if row.op == 150 {
+                let key = row.a
+                start_prompt(mut app.shell, 150, key, "댓글 쓰기", "")
+                return true
+            }
+        }
+        return false
+    }
+    if op == 137 { return move_explorer_item(mut app, a, b) }
+    if op == 183 || op == 184 { return choose_branch_destination(mut app, op, a, b) }
+    if op == 110 {
+        let target = if a != 0 { a } else { app.shell.catalog.selected }
+        return target != 0 && branch_pins(mut app, 73, target)
+    }
+    if op == 607 { return a != 0 && shell_action(mut app, 100, a, 0) }
+    if op == 608 || op == 609 {
+        let .Some(index) = pin_index(app.shell.pins, a) else { return false }
+        if (op == 608 && index == 0) || (op == 609 && index + 1 == app.shell.pins.len()) { return false }
+        let at = if op == 608 { index - 1 } else { index + 1 }
+        let target = app.shell.pins[at].b
+        return update_pins(mut app, 74, target, a)
+    }
+    if op == 610 { return update_pins(mut app, 74, b, a) }
+    if op == 600 { return branch_pins(mut app, 70, 0) }
+    if op == 601 { return open_branch_pin(mut app, b) }
+    if op == 602 { return branch_pins(mut app, 72, a) }
+    if op == 185 { return open_token(mut app, a) }
+    if op == 186 {
+        if !can_attach(app) { return false }
+        let document = app.shell.catalog.selected
+        if text.is_empty() { return save_all(mut app) && set_effect(mut app, 186, std.text.show(document)) }
+        if a != 0 && document != a { return false }
+        return insert_attachment(mut app, 68, 0, document, text)
+    }
+    if op == 128 && editing_link(app.shell) { return confirm_link(mut app, a == 1) }
+    if op == 128 { return submit_field(mut app) }
+    if op >= 100 && op < 140 { return shell_action(mut app, op, a, b) }
+    let current = app.shell.catalog.selected
+    let title = prompt_title(op)
+    if !title.is_empty() {
+        if op == 150 { app.shell.sidebar = 7 }
+        if op == 152 || op == 161 { app.shell.sidebar = 8 }
+        let initial = ""
+        if op == 147 { initial = app.find.clone() }
+        if op == 148 && app.active > 0 {
+            let at = app.docs[app.active].input.saved.selection.span.start
+            initial = link_at(app.docs[app.active].input, at)
+            begin_link(mut app, initial)
+        }
+        let target = if a == 0 { current } else { a }
+        start_prompt(mut app.shell, op, target, title, initial)
+        return true
+    }
+    if op >= 162 && op <= 249 { return panel_action(mut app, op, a, text) }
+    match op {
+        140 => explicit_save(mut app)
+        141 => {
+            if app.shell.file { return set_effect(mut app, 624, "") }
+            let source = if a == 0 { current } else { a }
+            let .Some(i) = entry_index(app.shell.catalog, source) else { return false }
+            let name = app.shell.catalog.entries[i].name.clone()
+            start_prompt(mut app.shell, 141, source, "사본 이름", "$name 사본")
+            true
+        }
+        142 | 144 => {
+            if text.is_empty() {
+                let folder = if a != 0 { a } else { import_folder(app.shell) }
+                return set_effect(mut app, op, std.text.show(folder))
+            }
+            let added = catalog_change(mut app, if op == 142 { 12 } else { 9 }, 0, a, text)
+            if added { reveal_parent(mut app.shell, a) }
+            added
+        }
+        143 => {
+            let .Some(i) = selected_index(app) else { return false }
+            let data = export_document(app.docs[i])
+            if !app.docs[i].tokens.is_empty() { app.shell.message = "사본에서 문서 링크와 첨부는 이름으로 표시됩니다." }
+            if data.is_empty() { app.shell.message = "내용 또는 첨부 이름을 확인할 수 없습니다."; return false }
+            set_effect(mut app, 143, data)
+        }
+        145 => {
+            if a == 3 { return request_recovery(mut app, text) }
+            if a > 3 { return false }
+            if a == 2 {
+                if !shell_action(mut app, 109, 6, 1) { return false }
+                if app.shell.folded_settings.contains(31) { toggle_id(mut app.shell.folded_settings, 31) }
+                return true
+            }
+            let (ok, message) = request(if a == 1 { 16 } else { 15 }, 0, 0, "")
+            app.shell.message = move message
+            ok
+        }
+        146 => {
+            if !save_all(mut app) { return false }
+            let (ok, data) = request(1, 0, 0, "")
+            if !ok { return false }
+            let _ = apply_catalog(mut app, data, false, false)
+            let _ = panel_action(mut app, 0, 0, "")
+            true
+        }
+        149 => shell_action(mut app, 100, a, 0)
+        _ => false
+    }
+}

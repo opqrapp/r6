@@ -1,0 +1,113 @@
+namespace outline
+
+priv fn leave_modal(mut s: Shell) {
+    dismiss_field(mut s)
+    s.sidebar = s.previous
+    s.offset = 0
+    s.cursor = 0
+    s.recording = false
+    s.key_paused = false
+    s.key_draft = .None
+    s.key_mode = 0
+    s.key_hint = ""
+    s.controls.active = false
+    s.held = .None
+    s.pointer = ControlPointer {}
+}
+
+priv fn modal_activate(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
+    let mode = app.shell.sidebar
+    if mode == 23 { return transfer_choice(mut app, p.op, p.a) }
+    if mode == 11 && p.op == 130 && p.a > 0 {
+        let i = p.a - 1
+        if i >= app.shell.key_items.len() { return false }
+        let query = "@command:${app.shell.key_items[i].id}"
+        leave_modal(mut app.shell)
+        if !invoke(mut app, 130, 0, 0, "") { return false }
+        finish_shortcut_field(mut app.shell)
+        let ok = search_shortcuts(mut app.shell, query)
+        app.shell.key_selected = ok && !app.shell.key_results.is_empty()
+        reflow(mut app)
+        return ok
+    }
+    if p.op == 128 && p.a != 0 && mode <= 13 {
+        app.shell.cursor = p.a - 1
+        return invoke(mut app, 128, 0, 0, "")
+    }
+    if mode == 14 && app.shell.field >= 260 && app.docs[0].input.mark.is_some() { return true }
+    if mode == 14 && app.shell.field == 260 && p.op != 114 && p.op != 260 &&
+       !(p.op == 269 && p.b == 4) {
+        if !invoke(mut app, 128, 0, 0, "") { return false }
+    }
+    if mode == 15 && app.shell.field == 193 && p.op == 118 {
+        if p.a == 16 && p.b == app.shell.target {
+            if app.docs[0].input.mark.is_some() { return false }
+            return invoke(mut app, p.op, p.a, p.b, "")
+        }
+        if !invoke(mut app, 128, 0, 0, "") || app.shell.field == 193 { return false }
+    }
+    invoke(mut app, p.op, p.a, p.b, "")
+}
+
+priv fn modal_event(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    let mode = app.shell.sidebar
+    let input = app.shell.field != 0
+    let composing = app.docs[app.active].input.mark.is_some()
+    if mode == 14 && !composing && app.shell.key_revision != 0 {
+        if shortcut_navigation(mut app, e) is .Some(done) { return .Some(done) }
+    }
+    if e.op == 5 && !composing {
+        if app.shell.recording { return .Some(invoke(mut app, 132, 0, 0, "")) }
+        return .Some(invoke(mut app, 114, 0, flag(!input), ""))
+    }
+    if e.op == 19 && editing_shortcut(app.shell) { return .Some(true) }
+    if e.op == 19 {
+        let step = std.f64.clamp(std.f64.abs(e.y) / 16.0, 1.0, 30.0).to_u64()
+        let r = overlay_rect(app.shell, app.width, app.height)
+        if mode == 14 && app.shell.key_revision != 0 {
+            let old = app.shell.offset
+            scroll_shortcuts(mut app.shell, shortcut_table(r), e.y)
+            if old != app.shell.offset { reflow(mut app) }
+            return .Some(true)
+        }
+        let n = side_count(app.shell)
+        let visible = if mode == 14 { (r.h - 68.0) / 84.0 } else if mode == 15 { (r.h - 224.0) / 32.0 }
+                      else if mode == 11 { (r.h - 58.0) / 32.0 } else { (r.h - 12.0) / 26.0 }
+        let limit = n - std.num.min(n, std.f64.floor(std.f64.max(visible, 1.0)).to_u64())
+        let old = app.shell.offset
+        if e.y < 0.0 { app.shell.offset = std.num.min(limit, old + step) }
+        else { app.shell.offset -= std.num.min(old, step) }
+        if old != app.shell.offset { reflow(mut app) }
+        return .Some(true)
+    }
+    if e.op == 20 || e.op == 36 {
+        if input && within(app.bounds, e.x, e.y) { return .None }
+        let r = overlay_rect(app.shell, app.width, app.height)
+        if !within(r, e.x, e.y) && mode != 14 && !composing {
+            return .Some(invoke(mut app, 114, 0, 1, ""))
+        }
+        return .Some(true)
+    }
+    if e.op == 21 || e.op == 22 {
+        if input { return .None }
+        return .Some(true)
+    }
+    if e.op == 24 && !composing && !app.shell.recording {
+        if app.shell.field == 193 { return .Some(invoke(mut app, 128, 0, 0, "")) }
+        let frame = shell_frame(app.shell, app.width, app.height)
+        return .Some(move_stop(mut app.shell.controls, frame.parts, if e.a == 0 { 1 } else { 2 }))
+    }
+    if !input && !app.shell.recording {
+        if e.op == 23 && e.a < 2 && mode <= 13 {
+            return .Some(invoke(mut app, 121 + e.a, 0, 0, ""))
+        }
+        if e.op == 8 && mode <= 13 { return .Some(invoke(mut app, 128, 0, 0, "")) }
+        if e.op < 16 || e.op == 23 || e.op == 28 { return .Some(false) }
+    }
+    .None
+}
+
+priv fn reveal_command(mut s: Shell, rows: u64) {
+    if s.cursor < s.offset { s.offset = s.cursor }
+    if s.cursor >= s.offset + rows && rows > 0 { s.offset = s.cursor + 1 - rows }
+}

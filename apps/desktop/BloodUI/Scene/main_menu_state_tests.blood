@@ -1,0 +1,35 @@
+namespace outline
+
+test "main menu state follows sidebar visibility and requires an account and badge for logout" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    focus_tool(mut app.shell, 5)
+    assert main_menu_state(app) & 3 == 3
+    assert toggle_columns(mut app.shell)
+    assert main_menu_state(app) & 3 == 0
+    assert toggle_columns(mut app.shell)
+    assert main_menu_state(app) & 3 == 3
+    app.shell.sidebar = 7
+    assert main_menu_state(app) & 4 != 0
+    assert main_menu_state(app) & 8 == 0
+    app.shell.catalog.account = "demo@example.invalid"
+    assert main_menu_state(app) & 8 == 0
+    app.shell.catalog.badge.key = "demo"
+    assert main_menu_state(app) & 8 != 0
+    app.shell.catalog.account = ""
+    assert main_menu_state(app) & 8 == 0
+}
+
+test "main menu state distinguishes tabs of the active pane and the current pinned branch" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    app.docs.push(Buffer { id: 2, input: location_example() })
+    assert main_menu_state(app) & 112 == 0
+    let row = current_row(app)
+    app.shell.pins = [PanelRow { title: "가지", op: 601, a: 2, branch: row }]
+    assert main_menu_state(app) & 64 != 0
+    assert open_tab(mut app.shell, 3, 1, false)
+    assert main_menu_state(app) & 112 == 32
+    assert split_pane(mut app.shell, 0)
+    assert main_menu_state(app) & 112 == 16
+}

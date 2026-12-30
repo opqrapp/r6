@@ -1,0 +1,278 @@
+namespace outline
+
+priv extern service Window {
+    fn run(h: u64, width: f64, height: f64, min_w: f64, min_h: f64) -> u64 = "hg_os_run";
+}
+
+// Each opened document has one undo chain, even when visible in two panes.
+// Slot zero is a separate IME session for titles, commands and search.
+@derive(std.Json)
+priv struct Token {
+    scalar: u64
+    name: str
+    kind: u64
+    target: u64
+    session: u64 = 0
+    audio: bool = false
+    caption: str = ""
+    preferred: u64 = 0
+    image: Option<Picture> = .None
+}
+
+priv struct Buffer {
+    tokens: Vec<Token> = []
+    id: u64
+    input: Input
+    saved: u64 = 0
+    offset: f64 = 0.0
+    conflict: bool = false
+    save_failed: bool = false
+}
+
+priv struct Sheet {
+    local: Option<Input> = .None
+    tab: u64
+    pane: u64
+    index: u64
+    bounds: Box
+    layout: Layout
+    scroll: f64
+}
+
+priv struct Editor {
+    closing_draft: Option<DraftClose> = .None
+    window: u64 = 0
+    window_target: u64 = u64.MAX
+    windows: Vec<ParkedWindow> = []
+    view_tab: u64 = 0
+    motion: EditorMotion = EditorMotion {}
+    completion_fade: Option<CompletionFade> = .None
+    views: Vec<TabView> = []
+    shell: Shell
+    docs: Vec<Buffer>
+    active: u64 = 0
+    layout: Layout
+    bounds: Box
+    others: Vec<Sheet> = []
+    width: f64 = 1000.0
+    height: f64 = 690.0
+    scroll: f64 = 0.0
+    preferred: Option<f64> = .None
+    dragging: bool = false
+    text_drag: Option<TextDrag> = .None
+    focused: bool = false
+    blink: bool = true
+    ready: bool = false
+    locked: bool = false
+    writable: bool = false
+    waiting: bool = false
+    login: Option<LoginPrompt> = .None
+    login_menu: u64 = 0
+    login_tick: u64 = 0
+    switching: bool = false
+    menu_revision: u64 = 1
+    side_drag: bool = false
+    pinch: PanePinch = PanePinch {}
+    panel_pending: bool = false
+    panel_owner: u64 = 0
+    requested_panel: u64 = 0
+    space_intent: u64 = 0
+    opening_preview: bool = false
+    keep_explorer_focus: bool = false
+    reveal_pending: bool = false
+    presence_tick: u64 = 0
+    following: Follow = Follow {}
+    peer_doc: u64 = 0
+    peers: Vec<PeerSelection> = []
+    editing: Vec<u64> = []
+    classic_scroll: bool = false
+    scroll_ticks: u64 = 0
+    effect: u64 = 0
+    payload: str = ""
+    find: str = ""
+    row_source: Option<RowDragSource> = .None
+    row_pointer: Option<Event> = .None
+    row_target: Option<Box> = .None
+    row_drag: Option<u64> = .None
+    row_disclosure: bool = false
+    row_dragged: bool = false
+    row_press_x: f64 = 0.0
+    row_press_y: f64 = 0.0
+    row_copy: bool = false
+    attachment: Option<AttachmentTarget> = .None
+    resizing: Option<ImageDrag> = .None
+    hover: Option<u64> = .None
+    hidden_hint: u64 = 0
+    hidden_hint_width: f64 = 0.0
+    grip: Option<Hit> = .None
+}
+
+priv fn field_input(text: str) -> Input {
+    let tree = Tree { rows: [Row { id: 1, depth: 0, text: text.clone() }], next_id: 2 }
+    let base = project(tree, [])
+    let selection = Selection { span: Span { start: 0, len: units(text) }, anchor: 0 }
+    Input { saved: Snapshot { tree, folded: [], selection }, base, ready: true }
+}
+
+priv fn empty_editor() -> Editor {
+    let catalog = Catalog { workspace: "파도파도", selected: 0, entries: [] }
+    let field = Buffer { id: 0, input: field_input("") }
+    Editor { docs: [field], shell: new_shell(move catalog), layout: empty_layout(),
+             bounds: area(0.0, 0.0, 0.0, 0.0) }
+}
+
+priv fn current_selection(s: Input) -> Selection {
+    if s.mark is .Some(m) { return Selection { span: m.selection } }
+    s.saved.selection
+}
+
+priv fn buffer_index(app: Editor, id: u64) -> Option<u64> {
+    for i in 0..app.docs.len() {
+        if app.docs[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn editable_area(app: Editor) -> bool {
+    !app.locked && app.ready && !app.switching && (app.active > 0 || app.shell.field != 0)
+}
+
+priv fn contains_point(rect: Box, x: f64, y: f64) -> bool {
+    x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h
+}
+
+priv fn inside(app: Editor, x: f64, y: f64) -> bool {
+    editable_area(app) && contains_point(app.bounds, x, y)
+}
+
+priv fn set_scroll(mut app: Editor, requested: f64) {
+    let limit = std.f64.max(0.0, app.layout.height - app.bounds.h)
+    let next = std.f64.clamp(requested, 0.0, limit)
+    if app.scroll != next {
+        app.scroll_ticks = 2
+        app.hidden_hint = 0
+        app.layout.hover_row = 0
+    }
+    app.scroll = next
+}
+
+priv fn reveal(mut app: Editor) {
+    if !editable_area(app) || app.active == 0 { return }
+    let at = active_end(current_selection(app.docs[app.active].input))
+    let box = caret_box(app.layout, at)
+    let margin = if app.active == 0 { 0.0 } else { 10.0 }
+    let target = std.f64.max(app.scroll, box.y + box.h + margin - app.bounds.h)
+    let next = std.f64.min(target, box.y - margin)
+    set_scroll(mut app, next)
+}
+
+priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
+    let old = app.active
+    app.docs[old].offset = app.scroll
+    let tab = current_tab(app.shell)
+    if tab != app.view_tab { app.hover = .None; app.layout.hover_row = 0; app.hidden_hint = 0 }
+    restore_view(mut app, tab)
+    update_path(mut app)
+    if editing_link(app.shell) { measure_link(mut app.shell) }
+    if app.shell.account_menu == 1 { measure_account_hints(mut app.shell) }
+    if selected_index(app) is .Some(i) {
+        app.shell.completed_off = app.docs[i].input.saved.hide_completed
+        app.shell.completed_empty = app.docs[i].input.base.filtered_empty
+    }
+    let frame = shell_frame(app.shell, app.width, app.height)
+    prepare_tab_titles(mut app.shell, frame)
+    prepare_shortcut_caps(mut app.shell)
+    prepare_palette_labels(mut app.shell, frame)
+    prepare_find_rows(mut app.shell.find, frame)
+    if frame.peek is .Some(r) { layout_preview(mut app.shell, r) }
+    let panes = Vec.new<Sheet>()
+    let current = 0u64
+    let bounds = area(0.0, 0.0, 0.0, 0.0)
+    for pane in frame.panes {
+        let .Some(index) = buffer_index(app, pane.document) else { continue }
+        if index == 0 { continue }
+        if pane.id == app.shell.active && app.shell.field == 0 {
+            current = index
+            bounds = pane.rect
+            continue
+        }
+        let layout = empty_layout()
+        let offset = app.docs[index].offset
+        for state in app.views {
+            if state.tab == pane.tab { offset = state.offset; break }
+        }
+        for j in 0..app.others.len() {
+            if app.others[j].tab == pane.tab && app.others[j].index == index {
+                layout = std.mem.replace(mut app.others[j].layout, empty_layout())
+                offset = app.others[j].scroll
+                break
+            }
+        }
+        layout.inset = if app.shell.file { 36.0 } else { 6.0 }
+        layout_family(mut layout, app.shell.family)
+        let local = inactive_projection(app, index, pane.tab)
+        if local is .Some(input) {
+            layout_document(mut layout, input, pane.rect.w, app.shell.font, app.docs[index].tokens)
+        } else {
+            layout_buffer(mut layout, app.docs[index], pane.rect.w, app.shell.font)
+        }
+        let scroll = std.f64.clamp(offset, 0.0, std.f64.max(0.0, layout.height - pane.rect.h))
+        panes.push(Sheet { local, tab: pane.tab, pane: pane.id, index, bounds: pane.rect, layout, scroll })
+    }
+    app.others = move panes
+    // Resizing a split may rewrap the same token or clamp its displayed width.
+    // Hit testing and the IME insertion rectangle must use the new anchor together.
+    if app.shell.attachment_form is .Some(form) {
+        for sheet in app.others {
+            if sheet.pane != app.shell.active || app.docs[sheet.index].id != form.target.document { continue }
+            let .Some(anchor) = picture_anchor(sheet.layout, form.target, sheet.scroll) else { break }
+            if anchor.x != form.anchor.x || anchor.y != form.anchor.y || anchor.h != form.anchor.h {
+                app.shell.attachment_form = .Some(AttachmentForm { target: form.target, fields: form.fields.clone(), anchor })
+                frame.field = shell_frame(app.shell, app.width, app.height).field
+            }
+            break
+        }
+    }
+    if frame.field is .Some(field) {
+        if app.shell.field != 0 {
+            current = 0
+            bounds = field
+        }
+    }
+    app.bounds = bounds
+    app.active = current
+    app.scroll = app.docs[current].offset
+    let size = if current != 0 { app.shell.font } else if app.shell.field == 113 || editing_link(app.shell) { 15.0 } else { 13.0 }
+    let width = if current == 0 { 1000000.0 } else { std.f64.max(bounds.w, 96.0) }
+    layout_family(mut app.layout, if current == 0 { "" } else { app.shell.family.clone() })
+    app.layout.inset = if current > 0 && app.shell.file { 36.0 } else { 6.0 }
+    app.layout.resize = app.resizing.clone()
+    layout_buffer(mut app.layout, app.docs[current], width, size)
+    if current == 0 {
+        let caret = caret_box(app.layout, active_end(current_selection(app.docs[0].input)))
+        app.scroll = caret.y - (bounds.h - caret.h) * 0.5
+    } else {
+        let offset = app.scroll
+        set_scroll(mut app, offset)
+    }
+}
+
+priv fn origin_x(app: Editor) -> f64 {
+    if app.active != 0 { return app.bounds.x }
+    let box = caret_box(app.layout, active_end(current_selection(app.docs[0].input)))
+    let inset = if editing_name(app.shell) { 4.0 } else if app.shell.field == 112 || app.shell.attachment_form.is_some() { 6.0 } else { 8.0 }
+    app.bounds.x + inset - std.f64.max(51.0, box.x - app.bounds.w + 18.0)
+}
+
+@export("hg_main")
+pub fn editor_main() -> u64 needs { GlyphMeasure, Window } {
+    let app = empty_editor()
+    reflow(mut app)
+    let width = app.width
+    let height = app.height
+    let h = std.hot.box_new(move app)
+    let result = Window.run(h, width, height, 630.0, 340.0)
+    let dropped = std.hot.try_box_drop<Editor>(h)
+    assert dropped
+    result
+}
