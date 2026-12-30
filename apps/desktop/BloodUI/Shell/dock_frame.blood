@@ -138,24 +138,10 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
             let refresh = if mode == 1 { Hit { rect, op: 146 } } else { Hit { rect, op: 109, a: mode, b: 1 } }
             panel_button(mut f, refresh, "arrow.clockwise", "새로고침", 14.0)
         }
-        if mode == 1 {
+        if mode == 1 && explorer_library(s) {
             end -= slot
-            let rect = area(end, y, slot, 24.0)
-            if displayed_document(s) == 0 {
-                symbol(mut f, rect, "scope", 14.0, BROWSE_META)
-                part(mut f, Hit { rect, op: 595 }, "현재 문서 위치 보기", BUTTON, false, false)
-            } else {
-                panel_button(mut f, Hit { rect, op: 595 }, "scope", "현재 문서 위치 보기", 14.0)
-            }
-            if new_document_button(s, area(end - slot, y, slot, 24.0)) is .Some(add) {
-                end -= slot
-                panel_button(mut f, add, "square.and.pencil", "새 문서", 14.0)
-            }
-            if explorer_library(s) {
-                end -= slot
-                let add = area(end, y, slot, 24.0)
-                panel_button(mut f, Hit { rect: add, op: 155 }, "plus", "새 워크스페이스", 14.0)
-            }
+            let add = area(end, y, slot, 24.0)
+            panel_button(mut f, Hit { rect: add, op: 155 }, "plus", "새 워크스페이스", 14.0)
         }
         let rect = area(r.x + PANEL_INSET, y, end - r.x - PANEL_INSET, 24.0)
         part(mut f, Hit { rect, op: 500, a: mode, b: 1 }, title, BUTTON, true, true)

@@ -62,17 +62,14 @@ test "pressing a button hides its hint and losing focus cancels a pending reveal
     }
 }
 
-test "explorer buttons use their accessible labels when no shortcut hint exists" {
+test "explorer refresh uses its accessible label when no shortcut hint exists" {
     provide { GlyphMeasure } {
         let app = control_hint_fixture()
         app.shell = tree_shell_fixture()
         let frame = shell_frame(app.shell, app.width, app.height)
         let refresh = tree_row(frame, 146, 0)
-        let locate = tree_row(frame, 595, 0)
         assert track_controls(mut app, refresh.x + 12.0, refresh.y + 12.0, false)
         assert app.shell.pointer.help == "새로고침"
-        assert track_controls(mut app, locate.x + 12.0, locate.y + 12.0, false)
-        assert app.shell.pointer.help == "현재 문서 위치 보기"
     }
 }
 

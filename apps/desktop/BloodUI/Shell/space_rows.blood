@@ -60,23 +60,6 @@ priv fn disclosure_button(mut f: ShellFrame, hit: Hit, x: f64, label: str, expan
     part(mut f, action, if expanded { "$label 접기" } else { "$label 펼치기" }, BUTTON, false, true)
 }
 
-priv fn new_document_button(s: Shell, rect: Box) -> Option<Hit> {
-    let space = s.catalog.activeSpace
-    if s.spaceTree.headerOp == 664 { space = s.spaceTree.headerID }
-    else if s.spaceTree.selectedSpace != 0 { space = s.spaceTree.selectedSpace }
-    if !s.catalog.spaces.is_empty() && !can_organize_space(s, space) { return .None }
-    if space == s.catalog.activeSpace {
-        let parent = import_folder(s)
-        if parent == u64.MAX { return .None }
-        return .Some(Hit { rect, op: 115, a: parent, b: 1 })
-    }
-    if s.spaceTree.selectedSpace != space { return .Some(Hit { rect, op: 671, b: space }) }
-    let .Some(page) = s.spaceTree.previews.get_view(space) else { return .None }
-    if page.pending || !page.error.is_empty() { return .None }
-    let .Some(parent) = preview_parent(page.entries, s.spaceTree.lead) else { return .None }
-    .Some(Hit { rect, op: 671, a: parent, b: space })
-}
-
 priv fn tree_action(mut f: ShellFrame, hit: Hit, icon: str, label: str, tint: u64) {
     let hover = over_control(f, hit.rect)
     if hover { fill_shell(mut f, inset_box(hit.rect, 1.0), BROWSE_PICK, 5.0) }

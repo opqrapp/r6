@@ -250,29 +250,12 @@ test "a collection add button starts an inline editor rather than a row drag" {
     }
 }
 
-test "the space header creates documents beside the selection and respects the workspace permission" {
+test "preview documents remain adjacent after selection" {
     let s = tree_shell_fixture()
-    let frame = shell_frame(s, 1100.0, 740.0)
-    let add = tree_row(frame, 115, 1)
-    assert add.y < tree_row(frame, 664, 11).y
-    let .Some(hit) = shell_hit(frame, add.x + 6.0, add.y + 6.0) else { assert false; return }
-    assert hit.op == 115 && hit.a == 1 && hit.b == 1
-    explorer_select(mut s, 3, 0)
-    let .Some(root) = new_document_button(s, add) else { assert false; return }
-    assert root.op == 115 && root.a == 0
-    select_space_header(mut s, 664, 13)
-    assert new_document_button(s, add).is_none()
-    select_space_header(mut s, 664, 12)
-    let .Some(other) = new_document_button(s, add) else { assert false; return }
-    assert other.op == 671 && other.a == 0 && other.b == 12
     assert toggle_space(mut s, 12)
     s.spaceTree.previews.insert(12, SpacePreview { entries: s.catalog.entries.clone() })
     assert toggle_space_folder(mut s, 12, 1)
     preview_select(mut s, 12, 2, 0)
-    let .Some(child) = new_document_button(s, add) else { assert false; return }
-    assert child.op == 671 && child.a == 1 && child.b == 12
     let preview = shell_frame(s, 1100.0, 740.0)
     assert tree_row(preview, 667, 4).y == tree_row(preview, 666, 2).y + PANEL_ROW_HEIGHT
-    let _ = s.spaceTree.previews.remove(12)
-    assert new_document_button(s, add).is_none()
 }

@@ -157,10 +157,9 @@ test "space title and commands share one row below the traffic lights" {
         let .Some(hit) = shell_hit(frame, add.x + 10.0, add.y + 12.0) else { assert false; return }
         assert hit.op == 155 && control_help(s, hit) == "새 워크스페이스"
         for h in frame.hits { assert h.op != 112 && h.op != 715 && h.op != 716 }
-        let create = for h in frame.hits {
-            if h.op == 115 && h.b == 1 { break h.rect.y == add.y && control_help(s, h) == "새 문서" }
-        } else { false }
-        assert create
+        for p in frame.parts {
+            if p.y == add.y { assert p.op != 115 && p.op != 671 && p.op != 595 }
+        }
         for d in frame.draws {
             assert d.text != "새 워크스페이스" && d.text != "모든 공간 검색"
             if d.rect.y < tree.y { assert d.symbol != "sidebar.left" }
