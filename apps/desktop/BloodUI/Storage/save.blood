@@ -58,6 +58,8 @@ priv struct SaveRequest {
     revision: i64
     rows: Vec<WorkspaceRow>
     partial: bool = false
+    window: Option<RootWindow> = .None
+    anchors: Option<WindowAnchors> = .None
     page: Option<WorkspaceEntry> = .None
 }
 
@@ -92,12 +94,20 @@ priv fn record_link(space: Workspace, page: WorkspaceEntry, creation: LocalEdit,
 priv fn db_save(space: Workspace, request: SaveRequest) -> i64 needs { SQLite, Disk, RankEntropy } fails { Issue } {
     let db = space.db
     let id = request.id
+    if request.anchors.is_some() && request.window.is_none() { fail invalid_rows() }
     db_exec(db, "BEGIN IMMEDIATE")?
     errdefer db_rollback(db)
     if db_revision(db, id)? != request.revision { fail revision_conflict() }
     let creation: Option<LocalEdit> = .None
     if request.page is .Some(page) { creation = .Some(insert_page(space, page)?) }
-    let edit = if request.partial { db_write_content(db, id, request.rows)? } else { db_write_rows(db, id, request.rows)? }
+    let edit = if request.window is .Some(window) {
+        if request.partial || request.page.is_some() { fail invalid_rows() }
+        let bounds = if request.anchors is .Some(anchors) {
+            resolve_anchors(db, id, window, anchors)?
+        } else { window.clone() }
+        db_write_window(db, id, bounds, request.rows)?
+    } else if request.partial { db_write_content(db, id, request.rows)? }
+    else { db_write_rows(db, id, request.rows)? }
     if edit.rows.is_empty() && edit.removed.is_empty() {
         if creation.is_some() { fail invalid_rows() }
         db_exec(db, "COMMIT")?

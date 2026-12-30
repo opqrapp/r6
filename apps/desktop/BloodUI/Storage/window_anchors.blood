@@ -1,0 +1,62 @@
+namespace outline
+
+// Immediately adjacent unchanged roots. Never cache ranks between saves.
+// Resolve UUIDs under the same revision lock as the row writes.
+@derive(std.Json)
+priv struct WindowAnchors {
+    left: str
+    right: str
+}
+
+priv fn window_same_row(old: Row, new: Row, previous: Map<u64, Vec<Run>>, current: Map<u64, Vec<Run>>) -> bool {
+    old.id == new.id && old.depth == new.depth && old.style == new.style && old.language == new.language &&
+    old.text == new.text && previous.lookup(old.id) == current.lookup(new.id)
+}
+
+// Keep the root containing the first change, plus one common root for a
+// pure insertion/deletion. Both sides must retain a nonempty complete forest.
+priv fn trim_window(doc: DesktopDocument, tree: Tree, runs: Map<u64, Vec<Run>>, mut rows: Vec<WorkspaceRow>)
+    -> Option<WindowAnchors> fails { Issue } {
+    let old = doc.tree.rows.len()
+    let new = tree.rows.len()
+    if new > 4096 { fail window_limit() }
+    let first = 0u64
+    let left = ""
+    for i in 0..std.num.min(old, new) {
+        if !window_same_row(doc.tree.rows[i], tree.rows[i], doc.runs, runs) { break }
+        if i > 0 && rows[i].depth == 0 {
+            left = rows[first].id.clone()
+            first = i
+        }
+    }
+    let last = new
+    let offset = 1u64
+    while offset < std.num.min(old, new) - first {
+        let j = new - offset
+        if !window_same_row(doc.tree.rows[old - offset], tree.rows[j], doc.runs, runs) { break }
+        if rows[j].depth == 0 { last = j }
+        offset += 1
+    }
+    if first == 0 && last == new { return .None }
+    // Enforce the original window's byte budget before omitting unchanged rows.
+    check_window_size(rows)?
+    let right = if last < new { rows[last].id.clone() } else { "" }
+    rows = rows[first..last].to_vec()
+    .Some(WindowAnchors { left, right })
+}
+
+priv fn resolve_anchors(db: u64, id: str, original: RootWindow, anchors: WindowAnchors)
+    -> RootWindow needs { SQLite } fails { Issue } {
+    let sql = "SELECT rank FROM rows WHERE document_id=? AND id=? AND parent_id IS NULL"
+    let bounds = original.clone()
+    if !anchors.left.is_empty() {
+        bounds.left = db_one(db, sql, [.Some(id.clone()), .Some(anchors.left.clone())])?.string(0)?
+        if bounds.left <= original.left { fail revision_conflict() }
+    }
+    if !anchors.right.is_empty() {
+        bounds.right = db_one(db, sql, [.Some(id.clone()), .Some(anchors.right.clone())])?.string(0)?
+        if bounds.right >= original.right { fail revision_conflict() }
+    }
+    if bounds.left >= bounds.right { fail revision_conflict() }
+    bounds
+}

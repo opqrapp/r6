@@ -1,0 +1,94 @@
+namespace outline
+
+// A full save may contain one structural edit in a long list. Compare with
+// the ordered cursor before writing anything. A second difference, nested row,
+// or exhausted rank gap delegates to the general tree reconciler.
+priv struct FlatPatch {
+    added: u64
+    left: str = ""
+    right: str = ""
+    removed: Option<StoredRow> = .None
+}
+
+priv fn flat_patch(db: u64, document: str, rows: Vec<WorkspaceRow>) -> Option<FlatPatch>
+    needs { SQLite } fails { Issue } {
+    if rows.is_empty() || rows.len() > RANK_MAX { fail invalid_rows() }
+    let query = "SELECT id,parent_id,rank,content FROM rows WHERE document_id=? ORDER BY parent_id,rank"
+    let stmt = db_statement(db, query)?
+    defer { let _ = sql_finalize(stmt) }
+    db_bind(db, stmt, [.Some(document.clone())])?
+    let size = rows.len()
+    let patch = FlatPatch { added: size }
+    let index = 0u64
+    let buffer = Vec.filled<u8>(RANK_LIMIT, 0)
+    let width = 0u64
+    let json = ""
+    loop {
+        let step = sql_step(stmt)
+        if step == 0 { break }
+        if step != 1 { fail db_error(db) }
+        if index < size {
+            let source: view WorkspaceRow = rows[index]
+            if source.depth != 0 { return .None }
+            if (try std.Uuid.parse(source.id)) is .Err(_) { fail invalid_rows() }
+            if index == 0 || rows[index - 1].content != source.content {
+                let _ = part_references(source.content)?
+                json = std.json.encode(source.content)
+            }
+            let length = SQLite.compare_root(stmt, std.bytes.of_str(source.id), std.bytes.of_str(json), mut buffer, width)
+            if length > 0 {
+                width = length
+                index += 1
+                continue
+            }
+        }
+        if patch.added != size || patch.removed.is_some() { return .None }
+        let old = read_record(db_record(stmt, 4)?)?
+        if old.parent.is_some() || (index < size && rows[index].id == old.id) { return .None }
+        let .Ok(previous) = try std.text.from_utf8_slice(buffer[0..width]) else { fail corrupt_data() }
+        if old.rank <= previous { fail corrupt_data() }
+        width = std.slice.copy_from(mut buffer, std.bytes.of_str(old.rank))
+        if index + 1 < size && rows[index + 1].id == old.id {
+            let kept: view WorkspaceRow = rows[index + 1]
+            if kept.depth != 0 || std.json.encode(kept.content) != old.json { return .None }
+            let _ = part_references(kept.content)?
+            patch.added = index
+            patch.left = move previous
+            patch.right = move old.rank
+            index += 2
+            json = move old.json
+        } else {
+            patch.removed = .Some(move old)
+        }
+    }
+    if width == 0 { return .None }
+    if index < size {
+        if index + 1 != size || patch.added != size || patch.removed.is_some() { return .None }
+        patch.added = index
+        let .Ok(previous) = try std.text.from_utf8_slice(buffer[0..width]) else { fail corrupt_data() }
+        patch.left = move previous
+    }
+    .Some(move patch)
+}
+
+priv fn db_write_flat_patch(db: u64, document: str, rows: Vec<WorkspaceRow>) -> Option<LocalEdit>
+    needs { SQLite, RankEntropy } fails { Issue } {
+    let .Some(patch) = flat_patch(db, document, rows)? else { return .None }
+    let edit = LocalEdit { id: document.clone() }
+    if patch.added < rows.len() {
+        let source: view WorkspaceRow = rows[patch.added]
+        if source.depth != 0 { return .None }
+        if (try std.Uuid.parse(source.id)) is .Err(_) { fail invalid_rows() }
+        let .Some(base) = rank_base(patch.left, patch.right, 1) else { return .None }
+        let row = SyncRow { id: source.id.clone(), parent: .None, rank: "${base}8", content: source.content.clone() }
+        let insert = db_statement(db, "INSERT INTO rows(id,document_id,parent_id,rank,content) VALUES(?,?,?,?,?)")?
+        defer { let _ = sql_finalize(insert) }
+        db_write_row(db, mut edit, .None, move row, 0, insert)?
+    } else if patch.removed is .Some(old) {
+        edit.removed.push(old.id.clone())
+        edit.previous.push(old_sync_row(old)?)
+        let query = "DELETE FROM rows WHERE id=? AND document_id=?"
+        if db_apply(db, query, [.Some(old.id.clone()), .Some(document.clone())])? != 1 { fail corrupt_data() }
+    }
+    .Some(move edit)
+}

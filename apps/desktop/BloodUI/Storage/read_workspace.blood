@@ -60,6 +60,10 @@ priv struct StoredRow { id: str, parent: Option<str>, rank: str, json: str }
 
 priv fn read_record(row: DbRow) -> StoredRow fails { Issue } {
     let record = StoredRow { id: row.string(0)?, parent: row.optional(1)?, rank: row.string(2)?, json: row.string(3)? }
+    checked_record(move record)?
+}
+
+priv fn checked_record(move record: StoredRow) -> StoredRow fails { Issue } {
     if (try std.Uuid.parse(record.id)) is .Err(_) || !valid_rank(std.bytes.of_str(record.rank)) {
         fail corrupt_data()
     }
@@ -76,7 +80,10 @@ priv fn db_stored(db: u64, doc: str) -> Vec<StoredRow> needs { SQLite } fails { 
         let step = sql_step(stmt)
         if step == 0 { break }
         if step != 1 { fail db_error(db) }
-        let record = read_record(db_record(stmt, 4)?)?
+        // Materialize the typed row directly while the statement owns the columns.
+        let parent: Option<str> = if SQLite.kind(stmt, 1) == SQL_NULL { .None } else { .Some(db_text(stmt, 1)?) }
+        let record = checked_record(StoredRow { id: db_text(stmt, 0)?, parent,
+            rank: db_text(stmt, 2)?, json: db_text(stmt, 3)? })?
         let n = result.len()
         if n > 0 && result[n - 1].parent == record.parent && result[n - 1].rank == record.rank {
             fail corrupt_data()
@@ -99,7 +106,14 @@ priv fn db_decode_parts(data: str) -> Vec<StoredPart> fails { Issue } {
 }
 
 priv fn db_order(records: Vec<StoredRow>) -> Vec<ReadRow> fails { Issue } {
-    let index = Map.new<str, u64>()
+    // ORDER BY parent_id,rank already yields preorder when every row is a root.
+    let flat_rows = for record in records { if record.parent.is_some() { break false } } else { true }
+    if !records.is_empty() && flat_rows {
+        let flat = Vec.with_capacity<ReadRow>(records.len())
+        for i in 0..records.len() { flat.push(ReadRow { index: i, depth: 0 }) }
+        return flat
+    }
+    let index = Map.with_capacity<str, u64>(records.len())
     for i in 0..records.len() { index.insert(records[i].id.clone(), i + 1) }
     let parents = Vec.with_capacity<u64>(records.len())
     for record in records {
@@ -111,25 +125,4 @@ priv fn db_order(records: Vec<StoredRow>) -> Vec<ReadRow> fails { Issue } {
     let order = Vec.filled<ReadRow>(records.len(), ReadRow { index: 0, depth: 0 })
     if !row_preorder(parents, mut order) { fail corrupt_data() }
     order
-}
-
-// Keep all reads inside the caller's snapshot. Checking references also
-// detects dangling links hidden by a damaged or incomplete asset table.
-priv fn db_rows(db: u64, document: str) -> Vec<WorkspaceRow> needs { SQLite } fails { Issue } {
-    let _ = db_revision(db, document)?
-    let records = db_stored(db, document)?
-    let order = db_order(records)?
-    let scoped = scoped_links(db)?
-    let refs = db_references(db, document)?
-    let rows = Vec.with_capacity<WorkspaceRow>(order.len())
-    for item in order {
-        let record = records[item.index]
-        let content = db_decode_parts(record.json)?
-        let expected = part_references(content)?
-        if scoped { expected.links = Set.new<str>() }
-        let actual = refs.remove(record.id) ?? RowReferences {}
-        if !same_references(expected, actual) { fail corrupt_data() }
-        rows.push(WorkspaceRow { id: record.id.clone(), depth: item.depth, content })
-    }
-    rows
 }

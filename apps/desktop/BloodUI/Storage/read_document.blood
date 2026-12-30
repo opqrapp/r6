@@ -1,0 +1,161 @@
+namespace outline
+
+// Materialize only the caller's result. The editor can discard the storage
+// format immediately, including JSON and attachment metadata for plain text.
+priv struct DocumentReader {
+    rows: Vec<WorkspaceRow> = []
+    doc: DesktopDocument
+    seen: Set<str> = Set.new<str>()
+    scoped: bool
+    refs: Map<str, RowReferences>
+}
+
+priv fn db_rows(db: u64, document: str) -> Vec<WorkspaceRow> needs { SQLite } fails { Issue } {
+    let reader = read_document(db, document, 0)?
+    move reader.rows
+}
+
+priv fn desktop_document_from_db(db: u64, document: str, revision: i64) -> DesktopDocument
+    needs { SQLite } fails { Issue } {
+    if revision <= 0 { fail bad_document() }
+    let reader = read_document(db, document, revision)?
+    move reader.doc
+}
+
+priv fn desktop_document_window(db: u64, document: str, revision: i64, records: Vec<StoredRow>)
+    -> DesktopDocument needs { SQLite } fails { Issue } {
+    if records.is_empty() || records.len() > 4096 { fail bad_document() }
+    let doc = DesktopDocument {
+        revision, tree: Tree { rows: Vec.with_capacity<Row>(editable_capacity(records.len())), next_id: records.len() + 1 }
+    }
+    let reader = DocumentReader { doc, scoped: scoped_links(db)?, refs: window_references(db, records)? }
+    let order = db_order(records)?
+    for item in order {
+        let row: view StoredRow = records[item.index]
+        read_document_row(mut reader, row.id.clone(), item.depth, row.json)?
+    }
+    if db_revision(db, document)? != revision { fail revision_conflict() }
+    move reader.doc
+}
+
+priv fn read_document(db: u64, document: str, revision: i64) -> DocumentReader needs { SQLite } fails { Issue } {
+    let current = db_revision(db, document)?
+    if revision != 0 && current != revision { fail revision_conflict() }
+    let measured = db_one(db, "SELECT count(*) FROM rows WHERE document_id=?", [.Some(document.clone())])?.number(0)?
+    if measured <= 0 { fail corrupt_data() }
+    let capacity = std.num.min(measured.to_u64(), 1048576u64)
+    let doc = DesktopDocument { revision, tree: Tree { rows: [], next_id: 1 } }
+    let reader = DocumentReader { doc, scoped: scoped_links(db)?, refs: db_references(db, document)? }
+    if revision == 0 { reader.rows = Vec.with_capacity<WorkspaceRow>(capacity) }
+    else {
+        reader.doc.tree.rows = Vec.with_capacity<Row>(editable_capacity(capacity))
+        reader.doc.ids = Map.with_capacity<u64, str>(capacity)
+        reader.seen = Set.with_capacity<str>(capacity)
+    }
+    let query = "SELECT EXISTS(SELECT 1 FROM rows WHERE document_id=? AND parent_id IS NOT NULL)"
+    if db_one(db, query, [.Some(document.clone())])?.number(0)? == 0 {
+        read_roots(db, document, mut reader)?
+    } else {
+        // SQL groups children by parent UUID. Validate the complete ordering
+        // before exposing any rows so that cycles and orphans are rejected.
+        let records = db_stored(db, document)?
+        let order = db_order(records)?
+        for item in order {
+            let i = item.index
+            let id = std.mem.take(mut records[i].id)
+            let json = std.mem.take(mut records[i].json)
+            read_document_row(mut reader, move id, item.depth, json)?
+        }
+    }
+    let read = if revision == 0 { reader.rows.len() } else { reader.doc.tree.rows.len() }
+    if read != measured.to_u64() || db_revision(db, document)? != current { fail revision_conflict() }
+    reader.doc.tree.next_id = reader.doc.tree.rows.len() + 1
+    reader
+}
+
+priv fn read_roots(db: u64, document: str, mut reader: DocumentReader) needs { SQLite } fails { Issue } {
+    let stmt = db_statement(db, "SELECT id,parent_id,rank,content FROM rows WHERE document_id=? ORDER BY parent_id,rank")?
+    defer { let _ = sql_finalize(stmt) }
+    db_bind(db, stmt, [.Some(document.clone())])?
+    let last = ""
+    loop {
+        let step = sql_step(stmt)
+        if step == 0 { break }
+        if step != 1 { fail db_error(db) }
+        if SQLite.kind(stmt, 1) != SQL_NULL { fail revision_conflict() }
+        let id = db_text(stmt, 0)?
+        let rank = db_text(stmt, 2)?
+        if (try std.Uuid.parse(id)) is .Err(_) || !valid_rank(std.bytes.of_str(rank)) || rank == last {
+            fail corrupt_data()
+        }
+        last = move rank
+        read_document_row(mut reader, move id, 0, db_text(stmt, 3)?)?
+    }
+}
+
+priv fn read_document_row(mut reader: DocumentReader, move id: str, depth: u64, json: str) fails { Issue } {
+    if plain_record(json) is .Some(text) {
+        if reader.refs.contains(id) { fail corrupt_data() }
+        if reader.doc.revision == 0 {
+            let content = Vec.with_capacity<StoredPart>(1)
+            content.push(StoredPart { kind: "text", text: .Some(move text) })
+            reader.rows.push(WorkspaceRow { id, depth, content })
+        } else {
+            if !reader.seen.insert(id.clone()) { fail bad_document() }
+            let number = reader.doc.tree.rows.len() + 1
+            if number <= 4 {
+                let row = WorkspaceRow { id: "", depth, content: [text_part(text)] }
+                reader.doc.excerpts.push(row_excerpt(row))
+            }
+            reader.doc.tree.rows.push(Row { id: number, depth, text })
+            reader.doc.ids.insert(number, move id)
+        }
+        return
+    }
+    let content = db_decode_parts(json)?
+    let expected = part_references(content)?
+    if reader.scoped { expected.links = Set.new<str>() }
+    let actual = reader.refs.remove(id) ?? RowReferences {}
+    if !same_references(expected, actual) { fail corrupt_data() }
+    let row = WorkspaceRow { id, depth, content }
+    if reader.doc.revision == 0 {
+        reader.rows.push(move row)
+        return
+    }
+    if !reader.seen.insert(row.id.clone()) { fail bad_document() }
+    if reader.doc.excerpts.len() < 4 { reader.doc.excerpts.push(row_excerpt(row)) }
+    append_document_row(mut reader.doc, row)?
+}
+
+// Only the exact single-text representation can bypass JSON decoding.
+// Leave escapes, controls, separators and private-use tokens to the full codec.
+priv fn plain_record(json: str) -> Option<str> {
+    let head = r#"[{"text":""#
+    let tail = r#"","type":"text"}]"#
+    if json.len() < head.len() + tail.len() || !json.starts_with(head) || !json.ends_with(tail) {
+        return .None
+    }
+    let body = json[head.len()..json.len() - tail.len()]
+    let bytes: [u8] = body
+    let at = 0u64
+    while bytes.len() - at >= 16 {
+        let x = std.simd.u8x16.load_slice(bytes, at)
+        let control = std.simd.boolx16.select_u8(std.simd.u8x16.in_range(x, 0, 31), 1, 0)
+        let quote = std.simd.boolx16.select_u8(std.simd.u8x16.in_range(x, 34, 34), 1, 0)
+        let escape = std.simd.boolx16.select_u8(std.simd.u8x16.in_range(x, 92, 92), 1, 0)
+        let del = std.simd.boolx16.select_u8(std.simd.u8x16.in_range(x, 127, 127), 1, 0)
+        let c1 = std.simd.boolx16.select_u8(std.simd.u8x16.in_range(x, 194, 194), 1, 0)
+        let sep = std.simd.boolx16.select_u8(std.simd.u8x16.in_range(x, 226, 226), 1, 0)
+        let token = std.simd.boolx16.select_u8(std.simd.u8x16.in_range(x, 238, 239), 1, 0)
+        if std.simd.u8x16.reduce_add(control + quote + escape + del + c1 + sep + token) != 0 {
+            return .None
+        }
+        at += 16
+    }
+    for b in bytes[at..] {
+        if b < 32 || b == 34 || b == 92 || b == 127 || b == 194 || b == 226 || b == 238 || b == 239 {
+            return .None
+        }
+    }
+    .Some(body.clone())
+}

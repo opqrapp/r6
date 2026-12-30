@@ -151,12 +151,19 @@ priv fn db_transfer(source: Workspace, target: Workspace, items: Vec<WorkspaceEn
     needs { SQLite, Disk, RankEntropy } fails { Issue } {
     if source.id == target.id || source.root == target.root || items.is_empty() { fail invalid_entry() }
     let db = target.db
+    let personal = for item in items { if item.personal { break true } } else { false }
+    let restore = Vec.new<u64>()
+    defer restore_journals(restore)
+    if moving {
+        rollback_journal(db, mut restore)?
+        rollback_journal(source.db, mut restore)?
+        if personal { rollback_journal(personal_store(source)?.db, mut restore)? }
+    }
     let file = "${source.root}/workspace.sqlite"
     reject_links(file)?
     let _ = db_apply(db, "ATTACH DATABASE ? AS origin", [.Some(file)])?
     defer { let _ = try db_exec(db, "DETACH DATABASE origin") }
     let schemas: Vec<str> = ["main", "origin"]
-    let personal = for item in items { if item.personal { break true } } else { false }
     if personal {
         let private_file = "${personal_store(source)?.root}/workspace.sqlite"
         reject_links(private_file)?

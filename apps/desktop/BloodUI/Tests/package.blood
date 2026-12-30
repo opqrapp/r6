@@ -7,7 +7,7 @@ Package {
             libs: ["sqlite3"]
             c_sources: ["Measure.m", "ShortcutStorage.m", "FindText.m", "DocumentImages.m", "Updates.m", "ChannelStorage.m",
                         "LoginListener.m", "AccountStorage.m", "AccountHTTP.m", "AccountHost.m", "AccountImage.m",
-                        "Attachments.m", "Files.m", "Helper.m", "Preferences.m", "Standalone.m", "Workers.m",
+                        "Attachments.m", "Files.m", "Helper.m", "Preferences.m", "Standalone.m", "Workers.m", "RowCompare.m",
                         "ImageFixture.m", "ServerFixture.m", "WorktreeFixture.m"]
             c_flags: ["-fobjc-arc", "-DR6_BLOOD_TESTS", "-DR6_BLOOD_UNIT"]
             frameworks: ["CoreText", "CoreFoundation", "AppKit", "ImageIO", "Network", "Security", "UniformTypeIdentifiers"]

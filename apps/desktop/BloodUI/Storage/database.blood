@@ -70,14 +70,17 @@ priv fn db_statement(db: u64, sql: str) -> u64 needs { SQLite } fails { Issue } 
 
 priv fn db_bind(db: u64, stmt: u64, values: [Option<str>]) needs { SQLite } fails { Issue } {
     if !sql_arity(stmt, values.len()) { fail corrupt_data() }
-    provide { std.mem.Arena } {
-        for i in 0..values.len() {
-            let index = (i + 1).to_i32()
-            if values[i] is .Some(value) {
-                let .Ok(text) = try std.ffi.CStr.from_str(value) else { fail corrupt_data() }
-                if !sql_bind(stmt, index, .Some(text), value.len()) { fail db_error(db) }
-            } else if !sql_bind(stmt, index, .None, 0) { fail db_error(db) }
-        }
+    for i in 0..values.len() {
+        let index = (i + 1).to_i32()
+        if values[i] is .Some(value) {
+            if value.contains("\0") { fail corrupt_data() }
+            // Empty slices may have a null pointer. Bind an explicit empty string instead.
+            if value.is_empty() {
+                if !sql_bind(stmt, index, .Some(c""), 0) { fail db_error(db) }
+            } else if SQLite.bind_utf8(stmt, index, std.bytes.of_str(value), u64.MAX, 1) != 0 {
+                fail db_error(db)
+            }
+        } else if !sql_bind(stmt, index, .None, 0) { fail db_error(db) }
     }
 }
 
@@ -93,6 +96,12 @@ priv fn db_apply(db: u64, sql: str, values: [Option<str>]) -> i64 needs { SQLite
     db_run(db, stmt, values)?
 }
 
+priv fn db_text(stmt: u64, col: i32) -> str needs { SQLite } fails { Issue } {
+    let .Some(bytes) = sql_text(stmt, col) else { fail corrupt_data() }
+    let .Ok(text) = try bytes.to_str() else { fail corrupt_data() }
+    text
+}
+
 priv fn db_record(stmt: u64, count: u64) -> DbRow needs { SQLite } fails { Issue } {
     let fields = Vec.with_capacity<DbValue>(count)
     for i in 0..count {
@@ -101,9 +110,7 @@ priv fn db_record(stmt: u64, count: u64) -> DbRow needs { SQLite } fails { Issue
         if kind == SQL_INTEGER {
             fields.push(.Number(SQLite.number(stmt, col)))
         } else if kind == SQL_TEXT {
-            let .Some(bytes) = sql_text(stmt, col) else { fail corrupt_data() }
-            let .Ok(text) = try bytes.to_str() else { fail corrupt_data() }
-            fields.push(.Text(move text))
+            fields.push(.Text(db_text(stmt, col)?))
         } else if kind == SQL_NULL { fields.push(.Null) }
         else { fail corrupt_data() }
     }

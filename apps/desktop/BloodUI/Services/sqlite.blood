@@ -14,7 +14,11 @@ priv shareable extern service SQLite {
     fn release(stmt: u64) -> i32 = "sqlite3_finalize"
     fn parameters(stmt: u64) -> i32 = "sqlite3_bind_parameter_count"
     fn bind(stmt: u64, index: i32, value: Option<std.ffi.CStr>, bytes: i32, destructor: u64) -> i32 = "sqlite3_bind_text"
+    // Blood expands the slice to a pointer and 64-bit byte count on macOS arm64.
+    // As for bind, use SQLITE_TRANSIENT (u64.MAX) to copy the bytes before returning.
+    fn bind_utf8(stmt: u64, index: i32, value: [u8], destructor: u64, encoding: u8) -> i32 = "sqlite3_bind_text64"
     fn step(stmt: u64) -> i32 = "sqlite3_step"
+    fn compare_root(stmt: u64, id: [u8], json: [u8], mut last: [u8], previous: u64) -> u64 = "r6_compare_root"
     fn reset(stmt: u64) -> i32 = "sqlite3_reset"
     fn columns(stmt: u64) -> i32 = "sqlite3_column_count"
     fn kind(stmt: u64, col: i32) -> i32 = "sqlite3_column_type"

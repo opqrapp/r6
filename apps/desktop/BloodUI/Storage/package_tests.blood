@@ -21,6 +21,10 @@ priv fn package_example() needs { Disk, RankEntropy, SQLite } fails { Issue } {
     assert (try check_path(app, "${temp}/${dev}/Outlines/name", "Outlines")) is .Err(_)
     let space = open_package(root, true, false)?
     defer close_package(space)
+    if Disk.local_volume(std.bytes.of_str(root)) {
+        assert db_one(space.db, "PRAGMA journal_mode", [])?.string(0)? == "wal"
+    }
+    assert db_one(space.db, "PRAGMA synchronous", [])?.number(0)? >= 2
     assert space.name == "원고" && db_entries(space.db)?.is_empty()
     let lock = lease_package(root)?
     defer { assert Disk.close(lock, false) }

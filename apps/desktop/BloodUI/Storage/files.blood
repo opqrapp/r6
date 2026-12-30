@@ -1,6 +1,7 @@
 namespace outline
 
 priv shareable extern service Disk {
+    fn local_volume(path: [u8]) -> bool = "dp_local_volume"
     fn stat(path: [u8], mut info: [i64]) -> i64 = "dp_disk_stat"
     fn value(op: u64, path: [u8], mut out: [u8]) -> u64 = "dp_disk_value"
     fn change(op: u64, path: [u8], data: [u8]) -> bool = "dp_disk_change"
