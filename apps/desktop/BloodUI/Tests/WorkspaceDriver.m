@@ -27,7 +27,6 @@ void hg_os_symbol(uint64_t canvas, double x, double y, double side, uint64_t rgb
     if (count == strlen("xmark.circle.fill") && !memcmp(name, "xmark.circle.fill", count)) {
         record_find_clear(x + side / 2, y + side / 2);
     }
-    if (count == strlen("scope") && !memcmp(name, "scope", count)) hasExplorer = YES;
     symbols++;
 }
 void hg_os_begin(uint64_t canvas, double width, double height, const uint8_t *family, size_t length) {
@@ -58,6 +57,7 @@ void hg_os_text(uint64_t canvas, double x, double y, double w, double size, uint
     (void)center;
     NSString *label = [[NSString alloc] initWithBytes:data length:count encoding:NSUTF8StringEncoding];
     assert(label);
+    if ([label isEqualToString:@"공간"]) hasExplorer = YES;
     if ([label isEqualToString:@"모든 공간 검색"]) hasSearchLabel = YES;
     labels++;
 }
@@ -92,7 +92,7 @@ static void verify(bool ok, int line) {
 
 static void editing(void) {
     CHECK(GET(10) == 1 && GET(9) != 0);
-    CHECK(hg_render(app,1) && labels >= 3 && symbols >= 19 && hasExplorer && !hasSearchLabel);
+    CHECK(hg_render(app,1) && labels >= 3 && symbols >= 17 && hasExplorer && !hasSearchLabel);
     SEND(2,1,0,"ㅎ");
     SEND(2,1,0,"한");
     CHECK(GET(2) == 0 && GET(3) == 1);

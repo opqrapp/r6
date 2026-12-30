@@ -212,10 +212,9 @@ priv fn dock_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, G
         }
         return .None
     }
-    // The selected workspace and collection determine which header buttons exist and where they act.
     let target = shell_hit(f, e.x, y)
     if target is .Some(hit) {
-        if hit.op == 115 || hit.op == 671 || hit.op == 155 {
+        if hit.op == 155 {
             return .Some(invoke(mut app, hit.op, hit.a, hit.b, ""))
         }
     }

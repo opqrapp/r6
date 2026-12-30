@@ -190,7 +190,8 @@ static void spaceTreeChecks(uint64_t app) {
     NSInteger folder = [findPart(app,111,-1)[@"a"] integerValue];
     assert(folder > 0);
     clickPart(app,111,folder);
-    clickPart(app,115,folder);
+    assert(!findPart(app,115,folder) && !findPart(app,595,0));
+    assert(hg_action(app,115,folder,1,0,0,0,0,NULL,0));
     uint64_t created = hg_query(app,9);
     assert(created && created != document && !hg_query(app,13) && findPart(app,100,created));
     clickPart(app,111,folder);
