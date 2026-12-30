@@ -1,0 +1,74 @@
+namespace outline
+
+// Inline drafts belong to the rule, even when a search temporarily hides it.
+// Leaving the settings sheet discards them when it is next opened.
+priv fn pause_shortcut_condition(mut s: Shell) {
+    if s.field != 261 || s.key_draft.is_some() { return }
+    if s.target < s.key_items.len() {
+        let value = if s.query.trim().is_empty() || s.query == s.key_items[s.target].expression { "" }
+                    else { s.query.clone() }
+        s.key_items[s.target].whenDraft = move value
+    }
+    finish_shortcut_field(mut s)
+}
+
+priv fn shortcut_condition_edit(mut s: Shell, index: u64, binding: bool) -> str {
+    if binding {
+        if s.key_draft is .Some(draft) { return draft.expression.clone() }
+    }
+    s.key_draft = .None
+    if s.key_items[index].whenDraft.is_empty() { return s.key_items[index].expression.clone() }
+    // A subsequent Escape discards this draft. Blur moves it back onto the row.
+    std.mem.replace(mut s.key_items[index].whenDraft, "")
+}
+
+priv fn shortcut_candidate(s: Shell) -> bool {
+    if s.key_draft is .Some(draft) { return !draft.stroke.key.is_empty() }
+    false
+}
+
+priv fn new_shortcut_draft(s: Shell) -> ShortcutChange {
+    let row: view ShortcutItem = s.key_items[s.key_row]
+    let mode = s.key_mode
+    let expression = if mode >= 264 { "" } else { row.expression.clone() }
+    ShortcutChange { index: row.index, command: mode, expression }
+}
+
+// The modal still owns keystrokes until the user explicitly resumes capture.
+priv fn pause_shortcut_recorder(mut s: Shell) {
+    if !s.recording || !editing_shortcut(s) { return }
+    s.key_paused = true
+}
+
+priv fn resume_shortcut(mut s: Shell) -> bool {
+    if s.key_paused && s.recording && editing_shortcut(s) {
+        s.key_paused = false
+        return true
+    }
+    if s.field != 261 || s.target != s.key_row || s.target >= s.key_items.len() { return false }
+    let .Some(draft) = s.key_draft else { return false }
+    if draft.index != s.key_items[s.target].index { return false }
+    let edit = draft.clone()
+    edit.expression = s.query.clone()
+    s.key_mode = edit.command
+    s.record_chord = edit.command == 263 || edit.command == 265
+    s.key_draft = .Some(move edit)
+    s.key_hint = ""
+    s.recording = true
+    s.key_paused = false
+    finish_shortcut_field(mut s)
+    true
+}
+
+priv fn clear_shortcut_candidate(mut s: Shell) -> bool {
+    if !shortcut_candidate(s) { return false }
+    let draft = std.mem.replace(mut s.key_draft, .None)
+    let .Some(edit) = draft else { return false }
+    edit.stroke = ShortcutStroke {}
+    edit.preview = ShortcutPreview {}
+    s.key_draft = .Some(move edit)
+    s.prefix = ""
+    s.key_hint = ""
+    true
+}
+

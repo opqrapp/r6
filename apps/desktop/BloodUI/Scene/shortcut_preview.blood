@@ -1,0 +1,55 @@
+namespace outline
+
+@derive(std.Json)
+priv struct ShortcutPreview {
+    error: str = ""
+    link: str = ""
+    query: str = ""
+}
+
+priv fn shortcut_save_enabled(s: Shell) -> bool {
+    if s.key_paused || !shortcut_candidate(s) { return false }
+    let .Some(edit) = s.key_draft else { return false }
+    edit.preview.error.is_empty()
+}
+
+// Preview and save operate on the same row revision and use the same validator.
+// Request 43 is read-only. The draft can never write bindings during capture.
+priv fn preview_shortcut(s: Shell, mut edit: ShortcutChange) needs { Store } {
+    edit.preview = ShortcutPreview {}
+    let (ok, data) = request(43, s.key_revision, 8, std.json.encode(edit))
+    if !ok {
+        edit.preview.error = if data.is_empty() { "단축키를 확인할 수 없습니다." } else { data.clone() }
+        return
+    }
+    let .Ok(result) = try std.json.decode<ShortcutPreview>(data) else {
+        edit.preview.error = "단축키 검사 결과를 읽을 수 없습니다."
+        return
+    }
+    edit.preview = move result
+}
+
+priv fn refresh_shortcut_preview(mut app: Editor) needs { Store } {
+    if app.shell.field != 261 || app.docs[0].input.mark.is_some() { return }
+    app.shell.key_hint = ""
+    let .Some(draft) = app.shell.key_draft else { return }
+    if draft.stroke.key.is_empty() || draft.expression == app.shell.query { return }
+    let edit = draft.clone()
+    edit.expression = app.shell.query.clone()
+    preview_shortcut(app.shell, mut edit)
+    app.shell.key_draft = .Some(move edit)
+}
+
+priv fn show_shortcut_matches(mut s: Shell, index: u64) -> bool needs { Store } {
+    if !editing_shortcut(s) || s.key_paused || index != s.key_row || !shortcut_candidate(s) { return false }
+    let .Some(draft) = s.key_draft else { return false }
+    if draft.index != s.key_items[index].index || draft.preview.query.is_empty() { return false }
+    let query = draft.preview.query.clone()
+    if !search_shortcuts(mut s, query) { return false }
+    finish_shortcut_field(mut s)
+    let _ = key_command(mut s, 132, 0)
+    s.key_mode = 0
+    s.key_draft = .None
+    s.key_selected = !s.key_results.is_empty()
+    true
+}

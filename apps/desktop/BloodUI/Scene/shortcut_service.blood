@@ -1,0 +1,238 @@
+namespace outline
+
+@derive(std.Json)
+priv struct ShortcutItem {
+    op: u64
+    a: u64
+    index: u64
+    menu: u64
+    label: str
+    expression: str
+    title: str
+    id: str
+    category: str
+    custom: bool
+    reset: bool
+    fixed: bool
+    exactQuery: str = ""
+    whenDraft: str = ""
+    showsID: bool = false
+}
+
+@derive(std.Json)
+priv struct ShortcutPage {
+    revision: u64
+    recovered: bool
+    keys: Vec<ShortcutItem>
+}
+
+@derive(std.Json)
+priv struct ShortcutSetup {
+    commands: Vec<PanelRow>
+    defaults: Vec<KeyBinding>
+    legacy: Vec<KeyBinding>
+}
+
+@derive(std.Json)
+priv struct ShortcutStroke {
+    key: str = ""
+    mods: u64 = 0
+    second: str = ""
+    second_mods: u64 = 0
+}
+
+@derive(std.Json)
+priv struct ShortcutChange {
+    index: u64
+    command: u64
+    expression: str = ""
+    stroke: ShortcutStroke = ShortcutStroke {}
+    preview: ShortcutPreview = ShortcutPreview {}
+}
+
+priv fn install_shortcuts(mut app: Editor, data: str) -> bool needs { Store } {
+    let .Ok(page) = try std.json.decode<ShortcutPage>(data) else { return false }
+    if page.revision == 0 || page.keys.len() > 2048 { return false }
+    let previous = selected_shortcut(app.shell)
+    app.shell.key_items = move page.keys
+    app.shell.key_revision = page.revision
+    app.shell.key_hint = if page.recovered { "일부 설정을 기본값으로 복구했습니다." } else { "" }
+    app.shell.recording = false
+    app.shell.key_paused = false
+    app.shell.waiting_key = .None
+    app.shell.key_draft = .None
+    app.menu_revision += 1
+    let filter = app.shell.key_filter.clone()
+    request_shortcut_search(mut app.shell, filter, false, previous)
+}
+
+priv fn load_shortcuts(mut app: Editor) needs { Store } {
+    let setup = ShortcutSetup {
+        commands: palette_actions(), defaults: default_keys(), legacy: app.shell.bindings.clone()
+    }
+    let (ok, data) = request(40, 0, 0, std.json.encode(setup))
+    if ok { let _ = install_shortcuts(mut app, data) }
+    else { app.shell.message = move data }
+}
+
+priv fn refresh_shortcuts(mut app: Editor) -> bool needs { Store } {
+    if app.shell.key_revision == 0 { load_shortcuts(mut app); return app.shell.key_revision != 0 }
+    let (ok, data) = request(44, app.shell.key_revision, 0, "")
+    if !ok || data.is_empty() { return false }
+    // A different window replaced the row index while the condition was being edited.
+    if app.shell.field == 261 { finish_shortcut_field(mut app.shell) }
+    install_shortcuts(mut app, data)
+}
+
+priv fn save_shortcut(mut app: Editor, change: ShortcutChange) -> bool needs { Store } {
+    let (ok, data) = request(42, app.shell.key_revision, 0, std.json.encode(change))
+    if !ok {
+        app.shell.key_hint = data.clone()
+        app.shell.message = move data
+        return false
+    }
+    if !install_shortcuts(mut app, data) { return false }
+    app.shell.message = "단축키 설정을 저장했습니다."
+    true
+}
+
+priv fn shortcut_action(mut app: Editor, op: u64, index: u64, mode: u64) -> bool needs { Store } {
+    if app.shell.sidebar != 14 { return false }
+    if op == 269 && mode == 14 { return show_shortcut_matches(mut app.shell, index) }
+    if op == 269 && mode == 13 {
+        if index != app.shell.key_row || (app.shell.key_paused && !app.focused) { return false }
+        return resume_shortcut(mut app.shell)
+    }
+    if op == 269 && mode == 12 {
+        if !shortcut_save_enabled(app.shell) { return false }
+        if !app.shell.recording || index != app.shell.key_row || index >= app.shell.key_items.len() { return false }
+        let .Some(draft) = app.shell.key_draft else { return false }
+        if draft.index != app.shell.key_items[index].index { return false }
+        let change = draft.clone()
+        return save_shortcut(mut app, change)
+    }
+    if op == 261 && mode == 1 && app.shell.recording && app.shell.key_draft.is_none() {
+        if index >= app.shell.key_items.len() || index != app.shell.key_row { return false }
+        let draft = new_shortcut_draft(app.shell)
+        app.shell.key_draft = .Some(move draft)
+    }
+    let paused = app.shell.key_paused
+    let switching = app.shell.field == 261
+    if switching { pause_shortcut_condition(mut app.shell) }
+    let _ = key_command(mut app.shell, 132, 0)
+    if op == 260 { return focus_shortcut_search(mut app) }
+    if app.shell.field == 260 && !(op == 269 && mode == 4) { finish_shortcut_field(mut app.shell) }
+    if op == 269 && mode >= 8 && mode <= 11 {
+        return shortcut_row_action(mut app, index, mode)
+    }
+    if op == 269 && mode == 2 {
+        if index >= app.shell.key_results.len() { return false }
+        app.shell.cursor = index
+        app.shell.key_selected = true
+        return true
+    }
+    if op == 269 {
+        if mode == 3 {
+            app.shell.key_mode = 269
+            app.shell.recording = true
+            app.shell.key_hint = "키 기록 중 · Esc로 종료"
+            return true
+        }
+        if mode == 4 {
+            app.shell.key_precedence = !app.shell.key_precedence
+            let filter = app.shell.key_filter.clone()
+            return search_shortcuts(mut app.shell, filter)
+        }
+        if mode == 5 { return present_sidebar_menu(mut app, shortcut_filters(app.shell)) }
+        let filter = match mode {
+            1 => "@source:user"
+            6 => "@source:default"
+            7 => "@source:blood"
+            _ => ""
+        }
+        if !search_shortcuts(mut app.shell, filter) { return false }
+        return focus_shortcut_search(mut app)
+    }
+    if op == 268 {
+        if mode == 0 { app.shell.key_hint = "전체 복원하려면 다시 누르세요."; app.shell.key_mode = 268; return true }
+        if app.shell.key_mode != 268 { return false }
+        app.shell.key_mode = 0
+        return save_shortcut(mut app, ShortcutChange { index: 0, command: op })
+    }
+    if index >= app.shell.key_items.len() || app.shell.key_items[index].fixed { return false }
+    let row = app.shell.key_items[index].index
+    app.shell.key_mode = op
+    if app.shell.field == 261 { finish_shortcut_field(mut app.shell) }
+    for i in 0..app.shell.key_results.len() {
+        if app.shell.key_results[i] == index { app.shell.cursor = i; app.shell.key_selected = true; break }
+    }
+    if op == 261 {
+        app.shell.key_paused = paused && mode == 1
+        let value = shortcut_condition_edit(mut app.shell, index, mode == 1)
+        let title = if mode == 1 { "단축키 적용 조건" }
+                    else { "사용 조건 · 예시   editorFocus && editorLangId =~ /swift/i    · 빈칸은 항상" }
+        start_prompt(mut app.shell, op, index, title, value)
+        if switching {
+            app.docs[0].input = field_input(value)
+            app.docs[0].offset = 0.0
+        }
+        return true
+    }
+    if op >= 262 && op <= 265 {
+        app.shell.key_draft = .None
+        app.shell.key_row = index
+        app.shell.recording = true
+        app.shell.record_chord = op == 263 || op == 265
+        app.shell.key_hint = if app.shell.record_chord { "첫 번째 키를 누르세요 · Esc 취소" } else { "" }
+        return true
+    }
+    if op != 266 && op != 267 { return false }
+    save_shortcut(mut app, ShortcutChange { index: row, command: op })
+}
+
+priv fn submit_shortcut(mut app: Editor, op: u64, text: str) -> bool needs { Store } {
+    if app.shell.sidebar != 14 { return false }
+    if op == 260 {
+        if text != app.shell.key_filter && !search_shortcuts(mut app.shell, text) { return false }
+    } else if op == 261 {
+        if app.shell.key_paused { return false }
+        let index = app.shell.target
+        if index >= app.shell.key_items.len() { return false }
+        let edit = ShortcutChange { index: app.shell.key_items[index].index, command: op }
+        if app.shell.key_draft is .Some(draft) {
+            if draft.stroke.key.is_empty() { return resume_shortcut(mut app.shell) }
+            if !shortcut_save_enabled(app.shell) { return false }
+            edit = draft.clone()
+        }
+        edit.expression = text.clone()
+        if !save_shortcut(mut app, edit) { return false }
+    } else { return false }
+    finish_shortcut_field(mut app.shell)
+    true
+}
+
+
+priv fn shortcut_filters(s: Shell) -> Vec<SidebarItem> {
+    let items: Vec<SidebarItem> = [
+        SidebarItem { title: "사용자 단축키 보기", op: 269, b: 1, checked: s.key_filter == "@source:user" },
+        SidebarItem { title: "기본 단축키 보기", op: 269, b: 6, checked: s.key_filter == "@source:default" },
+        SidebarItem { title: "Blood 추가 명령 보기", op: 269, b: 7, checked: s.key_filter == "@source:blood" },
+        SidebarItem { title: "모든 단축키 보기", op: 269, checked: s.key_filter.is_empty() },
+        SidebarItem {}
+    ]
+    if s.cursor < s.key_results.len() {
+        let i = s.key_results[s.cursor]
+        let row: view ShortcutItem = s.key_items[i]
+        if !row.fixed {
+            items.push(SidebarItem { title: "두 키로 변경", op: 263, a: i })
+            items.push(SidebarItem { title: "두 키 추가", op: 265, a: i })
+            if !row.label.is_empty() { items.push(SidebarItem { title: "단축키 해제", op: 266, a: i }) }
+            if row.reset { items.push(SidebarItem { title: "기본 단축키 복원", op: 267, a: i }) }
+            items.push(SidebarItem {})
+        }
+    }
+    let confirm = s.key_mode == 268
+    let label = if confirm { "전체 복원 확인" } else { "전체 기본값 복원" }
+    items.push(SidebarItem { title: label, op: 268, b: flag(confirm) })
+    items
+}

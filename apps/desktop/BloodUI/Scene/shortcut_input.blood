@@ -1,0 +1,163 @@
+namespace outline
+
+@derive(std.Json)
+priv struct ShortcutEvent {
+    stroke: ShortcutStroke
+    field: u64
+    sidebar: u64
+    tabs: u64
+    panes: u64
+    group: u64
+    document: u64
+    writable: bool
+    selection: bool
+    multiple: bool
+    code: bool
+    file: bool
+    language: str
+}
+
+priv fn shortcut_event(app: Editor, move stroke: ShortcutStroke) -> ShortcutEvent {
+    let tabs = 0u64
+    let group = 0u64
+    if pane_index(app.shell, app.shell.active) is .Some(i) {
+        tabs = app.shell.panes[i].tabs.len()
+        group = i + 1
+    }
+    let doc = app.shell.catalog.selected
+    let language = if doc == 0 { "" } else { "r6" }
+    let selected = false
+    let multiple = false
+    let code = false
+    if buffer_index(app, doc) is .Some(i) {
+        let input: view Input = app.docs[i].input
+        let span = input.saved.selection.span
+        selected = span.len != 0 || branch_mode(input)
+        multiple = input.branches.ids.len() > 1
+        if !input.base.lines.is_empty() {
+            let row = input.base.lines[line_at(input.base, span.start)].index
+            let current: view Row = input.saved.tree.rows[row]
+            code = current.style == CODE_STYLE
+            if code { language = if current.language.is_empty() { "plaintext" } else { current.language.clone() } }
+        }
+    }
+    ShortcutEvent {
+        stroke, field: app.shell.field, sidebar: app.shell.sidebar, tabs, panes: app.shell.panes.len(), group,
+        document: doc, writable: app.writable && doc != 0, selection: selected, multiple, code,
+        file: app.shell.file, language
+    }
+}
+
+priv fn recorded_search_stroke(mut s: Shell, key: str, mods: u64) -> ShortcutStroke {
+    if s.prefix.is_empty() {
+        s.prefix = key.clone()
+        s.prefix_mods = mods
+        return ShortcutStroke { key: key.clone(), mods }
+    }
+    let first = std.mem.replace(mut s.prefix, "")
+    ShortcutStroke { key: first, mods: s.prefix_mods, second: key.clone(), second_mods: mods }
+}
+
+priv fn capture_shortcut(mut app: Editor, key: str, mods: u64) -> Hit needs { Store } {
+    let rect = area(0.0, 0.0, 0.0, 0.0)
+    let consumed = Hit { rect, op: 0 }
+    if app.shell.key_paused {
+        if key == "\u{1b}" && mods == 0 { return Hit { rect, op: 132 } }
+        return consumed
+    }
+    if app.shell.key_mode == 269 {
+        if key == "\u{1b}" && mods == 0 { return Hit { rect, op: 260 } }
+        if key.is_empty() { app.shell.prefix = ""; return consumed }
+        let stroke = recorded_search_stroke(mut app.shell, key, mods)
+        let previous = selected_shortcut(app.shell)
+        let _ = request_shortcut_search(mut app.shell, std.json.encode(stroke), true, previous)
+        return consumed
+    }
+    let index = app.shell.key_row
+    if key == "\u{1b}" && mods == 0 && clear_shortcut_candidate(mut app.shell) { return consumed }
+    if (key == "\u{1b}" && mods == 0) || index >= app.shell.key_items.len() {
+        let _ = key_command(mut app.shell, 132, 0)
+        app.shell.key_draft = .None
+        return consumed
+    }
+    if key == "\t" && mods == 2 {
+        return Hit { rect, op: 261, a: index, b: 1 }
+    }
+    if key == "\r" && mods == 0 {
+        if !shortcut_save_enabled(app.shell) { return consumed }
+        return Hit { rect, op: 269, a: index, b: 12 }
+    }
+    if key.is_empty() { return consumed }
+    if app.shell.record_chord && app.shell.prefix.is_empty() {
+        if mods & 9 == 0 && key.len() == 1 {
+            app.shell.key_hint = "첫 키는 ⌘·⌃ 또는 기능 키와 함께 누르세요."
+            return consumed
+        }
+        app.shell.prefix = key.clone()
+        app.shell.prefix_mods = mods
+        app.shell.key_hint = "${stroke_label(key, mods)} 입력됨 · 다음 키를 누르세요."
+        return consumed
+    }
+    let stroke = ShortcutStroke { key: key.clone(), mods }
+    if !app.shell.record_chord && app.shell.key_draft is .Some(first) &&
+       !first.stroke.key.is_empty() && first.stroke.second.is_empty() {
+        stroke = first.stroke.clone()
+        stroke.second = key.clone()
+        stroke.second_mods = mods
+    } else if app.shell.record_chord {
+        stroke.key = app.shell.prefix.clone()
+        stroke.mods = app.shell.prefix_mods
+        stroke.second = key.clone()
+        stroke.second_mods = mods
+    }
+    let edit = if app.shell.key_draft is .Some(draft) { draft.clone() } else { new_shortcut_draft(app.shell) }
+    edit.stroke = move stroke
+    // A captured gesture is only a proposal. Commit it together with its condition.
+    preview_shortcut(app.shell, mut edit)
+    app.shell.prefix = ""
+    app.shell.key_draft = .Some(move edit)
+    app.shell.key_hint = ""
+    consumed
+}
+
+priv fn shortcut_input(mut app: Editor, key: str, mods: u64) -> Option<Hit> needs { Store } {
+    if shortcut_table_key(app.shell, key, mods) is .Some(hit) { return .Some(move hit) }
+    if app.shell.sidebar == 14 && app.shell.key_revision != 0 && !app.shell.recording {
+        return shortcut_window_key(app.shell, key, mods)
+    }
+    if mods == 1 && (key == "[" || key == "]") && !app.shell.recording &&
+       app.shell.waiting_key.is_none() && app.active > 0 && app.writable {
+        return .Some(Hit { rect: area(0.0, 0.0, 0.0, 0.0), op: 40, a: if key == "]" { 12 } else { 13 } })
+    }
+    if app.shell.key_revision == 0 { load_shortcuts(mut app) }
+    if app.shell.key_revision == 0 { return shortcut_key(mut app.shell, key, mods) }
+    if app.shell.recording { return .Some(capture_shortcut(mut app, key, mods)) }
+    let rect = area(0.0, 0.0, 0.0, 0.0)
+    let previous = std.mem.replace(mut app.shell.waiting_key, .None)
+    let stroke = ShortcutStroke { key: key.clone(), mods }
+    if previous is .Some(prefix) {
+        if prefix.doc != app.shell.catalog.selected || prefix.pane != app.shell.active ||
+           prefix.field != app.shell.field || prefix.context != app.shell.key_context || key == "\u{1b}" {
+            return .Some(Hit { rect, op: 0 })
+        }
+        stroke.key = prefix.key.clone()
+        stroke.mods = prefix.mods
+        stroke.second = key.clone()
+        stroke.second_mods = mods
+    }
+    let event = shortcut_event(app, move stroke)
+    let (ok, data) = request(41, app.shell.key_revision, 0, std.json.encode(event))
+    if !ok { return .None }
+    let .Ok(pair) = try std.json.decode<Vec<u64>>(data) else { return .None }
+    if pair.len() != 2 {
+        if previous.is_some() { return .Some(Hit { rect, op: 0 }) }
+        return .None
+    }
+    if pair[0] == 0 {
+        app.shell.waiting_key = .Some(WaitingKey {
+            key: key.clone(), mods, context: app.shell.key_context, doc: app.shell.catalog.selected,
+            pane: app.shell.active, field: app.shell.field, candidates: []
+        })
+    }
+    .Some(Hit { rect, op: pair[0], a: pair[1] })
+}
