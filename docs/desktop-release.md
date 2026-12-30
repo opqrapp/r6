@@ -67,7 +67,7 @@
 | 베타 포함 | [preview](https://opqrapp.github.io/r6/preview/appcast.xml) | 최신 정식보다 높은 베타가 있으면 그 베타의 `preview.xml`, 그 외에는 정식과 동일 |
 | 기존 r6 Beta.app | [beta](https://opqrapp.github.io/r6/beta/appcast.xml) | 이전 전용 앱의 마지막 `appcast.xml` 유지 |
 
-[패키징](../script/desktop/package.py) 단계에서 직전 정식 피드의 서명이 현재 키와 일치하는지 검증합니다. 새 베타 항목은 `sparkle:channel`을 `beta`로 지정합니다. [업데이터](../apps/desktop/Sources/Updates/AppUpdates.swift)는 구독할 때만 이 채널을 허용하고 preview 주소를 사용합니다. 정식은 기본 채널입니다. 기존 앱의 피드 주소와 서명 키는 유지합니다.
+[패키징](../script/desktop/package.py) 단계에서 직전 정식 피드의 서명이 현재 키와 일치하는지 검증합니다. 새 베타 항목은 `sparkle:channel`을 `beta`로 지정합니다. [업데이터](../apps/desktop/BloodUI/Services/update_session.blood)는 구독할 때만 이 채널을 허용하고 preview 주소를 사용합니다. 정식은 기본 채널입니다. 기존 앱의 피드 주소와 서명 키는 유지합니다.
 
 [Desktop release](../.github/workflows/desktop-release.yml)의 `publish`는 파일을 올리기 전에 [Publish desktop release](../.github/workflows/desktop-publish.yml)를 `main`에서 한 번 요청하고 결과를 기다립니다. 릴리스 이벤트에서 같은 커밋의 [이전 피드가 남는 문제](https://github.com/actions/deploy-pages/issues/383)를 피하기 위한 절차입니다. 게시 러너가 원래 릴리스와 실행 회차, 성공한 빌드의 아티팩트, 태그와 커밋을 대조합니다. 이 워크플로를 먼저 원격 `main`에 반영해야 합니다.
 

@@ -1,8 +1,10 @@
 # 입력기 기준점 차이 107건과 커서 잘림 5건
 
+> 이전 Swift 편집기의 검사 기록이다. 시드, 파일 경로와 판정 기준은 당시 버전에 해당한다. [현재 Blood 편집기 검사](README.md)를 참고한다.
+
 원래 10개 시드를 `58b1f9f`와 `7f65ef5`에서 재생했다. 모션을 켜고 끈 조건에서 각각 840개 순서, 21,000단계를 실행했다. **기준점 차이는 107건에서 0건으로, 잘림은 5건에서 0건으로 줄었다.** 잘린 5건은 모두 기준점 차이에도 포함됐다.
 
-[107건의 명령과 수정 전후 좌표](evidence/geometry-trials.tsv) · [모션별 결과](evidence/geometry-results.txt) · [화면 검사](ViewportStress.swift) · [편집기](../../Sources/Editor/Viewport.swift)
+[107건의 명령과 수정 전후 좌표](evidence/geometry-trials.tsv) · [모션별 결과](evidence/geometry-results.txt) · 화면 검사 `ViewportStress.swift` · 편집기 `../../Sources/Editor/Viewport.swift`
 
 ## 원인별 분류
 
@@ -25,7 +27,7 @@
 
 ## 재현과 실패 조건
 
-프로젝트 루트에서 실행한다. 기본 검사에는 자동 줄바꿈 경계의 양쪽 위치, 한글 조합과 확정, 문서를 다시 연 뒤 Return, 사용자 스크롤 보존 및 다시 실행이 포함된다.
+당시 프로젝트 루트에서 아래 명령으로 검사했다. 기본 검사에는 자동 줄바꿈 경계의 양쪽 위치, 한글 조합과 확정, 문서를 다시 연 뒤 Return, 사용자 스크롤 보존 및 다시 실행이 포함된다.
 
 ```sh
 apps/desktop/Tests/EditingAudit/run.sh

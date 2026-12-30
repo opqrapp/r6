@@ -1,6 +1,6 @@
 # 스페이서 Blood UI 데스크톱
 
-이 작업 브랜치에서는 일반 개발 앱, 동기화 개발 앱과 배포용 바이너리가 같은 Blood 화면을 사용한다. 한글 입력 실험에서 검증한 조합 모델을 본문과 이름 변경, 찾기, 명령 팔레트, 설정 입력칸에 적용했다. 현재 빌드 대상은 Apple Silicon과 macOS 15 이상이다.
+일반 개발 앱, 동기화 개발 앱과 배포용 바이너리가 같은 Blood 화면을 사용한다. 한글 입력 실험에서 검증한 조합 모델을 본문과 이름 변경, 찾기, 명령 팔레트, 설정 입력칸에 적용했다. 현재 빌드 대상은 Apple Silicon과 macOS 15 이상이다.
 
 ## 바로 둘러보기
 
@@ -18,7 +18,7 @@
 - 컬렉션을 선택한 뒤 **파일 → 새 문서**(⌘N)로 제목을 입력하고 Return을 누르면 문서가 열린다.
 - **보기 → 컬렉션에서 보기**로 현재 문서의 위치를 확인한다.
 - 워크스페이스에는 컬렉션만, 컬렉션에는 문서만 만들 수 있다. 워크스페이스 행에서 **새 컬렉션**을 누르고 바로 아래에 이름을 입력한다. Enter로 생성하고 Esc로 취소한다. 컬렉션 행의 **새 문서** 버튼은 해당 컬렉션 안에 **제목 없음 N** 문서를 만들어 바로 연다. 문서 메뉴의 **이름 변경**을 선택하면 팝오버에서 수정할 수 있다. 변경 내용은 자동으로 저장되며 탭을 닫아도 유지된다.
-- 계정에 연결한 경우 탐색기 상단의 **새 워크스페이스** 아이콘을 눌러 팝오버에서 이름과 소속 조직을 정한다. 기존 폴더의 계층과 문서 식별자는 그대로 사용한다.
+- 관리하는 조직이 있으면 **공간** 상단의 **＋**로 **새 워크스페이스**를 연다. 이름을 입력하고 소속 조직을 골라 **만들기**를 누른다. 관리하는 조직이 하나면 자동으로 선택된다. 새 공간이 비어 있으면 활성 패널의 문서 선택이 풀리며 기존 탭과 분할은 유지된다.
 
 ## 실행 경로
 
@@ -29,32 +29,39 @@
 | [Shell](Shell) | 탐색기, 탭과 분할 트리, 도구 패널, 명령과 단축키, 세션 복원 |
 | [Scene](Scene) | 문서별 버퍼, 명령 처리, 글리프 측정 요청, 배치, 포인터 좌표, 그리기 명령, 저장과 충돌 처리 |
 | [Native](Native)와 [Metal](Metal) | Objective-C로 AppKit 창과 입력 소스, CoreText 측정, 메뉴, 클립보드, 파일 선택, Quick Look, 보안 입력과 Blood UI Metal 렌더러 연결 |
-| [Services](Services) | Swift로 기존 SQLite와 문서 포맷, 계정, 동기화, 전송, 토의, 조직, 공유, 게시와 업데이트 연결. 기존 검색과 단축키 조건식, SwiftHighlight 문법 분석기도 재사용 |
+| [Backend](Backend) | 창과 서버 요청을 처리하고 워크스페이스 전환, 문서 저장과 백그라운드 작업을 관리한다. |
+| [Storage](Storage)와 [Services](Services) | SQLite, 문서 형식과 첨부 참조, 편집 순서, 단축키, 검색 패턴, 업데이트 상태를 관리한다. |
+| [Account](Account)와 [Sync](Sync) | 로그인, 조직, 공유와 게시, 공간 간 전송 승인, 공동 편집과 댓글 동기화를 처리한다. |
+| [Private](Private), [Search](Search)와 [Transfer](Transfer) | 개인 문서 동기화, 모든 공간의 검색과 미리보기, 클립보드와 첨부 파일을 처리한다. |
 
-[빌드 스크립트](build.sh)가 Blood UI 의존성을 잠금 파일로 고정하고 Metal 백엔드를 링크한다. [core.sh](core.sh)는 기존 개요 패키지와 화면 코드를 임시 폴더에 모아 같은 Blood 정적 라이브러리로 컴파일한다. Objective-C 진입점이 Blood 런타임에 들어가 `hg_main`을 호출한다. Blood는 창마다 독립된 편집 상태를 보관한다. 한 워크스페이스에서 같은 문서를 연 분할 화면들은 실행 취소 이력을 공유한다.
+[빌드 스크립트](build.sh)가 Blood UI 의존성을 잠금 파일로 고정하고 Metal 백엔드를 링크한다. [core.sh](core.sh)는 [공통 소스 목록](sources.sh)에 따라 개요 패키지, 화면과 서비스 코드를 임시 폴더에 모아 하나의 Blood 정적 라이브러리로 컴파일한다. Objective-C 진입점이 Blood 런타임에 들어가 `hg_main`을 호출한다. Blood는 창마다 독립된 편집 상태를 보관한다. 한 워크스페이스에서 같은 문서를 연 분할 화면들은 실행 취소 이력을 공유한다.
 
-[서비스 소스 목록](Services/build.sh)은 기존 Swift 화면과 앱 진입점을 제외한다. 기존 Swift UI 소스는 이전 동작을 비교하고 검사 프로그램을 빌드할 수 있도록 저장소에 남겨 두었다. 일부 패널의 행 제목과 작업 가능 여부는 Swift 서비스가 만든다. 한국어 자모 변환은 macOS 입력 소스가 맡고, 조합 문자열의 화면 반영과 확정 범위는 Blood가 관리한다.
+[서비스 명령](Backend/service.blood)은 Blood에서 처리한다. [네이티브 연결부](Native/Backend)는 macOS의 파일 처리, 네트워크, 백그라운드 작업을 연결한다. 한국어 자모 변환은 macOS 입력 소스가 맡고, 조합 문자열의 화면 반영과 확정 범위는 Blood가 관리한다.
 
 ## 로컬 검사와 빌드
 
 저장소 루트에서 실행한다. `--build`는 해당 작업 트리의 같은 경로에서 실행 중인 개발 앱을 종료할 수 있다.
 
 ```sh
-fnox exec -- ./apps/desktop/BloodUI/build.sh --test
 fnox exec -- ./script/test.sh --no-ui
 fnox exec -- ./script/build_and_run.sh --build
 fnox exec -- ./script/build_and_run.sh --with-sync --build
 ```
 
-[비UI 통합 검사](Tests/WorkspaceDriver.m)는 실제 Blood 진입점과 CoreText, 임시 SQLite를 사용한다. 창과 그리기 대상만 검사 대역으로 바꿔 한글 조합, 편집, 서식, 좌표, 탭, 검색, 분할, 링크, 번호가 붙은 새 문서, 사본 이름, 두 키 단축키, 별도 파일 편집을 검사한다. [서비스 검사](Tests/DesktopServiceChecks.swift)는 로컬 복사와 이동, 충돌, 첨부, 댓글, 조직 및 게시 확인 조건을 다룬다. 실제 IME 이벤트와 Metal의 최종 픽셀, 원격 서비스 동작은 이 검사로 확인할 수 없다.
+[검사 스크립트](../../../script/test.sh)의 `--no-ui`는 임시 저장소에서 사용할 동기화 서버와 데이터 생성 도구를 먼저 빌드한다. 이 두 도구가 `.build`에 있으면 `fnox exec -- ./apps/desktop/BloodUI/build.sh --test`로 데스크톱 검사만 다시 실행할 수 있다.
+
+[비UI 통합 검사](Tests/WorkspaceDriver.m)는 실제 Blood 진입점과 CoreText, 임시 SQLite를 사용한다. 창과 그리기 대상만 검사 대역으로 바꿔 한글 조합, 편집, 서식, 좌표, 탭, 검색, 분할, 링크, 번호가 붙은 새 문서, 사본 이름, 두 키 단축키, 별도 파일 편집을 검사한다. [서비스 검사](Tests/Integration)는 임시 저장소와 로컬 서버에서 복사와 이동, 충돌, 첨부, 댓글, 조직 및 게시 확인 조건을 다룬다. 실제 IME 이벤트와 Metal의 최종 픽셀, 원격 서비스 동작은 이 검사로 확인할 수 없다.
+
+[네이티브 창 검사](Tests/Native/Checks.m)와 [편집 회귀 검사](../Tests/EditingAudit/README.md)는 앱과 같은 Blood 화면과 네이티브 입력 뷰를 임시 저장소에 연결한다. 실행 조건은 [저장소 검증 안내](../../../README.md#검증)를 따른다. [협업·전송 데모](../../../docs/collaboration.md#한-mac에서-두-계정으로-시험하기)는 전용 빌드에서만 예제 계정과 문서를 준비한다.
 
 ## 빌드와 편집 성능 확인
 
-- 개발용 산출물은 `.build/desktop-blood/dev`에 둔다. Blood 입력과 도구가 같으면 정적 라이브러리를 재사용한다. 공개 헤더의 내용이 바뀔 때만 교체한다. [Clang 의존성](Native.mk)과 Swift 증분 빌드가 다시 컴파일할 파일을 결정한다. 검사와 릴리스는 각각 별도 폴더에 새로 컴파일한다.
+- 개발용 산출물은 `.build/desktop-blood/dev`에 둔다. Blood 입력과 도구가 같으면 정적 라이브러리를 재사용한다. 공개 헤더의 내용이 바뀔 때만 교체한다. 네이티브 코드는 [Clang 의존성](Native.mk)을 기준으로 다시 컴파일한다. 검사와 릴리스는 각각 별도 폴더에 새로 컴파일한다.
 - 256행 이상인 단일 패널은 [첫 화면과 인접 행](Scene/viewport_layout.blood)부터 배치한다. 스크롤과 선택, 입력기 좌표 요청에 따라 더 먼 위치까지 순서대로 측정한다. 미측정 구간의 높이는 추정하므로 스크롤 막대의 크기가 바뀔 수 있다. 분할 패널과 협업 참여자가 있는 경우에는 전체 배치를 유지한다.
 - 일반 텍스트 한 행을 편집하면 [편집 이력](Core/history.blood)은 수정된 한 행과 선택·접기 상태를 보관한다. 마지막 저장 이후 같은 행만 수정했다면 [저장 요청](Scene/autosave.blood)에 해당 행만 담는다. 여러 행과 구조, 서식, 첨부가 바뀌면 전체 문서 경로를 사용한다.
-- 워크스페이스 자동 저장은 [기존 직렬 큐](Services/DesktopAutosave.swift)에 제출한다. 완료 응답은 제출한 버전까지만 저장됨으로 표시한다. 직접 저장하거나 창을 닫을 때는 대기 중인 쓰기를 확인하고 추가 편집까지 저장한다. 개별 개요 파일은 동기 저장을 유지한다.
-- [검색 목록](Services/DesktopFindCatalog.swift)은 워크스페이스와 개인 탭의 SQLite 변경 여부, 복사본, 접근 권한을 확인한다. 최대 4개 공간을 보관하며 공간당 5만 항목 또는 본문 16 MiB를 넘으면 보관하지 않는다. [두 단계 검색](Services/DesktopFindSearch.swift)은 로컬 결과를 먼저 보여 주고 원격 확인이 필요한 공간의 결과를 이어 붙인다. 검색 창과 요청 번호가 일치할 때만 완료 알림을 반영한다.
+- [워크스페이스 자동 저장](Backend/store_autosave.blood)은 백그라운드에서 처리한다. 완료 응답은 제출한 버전까지만 저장됨으로 표시한다. 직접 저장하거나 창을 닫을 때는 대기 중인 쓰기를 확인하고 추가 편집까지 저장한다. 개별 개요 파일은 동기 저장을 유지한다.
+- [검색 패턴](Services/find_pattern.blood)은 한글 초성, 단어 경계와 정규식 조건을 적용한다. [결과 순서](Services/find_order.blood)는 같은 본문 안의 여러 일치 위치 사이에 댓글을 표시한다. [macOS 문자열 처리](Native/FindText.m)는 정규식 실행과 원문의 UTF-16 위치 변환을 맡는다.
+- [검색 목록](Search/search_local.blood)은 워크스페이스와 개인 탭의 SQLite 변경 여부, 복사본, 접근 권한을 확인한다. 최대 4개 공간을 보관하며 공간당 5만 항목 또는 본문 16 MiB를 넘으면 보관하지 않는다. [두 단계 검색](Search/search_service.blood)은 로컬 결과를 먼저 보여 주고 원격 확인이 필요한 공간의 결과를 이어 붙인다. 검색 창과 요청 번호가 일치할 때만 완료 알림을 반영한다.
 
 ## 직접 사용해 볼 흐름
 
@@ -70,14 +77,14 @@ fnox exec -- ./script/build_and_run.sh --with-sync --build
 | 영역 | 확인할 동작 | 코드와 검사 |
 | --- | --- | --- |
 | 창과 탭 | 탭을 창 밖으로 끌고 다시 합친다. 같은 문서의 변경과 실행 취소는 공유하고 선택과 접기는 따로 유지한다. | [창 전환](Scene/windows.blood) · [분할과 복원 검사](Scene/window_tests.blood) |
-| 탐색기와 도구 | 양쪽 도구의 배치와 높이를 바꾼다. 여러 문서나 파일을 선택해 복사하거나 옮기고 잘못된 컬렉션 이동이 거부되는지 확인한다. | [도구 배치](Shell/dock.blood) · [붙여넣기](Tests/DesktopClipboardChecks.swift) |
+| 탐색기와 도구 | 양쪽 도구의 배치와 높이를 바꾼다. 여러 문서나 파일을 선택해 복사하거나 옮기고 잘못된 컬렉션 이동이 거부되는지 확인한다. | [도구 배치](Shell/dock.blood) · [붙여넣기](Tests/Integration/clipboard_store_tests.blood) |
 | 개요 모드 | Esc를 누른 뒤 ⌘클릭으로 떨어진 가지를 고른다. 복제·삭제 후 한 번의 ⌘Z로 자식 행까지 복원한다. | [가지 편집](Editor/branch_edit.blood) · [회귀 검사](Editor/branch_tests.blood) |
-| 검색 | 초성·단어·정규식으로 찾는다. ⌘K에서 방향키로 결과를 골라 Esc로 돌아가거나 Return으로 해당 위치에 이동한다. | [검색 서비스](Services/DesktopFind.swift) · [통합 검사](Tests/WorkspaceDriver.m) |
-| 단축키와 코드 | 조건식과 다중 키를 지정한다. 코드 언어를 바꿔 강조와 복사 결과를 확인한다. | [조건식](Tests/ShortcutServiceChecks.swift) · [문법 분석](Tests/SyntaxBridgeChecks.swift) |
+| 검색 | 초성·단어·정규식으로 찾는다. ⌘K에서 방향키로 결과를 골라 Esc로 돌아가거나 Return으로 해당 위치에 이동한다. | [검색 서비스](Search/search_service.blood) · [일치 범위 검사](Services/find_match_tests.blood) · [순서 검사](Services/find_order_tests.blood) · [통합 검사](Tests/WorkspaceDriver.m) |
+| 단축키와 코드 | 조건식과 다중 키를 지정한다. 코드 언어를 바꿔 강조와 복사 결과를 확인한다. | [조건식](Services/shortcut_conditions_tests.blood) · [문법 분석](Editor/syntax_reference_tests.blood) |
 | 첨부 | 이미지를 선택하고 표시 설정에서 이름, 너비와 한글 설명을 변경한다. Tab으로 입력칸을 옮긴 뒤 확인하거나 Esc로 취소한다. 오디오는 Quick Look으로 연다. | [이미지 조작 검사](Tests/InlinePictureDriver.m) |
-| 공간과 전송 | 공간을 바꿔도 열어 둔 탭을 유지한다. 다른 공간에 붙여넣을 때 대상 컬렉션, 이름 충돌, 링크와 원본 제거 여부를 검토한다. | [원본 저장소](Services/WorkspaceTabs.swift) · [전송 검사](Tests/DesktopTransferChecks.swift) |
-| 공동 작업 | 열린 개인 문서의 조합과 미저장 변경을 보호한다. 두 기기에서 선택 구절에 댓글을 달고 상대의 위치를 따라간다. | [위치 변환](Tests/PresenceServiceChecks.swift) · [편집 보호](Scene/sync_edits.blood) |
-| 게시와 관리 | 긴 한글 행과 이모지를 포함한 원본·게시본을 끝까지 확인한다. 워크스페이스 이름 변경과 휴지통 권한을 확인한다. | [게시 페이지](Tests/PublicationPageChecks.swift) · [관리 검사](Tests/WorkspaceAdminChecks.swift) |
+| 공간과 전송 | 공간을 바꿔도 열어 둔 탭을 유지한다. 다른 공간에 붙여넣을 때 대상 컬렉션, 이름 충돌, 링크와 원본 제거 여부를 검토한다. | [원본 저장소](Backend/state.blood) · [검토 검사](Account/account_transfer_tests.blood) · [서버 전송 검사](Tests/Integration/account_transfer_roundtrip.blood) |
+| 공동 작업 | 열린 개인 문서의 조합과 미저장 변경을 보호한다. 두 기기에서 선택 구절에 댓글을 달고 상대의 위치를 따라간다. | [위치 변환](Account/presence_positions.blood) · [공동 작업 검사](Tests/Integration/account_collaboration.blood) · [편집 보호](Scene/sync_edits.blood) |
+| 게시와 관리 | 긴 한글 행과 이모지를 포함한 원본·게시본을 끝까지 확인한다. 워크스페이스 이름 변경과 휴지통 권한을 확인한다. | [게시 페이지](Account/publication_tests.blood) · [관리 검사](Tests/Integration/workspace_roundtrip.blood) |
 
 ## 검증 범위와 주의할 점
 

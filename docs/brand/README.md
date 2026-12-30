@@ -55,21 +55,21 @@ for name in AppIcon AppIconDev; do
 done
 ```
 
-[리소스 복사 단계](../../script/swift_sources.sh)에서 빌드에 맞는 아이콘 하나를 `AppIcon.icns`로 넣는다. [개발용 검사](../../Tests/WorktreeDev/run.sh)와 [배포용 검사](../../Tests/DesktopRelease/build.sh)에서 앱 이름과 번들에 복사한 아이콘을 확인한다.
+[리소스 복사 단계](../../script/desktop_resources.sh)에서 빌드에 맞는 아이콘 하나를 `AppIcon.icns`로 넣는다. [개발용 검사](../../Tests/WorktreeDev/run.sh)와 [배포용 검사](../../Tests/DesktopRelease/build.sh)에서 앱 이름과 번들에 복사한 아이콘을 확인한다.
 
 ## 편집 화면의 색과 글꼴
 
-[AppBrand.swift](../../apps/desktop/Sources/AppBrand.swift)는 편집 화면에 사용하는 모래와 먹빛 계열의 색을 관리한다.
+[Blood 테마](../../apps/desktop/BloodUI/Components/theme.blood)는 편집 화면에 사용하는 모래와 먹빛 계열의 색을 관리한다.
 
-| 역할 | 밝은 화면 | 어두운 화면 | AppKit 색상 |
+| 역할 | 밝은 화면 | 어두운 화면 | Blood 색상 키 |
 | --- | --- | --- | --- |
-| 본문·제목 | `#342F30` | `#EEE9DD` | `padoInk` |
-| 로그인 바탕·탭 줄 | `#EEE9DD` | `#342F30` | `padoChrome` |
-| 편집 면 | `#FFFEFB` | `#242122` | `padoPaper` |
-| 탐색기 바탕 | `#F6F3EB` | `#2D2929` | `padoSidebar` |
-| 선택한 항목 | `#E7E0D1` | `#534C48` | `padoSelection` |
-| 보조 글자·아이콘 | `#6C655E` | `#C6BDB0` | `padoSecondary` |
-| 구분선 | `#E3DDD0` | `#554D49` | `padoSeparator` |
+| 본문·제목 | `#342F30` | `#EEE9DD` | `INK` |
+| 로그인 바탕·탭 줄 | `#EEE9DD` | `#342F30` | `FOOTER` |
+| 편집 면 | `#FFFEFB` | `#242122` | `CANVAS` |
+| 탐색기 바탕 | `#F6F3EB` | `#2D2929` | `SIDEBAR` |
+| 선택한 항목 | `#E7E0D1` | `#534C48` | `ROW_SELECTION` |
+| 보조 글자·아이콘 | `#6C655E` | `#C6BDB0` | `SECONDARY` |
+| 구분선 | `#E3DDD0` | `#554D49` | `BORDER` |
 
 - **읽기와 접근성이 우선이다.** macOS의 대비 증가를 켜면 시스템 색상을 사용한다. 포커스, 텍스트 선택, 경고와 협업 표시 등 의미를 가진 색은 유지한다. 사용자가 선택한 야간 집필 테마의 짙은 녹색 편집 면도 유지한다.
-- **본문과 메뉴**의 [기본 글꼴](../../apps/desktop/Sources/AppFonts.swift)은 한글에 [나눔스퀘어 네오](../../apps/desktop/Vendor/NanumSquareNeo/LICENSE)의 Regular·Bold·ExtraBold, 라틴 문자와 숫자에 시스템 산세리프를 쓴다. **설정 → 화면 → 편집기 폰트**에서 서체와 크기를 바꾸면 본문과 제목에만 반영된다. 코드는 고정폭 글꼴을 유지한다. 로고 글자를 본문에 반복하지 않는다.
+- **본문과 메뉴**의 [기본 글꼴](../../apps/desktop/BloodUI/Native/Measure.m)은 한글에 [나눔스퀘어 네오](../../apps/desktop/Vendor/NanumSquareNeo/LICENSE)의 Regular·Bold·ExtraBold, 라틴 문자와 숫자에 시스템 산세리프를 쓴다. **설정 → 화면 → 편집기 폰트**에서 서체와 크기를 바꾸면 본문과 제목에만 반영된다. 코드는 고정폭 글꼴을 유지한다. 로고 글자를 본문에 반복하지 않는다.

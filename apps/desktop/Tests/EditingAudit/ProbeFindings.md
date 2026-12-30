@@ -1,8 +1,10 @@
 # 편집 시드 2차 조사와 수정 결과
 
+> 이전 Swift 편집기의 검사 기록이다. 시드, 파일 경로와 판정 기준은 당시 버전에 해당한다. [현재 Blood 편집기 검사](README.md)를 참고한다.
+
 **24개 재현 사례가 모션을 켜고 끈 상태에서 모두 통과했다.** 수정 전 기준은 `66e281d`다. macOS 27.2.1, Apple Silicon, Swift 6.4.4, Blood 0.0.22 환경에서 실행했다.
 
-[수정 전 실측](evidence/probe-observations.txt) · [수정 후 실측](evidence/probe-fixed.txt) · [다중 선택](MultiProbes.swift) · [조합과 대소문자](InputProbes.swift) · [가지 편집](TreeProbes.swift) · [창과 커서](WindowProbes.swift) · [시드별 무작위 검사](RangeStress.swift)
+[수정 전 실측](evidence/probe-observations.txt) · [수정 후 실측](evidence/probe-fixed.txt) · 다중 선택 `MultiProbes.swift` · 조합과 대소문자 `InputProbes.swift` · 가지 편집 `TreeProbes.swift` · 창과 커서 `WindowProbes.swift` · 시드별 무작위 검사 `RangeStress.swift`
 
 ## 수정한 동작
 
@@ -31,9 +33,9 @@
 - 조합 입력 10,000건의 본문 차이는 445건에서 0건으로 줄었고 화면과 저장값도 일치했다. 커서만 다른 경우는 300건에서 109건으로 줄었다. 이 중 95건은 현재 커서와 다른 범위를 지정해 교체한 경우이고 14건은 방향키·줄 끝 이동이다. 예를 들어 시드 770077의 132번은 CRLF 조합 뒤 오른쪽으로 이동했을 때 LF 기준으로 한 칸 차이가 남았다. 이 차이는 24개 판정과 별도로 기록했다.
 - 창 크기와 편집을 섞은 10시드 21,000단계에서 행 누락·겹침·간격 오류가 사라졌다. 커서와 입력기 기준점 차이 66개를 비롯한 별도 경고는 [수정 후 실측](evidence/probe-fixed.txt)에 남겼다. 시드 909의 51번은 수정 전후 모두 커서가 사라졌다. 공백이 긴 문서에서 한글 28자를 입력하고 창 높이를 늘린 뒤 줄 시작까지 삭제하면 AppKit이 문단 배치를 마치지 못했다. 시드 707의 48번은 반복 중 경고가 있었으나 단독 실행에서는 재현되지 않았다. 실제 기기의 한글 입력기, 키보드나 마우스에 의한 재현은 확인하지 않았다.
 
-## 다시 실행하기
+## 당시 재실행 명령
 
-저장소 루트에서 실행한다. 첫 명령은 빌드도 수행한다. 아래는 Bash용이다. 불일치가 있으면 종료 코드 1을 반환한다.
+당시 저장소 루트에서 아래 명령으로 검사했다. 첫 명령은 빌드도 수행한다. 아래는 Bash용이다. 불일치가 있으면 종료 코드 1을 반환한다.
 
 ```bash
 apps/desktop/Tests/EditingAudit/run.sh --probes
@@ -88,7 +90,7 @@ M5·M6은 [데스크톱 사용법](../../README.md)의 접힌 경계 보호 규�
 | I8 | 같은 조합에서 위치 1에 ⌫ 후 확정하고 ! 입력 | `A\n!나` 저장. 기본 NSTextView는 `A!\n나` |
 | C1 | `ß\nb`를 모두 선택해 `uppercaseWord`를 호출하고 ! 입력 | `SS\nB` 중 앞 3단위만 선택돼 `!B` 저장. 기본 NSTextView는 4단위 모두 선택해 `!` 저장 |
 
-I5는 조합을 확정할 때 CRLF가 한 단위 줄어든다. [편집기의 입력 처리](../../Sources/Editor/Composition.swift)에서 확정 전 위치를 확정 뒤에도 그대로 사용했다. C1은 단일 행 `aß`와 길이가 변하지 않는 `a\nb`에서 정상이다.
+I5는 조합을 확정할 때 CRLF가 한 단위 줄어든다. 편집기의 입력 처리 `../../Sources/Editor/Composition.swift`에서 확정 전 위치를 확정 뒤에도 그대로 사용했다. C1은 단일 행 `aß`와 길이가 변하지 않는 `a\nb`에서 정상이다.
 
 ### 여러 줄 조합과 가지 편집
 

@@ -1,8 +1,10 @@
 # 조합 중 커서 위치 109건과 커서 사라짐 2건
 
+> 이전 Swift 편집기의 검사 기록이다. 시드, 파일 경로와 판정 기준은 당시 버전에 해당한다. [현재 Blood 편집기 검사](README.md)를 참고한다.
+
 수정 전 `62145ca`에서 얻은 시드와 회차를 수정 후 `d314939`에서 그대로 재생했다. **조합 중 위치 차이 107건과 커서 사라짐 2건은 편집기에서 수정했다.** 나머지 2건은 글꼴이 다른 편집기의 가로 위치를 비교한 결과여서 비교용 NSTextView에 r6와 같은 글꼴을 적용했다.
 
-[109건의 시드·회차·명령과 분류](evidence/cursor-trials.tsv) · [수정 전후 실측](evidence/cursor-results.txt) · [조합 검사](CompositionStress.swift) · [화면 검사](ViewportStress.swift) · [편집기](../../Sources/Editor/Composition.swift)
+[109건의 시드·회차·명령과 분류](evidence/cursor-trials.tsv) · [수정 전후 실측](evidence/cursor-results.txt) · 조합 검사 `CompositionStress.swift` · 화면 검사 `ViewportStress.swift` · 편집기 `../../Sources/Editor/Composition.swift`
 
 ## 조합 중 커서 위치가 달라진 원인
 
@@ -29,9 +31,9 @@
 
 두 경우 모두 화면 아래쪽에서 마지막 문단을 편집한 뒤 스크롤 영역 크기를 정하기 전에 현재 화면을 다시 배치한다. 첫 글자 이후의 연속 타이핑은 이 작업을 생략한다. 707은 앞선 시험이 만든 위치까지 재현할 수 있도록 문서 순서를 보존했다.
 
-## 같은 시드로 검증하기
+## 당시 같은 시드로 검증한 방법
 
-루트에서 다음 명령을 실행한다. 인자 없이 각 검사에 원래의 10개 시드가 모두 들어간다. 특정 시드만 실행할 때는 `--composition 770077`, `--viewport 909 707`처럼 지정한다.
+당시 저장소 루트에서 아래 명령으로 검사했다. 인자 없이 각 검사에 원래의 10개 시드가 모두 들어간다. 특정 시드만 실행할 때는 `--composition 770077`, `--viewport 909 707`처럼 지정한다.
 
 ```sh
 apps/desktop/Tests/EditingAudit/run.sh --composition

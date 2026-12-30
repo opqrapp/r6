@@ -17,7 +17,7 @@ Apple Silicon Mac, macOS 26 이상, Python 3.9 이상, [Tart](https://tart.run/q
 
 ## 게스트에서 검사하기
 
-같은 워크트리에서 빌드한 최신 파일을 사용합니다. 아래 명령은 소스를 빌드하지 않습니다. 예를 들어 전체 검사 프로그램을 UI 실행 없이 준비하려면 먼저 `./script/test.sh --no-ui`를 실행하세요. 편집기 검사에는 이미 빌드한 `.build/editing-audit`가 필요합니다.
+같은 워크트리에서 빌드한 최신 파일을 사용합니다. 아래 명령은 소스를 빌드하지 않습니다. 예를 들어 전체 검사 프로그램을 UI 실행 없이 준비하려면 먼저 `./script/test.sh --no-ui`를 실행하세요. 편집기 검사 파일만 창을 열지 않고 준비하려면 `./apps/desktop/BloodUI/build.sh --audit`을 실행하세요. [실행 옵션](../apps/desktop/Tests/EditingAudit/README.md)은 로컬 검사와 같습니다.
 
 ```sh
 ./script/ui-vm checks

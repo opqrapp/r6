@@ -37,4 +37,4 @@ part(mut f, Hit { rect, op: 100, a: id }, name, LIST_ITEM, selected, true)
 
 ## 검사
 
-저장소 루트에서 `fnox exec -- ./apps/desktop/BloodUI/build.sh --test`를 실행한다. [단위 검사](component_tests.blood)와 [통합 검사](../Tests/ControlDriver.m)는 실제 Blood 상태, 버튼 좌표, 화면 크기, 한글 조합, 키보드와 접근성 동작 요청, 창 간 상태 분리를 확인한다. 그리기 명령은 검사 대역으로 받는다. 실제 VoiceOver 낭독, 픽셀, 두벌식과 후보창은 별도로 확인해야 한다.
+저장소 루트에서 [비UI 검사](../README.md#로컬-검사와-빌드) `fnox exec -- ./script/test.sh --no-ui`를 실행한다. [단위 검사](component_tests.blood)와 [통합 검사](../Tests/ControlDriver.m)는 실제 Blood 상태, 버튼 좌표, 화면 크기, 한글 조합, 키보드와 접근성 동작 요청, 창 간 상태 분리를 확인한다. 그리기 명령은 검사 대역으로 받는다. 실제 VoiceOver 낭독, 픽셀, 두벌식과 후보창은 별도로 확인해야 한다.
