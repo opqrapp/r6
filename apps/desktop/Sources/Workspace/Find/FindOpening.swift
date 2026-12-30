@@ -114,6 +114,7 @@ extension WorkspaceWindow {
             if commit && !fromPanel {
                 restoreFindTabs()
                 switch hit.item.id.target {
+                case .title: return false
                 case .comment:
                     guard try destination.sync.comments.matchingComment(hit) != nil else { return false }
                 case .row, .attachment:

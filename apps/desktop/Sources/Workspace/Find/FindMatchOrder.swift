@@ -21,7 +21,11 @@ extension FindMatcher {
                 positions[id] = position
                 groups.append([])
             }
-            groups[position].append(index)
+            if items[index].id.target == .title {
+                groups[position].insert(index, at: 0)
+            } else {
+                groups[position].append(index)
+            }
             if items[index].anchor != nil { anchored.insert(position) }
         }
         for position in anchored {
@@ -42,6 +46,10 @@ extension FindMatcher {
         var remaining = indices[...]
         while let index = remaining.popFirst() {
             if Task.isCancelled { return [] }
+            if items[index].id.target == .title {
+                ordered.append(index)
+                continue
+            }
             guard let row = items[index].bodyPosition?.row else { continue }
             guard let comments = byRow.removeValue(forKey: row) else {
                 ordered.append(index)
@@ -57,7 +65,7 @@ extension FindMatcher {
             parts.sort { items[$0].offset < items[$1].offset }
             ordered.append(contentsOf: parts)
         }
-        for index in indices where items[index].bodyPosition == nil {
+        for index in indices where items[index].bodyPosition == nil && items[index].id.target != .title {
             if let anchor = items[index].anchor, byRow[anchor.row] == nil { continue }
             ordered.append(index)
         }
@@ -103,7 +111,7 @@ private extension FindItem {
         switch id.target {
         case .row(let row, let offset), .attachment(let row, let offset, _):
             return Anchor(row: row, offset: offset)
-        case .comment: return nil
+        case .title, .comment: return nil
         }
     }
 

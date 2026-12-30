@@ -6,7 +6,7 @@ extension OutlineEditor {
         let rowID: String
         switch hit.item.id.target {
         case .row(let id, _), .attachment(let id, _, _): rowID = id
-        case .comment: return nil
+        case .title, .comment: return nil
         }
         guard canFollow, let workspace,
               let index = outline.rows.firstIndex(where: { workspace.ids[$0.id] == rowID }),

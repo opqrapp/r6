@@ -7,6 +7,7 @@ struct FindDocumentID: Hashable, Sendable {
 
 struct FindItem: Equatable, Sendable {
     enum Target: Hashable, Sendable {
+        case title
         // Text offsets are in the editor's UTF-16 string. Each attachment occupies one unit.
         case row(id: String, offset: Int)
         case attachment(row: String, offset: Int, caption: Bool)

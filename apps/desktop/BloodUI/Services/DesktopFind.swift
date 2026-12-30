@@ -3,6 +3,9 @@ import Foundation
 struct DesktopFindQuery: Decodable {
     let term: String
     let flags, kind, limit: Int
+    var allHits: Bool?
+
+    var grouped: Bool { flags & 1 == 0 && allHits != true }
 
     func search(_ document: FindDocumentID?) throws -> FindSearch {
         guard (0...15).contains(flags), (0...3).contains(kind),
@@ -17,7 +20,9 @@ struct DesktopFindQuery: Decodable {
 struct DesktopFindRow: Encodable {
     struct Excerpt: Encodable {
         let kind: Int
-        let compact: String
+        let heading: String
+        let sample: String
+        let icon: String
         let ordinal: String
         let matches: [Int]
     }
@@ -122,21 +127,24 @@ extension DesktopService {
         let state = try query.search(preferred)
         let local = try WorkspaceStore.readBinding(store.db)
         let copy = FindSource.Copy(url: store.url, localID: store.id, binding: local)
-        let home = FindSource(id: current, title: store.name, documentID: local?.account?.documentID,
-                              copy: copy, endpoint: nil)
+        let document = local?.account?.documentID
+        let home = FindSource(id: current, title: document == nil ? store.name : "공유받은 문서", documentID: document,
+                              copy: copy, endpoint: nil, includeTitles: !state.currentOnly)
         let session = finding.begin(window, ticket: issueID(), revision: revision)
         session.task = Task { [weak self, weak session] in
             do {
                 try await Task.sleep(for: .milliseconds(110))
                 guard let self, let session else { return }
                 let sources = findSources(home, current: state.currentOnly)
-                let (results, partial) = try await Self.findMatches(sources, state: state, preferred: preferred)
+                let (results, partial, samples) = try await Self.findMatches(
+                    sources, state: state, preferred: preferred, grouped: query.grouped)
                 try Task.checkCancellation()
                 guard library?.accessRevision ?? 0 == revision, (try requireStore()) === store else {
                     throw WorkspaceStoreError.conflict
                 }
                 session.hits = results.hits
-                session.page = Self.findPage(results, ticket: session.ticket, partial: partial)
+                session.page = Self.findPage(results, ticket: session.ticket, partial: partial,
+                                             samples: samples, global: !state.currentOnly)
             } catch {
                 if !Task.isCancelled {
                     session?.page = DesktopFindPage(rows: [], more: false, notice: error.localizedDescription)
@@ -149,9 +157,19 @@ extension DesktopService {
     private func findSources(_ home: FindSource, current: Bool) -> [FindSource] {
         var sources = [home]
         guard !current, let library else { return sources }
-        for choice in library.choices where choice.id != home.id && choice.copy?.localID != home.copy?.localID {
+        let choices = library.choices
+        let groups = Dictionary(grouping: choices, by: { $0.name.workspaceNameKey })
+        for choice in choices {
             guard let group = library.profile.organizationsByID[choice.organizationID] else { continue }
             let document = choice.remote?.documentID ?? choice.copy?.access?.documentID
+            let duplicate = (groups[choice.name.workspaceNameKey]?.count ?? 0) > 1
+            let prefix = duplicate ? library.profile.organizationTitle(group) + " › " : ""
+            let title = document == nil ? prefix + choice.name : "공유받은 문서"
+            if choice.id == home.id || choice.copy?.localID == home.copy?.localID {
+                sources[0] = FindSource(id: home.id, title: title, documentID: home.documentID,
+                                        copy: home.copy, endpoint: nil, includeTitles: true)
+                continue
+            }
             let account = WorkspaceAccount(userID: library.api.userID, organizationID: group.id,
                                            localOnly: WorktreeProfile.current?.isSync == false, documentID: document)
             let binding = SyncBinding(server: library.api.server, workspace: choice.id, account: account)
@@ -166,14 +184,15 @@ extension DesktopService {
             let online = !account.localOnly && !library.offline && !paused && choice.remote?.published == true
             let endpoint = online ? try? SyncEndpoint(api: library.api, binding: binding,
                                                        accessChecks: library.workspaceChecks) : nil
-            let title = document == nil ? library.profile.organizationTitle(group) + " › " + choice.name : "공유받은 문서"
-            sources.append(FindSource(id: choice.id, title: title, documentID: document, copy: copy, endpoint: endpoint))
+            sources.append(FindSource(id: choice.id, title: title, documentID: document,
+                                      copy: copy, endpoint: endpoint, includeTitles: true))
         }
         return sources
     }
 
     private nonisolated static func findMatches(_ sources: [FindSource], state: FindSearch,
-                                               preferred: FindDocumentID?) async throws -> (FindResults, Bool) {
+                                               preferred: FindDocumentID?, grouped: Bool)
+        async throws -> (FindResults, Bool, [FindDocumentID: String]) {
         var items = [FindItem]()
         var partial = false
         for source in sources {
@@ -198,15 +217,35 @@ extension DesktopService {
             items.append(contentsOf: snapshot.merging(remote))
         }
         let results = FindMatcher.search(state.items(in: items), query: state.query, options: state.options,
-                                         limit: state.limit, preferred: preferred, documentOrder: true)
-        return (results, partial)
+                                         limit: state.limit, preferred: preferred, documentOrder: true,
+                                         firstPerDocument: grouped)
+        // Only the authorized snapshot can supply a preview. Never read a second store by name.
+        let samples = state.currentOnly ? [:] : try findSamples(results, in: items)
+        return (results, partial, samples)
     }
 
-    static func findPage(_ result: FindResults, ticket: UInt64, partial: Bool) -> DesktopFindPage {
+    nonisolated static func findSamples(_ results: FindResults, in items: [FindItem]) throws -> [FindDocumentID: String] {
+        var needed = Set(results.hits.lazy.filter { $0.item.id.target == .title }.map { $0.item.id.document })
+        var samples = [FindDocumentID: String]()
+        for item in items {
+            if needed.isEmpty { break }
+            try Task.checkCancellation()
+            guard case .row = item.id.target, needed.contains(item.id.document) else { continue }
+            let value = item.text.prefix(120).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, value != item.documentName else { continue }
+            samples[item.id.document] = value.components(separatedBy: .newlines).joined(separator: " ")
+            needed.remove(item.id.document)
+        }
+        return samples
+    }
+
+    static func findPage(_ result: FindResults, ticket: UInt64, partial: Bool,
+                         samples: [FindDocumentID: String] = [:], global: Bool = false) -> DesktopFindPage {
         let labels = FindResultLabels(result.hits)
         let rows = result.hits.enumerated().map { index, hit in
             let label = labels.label(for: hit, at: index)
             let kind = switch hit.item.id.target {
+            case .title: 4
             case .row: 1
             case .comment: 2
             case .attachment: 3
@@ -223,14 +262,23 @@ extension DesktopService {
                 matches.append(local.location - span.location + prefix.utf16.count)
                 matches.append(local.length)
             }
-            let excerpt = DesktopFindRow.Excerpt(kind: kind, compact: label.compact,
-                                                 ordinal: label.ordinal ?? "", matches: matches)
-            return DesktopFindRow(title: line, detail: label.path, a: UInt64(index), b: ticket, excerpt: excerpt)
+            let item = hit.item
+            var path = item.fullPath
+            if global {
+                let suffix = " › " + item.documentName
+                path = item.path.hasSuffix(suffix) ? String(item.path.dropLast(suffix.count)) : item.path
+            }
+            let icon = item.isPrivateTab ? "lock" : (path == "공유받은 문서" ? "person.2" : "")
+            let excerpt = DesktopFindRow.Excerpt(kind: kind, heading: item.documentName,
+                                                 sample: kind == 4 ? samples[item.id.document] ?? "" : "",
+                                                 icon: icon, ordinal: label.ordinal ?? "", matches: matches)
+            return DesktopFindRow(title: line, detail: path, a: UInt64(index), b: ticket, excerpt: excerpt)
         }
         let notice = result.error ?? (partial ? "일부 공간의 검색 결과를 읽지 못했습니다." : "")
         let identities = result.hits.map { hit in
             let id = hit.item.id
             let key = switch id.target {
+            case .title: "title"
             case .row(let row, let offset): "r/\(row)/\(offset)"
             case .attachment(let row, let offset, let caption): "a/\(row)/\(offset)/\(caption)"
             case .comment(let thread, let message): "c/\(thread)/\(message)"

@@ -23,22 +23,22 @@ static NSString *findText(uint64_t app, uint64_t key) {
 #define INPUT(text) SEND(3,0,0,text)
 #define GET(id) hg_query(app,id)
 
-static void waitForFindPreview(uint64_t app) {
+static void waitForFind(uint64_t app, BOOL preview) {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
     CHECK(hg_render(app,1));
-    while (!GET(77) && deadline.timeIntervalSinceNow > 0) {
+    while ((!GET(86) || (preview && !GET(77))) && deadline.timeIntervalSinceNow > 0) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         (void)hg_action(app,30,0,0,0,0,0,0,NULL,0);
         CHECK(hg_render(app,1));
     }
-    CHECK(GET(77) && GET(13) == 112);
+    CHECK(GET(86) && (GET(77) != 0) == preview && GET(13) == 112);
 }
 
 void test_find_events(uint64_t app, uint64_t first) {
     KEY(147,0);
     CHECK(GET(13) == 112);
     INPUT("번째");
-    waitForFindPreview(app);
+    waitForFind(app, YES);
     CHECK(clearX > 0 && clearY > 0);
     CHECK(hg_action(app,20,1,0,0,0,clearX,clearY,NULL,0));
     CHECK(hg_action(app,22,1,0,0,0,clearX-50,clearY,NULL,0));
@@ -47,29 +47,28 @@ void test_find_events(uint64_t app, uint64_t first) {
     CHECK(hg_action(app,22,1,0,0,0,clearX,clearY,NULL,0));
     CHECK(hg_render(app,1) && !GET(77) && !clearX && GET(13) == 112 && !readKey(0).length);
     INPUT("번째");
-    waitForFindPreview(app);
+    waitForFind(app, YES);
     KEY(8,0);
     CHECK(!GET(13) && GET(0) == 5 && !GET(1));
     SEND(1,5,2,"");
     KEY(112,0);
-    KEY(511,1);
     KEY(511,2);
     KEY(511,2);
     CHECK(GET(13) == 112);
     CHECK(!hg_action(app,520,0,0,0,0,0,0,NULL,0));
     INPUT("회의 기록");
     uint64_t origin = GET(23);
+    // A title match never replaces the writing surface before Return.
+    waitForFind(app, NO);
+    CHECK(GET(86) == 1);
     KEY(122,0);
-    // The only local title is already at the lower boundary. The pending
-    // matching page owns the first preview without a wraparound selection.
-    waitForFindPreview(app);
     CHECK(GET(9) == first && GET(23) == origin);
     KEY(5,0);
     CHECK(hg_render(app,1) && !GET(77) && GET(23) == origin && !GET(13));
     CHECK([readKey(1) isEqualToString:@"번째"]);
     KEY(112,0);
     KEY(121,0);
-    waitForFindPreview(app);
+    waitForFind(app, NO);
     KEY(8,0);
     CHECK([readKey(0) isEqualToString:@"본문"]);
     KEY(112,0);
@@ -77,7 +76,9 @@ void test_find_events(uint64_t app, uint64_t first) {
     INPUT("문");
     KEY(122,0);
     // Let the worker read the SQLite fixture and deliver the latest occurrence.
-    waitForFindPreview(app);
+    waitForFind(app, NO);
     KEY(8,0);
     CHECK(!GET(13) && GET(0) == 0 && !GET(1) && [readKey(0) isEqualToString:@"본문"]);
+    KEY(5,0);
+    CHECK([readKey(0) isEqualToString:@"본문"]);
 }

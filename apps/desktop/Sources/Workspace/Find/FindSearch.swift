@@ -71,7 +71,9 @@ struct FindSearch: Sendable {
         var items = [FindItem]()
         for item in source {
             if Task.isCancelled { return [] }
-            if case .current(let document) = scope, item.id.document != document { continue }
+            if case .current(let document) = scope {
+                guard item.id.document == document, item.id.target != .title else { continue }
+            }
             if targetType.includes(item.id.target) { items.append(item) }
         }
         return items

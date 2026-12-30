@@ -29,7 +29,10 @@ func checkFindRowOrder() throws {
     let applied = try order.apply(to: &items)
     precondition(applied && items == [first, text, name, caption, after, child, last, middle, late, early, orphan])
 
-    let expected = [first, early, text, middle, text, name, caption, late, after, child, last, orphan]
+    // A server snapshot appends titles after resolving row offsets.
+    let title = item(.title)
+    items.append(title)
+    let expected = [title, first, early, text, middle, text, name, caption, late, after, child, last, orphan]
     for (term, options) in [("회의", FindOptions()), ("ㅎㅇ", FindOptions()), ("회의", FindOptions(regex: true))] {
         for limit in 0...expected.count {
             let result = FindMatcher.search(items, query: term, options: options, limit: limit,

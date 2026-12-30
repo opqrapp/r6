@@ -85,10 +85,10 @@ extension FindSource {
                 else { throw SyncFailure.invalid }
                 entries.append(WorkspaceEntry(id: entry.id, parent: entry.parent, name: entry.name, kind: kind))
             }
-            if paths == nil, !page.rows.isEmpty || !page.comments.isEmpty {
+            if paths == nil, !page.rows.isEmpty || !page.comments.isEmpty || page.nextCursor == nil {
                 paths = try self.paths(entries)
                 documents = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.name) })
-                entries.removeAll()
+                entries.removeAll { !includeTitles || $0.kind != .document }
             }
             for row in page.rows {
                 let content = WorkspaceRow(id: row.id, depth: 0, content: row.content)
@@ -124,6 +124,12 @@ extension FindSource {
         } while cursor != nil
         guard try order.apply(to: &result.items) else { throw SyncFailure.invalid }
         try headings.apply(to: &result.items, documents: documents)
+        // Only add titles after reconstructing the server's row offsets.
+        for entry in entries {
+            try Task.checkCancellation()
+            guard let path = paths?[entry.id] else { throw SyncFailure.invalid }
+            result.appendTitle(entry.name, in: id, document: entry.id, path: path)
+        }
         return result
     }
 }

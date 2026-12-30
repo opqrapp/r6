@@ -4,7 +4,8 @@ extension FindMatcher {
     static let invalidPattern = "정규식을 확인해 주세요"
 
     static func pattern(_ items: [FindItem], query: String, options: FindOptions, limit: Int,
-                        deadline: ContinuousClock.Instant, preferred: FindDocumentID? = nil) -> FindResults {
+                        deadline: ContinuousClock.Instant, preferred: FindDocumentID? = nil,
+                        firstPerDocument: Bool = false) -> FindResults {
         let expression: NSRegularExpression
         do {
             var flags: NSRegularExpression.Options = [.anchorsMatchLines]
@@ -40,7 +41,7 @@ extension FindMatcher {
                 guard range.length > 0 else { empty = true; return }
                 let highlight = source.rangeOfComposedCharacterSequences(for: range)
                 page.append(FindHit(item: item, occurrence: occurrence, ranges: [highlight]))
-                if !page.needs(item) { stop.pointee = true }
+                if firstPerDocument || !page.needs(item) { stop.pointee = true }
                 occurrence += 1
             }
             if Task.isCancelled { return FindResults(hits: [], more: false) }
@@ -54,6 +55,7 @@ extension FindMatcher {
                 if ContinuousClock.now >= deadline { return timeout }
                 guard page.needs(items[index]) else { return page.result }
                 if let result = appendMatches(in: items[index]) { return result }
+                if firstPerDocument && page.result.hits.last?.item.id.document == items[index].id.document { break }
             }
         }
         var result = page.result

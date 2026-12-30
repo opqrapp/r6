@@ -8,14 +8,15 @@ enum FindMatcher {
     }
 
     static func search(_ items: [FindItem], query: String, options: FindOptions, limit: Int,
-                       preferred: FindDocumentID? = nil, documentOrder: Bool = false) -> FindResults {
+                       preferred: FindDocumentID? = nil, documentOrder: Bool = false,
+                       firstPerDocument: Bool = false) -> FindResults {
         guard let term = searchTerm(query, options: options) else {
             return FindResults(hits: [], more: false)
         }
         let count = max(0, limit)
         if options.regex {
             return pattern(items, query: term, options: options, limit: count, deadline: .now + .seconds(1),
-                           preferred: preferred)
+                           preferred: preferred, firstPerDocument: firstPerDocument)
         }
 
         let literal = Literal(term, options: options)
@@ -31,7 +32,7 @@ enum FindMatcher {
                 let range = candidate.field.highlight(match)
                 if range.location >= previousEnd {
                     page.append(FindHit(item: candidate.item, occurrence: occurrence, ranges: [range]))
-                    if !page.needs(candidate.item) { break }
+                    if firstPerDocument || !page.needs(candidate.item) { break }
                     previousEnd = range.upperBound
                     occurrence += 1
                 }
@@ -39,12 +40,15 @@ enum FindMatcher {
                 match = next
             } while !Task.isCancelled
         }
-        if documentOrder {
+        if documentOrder || firstPerDocument {
             for indices in documents(items, preferred: preferred) ?? [] {
                 for index in indices {
                     if Task.isCancelled { return FindResults(hits: [], more: false) }
                     guard page.needs(items[index]) else { return page.result }
-                    if let candidate = literal.candidate(items[index]) { append(candidate) }
+                    if let candidate = literal.candidate(items[index]) {
+                        append(candidate)
+                        if firstPerDocument { break }
+                    }
                 }
             }
         } else {

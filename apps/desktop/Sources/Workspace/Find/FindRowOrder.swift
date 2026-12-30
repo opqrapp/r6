@@ -28,6 +28,7 @@ struct FindRowHeadings {
             let parent: String?
             switch items[index].id.target {
             case .row(let id, _), .attachment(let id, _, _): parent = rows[id]?.parent
+            case .title: continue
             case .comment: parent = items[index].anchor?.row
             }
             guard let parent, let heading = rows[parent], heading.document == document else { continue }

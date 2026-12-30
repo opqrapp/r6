@@ -35,6 +35,7 @@ final class FindCell: NSTableCellView {
         let symbol: String
         let type: String
         switch hit.item.id.target {
+        case .title: (symbol, type) = ("doc.text", "문서 제목")
         case .row: (symbol, type) = ("text.alignleft", "본문")
         case .attachment: (symbol, type) = ("paperclip", "첨부")
         case .comment: (symbol, type) = ("bubble.left", FindTarget.comment.rawValue)

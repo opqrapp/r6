@@ -100,6 +100,7 @@ extension WorkspaceWindow {
 
         let position: FindMatches.Position
         switch hit.item.id.target {
+        case .title: return false
         case .comment:
             guard let thread = try syncUI.comments.matchingComment(hit) else { return false }
             if commit {

@@ -59,6 +59,10 @@ extension DesktopService {
         let target: String
         var spot = Location()
         switch id.target {
+        case .title:
+            let name = try source.db.one("SELECT name FROM entries WHERE id=?", [id.documentID]) { try $0.string(0) }
+            guard sameUTF8(name, hit.item.text) else { throw WorkspaceStoreError.conflict }
+            return spot
         case .row(let row, let offset):
             target = row
             guard let first = hit.ranges.first, let last = hit.ranges.last else { throw WorkspaceStoreError.conflict }

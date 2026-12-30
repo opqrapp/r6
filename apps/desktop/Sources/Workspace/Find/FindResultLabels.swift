@@ -15,7 +15,7 @@ struct FindResultLabels {
         init(_ id: FindItem.ID) {
             switch id.target {
             case .row(let row, _), .attachment(let row, _, _): self = .outline(id.document, row)
-            case .comment: self = .message(id)
+            case .title, .comment: self = .message(id)
             }
         }
     }

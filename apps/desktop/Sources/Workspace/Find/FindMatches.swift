@@ -22,6 +22,7 @@ struct FindMatches {
         var comments = [String: [FindHit]]()
         for hit in hits where hit.item.id.document == document {
             switch hit.item.id.target {
+            case .title: continue
             case .row(let row, _), .attachment(let row, _, _): body[row, default: []].append(hit)
             case .comment(let thread, _): comments[thread, default: []].append(hit)
             }
@@ -84,7 +85,7 @@ extension FindHit {
         switch item.id.target {
         case .row(_, let offset): ranges.compactMap { $0.findOffset(by: offset) }
         case .attachment(_, let offset, _): [NSRange(location: offset, length: 1)]
-        case .comment: [] // Comments use the original quote instead of an offset in the message.
+        case .title, .comment: [] // Comments use the original quote instead of an offset in the message.
         }
     }
 }

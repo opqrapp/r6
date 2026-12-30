@@ -19,6 +19,36 @@ func checkDesktopFind() throws {
         return FindMatcher.search(search.items(in: snapshot.items), query: term,
                                   options: search.options, limit: search.limit)
     }
+    snapshot.appendTitle("회의록", in: "A", document: "노트", path: "회사 › 기획 › 회의록")
+    snapshot.appendTitle("회의록", in: "B", document: "초안", path: "집 › 회의록")
+    let titles = try run("회의록", 0, 0)
+    let samples = try DesktopService.findSamples(titles, in: snapshot.items)
+    let names = DesktopService.findPage(titles, ticket: 26, partial: false, samples: samples, global: true)
+    guard names.rows.count == 2, names.rows.allSatisfy({ $0.excerpt.kind == 4 && $0.excerpt.sample == "한글 😀 한글" }),
+          Set(names.rows.map(\.detail)) == ["회사 › 기획", "집"],
+          Set(names.identities).count == 2, try run("ㅎㅇㄹ", 0, 0).hits.count == 2,
+          try run("회의록", 0, 1).hits.isEmpty, try run("회의록", 1, 0).hits.isEmpty,
+          try run("기획", 0, 0).hits.isEmpty else { throw WorkspaceIssue("공간별 제목과 검색 경로") }
+    let previous = Data(#"{"term":"한글","limit":100,"kind":0,"flags":0}"#.utf8)
+    let legacy = try JSONDecoder().decode(DesktopFindQuery.self, from: previous)
+    guard legacy.grouped, !DesktopFindQuery(term: "한글", flags: 1, kind: 0, limit: 100).grouped,
+          !DesktopFindQuery(term: "한글", flags: 0, kind: 0, limit: 100, allHits: true).grouped else {
+        throw WorkspaceIssue("문서 검색 표시 방식")
+    }
+    for regex in [false, true] {
+        let options = FindOptions(regex: regex)
+        let page = FindMatcher.search(snapshot.items, query: "한글", options: options, limit: 1, firstPerDocument: true)
+        let next = FindMatcher.search(snapshot.items, query: "한글", options: options, limit: 2, firstPerDocument: true)
+        guard page.more, page.hits.count == 1, !next.more, next.hits.count == 2,
+              next.hits.first == page.hits.first, next.hits.last?.item.id.workspaceID == "B" else {
+            throw WorkspaceIssue("문서 단위 검색 결과 더 보기")
+        }
+    }
+    let overlap = FindMatcher.search(snapshot.items, query: "한글|회의록", options: FindOptions(regex: true),
+                                     limit: 2, firstPerDocument: true)
+    guard overlap.hits.count == 2, overlap.hits.allSatisfy({ $0.item.id.target == .title }) else {
+        throw WorkspaceIssue("제목과 본문이 모두 일치할 때 제목 먼저")
+    }
     let hits = try run("한글", 1, 1)
     guard hits.hits.count == 2, hits.hits.last?.ranges.first == NSRange(location: 6, length: 2),
           try run("한글", 0, 1).hits.count == 4,

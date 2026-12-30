@@ -20,6 +20,7 @@ struct FindSource: Sendable {
     let documentID: String?
     let copy: Copy?
     let endpoint: SyncEndpoint?
+    var includeTitles = false
 
     func paths(_ entries: [WorkspaceEntry]) throws -> [String: String] {
         try WorkspaceStore.validateTree(entries)
@@ -58,12 +59,13 @@ struct FindSource: Sendable {
                 result.pendingMessages = try log.unpublishedMessages()
             }
             let entries = try store.entries()
-            let visible = try WorkspaceStore.mergingDrafts(store.draftEntries(among: entries), into: entries)
+            let visible = try entries + store.personalDocuments(among: entries)
             let paths = try paths(visible)
             var headings = FindRowHeadings()
             for entry in entries where entry.kind == .document {
                 try Task.checkCancellation()
                 guard let path = paths[entry.id] else { continue }
+                if includeTitles { result.appendTitle(entry.name, in: id, document: entry.id, path: path) }
                 let rows: [WorkspaceRow]
                 if let editing = editing?[entry.id], !editing.isPrivateTab {
                     rows = try editing.content.rows(editing.rows)
@@ -84,7 +86,7 @@ struct FindSource: Sendable {
             }
             let documents = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.name) })
             try headings.apply(to: &result.items, documents: documents)
-            if let personal = try store.existingPrivateTabStore() {
+            if documentID == nil, let personal = try store.existingPrivateTabStore() {
                 result.privateTabs = try privateTabs(in: personal, editing: editing, paths: paths,
                                                       excluding: Set(documents.keys))
             }
@@ -104,6 +106,11 @@ struct FindSnapshot: Sendable {
     var pendingDocuments: Set<String> = []
     var pendingMessages: Set<String> = []
     var privateTabs = [String: FindPrivateTab]()
+
+    mutating func appendTitle(_ name: String, in workspace: String, document: String, path: String) {
+        let id = FindItem.ID(workspaceID: workspace, documentID: document, target: .title)
+        items.append(FindItem(id: id, path: path, text: name, documentTitle: name))
+    }
 
     mutating func append(_ rows: [WorkspaceRow], in workspace: String, document: String,
                          path: String, headings: inout FindRowHeadings) throws {
@@ -171,7 +178,7 @@ struct FindSnapshot: Sendable {
             switch item.id.target {
             case .comment(_, let message):
                 return version.comments >= received.comments || pendingMessages.contains(message)
-            case .row, .attachment:
+            case .title, .row, .attachment:
                 return version.rows >= received.rows || pendingDocuments.contains(item.id.documentID)
             }
         }

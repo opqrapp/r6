@@ -14,7 +14,7 @@ struct FindMark: Encodable {
         for hit in hits where hit.item.id.document == document && hit.item.isPrivateTab == selected.item.isPrivateTab {
             switch hit.item.id.target {
             case .row(let id, _), .attachment(let id, _, _): groups[id, default: []].append(hit)
-            case .comment: continue
+            case .title, .comment: continue
             }
         }
         var marks = [Self]()
@@ -40,7 +40,7 @@ struct FindMark: Encodable {
                     }
                 case .attachment(_, let offset, _):
                     marks.append(Self(row: index, start: offset, length: 1, selected: isSelected))
-                case .comment: break
+                case .title, .comment: break
                 }
             }
         }
