@@ -68,15 +68,27 @@ func (s *Store) Register(ctx context.Context, user string, r Registration) (stri
 	if count >= MaxSpaces {
 		return "", ErrLimit
 	}
-	id, err = newID()
+	id, err = insertWorkspace(ctx, tx, user, r)
+	if err != nil {
+		return "", err
+	}
+	// Only the internal personal registration uses this non-UUID request ID.
+	// Replays returned above must never add a company to an existing account.
+	if r.RequestID == defaultRequest {
+		if err := registerStarterCompany(ctx, tx, user, id); err != nil {
+			return "", err
+		}
+	}
+	return id, tx.Commit()
+}
+
+func insertWorkspace(ctx context.Context, tx *sql.Tx, user string, r Registration) (string, error) {
+	id, err := newID()
 	if err != nil {
 		return "", err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO workspaces(id,organization_id,name,registered_by,request_id) VALUES(?,?,?,?,?)`, id, r.OrganizationID, r.Name, user, r.RequestID)
-	if err != nil {
-		return "", err
-	}
-	return id, tx.Commit()
+	return id, err
 }
 
 const membershipAccess = `CASE m.role WHEN 'admin' THEN 'owner' WHEN 'member' THEN 'editor' END`
