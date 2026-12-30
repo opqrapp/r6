@@ -1,0 +1,32 @@
+namespace outline
+
+test "selection size expands by macOS words and sentences, contracts and invalidates on edit" {
+    provide { GlyphMeasure } {
+        let s = ready_input("Hello world. 다음 문장입니다.")
+        assert move_input(mut s, 1, 0)
+        assert size_selection(mut s, 3)
+        assert substring(s.base.text, s.saved.selection.span) == "Hello"
+        assert size_selection(mut s, 3)
+        assert substring(s.base.text, s.saved.selection.span).trim() == "Hello world."
+        assert size_selection(mut s, 4) && s.saved.selection.span.len == 5
+        assert size_selection(mut s, 4) && s.saved.selection.span == caret_at(1)
+        assert size_selection(mut s, 3)
+        assert insert_input(mut s, "안녕", caret_at(u64.MAX))
+        assert !size_selection(mut s, 4)
+    }
+}
+
+test "selection size grows through whole paragraphs and parents while preserving IME" {
+    provide { GlyphMeasure } {
+        let s = branch_sample()
+        assert move_input(mut s, 4, 0)
+        assert size_selection(mut s, 2)
+        assert substring(s.base.text, s.saved.selection.span) == "참석자\n"
+        assert size_selection(mut s, 3)
+        assert substring(s.base.text, s.saved.selection.span) == "회의\n참석자\n"
+        assert size_selection(mut s, 3) && s.saved.selection.span.len == units(s.base.text)
+        assert size_selection(mut s, 4)
+        assert mark_input(mut s, "한", caret_at(1), caret_at(0))
+        assert !size_selection(mut s, 0) && s.mark.is_some()
+    }
+}

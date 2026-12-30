@@ -1,0 +1,89 @@
+namespace outline
+
+priv struct LinkAnchor {
+    rect: Box
+    tab: u64
+    span: Span
+    removable: bool
+    error: bool = false
+    width: f64 = 380.0
+}
+
+priv fn editing_link(s: Shell) -> bool {
+    s.field == 148 && s.format.link.is_some()
+}
+
+priv fn begin_link(mut app: Editor, value: str) {
+    if app.shell.file { return }
+    let .Some(bar) = format_bar(app) else { return }
+    let doc: view Input = app.docs[app.active].input
+    let .Some(state) = selection_style(doc) else { return }
+    let removable = !value.is_empty() || (state.any & 16) != 0
+    app.shell.format.link = .Some(LinkAnchor {
+        rect: bar.rect, tab: current_tab(app.shell), span: doc.saved.selection.span, removable
+    })
+}
+
+priv fn measure_link(mut s: Shell) needs { GlyphMeasure } {
+    let .Some(link) = std.mem.replace(mut s.format.link, .None) else { return }
+    let value = if s.query.len() > 2048 { 760.0 }
+                else { GlyphMeasure.caption(std.bytes.of_str(s.query), 15.0, 0) }
+    let fixed = if link.removable { 196.0 } else { 120.0 }
+    link.width = std.f64.clamp(std.f64.ceil(value + fixed), 380.0, 760.0)
+    s.format.link = .Some(link)
+}
+
+priv fn confirm_link(mut app: Editor, remove: bool) -> bool {
+    let .Some(link) = app.shell.format.link else { return false }
+    let .Some(i) = selected_index(app) else { return false }
+    if !app.writable || app.docs[0].input.mark.is_some() || link.tab != current_tab(app.shell) ||
+       app.shell.target != app.docs[i].id || link.span != app.docs[i].input.saved.selection.span { return false }
+    let url = if remove { "" } else { std.text.trim(app.docs[0].input.base.text) }
+    if (remove && !link.removable) || (!remove && !web_address(url)) ||
+       !edit_command(mut app.docs[i].input, 45, 16, 0, url) {
+        app.shell.format.link = .Some(LinkAnchor { error: true, ..link.clone() })
+        return false
+    }
+    dismiss_field(mut app.shell)
+    true
+}
+
+priv fn draw_link(mut f: ShellFrame, s: Shell, bounds: Box) {
+    let .Some(link) = s.format.link else { return }
+    let width = std.f64.min(bounds.w - 12.0, link.width)
+    let x = std.f64.clamp(link.rect.x + (link.rect.w - width) * 0.5, bounds.x + 6.0, bounds.x + bounds.w - width - 6.0)
+    let y = std.f64.clamp(link.rect.y, bounds.y, bounds.y + bounds.h - 44.0)
+    let r = area(std.f64.floor(x + 0.5), y, width, 44.0)
+    let first = f.draws.len()
+    f.hits.clear()
+    f.parts.clear()
+    f.group = 91
+    popover_surface(mut f, r, 14.0)
+    fill_shell(mut f, inset_box(r, 0.5), MATERIAL_POPUP, 13.5)
+    let side = if width < 260.0 { 28.0 } else { 36.0 }
+    let left = area(r.x + 4.0, r.y + 4.0, side, 36.0)
+    let right = area(r.x + r.w - 4.0 - side, r.y + 4.0, side, 36.0)
+    pane_button(mut f, Hit { rect: left, op: 114 }, "chevron.left", "돌아가기", 16.0, false)
+    pane_button(mut f, Hit { rect: right, op: 128 }, "checkmark", "링크 적용", 16.0, false)
+    let end = right.x
+    if link.removable {
+        let w = if width < 260.0 { 44.0 } else { 76.0 }
+        end -= w
+        let disconnect = Hit { rect: area(end, left.y, w, left.h), op: 128, a: 1 }
+        dialog_button(mut f, disconnect, if width < 260.0 { "해제" } else { "링크 해제" }, false)
+    }
+    let input = area(left.x + side + 4.0, r.y + 10.0, end - left.x - side - 8.0, 24.0)
+    input_surface(mut f, input, true)
+    f.field = .Some(input)
+    if s.query.is_empty() {
+        caption(mut f, area(input.x + 8.0, input.y, input.w - 16.0, input.h), "https://", 15.0, MUTED, false, false)
+    }
+    if link.error {
+        let top = if y + 70.0 <= bounds.y + bounds.h { y + 46.0 } else { y - 26.0 }
+        let error = area(r.x, top, r.w, 24.0)
+        fill_shell(mut f, error, MATERIAL_POPUP, 6.0)
+        caption(mut f, error, "올바른 웹 주소를 입력하세요.", 12.0, INK, false, true)
+    }
+    show_focus(mut f, s.controls)
+    for i in first..f.draws.len() { f.draws[i].floating = true }
+}

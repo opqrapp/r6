@@ -1,0 +1,119 @@
+namespace outline
+
+priv fn format_style_button(mut f: ShellFrame, style: SelectionStyle, r: Box, value: u64, full: bool) {
+    let icons = ["paragraphsign", "", "", "", "", "", "", "text.quote", "list.number", "square",
+                 "checkmark.square", "curlybraces.square"]
+    let names = ["본문", "제목 1", "제목 2", "제목 3", "제목 4", "제목 5", "제목 6", "인용",
+                 "번호 목록", "할 일", "완료", "코드 블록"]
+    let hit = Hit { rect: r, op: 41, a: value, b: flag(full) }
+    let on = value == style.row
+    let enabled = if value == CODE_STYLE { style.can_code } else { !style.multiline }
+    if !full || icons[value].is_empty() {
+        format_tool(mut f, hit, icons[value], names[value], 16.0, on, false, enabled)
+        return
+    }
+    let color = if !enabled { MUTED } else if on { ACCENT } else { INK }
+    if on || (enabled && over_control(f, r)) {
+        f.draws.push(Draw { rect: inset_box(r, 2.0), radius: 6.0, color, opacity: if on { 0.23 } else { 0.14 } })
+    }
+    symbol(mut f, area(r.x + 6.0, r.y, 16.0, r.h), icons[value], 15.0, color)
+    caption(mut f, area(r.x + 25.0, r.y, r.w - 28.0, r.h), names[value], 13.0, color, false, false)
+    part(mut f, hit, names[value], BUTTON, on, enabled)
+}
+
+priv fn format_menu_rect(bar: FormatBar, bounds: Box) -> Box {
+    let width = std.f64.min(bounds.w - 8.0, 258.0)
+    let x = std.f64.clamp(bar.rect.x + bar.rect.w - width, bounds.x + 4.0, bounds.x + bounds.w - width - 4.0)
+    let below = bar.rect.y + bar.rect.h + 6.0
+    let height = 136.0
+    let y = if below + height <= bounds.y + bounds.h { below } else { bar.rect.y - height - 6.0 }
+    area(x, std.f64.max(4.0, y), width, height)
+}
+
+priv fn format_styles(mut f: ShellFrame, style: SelectionStyle, bar: FormatBar, bounds: Box) {
+    let rect = format_menu_rect(bar, bounds)
+    popover_surface(mut f, rect, 12.0)
+    let order = [0u64, 7, 11, 1, 2, 3, 4, 5, 6, 8, 9, 10]
+    let width = rect.w - 20.0
+    for i in 0..order.len() {
+        let row = if i < 3 { 0u64 } else if i < 9 { 1u64 } else { 2u64 }
+        let column = if i < 3 { i } else if i < 9 { i - 3 } else { i - 9 }
+        let side = if row == 1 { std.f64.min(36.0, width / 6.0) } else { width / 3.0 }
+        let x = rect.x + 10.0 + column.to_f64() * side
+        let y = rect.y + 10.0 + row.to_f64() * 40.0
+        format_style_button(mut f, style, area(x, y, side, 36.0), order[i], true)
+    }
+}
+
+priv fn format_action(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
+    let .Some(bar) = format_bar(app) else { return false }
+    if p.op == 285 {
+        app.shell.format.rows = !app.shell.format.rows
+        app.shell.format.anchor = .Some(bar.rect)
+        return true
+    }
+    app.shell.format.rows = false
+    let ok = invoke(mut app, p.op, p.a, 0, "")
+    if ok && p.op == 41 {
+        app.shell.format.anchor = .Some(bar.rect)
+        if p.b == 1 {
+            let recent: Vec<u64> = [p.a]
+            for old in app.shell.format.recent {
+                if old != p.a { recent.push(old); break }
+            }
+            let animate = app.motion.enabled && app.shell.motion &&
+                (bar.recent == 0 || app.shell.format.recent[0] != p.a)
+            app.shell.format.recent = move recent
+            if animate && app.active > 0 && format_bar(app) is .Some(next) && next.recent != 0 {
+                app.motion.recent = .Some(RecentSlide {
+                    started: app.motion.now, tab: current_tab(app.shell), document: app.docs[app.active].id,
+                    count: if bar.recent == 2 && next.recent == 2 { 2 } else { 1 }
+                })
+            }
+        }
+    }
+    ok
+}
+
+priv fn format_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if e.op == 21 && app.shell.format.pressed.is_some() {
+        let _ = track_controls(mut app, e.x, e.y, true)
+        return .Some(true)
+    }
+    if e.op == 22 {
+        let .Some(pressed) = std.mem.replace(mut app.shell.format.pressed, .None) else { return .None }
+        let .Some(bar) = format_bar(app) else { return .Some(true) }
+        let f = format_frame(app, bar)
+        let .Some(current) = button_at(f, e.x, e.y) else { return .Some(true) }
+        if !release_inside(pressed, current) { return .Some(true) }
+        return .Some(format_action(mut app, current))
+    }
+    if e.op != 20 { return .None }
+    let .Some(bar) = format_bar(app) else { return .None }
+    let menu = app.shell.format.rows && within(format_menu_rect(bar, app.bounds), e.x, e.y)
+    if !menu && !within(bar.rect, e.x, e.y) {
+        app.shell.format.rows = false
+        app.shell.format.anchor = .None
+        return .None
+    }
+    let f = format_frame(app, bar)
+    app.shell.format.pressed = button_at(f, e.x, e.y)
+    .Some(true)
+}
+
+priv fn format_hit(app: Editor, x: f64, y: f64) -> Option<Part> {
+    let .Some(bar) = format_bar(app) else { return .None }
+    if !within(bar.rect, x, y) && !(app.shell.format.rows && within(format_menu_rect(bar, app.bounds), x, y)) {
+        return .None
+    }
+    button_at(format_frame(app, bar), x, y)
+}
+
+priv fn interactive_frame(app: Editor) -> ShellFrame {
+    let f = shell_frame(app.shell, app.width, app.height)
+    if format_bar(app) is .Some(bar) {
+        let tools = format_frame(app, bar)
+        for p in tools.parts { f.parts.push(p.clone()) }
+    }
+    f
+}

@@ -1,0 +1,104 @@
+namespace outline
+
+priv fn selection_fixture() -> Editor {
+    let app = empty_editor()
+    let input = field_input("사용성 조사")
+    let line = input.base.lines[0]
+    app.docs.push(Buffer { id: 2, input })
+    app.active = 1
+    app.ready = true
+    app.writable = true
+    app.focused = true
+    app.bounds = area(0.0, 68.0, 768.0, 593.0)
+    app.layout.length = 6
+    app.layout.lines.push(Fragment {
+        text: "사용성 조사", range: Span { start: 0, len: 6 }, x: 75.0, y: 306.0, row: line,
+        first: true, hard_break: false, size: 18.0, h: 30.0, baseline: 22.0, runs: [],
+        positions: [0.0, 18.0, 36.0, 54.0, 59.0, 77.0, 95.0], stops: [0, 1, 2, 3, 4, 5, 6]
+    })
+    app
+}
+
+test "selection toolbar places inline actions above Korean text, with the row toggle at the trailing edge" {
+    let app = selection_fixture()
+    let .Some(bar) = format_bar(app) else { assert false; return }
+    assert bar.rect.x == 78.0 && bar.rect.y == 317.0 && bar.rect.w == 294.0 && bar.rect.h == 44.0
+    let f = format_frame(app, bar)
+    assert f.parts.len() == 7 && f.parts[6].op == 285
+    assert f.parts[4].op == 148 && f.parts[5].op == 150
+    for draw in f.draws { assert draw.floating }
+    let .Some(bold) = format_hit(app, 100.0, 339.0) else { assert false; return }
+    assert bold.op == 45 && bold.a == 1 && !bold.selected
+    assert inline_command(mut app.docs[1].input, bold.a, "")
+    let .Some(active) = format_hit(app, 100.0, 339.0) else { assert false; return }
+    assert active.selected && app.docs[1].input.saved.selection.span.len == 6
+    app.shell.format.rows = true
+    let menu = format_frame(app, bar)
+    assert menu.parts.len() == 19 && menu.parts[7].selected && menu.parts[9].a == 11
+    assert !menu.parts[9].enabled
+}
+
+test "selection toolbar stays inside a narrow pane and yields to editing, overlays and dragging" {
+    let app = selection_fixture()
+    app.bounds.w = 260.0
+    app.scroll = 300.0
+    let .Some(bar) = format_bar(app) else { assert false; return }
+    assert bar.rect.x >= 6.0 && bar.rect.x + bar.rect.w <= 254.0 && bar.rect.y > 100.0
+    app.shell.account_menu = 1
+    assert format_bar(app).is_none()
+    app.shell.account_menu = 0
+    app.shell.sidebar = 11
+    assert format_bar(app).is_none()
+    app.shell.sidebar = 1
+    app.shell.field = 112
+    assert format_bar(app).is_none()
+    app.shell.field = 0
+    app.dragging = true
+    assert format_bar(app).is_none()
+    app.dragging = false
+    app.docs[1].input.saved.selection.span = caret_at(1)
+    assert format_bar(app).is_none()
+}
+
+test "selection toolbar edits a web address in place, validates the target and keeps Korean selection" {
+    let app = selection_fixture()
+    app.shell = shell_fixture()
+    begin_link(mut app, "")
+    start_prompt(mut app.shell, 148, 2, "링크", "")
+    assert editing_link(app.shell)
+    let frame = shell_frame(app.shell, 1000.0, 690.0)
+    let .Some(input) = frame.field else { assert false; return }
+    assert input.y == 327.0 && frame.panes[0].rect.y == 68.0
+    assert frame.parts.len() == 2 && frame.parts[0].op == 114 && frame.parts[1].op == 128
+    app.docs[0].input = field_input("주소 아님")
+    assert !confirm_link(mut app, false) && editing_link(app.shell)
+    app.docs[0].input = field_input("https://example.org/")
+    assert confirm_link(mut app, false) && !editing_link(app.shell)
+    assert app.docs[1].input.saved.selection.span.len == 6
+    assert link_at(app.docs[1].input, 1) == "https://example.org/"
+}
+
+test "a recent style slides within its strip for 160ms while hit testing stays fixed" {
+    let app = selection_fixture()
+    app.shell.format.recent = [1, 2]
+    let .Some(bar) = format_bar(app) else { assert false; return }
+    assert bar.recent == 2
+    let rest = format_frame(app, bar)
+    advance_motion(mut app, 1000, true)
+    app.motion.recent = .Some(RecentSlide { started: 1000, document: 2, tab: 0, count: 2 })
+    advance_motion(mut app, 1080, true)
+    let moving = format_frame(app, bar)
+    assert moving.parts.len() == rest.parts.len() && moving.draws.len() == rest.draws.len()
+    let clipped = 0u64
+    for i in 0..rest.draws.len() {
+        let dx = rest.draws[i].rect.x - moving.draws[i].rect.x
+        if dx == 0.0 { continue }
+        assert dx > 0.0 && dx < bar.side
+        assert moving.draws[i].clip is .Some(r) && r.w == 2.0 * bar.side
+        clipped += 1
+    }
+    assert clipped >= 2
+    for i in 0..rest.parts.len() { assert moving.parts[i].x == rest.parts[i].x }
+    advance_motion(mut app, 1160, true)
+    assert !motion_active(app.motion)
+}

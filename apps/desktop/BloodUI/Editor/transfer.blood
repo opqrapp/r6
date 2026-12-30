@@ -1,0 +1,58 @@
+namespace outline
+
+// Transfer styles by the exact replaced span. Repeated syllables make a
+// text-diff guess ambiguous. New text inside a styled run inherits its style.
+priv fn transfer_runs(s: Input, target: Span, page: Page, inserted_end: u64) -> Map<u64, Vec<Run>> {
+    let result = s.saved.runs.clone()
+    if result.is_empty() { return result }
+    let begin = line_at(s.base, target.start)
+    let end = line_at(s.base, target.start + target.len)
+    let left = s.base.lines[begin]
+    let right = s.base.lines[end]
+    let head = target.start - left.start
+    let tail = target.start + target.len - right.start
+    let first = s.saved.runs.lookup(left.id) ?? []
+    let last = s.saved.runs.lookup(right.id) ?? []
+    for i in begin..=end { let _ = result.remove(s.base.lines[i].id) }
+    let prefix = Vec.new<Run>()
+    copy_runs(mut prefix, first, 0, head, 0)
+    let destination = line_at(page, inserted_end)
+    let row = page.lines[destination]
+    let at = inserted_end - row.start
+    if begin == end && row.id == left.id && at > head {
+        for run in first {
+            if run.start < head && tail < run.start + run.len {
+                append_run(mut prefix, head, at, run.marks, run.href)
+            }
+        }
+    }
+    set_runs(mut result, left.id, move prefix)
+    if last.is_empty() { return result }
+    // Joining a code block with prose can leave part of its suffix on the
+    // following row. A code separator still consumes exactly one UTF-16 unit.
+    let source = tail
+    let length = units(s.saved.tree.rows[right.index].text)
+    for i in destination..page.lines.len() {
+        if source >= length { break }
+        let target_row = page.lines[i]
+        let local = if i == destination { at } else { 0 }
+        let limit = if i + 1 < page.lines.len() { page.lines[i + 1].start - 1 } else { units(page.text) }
+        let copied = std.num.min(length - source, limit - target_row.start - local)
+        let values = result.remove(target_row.id) ?? []
+        copy_runs(mut values, last, source, source + copied, local)
+        set_runs(mut result, target_row.id, move values)
+        source += copied + 1
+    }
+    result
+}
+
+priv fn record_replacement(mut s: Input, move tree: Tree, move page: Page, cursor: Span,
+                           target: Span, inserted_end: u64) {
+    let runs = transfer_runs(s, target, page, inserted_end)
+    let next = Snapshot {
+        tree, hide_completed: s.saved.hide_completed, waiting_rows: s.saved.waiting_rows.clone(),
+        folded: s.saved.folded.clone(), selection: Selection { span: cursor },
+        runs, focus: s.saved.focus
+    }
+    record_snapshot(mut s, move next, move page)
+}

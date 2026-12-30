@@ -1,0 +1,203 @@
+namespace outline
+
+// A clip has its own row IDs. Neither document identifiers nor the private
+// attachment table belong on the pasteboard. The plain flavor uses the same names.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct OutlineClip { version: u64, rows: bool, document: str, folded: Vec<u64> = [] }
+
+priv fn copy_captions(doc: Buffer) -> Map<u64, InlineLabel> {
+    let table = Map.new<u64, InlineLabel>()
+    for token in doc.tokens {
+        let title = std.text.replace(normalize(token.name), "\n", " ")
+        if title.is_empty() || has_tokens(title) { title = "첨부" }
+        table.insert(token.scalar, InlineLabel { at: 0, scalar: token.scalar, kind: token.kind, title })
+    }
+    table
+}
+
+priv fn copy_row(mut clip: Input, source: Snapshot, i: u64, depth: u64, range: Span,
+                 captions: Map<u64, InlineLabel>) {
+    let original: view Row = source.tree.rows[i]
+    let text = substring(original.text, range)
+    let labels = row_labels(text, captions)
+    let expanded = expand_labels(text, labels, 0, range.len)
+    let body = if labels.is_empty() { text.clone() } else { expanded.text.clone() }
+    if has_tokens(body) {
+        let safe = ""
+        for c in body.chars() {
+            if c >= 0xe000 && c <= 0xf8ff { safe.push("\u{fffc}") }
+            else { safe.push_char(c) }
+        }
+        body = move safe
+    }
+    let id = clip.saved.tree.next_id
+    let runs = Vec.new<Run>()
+    if source.runs.lookup(original.id) is .Some(values) {
+        copy_runs(mut runs, values, range.start, range.start + range.len, 0)
+    }
+    expand_runs(mut runs, expanded)
+    set_runs(mut clip.saved.runs, id, move runs)
+    clip.saved.tree.rows.push(Row {
+        id, depth, text: body, style: original.style, language: original.language.clone()
+    })
+    if source.folded.contains(original.id) { clip.saved.folded.push(id) }
+    clip.saved.tree.next_id += 1
+}
+
+priv fn copied_input(doc: Buffer, rows: bool) -> Option<Input> {
+    let s: view Input = doc.input
+    let selected = s.saved.selection.span
+    if s.base.filtered_empty || s.mark.is_some() || s.base.lines.is_empty() || (!rows && selected.len == 0) { return .None }
+    let (lo, hi) = selected_lines(s)
+    let clip = blank_input()
+    let captions = copy_captions(doc)
+    if rows && branch_mode(s) {
+        for group in branch_groups(s) {
+            let depth = s.saved.tree.rows[group.start].depth
+            for i in hidden_safe_copy(s, group.start, group.stop) {
+                let range = Span { start: 0, len: units(s.saved.tree.rows[i].text) }
+                copy_row(mut clip, s.saved, i, s.saved.tree.rows[i].depth - depth, range, captions)
+            }
+        }
+        return if clip.saved.tree.rows.is_empty() { .None } else { .Some(move clip) }
+    }
+    let base = s.saved.tree.rows[s.base.lines[lo].index].depth
+    let last = if rows { hi } else { line_at(s.base, selected.start + selected.len) }
+    for line in lo..=last {
+        let visible = s.base.lines[line]
+        let stop = if rows && visible.folded { after(s.saved.tree.rows, visible.index) }
+                   else { visible.index + 1 }
+        for i in hidden_safe_copy(s, visible.index, stop) {
+            let depth = s.saved.tree.rows[i].depth
+            base = std.num.min(base, depth)
+            let range = if rows { Span { start: 0, len: units(s.saved.tree.rows[i].text) } }
+                        else { selection_in_row(s, visible) }
+            copy_row(mut clip, s.saved, i, depth - base, range, captions)
+        }
+    }
+    .Some(move clip)
+}
+
+priv fn plain_rows(doc: Buffer) -> str {
+    let .Some(clip) = copied_input(doc, true) else { return "" }
+    let out = ""
+    for row in clip.saved.tree.rows {
+        if row.id > 1 { out.push("\n") }
+        for _ in 0..row.depth { out.push("\t") }
+        out.push(std.text.replace(row.text, "\u{2028}", "\n"))
+    }
+    out
+}
+
+priv fn rich_clipboard(doc: Buffer, rows: bool) -> str {
+    let .Some(clip) = copied_input(doc, rows) else { return "" }
+    let data = document_data(clip)
+    if data.is_empty() || has_tokens(data) { return "" }
+    std.json.encode(OutlineClip { version: 1, rows, document: data, folded: clip.saved.folded.clone() })
+}
+
+// Insert an explicit row copy after the current branch. Reuse an empty leaf
+// when available so pasting into a new document does not add an empty sibling.
+priv fn paste_paragraphs(mut s: Input, clip: Input) -> bool {
+    let line = s.base.lines[line_at(s.base, s.saved.selection.span.start)]
+    let index = line.index
+    let before = branch_mode(s)
+    if before {
+        let groups = branch_groups(s)
+        if groups.is_empty() { return false }
+        index = groups[0].start
+    }
+    let root = s.saved.tree.rows[index].id == s.saved.focus
+    let reuse = !before && !root && !line.parent && s.saved.tree.rows[index].text.is_empty() &&
+                s.saved.tree.rows[index].style == 0 && s.saved.selection.span.len == 0
+    let start = if root { index + 1 } else if before { index } else { after(s.saved.tree.rows, index) }
+    let depth = s.saved.tree.rows[index].depth + flag(root)
+    let n = clip.saved.tree.rows.len()
+    if n == 0 || n - flag(reuse) > u64.MAX - s.saved.tree.next_id { return false }
+    let next = s.saved.clone()
+    let size = next.tree.rows.len()
+    let first = if reuse { line.id } else { next.tree.next_id }
+    if root { let _ = unfold(mut next.folded, line.id) }
+    for i in 0..n {
+        let row = clip.saved.tree.rows[i].clone()
+        let source = row.id
+        let id = if i == 0 { first } else { next.tree.next_id }
+        row.id = id
+        row.depth += depth
+        if i == 0 && reuse { next.tree.rows[index] = move row }
+        else {
+            next.tree.next_id += 1
+            next.tree.rows.push(move row)
+        }
+        if before && clip.saved.folded.contains(source) { next.folded.push(id) }
+        if clip.saved.runs.lookup(source) is .Some(runs) { next.runs.insert(id, runs.clone()) }
+    }
+    if size < next.tree.rows.len() && start < size {
+        let last = next.tree.rows.len()
+        rotate(mut next.tree.rows, start, size, last)
+    }
+    if !publish_row(mut s, move next, first, false) { return false }
+    if before { s.branches = BranchSelection { anchor: first, end: first, ids: [first] } }
+    true
+}
+
+// Ordinary selection paste preserves the surrounding paragraph. Replace only
+// the incoming span's formatting, leaving the unselected prefix/suffix intact.
+priv fn paste_fragment(mut s: Input, clip: Input) -> bool {
+    let target = s.saved.selection.span
+    let first = s.base.lines[line_at(s.base, target.start)]
+    if target.len == 0 && !first.parent && s.saved.tree.rows[first.index].text.is_empty() &&
+       s.saved.tree.rows[first.index].style == 0 && first.id != s.saved.focus {
+        return paste_paragraphs(mut s, clip)
+    }
+    if !editable(mut s, target) { return true }
+    let page = preview(s.base, target, clip.base.text)
+    let reused = reused_rows(s.base, target)
+    let version = s.version
+    if !commit(mut s, target, clip.base.text, page, caret_at(target.start + units(clip.base.text))) {
+        return false
+    }
+    if s.version == version { return true }
+    for source in clip.base.lines {
+        let .Some(runs) = clip.saved.runs.lookup(source.id) else { continue }
+        let at = target.start + source.start
+        let .Some(pos) = mapped_position(s.base, page, s.saved.tree, at, reused) else { continue }
+        let line = s.base.lines[line_at(s.base, pos)]
+        if s.saved.tree.rows[line.index].style == CODE_STYLE { continue }
+        let offset = pos - line.start
+        let length = units(clip.saved.tree.rows[source.index].text)
+        if offset + length > units(s.saved.tree.rows[line.index].text) { continue }
+        let prior = s.saved.runs.remove(line.id) ?? []
+        let next = Vec.new<Run>()
+        copy_runs(mut next, prior, 0, offset, 0)
+        copy_runs(mut next, runs, 0, length, offset)
+        copy_runs(mut next, prior, offset + length, u64.MAX, offset + length)
+        set_runs(mut s.saved.runs, line.id, move next)
+    }
+    true
+}
+
+priv fn paste_clipboard(mut s: Input, text: str) -> bool {
+    let .Ok(clip) = try std.json.decode<OutlineClip>(text) else { return false }
+    if clip.version != 1 { return false }
+    let .Some(input) = document_input(clip.document) else { return false }
+    if has_tokens(input.base.text) { return false }
+    if clip.rows || branch_mode(s) {
+        if clip.folded.len() > input.saved.tree.rows.len() { return false }
+        for id in clip.folded {
+            if row_index(input.saved.tree, id).is_some() { input.saved.folded.push(id) }
+        }
+        return paste_paragraphs(mut s, input)
+    }
+    paste_fragment(mut s, input)
+}
+
+priv fn paste_plain_rows(mut s: Input, text: str) -> bool {
+    if text.is_empty() || has_tokens(text) { return false }
+    let clip = blank_input()
+    clip.saved.tree.rows.push(Row { id: 1, depth: 0, text: "" })
+    clip.saved.tree.next_id = 2
+    if edit(mut clip.saved.tree, 16, 0, 0, normalize(text)) == 0 { return false }
+    paste_paragraphs(mut s, clip)
+}

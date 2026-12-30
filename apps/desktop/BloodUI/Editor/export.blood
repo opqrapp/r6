@@ -1,0 +1,43 @@
+namespace outline
+
+// A standalone .r6 has no workspace symbol table. Restore escaped user
+// characters verbatim, but replace actual references with full captions.
+priv fn export_captions(tokens: Vec<Token>) -> Option<Map<u64, InlineLabel>> {
+    let table = Map.new<u64, InlineLabel>()
+    for token in tokens {
+        let scalar = token.scalar
+        if scalar < 0xe000 || scalar > 0xf8ff || table.contains(scalar) { return .None }
+        let title = token.name.clone()
+        if token.kind == 4 {
+            if units(title) != 1 || !has_tokens(title) { return .None }
+        } else {
+            if token.kind < 1 || token.kind > 3 { return .None }
+            title = std.text.replace(normalize(title), "\n", " ")
+            if title.is_empty() || has_tokens(title) || !valid_text(title, 0) { return .None }
+        }
+        table.insert(scalar, InlineLabel { at: 0, scalar, kind: token.kind, title })
+    }
+    .Some(move table)
+}
+
+priv fn export_document(doc: Buffer) -> str {
+    if !doc.input.ready || doc.input.mark.is_some() { return "" }
+    let .Some(captions) = export_captions(doc.tokens) else { return "" }
+    let result = blank_input()
+    result.saved.tree = doc.input.saved.tree.clone()
+    result.saved.runs = doc.input.saved.runs.clone()
+    for row in mut result.saved.tree.rows {
+        if !has_tokens(row.text) { continue }
+        for c in row.text.chars() {
+            if c >= 0xe000 && c <= 0xf8ff && !captions.contains(c.to_u64()) { return "" }
+        }
+        let labels = row_labels(row.text, captions)
+        let expanded = expand_labels(row.text, labels, 0, units(row.text))
+        if result.saved.runs.remove(row.id) is .Some(runs) {
+            expand_runs(mut runs, expanded)
+            result.saved.runs.insert(row.id, move runs)
+        }
+        row.text = std.mem.take(mut expanded.text)
+    }
+    document_data(result)
+}

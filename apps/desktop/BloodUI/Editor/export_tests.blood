@@ -1,0 +1,46 @@
+namespace outline
+
+test "standalone export expands every reference, even in hidden rows, without changing the source" {
+    let doc = Buffer {
+        id: 22, input: ready_input("가\u{e000}끝🌱"),
+        tokens: [
+            Token { scalar: 0xe000, kind: 1, name: "문서🍏", target: 987654321 },
+            Token { scalar: 0xe001, kind: 2, name: "파일.pdf", target: 123456789 },
+            Token { scalar: 0xe002, kind: 3, name: "그림\n원본.png", target: 0 }
+        ]
+    }
+    assert select_input(mut doc.input, Span { start: 2, len: 3 })
+    assert edit_command(mut doc.input, 45, 1, 0, "")
+    assert edit_command(mut doc.input, 45, 16, 0, "https://example.org")
+    doc.input.saved.tree.rows.push(Row {
+        id: 38, depth: 1, text: code_lines("\u{e001}\n\n\u{e002}"), style: CODE_STYLE, language: "swift"
+    })
+    doc.input.saved.tree.next_id = 39
+    doc.input.saved.folded = [1]
+    doc.input.base = project(doc.input.saved.tree, doc.input.saved.folded)
+    let before = document_data(doc.input)
+    let data = export_document(doc)
+    assert !has_tokens(data) && !data.contains("987654321") && !data.contains("123456789")
+    let .Some(copy) = document_input(data) else { assert false; return }
+    assert copy.base.text == "가문서🍏끝🌱\n파일.pdf\n\n그림 원본.png"
+    assert copy.saved.tree.rows[1].depth == 1 && copy.saved.tree.rows[1].id == 38
+    assert copy.saved.tree.rows[1].language == "swift"
+    let .Some(runs) = copy.saved.runs.lookup(1) else { assert false; return }
+    assert runs.len() == 1 && runs[0].start == 5 && runs[0].len == 3
+    assert runs[0].marks == 1 && runs[0].href == "https://example.org"
+    assert document_data(doc.input) == before && doc.input.saved.folded == [1]
+}
+
+test "export restores literal private characters once and refuses unresolved workspace symbols" {
+    let doc = Buffer { id: 3, input: ready_input("\u{e001}\u{e000}") }
+    assert export_document(doc).is_empty()
+    doc.tokens.push(Token { scalar: 0xe001, kind: 4, name: "\u{e000}", target: 0 })
+    assert export_document(doc).is_empty()
+    doc.tokens.push(Token { scalar: 0xe000, kind: 1, name: "참조", target: 42 })
+    let .Some(copy) = document_input(export_document(doc)) else { assert false; return }
+    assert copy.base.text == "\u{e000}참조"
+    assert mark_input(mut doc.input, "간", caret_at(1), caret_at(0))
+    assert export_document(doc).is_empty()
+    let plain = Buffer { id: 4, input: ready_input("그대로") }
+    assert export_document(plain) == document_data(plain.input)
+}

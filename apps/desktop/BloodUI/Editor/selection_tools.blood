@@ -1,0 +1,189 @@
+namespace outline
+
+priv struct FormatState {
+    rows: bool = false
+    recent: Vec<u64> = []
+    pressed: Option<Part> = .None
+    anchor: Option<Box> = .None
+    link: Option<LinkAnchor> = .None
+}
+
+@derive(Copy)
+priv struct FormatBar {
+    rect: Box
+    side: f64
+    divider: f64
+    recent: u64
+    comment: bool
+}
+
+@derive(Copy)
+priv struct SelectionStyle {
+    row: u64
+    all: u64 = 31
+    any: u64 = 0
+    inline: bool = true
+    multiline: bool = false
+    can_code: bool = true
+}
+
+// An unstyled gap makes a button mixed even when every explicit run is bold.
+priv fn selection_style(s: Input) -> Option<SelectionStyle> {
+    let (first, last) = selected_lines(s)
+    let style = SelectionStyle { row: s.saved.tree.rows[s.base.lines[first].index].style }
+    let text = false
+    for i in first..=last {
+        let line = s.base.lines[i]
+        let row: view Row = s.saved.tree.rows[line.index]
+        if row.style != style.row { style.row = u64.MAX }
+        if row.style == CODE_STYLE {
+            style.inline = false
+            if row.text.contains("\u{2028}") { style.multiline = true }
+        }
+        if s.saved.runs.contains(line.id) { style.can_code = false }
+        let span = selection_in_row(s, line)
+        if span.len == 0 { continue }
+        text = true
+        if has_tokens(substring(row.text, span)) { style.inline = false }
+        let covered = 0u64
+        for run in s.saved.runs.lookup(line.id) ?? [] {
+            let left = std.num.max(span.start, run.start)
+            let right = std.num.min(span.start + span.len, run.start + run.len)
+            if left >= right { continue }
+            let flags = (run.marks & 15) | if run.href.is_empty() { 0 } else { 16 }
+            style.all = style.all & flags
+            style.any = style.any | flags
+            covered += right - left
+        }
+        if covered != span.len { style.all = 0 }
+    }
+    if text { .Some(style) } else { .None }
+}
+
+priv fn format_bar(app: Editor) -> Option<FormatBar> {
+    if app.active == 0 || !app.writable || !app.focused || app.dragging || app.row_drag.is_some() ||
+       app.layout.lines.is_empty() || app.shell.field != 0 || app.shell.gallery.active ||
+       app.shell.menu.mode != 0 || app.shell.account_menu != 0 || app.shell.attachment_form.is_some() || overlay_mode(app.shell) { return .None }
+    let s: view Input = app.docs[app.active].input
+    let span = s.saved.selection.span
+    if span.len == 0 || s.mark.is_some() || branch_mode(s) || s.base.filtered_empty ||
+       span.start + span.len > app.layout.length { return .None }
+    if image_tools(app) is .Some(image) && image.selected { return .None }
+    let bounds = app.bounds
+    if bounds.w < 180.0 || bounds.h < 44.0 { return .None }
+    let (first, _) = first_rect(app.layout, span, span.start)
+    let dy = bounds.y - app.scroll
+    let top = dy + first.y
+    let last = caret_box(app.layout, span.start + span.len - 1)
+    let bottom = dy + last.y + last.h
+    if top >= bounds.y + bounds.h || top + first.h <= bounds.y { return .None }
+    let comment = !app.shell.file
+    let separators = if comment { 2.0 } else { 1.0 }
+    let required = if comment { 6.0 } else { 5.0 }
+    let room = bounds.w - 12.0 - 56.0
+    let capacity = std.f64.max(0.0, std.f64.floor((room - separators * 3.0) / 32.0) - required)
+    let recent = std.num.min(app.shell.format.recent.len(), capacity.to_u64())
+    let count = required + recent.to_f64()
+    let divider = std.f64.clamp(std.f64.floor((room - count * 32.0) / separators), 3.0, 11.0)
+    let side = std.f64.min(36.0, std.f64.floor((room - separators * divider) / count))
+    let width = 56.0 + separators * divider + count * side
+    let maximum = std.f64.min(std.f64.floor(bounds.w - 12.0), 56.0 + separators * 11.0 + (required + 2.0) * 36.0)
+    let above = top - bounds.y
+    let below = bounds.y + bounds.h - bottom
+    if std.f64.max(above, below) < 48.0 { below = bounds.y + bounds.h - top - first.h }
+    let before = above >= below || above >= std.f64.max(48.0, bounds.h / 3.0)
+    let gap = std.f64.clamp((if before { above } else { below }) - 44.0, 4.0, 13.0)
+    let y = if before { top - gap - 44.0 } else { bounds.y + bounds.h - below + gap }
+    let right = std.f64.floor(bounds.x + first.x + (first.w + width) * 0.5 + 0.5)
+    if app.shell.format.anchor is .Some(pin) { right = pin.x + pin.w; y = pin.y }
+    right = std.f64.clamp(right, bounds.x + 6.0 + maximum, bounds.x + bounds.w - 6.0)
+    y = std.f64.clamp(std.f64.floor(y + 0.5), bounds.y, bounds.y + bounds.h - 44.0)
+    .Some(FormatBar { rect: area(right - width, y, width, 44.0), side, divider, recent, comment })
+}
+
+priv fn format_tool(mut f: ShellFrame, hit: Hit, icon: str, label: str, size: f64, on: bool, mixed: bool, enabled: bool) {
+    let r = hit.rect
+    let hover = enabled && over_control(f, r)
+    let color = if !enabled { MUTED } else if on { ACCENT } else { INK }
+    if on || hover {
+        let alpha = if on && hover { 0.30 } else if on || f.pointer.down { 0.23 } else { 0.14 }
+        f.draws.push(Draw { rect: inset_box(r, 2.0), radius: 6.0, color, opacity: alpha })
+    }
+    if hit.op == 285 {
+        format_rows_icon(mut f, r, on, color)
+    } else if icon.is_empty() {
+        caption(mut f, r, "H${hit.a}", 13.0, color, true, true)
+    } else { symbol(mut f, r, icon, size, color) }
+    if mixed { fill_shell(mut f, area(r.x + r.w * 0.5 - 5.0, r.y + r.h - 6.0, 10.0, 2.0), color, 1.0) }
+    part(mut f, hit, label, if hit.op == 45 { SWITCH } else { BUTTON }, on, enabled)
+}
+
+// Match the editor's capital T and paragraph strokes, including the
+// first baseline which is shorter to make room for the letter.
+priv fn format_rows_icon(mut f: ShellFrame, r: Box, expanded: bool, color: u64) {
+    let x = r.x + 9.0
+    let y = r.y + 9.0
+    fill_shell(mut f, area(x + 0.25, y + 2.25, 9.5, 1.5), color, 0.75)
+    fill_shell(mut f, area(x + 0.25, y + 2.25, 1.5, 3.5), color, 0.75)
+    fill_shell(mut f, area(x + 8.25, y + 2.25, 1.5, 3.5), color, 0.75)
+    fill_shell(mut f, area(x + 4.25, y + 3.0, 1.5, 8.0), color, 0.75)
+    fill_shell(mut f, area(x + 2.25, y + 10.25, 5.5, 1.5), color, 0.75)
+    for i in 0..3 {
+        fill_shell(mut f, area(x + 11.25, y + 2.25 + i.to_f64() * 4.0, 6.5, 1.5), color, 0.75)
+    }
+    fill_shell(mut f, area(x + 0.25, y + 14.25, 17.5, 1.5), color, 0.75)
+    let icon = if expanded { "chevron.up" } else { "chevron.down" }
+    symbol(mut f, area(x + 20.0, y, 11.0, 18.0), icon, 11.0, color)
+}
+
+priv fn format_divider(mut f: ShellFrame, x: f64, bar: FormatBar) {
+    let rect = area(x + std.f64.floor((bar.divider - 1.0) * 0.5), bar.rect.y + 11.0, 1.0, 22.0)
+    f.draws.push(Draw { rect, color: INK, opacity: 0.15 })
+}
+
+priv fn format_frame(app: Editor, bar: FormatBar) -> ShellFrame {
+    let f = ShellFrame { group: 90, pointer: app.shell.pointer.clone() }
+    let .Some(state) = selection_style(app.docs[app.active].input) else { return f }
+    let r = bar.rect
+    popover_surface(mut f, r, 14.0)
+    fill_shell(mut f, inset_box(r, 0.5), MATERIAL_POPUP, 13.5)
+    let names = ["굵게", "기울임", "취소선", "인라인 코드", "링크"]
+    let icons = ["bold", "italic", "strikethrough", "chevron.left.forwardslash.chevron.right", "link"]
+    let sizes = [13.0f64, 12.0, 15.0, 23.0, 17.0]
+    let bits = [1u64, 2, 4, 8, 16]
+    let x = r.x + 4.0
+    let y = r.y + (44.0 - bar.side) * 0.5
+    for i in 0..5 {
+        let bit = bits[i]
+        let rect = area(x, y, bar.side, bar.side)
+        let hit = if i == 4 { Hit { rect, op: 148 } } else { Hit { rect, op: 45, a: bit } }
+        let on = (state.all & bit) != 0
+        format_tool(mut f, hit, icons[i], names[i], sizes[i], on, !on && (state.any & bit) != 0, state.inline)
+        x += bar.side
+    }
+    if bar.comment {
+        format_divider(mut f, x, bar)
+        x += bar.divider
+        let hit = Hit { rect: area(x, y, bar.side, bar.side), op: 150 }
+        format_tool(mut f, hit, "bubble.left", "댓글 쓰기", 18.0, false, false, true)
+        x += bar.side
+    }
+    format_divider(mut f, x, bar)
+    x += bar.divider
+    let strip = area(x, y, bar.side * bar.recent.to_f64(), bar.side)
+    for i in 0..bar.recent {
+        let rect = area(x, y, bar.side, bar.side)
+        let first = f.draws.len()
+        format_style_button(mut f, state, rect, app.shell.format.recent[i], false)
+        if app.motion.recent is .Some(slide) && i < slide.count {
+            slide_recent(mut f, first, strip, bar.side, slide_age(app.motion.now, slide.started))
+        }
+        x += bar.side
+    }
+    let toggle = Hit { rect: area(x, r.y + 4.0, 48.0, 36.0), op: 285 }
+    format_tool(mut f, toggle, "", "행 서식", 16.0, app.shell.format.rows, false, true)
+    if app.shell.format.rows { format_styles(mut f, state, bar, app.bounds) }
+    show_focus(mut f, app.shell.controls)
+    for draw in mut f.draws { draw.floating = true }
+    f
+}

@@ -1,0 +1,75 @@
+namespace outline
+
+// Boundaries come from the platform language service. The candidate never
+// reaches across the selected outline rows or bisects a UTF-16 scalar.
+priv fn linguistic_selection(s: Input, sentences: bool) -> Span needs { GlyphMeasure } {
+    let range = s.saved.selection.span
+    let (first, last) = selected_lines(s)
+    let start = s.base.lines[first].start
+    let stop = if last + 1 < s.base.lines.len() { s.base.lines[last + 1].start - 1 } else { units(s.base.text) }
+    if stop <= start || range.start + range.len > stop { return range }
+    let text = substring(s.base.text, Span { start, len: stop - start })
+    let result = [0u64, 0u64]
+    if !GlyphMeasure.boundary(std.bytes.of_str(text), range.start - start, range.len,
+                              sentences, mut result) { return range }
+    if result[0] > stop - start || result[1] > stop - start - result[0] { return range }
+    let span = Span { start: start + result[0], len: result[1] }
+    if valid_page_span(s.base, span) { span } else { range }
+}
+
+priv fn enclosing_rows(s: Input, branch: bool, parent: bool) -> Span {
+    let (first, last) = selected_lines(s)
+    let stop = last + 1
+    let rows: view Vec<Row> = s.saved.tree.rows
+    let depth = rows[s.base.lines[first].index].depth
+    if parent {
+        while first > 0 {
+            first -= 1
+            if rows[s.base.lines[first].index].depth < depth { break }
+        }
+        if rows[s.base.lines[first].index].depth >= depth { return Span { start: 0, len: units(s.base.text) } }
+    }
+    if branch {
+        let level = if parent { first } else { last }
+        let limit = rows[s.base.lines[level].index].depth
+        while stop < s.base.lines.len() && rows[s.base.lines[stop].index].depth > limit { stop += 1 }
+    }
+    let end = if stop < s.base.lines.len() { s.base.lines[stop].start } else { units(s.base.text) }
+    let start = s.base.lines[first].start
+    Span { start, len: end - start }
+}
+
+priv fn size_selection(mut s: Input, mode: u64) -> bool needs { GlyphMeasure } {
+    if mode > 4 || s.mark.is_some() || s.base.lines.is_empty() { return false }
+    let previous = s.saved.selection
+    let n = s.expansion.len()
+    if n != 0 && s.expansion[n - 1].span != previous.span { s.expansion.clear() }
+    if mode == 4 {
+        if s.expansion.len() < 2 { return false }
+        let _ = s.expansion.try_pop()
+        s.saved.selection = s.expansion[s.expansion.len() - 1]
+        return true
+    }
+    if mode != 3 {
+        let span = if mode < 2 { linguistic_selection(s, mode == 1) } else { enclosing_rows(s, false, false) }
+        s.expansion.clear()
+        s.branches = BranchSelection {}
+        return select_input(mut s, span)
+    }
+    let next = previous.span
+    if !branch_mode(s) {
+        next = linguistic_selection(s, false)
+        if next == previous.span { next = linguistic_selection(s, true) }
+        if next == previous.span { next = enclosing_rows(s, false, false) }
+    }
+    if next == previous.span { next = enclosing_rows(s, true, false) }
+    if next == previous.span { next = enclosing_rows(s, true, true) }
+    if next.start > previous.span.start || next.len <= previous.span.len ||
+       next.start + next.len < previous.span.start + previous.span.len { return false }
+    if !select_input(mut s, next) { return false }
+    s.branches = BranchSelection {}
+    if s.expansion.is_empty() { s.expansion.push(previous) }
+    if s.expansion.len() >= 256 { let _ = s.expansion.try_remove(0) }
+    s.expansion.push(s.saved.selection)
+    true
+}
