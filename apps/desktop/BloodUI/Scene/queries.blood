@@ -141,11 +141,14 @@ pub fn editor_hit(h: u64, x: f64, y: f64) -> u64 {
 }
 
 @export("hg_rect")
-pub fn editor_rect(h: u64, start: u64, len: u64, mut out: [f64]) -> bool {
+pub fn editor_rect(h: u64, start: u64, len: u64, mut out: [f64]) -> bool needs { GlyphMeasure } {
     if out.len() < 6 { return false }
-    let result = std.hot.try_with_box<Editor, Vec<f64>>(h) { app =>
+    let result = std.hot.try_with_box_mut<Editor, Vec<f64>>(h) { mut app =>
         if !editable_area(app) { return [] }
         let at = active_end(current_selection(app.docs[app.active].input))
+        let through = if start <= app.layout.length { start } else { at }
+        let scroll = app.scroll
+        ensure_layout(mut app, scroll, through)
         let (rect, span) = first_rect(app.layout, Span { start, len }, at)
         [rect.x + origin_x(app), rect.y + app.bounds.y - app.scroll, rect.w, rect.h, span.start.to_f64(), span.len.to_f64()]
     } ?? []
