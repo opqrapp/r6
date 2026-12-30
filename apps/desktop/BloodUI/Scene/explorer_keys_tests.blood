@@ -1,0 +1,160 @@
+namespace outline
+
+test "typed Korean selects visible names across the explorer without opening or editing the active document" {
+    let app = space_drag_fixture()
+    explorer_select(mut app.shell, 0, 0)
+    type_tree_prefix(mut app, "읽")
+    assert app.shell.files.lead == 3 && app.shell.catalog.selected == 2
+    type_tree_prefix(mut app, "을")
+    assert app.shell.files.prefix == "읽을" && app.shell.files.lead == 3
+    app.motion.now = 1200
+    type_tree_prefix(mut app, "읽")
+    assert app.shell.spaceTree.selectedSpace == 12 && app.shell.spaceTree.selectedItems == [3]
+    type_tree_prefix(mut app, "읽")
+    assert app.shell.files.lead == 3 && app.shell.spaceTree.selectedSpace == 0
+    assert app.shell.catalog.selected == 2
+}
+
+priv fn tree_key(op: u64, a: u64, flags: u64) -> Event {
+    Event { op, a, b: flags, c: u64.MAX, d: 0, x: 0.0, y: 0.0 }
+}
+
+test "vertical navigation crosses live and preview workspaces, skipping loading notices in both directions" {
+    let app = space_drag_fixture()
+    let up = tree_key(23, 0, 0)
+    let down = tree_key(23, 1, 0)
+    explorer_select(mut app.shell, 0, 0)
+    assert navigate_tree(mut app, down).is_none()
+    assert app.shell.spaceTree.headerOp == 663 && app.shell.spaceTree.headerID == 8
+    assert explorer_scope(app) == 5
+    assert navigate_tree(mut app, down).is_none()
+    assert app.shell.spaceTree.headerOp == 664 && app.shell.spaceTree.headerID == 11
+    assert navigate_tree(mut app, down).is_none()
+    assert app.shell.files.lead == 1 && explorer_scope(app) == 2
+    explorer_select(mut app.shell, 3, 0)
+    assert navigate_tree(mut app, down).is_none() && app.shell.spaceTree.headerID == 12
+    assert navigate_tree(mut app, down).is_none() && app.shell.spaceTree.lead == 1
+    assert explorer_scope(app) == 4 && app.shell.spaceTree.headerOp == 0
+    assert navigate_tree(mut app, up).is_none() && app.shell.spaceTree.headerID == 12
+    let _ = app.shell.spaceTree.previews.remove(12)
+    assert navigate_tree(mut app, down).is_none() && app.shell.spaceTree.headerID == 9
+    assert navigate_tree(mut app, up).is_none() && app.shell.spaceTree.headerID == 12
+    assert app.shell.catalog.selected == 2
+}
+
+test "left collapses an open row before moving to its parent and right enters only actual children" {
+    let app = space_drag_fixture()
+    let left = tree_key(14, 0, 0)
+    let right = tree_key(14, 1, 0)
+    explorer_select(mut app.shell, 2, 0)
+    assert navigate_tree(mut app, left).is_none() && app.shell.files.lead == 1
+    let .Some(close) = navigate_tree(mut app, left) else { assert false; return }
+    assert close.op == 111 && close.id == 1 && shell_command(mut app.shell, close.op, close.id, 0)
+    assert navigate_tree(mut app, left).is_none() && app.shell.spaceTree.headerID == 11
+    assert navigate_tree(mut app, right).is_none() && app.shell.files.lead == 1
+    let .Some(open) = navigate_tree(mut app, right) else { assert false; return }
+    assert open.op == 111 && shell_command(mut app.shell, open.op, open.id, 0)
+    assert navigate_tree(mut app, right).is_none() && app.shell.files.lead == 2
+    assert navigate_tree(mut app, right).is_none() && app.shell.files.lead == 2
+    preview_select(mut app.shell, 12, 1, 0)
+    let .Some(folder) = navigate_tree(mut app, right) else { assert false; return }
+    assert folder.op == 665 && folder.space == 12 && toggle_space_folder(mut app.shell, folder.space, folder.id)
+    assert navigate_tree(mut app, right).is_none() && app.shell.spaceTree.lead == 2
+    assert navigate_tree(mut app, left).is_none() && app.shell.spaceTree.lead == 1
+    assert toggle_space_folder(mut app.shell, 12, 1)
+    assert navigate_tree(mut app, left).is_none() && app.shell.spaceTree.headerID == 12
+    let _ = app.shell.spaceTree.previews.remove(12)
+    assert navigate_tree(mut app, right).is_none() && app.shell.spaceTree.headerID == 12
+}
+
+test "shift-arrow grows and contracts a visible range without combining duplicate IDs from other spaces" {
+    let app = space_drag_fixture()
+    let extend = tree_key(23, 1, 1)
+    let shrink = tree_key(23, 0, 1)
+    explorer_select(mut app.shell, 2, 0)
+    assert navigate_tree(mut app, extend).is_none() && app.shell.files.items == [2, 4]
+    assert navigate_tree(mut app, shrink).is_none() && app.shell.files.items == [2]
+    assert toggle_space_folder(mut app.shell, 12, 1)
+    preview_select(mut app.shell, 12, 2, 0)
+    assert navigate_tree(mut app, extend).is_none() && app.shell.spaceTree.selectedItems == [2, 4]
+    assert navigate_tree(mut app, extend).is_none() && app.shell.spaceTree.selectedItems == [2, 4, 3]
+    assert navigate_tree(mut app, shrink).is_none() && app.shell.spaceTree.selectedItems == [2, 4]
+    assert app.shell.spaceTree.anchor == 2 && app.shell.spaceTree.lead == 4
+    assert app.shell.files.items.is_empty() && !app.shell.files.focused
+}
+
+test "Return routes folders and attachments while Space only opens documents" {
+    let app = space_drag_fixture()
+    let enter = tree_key(8, 0, 0)
+    let space = tree_key(3, 0, 0)
+    select_space_header(mut app.shell, 663, 8)
+    assert navigate_tree(mut app, space).is_none()
+    let .Some(group) = navigate_tree(mut app, enter) else { assert false; return }
+    assert group.op == 663 && group.id == 8
+    explorer_select(mut app.shell, 4, 0)
+    assert navigate_tree(mut app, space).is_none()
+    let .Some(file) = navigate_tree(mut app, enter) else { assert false; return }
+    assert file.op == 149 && file.id == 4
+    explorer_select(mut app.shell, 2, 0)
+    let .Some(live) = navigate_tree(mut app, space) else { assert false; return }
+    assert live.op == 100 && live.id == 2
+    preview_select(mut app.shell, 12, 3, 0)
+    let .Some(preview) = navigate_tree(mut app, space) else { assert false; return }
+    assert preview.op == 666 && preview.space == 12 && preview.id == 3
+}
+
+test "preview focus consumes clipboard keys without exposing the active text and yields to Korean composition" {
+    let app = space_drag_fixture()
+    preview_select(mut app.shell, 12, 3, 0)
+    assert explorer_scope(app) == 4
+    for flags in [1u64, 8u64] {
+        for key in ["x", "c", "v", "z"] {
+            assert preview_edit_key(mut app.shell, tree_key(35, flags, 0), key) == .Some(true)
+        }
+    }
+    for op in [26u64, 27u64, 28u64, 56u64, 550u64, 551u64, 552u64] {
+        assert preview_edit_key(mut app.shell, tree_key(op, 0, 0), "붙여넣기") == .Some(false)
+    }
+    assert preview_edit_key(mut app.shell, tree_key(553, 0, 0), "") == .Some(true)
+    assert app.shell.spaceTree.selectedItems == [1, 3] && app.shell.files.items.is_empty()
+    assert mark_input(mut app.docs[0].input, "한", caret_at(1), caret_at(u64.MAX))
+    assert explorer_scope(app) == 0
+}
+
+test "a wheel at the bottom reverses immediately after folding or resizing the explorer" {
+    let s = tree_shell_fixture()
+    s.dock_offsets[1] = 80
+    let limit = list_limit(s, 1, area(0.0, 0.0, 220.0, 66.0))
+    assert limit == 5
+    assert scroll_tool_range(mut s, 1, limit, false, 1) && dock_offset(s, 1) == 4
+    assert scroll_tool_range(mut s, 1, limit, true, 20) && dock_offset(s, 1) == 5
+    assert toggle_space_group(mut s, 8)
+    let next = list_limit(s, 1, area(0.0, 0.0, 220.0, 66.0))
+    assert scroll_tool_range(mut s, 1, next, false, 1) && dock_offset(s, 1) == 0
+}
+
+test "preview ellipsis, secondary click and keyboard use the same workspace-scoped menu and drop parent" {
+    let app = space_drag_fixture()
+    app.shell.catalog.spaces[1].canOrganize = true
+    assert toggle_space_folder(mut app.shell, 12, 1)
+    preview_select(mut app.shell, 12, 4, 0)
+    let frame = shell_frame(app.shell, app.width, app.height)
+    let button = tree_row(frame, 682, 4)
+    let x = button.x + 5.0
+    let y = button.y + 5.0
+    let .Some(part) = button_at(frame, x, y) else { assert false; return }
+    assert part.op == 682 && part.a == 4 && part.b == 12 && part.label == "사진.png 작업"
+    let .Some(hit) = shell_hit(frame, x, y) else { assert false; return }
+    let row = space_row_hit(hit)
+    assert row.op == 667 && row.a == 4 && row.b == 12
+    assert focused_tree_menu(mut app) && app.effect == 511
+    assert app.payload == std.json.encode(space_item_menu(app.shell, row))
+    let .Some(drop) = space_drop(app.shell, frame, x, y) else { assert false; return }
+    assert drop.a == 12 && drop.b == 1
+    assert drop.rect.y == tree_row(frame, 665, 1).y + 1.0
+    app.shell.catalog.spaces[1].canOrganize = false
+    preview_select(mut app.shell, 12, 1, 0)
+    let readonly = shell_frame(app.shell, app.width, app.height)
+    for hit in readonly.hits { assert hit.op != 680 }
+    assert !focused_tree_menu(mut app)
+}

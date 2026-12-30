@@ -1,0 +1,222 @@
+namespace outline
+
+// Scrolling must stop at the last full row, even if the saved offset is
+// larger after collapsing a folder or resizing a stacked sidebar.
+priv fn list_limit(s: Shell, mode: u64, r: Box) -> u64 {
+    let total = if mode == 1 { space_tree_count(s) } else { s.pins.len() }
+    let visible = std.f64.floor(r.h / 22.0).to_u64()
+    total - std.num.min(total, visible)
+}
+
+priv fn list_edge(s: Shell, frame: ShellFrame, mode: u64, x: f64, y: f64) -> u64 {
+    let .Some(r) = list_bounds(frame, mode) else { return 0 }
+    if !within(r, x, y) || r.h < 22.0 { return 0 }
+    let band = std.f64.min(20.0, r.h * 0.35)
+    let up = y < r.y + band
+    if !up && y < r.y + r.h - band { return 0 }
+    let limit = list_limit(s, mode, r)
+    let current = std.num.min(dock_offset(s, mode), limit)
+    if up { return flag(current != 0) }
+    if current < limit { 2 } else { 0 }
+}
+
+priv fn list_indicator(mut app: Editor, g: Hit, e: Event) {
+    let mode = app.shell.files.drag.mode
+    // Pane previews only need the split geometry, never the catalog tree.
+    let body = pane_bounds(app.shell, app.width, app.height)
+    let pane = within(body, e.x, e.y) || e.y < body.y
+    let frame = if pane { ShellFrame {} } else { shell_frame(app.shell, app.width, app.height) }
+    let copy = (e.b & 2) != 0 && mode == 1
+    let edge = list_edge(app.shell, frame, mode, e.x, e.y)
+    let target = if mode == 2 { pin_drop(app.shell.pins, frame, g.b, e.x, e.y) }
+                 else { explorer_drop(app.shell, frame, g.a, e.x, e.y, copy) }
+    if mode == 1 && pane {
+        explorer_indicator(mut app, g, e)
+    } else { app.shell.tab_hint = .None }
+    list_feedback(mut app.shell, target, edge, copy, e)
+}
+
+priv fn list_feedback(mut s: Shell, target: Option<Hit>, edge: u64, copy: bool, e: Event) {
+    let hover = 0u64
+    let space = 0u64
+    if s.files.drag.mode == 1 && target is .Some(h) {
+        let dest = if h.op == 670 { h.a } else { s.catalog.activeSpace }
+        if dest != 0 && h.b == 0 && !space_open(s, dest) {
+            hover = u64.MAX
+            space = dest
+        } else if h.b != 0 && !space_folder_open(s, dest, h.b) {
+            hover = h.b
+            space = dest
+        }
+    }
+    if hover != s.files.drag.hover || space != s.files.drag.hover_space {
+        s.files.drag.hover_since = 0
+    }
+    s.files.drag.hover_space = space
+    if edge != s.files.drag.edge { s.files.drag.scrolled = 0 }
+    s.files.drag.hover = hover
+    s.files.drag.edge = edge
+    s.files.drag.target = target
+    s.files.drag.copy = copy
+    s.files.drag.x = e.x
+    s.files.drag.y = e.y
+}
+
+priv fn list_scroll(mut s: Shell, width: f64, height: f64, now: u64) -> bool {
+    let mode = s.files.drag.mode
+    let edge = s.files.drag.edge
+    if edge == 0 { return false }
+    let last = s.files.drag.scrolled
+    if last != 0 && now >= last && now - last < 85 { return false }
+    let .Some(r) = list_bounds(shell_frame(s, width, height), mode) else {
+        s.files.drag.edge = 0
+        return false
+    }
+    let limit = list_limit(s, mode, r)
+    let start = std.num.min(dock_offset(s, mode), limit)
+    if (edge == 1 && start == 0) || (edge == 2 && start == limit) {
+        s.files.drag.edge = 0
+        return false
+    }
+    let next = if edge == 1 { start - 1 } else { start + 1 }
+    if mode == 1 && s.pinned { s.explorer_offset = next }
+    else { s.dock_offsets[mode] = next }
+    s.files.drag.scrolled = now
+    true
+}
+
+priv fn list_unfold(mut s: Shell, now: u64) -> bool {
+    let id = s.files.drag.hover
+    if id == 0 { return false }
+    let since = s.files.drag.hover_since
+    if since == 0 || now < since {
+        s.files.drag.hover_since = now
+        return false
+    }
+    if now - since < 700 { return false }
+    s.files.drag.hover = 0
+    let space = s.files.drag.hover_space
+    if id == u64.MAX {
+        if space_open(s, space) || !toggle_space(mut s, space) { return false }
+        s.files.drag.opened_spaces.push(space)
+        return true
+    }
+    if space != s.catalog.activeSpace {
+        let .Some(h) = s.files.drag.target else { return false }
+        if space_folder_open(s, space, id) || !toggle_space_folder(mut s, space, id) { return false }
+        s.files.drag.opened_folders.push(h)
+        return true
+    }
+    if !s.collapsed.contains(id) { return false }
+    let .Some(index) = entry_index(s.catalog, id) else { return false }
+    if s.catalog.entries[index].kind != 2 { return false }
+    toggle_id(mut s.collapsed, id)
+    s.files.drag.opened.push(id)
+    true
+}
+
+priv fn explorer_drag_event(mut app: Editor, e: Event) -> Option<bool> {
+    let .Some(g) = app.grip else { return .None }
+    if app.shell.files.drag.mode == 0 { return .None }
+    if e.op == 5 || e.op == 20 || e.op == 36 || e.op == 38 || (e.op == 17 && e.a == 0) ||
+       !app.ready || app.locked || app.switching || overlay_mode(app.shell) {
+        clear_list_drag(mut app)
+        if e.op == 5 { return .Some(true) }
+        return .None
+    }
+    if e.op == 21 {
+        if !app.shell.files.drag.active {
+            let dx = e.x - app.shell.files.drag.x
+            let dy = e.y - app.shell.files.drag.y
+            if e.d == 0 && dx * dx + dy * dy < 16.0 { return .Some(true) }
+            app.shell.files.drag.active = true
+        }
+        if e.d != 0 && app.shell.files.drag.mode == 1 {
+            return .Some(receiving_window_drag(mut app, g, e))
+        }
+        clear_receiving_window(mut app)
+        list_indicator(mut app, g, e)
+        return .Some(true)
+    }
+    if e.op != 39 || !app.shell.files.drag.active { return .None }
+    if app.shell.files.drag.destination != u64.MAX {
+        return .Some(receiving_window_drag(mut app, g, e))
+    }
+    let flags = e.b
+    if e.a == 0 {
+        if !list_scroll(mut app.shell, app.width, app.height, e.c) &&
+           !list_unfold(mut app.shell, e.c) { return .Some(false) }
+        flags = if app.shell.files.drag.copy { 2 } else { 0 }
+    }
+    let event = Event { b: flags, x: app.shell.files.drag.x, y: app.shell.files.drag.y, ..e }
+    list_indicator(mut app, g, event)
+    .Some(true)
+}
+
+priv fn list_release(mut app: Editor, g: Hit, e: Event) -> bool needs { Store, GlyphMeasure } {
+    let mode = app.shell.files.drag.mode
+    if !same_list_source(app.shell, g) {
+        clear_list_drag(mut app)
+        app.shell.message = "원본 항목이 바뀌었습니다. 다시 선택해 주세요."
+        return true
+    }
+    if app.shell.files.drag.destination != u64.MAX || (e.d != 0 && mode == 1) {
+        return receiving_window_release(mut app, g, e)
+    }
+    if !app.shell.files.drag.active {
+        clear_list_drag(mut app)
+        if !within(g.rect, e.x, e.y) { return true }
+        if mode == 1 && app.shell.files.focused { explorer_select(mut app.shell, g.a, 0) }
+        if g.op >= 665 && g.op <= 667 { preview_select(mut app.shell, g.b, g.a, 0) }
+        if (g.op == 149 || g.op == 667) && e.a < 2 { return true }
+        if (g.op == 111 || g.op == 665) && e.a >= 2 { return true }
+        if g.op == 666 && e.a >= 2 {
+            let ok = invoke(mut app, g.op, g.a, g.b, "")
+            if ok && app.panel_pending { app.opening_preview = false }
+            return ok
+        }
+        if g.op == 100 { return invoke(mut app, 277, g.a, flag(e.a >= 2), "") }
+        return invoke(mut app, g.op, g.a, g.b, "")
+    }
+    // Re-evaluate both the target and Option at release, before restoring
+    // temporarily opened folders can change the row under the pointer.
+    let previous = app.shell.files.drag.target
+    let stationary = app.shell.files.drag.x == e.x && app.shell.files.drag.y == e.y
+    list_indicator(mut app, g, e)
+    let drop = app.shell.files.drag.target
+    let can_open = g.op == 100 && app.shell.tab_hint.is_some()
+    if drop is .Some(h) {
+        if stationary && previous is .Some(shown) &&
+           (shown.op != h.op || shown.a != h.a || shown.b != h.b) {
+            clear_list_drag(mut app)
+            return true
+        }
+        if h.op == 670 {
+            let data = space_review(app, h)
+            clear_list_drag(mut app)
+            let ok = space_panel(mut app, 253, h.a, data)
+            reflow(mut app)
+            return ok
+        }
+        clear_list_drag(mut app)
+        return invoke(mut app, h.op, h.a, h.b, "")
+    }
+    clear_list_drag(mut app)
+    if can_open && explorer_open_at(mut app, g.a, e) is .Some(ok) { return ok }
+    true
+}
+
+priv fn list_pointer(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    if e.op == 20 {
+        if app.shell.pins.is_empty() || !tool_visible(app.shell, 2) { return .None }
+        let frame = shell_frame(app.shell, app.width, app.height)
+        let hit = shell_hit(frame, e.x, e.y)?
+        if hit.op != 601 && hit.op != 607 { return .None }
+        begin_list_press(mut app, hit, e)
+        return .Some(true)
+    }
+    if e.op != 22 { return .None }
+    let .Some(g) = app.grip else { return .None }
+    if app.shell.files.drag.mode == 0 { return .None }
+    .Some(list_release(mut app, g, e))
+}

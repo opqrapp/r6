@@ -1,0 +1,95 @@
+namespace outline
+
+test "the preview menu shows only actions valid in the owning workspace" {
+    let s = tree_shell_fixture()
+    let hit = Hit { op: 666, a: 2, b: 12, rect: area(0.0, 0.0, 200.0, 22.0) }
+    let doc = space_item_menu(s, hit)
+    assert doc[0].op == 666 && doc[0].b == 12 && doc[0].a == 2
+    assert doc[2].op == 676 && doc[3].op == 677
+    let root = space_item_menu(s, Hit { op: 664, a: 12, b: 0, ..hit })
+    assert root.len() == 5 && root[0].op == 669
+    for i in 1..root.len() { assert root[i].a == 0 && root[i].b == 12 && root[i].op == 670 + i }
+    let file = space_item_menu(s, Hit { op: 667, a: 4, ..hit })
+    assert file[0].op == 667 && file[1].op == 675
+    let readonly = space_item_menu(s, Hit { b: 13, ..hit })
+    assert readonly.len() == 1 && readonly[0].op == 666
+    assert space_item_menu(s, Hit { op: 665, b: 13, ..hit }).is_empty()
+    assert space_item_menu(s, Hit { op: 668, ..hit }).is_empty()
+    assert !valid_space_action(671, 3, 1) && !valid_space_action(675, 2, 2)
+    assert valid_space_action(675, 4, 3) && !valid_space_action(676, 0, 0)
+}
+
+test "a transfer accepts only its own current decision, and cancellation retains selection" {
+    let s = tree_shell_fixture()
+    explorer_select(mut s, 2, 0)
+    explorer_select(mut s, 3, 4)
+    s.sidebar = 10
+    s.rows = [
+        PanelRow { title: "기록 › 2026", detail: "공유 범위가 같아요" },
+        PanelRow { title: "오늘 할 일" },
+        PanelRow { title: "연결 문서 함께 이동", op: 191, a: 101 },
+        PanelRow { title: "2개 이동", detail: "원본이 제거됩니다.", op: 189, a: 102 }
+    ]
+    present_transfer_sheet(mut s)
+    assert overlay_mode(s) && valid_transfer_choice(s, 191, 101) && valid_transfer_choice(s, 189, 102)
+    assert !valid_transfer_choice(s, 188, 102) && !valid_transfer_choice(s, 189, 101)
+    assert !valid_transfer_choice(s, 191, 0) && valid_transfer_choice(s, 114, 0)
+    let frame = shell_frame(s, 1024.0, 648.0)
+    assert frame.entries.is_empty() && frame.tools.is_empty()
+    assert frame.side.is_some() && frame.field.is_none()
+    leave_modal(mut s)
+    assert s.sidebar == 1 && s.files.focused && s.files.items == [2, 3]
+    assert !valid_transfer_choice(s, 189, 102)
+    s.sidebar = 10
+    s.rows = [PanelRow { title: "기록" }, PanelRow { title: "폴더로 이동", op: 191, a: 106 }]
+    present_transfer_sheet(mut s)
+    assert !overlay_mode(s)
+}
+
+test "account and permission changes invalidate earlier preview handles" {
+    let app = space_drag_fixture()
+    let next = app.shell.catalog.spaces.clone()
+    assert same_space_list(app.shell.catalog.spaces, next)
+    next[1].canOrganize = false
+    assert !same_space_list(app.shell.catalog.spaces, next)
+    preview_select(mut app.shell, 12, 3, 0)
+    reset_space_tree(mut app.shell, false)
+    assert !space_tree_focused(app.shell) && preview_order(app.shell, 12).is_empty()
+    assert space_open(app.shell, 12)
+    reset_space_tree(mut app.shell, true)
+    assert !space_open(app.shell, 12)
+}
+
+test "cancelling an inactive source keeps both editor tabs, Korean selection and the source preview" {
+    let app = space_drag_fixture()
+    assert shell_command(mut app.shell, 100, 3, 0)
+    app.docs.push(Buffer { id: 2, input: field_input("원래 탭") })
+    app.docs.push(Buffer { id: 3, input: field_input("가나다라마바사") })
+    app.active = 2
+    app.docs[2].input.saved.selection = Selection { span: Span { start: 2, len: 3 }, anchor: 2 }
+    app.scroll = 115.0
+    app.shell.explorer_offset = 3
+    let tab = app.shell.panes[0].tab
+    preview_select(mut app.shell, 12, 2, 0)
+    preview_select(mut app.shell, 12, 3, 4)
+    app.shell.sidebar = 10
+    app.shell.rows = [
+        PanelRow { title: "개인 › 기본" },
+        PanelRow { title: "원본 A", b: 1 },
+        PanelRow { title: "원본 B", b: 1 },
+        PanelRow { title: "2개 이동", op: 189, a: 178 }
+    ]
+    present_transfer_sheet(mut app.shell)
+    assert valid_transfer_choice(app.shell, 114, 0)
+    leave_modal(mut app.shell)
+    assert app.shell.catalog.activeSpace == 11 && app.shell.catalog.selected == 3
+    assert app.shell.panes[0].tab == tab && tab_count(app.shell) == 2
+    assert app.active == 2 && app.scroll == 115.0 && app.shell.explorer_offset == 3
+    let selection = current_selection(app.docs[2].input)
+    assert selection.anchor == 2 && selection.span.start == 2 && selection.span.len == 3
+    assert app.shell.spaceTree.selectedSpace == 12 && app.shell.spaceTree.selectedItems == [2, 3]
+    assert !invalidate_transfer_preview(mut app.shell, 0)
+    assert !invalidate_transfer_preview(mut app.shell, 11)
+    assert invalidate_transfer_preview(mut app.shell, 12)
+    assert app.shell.spaceTree.selectedItems.is_empty() && app.shell.catalog.selected == 3
+}

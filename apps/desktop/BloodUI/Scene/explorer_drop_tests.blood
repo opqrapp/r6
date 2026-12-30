@@ -1,0 +1,33 @@
+namespace outline
+
+test "explorer drop inserts before the indicated tab and preserves independent views" {
+    let s = shell_fixture()
+    let original = current_tab(s)
+    assert insert_explorer_tab(mut s, 3, 1, original, 4)
+    assert s.panes[0].tabs.len() == 2 && s.panes[0].tabs[0].document == 3
+    assert s.panes[0].tabs[1].id == original && s.panes[0].preview == 0
+    assert insert_explorer_tab(mut s, 3, 1, 0, 4)
+    assert s.panes[0].tabs[0].id != current_tab(s) && s.panes[0].tabs.len() == 3
+    assert !insert_explorer_tab(mut s, 4, 1, 0, 4)
+    assert !insert_explorer_tab(mut s, 1, 1, 0, 4)
+    assert !insert_explorer_tab(mut s, 3, 1, 99, 4)
+    assert tab_count(s) == 3
+}
+
+test "explorer drag uses the same four split zones and preview as a tab" {
+    for edge in 0..4 {
+        let s = shell_fixture()
+        let r = pane_bounds(s, 1300.0, 780.0)
+        let x = if edge == 0 { r.x + r.w - 10.0 } else if edge == 2 { r.x + 10.0 } else { r.x + r.w * 0.5 }
+        let y = if edge == 1 { r.y + r.h - 10.0 } else if edge == 3 { r.y + 42.0 } else { r.y + r.h * 0.5 }
+        let (pane, before, side) = drop_target(s, 1300.0, 780.0, x, y)
+        assert pane == 1 && side == edge
+        let .Some(hint) = tab_indicator(s, 1300.0, 780.0, x, y) else { assert false; return }
+        assert within(hint, x, y)
+        assert insert_explorer_tab(mut s, 3, pane, before, side)
+        let added = if edge < 2 { 1u64 } else { 0u64 }
+        assert s.catalog.selected == 3 && s.panes.len() == 2 && s.panes[1 - added].document == 2
+        assert s.panes[added].document == 3 && tab_count(s) == 2
+        assert s.splits[0].down == (edge % 2 == 1) && (s.splits[0].first == 1) == (edge < 2)
+    }
+}

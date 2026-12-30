@@ -1,0 +1,54 @@
+namespace outline
+
+priv fn explorer_indicator(mut app: Editor, source: Hit, event: Event) {
+    app.shell.tab_hint = .None
+    if source.op != 100 || app.shell.files.drag.sources.len() != 1 || all_tabs(app) >= 128 { return }
+    let hint = tab_indicator(app.shell, app.width, app.height, event.x, event.y)
+    app.shell.tab_hint = hint
+}
+
+// An explorer drag creates a permanent tab, even when the document already
+// has another view. The source pane and its active tab remain in place.
+priv fn insert_explorer_tab(mut s: Shell, doc: u64, pane: u64, before: u64, edge: u64) -> bool {
+    let .Some(i) = pane_index(s, pane) else { return false }
+    let .Some(entry) = entry_index(s.catalog, doc) else { return false }
+    if s.catalog.entries[entry].kind != 1 || s.catalog.entries[entry].parent == u64.MAX ||
+       edge > 4 || tab_count(s) >= 128 || s.next_id == u64.MAX { return false }
+    if edge < 4 && !s.panes[i].tabs.is_empty() {
+        if s.panes.len() >= 64 || s.next_id > u64.MAX - 3 { return false }
+        if !focus_pane(mut s, pane) || !split_pane(mut s, edge) { return false }
+        let .Some(added) = pane_index(s, s.active) else { assert false; return false }
+        s.panes[added].tabs[0].document = doc
+        s.panes[added].document = doc
+        s.catalog.selected = doc
+    } else {
+        let tab = Tab { id: s.next_id, document: doc }
+        if !receive_tab(mut s, tab, pane, before) { return false }
+        s.next_id += 1
+    }
+    if s.closed.contains(doc) { toggle_id(mut s.closed, doc) }
+    s.zoom = false
+    true
+}
+
+priv fn explorer_open_at(mut app: Editor, doc: u64, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    let (pane, before, edge) = drop_target(app.shell, app.width, app.height, e.x, e.y)
+    if pane == 0 { return .None }
+    if all_tabs(app) >= 128 {
+        app.shell.message = "열린 탭을 하나 닫아 주세요."
+        return .Some(false)
+    }
+    if !finish_active(mut app) || !save_all(mut app) || !load_buffer(mut app, doc, false) {
+        return .Some(false)
+    }
+    if !insert_explorer_tab(mut app.shell, doc, pane, before, edge) {
+        collect_documents(mut app)
+        return .Some(false)
+    }
+    blur_field(mut app.shell)
+    collect_documents(mut app)
+    preferences(mut app, true)
+    reflow(mut app)
+    reveal(mut app)
+    .Some(true)
+}

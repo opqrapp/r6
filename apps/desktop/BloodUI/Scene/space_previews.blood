@@ -1,0 +1,141 @@
+namespace outline
+
+priv fn same_space_list(items: Vec<ExplorerSpace>, next: Vec<ExplorerSpace>) -> bool {
+    if items.len() != next.len() { return false }
+    for i in 0..items.len() {
+        if items[i].id != next[i].id || items[i].organization != next[i].organization ||
+           items[i].canTransfer != next[i].canTransfer || items[i].canOrganize != next[i].canOrganize ||
+           items[i].name != next[i].name || items[i].shared != next[i].shared { return false }
+    }
+    true
+}
+
+// Entries and service handles belong to the account and to a single window.
+// Retain disclosure across workspace changes, never across account changes.
+priv fn reset_previews(mut app: Editor, next: Catalog) needs { Store } {
+    let account = app.shell.catalog.account != next.account || app.shell.catalog.badge.key != next.badge.key
+    if !account && app.shell.catalog.activeSpace == next.activeSpace &&
+       same_space_list(app.shell.catalog.spaces, next.spaces) { return }
+    if !app.shell.catalog.spaces.is_empty() {
+        let _ = request(646, 0, app.window, "")
+        for window in app.windows { let _ = request(646, 0, window.id, "") }
+    }
+    reset_space_tree(mut app.shell, account)
+    for window in mut app.windows { reset_space_tree(mut window.shell, account) }
+}
+
+priv fn reset_space_tree(mut s: Shell, account: bool) {
+    if account { s.spaceTree = SpaceTree {}; return }
+    s.spaceTree.previews = Map.new<u64, SpacePreview>()
+    clear_preview_selection(mut s)
+}
+
+priv fn preview_response(ok: bool, data: str) -> SpacePreview {
+    if ok && (try std.json.decode<SpacePreview>(data)) is .Ok(page) {
+        if page.entries.len() <= 100000 { return page }
+    }
+    let error = if !ok && !data.is_empty() { data.clone() } else { "목록을 불러오지 못했습니다." }
+    SpacePreview { error: "$error · 다시 시도" }
+}
+
+priv fn refresh_preview(mut app: Editor, space: u64, op: u64) -> bool needs { Store } {
+    let (ok, data) = request(op, space, app.window, "")
+    let page = preview_response(ok, data)
+    if op == 645 && page.pending { return false }
+    let reveal = !page.pending && app.shell.spaceTree.selectedSpace == space
+    app.shell.spaceTree.previews.insert(space, move page)
+    if reveal { reveal_transferred(mut app.shell, space) }
+    true
+}
+
+priv fn poll_space_previews(mut app: Editor) -> bool needs { Store } {
+    if app.shell.catalog.spaces.is_empty() { return false }
+    let changed = false
+    let spaces = Vec.new<u64>()
+    let closed = Vec.new<u64>()
+    for item in app.shell.catalog.spaces {
+        if item.id == 0 || item.id == app.shell.catalog.activeSpace { continue }
+        let visible = space_open(app.shell, item.id) && space_group_open(app.shell, item.organization)
+        if !visible {
+            if app.shell.spaceTree.previews.get_view(item.id).is_some() { closed.push(item.id) }
+        } else { spaces.push(item.id) }
+    }
+    for id in closed {
+        let _ = request(646, id, app.window, "")
+        let _ = app.shell.spaceTree.previews.remove(id)
+        if app.shell.spaceTree.selectedSpace == id { clear_preview_selection(mut app.shell) }
+        changed = true
+    }
+    for id in spaces {
+        let op = 644u64
+        if app.shell.spaceTree.previews.get_view(id) is .Some(page) {
+            if !page.pending { continue }
+            op = 645
+        }
+        if refresh_preview(mut app, id, op) { changed = true }
+    }
+    changed
+}
+
+priv fn reveal_transferred(mut s: Shell, space: u64) {
+    let .Some(page) = s.spaceTree.previews.get_view(space) else { return }
+    if page.pending { return }
+    let positions = source_positions(page.entries)
+    let ancestors = Set.new<u64>()
+    let path = Vec.new<u64>()
+    for id in s.spaceTree.selectedItems {
+        let .Some(i) = positions.lookup(id) else { clear_preview_selection(mut s); return }
+        let parent = page.entries[i].parent
+        for _ in 0..page.entries.len() {
+            if parent == 0 || !ancestors.insert(parent) { break }
+            let .Some(at) = positions.lookup(parent) else { break }
+            if page.entries[at].kind != 2 { break }
+            path.push(parent)
+            parent = page.entries[at].parent
+        }
+    }
+    for id in path {
+        if !space_folder_open(s, space, id) { let _ = toggle_space_folder(mut s, space, id) }
+    }
+    let _ = reveal_space(mut s, space)
+}
+
+// A move can change an inactive source tree in several windows. Keep
+// unrelated previews and the current editor's tab selection intact.
+priv fn invalidate_transfer_preview(mut s: Shell, space: u64) -> bool {
+    if space == 0 || s.catalog.activeSpace == space { return false }
+    if s.spaceTree.selectedSpace == space { clear_preview_selection(mut s) }
+    s.spaceTree.previews.remove(space).is_some()
+}
+
+// The review service returns root IDs only after the user confirms. Do not
+// replace a document tab by opening a just-copied item.
+priv fn transferred_items(mut app: Editor, source: u64, space: u64, ids: Vec<u64>) needs { Store } {
+    if space == 0 || ids.is_empty() { return }
+    let (ok, data) = request(1, 0, 0, "")
+    if !ok || !apply_catalog(mut app, data, false, false) { return }
+    if invalidate_transfer_preview(mut app.shell, source) {
+        let _ = request(646, source, app.window, "")
+    }
+    for window in mut app.windows {
+        if invalidate_transfer_preview(mut window.shell, source) { let _ = request(646, source, window.id, "") }
+        if invalidate_transfer_preview(mut window.shell, space) { let _ = request(646, space, window.id, "") }
+    }
+    if !reveal_space(mut app.shell, space) { return }
+    let first = ids[0]
+    if space == app.shell.catalog.activeSpace {
+        let .Some(i) = entry_index(app.shell.catalog, first) else { return }
+        let parent = app.shell.catalog.entries[i].parent
+        clear_preview_selection(mut app.shell)
+        reveal_parent(mut app.shell, parent)
+        app.shell.files = ExplorerSelection { focused: true, items: ids.clone(), anchor: first, lead: first }
+        return
+    }
+    clear_preview_selection(mut app.shell)
+    release_file_focus(mut app.shell)
+    app.shell.spaceTree.selectedSpace = space
+    app.shell.spaceTree.selectedItems = ids.clone()
+    app.shell.spaceTree.anchor = first
+    app.shell.spaceTree.lead = first
+    let _ = refresh_preview(mut app, space, 644)
+}

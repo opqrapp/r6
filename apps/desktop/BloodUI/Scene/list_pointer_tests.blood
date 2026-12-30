@@ -1,0 +1,143 @@
+namespace outline
+
+priv fn list_event(op: u64, r: Box) -> Event {
+    Event { op, a: 1, b: 0, c: 0, d: 0, x: r.x + 33.0, y: r.y + 11.0 }
+}
+
+priv fn list_tick(now: u64) -> Event {
+    Event { op: 39, a: 0, b: 0, c: now, d: 0, x: 0.0, y: 0.0 }
+}
+
+priv fn press_file(mut app: Editor, id: u64) -> Hit {
+    let f = shell_frame(app.shell, app.width, app.height)
+    let press = list_event(20, row_hit(f, id))
+    let .Some(g) = shell_hit(f, press.x, press.y) else { assert false; return Hit { op: 0, rect: row_hit(f, id) } }
+    begin_list_press(mut app, g, press)
+    assert explorer_drag_status(app) == 1
+    g
+}
+
+test "explorer keeps clicks below four points and refreshes the folder highlight when Option changes" {
+    let app = empty_editor()
+    app.ready = true
+    app.shell = shell_fixture()
+    let g = press_file(mut app, 3)
+    let start = list_event(21, g.rect)
+    let slight = Event { x: start.x + 3.9, ..start }
+    assert explorer_drag_event(mut app, slight) == .Some(true)
+    assert explorer_drag_status(app) == 1
+    assert explorer_drag_event(mut app, Event { x: start.x + 4.0, ..start }) == .Some(true)
+    assert explorer_drag_status(app) == 2 && pointer_cursor(app, slight.x, slight.y, false) == 5
+    let f = shell_frame(app.shell, app.width, app.height)
+    let r = row_hit(f, 1)
+    let e = list_event(21, r)
+    assert explorer_drag_event(mut app, e) == .Some(true)
+    let .Some(move_file) = app.shell.files.drag.target else { assert false; return }
+    assert pointer_cursor(app, e.x, e.y, false) == 3
+    assert move_file.op == 137 && move_file.b == 1 && move_file.rect.h == r.h - 2.0
+    assert explorer_drag_event(mut app, Event { a: 1, b: 2, ..list_tick(900) }) == .Some(true)
+    assert app.shell.files.drag.target.is_none()
+    let out = Vec.new<Draw>()
+    draw_list_drag(mut out, app)
+    assert pointer_cursor(app, e.x, e.y, false) == 5
+    let label = false
+    for d in out {
+        assert d.floating
+        if d.text == "읽을 책" { label = true }
+    }
+    assert label
+    assert explorer_drag_event(mut app, Event { op: 5, ..e }) == .Some(true)
+    assert explorer_drag_status(app) == 0 && app.grip.is_none() && app.shell.files.drag.target.is_none()
+}
+
+test "a temporary folder unfolds only after sustained hover and folds back on focus loss" {
+    let app = empty_editor()
+    app.ready = true
+    app.shell = shell_fixture()
+    app.shell.collapsed = [1]
+    let g = press_file(mut app, 3)
+    let f = shell_frame(app.shell, app.width, app.height)
+    let folder = list_event(21, row_hit(f, 1))
+    assert explorer_drag_event(mut app, folder) == .Some(true)
+    assert explorer_drag_status(app) == 3
+    assert explorer_drag_event(mut app, list_tick(100)) == .Some(false)
+    assert explorer_drag_event(mut app, list_tick(799)) == .Some(false)
+    assert app.shell.collapsed.contains(1)
+    assert explorer_drag_event(mut app, list_tick(800)) == .Some(true)
+    assert app.shell.collapsed.is_empty() && explorer_drag_status(app) == 2
+    assert same_list_source(app.shell, g)
+    assert explorer_drag_event(mut app, Event { op: 17, a: 0, ..folder }).is_none()
+    assert app.shell.collapsed.contains(1) && app.grip.is_none() && explorer_drag_status(app) == 0
+}
+
+test "explorer multi-selection blocks descendant drops and tab creation and revalidates the source" {
+    let app = empty_editor()
+    app.ready = true
+    app.shell = shell_fixture()
+    app.shell.catalog.entries.push(Entry { id: 5, parent: 1, kind: 2, name: "하위" })
+    explorer_select(mut app.shell, 1, 0)
+    explorer_select(mut app.shell, 3, 4)
+    let g = press_file(mut app, 3)
+    assert same_list_source(app.shell, g)
+    let f = shell_frame(app.shell, app.width, app.height)
+    let child = list_event(21, row_hit(f, 5))
+    assert explorer_drag_event(mut app, child) == .Some(true)
+    assert app.shell.files.drag.target.is_none()
+    let pane = list_event(21, f.panes[0].rect)
+    assert explorer_drag_event(mut app, pane) == .Some(true)
+    assert app.shell.tab_hint.is_none()
+    app.shell.catalog.entries[1].name = "바뀐 이름"
+    assert !same_list_source(app.shell, g)
+    app.shell.catalog.entries[1].name = "기록"
+    explorer_select(mut app.shell, 3, 0)
+    assert !same_list_source(app.shell, g)
+    clear_list_drag(mut app)
+    let _ = press_file(mut app, 3)
+    assert explorer_drag_event(mut app, pane) == .Some(true)
+    assert app.shell.tab_hint.is_some()
+    assert explorer_drag_event(mut app, Event { op: 38, ..pane }).is_none()
+    assert app.shell.tab_hint.is_none()
+}
+
+test "list scrolling is rate limited and clamps to the last full page" {
+    let app = empty_editor()
+    app.ready = true
+    app.height = 380.0
+    app.shell = shell_fixture()
+    for id in 5u64..31 { app.shell.catalog.entries.push(Entry { id, parent: 0, kind: 1, name: "$id" }) }
+    let _ = press_file(mut app, 3)
+    let f = shell_frame(app.shell, app.width, app.height)
+    let .Some(r) = list_bounds(f, 1) else { assert false; return }
+    let edge = Event { y: r.y + r.h - 2.0, ..list_event(21, r) }
+    assert explorer_drag_event(mut app, edge) == .Some(true)
+    assert explorer_drag_status(app) == 3
+    assert explorer_drag_event(mut app, list_tick(50)) == .Some(true)
+    assert dock_offset(app.shell, 1) == 1
+    assert explorer_drag_event(mut app, list_tick(83)) == .Some(false)
+    let max_offset = list_limit(app.shell, 1, r)
+    for step in 1u64..max_offset { assert explorer_drag_event(mut app, list_tick(50 + step * 100)) == .Some(true) }
+    assert dock_offset(app.shell, 1) == max_offset && explorer_drag_status(app) == 2
+    assert explorer_drag_event(mut app, Event { y: r.y + 2.0, ..edge }) == .Some(true)
+    assert explorer_drag_event(mut app, list_tick(4000)) == .Some(true)
+    assert dock_offset(app.shell, 1) + 1 == max_offset
+}
+
+test "favorite drag can append in empty list space and cancellation retains order" {
+    let app = empty_editor()
+    app.ready = true
+    app.shell = shell_fixture()
+    app.shell.pins = [PanelRow { title: "첫 항목", op: 601, a: 2, b: 42 },
+                      PanelRow { title: "다음 문서", op: 607, a: 3, b: 3 }]
+    focus_tool(mut app.shell, 2)
+    let f = shell_frame(app.shell, app.width, app.height)
+    let .Some(r) = list_bounds(f, 2) else { assert false; return }
+    let e = list_event(20, r)
+    let .Some(g) = shell_hit(f, e.x, e.y) else { assert false; return }
+    begin_list_press(mut app, g, e)
+    let gap = Event { op: 21, y: r.y + 120.0, ..e }
+    assert explorer_drag_event(mut app, gap) == .Some(true)
+    let .Some(drop) = app.shell.files.drag.target else { assert false; return }
+    assert drop.op == 610 && drop.a == 42 && drop.b == 3 && drop.rect.h == 2.0
+    assert explorer_drag_event(mut app, Event { op: 5, ..gap }) == .Some(true)
+    assert app.shell.pins[0].b == 42 && app.grip.is_none()
+}
