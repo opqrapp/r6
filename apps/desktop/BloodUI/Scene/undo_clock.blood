@@ -1,0 +1,106 @@
+namespace outline
+
+// The native view advances the motion clock before every editor action. Body
+// edits in the active document view carry that time into the undo history,
+// which groups them for 700 ms from the first change. Fields, unlisted
+// commands and a zero clock record independent steps as before.
+
+// Typing, composition, Return, deletion and plain paste. Pointer presses,
+// Tab, cut and rich paste stay independent.
+priv fn grouped_body_event(e: Event) -> bool {
+    e.op <= 15 || e.op == 23 || e.op == 25 || e.op == 27
+}
+
+priv fn stamp_body_edit(mut app: Editor, i: u64) {
+    if i == 0 || i != app.active || i >= app.docs.len() { return }
+    // Stamps never nest. Every timed call clears its own before returning.
+    assert app.docs[i].input.clock == 0
+    // Another window or tab may show this document without a focus change,
+    // and moving a tab to another pane keeps its ID.
+    let tab = current_tab(app.shell)
+    if tab != app.undo_tab || app.shell.active != app.undo_pane {
+        close_undo_groups(mut app)
+        app.undo_tab = tab
+        app.undo_pane = app.shell.active
+    }
+    app.docs[i].input.clock = app.motion.now
+}
+
+priv fn clear_body_clock(mut app: Editor, i: u64) {
+    if i < app.docs.len() { app.docs[i].input.clock = 0 }
+    assert app.docs[app.active].input.clock == 0
+}
+
+priv fn timed_command(mut app: Editor, e: Event, text: str) -> bool needs { GlyphMeasure } {
+    let i = app.active
+    if grouped_body_event(e) { stamp_body_edit(mut app, i) }
+    let ok = command(mut app, e, text)
+    clear_body_clock(mut app, i)
+    ok
+}
+
+// Bold, italic, strikethrough and inline code on the selected text join
+// typing. Links and every other edit command stay independent.
+priv fn timed_edit_command(mut app: Editor, i: u64, op: u64, a: u64, b: u64, text: str) -> bool {
+    if op == 45 && a < 16 { stamp_body_edit(mut app, i) }
+    let ok = edit_command(mut app.docs[i].input, op, a, b, text)
+    clear_body_clock(mut app, i)
+    ok
+}
+
+// A committed composition is confirmed text like any other typed input.
+priv fn timed_finish(mut app: Editor, i: u64) -> bool {
+    stamp_body_edit(mut app, i)
+    let ok = finish_mark(mut app.docs[i].input)
+    clear_body_clock(mut app, i)
+    ok
+}
+
+// Leaving a body for another document, tab, pane or field, typing in another
+// tab or window, or losing focus ends every open group. Typing afterwards
+// starts a new undo step. Repainting a background window does not.
+priv fn close_undo_groups(mut app: Editor) {
+    for doc in mut app.docs { doc.input.group = 0 }
+}
+
+// The explorer, space headers, focused controls such as F6 or settings,
+// overlays and open menus take the keyboard without changing the tab,
+// document or native focus, and their clicks may return without a reflow.
+// editor_action checks after every event. A side panel that is only shown or a
+// moved caret leaves the keys in the body. Only the window typed in closes,
+// and a composition stays in its group.
+priv fn close_on_shell_focus(mut app: Editor) {
+    if app.undo_tab == 0 || !shell_takes_keys(app) || app.docs[app.active].input.mark.is_some() { return }
+    // Reflow closes every group when the document or tab changes, so only the
+    // current body can hold one while its tab is current.
+    if current_tab(app.shell) == app.undo_tab && app.docs[app.active].input.group == 0 { return }
+    if tab_location(app.shell, app.undo_tab).is_none() { return }
+    close_undo_groups(mut app)
+    assert app.docs[app.active].input.group == 0
+}
+
+priv fn shell_takes_keys(app: Editor) -> bool {
+    app.shell.controls.active || overlay_mode(app.shell) || app.shell.menu.mode != 0 ||
+        app.shell.account_menu != 0 || explorer_scope(app) != 0
+}
+
+// Losing focus commits the composition into its group before closing it.
+// A blur in a window other than the one typed in keeps that window's group
+// and leaves its composition in a shared document untouched.
+priv fn finish_on_blur(mut app: Editor) -> bool {
+    if typed_in_other_window(app) { return true }
+    let ok = finish_active(mut app)
+    if tab_location(app.shell, app.undo_tab).is_some() { close_undo_groups(mut app) }
+    ok
+}
+
+// The tab typed in last is parked in another window and shows this body.
+priv fn typed_in_other_window(app: Editor) -> bool {
+    let i = app.active
+    if i == 0 || app.undo_tab == 0 || tab_location(app.shell, app.undo_tab).is_some() { return false }
+    for saved in app.windows {
+        let .Some((p, t)) = tab_location(saved.shell, app.undo_tab) else { continue }
+        return saved.shell.panes[p].tabs[t].document == app.docs[i].id
+    }
+    false
+}

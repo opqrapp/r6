@@ -141,6 +141,8 @@ priv fn markdown_input(mut s: Input, value: str, replacement: Span) -> bool {
     let tree = s.saved.tree.clone()
     let target = Span { start: line.start, len: count }
     if !replace_input(mut tree, s.base, target, "") { return false }
+    // The conversion is its own undo step, like other automatic changes.
+    s.clock = 0
     if style == 10 && s.saved.hide_completed {
         // Transfer suffix formatting before this row disappears from the projection.
         let page = project_waiting(tree, s.saved.folded, s.saved.focus, true, s.saved.waiting_rows)

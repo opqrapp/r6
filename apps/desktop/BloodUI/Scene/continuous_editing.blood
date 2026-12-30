@@ -120,11 +120,20 @@ priv fn boundary_command(doc: Buffer, e: Event) -> u64 {
     if !motion && !delete && !(e.op == 24 && e.a == 0) { return 0 }
     let sel = doc.input.saved.selection
     if sel.span.len != 0 && (!motion || e.b == 0) { return 0 }
-    let line = line_at(doc.input.base, active_end(sel))
+    let at = active_end(sel)
+    let line = line_at(doc.input.base, at)
     let back = if motion { e.a == 0 } else { e.op != 13 }
-    if back && line == 0 && !doc.at_first { return 725 }
-    if !back && line + 1 == doc.input.base.lines.len() && !doc.at_last { return 726 }
-    0
+    // Left, right and single deletes stay in the page until its true edge, so
+    // edits inside the first or last row keep their undo group.
+    let exact = e.op == 14 || delete
+    if back {
+        if doc.at_first || line != 0 || (exact && at != 0) { return 0 }
+        return 725
+    }
+    if doc.at_last || line + 1 != doc.input.base.lines.len() { return 0 }
+    // Only the last row is converted here, never the whole page.
+    if exact && page_byte(doc.input.base, at) != .Some(doc.input.base.text.len()) { return 0 }
+    726
 }
 
 priv fn has_edits(input: Input) -> bool {
@@ -147,6 +156,8 @@ priv fn resume_history(mut app: Editor, parked: bool = false) -> bool needs { St
                    else { std.mem.replace(mut app.docs[i].retained, .None) }
     let .Some(input) = previous else { return false }
     app.docs[i].input = move input
+    // A resumed history never continues typing from before it was set aside.
+    app.docs[i].input.group = 0
     app.docs[i].at_first = edges == "1" || edges == "3"
     app.docs[i].at_last = edges == "2" || edges == "3"
     app.docs[i].tokens = document_tokens(id)

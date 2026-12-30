@@ -50,6 +50,9 @@ priv struct Editor {
     window_target: u64 = u64.MAX
     windows: Vec<ParkedWindow> = []
     view_tab: u64 = 0
+    // Tab and pane of the latest grouped body edit, shared by every window.
+    undo_tab: u64 = 0
+    undo_pane: u64 = 0
     motion: EditorMotion = EditorMotion {}
     completion_fade: Option<CompletionFade> = .None
     views: Vec<TabView> = []
@@ -251,6 +254,10 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     }
     app.bounds = bounds
     app.active = current
+    // show_window clears active first, so repainting a background window is not a switch.
+    // Moving the typed tab to another pane ends its group now, so moving it back cannot reopen it.
+    let moved = tab == app.undo_tab && app.shell.active != app.undo_pane
+    if old != 0 && (current != old || tab != previous_tab || moved) { close_undo_groups(mut app) }
     app.scroll = app.docs[current].offset
     let size = if current != 0 { app.shell.font } else if app.shell.field == 113 || editing_link(app.shell) { 15.0 } else { 13.0 }
     let width = if current == 0 { 1000000.0 } else { std.f64.max(bounds.w, 96.0) }

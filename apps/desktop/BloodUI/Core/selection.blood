@@ -72,6 +72,8 @@ priv fn editable(mut s: Input, range: Span) -> bool {
 }
 
 priv fn change_indent(mut s: Input, inward: bool) -> bool {
+    // Indentation stays its own undo step, apart from typing on either side.
+    s.clock = 0
     let tree = s.saved.tree.clone()
     let range = s.saved.selection.span
     if s.saved.focus != 0 {
@@ -113,7 +115,14 @@ priv fn return_key(mut s: Input) -> bool {
     let last = line_at(s.base, range.start + range.len)
     let index = s.base.lines[first].index
     if first == last && s.saved.tree.rows[index].style == CODE_STYLE {
+        s.clock = 0
         return code_line_break(mut s, range)
+    }
+    // Only a split inside one row's text joins nearby typing. An empty row
+    // made at either edge or a list stop is its own undo step.
+    let column = range.start - s.base.lines[first].start
+    if first == last && (column == 0 || column + range.len >= units(s.saved.tree.rows[index].text)) {
+        s.clock = 0
     }
     if first != last {
         return insert_input(mut s, "\n", range)

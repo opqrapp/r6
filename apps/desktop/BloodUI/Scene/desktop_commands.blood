@@ -211,7 +211,7 @@ priv fn run_command(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool
         let .Some(i) = selected_index(app) else { return false }
         if !app.writable && op != 43 && op != 44 && op != 48 && op != 49 { return false }
         if op == 44 { return edit_command(mut app.docs[i].input, op, a, b, app.find) }
-        return edit_command(mut app.docs[i].input, op, a, b, text)
+        return timed_edit_command(mut app, i, op, a, b, text)
     }
     if op == 251 && app.shell.sidebar == 16 && (a == 1 || a == 2) {
         let name = if a == 1 { "베타" } else { "운영" }

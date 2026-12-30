@@ -3,7 +3,7 @@ namespace outline
 priv fn finish_active(mut app: Editor) -> bool {
     let i = app.active
     if !app.docs[i].input.mark.is_some() { return true }
-    finish_mark(mut app.docs[i].input)
+    timed_finish(mut app, i)
 }
 
 priv fn invoke(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool needs { Store, GlyphMeasure } {
@@ -138,7 +138,7 @@ priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphM
             app.side_drag = false
             app.shell.preview = .None
             app.dragging = false
-            if !finish_active(mut app) { return .Some(false) }
+            if !finish_on_blur(mut app) { return .Some(false) }
             reflow(mut app)
             if dirty(app) { return .Some(save_all(mut app)) }
         }
@@ -314,7 +314,7 @@ priv fn dispatch(mut app: Editor, e: Event, text: str) -> bool needs { Store, Gl
        !resume_history(mut app) { return false }
     let slide = boundary_command(app.docs[i], e)
     if slide != 0 && !slide_buffer(mut app, slide) { return false }
-    let ok = command(mut app, e, text)
+    let ok = timed_command(mut app, e, text)
     if ok && (e.op == 6 || e.op == 7) && i > 0 && !app.shell.file && missing_labels(app.docs[i]) {
         let _ = save_all(mut app)
     }
@@ -366,6 +366,7 @@ pub fn editor_action(h: u64, op: u64, a: u64, b: u64, c: u64, d: u64,
             reflow(mut app)
         }
         let ok = animated_dispatch(mut app, event, text)
+        close_on_shell_focus(mut app)
         if app.shell.menu.mode != 0 { prepare_pane_menu(mut app) }
         app.shell.save = save_indicator(app)
         report_edits(mut app)

@@ -18,11 +18,17 @@ priv struct Snapshot {
 
 // Plain text entries retain one row. A split trades one row for two
 // and stores only their formatting. Other edits retain a full snapshot.
+// joined continues the undo group of the entry below it on the same stack.
+// An open group keeps every entry or folds into one full first state.
 priv struct HistoryEntry {
     snapshot: Snapshot
     row: Option<u64> = .None
     split: Option<u64> = .None
+    joined: bool = false
 }
+
+// A group holds the body edits stamped within this span of its first change.
+priv const UNDO_GROUP_MS: u64 = 700
 
 priv struct Mark {
     target: Span
@@ -50,6 +56,11 @@ priv struct Input {
     markdown: bool = false
     slash: Option<u64> = .None
     replaced: bool = false
+    // The scene stamps a grouped body edit with its monotonic clock in ms and
+    // clears it after the event. Zero records an independent undo step.
+    clock: u64 = 0
+    // Time of the open group's first change, or zero after a boundary.
+    group: u64 = 0
 }
 
 priv fn caret_at(start: u64) -> Span {
@@ -118,21 +129,38 @@ priv fn advance_input(mut s: Input, row: Option<u64>) {
 
 priv fn record_prior(mut s: Input, move old: HistoryEntry, move page: Page) {
     assert !page.lines.is_empty() && valid_page_span(page, s.saved.selection.span)
-    // Keep a contiguous suffix under both limits. A single oversized full
-    // snapshot can still be undone, matching the previous minimum of one.
-    let remaining = 500000u64
-    let n = s.prior.len()
-    let drop = n
-    let cost = old.snapshot.tree.rows.len()
-    if cost < remaining {
-        remaining -= cost
-        while drop > 0 && n - drop < 255 {
-            let rows = s.prior[drop - 1].snapshot.tree.rows.len()
-            if rows > remaining { break }
-            remaining -= rows
-            drop -= 1
-        }
+    let joined = s.group != 0 && s.clock >= s.group && s.clock - s.group < UNDO_GROUP_MS
+    assert !joined || (!s.prior.is_empty() && s.future.is_empty())
+    let hide = old.snapshot.hide_completed
+    let row = old.row
+    if !joined || !covers(s.prior[s.prior.len() - 1], old) {
+        joined = push_prior(mut s, move old, joined)
     }
+    if !joined { s.group = s.clock }
+    s.future.clear()
+    s.base = move page
+    s.mark = .None
+    if hide != s.saved.hide_completed { let _ = set_completed_filter(mut s, hide) }
+    advance_input(mut s, row)
+    assert history_groups(s)
+}
+
+// Keep a contiguous suffix of whole groups under both limits. A single
+// oversized full snapshot can still be undone, matching the previous minimum
+// of one. An open group that would lose its first entry folds into one full
+// snapshot of its first state instead. Returns whether the edit continues it.
+priv fn push_prior(mut s: Input, move old: HistoryEntry, continues: bool) -> bool {
+    let start = group_start(s.prior)
+    let drop = first_kept(s.prior, old.snapshot.tree.rows.len())
+    let folded = continues && drop > start
+    if folded {
+        fold_group(mut s, mut old, start)
+        drop = first_kept(s.prior, old.snapshot.tree.rows.len())
+    } else {
+        old.snapshot.history_branches = s.branches.clone()
+    }
+    let n = s.prior.len()
+    while drop < n && s.prior[drop].joined { drop += 1 }
     if drop > 0 {
         if drop < n {
             let entries = s.prior.slice_mut(0, n)
@@ -140,15 +168,76 @@ priv fn record_prior(mut s: Input, move old: HistoryEntry, move page: Page) {
         }
         s.prior.truncate(n - drop)
     }
-    let hide = old.snapshot.hide_completed
-    let row = old.row
-    old.snapshot.history_branches = s.branches.clone()
+    assert s.prior.is_empty() || !s.prior[0].joined
+    old.joined = continues && !folded
     s.prior.push(move old)
-    s.future.clear()
-    s.base = move page
-    s.mark = .None
-    if hide != s.saved.hide_completed { let _ = set_completed_filter(mut s, hide) }
-    advance_input(mut s, row)
+    continues
+}
+
+// The oldest index kept beside an entry of cost rows under both limits.
+priv fn first_kept(prior: Vec<HistoryEntry>, cost: u64) -> u64 {
+    let limit = 500000u64
+    let n = prior.len()
+    if cost >= limit { return n }
+    let remaining = limit - cost
+    let drop = n
+    while drop > 0 && n - drop < 255 {
+        let rows = prior[drop - 1].snapshot.tree.rows.len()
+        if rows > remaining { break }
+        remaining -= rows
+        drop -= 1
+    }
+    drop
+}
+
+// Undo the edit and the open group on the live state, newest first as
+// history_step does, then restore the live state. old becomes the full first
+// state with that entry's branches. Version and save hint stay untouched.
+priv fn fold_group(mut s: Input, mut old: HistoryEntry, start: u64) {
+    assert start < s.prior.len() && !s.prior[start].joined
+    let edit = std.mem.replace(mut old, HistoryEntry { snapshot: s.saved.clone() })
+    let _ = exchange_snapshot(mut s, move edit)
+    while s.prior.len() > start {
+        let result: Option<HistoryEntry> = try s.prior.pop()
+        let .Some(entry) = result else { break }
+        let _ = exchange_snapshot(mut s, move entry)
+    }
+    std.mem.swap(mut s.saved, mut old.snapshot)
+    assert s.prior.len() == start && full_entry(old) && !old.joined
+}
+
+priv fn group_start(prior: Vec<HistoryEntry>) -> u64 {
+    let i = prior.len()
+    while i > 0 {
+        i -= 1
+        if !prior[i].joined { return i }
+    }
+    0
+}
+
+priv fn full_entry(entry: HistoryEntry) -> bool {
+    entry.row.is_none() && entry.split.is_none()
+}
+
+// An open group's top entry already restores the next edit when it holds a
+// full snapshot or the same plain row's earlier text.
+priv fn covers(top: HistoryEntry, next: HistoryEntry) -> bool {
+    full_entry(top) || same_text_row(top, next)
+}
+
+// Both entries hold the same row's earlier text and nothing else.
+priv fn same_text_row(top: HistoryEntry, next: HistoryEntry) -> bool {
+    let .Some(i) = top.row else { return false }
+    let .Some(j) = next.row else { return false }
+    i == j && top.snapshot.tree.rows[0].id == next.snapshot.tree.rows[0].id
+}
+
+// The deepest entry on each stack starts a group. An open group sits on top
+// of the undo stack, so it never coexists with redo history.
+priv fn history_groups(s: Input) -> bool {
+    if !s.prior.is_empty() && s.prior[0].joined { return false }
+    if !s.future.is_empty() && s.future[0].joined { return false }
+    s.group == 0 || (!s.prior.is_empty() && s.future.is_empty())
 }
 
 // The current page still uses the outgoing row's UTF-16 length. Reuse its
@@ -165,13 +254,29 @@ priv fn restored_page(s: Input, old: HistoryEntry) -> Page {
     project_waiting(s.saved.tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
 }
 
+// One step replays a whole group, newest first for undo and oldest first for
+// redo. It also ends the open group, so the next edit stands alone.
 priv fn history_step(mut s: Input, redo: bool) -> bool {
+    s.group = 0
     if s.mark.is_some() { return !redo && cancel_mark(mut s) }
     let hide = s.saved.hide_completed
-    let result: Option<HistoryEntry> = if redo { try s.future.pop() } else { try s.prior.pop() }
-    let .Some(entry) = result else { return false }
+    let steps = 0u64
+    let more = true
+    while more {
+        let result: Option<HistoryEntry> = if redo { try s.future.pop() } else { try s.prior.pop() }
+        let .Some(entry) = result else { break }
+        more = entry.joined
+        replay_entry(mut s, move entry, redo, steps > 0, hide)
+        steps += 1
+    }
+    assert (steps == 0 || !more) && history_groups(s)
+    steps > 0
+}
+
+priv fn replay_entry(mut s: Input, move entry: HistoryEntry, redo: bool, joined: bool, hide: bool) {
     let row = entry.row
     let old = exchange_snapshot(mut s, move entry)
+    old.joined = joined
     std.mem.swap(mut s.branches, mut s.saved.history_branches)
     old.snapshot.history_branches = std.mem.replace(mut s.saved.history_branches, BranchSelection {})
     s.base = restored_page(s, old)
@@ -182,5 +287,4 @@ priv fn history_step(mut s: Input, redo: bool) -> bool {
     if hide != s.saved.hide_completed { let _ = set_completed_filter(mut s, hide) }
     advance_input(mut s, row)
     assert valid_page_span(s.base, s.saved.selection.span)
-    true
 }
