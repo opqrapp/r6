@@ -157,6 +157,18 @@ func checkTree(parents map[string]string) error {
 }
 
 func (c change) saveRows(ctx context.Context, tx *sql.Tx, assets, files map[string]bool) error {
+	// Existing receivers still bound individual changes. Larger documents
+	// are accumulated across ordinary, versioned batches.
+	if len(c.Rows) > maxRows || len(c.Removed) > maxRows {
+		return errTooLarge
+	}
+	// Random UUID inserts touch thousands of index pages in one upload.
+	// Keep the hot pages until commit. This connection closes after the write.
+	if len(c.Rows) >= 1024 {
+		if _, err := tx.ExecContext(ctx, "PRAGMA cache_size=-16384"); err != nil {
+			return err
+		}
+	}
 	// A move removes the source before the destination can take the same IDs.
 	seen := make(map[string]bool)
 	for _, id := range c.Removed {
@@ -175,21 +187,25 @@ func (c change) saveRows(ctx context.Context, tx *sql.Tx, assets, files map[stri
 		return err
 	}
 	defer stmt.Close()
+	positions := make([]siblingPosition, 0, len(c.Rows))
 	legacy := len(c.Rows) > 0 && c.Rows[0].Position != nil
 	for _, r := range c.Rows {
 		rank, ok := r.orderKey()
 		if !ok || legacy != (r.Position != nil) || seen[r.ID] || !r.valid(assets, files) {
 			return errInvalid
 		}
+		if !legacy {
+			positions = append(positions, siblingPosition{Parent: r.Parent, Rank: rank})
+		}
 		seen[r.ID] = true
 		if err := requireChange(stmt.ExecContext(ctx, r.ID, c.ID, r.Parent, rank, string(r.Content), string(r.CRDT))); err != nil {
 			return err
 		}
 	}
-	return c.checkRows(ctx, tx, legacy)
+	return c.checkRows(ctx, tx, legacy, positions)
 }
 
-func (c change) checkRows(ctx context.Context, tx *sql.Tx, legacy bool) error {
+func (c change) checkRows(ctx context.Context, tx *sql.Tx, legacy bool, positions []siblingPosition) error {
 	var wasRanked bool
 	if err := tx.QueryRowContext(ctx, "SELECT ranked FROM entries WHERE id=?", c.ID).Scan(&wasRanked); err != nil {
 		return err
@@ -197,7 +213,16 @@ func (c change) checkRows(ctx context.Context, tx *sql.Tx, legacy bool) error {
 	if wasRanked && legacy {
 		return errConflict
 	}
-	ranked := wasRanked || (!legacy && len(c.Rows) > 0)
+	if wasRanked || (!legacy && len(c.Rows) > 0) {
+		if err := c.checkRankedRows(ctx, tx, positions); err != nil {
+			return err
+		}
+		if !wasRanked {
+			return requireChange(tx.ExecContext(ctx, "UPDATE entries SET ranked=1 WHERE id=?", c.ID))
+		}
+		return nil
+	}
+	ranked := false
 	rows, err := tx.QueryContext(ctx, `SELECT id,coalesce(parent,''),rank FROM rows
 		WHERE document=? ORDER BY parent,rank LIMIT ?`, c.ID, maxRows+1)
 	if err != nil {
@@ -240,7 +265,7 @@ func (c change) checkRows(ctx context.Context, tx *sql.Tx, legacy bool) error {
 	if err := checkTree(parents); err != nil {
 		return err
 	}
-	if ranked && !wasRanked {
+	if ranked {
 		return requireChange(tx.ExecContext(ctx, "UPDATE entries SET ranked=1 WHERE id=?", c.ID))
 	}
 	return nil
