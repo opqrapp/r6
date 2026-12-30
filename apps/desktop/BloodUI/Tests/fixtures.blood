@@ -1,0 +1,54 @@
+namespace outline
+
+priv const SAMPLE_COUNT: u64 = 6
+
+priv struct Sample { name: str, hint: str, input: Input }
+
+priv fn sample(name: str, hint: str, move rows: Vec<Row>, span: Span, move folded: Vec<u64>) -> Sample {
+    assert !rows.is_empty()
+    for i in 0..rows.len() {
+        assert rows[i].id == i + 1 && valid_text(rows[i].text, rows[i].style)
+    }
+    let next_id = rows.len() + 1
+    let tree = Tree { rows, next_id }
+    let base = project(tree, folded)
+    assert valid_page_span(base, span)
+    let saved = Snapshot { tree, folded, selection: Selection { span } }
+    Sample { name: name.clone(), hint: hint.clone(), input: Input { saved, base, ready: true } }
+}
+
+priv fn samples() -> Vec<Sample> {
+    let mixed = "👩🏽‍💻  한글과 English, 숫자 123을 섞어 씁니다. "
+    let all = [
+        sample("자유 입력", "‘값’을 한 획씩 지우거나 ‘발송’ 직후 Return을 눌러 보세요. Tab으로 들여쓸 수 있어요.", [
+            Row { id: 1, depth: 0, text: "" }
+        ], caret_at(0), []),
+        sample("여러 행", "선택한 두 행에 ‘송’을 입력하고 오른쪽 화살표로 확정한 뒤 ⌘Z를 눌러 보세요.", [
+            Row { id: 1, depth: 0, text: "앞가" },
+            Row { id: 2, depth: 0, text: "나뒤" },
+            Row { id: 3, depth: 0, text: "다음 항목" },
+            Row { id: 4, depth: 1, text: "하위 항목" }
+        ], Span { start: 1, len: 3 }, []),
+        sample("한자 변환", "한국어 입력 소스에서 ⌥Return을 누르고 ‘會議’를 선택하거나 Esc로 취소해 보세요.", [
+            Row { id: 1, depth: 0, text: "내일 오전 회의 준비" },
+            Row { id: 2, depth: 0, text: "자료 발송" }
+        ], Span { start: units("내일 오전 "), len: 2 }, []),
+        sample("접힌 가지", "‘일정’ 뒤에 한글을 쓰고 ⌦를 눌러 보세요. 삼각형을 누르면 하위 행이 나타나요.", [
+            Row { id: 1, depth: 0, text: "일정" },
+            Row { id: 2, depth: 1, text: "발송 일정 확인" },
+            Row { id: 3, depth: 1, text: "회의 자료 검토" },
+            Row { id: 4, depth: 0, text: "완료" }
+        ], caret_at(2), [1]),
+        sample("코드 블록", "빈 줄에 한글을 입력하세요. 코드 안에서는 Return을 눌러도 개요 행 수가 그대로예요.", [
+            Row { id: 1, depth: 0, text: "메시지 출력" },
+            Row { id: 2, depth: 0, text: code_lines("let message = \"안녕\"\n\nprint(message)"), style: CODE_STYLE },
+            Row { id: 3, depth: 0, text: "실행 결과" }
+        ], caret_at(units("메시지 출력\nlet message = \"안녕\"\n")), []),
+        sample("자동 줄바꿈", "창 너비를 바꾸며 한글을 이어 쓰고, 방향키와 ⇧선택으로 줄 경계를 넘나들어 보세요.", [
+            Row { id: 1, depth: 0, text: "${mixed}어디서 줄이 바뀌어도 마지막 글자와 커서가 함께 움직여야 합니다." },
+            Row { id: 2, depth: 0, text: "가족 👨‍👩‍👧‍👦과 함께한 하루" }
+        ], caret_at(units(mixed)), [])
+    ]
+    assert all.len() == SAMPLE_COUNT
+    all
+}

@@ -1,0 +1,83 @@
+#import <Foundation/Foundation.h>
+#import "outline.h"
+#import <assert.h>
+
+static double clearX, clearY;
+
+void record_find_clear(double x, double y) {
+    clearX = x;
+    clearY = y;
+}
+
+static NSString *findText(uint64_t app, uint64_t key) {
+    uint8_t data[128];
+    size_t size = hg_text(app,key,data,sizeof(data));
+    assert(size <= sizeof(data));
+    return [[NSString alloc] initWithBytes:data length:size encoding:NSUTF8StringEncoding];
+}
+
+#define readKey(key) findText(app,key)
+#define CHECK(expr) assert((expr) && !blood_last_trap_code())
+#define SEND(op,a,b,str) CHECK(hg_action(app,op,a,b,UINT64_MAX,0,0,0,(const uint8_t *)(str),strlen(str)))
+#define KEY(op,a) SEND(op,a,0,"")
+#define INPUT(text) SEND(3,0,0,text)
+#define GET(id) hg_query(app,id)
+
+static void waitForFindPreview(uint64_t app) {
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
+    CHECK(hg_render(app,1));
+    while (!GET(77) && deadline.timeIntervalSinceNow > 0) {
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        (void)hg_action(app,30,0,0,0,0,0,0,NULL,0);
+        CHECK(hg_render(app,1));
+    }
+    CHECK(GET(77) && GET(13) == 112);
+}
+
+void test_find_events(uint64_t app, uint64_t first) {
+    KEY(147,0);
+    CHECK(GET(13) == 112);
+    INPUT("번째");
+    waitForFindPreview(app);
+    CHECK(clearX > 0 && clearY > 0);
+    CHECK(hg_action(app,20,1,0,0,0,clearX,clearY,NULL,0));
+    CHECK(hg_action(app,22,1,0,0,0,clearX-50,clearY,NULL,0));
+    CHECK([readKey(0) isEqualToString:@"번째"] && GET(77));
+    CHECK(hg_action(app,20,1,0,0,0,clearX,clearY,NULL,0));
+    CHECK(hg_action(app,22,1,0,0,0,clearX,clearY,NULL,0));
+    CHECK(hg_render(app,1) && !GET(77) && !clearX && GET(13) == 112 && !readKey(0).length);
+    INPUT("번째");
+    waitForFindPreview(app);
+    KEY(8,0);
+    CHECK(!GET(13) && GET(0) == 5 && !GET(1));
+    SEND(1,5,2,"");
+    KEY(112,0);
+    KEY(511,1);
+    KEY(511,2);
+    KEY(511,2);
+    CHECK(GET(13) == 112);
+    CHECK(!hg_action(app,520,0,0,0,0,0,0,NULL,0));
+    INPUT("회의 기록");
+    uint64_t origin = GET(23);
+    KEY(122,0);
+    // The only local title is already at the lower boundary. The pending
+    // matching page owns the first preview without a wraparound selection.
+    waitForFindPreview(app);
+    CHECK(GET(9) == first && GET(23) == origin);
+    KEY(5,0);
+    CHECK(hg_render(app,1) && !GET(77) && GET(23) == origin && !GET(13));
+    CHECK([readKey(1) isEqualToString:@"번째"]);
+    KEY(112,0);
+    KEY(121,0);
+    waitForFindPreview(app);
+    KEY(8,0);
+    CHECK([readKey(0) isEqualToString:@"본문"]);
+    KEY(112,0);
+    INPUT("본");
+    INPUT("문");
+    KEY(122,0);
+    // Let the worker read the SQLite fixture and deliver the latest occurrence.
+    waitForFindPreview(app);
+    KEY(8,0);
+    CHECK(!GET(13) && GET(0) == 0 && !GET(1) && [readKey(0) isEqualToString:@"본문"]);
+}

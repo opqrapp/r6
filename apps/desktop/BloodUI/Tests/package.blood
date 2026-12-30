@@ -1,0 +1,14 @@
+Package {
+    name: "outline"
+    toolchain: "0.0.22"
+    ffi: Ffi {
+        symbols: ["r6_*", "hg_*", "dp_*"]
+        macos: Link {
+            c_sources: ["Measure.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["CoreText", "CoreFoundation", "AppKit"]
+            lib_dirs: ["."]
+            libs: ["DesktopSyntax"]
+        }
+    }
+}

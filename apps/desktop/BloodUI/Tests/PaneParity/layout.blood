@@ -1,0 +1,49 @@
+namespace outline
+
+priv fn tab_ordinal(s: Shell, tabs: Vec<u64>, pane: u64) -> u64 {
+    let .Some(i) = pane_index(s, pane) else { return 0 }
+    for j in 0..tabs.len() {
+        if s.panes[i].tab == tabs[j] { return j + 1 }
+    }
+    return 0
+}
+
+priv fn pane_ordinals(s: Shell, tabs: Vec<u64>) -> u64 {
+    let order = 0u64
+    for p in s.panes { order = order * 10 + tab_ordinal(s, tabs, p.id) }
+    order
+}
+
+test "match the original desktop for all 64 three-split directions, swaps, closures and focus neighbors" {
+    let cases = desktop_pane_cases()
+    assert cases.len() == 64
+    for row in cases {
+        let s = shell_fixture()
+        let tabs: Vec<u64> = [current_tab(s)]
+        let code = row[0]
+        for _ in 0..3 {
+            assert split_pane(mut s, code % 4)
+            tabs.push(current_tab(s))
+            code = code / 4
+        }
+        assert pane_ordinals(s, tabs) == row[1]
+        let swapped = s.clone()
+        swapped.zoom = true
+        let .Some((i, _)) = tab_location(s, tabs[0]) else { assert false; return }
+        let .Some(j) = pane_index(s, s.active) else { assert false; return }
+        assert swap_panes(mut swapped, i, j)
+        assert pane_ordinals(swapped, tabs) == row[2]
+        assert tab_ordinal(swapped, tabs, swapped.active) == row[3] && swapped.zoom == (row[4] == 1)
+        let bounds = area(0.0, 0.0, 3200.0, 2000.0)
+        let nodes = pane_geometry(s, bounds)
+        let .Some(rect) = tile_for(s, bounds, s.active) else { assert false; return }
+        for k in 0..4 {
+            let closed = s.clone()
+            assert select_tab(mut closed, tabs[k]) && close_tab(mut closed, tabs[k])
+            assert pane_ordinals(closed, tabs) == row[5 + k * 2]
+            assert tab_ordinal(closed, tabs, closed.active) == row[6 + k * 2]
+            let neighbor = pane_neighbor(nodes, s.active, rect, k)
+            assert tab_ordinal(s, tabs, neighbor) == row[13 + k]
+        }
+    }
+}

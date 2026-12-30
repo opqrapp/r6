@@ -1,0 +1,211 @@
+#import <Foundation/Foundation.h>
+#import <CoreText/CoreText.h>
+#import "outline.h"
+#import <assert.h>
+
+static NSArray *parts(uint64_t app) {
+    uint8_t header[1];
+    uint64_t length = hg_text(app,71,header,1);
+    assert(length > 2 && length < 1024 * 1024);
+    NSMutableData *data = [NSMutableData dataWithLength:length];
+    assert(hg_text(app,71,data.mutableBytes,length) == length);
+    NSArray *list = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    assert([list isKindOfClass:NSArray.class] && list.count);
+    return list;
+}
+
+static NSDictionary *focused(uint64_t app) {
+    NSDictionary *result = nil;
+    for (NSDictionary *item in parts(app)) {
+        assert([item[@"label"] length] && [item[@"w"] doubleValue] > 0 && [item[@"h"] doubleValue] > 0);
+        if (![item[@"focused"] boolValue]) continue;
+        assert(result == nil && [item[@"enabled"] boolValue]);
+        result = item;
+    }
+    return result;
+}
+
+static BOOL command(uint64_t app, uint64_t key) {
+    return hg_action(app,660,key,0,0,0,0,0,NULL,0);
+}
+
+static NSDictionary *findPart(uint64_t handle, NSInteger op, NSInteger arg) {
+    for (NSDictionary *item in parts(handle)) {
+        if ([item[@"op"] integerValue] == op && (arg < 0 || [item[@"a"] integerValue] == arg)) return item;
+    }
+    return nil;
+}
+
+static void clickPart(uint64_t handle, NSInteger op, NSInteger arg) {
+    NSDictionary *p = findPart(handle,op,arg);
+    assert(p && [p[@"enabled"] boolValue]);
+    double x = [p[@"x"] doubleValue] + [p[@"w"] doubleValue] * 0.5;
+    double y = [p[@"y"] doubleValue] + [p[@"h"] doubleValue] * 0.5;
+    assert(hg_action(handle,20,1,0,0,0,x,y,NULL,0));
+    assert(hg_action(handle,22,0,0,0,0,x,y,NULL,0));
+}
+
+static void galleryChecks(uint64_t app) {
+    uint64_t doc = hg_query(app,9), mode = hg_query(app,70);
+    assert(hg_action(app,662,0,0,0,0,0,0,NULL,0) && hg_query(app,12) == 662);
+    assert(hg_action(app,34,0,0,0,0,0,0,NULL,0));
+    assert(hg_action(app,113,0,0,0,0,0,0,NULL,0));
+    NSData *query = [@"컴포넌트" dataUsingEncoding:NSUTF8StringEncoding];
+    assert(hg_action(app,3,0,0,UINT64_MAX,0,0,0,query.bytes,query.length));
+    assert(hg_action(app,8,0,0,0,0,0,0,NULL,0) && hg_query(app,12) == 662);
+    assert(hg_action(app,34,0,0,0,0,0,0,NULL,0) && hg_query(app,13) == 0);
+    uint64_t g = hg_gallery_open();
+    assert(g && hg_query(g,74) && !hg_gallery_close(app));
+    assert(hg_action(g,16,0,0,0,0,786,584,NULL,0));
+    assert(hg_render(g,1) && hg_query(g,24) == 2);
+    for (NSDictionary *p in parts(g)) {
+        assert([p[@"x"] doubleValue] >= 0 && [p[@"x"] doubleValue] + [p[@"w"] doubleValue] <= 787);
+        assert([p[@"y"] doubleValue] >= 0 && [p[@"y"] doubleValue] + [p[@"h"] doubleValue] <= 584);
+    }
+    clickPart(g,118,22);
+    assert(hg_query(g,70) == 2 && hg_query(g,15));
+    clickPart(g,118,1);
+    assert(hg_query(g,72));
+    clickPart(g,663,0);
+    assert(![findPart(g,128,1)[@"enabled"] boolValue]);
+    clickPart(g,110,1);
+    assert([findPart(g,110,1)[@"selected"] boolValue]);
+    clickPart(g,665,21);
+    assert([findPart(g,665,21)[@"selected"] boolValue]);
+    clickPart(g,500,5);
+    assert([findPart(g,500,5)[@"label"] isEqualToString:@"인박스"]);
+    clickPart(g,101,-1);
+    assert(hg_query(g,24) == 1);
+    clickPart(g,106,-1);
+    assert(hg_query(g,24) == 2);
+    clickPart(g,126,-1);
+    assert(hg_action(g,2,1,0,UINT64_MAX,0,0,0,(const uint8_t *)"ㄴ",3));
+    assert(!command(g,1));
+    assert(hg_action(g,3,0,0,UINT64_MAX,0,0,0,(const uint8_t *)"노트",6));
+    assert(findPart(g,100,2) && !findPart(g,100,1));
+    clickPart(g,519,0);
+    assert(findPart(g,100,1));
+    clickPart(g,664,1);
+    assert(!hg_action(g,115,0,0,0,0,0,0,NULL,0));
+    assert(command(g,1) && command(g,1) && command(g,3) && command(g,7));
+    assert(hg_query(g,70) == 1);
+    clickPart(g,662,0);
+    assert(!hg_query(g,72) && !hg_query(g,70) && hg_render(g,1));
+    assert(hg_gallery_close(g) && !hg_gallery_close(g));
+    assert(hg_query(app,9) == doc && hg_query(app,70) == mode && !hg_query(app,12));
+}
+
+void test_selection_toolbar(uint64_t app) {
+    NSDictionary *bold = findPart(app,45,1);
+    assert(bold && ![bold[@"selected"] boolValue]);
+    uint64_t first = hg_query(app,0), length = hg_query(app,1);
+    clickPart(app,45,1);
+    assert([findPart(app,45,1)[@"selected"] boolValue]);
+    assert(hg_query(app,0) == first && hg_query(app,1) == length);
+    clickPart(app,285,0);
+    assert(findPart(app,41,0) && findPart(app,41,6) && ![findPart(app,41,11)[@"enabled"] boolValue]);
+    assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
+    assert(!findPart(app,41,6) && findPart(app,45,1));
+}
+
+static void modalChecks(uint64_t app) {
+    uint64_t doc = hg_query(app,9);
+    assert(hg_action(app,113,0,0,0,0,0,0,NULL,0));
+    assert(!findPart(app,284,-1) && !findPart(app,500,-1));
+    assert([findPart(app,128,1)[@"label"] isEqualToString:@"설정…"]);
+    assert(hg_action(app,2,1,0,UINT64_MAX,0,0,0,(const uint8_t *)"한",3));
+    assert(hg_action(app,8,0,0,0,0,0,0,NULL,0) && hg_query(app,13) == 113);
+    assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
+    assert(hg_action(app,113,0,0,0,0,0,0,NULL,0));
+    clickPart(app,130,-1);
+    assert(findPart(app,260,-1));
+    clickPart(app,260,0);
+    assert(hg_query(app,13) == 260);
+    assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
+    clickPart(app,114,0);
+    assert(hg_query(app,9) == doc && findPart(app,284,0));
+    assert(hg_action(app,118,9,0,0,0,0,0,NULL,0));
+    assert(![findPart(app,118,11)[@"enabled"] boolValue]);
+    clickPart(app,118,12);
+    assert(hg_query(app,13) == 193);
+    clickPart(app,114,0);
+    assert(!hg_query(app,13) && hg_query(app,9) == doc);
+}
+
+static void paneMenuChecks(uint64_t app) {
+    uint64_t tab = hg_query(app,23), count = hg_query(app,24);
+    assert(hg_action(app,106,0,0,0,0,0,0,NULL,0));
+    assert(findPart(app,611,0) && !findPart(app,120,0));
+    assert(hg_action(app,23,1,0,0,0,0,0,NULL,0));
+    assert([findPart(app,611,0)[@"selected"] boolValue]);
+    assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
+    assert(hg_query(app,23) == tab && hg_query(app,24) == count);
+    clickPart(app,120,0);
+    assert(findPart(app,611,0));
+    assert(hg_action(app,20,1,0,0,0,3,3,NULL,0));
+    assert(!findPart(app,611,0) && hg_query(app,23) == tab);
+    clickPart(app,119,0);
+    assert(![findPart(app,611,0)[@"enabled"] boolValue]);
+    assert(hg_action(app,23,1,0,0,0,0,0,NULL,0));
+    assert([findPart(app,611,1)[@"selected"] boolValue]);
+    assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
+    assert(hg_action(app,36,0,0,0,0,106,20,NULL,0));
+    assert([findPart(app,611,0)[@"label"] containsString:@"닫기"]);
+    assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
+    assert(hg_query(app,23) == tab && hg_query(app,24) == count);
+}
+
+static void entryActions(uint64_t app) {
+    uint64_t doc = hg_query(app,9), tab = hg_query(app,23);
+    assert(hg_action(app,631,0,0,0,0,0,0,NULL,0));
+    assert(hg_query(app,12) == 631);
+    assert(hg_action(app,34,0,0,0,0,0,0,NULL,0));
+    assert(hg_action(app,116,0,0,0,0,0,0,NULL,0));
+    assert(![findPart(app,128,0)[@"enabled"] boolValue]);
+    assert(hg_action(app,2,1,0,UINT64_MAX,0,0,0,(const uint8_t *)"테",3));
+    assert(!hg_action(app,128,0,0,0,0,0,0,NULL,0));
+    assert(hg_query(app,13) == 116);
+    assert(hg_action(app,8,0,0,0,0,0,0,NULL,0));
+    assert(hg_query(app,13) == 116 && [findPart(app,128,0)[@"enabled"] boolValue]);
+    clickPart(app,114,0);
+    assert(!hg_query(app,13) && hg_query(app,9) == doc && hg_query(app,23) == tab);
+}
+
+void test_control_events(uint64_t app) {
+    galleryChecks(app);
+    modalChecks(app);
+    paneMenuChecks(app);
+    entryActions(app);
+    assert(hg_title_drag(app, 89, 20) && !hg_title_drag(app, 106, 20));
+    assert(!hg_title_drag(app, 89, 40));
+    assert(!focused(app) && command(app,1));
+    assert([focused(app)[@"group"] unsignedLongLongValue] == 1);
+    assert(command(app,6));
+    assert([focused(app)[@"op"] unsignedLongLongValue] == 284);
+    assert(command(app,1));
+    assert([focused(app)[@"group"] unsignedLongLongValue] == 2);
+    assert(command(app,2) && command(app,7) && findPart(app,284,2));
+    assert(!focused(app));
+    clickPart(app,284,2);
+    assert(findPart(app,118,20) && findPart(app,118,21) && findPart(app,118,22));
+    assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
+    // Escape returns from the appearance submenu before closing the account menu.
+    assert(findPart(app,284,2) && !findPart(app,284,0));
+    assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
+    assert(findPart(app,284,0));
+    NSArray *items = parts(app);
+    NSUInteger i = 0;
+    for (NSDictionary *p in items) {
+        if ([p[@"op"] integerValue] != 284) { ++i; continue; }
+        NSData *name = [p[@"label"] dataUsingEncoding:NSUTF8StringEncoding];
+        assert(!hg_action(app,661,i,284,0,0,0,0,(const uint8_t *)"old",3));
+        assert(hg_action(app,661,i,284,0,0,0,0,name.bytes,name.length));
+        assert(findPart(app,284,2));
+        assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
+        break;
+    }
+    assert(i < items.count);
+    assert(hg_action(app,2,1,0,UINT64_MAX,0,0,0,(const uint8_t *)"ㅎ",3));
+    assert(!command(app,1) && !hg_query(app,73));
+    assert(hg_action(app,5,0,0,0,0,0,0,NULL,0));
+}
