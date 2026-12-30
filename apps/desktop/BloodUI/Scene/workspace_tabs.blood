@@ -71,6 +71,18 @@ priv fn follow_tab_store(mut app: Editor) -> bool needs { Store } {
     true
 }
 
+priv fn show_empty_workspace(mut s: Shell, skip_reveal: bool) -> bool {
+    // Keep the tabs, but don't let the next click follow the old document's store.
+    let .Some(i) = pane_index(s, s.active) else { return false }
+    s.panes[i].tab = 0
+    s.panes[i].document = 0
+    s.panes[i].preview = 0
+    s.catalog.selected = 0
+    let space = s.catalog.activeSpace
+    if !skip_reveal { let _ = reveal_space(mut s, space) }
+    true
+}
+
 priv fn switch_workspace(mut app: Editor, jump: u64, skip_reveal: bool) -> bool needs { Store } {
     let (ok, data) = request(1, 0, 0, "")
     if !ok { app.shell.message = move data; return false }
@@ -79,10 +91,7 @@ priv fn switch_workspace(mut app: Editor, jump: u64, skip_reveal: bool) -> bool 
     adopt_space(mut app, catalog)
     if jump != 0 { return true }
     let id = catalog.selected
-    if id == 0 {
-        if !skip_reveal { let _ = reveal_space(mut app.shell, catalog.activeSpace) }
-        return true
-    }
+    if id == 0 { return show_empty_workspace(mut app.shell, skip_reveal) }
     if !load_buffer(mut app, id, false) { return false }
     let existing = local_tab(app.shell, id)
     if existing != 0 {

@@ -103,7 +103,8 @@ priv fn space_scroll_target(s: Shell, space: u64, rows: Vec<ListedEntry>) -> Opt
 priv fn reveal_space(mut s: Shell, space: u64) -> bool {
     if !known_space(s, space) { return false }
     if s.spaceTree.headerOp != 0 || s.spaceTree.selectedSpace != space { clear_preview_selection(mut s) }
-    set_fold(mut s.spaceTree.openSpaces, space, true)
+    // The active space opens by default. Revealing it must not request a preview after switching away.
+    if space != s.catalog.activeSpace { set_fold(mut s.spaceTree.openSpaces, space, true) }
     set_fold(mut s.spaceTree.closedSpaces, space, false)
     let .Some(i) = space_scroll_target(s, space, space_rows(s)) else { return false }
     s.dock_offsets[1] = i

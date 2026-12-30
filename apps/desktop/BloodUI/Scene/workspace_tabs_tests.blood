@@ -1,0 +1,34 @@
+namespace outline
+
+test "an empty workspace keeps the previous tab without following it on focus or collection creation" {
+    let s = tree_shell_fixture()
+    let tab = current_tab(s)
+    s.panes[0].preview = tab
+    // The new catalog only retains the open document as a background tab.
+    s.catalog.activeSpace = 12
+    s.catalog.entries = [Entry { id: 2, parent: u64.MAX, kind: 1, name: "오늘 할 일 · 기본" }]
+    assert other_space(s, s.catalog.selected)
+    assert show_empty_workspace(mut s, false)
+    assert !other_space(s, s.catalog.selected) && s.catalog.selected == 0
+    assert current_tab(s) == 0 && s.panes[0].document == 0 && s.panes[0].preview == 0
+    assert collection_ids(s, 12).is_empty() && tab_count(s) == 1
+
+    let f = shell_frame(s, 1100.0, 740.0)
+    let add = tree_row(f, 116, 0)
+    let .Some(hit) = shell_hit(f, add.x + 6.0, add.y + 6.0) else { assert false; return }
+    assert shell_command(mut s, hit.op, hit.a, hit.b)
+    assert s.field == 116 && s.target == 0 && s.catalog.activeSpace == 12
+    blur_field(mut s)
+    assert select_tab(mut s, tab) && other_space(s, s.catalog.selected)
+}
+
+test "creating consecutive workspaces only keeps previews the user expanded" {
+    let s = tree_shell_fixture()
+    assert toggle_space(mut s, 11) && toggle_space(mut s, 11)
+    s.catalog.entries.clear()
+    s.catalog.activeSpace = 12
+    assert show_empty_workspace(mut s, false) && space_open(s, 12)
+    s.catalog.activeSpace = 13
+    assert show_empty_workspace(mut s, false) && space_open(s, 13)
+    assert space_open(s, 11) && !space_open(s, 12)
+}
