@@ -1,8 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img">
-  <title>스페이서 Dev</title>
-  <defs><linearGradient id="dev" x1="0" y1="0" x2="0" y2="1"><stop offset="0.875" stop-color="#163799"/><stop offset="0.875" stop-color="#77BCFF"/></linearGradient></defs>
-  <rect width="160" height="160" rx="38" fill="url(#dev)"/>
-  <g transform="translate(8 -2.0) scale(0.9)"><path fill="#77BCFF" d="M30 54 C30 71 45 81 60 87 L105 106 H130 C130 89 115 79 100 73 L55 54Z"/>
-  <g><path fill="#FFFEF2" d="M30 54 C30 38 43 27 61 27 H124 Q132 27 127 34 L115 50 Q112 54 106 54Z"/></g>
-  <g transform="rotate(180 80 80)"><path fill="#FFFEF2" d="M30 54 C30 38 43 27 61 27 H124 Q132 27 127 34 L115 50 Q112 54 106 54Z"/></g></g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img">
+  <title>dotbeam Dev</title>
+  <defs>
+    <clipPath id="tile"><path d="M512 100H659C750 100 798 107 839 134C861 148 876 163 890 185C917 226 924 274 924 365V659C924 750 917 798 890 839C876 861 861 876 839 890C798 917 750 924 659 924H365C274 924 226 917 185 890C163 876 148 861 134 839C107 798 100 750 100 659V365C100 274 107 226 134 185C148 163 163 148 185 134C226 107 274 100 365 100Z"/></clipPath>
+    <radialGradient id="glow" cx="1" cy=".5" r=".5" gradientTransform="translate(-1 0) scale(2 1)">
+      <stop stop-color="#DCFFFF"/>
+      <stop offset=".19" stop-color="#93FEFF" stop-opacity=".94"/>
+      <stop offset=".46" stop-color="#22DFFF" stop-opacity=".63"/>
+      <stop offset=".76" stop-color="#21CEFF" stop-opacity=".19"/>
+      <stop offset="1" stop-color="#35C6FF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="white" gradientUnits="userSpaceOnUse" x1="788" y1="0" x2="924" y2="0">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset=".84" stop-color="#CBFFFF"/>
+      <stop offset="1" stop-color="#F6FFFF"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="1024" height="1024" fill="#2650E1"/>
+    <rect x="754" y="371" width="170" height="282" fill="url(#glow)" opacity=".74"/>
+    <rect x="890" y="400" width="34" height="224" fill="url(#glow)" opacity=".54"/>
+    <rect x="392" y="482" width="592" height="60" rx="30" fill="url(#white)"/>
+    <circle cx="294" cy="512" r="58" fill="#FFFFFF"/>
+    <rect x="100" y="805" width="824" height="119" fill="#52D8FF"/>
+  </g>
 </svg>

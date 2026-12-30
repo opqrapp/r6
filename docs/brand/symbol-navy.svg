@@ -1,6 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 160 160" role="img">
-  <title>스페이서</title>
-  <path fill="#77BCFF" d="M30 54 C30 71 45 81 60 87 L105 106 H130 C130 89 115 79 100 73 L55 54Z"/>
-  <g><path fill="#163799" d="M30 54 C30 38 43 27 61 27 H124 Q132 27 127 34 L115 50 Q112 54 106 54Z"/></g>
-  <g transform="rotate(180 80 80)"><path fill="#163799" d="M30 54 C30 38 43 27 61 27 H124 Q132 27 127 34 L115 50 Q112 54 106 54Z"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" width="552" height="116" viewBox="0 0 552 116" role="img">
+<title>dotbeam</title>
+<g transform="translate(0 0) scale(1)" fill="#2650E1">
+  <circle cx="58" cy="58" r="58"/>
+  <rect x="156" y="28" width="396" height="60" rx="30"/>
+</g>
 </svg>

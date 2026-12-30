@@ -92,7 +92,7 @@ func TestPublicReaderPasswordAndRetirement(t *testing.T) {
 	}
 	private := func(raw string) {
 		t.Helper()
-		if !strings.Contains(raw, "<title>스페이서</title>") || !strings.Contains(raw, "게시 암호") ||
+		if !strings.Contains(raw, "<title>닷빔</title>") || !strings.Contains(raw, "게시 암호") ||
 			strings.Contains(raw, "문서 10") || strings.Contains(raw, "/assets/") {
 			t.Fatalf("invalid password page: %.500s", raw)
 		}
