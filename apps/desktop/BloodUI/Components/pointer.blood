@@ -1,0 +1,118 @@
+namespace outline
+
+priv struct ControlPointer {
+    x: f64 = -1.0
+    y: f64 = -1.0
+    down: bool = false
+    help: str = ""
+    target: Option<Hit> = .None
+}
+
+priv fn over_control(f: ShellFrame, r: Box) -> bool {
+    within(r, f.pointer.x, f.pointer.y)
+}
+
+priv fn control_wash(f: ShellFrame) -> u64 {
+    if f.pointer.down { PRESS } else { HOVER }
+}
+
+priv fn control_help(s: Shell, hit: Hit) -> str {
+    if space_menu_button(hit.op) { return "항목 메뉴" }
+    match hit.op {
+        109 => if hit.a == 0 || hit.b == 2 { "패널 닫기" } else { side_title(hit.a) }
+        500 => rail_label(s, hit.a)
+        101 => "탭 닫기"
+        103 => if hit.a == 0 { "오른쪽으로 분할" } else { "아래로 분할" }
+        106 => if hit.b == 1 { "새 문서" } else { "새 탭" }
+        284 => "계정 메뉴"
+        590 => "완료된 항목 숨기기"
+        107 => "앞으로"
+        108 => "뒤로"
+        110 => "즐겨찾기 전환"
+        113 => "명령 팔레트  ${binding_label(effective_keys(s), 113, 0)}"
+        115 => "새 문서"
+        116 => "새 폴더"
+        119 => "더 보기"
+        120 => "탭 및 패널"
+        124 | 125 | 501 => "드래그하여 크기 조절"
+        136 => "항목 메뉴"
+        512 => "검색어 고정 전환"
+        515 => "검색 기록"
+        519 => "검색어 지우기"
+        100 | 111 | 149 => document_name(s, hit.a)
+        _ => ""
+    }
+}
+
+priv fn track_controls(mut app: Editor, x: f64, y: f64, down: bool) -> bool {
+    if !app.ready || app.locked { return false }
+    if app.shell.menu.mode != 0 { return track_pane_menu(mut app, x, y, down) }
+    let target: Option<Hit> = .None
+    let label = ""
+    if x >= 0.0 && y >= 0.0 && (app.shell.account_menu != 0 || (overlay_mode(app.shell) || !within(app.bounds, x, y))) {
+        let frame = shell_frame(app.shell, app.width, app.height)
+        target = shell_hit(frame, x, y)
+        if (app.shell.gallery.active || overlay_mode(app.shell)) && part_at(frame.parts, x, y) is .Some(i) {
+            label = frame.parts[i].label.clone()
+        }
+    }
+    if format_hit(app, x, y) is .Some(p) {
+        target = .Some(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
+        label = p.label.clone()
+    }
+    let changed = target.is_some() != app.shell.pointer.target.is_some() || app.shell.pointer.down != down
+    if target is .Some(hit) && app.shell.pointer.target is .Some(old) {
+        changed = changed || hit.op != old.op || hit.a != old.a || hit.b != old.b ||
+                  hit.rect.x != old.rect.x || hit.rect.y != old.rect.y
+    }
+    app.shell.pointer.x = x
+    app.shell.pointer.y = y
+    if !changed { return false }
+    let help = if !label.is_empty() { label.clone() } else if target is .Some(hit) { control_help(app.shell, hit) } else { "" }
+    app.shell.pointer = ControlPointer { x, y, down, help, target }
+    true
+}
+
+@export("hg_control_pointer")
+pub fn control_pointer(h: u64, x: f64, y: f64, down: bool) -> bool needs { GlyphMeasure } {
+    if !std.f64.is_finite(x) || !std.f64.is_finite(y) { return false }
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        let changed = track_controls(mut app, x, y, down)
+        if changed && app.shell.menu.mode != 0 { prepare_pane_menu(mut app) }
+        changed
+    } ?? false
+}
+
+@export("hg_title_drag")
+pub fn title_drag(h: u64, x: f64, y: f64) -> bool {
+    if y < 0.0 || y >= 40.0 { return false }
+    std.hot.try_with_box<Editor, bool>(h) { app =>
+        !app.shell.file && app.shell.menu.mode == 0 && app.shell.account_menu == 0 && !overlay_mode(app.shell) && shell_hit(shell_frame(app.shell, app.width, app.height), x, y).is_none()
+    } ?? false
+}
+
+// Only trailing space counts. A second click where a close button just
+// disappeared must not create a new draft.
+@export("hg_tab_space")
+pub fn tab_space(h: u64, x: f64, y: f64) -> u64 {
+    std.hot.try_with_box<Editor, u64>(h) { app =>
+        if !app.ready || app.locked || app.shell.file || app.shell.gallery.active ||
+           app.shell.menu.mode != 0 || app.shell.account_menu != 0 || app.shell.attachment_form.is_some() || overlay_mode(app.shell) ||
+           within(app.bounds, x, y) { return 0 }
+        let frame = shell_frame(app.shell, app.width, app.height)
+        if shell_hit(frame, x, y).is_some() { return 0 }
+        for strip in frame.strips {
+            let r = strip.rect
+            if !within(r, x, y) { continue }
+            let start = r.x + 4.0
+            for hit in frame.hits {
+                if (hit.op == 126 || hit.op == 128) && within(r, hit.rect.x, hit.rect.y) {
+                    start = hit.rect.x + hit.rect.w
+                }
+            }
+            let end = r.x + r.w - 82.0
+            if end > start + 4.0 && x >= start && x < end { return strip.a }
+        }
+        0
+    } ?? 0
+}

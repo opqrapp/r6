@@ -1,0 +1,73 @@
+namespace outline
+
+// A part joins a group, emits one command and provides its native semantics.
+// Geometry comes from the layout once, shared by hit testing and VoiceOver.
+priv const BUTTON: u64 = 1
+priv const SWITCH: u64 = 2
+priv const RADIO: u64 = 3
+priv const TAB_ITEM: u64 = 4
+priv const LIST_ITEM: u64 = 5
+
+@derive(std.Json)
+priv struct Part {
+    group: u64
+    role: u64
+    label: str
+    op: u64
+    a: u64
+    b: u64
+    x: f64
+    y: f64
+    w: f64
+    h: f64
+    enabled: bool
+    selected: bool
+    focused: bool = false
+}
+
+priv fn part(mut f: ShellFrame, hit: Hit, name: str, role: u64, selected: bool, enabled: bool) {
+    let r = hit.rect
+    if r.w <= 0.0 || r.h <= 0.0 { return }
+    if enabled { f.hits.push(hit) }
+    if name.is_empty() || f.parts.len() >= 1024 { return }
+    f.parts.push(Part { group: f.group, role, label: name.clone(), op: hit.op, a: hit.a, b: hit.b,
+                        x: r.x, y: r.y, w: r.w, h: r.h, enabled, selected })
+}
+
+priv fn icon_label(icon: str, op: u64, a: u64) -> str {
+    if op == 500 { return side_title(a) }
+    if op == 109 && a != 0 { return side_title(a) }
+    match op {
+        101 => "탭 닫기"
+        106 => "새 탭"
+        109 => "패널 닫기"
+        110 => "즐겨찾기 전환"
+        113 => "명령 팔레트"
+        115 => "새 문서"
+        119 => "더 보기"
+        120 => "탭 및 패널"
+        136 => "항목 메뉴"
+        512 => "검색어 고정 전환"
+        515 => "검색 기록"
+        519 => "검색어 지우기"
+        _ => icon.clone()
+    }
+}
+
+priv fn part_rect(p: Part) -> Box { area(p.x, p.y, p.w, p.h) }
+
+priv fn part_at(parts: Vec<Part>, x: f64, y: f64) -> Option<u64> {
+    let i = parts.len()
+    while i > 0 {
+        i -= 1
+        if within(part_rect(parts[i]), x, y) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn visible_parts(app: Editor) -> str {
+    if !app.ready || app.locked { return std.json.encode(entry_frame(app).parts) }
+    if app.switching { return "[]" }
+    let frame = interactive_frame(app)
+    std.json.encode(frame.parts)
+}

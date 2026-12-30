@@ -1,0 +1,148 @@
+namespace outline
+
+// Opaque sRGB, packed as 0xRRGGBB at the drawing boundary.
+priv const CANVAS: u64 = 0
+priv const FOOTER: u64 = 1
+priv const BORDER: u64 = 2
+priv const INK: u64 = 3
+priv const SECONDARY: u64 = 4
+priv const MUTED: u64 = 5
+priv const ACCENT: u64 = 6
+priv const ACTIVE_TAB: u64 = 7
+priv const SELECTION: u64 = 8
+priv const INACTIVE_SELECTION: u64 = 9
+priv const CODE_BACKGROUND: u64 = 10
+
+priv const HOVER: u64 = 11
+priv const PRESS: u64 = 12
+priv const RAISED: u64 = 13
+priv const RIM: u64 = 14
+priv const KEYCAP: u64 = 15
+priv const ON_ACCENT: u64 = 16
+priv const SIDEBAR: u64 = 17
+priv const FOCUS: u64 = 18
+priv const PRIMARY: u64 = 19
+priv const TRACK: u64 = 20
+priv const MATERIAL: u64 = 21
+
+priv const TAB_INACTIVE: u64 = 22
+priv const TAB_OUTLINE: u64 = 23
+priv const TAB_CLOSE_HOVER: u64 = 24
+priv const POPOVER: u64 = 25
+priv const ROW_SELECTION: u64 = 26
+priv const SHADE: u64 = 27
+priv const MATERIAL_POPUP: u64 = 28
+priv const BRANCH_SELECTION: u64 = 29
+
+// Brand roles match Sources/AppBrand.swift. Keep system selection and
+// control accent distinct from the warm inactive selection used for rows.
+priv const LIGHT_COLORS: [u64; 30] = [
+    0xfffefb, 0xeee9dd, 0xe3ddd0, 0x342f30, 0x6c655e, 0x928b82,
+    0x007aff, 0xfffefb, 0xb3d7ff, 0xdcdcdc, 0xf6f3eb,
+    0xebe6dc, 0xe2dbce, 0xfffefb, 0xcfc6b5, 0xf6f3eb, 0xffffff,
+    0xf6f3eb, 0x85baff, 0x007aff, 0xe7e0d1, 0xeee9dd,
+    0xf6f3eb, 0xcfc6b5, 0xe2dbce, 0xfffcf7, 0xe7e0d1, 0x000000, 0xefefef, 0x34c759
+]
+priv const DARK_COLORS: [u64; 30] = [
+    0x242122, 0x342f30, 0x554d49, 0xeee9dd, 0xc6bdb0, 0x9b9389,
+    0x0a84ff, 0x484142, 0x224e79, 0x414145, 0x2d2929,
+    0x40393a, 0x5e5556, 0x484142, 0x5a5151, 0x40393a, 0xffffff,
+    0x2d2929, 0x3970ae, 0x0a84ff, 0x534c48, 0x342f30,
+    0x40393a, 0x5a5151, 0x5e5556, 0x393435, 0x534c48, 0x000000, 0x303030, 0x45d357
+]
+
+@derive(Copy)
+priv struct Theme {
+    mode: u64 = 0
+    writing: bool = false
+    changed: bool = false
+    configured: bool = false
+    system_dark: bool = false
+    contrast: bool = false
+    solid: bool = false
+    accent: u64 = 0
+    action: u64 = 0
+    ring: u64 = 0
+}
+
+priv fn scene_rgb(color: u64, dark: bool) -> u64 {
+    if color >= SYNTAX_PAIR {
+        assert color < 2 * SYNTAX_PAIR
+        return if dark { (color >> 24) & 0xffffff } else { color & 0xffffff }
+    }
+    assert color < LIGHT_COLORS.len()
+    if dark { DARK_COLORS[color] } else { LIGHT_COLORS[color] }
+}
+
+priv fn blend_rgb(a: u64, b: u64, weight: u64) -> u64 {
+    assert a <= 0xffffff && b <= 0xffffff && weight <= 100
+    let result = 0u64
+    for shift in [0u64, 8u64, 16u64] {
+        let x = (a >> shift) & 255
+        let y = (b >> shift) & 255
+        result |= ((x * (100 - weight) + y * weight) / 100) << shift
+    }
+    result
+}
+
+priv fn choose_theme(mut shell: Shell, mode: u64) {
+    assert mode <= 2
+    shell.theme.writing = false
+    shell.theme.mode = mode
+    shell.theme.changed = true
+    shell.night = mode == 2 || (mode == 0 && shell.theme.system_dark)
+}
+
+priv fn toggle_writing(mut s: Shell) {
+    s.theme.writing = !s.theme.writing
+    s.theme.changed = true
+    s.night = s.theme.writing || s.theme.mode == 2 || (s.theme.mode == 0 && s.theme.system_dark)
+}
+
+priv fn theme_rgb(s: Shell, role: u64) -> u64 {
+    let t = s.theme
+    // RowDrawing composites system green in sRGB. Compositing directly in
+    // the linear Metal target makes the same 32% wash much too bright.
+    if role == BRANCH_SELECTION {
+        let paper = if t.writing { 0x19211du64 } else { scene_rgb(CANVAS, s.night) }
+        return blend_rgb(paper, scene_rgb(role, s.night), 32)
+    }
+    if role == CANVAS && t.writing { return 0x19211d }
+    if t.contrast {
+        if role == BORDER || role == RIM || role == MUTED { return scene_rgb(SECONDARY, s.night) }
+        if role == SECONDARY { return scene_rgb(INK, s.night) }
+    }
+    if t.accent != 0 {
+        if role == ACCENT { return t.accent }
+        if role == PRIMARY { return t.action }
+        if role == FOCUS { return t.ring }
+    }
+    scene_rgb(role, s.night)
+}
+
+priv fn apply_environment(mut s: Shell, mode: u64, flags: u64, accent: u64) {
+    assert mode <= 2 && accent <= 0xffffff
+    let system_dark = (flags & 1) != 0
+    let contrast = (flags & 2) != 0
+    let solid = (flags & 4) != 0
+    let writing = (flags & 8) != 0
+    s.night = writing || mode == 2 || (mode == 0 && system_dark)
+    let t = Theme { mode, writing, configured: true, system_dark, contrast, solid: solid || contrast }
+    let base = scene_rgb(CANVAS, s.night)
+    // Bound the brightness of yellow, graphite and custom system accents.
+    let brightness = (accent >> 16) * 3 + ((accent >> 8) & 255) * 6 + (accent & 255)
+    let high = brightness >= 1350
+    t.action = blend_rgb(accent, 0, if high { 48 } else { 12 })
+    t.accent = if high && !s.night { t.action } else { accent }
+    t.ring = blend_rgb(base, accent, if contrast { 100 } else { 60 })
+    s.theme = t
+}
+
+@export("hg_environment")
+pub fn environment(h: u64, mode: u64, flags: u64, accent: u64) -> bool {
+    if flags > 15 || mode > 2 || accent > 0xffffff { return false }
+    std.hot.try_with_box_mut<Editor, bool>(h) { mut app =>
+        apply_environment(mut app.shell, mode, flags, accent)
+        true
+    } ?? false
+}

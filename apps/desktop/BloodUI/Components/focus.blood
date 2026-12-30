@@ -1,0 +1,185 @@
+namespace outline
+
+// One stop per group. Identity survives insertion, deletion, and resizing.
+// Navigation can recover a missing stop, activation must never substitute one.
+@derive(Copy)
+priv struct ControlStop {
+    group: u64 = 0
+    op: u64 = 0
+    a: u64 = 0
+    b: u64 = 0
+}
+
+priv struct FocusScope {
+    active: bool = false
+    stop: ControlStop = ControlStop {}
+    remembered: Vec<ControlStop> = []
+}
+
+priv fn stop_for(p: Part) -> ControlStop {
+    ControlStop { group: p.group, op: p.op, a: p.a, b: p.b }
+}
+
+priv fn matches_part(p: Part, key: ControlStop) -> bool {
+    p.group == key.group && p.op == key.op && p.a == key.a && p.b == key.b
+}
+
+priv fn focus_index(parts: Vec<Part>, key: ControlStop) -> Option<u64> {
+    for i in 0..parts.len() {
+        if parts[i].enabled && matches_part(parts[i], key) { return .Some(i) }
+    }
+    .None
+}
+
+priv fn remember_stop(mut focus: FocusScope, p: Part) {
+    assert p.enabled
+    focus.active = true
+    focus.stop = stop_for(p)
+    for i in 0..focus.remembered.len() {
+        if focus.remembered[i].group == p.group { focus.remembered[i] = focus.stop; return }
+    }
+    if focus.remembered.len() < 32 { focus.remembered.push(focus.stop) }
+}
+
+priv fn group_stop(parts: Vec<Part>, focus: FocusScope, group: u64) -> Option<u64> {
+    for key in focus.remembered {
+        if key.group == group && focus_index(parts, key) is .Some(i) { return .Some(i) }
+    }
+    let first: Option<u64> = .None
+    for i in 0..parts.len() {
+        let p: view Part = parts[i]
+        if !p.enabled || p.group != group { continue }
+        if first.is_none() { first = .Some(i) }
+        if p.selected && (p.role == TAB_ITEM || p.role == RADIO) { return .Some(i) }
+    }
+    first
+}
+
+// A nested group can interrupt its parent. Visit each group once in layout
+// order, even if the parent resumes below a segmented control.
+priv fn move_group(mut focus: FocusScope, parts: Vec<Part>, back: bool, anchored: bool) -> bool {
+    let groups = Vec.new<u64>()
+    let start = 0u64
+    for p in parts {
+        if !p.enabled || groups.contains(p.group) { continue }
+        if p.group == focus.stop.group { start = groups.len() }
+        groups.push(p.group)
+    }
+    let n = groups.len()
+    if n == 0 { return false }
+    let index = if !anchored { if back { n - 1 } else { 0 } }
+                else if back { (start + n - 1) % n } else { (start + 1) % n }
+    let .Some(i) = group_stop(parts, focus, groups[index]) else { return false }
+    remember_stop(mut focus, parts[i])
+    true
+}
+
+priv fn move_stop(mut focus: FocusScope, parts: Vec<Part>, direction: u64) -> bool {
+    if parts.is_empty() || direction == 0 || direction > 6 { return false }
+    let current: Option<u64> = if focus.active { focus_index(parts, focus.stop) } else { .None }
+    let back = direction == 2 || direction == 4 || direction == 6
+    if direction <= 2 || current.is_none() {
+        return move_group(mut focus, parts, back, current.is_some())
+    }
+    if focus.stop.group == 16 && (direction == 3 || direction == 4) && current is .Some(index) {
+        return step_settings(mut focus, parts, index, back)
+    }
+    let n = parts.len()
+    let i = if current is .Some(old) && direction <= 4 { old } else if back { 0 } else { n - 1 }
+    for _ in 0..n {
+        i = if back { (i + n - 1) % n } else { (i + 1) % n }
+        let p: view Part = parts[i]
+        if !p.enabled || p.group != focus.stop.group { continue }
+        remember_stop(mut focus, p)
+        return true
+    }
+    false
+}
+
+priv fn show_focus(mut f: ShellFrame, focus: FocusScope) {
+    if !focus.active { return }
+    let .Some(i) = focus_index(f.parts, focus.stop) else { return }
+    f.parts[i].focused = true
+    if focus.stop.group == 16 && f.parts[i].role == SWITCH { return }
+    let r = inset_box(part_rect(f.parts[i]), 1.0)
+    let edge = 2.0
+    fill_shell(mut f, area(r.x, r.y, r.w, edge), FOCUS, 1.0)
+    fill_shell(mut f, area(r.x, r.y + r.h - edge, r.w, edge), FOCUS, 1.0)
+    fill_shell(mut f, area(r.x, r.y, edge, r.h), FOCUS, 1.0)
+    fill_shell(mut f, area(r.x + r.w - edge, r.y, edge, r.h), FOCUS, 1.0)
+}
+
+priv fn activate_part(mut app: Editor, p: Part) -> bool needs { Store, GlyphMeasure } {
+    if !p.enabled || app.docs[app.active].input.mark.is_some() { return false }
+    app.shell.controls.active = false
+    if p.op == 611 { return pane_menu_activate(mut app, p.a, p.b == 1, true) }
+    if app.shell.gallery.active { return gallery_select(mut app, p) }
+    if p.group == 90 { return format_action(mut app, p) }
+    if overlay_mode(app.shell) { return modal_activate(mut app, p) }
+    if p.op == 500 {
+        let action = rail_action(app.shell, p.a, p.b)
+        return invoke(mut app, 109, p.a, action, "")
+    }
+    if (p.group == 14 || p.group == 15) && p.op != 109 && app.shell.sidebar != p.group - 10 {
+        blur_field(mut app.shell)
+        focus_tool(mut app.shell, p.group - 10)
+    }
+    if (app.shell.field == 112 || app.shell.field == 113) && (p.op < 510 || p.op > 519) && !pane_menu_command(p.op) {
+        dismiss_field(mut app.shell)
+    }
+    return invoke(mut app, p.op, p.a, p.b, "")
+}
+
+priv fn control_key(mut app: Editor, e: Event, name: str) -> bool needs { Store, GlyphMeasure } {
+    if !app.ready || app.locked {
+        if e.op != 661 { return false }
+        let frame = entry_frame(app)
+        if e.a >= frame.parts.len() { return false }
+        let p: view Part = frame.parts[e.a]
+        if !p.enabled || p.op != e.b || p.a != e.c || p.b != e.d || p.label != name { return false }
+        return login_action(mut app, p.op)
+    }
+    if app.switching || app.docs[app.active].input.mark.is_some() { return false }
+    if e.op == 660 && e.a == 8 {
+        if app.shell.sidebar == 23 { return transfer_choice(mut app, 114, 0) }
+        if app.shell.sidebar == 6 && app.shell.controls.active && app.shell.controls.stop.group == 16 {
+            app.shell.controls.active = false
+            return invoke(mut app, 109, 6, 2, "")
+        }
+        app.shell.controls.active = false
+        return true
+    }
+    let frame = interactive_frame(app)
+    if e.op == 661 {
+        if e.a >= frame.parts.len() { return false }
+        let p: view Part = frame.parts[e.a]
+        if p.op != e.b || p.a != e.c || p.b != e.d || p.label != name { return false }
+        return activate_part(mut app, p)
+    }
+    if e.a != 7 && e.a != 9 { return move_stop(mut app.shell.controls, frame.parts, e.a) }
+    if !app.shell.controls.active {
+        if e.a == 9 && explorer_scope(app) != 0 { return focused_tree_menu(mut app) }
+        return false
+    }
+    let .Some(i) = focus_index(frame.parts, app.shell.controls.stop) else {
+        app.shell.controls.active = false
+        return false
+    }
+    let p: view Part = frame.parts[i]
+    if e.a == 9 {
+        if p.op == 500 { return present_dock_menu(mut app, p.a) }
+        if (p.op >= 664 && p.op <= 669) || space_menu_button(p.op) {
+            let row = space_row_hit(Hit { rect: part_rect(p), op: p.op, a: p.a, b: p.b })
+            return space_menu_at(mut app, row)
+        }
+        if p.op == 601 || p.op == 607 { return present_sidebar_menu(mut app, pin_menu(app.shell, p.b)) }
+        if p.group == 11 && (p.op == 100 || p.op == 149 || p.op == 111) { return open_explorer_menu(mut app, p.a) }
+        return false
+    }
+    let ok = activate_part(mut app, p)
+    if ok && p.op != 611 && app.shell.menu.mode != 0 { app.shell.menu.opener = .Some(stop_for(p)) }
+    if ok && (p.role == RADIO || p.role == SWITCH || (p.group == 16 && p.op == 118 && p.a >= 30)) {
+        remember_stop(mut app.shell.controls, p)
+    }
+    ok
+}
