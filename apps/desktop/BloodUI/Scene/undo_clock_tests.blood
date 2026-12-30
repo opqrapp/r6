@@ -1,0 +1,282 @@
+namespace outline
+
+priv fn undo_editor(lines: Vec<str>, caret: u64) -> Editor needs { GlyphMeasure } {
+    let rows = Vec.new<Row>()
+    for i in 0..lines.len() { rows.push(Row { id: i + 1, depth: 0, text: lines[i].clone() }) }
+    let doc = sample("", "", move rows, caret_at(caret), [])
+    let app = empty_editor()
+    app.ready = true
+    app.writable = true
+    app.focused = true
+    app.shell = shell_fixture()
+    app.docs.push(Buffer { id: 2, input: move doc.input })
+    reflow(mut app)
+    assert app.active == 1
+    app
+}
+
+priv fn body_event(op: u64, a: u64, b: u64, c: u64) -> Event {
+    Event { op, a, b, c, d: 0, x: 0.0, y: 0.0 }
+}
+
+// Mirror the native view: advance the window clock, dispatch the body
+// command as the scene does, then reflow.
+priv fn act(mut app: Editor, now: u64, e: Event, text: str) -> bool needs { GlyphMeasure } {
+    advance_motion(mut app, now, false)
+    let ok = timed_command(mut app, e, text)
+    reflow(mut app)
+    assert app.docs[app.active].input.clock == 0
+    ok
+}
+
+priv fn key(mut app: Editor, now: u64, text: str) needs { GlyphMeasure } {
+    assert act(mut app, now, body_event(3, 0, 0, u64.MAX), text)
+}
+
+priv fn keys(mut app: Editor, start: u64, gap: u64, values: Vec<str>) needs { GlyphMeasure } {
+    for i in 0..values.len() { key(mut app, start + gap * i, values[i]) }
+}
+
+priv fn mark(mut app: Editor, now: u64, text: str) needs { GlyphMeasure } {
+    assert act(mut app, now, body_event(2, units(text), 0, u64.MAX), text)
+}
+
+priv fn press(mut app: Editor, now: u64, op: u64, a: u64) -> bool needs { GlyphMeasure } {
+    act(mut app, now, body_event(op, a, 0, u64.MAX), "")
+}
+
+priv fn step(mut app: Editor, now: u64, redo: bool) -> bool needs { GlyphMeasure } {
+    press(mut app, now, if redo { 7 } else { 6 }, 0)
+}
+
+priv fn body(app: Editor) -> str {
+    app.docs[app.active].input.base.text.clone()
+}
+
+test "body edits share one undo step for 700 ms from the first change" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        keys(mut app, 1000, 398, ["a", "b", "c"])
+        assert body(app) == "abc" && app.docs[1].input.prior.len() == 2
+        assert step(mut app, 2000, false) && body(app) == "ab"
+        assert step(mut app, 2010, false) && body(app) == "" && !step(mut app, 2020, false)
+        assert step(mut app, 2030, true) && body(app) == "ab"
+        assert step(mut app, 2040, true) && body(app) == "abc"
+
+        let edge = undo_editor([""], 0)
+        let version = edge.docs[1].input.version
+        key(mut edge, 1000, "a")
+        key(mut edge, 1699, "b")
+        key(mut edge, 1700, "c")
+        key(mut edge, 2399, "d")
+        key(mut edge, 2400, "e")
+        // Saving and syncing still see one version for every keystroke.
+        assert edge.docs[1].input.version == version + 5
+        assert text_save_index(edge.docs[1].input, version) == .Some(0)
+        // A plain row keeps one start state per group, not one per keystroke.
+        assert edge.docs[1].input.prior.len() == 3
+        assert step(mut edge, 2500, false) && body(edge) == "abcd"
+        assert step(mut edge, 2510, false) && body(edge) == "ab"
+        assert step(mut edge, 2520, false) && body(edge) == ""
+    }
+}
+
+test "committed Hangul joins the group while an undo during composition cancels only the preview" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        mark(mut app, 1000, "ㅎ")
+        mark(mut app, 1050, "하")
+        mark(mut app, 1100, "한")
+        assert app.docs[1].input.prior.is_empty() && body(app) == ""
+        key(mut app, 1150, "한")
+        mark(mut app, 1150, "ㄱ")
+        mark(mut app, 1200, "그")
+        mark(mut app, 1250, "글")
+        assert app.docs[1].input.prior.len() == 1
+        // A command or click commits the preview through the active finish.
+        advance_motion(mut app, 1300, false)
+        assert finish_active(mut app) && body(app) == "한글"
+        mark(mut app, 1350, "ㅇ")
+        mark(mut app, 1400, "이")
+        assert step(mut app, 1450, false)
+        assert body(app) == "한글" && app.docs[1].input.mark.is_none()
+        assert app.docs[1].input.prior.len() == 1 && app.docs[1].input.future.is_empty()
+        assert step(mut app, 1460, false) && body(app) == ""
+        assert step(mut app, 1470, true) && body(app) == "한글"
+
+        // Syllables committed one by one, as the browser trace typed them.
+        let slow = undo_editor([""], 0)
+        keys(mut slow, 1000, 193, ["오", "늘", " ", "회", "의", " ", "준", "비"])
+        assert step(mut slow, 3000, false) && body(slow) == "오늘 회"
+        assert step(mut slow, 3010, false) && body(slow) == ""
+    }
+}
+
+test "a fast typo fix undoes at once while a pause before Backspace starts a new step" {
+    provide { GlyphMeasure } {
+        let fast = undo_editor([""], 0)
+        key(mut fast, 1000, "회")
+        key(mut fast, 1005, "으")
+        assert press(mut fast, 1014, 12, u64.MAX)
+        key(mut fast, 1019, "의")
+        assert body(fast) == "회의" && step(mut fast, 1100, false) && body(fast) == ""
+
+        let slow = undo_editor([""], 0)
+        key(mut slow, 1000, "회")
+        key(mut slow, 1008, "으")
+        assert press(mut slow, 1854, 12, u64.MAX)
+        key(mut slow, 1864, "의")
+        assert step(mut slow, 1900, false) && body(slow) == "회으"
+        assert step(mut slow, 1910, false) && body(slow) == ""
+
+        // Backspace, forward Delete and retyping after a pause undo together.
+        let both = undo_editor([""], 0)
+        keys(mut both, 1000, 5, ["a", "c", "b", "d"])
+        assert press(mut both, 1834, 14, 0)
+        assert press(mut both, 1839, 12, u64.MAX) && press(mut both, 1845, 13, u64.MAX)
+        keys(mut both, 1851, 5, ["y", "z"])
+        assert body(both) == "acyz"
+        assert step(mut both, 1900, false) && body(both) == "acbd"
+        assert both.docs[1].input.saved.selection.span == caret_at(3)
+        assert step(mut both, 1910, true) && body(both) == "acyz"
+        assert step(mut both, 1920, false) && step(mut both, 1930, false) && body(both) == ""
+    }
+}
+
+test "Return inside a row joins typing while blank rows and Tab stand alone" {
+    provide { GlyphMeasure } {
+        let end = undo_editor([""], 0)
+        keys(mut end, 1000, 10, ["a", "b", "c"])
+        assert press(mut end, 1030, 8, 0)
+        key(mut end, 1040, "x")
+        assert body(end) == "abc\nx"
+        assert step(mut end, 1100, false) && body(end) == "abc\n"
+        assert end.docs[1].input.saved.selection.span == caret_at(4)
+        assert step(mut end, 1110, false) && body(end) == "abc"
+        assert end.docs[1].input.saved.selection.span == caret_at(3)
+        assert step(mut end, 1120, false) && body(end) == ""
+
+        let middle = undo_editor([""], 0)
+        keys(mut middle, 1000, 10, ["a", "b", "c"])
+        assert press(mut middle, 1030, 14, 0) && press(mut middle, 1040, 8, 0)
+        key(mut middle, 1050, "x")
+        assert body(middle) == "ab\nxc"
+        assert step(mut middle, 1100, false) && body(middle) == ""
+        assert step(mut middle, 1110, true) && body(middle) == "ab\nxc"
+
+        let start = undo_editor([""], 0)
+        keys(mut start, 1000, 10, ["a", "b", "c"])
+        for i in 0..3 { assert press(mut start, 1030 + i, 14, 0) }
+        assert press(mut start, 1040, 8, 0)
+        key(mut start, 1050, "x")
+        assert body(start) == "\nxabc"
+        assert step(mut start, 1100, false) && body(start) == "\nabc"
+        assert step(mut start, 1110, false) && body(start) == "abc"
+        assert step(mut start, 1120, false) && body(start) == ""
+
+        let tab = undo_editor([""], 0)
+        keys(mut tab, 1000, 20, ["a", "l", "p", "h", "a"])
+        assert press(mut tab, 1115, 8, 0)
+        keys(mut tab, 1226, 20, ["b", "e", "t", "a"])
+        assert press(mut tab, 1356, 24, 0) && tab.docs[1].input.saved.tree.rows[1].depth == 1
+        key(mut tab, 1488, "x")
+        assert body(tab) == "alpha\nbetax"
+        assert step(mut tab, 1600, false) && body(tab) == "alpha\nbeta"
+        assert tab.docs[1].input.saved.tree.rows[1].depth == 1
+        assert step(mut tab, 1610, false) && tab.docs[1].input.saved.tree.rows[1].depth == 0
+        assert step(mut tab, 1620, false) && body(tab) == "alpha\n"
+        assert step(mut tab, 1630, false) && body(tab) == "alpha"
+        assert step(mut tab, 1640, false) && body(tab) == ""
+
+        let merge = undo_editor(["ab", "cd"], 3)
+        assert press(mut merge, 1000, 12, u64.MAX)
+        key(mut merge, 1015, "x")
+        assert body(merge) == "abxcd"
+        assert step(mut merge, 1100, false) && body(merge) == "ab\ncd"
+        assert merge.docs[1].input.saved.selection.span == caret_at(3)
+    }
+}
+
+test "moving to another row keeps the group and undo restores the first caret" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["ab", "cd"], 5)
+        key(mut app, 1000, "x")
+        assert act(mut app, 1100, body_event(1, 2, 0, 0), "")
+        key(mut app, 1250, "y")
+        assert body(app) == "aby\ncdx" && app.docs[1].input.prior.len() == 2
+        assert step(mut app, 1300, false) && body(app) == "ab\ncd"
+        assert app.docs[1].input.saved.selection.span == caret_at(5)
+        assert app.docs[1].input.future.len() == 2
+        assert step(mut app, 1310, true) && body(app) == "aby\ncdx"
+        assert app.docs[1].input.saved.selection.span == caret_at(3)
+    }
+}
+
+test "plain paste and partial bold join nearby typing" {
+    provide { GlyphMeasure } {
+        let fast = undo_editor([""], 0)
+        keys(mut fast, 1000, 5, ["a", "a"])
+        assert act(mut fast, 1011, body_event(27, 0, 0, 0), "blue sky")
+        keys(mut fast, 1018, 5, ["z", "z"])
+        assert body(fast) == "aablue skyzz" && step(mut fast, 1100, false) && body(fast) == ""
+
+        let slow = undo_editor([""], 0)
+        keys(mut slow, 1000, 5, ["a", "a"])
+        assert act(mut slow, 1843, body_event(27, 0, 0, 0), "blue sky")
+        keys(mut slow, 1854, 5, ["z", "z"])
+        assert step(mut slow, 1900, false) && body(slow) == "aa"
+        assert step(mut slow, 1910, false) && body(slow) == ""
+
+        let lines = undo_editor([""], 0)
+        key(mut lines, 1000, "a")
+        assert act(mut lines, 1010, body_event(27, 0, 0, 0), "one\ntwo")
+        key(mut lines, 1020, "z")
+        assert body(lines) == "aone\ntwoz" && step(mut lines, 1100, false) && body(lines) == ""
+
+        let bold = undo_editor([""], 0)
+        keys(mut bold, 1000, 10, ["r", "e", "d", " ", "b", "l", "u", "e"])
+        assert act(mut bold, 1098, body_event(23, 4, 1, 4), "")
+        advance_motion(mut bold, 1174, false)
+        assert timed_edit_command(mut bold, 1, 45, 1, 0, "") && bold.docs[1].input.saved.runs.contains(1)
+        assert press(mut bold, 1260, 14, 1)
+        key(mut bold, 1335, "x")
+        assert body(bold) == "red bluex" && bold.docs[1].input.saved.runs.contains(1)
+        assert step(mut bold, 1400, false) && body(bold) == ""
+        assert bold.docs[1].input.saved.runs.is_empty()
+        assert step(mut bold, 1410, true) && body(bold) == "red bluex"
+        assert bold.docs[1].input.saved.runs.contains(1)
+    }
+}
+
+test "undo keeps a reversed selection and redo restores the whole state before undo" {
+    provide { GlyphMeasure } {
+        let app = undo_editor(["red blue"], 8)
+        assert act(mut app, 900, body_event(23, 4, 1, 4), "")
+        assert app.docs[1].input.saved.selection.anchor == 8
+        keys(mut app, 1000, 10, ["d", "a", "r", "k", " ", "g", "r", "e", "e", "n"])
+        assert press(mut app, 1200, 14, 0)
+        assert body(app) == "red dark green" && app.docs[1].input.prior.len() == 1
+        assert step(mut app, 1300, false) && body(app) == "red blue"
+        let selection = app.docs[1].input.saved.selection
+        assert selection.span == Span { start: 4, len: 4 } && active_end(selection) == 4
+        assert step(mut app, 1400, true) && body(app) == "red dark green"
+        assert app.docs[1].input.saved.selection.span == caret_at(13)
+        key(mut app, 1450, "!")
+        assert step(mut app, 1460, false) && body(app) == "red dark green"
+    }
+}
+
+test "undo and redo end the group and a new edit discards redo" {
+    provide { GlyphMeasure } {
+        let app = undo_editor([""], 0)
+        keys(mut app, 1000, 5, ["a", "b", "c"])
+        keys(mut app, 1838, 5, ["d", "e", "f"])
+        assert step(mut app, 1860, false) && body(app) == "abc"
+        key(mut app, 1990, "x")
+        key(mut app, 2000, "y")
+        assert body(app) == "abcxy" && app.docs[1].input.future.is_empty()
+        assert !step(mut app, 2010, true) && body(app) == "abcxy"
+        assert step(mut app, 2020, false) && body(app) == "abc"
+        assert step(mut app, 2030, false) && body(app) == ""
+    }
+}

@@ -126,6 +126,10 @@ static void exercise(HGInputView *view, uint64_t seed, NSInteger limit, NSString
             }
             if (i % 13 == 0) assert([view send:(HGEvent){.op = HGNewline} text:nil]);
             if (i % 11 == 0) {
+                // Edits within 700 ms share one undo step. Undo and redo end
+                // that group, so the next ⌘Z reverts only this deletion.
+                assert([view send:(HGEvent){.op = HGUndo} text:nil]);
+                assert([view send:(HGEvent){.op = HGRedo} text:nil]);
                 NSString *before = [view textForKey:0];
                 [view doCommandBySelector:@selector(deleteBackward:)];
                 assert([view send:(HGEvent){.op = HGUndo} text:nil]);
