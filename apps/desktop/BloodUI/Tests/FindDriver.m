@@ -26,11 +26,20 @@ static NSString *findText(uint64_t app, uint64_t key) {
 static void waitForFindPreview(uint64_t app) {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3];
     CHECK(hg_render(app,1));
+    // Deliver the ticket exactly as the host does, without a periodic store poll.
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    id observer = [center addObserverForName:@"R6DesktopFindReady" object:nil queue:nil
+                                 usingBlock:^(NSNotification *note) {
+        uint64_t ticket = [note.userInfo[@"ticket"] unsignedLongLongValue];
+        CHECK(ticket && [note.userInfo[@"window"] unsignedLongLongValue] == 0);
+        CHECK(!hg_action(app,30,0,0,0,ticket+1,0,0,NULL,0));
+        (void)hg_action(app,30,0,0,0,ticket,0,0,NULL,0);
+    }];
     while (!GET(77) && deadline.timeIntervalSinceNow > 0) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-        (void)hg_action(app,30,0,0,0,0,0,0,NULL,0);
         CHECK(hg_render(app,1));
     }
+    [center removeObserver:observer];
     CHECK(GET(77) && GET(13) == 112);
 }
 

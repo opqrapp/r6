@@ -30,7 +30,7 @@ priv fn invoke(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool need
     }
     let ok = run_command(mut app, op, a, b, text)
     if field == 112 && app.shell.field != 112 {
-        let _ = request(641, 0, app.shell.find.ticket, "")
+        let _ = request(52, app.window, 2, "")
         app.shell.find.fetching = .None
     }
     if tab != 0 && buffer_index(app, before) is .Some(i) && pending(app.docs[i]) {
@@ -59,6 +59,15 @@ priv fn invoke(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool need
 }
 
 priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    // A completed search only needs its own window. Leave the regular timer
+    // responsible for sync, presence, autosave and the fallback search poll.
+    if e.op == 30 && e.d != 0 {
+        if !app.ready || app.locked || app.switching || app.shell.find.ticket != e.d { return .Some(false) }
+        let changed = app.shell.find.pending && poll_find(mut app)
+        if app.shell.find.fetching.is_some() { changed = poll_find_preview(mut app) || changed }
+        if changed { reflow(mut app) }
+        return .Some(changed)
+    }
     let hide = false
     if e.op == 30 {
         let classic = e.a == 1

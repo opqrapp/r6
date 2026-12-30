@@ -33,7 +33,9 @@ priv fn begin_find(mut app: Editor, term: str) needs { Store } {
     app.shell.dock_offsets[3] = 0
     app.shell.cursor = 0
     if app.docs[0].input.mark.is_some() {
-        let _ = request(52, app.window, 0, "")
+        // Cancel the old ticket during Korean composition. The next committed
+        // syllable can still use the validated catalog in this panel.
+        let _ = request(52, app.window, 1, "")
         return
     }
     if term.trim().is_empty() {
@@ -57,12 +59,29 @@ priv fn poll_find(mut app: Editor) -> bool needs { Store } {
     let (ok, data) = request(51, app.window, app.shell.find.ticket, "")
     if ok && data.is_empty() { return false }
     app.shell.find.pending = false
-    if !ok { app.shell.find.notice = move data; return true }
+    if !ok {
+        cancel_preview(mut app.shell.find)
+        app.shell.find.rows.clear()
+        app.shell.find.identities.clear()
+        app.shell.find.ticket = 0
+        app.shell.find.notice = move data
+        return true
+    }
     let .Ok(page) = try std.json.decode<SearchPage>(data) else { return false }
+    app.shell.find.pending = page.pending
+    // Keep title rows and replace the provisional local prefix. The service
+    // preserves hit indexes while adding authorized online workspaces.
+    let count = app.shell.find.identities.len()
+    if count > 0 {
+        assert count <= app.shell.find.rows.len()
+        let titles = app.shell.find.rows.len() - count
+        app.shell.find.rows.truncate(titles)
+    }
     app.shell.find.notice = move page.notice
     app.shell.find.invalid = page.invalid
     app.shell.find.identities = move page.identities
     for row in move page.rows { app.shell.find.rows.push(move row) }
+    if page.pending && !app.shell.find.options.occurrence.is_empty() { return true }
     if app.shell.find.rows.is_empty() {
         if app.shell.find.notice.is_empty() { app.shell.find.notice = "일치하는 결과가 없습니다." }
         let action = find_recovery(app.shell.find.options, page.invalid)

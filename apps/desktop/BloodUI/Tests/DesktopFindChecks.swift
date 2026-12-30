@@ -42,6 +42,22 @@ func checkDesktopFind() throws {
     session.preview = .success(Data())
     cache.cancel(2)
     guard session.previewIndex == nil, session.preview == nil else { throw WorkspaceIssue("미리보기 취소") }
+    let empty = cache.catalog
+    _ = cache.begin(2, ticket: 28, revision: 3)
+    cache.cancel(2, composing: true)
+    _ = cache.begin(2, ticket: 29, revision: 3)
+    guard cache.catalog === empty else { throw WorkspaceIssue("검색어 변경 시 목록 유지") }
+    _ = cache.begin(2, ticket: 30, revision: 4)
+    guard cache.catalog !== empty else { throw WorkspaceIssue("검색 권한 변경 시 목록 폐기") }
+    let authorized = cache.catalog
+    cache.closePanel(2)
+    guard cache.catalog !== authorized, (try? cache.session(ticket: 30, revision: 4)) != nil else {
+        throw WorkspaceIssue("검색을 닫을 때 목록 해제 후 다음 찾기 유지")
+    }
+    let closed = cache.catalog
+    cache.cancel(2)
+    guard cache.catalog !== closed else { throw WorkspaceIssue("검색 취소 시 목록 폐기") }
+    try checkSearchCatalog()
     try checkOtherWorkspacePreview()
     guard (try? cache.hit(ticket: 27, index: "1", revision: 3)) == nil else {
         throw WorkspaceIssue("닫은 검색 창")
