@@ -1,0 +1,77 @@
+namespace outline
+
+// All public editing coordinates come from the input method in UTF-16 units.
+@derive(Copy, Eq)
+priv struct Span { start: u64, len: u64 }
+
+priv fn units(text: str) -> u64 {
+    let count = 0u64
+    for c in text.chars() { count += if c > 0xffff { 2 } else { 1 } }
+    count
+}
+
+// A scalar boundary may be inside a decomposed syllable, but never a surrogate pair.
+// One pass validates both endpoints, even for untrusted, overflowing input ranges.
+priv fn byte_span(text: view str, range: Span) -> Option<(u64, u64)> {
+    if range.start > text.len() || range.len > text.len() - range.start { return .None }
+    let end = range.start + range.len
+    let pos = 0u64
+    let start = 0u64
+    for pair in text.char_indices() {
+        if pos == range.start { start = pair.0 }
+        if pos == end { return .Some((start, pair.0)) }
+        if pair.1 > 0xffff {
+            pos += 1
+            if pos == range.start || pos == end { return .None }
+        }
+        pos += 1
+    }
+    if pos != end { return .None }
+    if pos == range.start { start = text.len() }
+    .Some((start, text.len()))
+}
+
+priv fn valid_span(text: str, range: Span) -> bool {
+    byte_span(text, range).is_some()
+}
+
+priv fn substring(text: str, range: Span) -> str {
+    let .Some(bounds) = byte_span(text, range) else { return "" }
+    text[bounds.0..bounds.1]
+}
+
+priv fn splice(text: str, range: Span, value: str) -> str {
+    let .Some(bounds) = byte_span(text, range) else { return text.clone() }
+    splice_bytes(text, bounds, value)
+}
+
+priv fn splice_bytes(text: str, bounds: (u64, u64), value: str) -> str {
+    let kept = text.len() - (bounds.1 - bounds.0)
+    let out = std.text.Builder.with_capacity(kept + value.len())
+    out.push_str_range(text, 0, bounds.0)
+    out.push_str(value)
+    out.push_str_range(text, bounds.1, text.len() - bounds.1)
+    out.finish()
+}
+
+priv fn normalize(text: str) -> str {
+    let out = std.text.with_capacity(text.len())
+    let cr = false
+    for c in text.chars() {
+        if c == 10 && cr {
+            cr = false
+            continue
+        }
+        cr = c == 13
+        if (c >= 10 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029 {
+            out.push("\n")
+        } else {
+            out.push_char(c)
+        }
+    }
+    out
+}
+
+priv fn code_lines(text: str) -> str {
+    std.text.replace(text, "\n", "\u{2028}")
+}

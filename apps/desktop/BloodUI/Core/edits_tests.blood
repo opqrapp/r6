@@ -1,0 +1,95 @@
+namespace outline
+
+priv fn mixed_input_rows() -> Tree {
+    Tree { next_id: 3, rows: [
+        Row { id: 1, depth: 0, text: "설명" },
+        Row { id: 2, depth: 0, text: "처음\u{2028}마지막", style: CODE_STYLE },
+    ] }
+}
+
+test "Korean IME text spanning a code row keeps soft breaks and the original code ID" {
+    let t = mixed_input_rows()
+    let page = project(t, [])
+    let range = Span { start: 1, len: 3 }
+    assert replace_input(mut t, page, range, "한\n글\n끝")
+    assert project(t, []).text == "설한\n글\n끝음\n마지막"
+    assert t.rows.len() == 2 && t.rows[1].id == 2 && t.rows[1].style == CODE_STYLE
+    assert t.rows[1].text == "글\u{2028}끝음\u{2028}마지막"
+
+    let other = mixed_input_rows()
+    assert replace_input(mut other, page, range, "한")
+    assert project(other, []).text == "설한음\n마지막"
+    assert other.rows[1].id == 2 && other.rows[1].style == CODE_STYLE
+}
+
+test "a paragraph boundary or a single changed half keeps the untouched code" {
+    let t = mixed_input_rows()
+    let page = project(t, [])
+    assert replace_input(mut t, page, Span { start: 0, len: 3 }, "문장\n문단\n")
+    assert t.rows.len() == 3 && t.rows[2].id == 2
+    assert project(t, []).text == "문장\n문단\n처음\n마지막"
+
+    let left = mixed_input_rows()
+    let range = Span { start: 1, len: 3 }
+    assert replace_input(mut left, page, range, "명\n다")
+    assert project(left, []).text == "설명\n다음\n마지막"
+    let right = mixed_input_rows()
+    assert replace_input(mut right, page, range, "계\n처")
+    assert project(right, []).text == "설계\n처음\n마지막"
+}
+
+test "a code row stores an IME newline as a soft break" {
+    let t = mixed_input_rows()
+    let page = project(t, [])
+    let range = Span { start: 5, len: 0 }
+    assert split_input(mut t, page, range) == 0
+    assert replace_input(mut t, page, range, "\n한글")
+    assert project(t, []).text == "설명\n처음\n한글\n마지막"
+    assert t.rows.len() == 2 && t.rows[1].text == "처음\u{2028}한글\u{2028}마지막"
+}
+
+priv fn input_branch() -> Tree {
+    Tree { next_id: 5, rows: [
+        Row { id: 1, depth: 0, text: "앞" },
+        Row { id: 2, depth: 0, text: "부모" },
+        Row { id: 3, depth: 1, text: "자식" },
+        Row { id: 4, depth: 0, text: "뒤" },
+    ] }
+}
+
+test "Return splits an expanded parent before children and a folded one after" {
+    let expanded = input_branch()
+    let page = project(expanded, [])
+    let caret = Span { start: 3, len: 0 }
+    assert split_input(mut expanded, page, caret) == 5
+    assert project(expanded, []).text == "앞\n부\n모\n자식\n뒤"
+    assert expanded.rows[2].depth == 1 && expanded.rows[2].id == 5
+    let folded = input_branch()
+    let hidden = project(folded, [2])
+    assert split_input(mut folded, hidden, caret) == 5
+    assert folded.rows[2].id == 3 && folded.rows[3].depth == 0
+    assert project(folded, [2]).text == "앞\n부\n모\n뒤"
+}
+
+test "a folded child is protected from replacement and follows indentation" {
+    let t = input_branch()
+    let page = project(t, [2])
+    assert !replace_input(mut t, page, Span { start: 4, len: 1 }, "")
+    assert project(t, []).text == "앞\n부모\n자식\n뒤"
+    let range = Span { start: 2, len: 2 }
+    assert indent_input(mut t, page, range, true)
+    assert t.rows[1].depth == 1 && t.rows[2].depth == 2 && t.rows[3].depth == 0
+    let indented = project(t, [2])
+    assert indent_input(mut t, indented, range, false)
+    assert t.rows[1].depth == 0 && t.rows[2].depth == 1
+}
+
+test "invalid edits never split a surrogate or accept an overflowing UTF-16 span" {
+    let t = Tree { next_id: 2, rows: [Row { id: 1, depth: 0, text: "🙂값" }] }
+    let page = project(t, [])
+    assert !replace_input(mut t, page, Span { start: 1, len: 0 }, "글")
+    assert split_input(mut t, page, Span { start: 1, len: u64.MAX }) == 0
+    assert t.rows.len() == 1 && t.rows[0].text == "🙂값"
+    assert replace_input(mut t, page, Span { start: 2, len: 1 }, "한글")
+    assert t.rows[0].text == "🙂한글"
+}

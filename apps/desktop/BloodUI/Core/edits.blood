@@ -1,0 +1,93 @@
+namespace outline
+
+// Resolve UTF-16 positions against the committed projection, never the IME preview.
+priv fn input_rows(tree: Tree, base: Page, range: Span) -> Option<(u64, u64)> {
+    if base.filtered_empty || base.lines.is_empty() || !valid_page_span(base, range) { return .None }
+    let .Ok(end) = try range.start.checked_add(range.len) else { return .None }
+    let first = line_at(base, range.start)
+    let last = line_at(base, end)
+    if first > last || last >= base.lines.len() { return .None }
+    for i in [first, last] {
+        let index = base.lines[i].index
+        if index >= tree.rows.len() || tree.rows[index].id != base.lines[i].id { return .None }
+    }
+    .Some((first, last))
+}
+
+// Either half may already equal the desired value. Apply the later half first
+// so removing rows from the earlier half cannot change the code block index.
+priv fn write_code_pair(mut tree: Tree, first: u64, last: u64, left: str, right: str) -> bool {
+    let .Ok(prior) = try last.checked_sub(1) else { return false }
+    if tree.rows[last].text != right && edit(mut tree, 1, last, last, right) == 0 { return false }
+    if first == prior && tree.rows[first].text == left { return true }
+    edit(mut tree, 1, first, prior, left) != 0
+}
+
+// Caller publishes this scratch tree only after remapping the resulting selection.
+priv fn replace_input(mut tree: Tree, base: Page, target: Span, value: str) -> bool {
+    let .Some((lo, hi)) = input_rows(tree, base, target) else { return false }
+    let first = base.lines[lo].index
+    let last = base.lines[hi].index
+    let .Ok(column) = try target.start.checked_sub(base.lines[lo].start) else { return false }
+    let code = tree.rows[first].style == CODE_STYLE
+    if lo == hi {
+        let local = Span { start: column, len: target.len }
+        let body = if code { code_lines(value) } else { value.clone() }
+        let result = splice(tree.rows[first].text, local, body)
+        return edit(mut tree, 1, first, first, result) != 0
+    }
+    if last <= first || last - first != hi - lo || base.lines[hi].folded { return false }
+    for i in lo..hi { if base.lines[i].folded { return false } }
+
+    let .Ok(end) = try target.start.checked_add(target.len) else { return false }
+    let .Ok(stop) = try end.checked_sub(base.lines[hi].start) else { return false }
+    let head = substring(tree.rows[first].text, Span { start: 0, len: column })
+    let .Ok(prior) = try last.checked_sub(1) else { return false }
+    // A selection ending at the next row's start must preserve that row's ID and style.
+    if stop == 0 {
+        if (try value.strip_suffix("\n")) is .Ok(body) {
+            let rest = if code && first == prior { code_lines(body) } else { body.clone() }
+            return edit(mut tree, 20, first, prior, "${head}${rest}") != 0
+        }
+    }
+
+    let .Ok(len) = try units(tree.rows[last].text).checked_sub(stop) else { return false }
+    let tail = substring(tree.rows[last].text, Span { start: stop, len })
+    if tree.rows[last].style == CODE_STYLE {
+        if (try value.split_once("\n")) is .Ok(parts) {
+            let left = "${head}${parts.before}"
+            let right = "${code_lines(parts.after)}${tail}"
+            return write_code_pair(mut tree, first, last, left, right)
+        }
+        if !code {
+            if (try tail.split_once("\u{2028}")) is .Ok(parts) {
+                let left = "${head}${value}${parts.before}"
+                return write_code_pair(mut tree, first, last, left, parts.after)
+            }
+        }
+    }
+    edit(mut tree, 1, first, last, "${head}${value}${tail}") != 0
+}
+
+priv fn split_input(mut tree: Tree, base: Page, selection: Span) -> u64 {
+    let .Some((lo, hi)) = input_rows(tree, base, selection) else { return 0 }
+    let line = base.lines[lo]
+    let index = line.index
+    if lo != hi || tree.rows[index].style == CODE_STYLE { return 0 }
+    let .Ok(column) = try selection.start.checked_sub(line.start) else { return 0 }
+    let local = Span { start: column, len: selection.len }
+    let child = line.parent && !line.folded && (column > 0 || tree.rows[index].text.is_empty())
+    let body = splice(tree.rows[index].text, local, "\n")
+    edit(mut tree, if child { 18 } else { 2 }, index, index, body)
+}
+
+priv fn indent_input(mut tree: Tree, base: Page, selection: Span, inward: bool) -> bool {
+    let .Some((lo, hi)) = input_rows(tree, base, selection) else { return false }
+    let first = base.lines[lo].index
+    let last = base.lines[hi].index
+    if base.lines[hi].folded {
+        let .Ok(end) = try after(tree.rows, last).checked_sub(1) else { return false }
+        last = end
+    }
+    edit(mut tree, if inward { 12 } else { 13 }, first, last, "") != 0
+}

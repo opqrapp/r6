@@ -1,0 +1,171 @@
+namespace outline
+
+@derive(Copy, Eq)
+priv struct Line {
+    id: u64
+    index: u64
+    start: u64
+    byte_start: u64
+    folded: bool
+    parent: bool
+    hidden_children: u64 = 0
+}
+
+priv struct Page { text: str, lines: Vec<Line>, filtered_empty: bool = false }
+
+priv fn project(tree: Tree, folded: Vec<u64>) -> Page {
+    project_at(tree, folded, 0)
+}
+
+priv fn row_index(tree: Tree, id: u64) -> Option<u64> {
+    for i in 0..tree.rows.len() {
+        if tree.rows[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn project_at(tree: Tree, folded: Vec<u64>, focus: u64) -> Page {
+    project_display(tree, folded, focus, false)
+}
+
+priv fn project_display(tree: Tree, folded: Vec<u64>, focus: u64, hide: bool) -> Page {
+    project_waiting(tree, folded, focus, hide, [])
+}
+
+// A checked row is already in the saved document. Only the clicked pane
+// keeps it visible while the user can still retract the check or continue IME.
+priv fn project_waiting(tree: Tree, folded: Vec<u64>, focus: u64, hide: bool, waiting: Vec<u64>) -> Page {
+    let root = if focus == 0 { 0u64 } else { row_index(tree, focus) ?? 0 }
+    let stop = if focus == 0 { tree.rows.len() } else { after(tree.rows, root) }
+    let text = ""
+    let lines = Vec.with_capacity<Line>(stop - root)
+    let index = if hide && root > 0 && completed_ancestor(tree.rows, root) { stop } else { root }
+    let start = 0u64
+    let parents = Vec.new<u64>()
+    while index < stop {
+        let depth = tree.rows[index].depth - tree.rows[root].depth
+        if hide && parents.len() > depth { parents.truncate(depth) }
+        if hide && tree.rows[index].style == 10 && !waiting.contains(tree.rows[index].id) {
+            if depth > 0 {
+                assert parents.len() == depth
+                lines[parents[depth - 1]].hidden_children += 1
+            }
+            index = after(tree.rows, index)
+            continue
+        }
+        let id = tree.rows[index].id
+        let next = index + 1
+        let parent = next < tree.rows.len() && tree.rows[next].depth > tree.rows[index].depth
+        let closed = parent && folded.contains(id)
+        if hide && parent && !closed { parents.push(lines.len()) }
+        if !lines.is_empty() { text.push("\n") }
+        lines.push(Line { id, index, start, byte_start: text.len(), folded: closed, parent })
+        if tree.rows[index].style == CODE_STYLE {
+            text.push(std.text.replace(tree.rows[index].text, "\u{2028}", "\n"))
+        } else {
+            text.push(tree.rows[index].text)
+        }
+        start += units(tree.rows[index].text) + 1
+        index = if closed { after(tree.rows, index) } else { next }
+    }
+    // Keep an immutable anchor for the text system even when no line is visible.
+    if hide && lines.is_empty() && root < stop {
+        lines.push(Line { id: tree.rows[root].id, index: root, start: 0, byte_start: 0,
+                          folded: false, parent: false })
+        return Page { text, lines, filtered_empty: true }
+    }
+    Page { text, lines }
+}
+
+priv fn line_at(page: Page, offset: u64) -> u64 {
+    let lo = 0u64
+    let hi = page.lines.len()
+    while hi - lo > 1 {
+        let middle = lo + (hi - lo) / 2
+        if page.lines[middle].start > offset { hi = middle }
+        else { lo = middle }
+    }
+    lo
+}
+
+// Resolve each endpoint from its containing row, even for a selection spanning
+// thousands of rows. UTF-16 and byte offsets are both monotone in a page.
+priv fn page_byte(page: Page, offset: u64) -> Option<u64> {
+    if page.lines.is_empty() || offset > page.text.len() { return .None }
+    let index = line_at(page, offset)
+    let line = page.lines[index]
+    let stop = if index + 1 < page.lines.len() { page.lines[index + 1].byte_start - 1 }
+               else { page.text.len() }
+    let local = Span { start: offset - line.start, len: 0 }
+    let pos = byte_span(page.text[line.byte_start..stop], local)?
+    .Some(line.byte_start + pos.0)
+}
+
+priv fn page_bytes(page: Page, range: Span) -> Option<(u64, u64)> {
+    let .Ok(end) = try range.start.checked_add(range.len) else { return .None }
+    let start = page_byte(page, range.start)?
+    let stop = if range.len == 0 { start } else { page_byte(page, end)? }
+    .Some((start, stop))
+}
+
+priv fn valid_page_span(page: Page, range: Span) -> bool {
+    page_bytes(page, range).is_some()
+}
+
+// During composition the affected rows temporarily share the first row's identity.
+priv fn preview(base: Page, target: Span, value: str) -> Page {
+    let .Some(bytes) = page_bytes(base, target) else { return base.clone() }
+    let end = target.start + target.len
+    let first = line_at(base, target.start)
+    let last = line_at(base, end)
+    let text = splice_bytes(base.text, bytes, value)
+    let lines = Vec.with_capacity<Line>(base.lines.len() - (last - first))
+    for i in 0..first + 1 { lines.push(base.lines[i]) }
+    let following = target.start + units(value)
+    let byte_following = bytes.0 + value.len()
+    for i in last + 1..base.lines.len() {
+        let line = base.lines[i]
+        let start = following + (line.start - end)
+        let byte_start = byte_following + (line.byte_start - bytes.1)
+        lines.push(Line { start, byte_start, ..line })
+    }
+    Page { text, lines }
+}
+
+priv fn mapped_position(page: Page, old: Page, tree: Tree, offset: u64, reused: u64) -> Option<u64> {
+    let line = old.lines[line_at(old, offset)]
+    let column = offset - line.start
+    let index = line.index
+    if index >= tree.rows.len() || tree.rows[index].id != line.id {
+        index = 0
+        while index < tree.rows.len() && tree.rows[index].id != line.id { index += 1 }
+    }
+    let part = 0u64
+    // Extra siblings after a split move past any pre-existing children.
+    while index < tree.rows.len() {
+        let length = units(tree.rows[index].text)
+        if column <= length {
+            if index < page.lines.len() && page.lines[index].index == index {
+                return .Some(page.lines[index].start + column)
+            }
+            for current in page.lines {
+                if current.index == index { return .Some(current.start + column) }
+            }
+            return .None
+        }
+        column -= length + 1
+        part += 1
+        index = if part < reused { index + 1 } else { after(tree.rows, index) }
+    }
+    .None
+}
+
+priv fn mapped(page: Page, old: Page, tree: Tree, range: Span, reused: u64) -> Option<Span> {
+    if !valid_page_span(old, range) { return .None }
+    let start = mapped_position(page, old, tree, range.start, reused)?
+    let end = if range.len == 0 { start }
+              else { mapped_position(page, old, tree, range.start + range.len, reused)? }
+    if end < start { return .None }
+    let result = Span { start, len: end - start }
+    if valid_page_span(page, result) { .Some(result) } else { .None }
+}

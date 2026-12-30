@@ -1,0 +1,200 @@
+namespace outline
+
+// The scene resolves visual destinations from its measured fragments.
+// Direction, selection collapse, reversal and the fixed endpoint live here.
+priv fn move_input(mut s: Input, destination: u64, mode: u64) -> bool {
+    if mode > 4 || s.mark.is_some() || !valid_page_span(s.base, caret_at(destination)) { return false }
+    let old = s.saved.selection
+    let end = destination
+    if old.span.len != 0 {
+        if mode == 3 { end = old.span.start }
+        if mode == 4 { end = old.span.start + old.span.len }
+    }
+    if mode == 1 {
+        let anchor = if old.anchor == u64.MAX { old.span.start } else { old.anchor }
+        let start = std.num.min(anchor, end)
+        let span = Span { start, len: std.num.max(anchor, end) - start }
+        s.saved.selection = Selection { span, anchor }
+    } else {
+        let anchor = if mode == 2 { end } else { u64.MAX }
+        s.saved.selection = Selection { span: caret_at(end), anchor }
+    }
+    assert active_end(s.saved.selection) == end
+    true
+}
+
+priv fn unfold(mut folded: Vec<u64>, id: u64) -> bool {
+    for i in 0..folded.len() {
+        if folded[i] == id {
+            let .Ok(_) = try folded.swap_remove(i) else { return false }
+            return true
+        }
+    }
+    false
+}
+
+priv fn refresh_folds(mut s: Input, fallback: u64) {
+    let page = project_waiting(s.saved.tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
+    s.expansion.clear()
+    let before = s.saved.selection.span
+    let safe = if valid_page_span(page, caret_at(fallback)) { fallback } else { 0u64 }
+    let span = mapped(page, s.base, s.saved.tree, before, 1) ?? caret_at(safe)
+    s.saved.selection = Selection { span }
+    s.base = move page
+}
+
+priv fn toggle_fold(mut s: Input, id: u64) -> bool {
+    for line in s.base.lines {
+        if line.id == id && line.parent {
+            let start = line.start
+            if !unfold(mut s.saved.folded, id) { s.saved.folded.push(id) }
+            refresh_folds(mut s, start)
+            return true
+        }
+    }
+    false
+}
+
+// Reveal hidden descendants before accepting edits across their boundary.
+priv fn editable(mut s: Input, range: Span) -> bool {
+    if s.base.filtered_empty { return false }
+    let first = line_at(s.base, range.start)
+    let last = line_at(s.base, range.start + range.len)
+    if first != last && protected_branch(s, s.base.lines[first].index, s.base.lines[last].index) { return false }
+    if first == last { return true }
+    let changed = false
+    for i in first..=last {
+        let line = s.base.lines[i]
+        if line.folded && unfold(mut s.saved.folded, line.id) { changed = true }
+    }
+    if changed { refresh_folds(mut s, 0) }
+    !changed
+}
+
+priv fn change_indent(mut s: Input, inward: bool) -> bool {
+    let tree = s.saved.tree.clone()
+    let range = s.saved.selection.span
+    if s.saved.focus != 0 {
+        let root = s.base.lines[0].index
+        let first = line_at(s.base, range.start)
+        let last = line_at(s.base, range.start + range.len)
+        if first == 0 { return false }
+        if !inward {
+            for i in first..=last {
+                if tree.rows[s.base.lines[i].index].depth <= tree.rows[root].depth + 1 { return false }
+            }
+        }
+    }
+    if s.saved.hide_completed {
+        let (lo, hi) = selected_lines(s)
+        let start = s.base.lines[lo].index
+        let last = s.base.lines[hi].index
+        if protected_branch(s, start, last) { return false }
+        if inward && start > 0 && protected_rows(s, start - 1, start) { return false }
+        if !inward {
+            let stop = after(tree.rows, last)
+            while stop < tree.rows.len() && tree.rows[stop].depth >= tree.rows[start].depth {
+                if tree.rows[stop].style == 10 { return false }
+                stop += 1
+            }
+        }
+    }
+    if !indent_input(mut tree, s.base, range, inward) { return false }
+    let page = project_waiting(tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
+    let .Some(cursor) = mapped(page, s.base, tree, range, 1) else { return false }
+    record_input(mut s, move tree, move page, cursor)
+    true
+}
+
+priv fn return_key(mut s: Input) -> bool {
+    if s.base.filtered_empty { return false }
+    let range = s.saved.selection.span
+    let first = line_at(s.base, range.start)
+    let last = line_at(s.base, range.start + range.len)
+    let index = s.base.lines[first].index
+    if first == last && s.saved.tree.rows[index].style == CODE_STYLE {
+        return code_line_break(mut s, range)
+    }
+    if first != last {
+        return insert_input(mut s, "\n", range)
+    }
+    let style = s.saved.tree.rows[index].style
+    if style >= 8 && style <= 10 && s.saved.tree.rows[index].text.is_empty() {
+        return style_selection(mut s, 0, false)
+    }
+    let tree = s.saved.tree.clone()
+    let id = if s.base.lines[first].id == s.saved.focus {
+        let column = range.start - s.base.lines[first].start
+        let body = splice(tree.rows[index].text, Span { start: column, len: range.len }, "\n")
+        edit(mut tree, 18, index, index, body)
+    } else { split_input(mut tree, s.base, range) }
+    if id == 0 { return false }
+    let page = project_waiting(tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
+    for line in page.lines {
+        if line.id == id {
+            if id != s.base.lines[first].id && style >= 8 && style <= 10 {
+                tree.rows[line.index].style = if style == 8 { 8 } else { 9 }
+            }
+            let cursor = caret_at(line.start)
+            record_replacement(mut s, move tree, move page, cursor, range, cursor.start)
+            return true
+        }
+    }
+    false
+}
+
+priv fn delete_input(mut s: Input, proposed: Span, backward: bool) -> bool {
+    let selected = s.saved.selection.span
+    if selected.len > 0 { return insert_input(mut s, "", selected) }
+    if proposed.start == u64.MAX {
+        let end = adjacent(s.base, selected.start, backward)
+        if end == selected.start { return false }
+        let start = std.num.min(selected.start, end)
+        let range = Span { start, len: std.num.max(selected.start, end) - start }
+        return insert_input(mut s, "", range)
+    }
+    if proposed.len == 0 || !valid_page_span(s.base, proposed) { return false }
+    let edge = if backward { proposed.start + proposed.len } else { proposed.start }
+    if edge != selected.start { return false }
+    insert_input(mut s, "", proposed)
+}
+
+// Convert only the crossed cluster to UTF-16. For long outlines, locating the
+// cursor starts from the indexed row rather than scanning the whole document.
+priv fn adjacent(page: Page, at: u64, backward: bool) -> u64 {
+    let .Some(pos) = page_byte(page, at) else { return at }
+    if backward {
+        if pos == 0 { return at }
+        let before = std.text.prev_grapheme(page.text, pos)
+        return at - units(page.text[before..pos])
+    }
+    if pos == page.text.len() { return at }
+    let after_pos = std.text.next_grapheme(page.text, pos)
+    at + units(page.text[pos..after_pos])
+}
+
+priv fn paragraph_edge(page: Page, at: u64, backward: bool) -> u64 {
+    let .Some(pos) = page_byte(page, at) else { return at }
+    let edge = pos
+    if backward {
+        while edge > 0 && page.text.byte(edge - 1) != 10 { edge -= 1 }
+        if edge == pos && pos > 0 { return at - 1 }
+        return at - units(page.text[edge..pos])
+    }
+    while edge < page.text.len() && page.text.byte(edge) != 10 { edge += 1 }
+    if edge == pos && pos < page.text.len() { return at + 1 }
+    at + units(page.text[pos..edge])
+}
+
+priv fn navigate(mut s: Input, direction: u64, extend: bool) -> bool {
+    let at = active_end(s.saved.selection)
+    let end = match direction {
+        0 | 1 => adjacent(s.base, at, direction == 0)
+        2 => 0
+        3 => units(s.base.text)
+        4 | 5 => paragraph_edge(s.base, at, direction == 4)
+        _ => return false
+    }
+    let mode = if extend { 1u64 } else if direction < 2 { 3 + direction } else { 0 }
+    move_input(mut s, end, mode)
+}

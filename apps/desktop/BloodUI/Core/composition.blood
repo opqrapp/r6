@@ -1,0 +1,127 @@
+namespace outline
+
+priv fn reused_rows(base: Page, target: Span) -> u64 {
+    line_at(base, target.start + target.len) - line_at(base, target.start) + 1
+}
+
+// Publish only after both the tree mutation and the live-to-committed mapping succeed.
+priv fn commit(mut s: Input, target: Span, value: str, live: Page, cursor: Span) -> bool {
+    if live.text == s.base.text {
+        s.saved.selection = Selection { span: cursor }
+        s.mark = .None
+        return true
+    }
+    let tree = s.saved.tree.clone()
+    if !replace_input(mut tree, s.base, target, value) { return false }
+    let page = project_waiting(tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
+    let reused = reused_rows(s.base, target)
+    let .Some(next) = mapped(page, live, tree, cursor, reused) else { return false }
+    let .Some(end) = mapped_position(page, live, tree, target.start + units(value), reused)
+        else { return false }
+    record_replacement(mut s, move tree, move page, next, target, end)
+    true
+}
+
+priv fn finish_mark(mut s: Input) -> bool {
+    let .Some(mark) = std.mem.replace(mut s.mark, .None) else { return true }
+    if commit(mut s, mark.target, mark.value, mark.page, mark.selection) { return true }
+    s.mark = .Some(move mark)
+    false
+}
+
+// A separate replacement or selection is addressed in the live page. A commit
+// may move newly split rows past children, invalidating the original offsets.
+priv fn redirect(mut s: Input, range: Span, compare_text: bool) -> Option<Span> {
+    if s.mark.is_none() {
+        if valid_page_span(s.base, range) { return .Some(range) }
+        return .None
+    }
+    let .Some(mark) = std.mem.replace(mut s.mark, .None) else { return .None }
+    let reused = reused_rows(s.base, mark.target)
+    if !valid_page_span(mark.page, range) ||
+       !commit(mut s, mark.target, mark.value, mark.page, mark.selection) {
+        s.mark = .Some(move mark)
+        return .None
+    }
+    let next = mapped(s.base, mark.page, s.saved.tree, range, reused)?
+    if compare_text && substring(s.base.text, next) != substring(mark.page.text, range) { return .None }
+    .Some(next)
+}
+
+priv fn select_input(mut s: Input, range: Span) -> bool {
+    let .Some(span) = redirect(mut s, range, false) else { return false }
+    s.saved.selection = Selection { span }
+    true
+}
+
+priv fn resolve_target(mut s: Input, replacement: Span) -> Option<Span> {
+    if s.mark is .Some(mark) {
+        if replacement.start == u64.MAX || replacement == mark.range { return .Some(mark.target) }
+    } else if replacement.start == u64.MAX {
+        return .Some(s.saved.selection.span)
+    }
+    redirect(mut s, replacement, true)
+}
+
+priv fn mark_input(mut s: Input, raw: str, selected: Span, replacement: Span) -> bool {
+    if has_tokens(raw) { return false }
+    if raw.is_empty() { return s.mark.is_none() || cancel_mark(mut s) }
+    let relative = if selected.start == u64.MAX { caret_at(units(raw)) } else { selected }
+    let .Some(bytes) = byte_span(raw, relative) else { return false }
+    let value = normalize(raw)
+    let start = units(normalize(raw[0..bytes.0]))
+    let end = units(normalize(raw[0..bytes.1]))
+    let .Some(target) = resolve_target(mut s, replacement) else { return false }
+    if !editable(mut s, target) { return false }
+    let page = preview(s.base, target, value)
+    let range = Span { start: target.start, len: units(value) }
+    let selection = Span { start: target.start + start, len: end - start }
+    s.mark = .Some(Mark { target, value, range, selection, page })
+    true
+}
+
+priv fn insert_input(mut s: Input, raw: str, replacement: Span) -> bool {
+    if has_tokens(raw) { return false }
+    trusted_input(mut s, raw, replacement)
+}
+
+// Only the workspace service can assign private-use attachment tokens.
+priv fn trusted_input(mut s: Input, raw: str, replacement: Span) -> bool {
+    let .Some(target) = resolve_target(mut s, replacement) else { return false }
+    if !editable(mut s, target) { return false }
+    let value = normalize(raw)
+    let page = preview(s.base, target, value)
+    commit(mut s, target, value, page, caret_at(target.start + units(value)))
+}
+
+// Visual and platform-specific commands are translated by the scene before editing.
+priv fn input_event(mut s: Input, op: u64, a: u64, b: u64, c: u64, d: u64, text: str) -> bool {
+    if !s.ready { return false }
+    if op != 3 { s.slash = .None }
+    let range = Span { start: a, len: b }
+    let replacement = Span { start: c, len: d }
+    match op {
+        1 => return select_input(mut s, range)
+        2 => return mark_input(mut s, text, range, replacement)
+        3 => return typed_input(mut s, text, replacement)
+        4 => return finish_mark(mut s)
+        5 => return cancel_mark(mut s)
+        6 | 7 => return history_step(mut s, op == 7)
+        11 => return move_input(mut s, a, b)
+        8 | 9 | 10 | 12 | 13 | 14 | 15 => {}
+        _ => return false
+    }
+    if !finish_mark(mut s) { return false }
+    match op {
+        8 => return_key(mut s)
+        9 => toggle_fold(mut s, a)
+        10 => change_indent(mut s, a == 1)
+        14 => navigate(mut s, a, b == 1)
+        15 => {
+            let span = Span { start: 0, len: units(s.base.text) }
+            s.saved.selection = Selection { span, anchor: 0 }
+            true
+        }
+        _ => delete_input(mut s, range, op == 12)
+    }
+}

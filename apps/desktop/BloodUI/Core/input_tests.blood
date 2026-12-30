@@ -1,0 +1,97 @@
+namespace outline
+
+test "horizontal movement treats a Hangul syllable and emoji as one unit" {
+    for cluster in ["한", "값", "👩🏽‍💻", "🇰🇷", "e\u{301}", "👨‍👩‍👧‍👦"] {
+        assert std.text.next_grapheme(cluster, 0) == cluster.len()
+        assert std.text.prev_grapheme(cluster, cluster.len()) == 0
+    }
+}
+
+priv fn ready_input(text: str) -> Input {
+    let s = blank_input()
+    s.saved.tree.rows.push(Row { id: 1, depth: 0, text: text.clone() })
+    s.saved.tree.next_id = 2
+    s.base = project(s.saved.tree, [])
+    s.ready = true
+    s
+}
+
+test "marked replacement cancel and undo preserve the direction of the original selection" {
+    let s = ready_input("앞가뒤")
+    assert move_input(mut s, 2, 2)
+    assert navigate(mut s, 0, true)
+    assert active_end(s.saved.selection) == 1
+    let here = caret_at(u64.MAX)
+    for value in ["ㅅ", "소", "송"] {
+        assert mark_input(mut s, value, caret_at(1), here)
+        assert s.base.text == "앞가뒤" && s.prior.is_empty()
+        assert s.saved.selection.anchor == 2
+    }
+    assert history_step(mut s, false)
+    assert s.mark.is_none() && s.future.is_empty()
+    assert active_end(s.saved.selection) == 1
+    assert mark_input(mut s, "송", caret_at(1), here)
+    assert finish_mark(mut s) && s.base.text == "앞송뒤"
+    assert history_step(mut s, false) && s.saved.selection.anchor == 2
+    assert history_step(mut s, true) && s.saved.selection.span == caret_at(2)
+    assert history_step(mut s, false)
+    assert insert_input(mut s, "확정", here)
+    assert s.future.is_empty() && s.base.text == "앞확정뒤"
+}
+
+test "a failed replacement leaves the original mark available" {
+    let s = ready_input("회의")
+    let here = caret_at(u64.MAX)
+    assert mark_input(mut s, "가", caret_at(1), here)
+    assert !insert_input(mut s, "X", Span { start: 1, len: u64.MAX })
+    assert s.mark.is_some() && s.base.text == "회의"
+    assert insert_input(mut s, "會議", Span { start: 1, len: 2 })
+    assert s.base.text == "가會議" && s.prior.len() == 2
+    assert history_step(mut s, false) && s.base.text == "가회의"
+    assert history_step(mut s, false) && s.base.text == "회의"
+}
+
+test "blood navigation and deletion respect clustered Hangul and emoji" {
+    let s = ready_input("한👩🏽‍💻!")
+    assert navigate(mut s, 1, false) && s.saved.selection.span == caret_at(3)
+    assert navigate(mut s, 1, true) && s.saved.selection.span == Span { start: 3, len: 7 }
+    assert delete_input(mut s, caret_at(u64.MAX), false) && s.base.text == "한!"
+    assert delete_input(mut s, caret_at(u64.MAX), true) && s.base.text == "!"
+    assert !delete_input(mut s, caret_at(u64.MAX), true)
+    assert history_step(mut s, false) && history_step(mut s, false)
+    assert s.base.text == "한👩🏽‍💻!"
+}
+
+test "bounded undo and redo keep only the most recent changes" {
+    let s = ready_input("")
+    for _ in 0..260 { assert insert_input(mut s, "값", caret_at(u64.MAX)) }
+    assert s.prior.len() == 256
+    for _ in 0..256 { assert history_step(mut s, false) }
+    assert !history_step(mut s, false) && s.base.text == "값값값값"
+    for _ in 0..256 { assert history_step(mut s, true) }
+    assert !history_step(mut s, true) && s.saved.selection.span == caret_at(260)
+}
+
+test "host handles remain independent and too-small buffers do not receive partial data" {
+    let h = new_input()
+    let other = new_input()
+    assert !start_input(h, 0, 0)
+    assert append_input(h, 1, 0, 0, false, std.bytes.of_str("글"))
+    assert append_input(other, 1, 0, 0, false, std.bytes.of_str("옆"))
+    assert start_input(h, 0, 0) && start_input(other, 0, 0)
+    assert !append_input(h, 2, 0, 0, false, [])
+    assert send_input(h, 2, 1, 0, u64.MAX, 0, std.bytes.of_str("한"))
+    let info: Vec<u64> = [0,0,0,0,0,0,0,0,0,0,0]
+    assert input_info(h, mut info)
+    assert info[0] == 1 && info[2] == 0 && info[3] == 1 && info[7] == 6 && info[8] == 3
+    let bytes: Vec<u8> = [0,0,0,0,0,0]
+    let short: Vec<u8> = [0,0]
+    let saved: Vec<u8> = [0,0,0]
+    let lines: Vec<u64> = [0,0,0,0,0,0,0]
+    assert !read_input(h, mut bytes, mut short, mut lines)
+    assert bytes[0] == 0 && lines[0] == 0
+    assert read_input(h, mut bytes, mut saved, mut lines)
+    assert bytes == std.bytes.of_str("한글") && saved == std.bytes.of_str("글")
+    assert input_info(other, mut info) && info[2] == u64.MAX && info[4] == 0
+    assert close_input(h) && close_input(other)
+}

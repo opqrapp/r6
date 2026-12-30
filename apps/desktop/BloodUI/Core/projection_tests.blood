@@ -1,0 +1,87 @@
+namespace outline
+
+test "input ranges reject surrogate halves and preserve decomposed Hangul" {
+    let s = "한👩🏽‍💻글"
+    assert units(s) == 11
+    assert substring(s, Span { start: 1, len: 2 }) == "ᅡᆫ"
+    assert !valid_span(s, Span { start: 4, len: 0 })
+    assert !valid_span(s, Span { start: 3, len: 1 })
+    assert !valid_span(s, Span { start: 1, len: u64.MAX })
+    assert !valid_span(s, Span { start: u64.MAX, len: 0 })
+    assert !valid_span(s, Span { start: 11, len: 1 })
+    assert valid_span(s, Span { start: 11, len: 0 })
+    assert splice(s, Span { start: 3, len: 7 }, "") == "한글"
+    assert splice("가", Span { start: 1, len: 0 }, "나") == "가나"
+    assert normalize("앞\r\n중\r끝\u{2028}\u{2029}\u{85}") == "앞\n중\n끝\n\n\n"
+    assert code_lines("한\n\n글") == "한\u{2028}\u{2028}글"
+}
+
+test "composition keeps row identity while rebasing both byte and input offsets" {
+    let tree = Tree { rows: [
+        Row { id: 1, depth: 0, text: "앞가" },
+        Row { id: 2, depth: 0, text: "나뒤" },
+        Row { id: 3, depth: 0, text: "코\u{2028}드", style: CODE_STYLE },
+        Row { id: 4, depth: 1, text: "가림" },
+        Row { id: 5, depth: 0, text: "" }
+    ], next_id: 6 }
+    let base = project(tree, [3])
+    assert base.text == "앞가\n나뒤\n코\n드\n"
+    assert base.lines.len() == 4 && base.lines[2].folded
+    let live = preview(base, Span { start: 1, len: 3 }, "🙃\n끝")
+    assert live.text == "앞🙃\n끝뒤\n코\n드\n"
+    assert live.lines.len() == 3
+    assert live.lines[1].id == 3 && live.lines[1].start == 7 && live.lines[1].byte_start == 15
+    assert live.lines[2].index == 4 && live.lines[2].start == 11 && live.lines[2].byte_start == 23
+    assert line_at(live, 6) == 0 && line_at(live, 7) == 1 && line_at(live, 11) == 2
+    assert base.lines.len() == 4 && base.text == "앞가\n나뒤\n코\n드\n"
+}
+
+test "selection follows an expanded parent split and hidden rows stay unreachable" {
+    let tree = Tree { rows: [
+        Row { id: 1, depth: 0, text: "A" },
+        Row { id: 2, depth: 1, text: "자식" },
+        Row { id: 3, depth: 0, text: "회의" }
+    ], next_id: 4 }
+    let old = project(tree, [])
+    let live = preview(old, Span { start: 1, len: 0 }, "가\n끝")
+    assert edit(mut tree, 1, 0, 0, "A가\n끝") == 4
+    let page = project(tree, [])
+    assert page.text == "A가\n자식\n끝\n회의"
+    let .Some(cursor) = mapped(page, live, tree, Span { start: 4, len: 0 }, 1) else { assert false; return }
+    assert cursor == Span { start: 7, len: 0 }
+    let .Some(target) = mapped(page, live, tree, Span { start: 8, len: 2 }, 1) else { assert false; return }
+    assert target == Span { start: 8, len: 2 }
+    let hidden = project(tree, [1])
+    assert mapped(hidden, page, tree, Span { start: 3, len: 1 }, 1).is_none()
+}
+
+test "indexed input spans match whole-string offsets across empty and code rows" {
+    let tree = Tree { rows: [
+        Row { id: 1, depth: 0, text: "" },
+        Row { id: 2, depth: 0, text: "가🙃" },
+        Row { id: 3, depth: 0, text: "\u{2028}👩🏽‍💻\u{2028}", style: CODE_STYLE },
+        Row { id: 4, depth: 0, text: "" }
+    ], next_id: 5 }
+    let base = project(tree, [])
+    assert !valid_page_span(base, Span { start: 1, len: u64.MAX })
+    for start in 0..base.text.len() + 1 {
+        for len in 0..base.text.len() + 1 {
+            let range = Span { start, len }
+            let expected = byte_span(base.text, range)
+            let actual = page_bytes(base, range)
+            if expected is .Some(pair) {
+                let .Some(bounds) = actual else { assert false; return }
+                assert bounds.0 == pair.0 && bounds.1 == pair.1
+                let live = preview(base, range, "한\n글")
+                assert live.text == splice(base.text, range, "한\n글")
+                for line in live.lines {
+                    let .Some(p) = byte_span(live.text, Span { start: line.start, len: 0 })
+                        else { assert false; return }
+                    assert line.byte_start == p.0
+                }
+            } else {
+                assert actual.is_none()
+            }
+        }
+    }
+}
