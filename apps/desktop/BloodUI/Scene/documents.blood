@@ -1,0 +1,103 @@
+namespace outline
+
+@derive(std.Json)
+priv struct InsertRequest { start: u64, len: u64, value: str }
+@derive(std.Json)
+priv struct InsertResult { body: str, catalog: str, selected: u64 }
+
+priv fn collect_documents(mut app: Editor) needs { Store } {
+    let ids = Vec.new<u64>()
+    for pane in app.shell.panes {
+        for tab in pane.tabs {
+            if !ids.contains(tab.document) { ids.push(tab.document) }
+        }
+    }
+    for saved in app.windows {
+        for pane in saved.shell.panes {
+            for tab in pane.tabs {
+                if !ids.contains(tab.document) { ids.push(tab.document) }
+            }
+        }
+    }
+    let i = app.docs.len()
+    while i > 1 {
+        i -= 1
+        if !ids.contains(app.docs[i].id) {
+            if pending(app.docs[i]) || app.docs[i].input.mark.is_some() { ids.push(app.docs[i].id) }
+            else {
+                let _ = app.docs.try_remove(i)
+                if app.active == i { app.active = 0 }
+                else if app.active > i { app.active -= 1 }
+                app.others.clear()
+            }
+        }
+    }
+    let _ = request(19, 0, 0, std.json.encode(ids))
+}
+
+priv fn document_tokens(id: u64) -> Vec<Token> needs { Store } {
+    let (ok, data) = request(31, id, 0, "")
+    if !ok { return [] }
+    let .Ok(tokens) = try std.json.decode<Vec<Token>>(data) else { return [] }
+    tokens
+}
+
+priv fn open_token(mut app: Editor, scalar: u64) -> bool needs { Store } {
+    let .Some(i) = selected_index(app) else { return false }
+    let id = app.docs[i].id
+    for token in app.docs[i].tokens {
+        if token.scalar != scalar { continue }
+        if token.kind == 3 || token.kind == 2 {
+            let (ok, path) = request(35, id, scalar, "")
+            if !ok { app.shell.message = move path; return false }
+            return set_effect(mut app, 149, path)
+        }
+        let target = token.target
+        if target == 0 { return false }
+        return shell_action(mut app, 100, target, 0)
+    }
+    false
+}
+
+// The store writes the page and source link in one transaction. Rehydrate
+// from the receipt so the live document and its token table stay together.
+priv fn insert_reference(mut app: Editor, page: bool, value: str) -> bool needs { Store } {
+    let .Some(i) = selected_index(app) else { return false }
+    if app.docs[i].input.base.filtered_empty || !save_all(mut app) { return false }
+    let source = app.docs[i].id
+    let span = app.docs[i].input.saved.selection.span
+    let line = line_at(app.docs[i].input.base, span.start)
+    if line_at(app.docs[i].input.base, span.start + span.len) != line { return false }
+    let row = app.docs[i].input.base.lines[line]
+    let start = span.start - row.start
+    let query = std.json.encode(InsertRequest { start, len: span.len, value: value.clone() })
+    let (ok, data) = request(if page { 30 } else { 32 }, source, row.id, query)
+    if !ok { app.shell.message = move data; return false }
+    let .Ok(result) = try std.json.decode<InsertResult>(data) else { return false }
+    let .Some(next) = document_input(result.body) else { return false }
+    let place = Span { start: span.start + 1, len: 0 }
+    if valid_page_span(next.base, place) { next.saved.selection = Selection { span: place } }
+    record_snapshot(mut app.docs[i].input, move next.saved, move next.base)
+    app.docs[i].saved = app.docs[i].input.version
+    app.docs[i].tokens = document_tokens(source)
+    apply_catalog(mut app, result.catalog, false, page)
+}
+
+priv fn transfer_branch(mut app: Editor, target: u64, copy: bool) -> bool needs { Store } {
+    let .Some(i) = selected_index(app) else { return false }
+    let source = app.docs[i].id
+    if source == target || !save_all(mut app) { return false }
+    let at = app.docs[i].input.saved.selection.span.start
+    let line = line_at(app.docs[i].input.base, at)
+    let index = app.docs[i].input.base.lines[line].index
+    if protected_branch(app.docs[i].input, index, index) {
+        app.shell.message = "완료된 항목을 표시한 뒤 가지를 선택하세요."
+        return false
+    }
+    let row = app.docs[i].input.base.lines[line].id
+    let (ok, catalog) = request(if copy { 34 } else { 33 }, source, target, "$row")
+    if !ok { app.shell.message = move catalog; return false }
+    if !copy && !load_buffer(mut app, source, true) { return false }
+    if !load_buffer(mut app, target, true) { return false }
+    apply_catalog(mut app, catalog, false, true)
+}

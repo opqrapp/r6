@@ -1,0 +1,256 @@
+namespace outline
+
+priv extern service Store {
+    fn call(op: u64, id: u64, parent: u64, data: [u8]) -> u64 = "dp_service";
+    fn result(mut out: [u8]) -> u64 = "dp_result";
+}
+
+@derive(std.Json)
+priv struct State {
+    phase: str
+    portrait: u64 = 0
+    login: Option<LoginPrompt> = .None
+    message: str
+    sync: str
+    writable: bool
+    changed: bool
+    stale: Vec<u64>
+    unread: u64 = 0
+    invitations: u64 = 0
+}
+
+priv fn request(op: u64, id: u64, parent: u64, data: str) -> (bool, str) needs { Store } {
+    let ok = Store.call(op, id, parent, std.bytes.of_str(data)) == 1
+    let bytes = Vec.new<u8>()
+    let size = Store.result(mut bytes)
+    if size == 0 { return (ok, "") }
+    if size > 268435456 { return (false, "응답이 256MB를 초과했습니다.") }
+    bytes = Vec.filled<u8>(size, 0)
+    if Store.result(mut bytes) != size { return (false, "응답 길이가 다릅니다.") }
+    let .Ok(value) = try std.text.from_utf8_slice(bytes) else { return (false, "텍스트를 읽을 수 없습니다.") }
+    (ok, value.clone())
+}
+
+priv fn pending(doc: Buffer) -> bool {
+    doc.id != 0 && doc.input.version != doc.saved
+}
+
+priv fn dirty(app: Editor) -> bool {
+    for doc in app.docs {
+        if pending(doc) || (doc.id != 0 && doc.input.mark.is_some()) { return true }
+    }
+    false
+}
+
+priv fn save_all(mut app: Editor) -> bool needs { Store } {
+    for i in 1..app.docs.len() {
+        if !pending(app.docs[i]) { continue }
+        app.docs[i].save_failed = true
+        if app.shell.untitled { app.shell.message = "저장할 위치를 선택하세요."; return false }
+        if app.docs[i].conflict || app.locked || !app.writable {
+            app.shell.message = "변경을 저장할 수 없습니다. 사본으로 내보내세요."
+            return false
+        }
+        let data = document_data(app.docs[i].input)
+        if data.is_empty() {
+            app.shell.message = "문서 형식을 확인할 수 없어 저장을 중단했습니다."
+            return false
+        }
+        let (ok, reason) = request(if app.shell.file { 37 } else { 3 }, app.docs[i].id, 0, data)
+        if !ok {
+            app.shell.message = move reason
+            return false
+        }
+        app.docs[i].saved = app.docs[i].input.version
+        if !app.shell.file && (!app.docs[i].tokens.is_empty() || has_tokens(data)) {
+            let id = app.docs[i].id
+            app.docs[i].tokens = document_tokens(id)
+        }
+        app.docs[i].save_failed = false
+        app.shell.message = if app.shell.file { "저장됨" } else { "" }
+    }
+    true
+}
+
+priv fn load_buffer(mut app: Editor, id: u64, reload: bool) -> bool needs { Store } {
+    if id == 0 { return true }
+    let existing = buffer_index(app, id)
+    if existing is .Some(i) {
+        if !reload { return true }
+        if pending(app.docs[i]) || app.docs[i].input.mark.is_some() {
+            app.docs[i].conflict = true
+            app.shell.message = "다른 곳에서 수정된 문서입니다. 현재 내용을 사본으로 내보내세요."
+            return false
+        }
+    }
+    let (ok, data) = request(if reload { 17 } else { 2 }, id, 0, "")
+    if !ok { app.shell.message = move data; return false }
+    let .Some(input) = document_input(data) else {
+        app.shell.message = "문서에 지원하지 않는 서식이 있습니다."
+        return false
+    }
+    if existing is .Some(i) && app.docs[i].input.saved.hide_completed {
+        let _ = set_completed_filter(mut input, true)
+    }
+    let buffer = Buffer { id, input, tokens: document_tokens(id) }
+    if existing is .Some(i) { app.docs[i] = move buffer }
+    else { app.docs.push(move buffer) }
+    true
+}
+
+priv fn apply_catalog(mut app: Editor, data: str, first: bool, select: bool) -> bool needs { Store } {
+    let .Ok(catalog) = try std.json.decode<Catalog>(data) else {
+        app.shell.message = "문서 목록을 읽지 못했습니다."
+        return false
+    }
+    let id = if select { catalog.selected } else { app.shell.catalog.selected }
+    if first {
+        let theme = app.shell.theme
+        let night = app.shell.night
+        app.shell = new_shell(move catalog)
+        // WorkspaceWindow opens the initial document as a preview. A saved
+        // layout, when available, replaces this provisional first tab.
+        if id != 0 && !app.shell.panes.is_empty() {
+            app.shell.panes[0].preview = app.shell.panes[0].tab
+        }
+        app.shell.theme = theme
+        app.shell.night = night
+        app.ready = true
+        app.locked = false
+        app.waiting = false
+        app.login = .None
+        app.login_menu = 0
+    } else {
+        if catalog.badge.key == app.shell.catalog.badge.key {
+            catalog.badge.portrait = app.shell.catalog.badge.portrait
+        } else {
+            close_account(mut app.shell, false)
+            app.shell.account_draft = ""
+        }
+        reset_previews(mut app, catalog)
+        catalog.selected = app.shell.catalog.selected
+        app.shell.catalog = move catalog
+        prune_missing(mut app)
+        refresh_names(mut app)
+        if !select { return true }
+    }
+    if id == 0 { return true }
+    if !load_buffer(mut app, id, false) { return false }
+    if !first && select { return shell_command(mut app.shell, 100, id, 0) }
+    true
+}
+
+priv fn catalog_change(mut app: Editor, op: u64, id: u64, parent: u64, data: str) -> bool needs { Store } {
+    if !save_all(mut app) { return false }
+    if (op == 4 || op == 8 || op == 12 || op == 26) && all_tabs(app) >= 128 {
+        app.shell.message = "열린 탭을 하나 닫아 주세요."
+        return false
+    }
+    let (ok, value) = request(op, id, parent, data)
+    if !ok { app.shell.message = move value; return false }
+    apply_catalog(mut app, value, false, op == 4 || op == 8 || op == 12 || op == 26)
+}
+
+priv fn start_store(mut app: Editor, retry: bool) -> bool needs { Store } {
+    if retry { let _ = request(16, 0, 0, "") }
+    let (ok, result) = request(1, 0, 0, "")
+    if !ok {
+        app.waiting = true
+        app.shell.message = move result
+        return true
+    }
+    app.writable = true
+    let loaded = apply_catalog(mut app, result, true, true)
+    if loaded { preferences(mut app, false); collect_documents(mut app) }
+    loaded
+}
+
+priv fn poll_store(mut app: Editor, e: Event) -> bool needs { Store, GlyphMeasure } {
+    let (ok, data) = request(13, 0, 0, "")
+    if !ok {
+        app.locked = app.ready
+        app.waiting = false
+        app.login = .None
+        app.login_menu = 0
+        app.writable = false
+        app.shell.message = move data
+        return true
+    }
+    let .Ok(state) = try std.json.decode<State>(data) else {
+        app.shell.message = "워크스페이스 상태를 확인할 수 없습니다."
+        return true
+    }
+    if state.phase != "ready" {
+        app.locked = app.ready
+        app.waiting = state.phase == "opening"
+        if state.login is .Some(value) {
+            let prompt = value.clone()
+            prompt.feedback = login_feedback(state.message)
+            app.login = .Some(move prompt)
+        } else { app.login = .None }
+        if app.waiting || app.login.is_none() { app.login_menu = 0 }
+        app.writable = false
+        app.shell.message = state.message.clone()
+        return true
+    }
+    let changed = false
+    if !app.ready || app.locked {
+        app.switching = false
+        app.panel_pending = false
+        if !start_store(mut app, false) { return true }
+        changed = true
+    }
+    if state.unread != app.shell.unread_count || state.invitations != app.shell.invitation_count {
+        app.shell.unread_count = state.unread
+        app.shell.invitation_count = state.invitations
+        changed = true
+    }
+    if app.writable != state.writable { changed = true }
+    app.writable = state.writable
+    if app.switching && app.panel_pending { return poll_panel(mut app) }
+    if poll_presence(mut app, e) { changed = true }
+    app.presence_tick = (app.presence_tick + 1) % 3
+    if app.shell.sidebar == 17 && app.presence_tick == 0 && !app.panel_pending {
+        let _ = panel_action(mut app, 0, 0, "")
+    }
+    if state.changed || !state.stale.is_empty() {
+        for id in state.stale {
+            if buffer_index(app, id).is_some() { let _ = load_buffer(mut app, id, true) }
+        }
+        let (loaded, catalog) = request(1, 0, 0, "")
+        if loaded { let _ = apply_catalog(mut app, catalog, false, false) }
+        changed = true
+    }
+    if !app.shell.catalog.account.is_empty() && app.shell.catalog.badge.portrait != state.portrait {
+        app.shell.catalog.badge.portrait = state.portrait
+        changed = true
+    }
+    if poll_space_previews(mut app) { changed = true }
+    if app.shell.find.pending { changed = poll_find(mut app) || changed }
+    if app.shell.find.fetching.is_some() || app.shell.find.peek.is_some() {
+        changed = poll_find_preview(mut app) || changed
+    }
+    if app.shell.sidebar == 16 && !app.panel_pending { changed = updates_panel(mut app, 0) || changed }
+    if app.panel_pending { changed = poll_panel(mut app) || changed }
+    if app.shell.message.is_empty() && !state.sync.is_empty() {
+        app.shell.message = state.sync.clone()
+        changed = true
+    }
+    changed
+}
+
+priv fn explicit_save(mut app: Editor) -> bool needs { Store } {
+    if !save_all(mut app) { return false }
+    let id = app.shell.catalog.selected
+    if app.shell.file || id == 0 { return true }
+    let .Some(i) = entry_index(app.shell.catalog, id) else { return false }
+    if !app.shell.catalog.entries[i].draft { return true }
+    if app.switching || app.locked || !app.writable || other_space(app.shell, id) { return false }
+    let .Some(doc) = buffer_index(app, id) else { return false }
+    if app.docs[doc].input.mark.is_some() || app.docs[doc].conflict { return false }
+    let (ok, data) = request(648, id, 0, "")
+    if !ok { app.shell.message = move data; return false }
+    if !apply_catalog(mut app, data, false, false) { return false }
+    app.shell.message = "저장됨"
+    true
+}

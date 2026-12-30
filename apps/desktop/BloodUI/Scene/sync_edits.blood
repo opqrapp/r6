@@ -1,0 +1,32 @@
+namespace outline
+
+priv fn editing_field(mut ids: Vec<u64>, s: Shell) {
+    if s.field == 117 || s.attachment_form.is_some() { ids.push(s.target) }
+    if s.field == 150 || s.field == 151 || (s.field >= 530 && s.field <= 533) { ids.push(s.catalog.selected) }
+    for draft in s.drafts {
+        if draft.op == 117 { ids.push(draft.id) }
+    }
+}
+
+priv fn editing_ids(app: Editor) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    for doc in app.docs {
+        if doc.id != 0 && (pending(doc) || doc.input.mark.is_some() || doc.conflict) {
+            ids.push(doc.id)
+        }
+    }
+    if app.row_drag.is_some() { ids.push(app.shell.catalog.selected) }
+    editing_field(mut ids, app.shell)
+    for saved in app.windows { editing_field(mut ids, saved.shell) }
+    ids
+}
+
+// All tabs share a buffer. Report the transition before the next main-loop turn,
+// including cancelled IME sessions and edits made in a detached window.
+priv fn report_edits(mut app: Editor) needs { Store } {
+    if app.shell.file || app.locked || !app.ready { return }
+    let ids = editing_ids(app)
+    if ids == app.editing { return }
+    let (ok, _) = request(45, 0, 0, std.json.encode(ids))
+    if ok { app.editing = move ids }
+}
