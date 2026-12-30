@@ -66,16 +66,18 @@ priv fn load_buffer(mut app: Editor, id: u64, reload: bool) -> bool needs { Stor
             return false
         }
     }
-    let (ok, data) = request(if reload { 17 } else { 2 }, id, 0, "")
+    let (ok, data) = request(if reload { 17 } else { 2 }, id, 1, "")
     if !ok { app.shell.message = move data; return false }
-    let .Some(input) = document_input(data) else {
+    let section = data.starts_with("section\n")
+    let start = if section { 8u64 } else { 0u64 }
+    let .Some(input) = document_input(data[start..data.len()]) else {
         app.shell.message = "문서에 지원하지 않는 서식이 있습니다."
         return false
     }
     if existing is .Some(i) && app.docs[i].input.saved.hide_completed {
         let _ = set_completed_filter(mut input, true)
     }
-    let buffer = Buffer { id, input, tokens: document_tokens(id) }
+    let buffer = Buffer { id, input, section, tokens: document_tokens(id) }
     if existing is .Some(i) { app.docs[i] = move buffer }
     else { app.docs.push(move buffer) }
     true

@@ -1,0 +1,42 @@
+namespace outline
+
+priv fn exercise_window_sync() needs { SQLite, Disk, RankEntropy } fails { Issue } {
+    let a = test_sync_db()?
+    defer { assert sql_close(a) }
+    let b = test_sync_db()?
+    defer { assert sql_close(b) }
+    let seed = sample_sync_operation()
+    seed.changes[0].rows[0] = sample_sync_row("첫 행")
+    let event = event_for(seed, 1)?
+    for db in [a,b] { receive_sync(db, event, SyncFiles {})? }
+    let store = Workspace { id: TEST_SYNC_ID, name: "테스트", root: "", db: a,
+                            server: "https://example.invalid", remote: TEST_SYNC_DOC }
+    let rows = db_rows(a, TEST_SYNC_DOC)?
+    for i in 0..260 { rows.push(workspace_text("검사 $i")) }
+    test_save_rows(a, rows)?
+    test_broadcast(a, [a,b], 2)?
+    let revision = db_revision(a, TEST_SYNC_DOC)?
+    let page = workspace_section(a, TEST_SYNC_DOC, revision, 720, RootWindow {})?
+    let original = rows[0..64].to_vec()
+    let changed = original.clone()
+    let child = workspace_text("자식")
+    child.depth = 1
+    child.content[0].marks = .Some(1)
+    let .Ok(_) = try changed.insert(1, move child) else { fail bad_document() }
+    let request = SaveRequest { id: TEST_SYNC_DOC, revision, window: page.window.clone(), rows: changed }
+    let next = db_save(store, request)?
+    test_broadcast(a, [a,b], 3)?
+    let remote = db_rows(b, TEST_SYNC_DOC)?
+    assert remote == db_rows(a, TEST_SYNC_DOC)? && remote[1].depth == 1 && remote[1].content[0].marks == .Some(1)
+    request.revision = next
+    request.rows = move original
+    let _ = db_save(store, request)?
+    test_broadcast(a, [a,b], 4)?
+    assert db_rows(b, TEST_SYNC_DOC)? == rows && db_rows(a, TEST_SYNC_DOC)? == rows
+}
+
+test "workspace section edits replay tree, marks and deletion on another replica" {
+    provide { SQLite, Disk, RankEntropy } {
+        if (try exercise_window_sync()) is .Err(error) { std.test.fail_msg(error.message) }
+    }
+}

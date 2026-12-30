@@ -183,6 +183,8 @@ typedef NS_OPTIONS(uint64_t, HGMenuState) {
             ![@[@101,@118,@140,@141,@143,@147,@148,@153,@187,@590,@591,@592,@593,@599] containsObject:@(item.tag)]) return NO;
         uint64_t option = [item.representedObject unsignedLongLongValue];
         switch (item.tag) {
+            case 720: case 723: return hg_query(self.handle, HGDocument) != 0;
+            case 721: case 722: case 724: return hg_query(self.handle, 87) == 1;
             case 115: case 142: return (hg_query(self.handle, 84) & HGNewDocument) != 0;
             case 116: return (hg_query(self.handle, 84) & HGNewCollection) != 0;
             case 250: return (hg_query(self.handle, 84) & HGAccountPresent) != 0;

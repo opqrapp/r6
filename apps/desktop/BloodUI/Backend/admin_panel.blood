@@ -124,6 +124,8 @@ priv fn remove_open_copies(mut b: Backend, remote: str) -> bool
         if b.clipboard.store == space.id { b.clipboard = DesktopClipboard {} }
         for handle in b.documents.keys() {
             if space_for(b, handle) == space.key {
+                let _ = b.parked.remove(handle)
+                let _ = b.retained.remove(handle)
                 let _ = b.documents.remove(handle)
                 let _ = b.editing.remove(handle)
                 switched = true

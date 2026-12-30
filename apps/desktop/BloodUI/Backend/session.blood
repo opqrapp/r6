@@ -28,6 +28,8 @@ priv struct Backend {
     discussions: DiscussionSession = DiscussionSession {}
     clipboard: DesktopClipboard = DesktopClipboard {}
     attachments: Attachments = Attachments {}
+    parked: Map<u64, DesktopDocument> = Map.new<u64, DesktopDocument>()
+    retained: Map<u64, DesktopDocument> = Map.new<u64, DesktopDocument>()
     documents: Map<u64, DesktopDocument> = Map.new<u64, DesktopDocument>()
     editing: Set<u64> = Set.new<u64>()
     saving: u64 = 0

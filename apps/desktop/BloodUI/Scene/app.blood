@@ -20,6 +20,11 @@ priv struct Token {
 }
 
 priv struct Buffer {
+    section: bool = false
+    parked: Option<Input> = .None
+    retained: Option<Input> = .None
+    at_first: bool = true
+    at_last: bool = false
     tokens: Vec<Token> = []
     id: u64
     input: Input
@@ -172,9 +177,10 @@ priv fn reveal(mut app: Editor) needs { GlyphMeasure } {
 
 priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     let old = app.active
+    let previous_tab = app.view_tab
     app.docs[old].offset = app.scroll
     let tab = current_tab(app.shell)
-    if tab != app.view_tab { app.hover = .None; app.layout.hover_row = 0; app.hidden_hint = 0 }
+    if tab != previous_tab { app.hover = .None; app.layout.hover_row = 0; app.hidden_hint = 0 }
     restore_view(mut app, tab)
     update_path(mut app)
     if editing_link(app.shell) { measure_link(mut app.shell) }
@@ -183,6 +189,8 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
         app.shell.completed_off = app.docs[i].input.saved.hide_completed
         app.shell.completed_empty = app.docs[i].input.base.filtered_empty
     }
+    app.shell.sections.clear()
+    for doc in app.docs { if doc.section { app.shell.sections.push(doc.id) } }
     let frame = shell_frame(app.shell, app.width, app.height)
     prepare_tab_titles(mut app.shell, frame)
     prepare_shortcut_caps(mut app.shell)
@@ -200,28 +208,26 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
             bounds = pane.rect
             continue
         }
-        let layout = empty_layout()
-        let offset = app.docs[index].offset
-        for state in app.views {
-            if state.tab == pane.tab { offset = state.offset; break }
-        }
-        for j in 0..app.others.len() {
-            if app.others[j].tab == pane.tab && app.others[j].index == index {
-                layout = std.mem.replace(mut app.others[j].layout, empty_layout())
-                offset = app.others[j].scroll
-                break
-            }
-        }
+        let (layout, offset) = prior_sheet(mut app, pane.tab, index, previous_tab)
         layout.inset = if app.shell.file { 36.0 } else { 6.0 }
         layout_family(mut layout, app.shell.family)
-        let local = inactive_projection(app, index, pane.tab)
+        let local = inactive_projection(app, index, pane.tab, pane.document != app.shell.catalog.selected)
         if local is .Some(input) {
-            layout_document(mut layout, input, pane.rect.w, app.shell.font, app.docs[index].tokens)
+            layout_sheet(mut layout, app, input, index, pane.rect, offset)
         } else {
-            layout_buffer(mut layout, app.docs[index], pane.rect.w, app.shell.font)
+            layout_sheet(mut layout, app, app.docs[index].input, index, pane.rect, offset)
         }
         let scroll = std.f64.clamp(offset, 0.0, std.f64.max(0.0, layout.height - pane.rect.h))
         panes.push(Sheet { local, tab: pane.tab, pane: pane.id, index, bounds: pane.rect, layout, scroll })
+    }
+    // Move the incoming cache last: the outgoing pane may appear later in the frame.
+    if current != 0 && (tab != previous_tab || old == 0) {
+        for sheet in mut app.others {
+            if sheet.tab == tab && sheet.index == current {
+                app.layout = std.mem.replace(mut sheet.layout, empty_layout())
+                break
+            }
+        }
     }
     app.others = move panes
     // Resizing a split may rewrap the same token or clamp its displayed width.

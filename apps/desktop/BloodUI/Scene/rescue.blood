@@ -16,6 +16,7 @@ priv fn rescue_copy(mut app: Editor, source: u64, name: str) -> bool needs { Sto
     if !finish_write(mut app, true) { return false }
     let .Some(i) = buffer_index(app, source) else { return false }
     if app.shell.file || app.docs[i].input.mark.is_some() || name.is_empty() { return false }
+    let section = app.docs[i].section
     let data = document_data(app.docs[i].input)
     if data.is_empty() { return false }
     let (ok, receipt) = request(625, source, name.len(), "${name}${data}")
@@ -28,6 +29,6 @@ priv fn rescue_copy(mut app: Editor, source: u64, name: str) -> bool needs { Sto
     for window in mut app.windows { replace_copy_tabs(mut window.shell, source, copy) }
     app.docs[i].saved = app.docs[i].input.version
     collect_documents(mut app)
-    app.shell.message = "편집한 내용을 사본에 저장했습니다."
+    app.shell.message = if section { "현재 구간만 별도 사본에 저장했습니다." } else { "편집한 내용을 사본에 저장했습니다." }
     true
 }

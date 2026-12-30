@@ -28,6 +28,7 @@ priv struct PanelRow {
 }
 
 priv struct Shell {
+    sections: Vec<u64> = []
     file: bool = false
     save: SaveIndicator = SaveIndicator {}
     gallery: Gallery = Gallery {}

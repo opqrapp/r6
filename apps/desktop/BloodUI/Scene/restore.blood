@@ -60,11 +60,13 @@ priv fn recover_document(mut app: Editor, id: u64) -> bool needs { Store } {
         prune_missing(mut app)
         return true
     }
-    let (ok, data) = request(if app.shell.file { 38 } else { 17 }, id, 0, "")
+    let (ok, data) = request(if app.shell.file { 38 } else { 17 }, id, flag(!app.shell.file), "")
     if !ok { app.shell.message = move data; return false }
-    let .Some(input) = document_input(data) else { return false }
+    let section = data.starts_with("section\n")
+    let start = if section { 8u64 } else { 0u64 }
+    let .Some(input) = document_input(data[start..data.len()]) else { return false }
     let tokens = if app.shell.file { [] } else { document_tokens(id) }
-    app.docs[i] = Buffer { id, input, tokens }
+    app.docs[i] = Buffer { id, input, section, tokens }
     app.shell.message = "저장된 버전을 다시 읽었습니다."
     true
 }

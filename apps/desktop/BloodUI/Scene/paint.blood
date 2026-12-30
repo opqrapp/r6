@@ -43,7 +43,7 @@ priv fn scene_commands(app: Editor) -> Vec<Draw> {
     if editable_area(app) {
         let first = out.len()
         draw_page(mut out, app.docs[app.active].input, app.layout, app.bounds,
-                  origin_x(app), app.scroll, app.focused && !app.shell.controls.active && (app.active == 0 || !overlay_mode(app.shell)), app.blink, app.active == 0, show)
+                  origin_x(app), app.scroll, app.focused && !app.shell.controls.active && (app.active == 0 || !overlay_mode(app.shell)), app.blink && app.docs[app.active].parked.is_none(), app.active == 0, show)
         if app.active > 0 && motion_active(app.motion) { present_motion(mut out, first, app) }
         if app.shell.rename.is_some() || app.shell.attachment_form.is_some() || editing_link(app.shell) || editing_account(app.shell) || (overlay_mode(app.shell) && app.active == 0) {
             for i in first..out.len() { out[i].floating = true }
