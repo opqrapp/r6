@@ -52,6 +52,7 @@ priv fn prune_missing(mut app: Editor) needs { Store } {
 // The caller has confirmed discarding this document only. Keep the previous
 // buffer and its undo history until a complete replacement has been decoded.
 priv fn recover_document(mut app: Editor, id: u64) -> bool needs { Store } {
+    if !finish_write(mut app, true) { return false }
     let .Some(i) = buffer_index(app, id) else { return false }
     if i == 0 { return false }
     if entry_index(app.shell.catalog, id).is_none() {

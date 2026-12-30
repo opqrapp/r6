@@ -34,8 +34,9 @@ extension DesktopService {
         let item = try space.entry(id)
         let store = try space.store(for: item)
         let document = try DesktopDocument(store.load(item.id))
+        let bytes = try document.bytes
         space.tabs.documents[item.id] = document
-        return document.bytes
+        return bytes
     }
 
     func backgroundChanges() throws -> [UInt64] {

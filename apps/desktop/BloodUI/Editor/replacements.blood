@@ -129,7 +129,8 @@ priv fn type_with_rules(mut s: Input, settings: Replacements, text: str, target:
 priv fn restore_replacement(mut s: Input) -> bool {
     if !s.replaced || s.mark.is_some() || s.prior.is_empty() { return false }
     let next = s.prior[s.prior.len() - 1].clone()
-    let page = project_waiting(next.tree, next.folded, next.focus, next.hide_completed, next.waiting_rows)
-    record_snapshot(mut s, move next, move page)
+    let old = exchange_snapshot(mut s, move next)
+    let page = restored_page(s, old)
+    record_prior(mut s, move old, move page)
     true
 }

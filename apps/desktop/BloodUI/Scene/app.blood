@@ -40,6 +40,7 @@ priv struct Sheet {
 }
 
 priv struct Editor {
+    writing: Option<PendingWrite> = .None
     window: u64 = 0
     window_target: u64 = u64.MAX
     windows: Vec<ParkedWindow> = []
@@ -144,7 +145,8 @@ priv fn inside(app: Editor, x: f64, y: f64) -> bool {
     editable_area(app) && contains_point(app.bounds, x, y)
 }
 
-priv fn set_scroll(mut app: Editor, requested: f64) {
+priv fn set_scroll(mut app: Editor, requested: f64) needs { GlyphMeasure } {
+    ensure_layout(mut app, requested, 0)
     let limit = std.f64.max(0.0, app.layout.height - app.bounds.h)
     let next = std.f64.clamp(requested, 0.0, limit)
     if app.scroll != next {
@@ -155,9 +157,12 @@ priv fn set_scroll(mut app: Editor, requested: f64) {
     app.scroll = next
 }
 
-priv fn reveal(mut app: Editor) {
+priv fn reveal(mut app: Editor) needs { GlyphMeasure } {
     if !editable_area(app) || app.active == 0 { return }
-    let at = active_end(current_selection(app.docs[app.active].input))
+    let selection = current_selection(app.docs[app.active].input)
+    let scroll = app.scroll
+    ensure_layout(mut app, scroll, selection.span.start + selection.span.len)
+    let at = active_end(selection)
     let box = caret_box(app.layout, at)
     let margin = if app.active == 0 { 0.0 } else { 10.0 }
     let target = std.f64.max(app.scroll, box.y + box.h + margin - app.bounds.h)
@@ -246,7 +251,8 @@ priv fn reflow(mut app: Editor) needs { GlyphMeasure } {
     layout_family(mut app.layout, if current == 0 { "" } else { app.shell.family.clone() })
     app.layout.inset = if current > 0 && app.shell.file { 36.0 } else { 6.0 }
     app.layout.resize = app.resizing.clone()
-    layout_buffer(mut app.layout, app.docs[current], width, size)
+    let request = initial_layout(app)
+    layout_region(mut app.layout, app.docs[current].input, width, size, app.docs[current].tokens, request)
     if current == 0 {
         let caret = caret_box(app.layout, active_end(current_selection(app.docs[0].input)))
         app.scroll = caret.y - (bounds.h - caret.h) * 0.5

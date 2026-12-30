@@ -52,6 +52,7 @@ extension DesktopService {
             } catch {
                 if !Task.isCancelled, session.previewIndex == index { session.preview = .failure(error) }
             }
+            session.notify()
         }
         return Data()
     }

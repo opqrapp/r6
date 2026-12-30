@@ -1,0 +1,23 @@
+namespace outline
+
+// A hint covers a contiguous run of plain edits to one underlying preorder row.
+// Any other change increments version without extending that run.
+@derive(Copy)
+priv struct TextSaveHint { index: u64, first: u64, last: u64 }
+
+priv fn note_text_save(mut s: Input, index: u64) {
+    assert index < s.saved.tree.rows.len() && s.version > 0
+    let previous = s.version - 1
+    let first = previous
+    if s.save_hint is .Some(hint) && hint.last == previous && hint.index == index {
+        first = hint.first
+    }
+    s.save_hint = .Some(TextSaveHint { index, first, last: s.version })
+}
+
+priv fn text_save_index(s: Input, saved: u64) -> Option<u64> {
+    let .Some(hint) = s.save_hint else { return .None }
+    if hint.first > saved || hint.last != s.version || saved >= s.version { return .None }
+    assert hint.index < s.saved.tree.rows.len()
+    .Some(hint.index)
+}

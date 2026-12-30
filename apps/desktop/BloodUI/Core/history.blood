@@ -16,6 +16,13 @@ priv struct Snapshot {
     focus: u64 = 0
 }
 
+// A text entry stores one plain row at its original preorder index. All
+// other edits retain a complete snapshot, including the formatting table.
+priv struct HistoryEntry {
+    snapshot: Snapshot
+    row: Option<u64> = .None
+}
+
 priv struct Mark {
     target: Span
     value: str
@@ -34,10 +41,11 @@ priv struct Input {
     saved: Snapshot
     base: Page
     mark: Option<Mark> = .None
-    prior: Vec<Snapshot> = []
-    future: Vec<Snapshot> = []
+    prior: Vec<HistoryEntry> = []
+    future: Vec<HistoryEntry> = []
     ready: bool = false
     version: u64 = 0
+    save_hint: Option<TextSaveHint> = .None
     markdown: bool = false
     slash: Option<u64> = .None
     replaced: bool = false
@@ -76,60 +84,99 @@ priv fn record_input(mut s: Input, move tree: Tree, move page: Page, cursor: Spa
 }
 
 priv fn record_snapshot(mut s: Input, move next: Snapshot, move page: Page) {
-    assert !page.lines.is_empty() && valid_page_span(page, next.selection.span)
     reconcile_waiting(mut next)
-    let hide = s.saved.hide_completed
-    let old = std.mem.replace(mut s.saved, move next)
-    // Bound history by count and approximate retained rows on large documents.
-    let limit = std.num.clamp(500000u64 / old.tree.rows.len(), 1u64, 256u64)
-    let n = s.prior.len()
-    if n >= limit {
-        let keep = limit - 1
-        if keep > 0 {
-            let entries = s.prior.slice_mut(0, n)
-            std.slice.rotate(mut entries, 0, n - keep, n)
-        }
-        s.prior.truncate(keep)
+    let old = exchange_snapshot(mut s, HistoryEntry { snapshot: next })
+    record_prior(mut s, move old, move page)
+}
+
+// Mutating only the affected row leaves the full tree and formatting table
+// in the live input. The same exchange builds the inverse for redo.
+priv fn exchange_snapshot(mut s: Input, move entry: HistoryEntry) -> HistoryEntry {
+    if entry.row is .Some(i) {
+        assert i < s.saved.tree.rows.len() && entry.snapshot.tree.rows.len() == 1
+        assert entry.snapshot.tree.rows[0].id == s.saved.tree.rows[i].id
+        assert !s.saved.runs.contains(s.saved.tree.rows[i].id)
+        std.mem.swap(mut s.saved.tree.rows[i], mut entry.snapshot.tree.rows[0])
+        std.mem.swap(mut s.saved.tree, mut entry.snapshot.tree)
+        std.mem.swap(mut s.saved.runs, mut entry.snapshot.runs)
     }
-    old.history_branches = s.branches.clone()
+    std.mem.swap(mut s.saved, mut entry.snapshot)
+    entry
+}
+
+priv fn advance_input(mut s: Input, row: Option<u64>) {
+    s.replaced = false
+    s.slash = .None
+    s.expansion.clear()
+    s.version += 1
+    if row is .Some(i) { note_text_save(mut s, i) }
+}
+
+priv fn record_prior(mut s: Input, move old: HistoryEntry, move page: Page) {
+    assert !page.lines.is_empty() && valid_page_span(page, s.saved.selection.span)
+    // Keep a contiguous suffix under both limits. A single oversized full
+    // snapshot can still be undone, matching the previous minimum of one.
+    let remaining = 500000u64
+    let n = s.prior.len()
+    let drop = n
+    let cost = old.snapshot.tree.rows.len()
+    if cost < remaining {
+        remaining -= cost
+        while drop > 0 && n - drop < 255 {
+            let rows = s.prior[drop - 1].snapshot.tree.rows.len()
+            if rows > remaining { break }
+            remaining -= rows
+            drop -= 1
+        }
+    }
+    if drop > 0 {
+        if drop < n {
+            let entries = s.prior.slice_mut(0, n)
+            std.slice.rotate(mut entries, 0, drop, n)
+        }
+        s.prior.truncate(n - drop)
+    }
+    let hide = old.snapshot.hide_completed
+    let row = old.row
+    old.snapshot.history_branches = s.branches.clone()
     s.prior.push(move old)
     s.future.clear()
     s.base = move page
     s.mark = .None
     if hide != s.saved.hide_completed { let _ = set_completed_filter(mut s, hide) }
-    s.replaced = false
-    s.slash = .None
-    s.expansion.clear()
-    s.version += 1
+    advance_input(mut s, row)
 }
 
-priv fn swap_history(mut s: Input, move snapshot: Snapshot) -> Snapshot {
-    let old = std.mem.replace(mut s.saved, move snapshot)
-    std.mem.swap(mut s.branches, mut s.saved.history_branches)
-    old.history_branches = std.mem.replace(mut s.saved.history_branches, BranchSelection {})
-    old
+// The current page still uses the outgoing row's UTF-16 length. Reuse its
+// line offsets only when both snapshots expose every row in preorder.
+priv fn restored_page(s: Input, old: HistoryEntry) -> Page {
+    if old.row is .Some(i) && !s.saved.hide_completed && !old.snapshot.hide_completed &&
+       s.saved.focus == 0 && old.snapshot.focus == 0 &&
+       s.saved.folded.is_empty() && old.snapshot.folded.is_empty() {
+        assert s.base.lines.len() == s.saved.tree.rows.len()
+        assert s.base.lines[i].id == s.saved.tree.rows[i].id
+        let target = Span { start: s.base.lines[i].start, len: units(old.snapshot.tree.rows[0].text) }
+        return preview(s.base, target, s.saved.tree.rows[i].text)
+    }
+    project_waiting(s.saved.tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
 }
 
 priv fn history_step(mut s: Input, redo: bool) -> bool {
     if s.mark.is_some() { return !redo && cancel_mark(mut s) }
     let hide = s.saved.hide_completed
-    if redo {
-        let .Ok(snapshot) = try s.future.pop() else { return false }
-        let old = swap_history(mut s, move snapshot)
-        s.prior.push(move old)
-    } else {
-        let .Ok(snapshot) = try s.prior.pop() else { return false }
-        let old = swap_history(mut s, move snapshot)
-        s.future.push(move old)
-    }
-    s.base = project_waiting(s.saved.tree, s.saved.folded, s.saved.focus, s.saved.hide_completed, s.saved.waiting_rows)
+    let result: Option<HistoryEntry> = if redo { try s.future.pop() } else { try s.prior.pop() }
+    let .Some(entry) = result else { return false }
+    let row = entry.row
+    let old = exchange_snapshot(mut s, move entry)
+    std.mem.swap(mut s.branches, mut s.saved.history_branches)
+    old.snapshot.history_branches = std.mem.replace(mut s.saved.history_branches, BranchSelection {})
+    s.base = restored_page(s, old)
+    if redo { s.prior.push(move old) }
+    else { s.future.push(move old) }
     // An undo may recycle a row ID. A previous click never arms another timer.
     let _ = hide_waiting(mut s)
     if hide != s.saved.hide_completed { let _ = set_completed_filter(mut s, hide) }
-    s.replaced = false
-    s.slash = .None
-    s.expansion.clear()
-    s.version += 1
+    advance_input(mut s, row)
     assert valid_page_span(s.base, s.saved.selection.span)
     true
 }

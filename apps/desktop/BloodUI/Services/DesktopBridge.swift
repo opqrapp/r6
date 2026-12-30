@@ -42,7 +42,7 @@ extension DesktopService {
             case 23, 24, 28: return Data()
             case 69: return Data("[]".utf8)
             case 1...8, 10, 11, 13, 14, 17, 19...21, 30, 31, 33...36, 40, 41, 43...45,
-                 50...53, 625, 627, 628, 640...642: break
+                 50...53, 625, 627, 628, 640...642, 652...655: break
             default: throw WorkspaceIssue("검색 예시는 별도의 로컬 공간만 사용합니다.")
             }
         }
@@ -54,7 +54,10 @@ extension DesktopService {
         case 2, 17:
             if let space = try backgroundSpace(for: id) { return try reloadBackground(space, id: id) }
             return try openDocument(id, reload: op == 17)
-        case 3: try saveDocument(id, data: data)
+        case 3: try writeDocument(id, data: data, row: nil, background: false)
+        case 652, 653: try writeDocument(id, data: data, row: parent, background: op == 653)
+        case 654: return try collectAutosave(id, wait: parent == 1)
+        case 655: try writeDocument(id, data: data, row: nil, background: true)
         case 4...9, 12: return try modify(op, id: id, parent: parent, data: data)
         case 10: return try fileCopy(id)
         case 11: return try catalog(query: decoded(data))
@@ -144,7 +147,7 @@ extension DesktopService {
             let current = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0.revision) })
             for (uuid, document) in documents {
                 let id = number(uuid)
-                if current[uuid] != document.revision { stale.append(id) }
+                if current[uuid] != document.revision && autosave?.id != id { stale.append(id) }
                 revisions[String(id)] = current[uuid]
             }
         }

@@ -40,11 +40,13 @@ struct DesktopFindPage: Encodable {
     let notice: String
     var identities: [String] = []
     var invalid = false
+    var pending = false
 }
 
 @MainActor
 final class DesktopFind {
     final class Session {
+        let window: UInt64
         let ticket: UInt64
         let revision: UInt64
         var task: Task<Void, Never>?
@@ -62,7 +64,14 @@ final class DesktopFind {
         }
         var page: DesktopFindPage?
 
-        init(ticket: UInt64, revision: UInt64) {
+        @MainActor func notify() {
+            guard !Task.isCancelled else { return }
+            NotificationCenter.default.post(name: Notification.Name("R6DesktopFindReady"), object: nil,
+                                            userInfo: ["window": window, "ticket": ticket])
+        }
+
+        init(window: UInt64, ticket: UInt64, revision: UInt64) {
+            self.window = window
             self.ticket = ticket
             self.revision = revision
         }
@@ -70,7 +79,11 @@ final class DesktopFind {
 
     private var windows = [UInt64: Session]()
 
+    private(set) var catalog = DesktopFindCatalog()
+    private var catalogRevision: UInt64?
+
     func reset() {
+        catalog = DesktopFindCatalog()
         for session in windows.values {
             session.task?.cancel()
             session.cancelPreview()
@@ -78,18 +91,33 @@ final class DesktopFind {
         windows.removeAll()
     }
 
-    func cancel(_ id: UInt64) {
+    func cancel(_ id: UInt64, composing: Bool = false) {
+        remove(id)
+        if !composing && windows.isEmpty { catalog = DesktopFindCatalog() }
+    }
+
+    func closePanel(_ window: UInt64) {
+        // Find-next still needs the hit handles after the field loses focus.
+        windows[window]?.cancelPreview()
+        catalog = DesktopFindCatalog()
+    }
+
+    private func remove(_ id: UInt64) {
         let session = windows.removeValue(forKey: id)
         session?.task?.cancel()
         session?.cancelPreview()
     }
 
     func begin(_ window: UInt64, ticket: UInt64, revision: UInt64) -> Session {
-        cancel(window)
+        remove(window)
+        if catalogRevision != revision {
+            catalog = DesktopFindCatalog()
+            catalogRevision = revision
+        }
         if windows.count >= 16, let first = windows.min(by: { $0.value.ticket < $1.value.ticket }) {
             cancel(first.key)
         }
-        let session = Session(ticket: ticket, revision: revision)
+        let session = Session(window: window, ticket: ticket, revision: revision)
         windows[window] = session
         return session
     }
@@ -117,7 +145,11 @@ final class DesktopFind {
 
 extension DesktopService {
     func desktopFind(_ op: UInt64, window: UInt64, argument: UInt64, data: Data) throws -> Data {
-        if op == 52 { finding.cancel(window); return Data() }
+        if op == 52 {
+            if argument == 2 { finding.closePanel(window) }
+            else { finding.cancel(window, composing: argument == 1) }
+            return Data()
+        }
         let store = try requireStore()
         let revision = library?.accessRevision ?? 0
         if op == 51 { return try finding.poll(window, ticket: argument, revision: revision) }
@@ -133,23 +165,20 @@ extension DesktopService {
         let session = finding.begin(window, ticket: issueID(), revision: revision)
         session.task = Task { [weak self, weak session] in
             do {
-                try await Task.sleep(for: .milliseconds(110))
+                try Task.checkCancellation()
                 guard let self, let session else { return }
                 let sources = findSources(home, current: state.currentOnly)
-                let (results, partial, samples) = try await Self.findMatches(
-                    sources, state: state, preferred: preferred, grouped: query.grouped)
-                try Task.checkCancellation()
-                guard library?.accessRevision ?? 0 == revision, (try requireStore()) === store else {
-                    throw WorkspaceStoreError.conflict
-                }
-                session.hits = results.hits
-                session.page = Self.findPage(results, ticket: session.ticket, partial: partial,
-                                             samples: samples, global: !state.currentOnly)
+                try await searchPages(local: sources.filter { $0.endpoint == nil },
+                                      online: sources.filter { $0.endpoint != nil },
+                                      state: state, grouped: query.grouped, preferred: preferred,
+                                      session: session, store: store)
             } catch {
-                if !Task.isCancelled {
-                    session?.page = DesktopFindPage(rows: [], more: false, notice: error.localizedDescription)
+                if !Task.isCancelled, let session {
+                    let local = FindResults(hits: session.hits, more: false, error: error.localizedDescription)
+                    session.page = Self.findPage(local, ticket: session.ticket, partial: true, global: !state.currentOnly)
                 }
             }
+            session?.notify()
         }
         return Data(String(session.ticket).utf8)
     }
@@ -188,40 +217,6 @@ extension DesktopService {
                                       copy: copy, endpoint: endpoint, includeTitles: true))
         }
         return sources
-    }
-
-    private nonisolated static func findMatches(_ sources: [FindSource], state: FindSearch,
-                                               preferred: FindDocumentID?, grouped: Bool)
-        async throws -> (FindResults, Bool, [FindDocumentID: String]) {
-        var items = [FindItem]()
-        var partial = false
-        for source in sources {
-            try Task.checkCancellation()
-            var snapshot = FindSnapshot()
-            var remote: FindSnapshot?
-            do {
-                snapshot = try await source.local(editing: nil)
-                if source.endpoint != nil {
-                    remote = try await source.remote(ifChangedSince: snapshot.version)
-                    snapshot.privateTabs = try await source.remotePrivateTabs(known: snapshot.privateTabs)
-                } else if source.copy == nil { partial = true }
-            } catch SyncFailure.authentication {
-                throw AccountError.authentication
-            } catch SyncFailure.rejected(403), SyncFailure.rejected(404), AccountError.notFound {
-                partial = true
-                continue
-            } catch {
-                try Task.checkCancellation()
-                partial = true
-            }
-            items.append(contentsOf: snapshot.merging(remote))
-        }
-        let results = FindMatcher.search(state.items(in: items), query: state.query, options: state.options,
-                                         limit: state.limit, preferred: preferred, documentOrder: true,
-                                         firstPerDocument: grouped)
-        // Only the authorized snapshot can supply a preview. Never read a second store by name.
-        let samples = state.currentOnly ? [:] : try findSamples(results, in: items)
-        return (results, partial, samples)
     }
 
     nonisolated static func findSamples(_ results: FindResults, in items: [FindItem]) throws -> [FindDocumentID: String] {

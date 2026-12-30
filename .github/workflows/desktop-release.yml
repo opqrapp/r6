@@ -76,16 +76,16 @@ jobs:
           echo "::error::검증부터 다시 진행하도록 Re-run all jobs를 실행하세요."
           exit 1
       - *checkout
-      - name: macOS 26.5 SDK와 Blood 0.0.22 준비
+      - name: macOS 26.5 SDK와 Blood 0.0.27 준비
         if: needs.verify.outputs.channel == 'beta'
         working-directory: ${{ runner.temp }}
         run: |
           [[ $(xcrun --sdk macosx --show-sdk-version) == 26.5 ]]
           echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
-          archive=blood-0.0.22-macos-arm64.tar.gz
+          archive=blood-0.0.27-macos-arm64.tar.gz
           curl --fail --location --silent --show-error --proto '=https' --retry 3 --max-time 120 \
-            "https://github.com/anomalyco/blood/releases/download/v0.0.22/$archive" -o "$archive"
-          sha256=c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
+            "https://github.com/anomalyco/blood/releases/download/v0.0.27/$archive" -o "$archive"
+          sha256=cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a
           echo "$sha256  $archive" | shasum -a 256 -c -
           mkdir blood
           tar -xzf "$archive" -C blood

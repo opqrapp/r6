@@ -17,6 +17,7 @@ func testDesktopService() -> UInt64 {
         try ServiceChecks().clipboard()
         try ServiceChecks().checkWorkspaceDrags()
         try ServiceChecks().checkPaneLocations()
+        try ServiceChecks().checkDesktopAutosave()
         return 1
     } catch {
         FileHandle.standardError.write(Data(("워크스페이스 검사 실패 · " + error.localizedDescription + "\n").utf8))

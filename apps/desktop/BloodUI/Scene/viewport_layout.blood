@@ -1,0 +1,40 @@
+namespace outline
+
+// A zero bottom requests the entire page. A visible prefix always starts at row
+// zero, so wrapping, gutters, hit testing and the IME use exact coordinates.
+@derive(Copy)
+priv struct LayoutRequest {
+    bottom: f64 = 0.0
+    through: u64 = 0
+    extend: bool = false
+}
+
+// A scroll may continue from this boundary. Any edit or resize starts a new
+// layout pass and uses the ordinary per-row cache to validate old measurements.
+priv struct LayoutResume {
+    row: u64 = 0
+    measured: f64 = 0.0
+    counts: Vec<u64> = []
+    completed_end: u64 = 0
+}
+
+priv fn initial_layout(app: Editor) -> LayoutRequest {
+    if app.active == 0 || !app.others.is_empty() || !app.peers.is_empty() || app.following.client != 0 ||
+       app.docs[app.active].input.base.lines.len() < 256 { return LayoutRequest {} }
+    let span = current_selection(app.docs[app.active].input).span
+    let bottom = std.f64.max(0.0, app.scroll) + 2.0 * std.f64.max(128.0, app.bounds.h)
+    LayoutRequest { bottom, through: span.start + span.len }
+}
+
+priv fn ensure_layout(mut app: Editor, offset: f64, through: u64) needs { GlyphMeasure } {
+    if app.layout.resume.row == 0 { return }
+    let bottom = std.f64.max(0.0, offset) + std.f64.max(128.0, app.bounds.h)
+    let last = app.layout.lines[app.layout.lines.len() - 1].range
+    if bottom + app.layout.font < app.layout.resume.measured && through <= last.start + last.len { return }
+    let width = app.layout.width
+    let size = app.layout.font
+    let request = LayoutRequest { bottom: bottom + std.f64.max(128.0, app.bounds.h), through, extend: true }
+    let i = app.active
+    app.layout.resize = app.resizing.clone()
+    layout_region(mut app.layout, app.docs[i].input, width, size, app.docs[i].tokens, request)
+}

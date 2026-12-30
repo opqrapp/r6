@@ -34,7 +34,7 @@ priv fn invoke(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool need
     }
     let ok = run_command(mut app, op, a, b, text)
     if field == 112 && app.shell.field != 112 {
-        let _ = request(641, 0, app.shell.find.ticket, "")
+        let _ = request(52, app.window, 2, "")
         app.shell.find.fetching = .None
     }
     if tab != 0 && buffer_index(app, before) is .Some(i) && pending(app.docs[i]) {
@@ -65,6 +65,15 @@ priv fn invoke(mut app: Editor, op: u64, a: u64, b: u64, text: str) -> bool need
 }
 
 priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphMeasure } {
+    // A completed search only needs its own window. Leave the regular timer
+    // responsible for sync, presence, autosave and the fallback search poll.
+    if e.op == 30 && e.d != 0 {
+        if !app.ready || app.locked || app.switching || app.shell.find.ticket != e.d { return .Some(false) }
+        let changed = app.shell.find.pending && poll_find(mut app)
+        if app.shell.find.fetching.is_some() { changed = poll_find_preview(mut app) || changed }
+        if changed { reflow(mut app) }
+        return .Some(changed)
+    }
     let hide = false
     if e.op == 30 {
         let classic = e.a == 1
@@ -83,15 +92,19 @@ priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphM
         return .Some(started)
     }
     if e.op == 30 {
+        let writing = app.writing.is_some()
+        // A failed write must not hide remote revisions or revoked access.
+        let _ = finish_write(mut app, false)
+        if app.writing.is_some() { return .Some(hide) }
         let changed = poll_store(mut app, e)
         if changed {
             reflow(mut app)
             track_peer(mut app)
         }
         if app.reveal_pending { reveal(mut app); app.reveal_pending = false }
-        return .Some(changed || hide)
+        return .Some(changed || hide || writing)
     }
-    if e.op == 31 { return .Some(save_all(mut app)) }
+    if e.op == 31 { return .Some(save_documents(mut app, e.a == 1 && !app.shell.file)) }
     if e.op == 33 {
         if !finish_active(mut app) || !save_all(mut app) { return .Some(false) }
         if app.ready && !app.locked { save_front_layout(mut app, e.a) }

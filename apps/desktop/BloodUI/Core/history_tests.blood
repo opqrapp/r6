@@ -1,0 +1,105 @@
+namespace outline
+
+test "plain row history keeps one row per edit in a large document" {
+    let rows = Vec.with_capacity<Row>(10000)
+    for i in 0..10000 { rows.push(Row { id: i + 1, depth: 0, text: "행 $i" }) }
+    let doc = sample("", "", move rows, caret_at(0), [])
+    let s = std.mem.replace(mut doc.input, blank_input())
+    let before = s.base.text.clone()
+    for i in 0..40 {
+        let index = i * 251
+        let at = s.base.lines[index].start
+        assert insert_input(mut s, "값🙂", caret_at(at))
+        assert s.saved.tree.rows[index].text == "값🙂행 $index"
+        assert s.prior[i].row == .Some(index)
+        assert s.prior[i].snapshot.tree.rows.len() == 1
+        assert s.saved.selection.span == caret_at(at + 3)
+    }
+    let edited = s.base.text.clone()
+    for i in 0..40 {
+        assert history_step(mut s, false)
+        assert s.future[i].snapshot.tree.rows.len() == 1
+    }
+    assert s.base.text == before && !history_step(mut s, false)
+    for _ in 0..40 { assert history_step(mut s, true) }
+    assert s.base.text == edited && !history_step(mut s, true)
+    assert s.base.lines == project(s.saved.tree, []).lines
+    assert s.saved.tree.next_id == 10001
+}
+
+test "plain row history crosses a split, Korean composition and a formatted edit" {
+    let s = ready_input("앞뒤")
+    let here = caret_at(u64.MAX)
+    assert select_input(mut s, caret_at(1))
+    for value in ["ㄱ", "가", "값"] { assert mark_input(mut s, value, caret_at(1), here) }
+    assert s.prior.is_empty() && finish_mark(mut s)
+    assert s.base.text == "앞값뒤" && s.prior[0].row == .Some(0)
+    assert return_key(mut s) && s.prior[1].row.is_none()
+    assert s.base.text == "앞값\n뒤" && s.saved.tree.rows[1].id == 2
+    assert insert_input(mut s, "끝", here) && s.prior[2].row == .Some(1)
+    assert select_input(mut s, Span { start: 0, len: 1 })
+    assert inline_command(mut s, 1, "") && s.prior[3].row.is_none()
+    assert insert_input(mut s, "글", caret_at(3)) && s.prior[4].row == .Some(1)
+    assert s.saved.runs.contains(1) && !s.saved.runs.contains(2)
+    let edited = document_data(s)
+    for _ in 0..2 {
+        for _ in 0..5 { assert history_step(mut s, false) }
+        assert s.base.text == "앞뒤" && s.saved.selection.span == caret_at(1)
+        assert s.saved.tree.rows.len() == 1 && s.saved.tree.next_id == 2
+        assert s.saved.runs.is_empty()
+        for _ in 0..5 { assert history_step(mut s, true) }
+        assert document_data(s) == edited && s.saved.runs.contains(1)
+        assert s.saved.tree.rows[1].id == 2 && s.saved.tree.next_id == 3
+    }
+    assert history_step(mut s, false)
+    assert insert_input(mut s, "새", caret_at(3)) && s.future.is_empty()
+    assert s.base.text == "앞값\n새끝뒤" && !history_step(mut s, true)
+}
+
+test "plain row history restores folds, literal replacement and the true row index" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "접힘" },
+        Row { id: 2, depth: 1, text: "자식" },
+        Row { id: 3, depth: 0, text: "->" }
+    ], caret_at(5), [1])
+    let s = std.mem.replace(mut doc.input, blank_input())
+    assert insert_input(mut s, "→", Span { start: 3, len: 2 })
+    assert s.prior[0].row == .Some(2)
+    s.replaced = true
+    assert restore_replacement(mut s) && s.base.text == "접힘\n->"
+    assert toggle_fold(mut s, 1) && s.base.text == "접힘\n자식\n->"
+    assert history_step(mut s, false) && s.base.text == "접힘\n→"
+    assert history_step(mut s, true) && s.base.text == "접힘\n자식\n->"
+    assert s.saved.tree.rows[1].text == "자식"
+}
+
+test "plain row history matches snapshot edits and inverse steps byte for byte" {
+    let doc = sample("", "", [
+        Row { id: 1, depth: 0, text: "부모" },
+        Row { id: 2, depth: 1, text: "😀 자식" },
+        Row { id: 3, depth: 0, text: "" }
+    ], caret_at(0), [])
+    let s = std.mem.replace(mut doc.input, blank_input())
+    let reference = s.clone()
+    for text in ["📝", "한", "한", "", "A"] {
+        for index in [2u64, 0, 1] {
+            let start = s.base.lines[index].start
+            let end = adjacent(s.base, start, false)
+            let target = Span { start, len: end - start }
+            let cursor = caret_at(start + units(text))
+            let page = preview(reference.base, target, text)
+            assert commit(mut reference, target, text, page, cursor)
+            assert insert_input(mut s, text, target)
+            assert s.base.lines == reference.base.lines && s.base.text == reference.base.text
+            assert document_data(s) == document_data(reference)
+        }
+    }
+    for redo in [false, true] {
+        for _ in 0..15 {
+            assert history_step(mut s, redo) && history_step(mut reference, redo)
+            assert s.saved.selection == reference.saved.selection
+            assert s.base.lines == reference.base.lines && s.base.text == reference.base.text
+            assert document_data(s) == document_data(reference)
+        }
+    }
+}

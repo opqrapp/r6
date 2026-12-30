@@ -53,6 +53,7 @@ priv struct CachedRow {
 }
 
 priv struct Layout {
+    resume: LayoutResume = LayoutResume {}
     lines: Vec<Fragment>
     height: f64
     width: f64
@@ -73,7 +74,7 @@ priv fn empty_layout() -> Layout {
 }
 
 priv fn layout_page(mut layout: Layout, page: Page, tree: Tree, width: f64) needs { GlyphMeasure } {
-    layout_styled(mut layout, page, tree, width, FONT_SIZE, Map.new<u64, Vec<Run>>(), [], 0)
+    layout_styled(mut layout, page, tree, width, FONT_SIZE, Map.new<u64, Vec<Run>>(), [], 0, LayoutRequest {})
 }
 
 priv fn layout_input(mut layout: Layout, input: Input, width: f64, size: f64) needs { GlyphMeasure } {
@@ -86,6 +87,11 @@ priv fn layout_buffer(mut layout: Layout, doc: Buffer, width: f64, size: f64) ne
 
 priv fn layout_document(mut layout: Layout, input: Input, width: f64, size: f64,
                         tokens: Vec<Token>) needs { GlyphMeasure } {
+    layout_region(mut layout, input, width, size, tokens, LayoutRequest {})
+}
+
+priv fn layout_region(mut layout: Layout, input: Input, width: f64, size: f64,
+                      tokens: Vec<Token>, request: LayoutRequest) needs { GlyphMeasure } {
     if input.mark is .Some(mark) {
         let end = mark.range.start + mark.range.len
         let runs = transfer_runs(input, mark.target, mark.page, end)
@@ -96,33 +102,49 @@ priv fn layout_document(mut layout: Layout, input: Input, width: f64, size: f64,
             let marked = apply_runs(runs.lookup(id) ?? [], span, MARKED_FACE, false, "")
             set_runs(mut runs, id, move marked)
         }
-        layout_styled(mut layout, mark.page, input.saved.tree, width, size, runs, tokens, id)
+        layout_styled(mut layout, mark.page, input.saved.tree, width, size, runs, tokens, id, request)
     } else {
-        layout_styled(mut layout, input.base, input.saved.tree, width, size, input.saved.runs, tokens, 0)
+        layout_styled(mut layout, input.base, input.saved.tree, width, size, input.saved.runs, tokens, 0, request)
     }
 }
 
 priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
                       font: f64, formatting: Map<u64, Vec<Run>>, tokens: Vec<Token>,
-                      composing: u64) needs { GlyphMeasure } {
+                      composing: u64, request: LayoutRequest) needs { GlyphMeasure } {
     assert !page.lines.is_empty() && page.lines[0].start == 0
     let table = label_table(tokens)
     let count = page.lines.len()
     let tail = page.lines[count - 1]
     let length = tail.start + units(page.text[tail.byte_start..page.text.len()])
-    let next = Layout {
-        lines: Vec.with_capacity<Fragment>(count), height: layout.inset, width,
-        inset: layout.inset, hover_row: layout.hover_row,
-        languages: std.mem.take(mut layout.languages),
-        family: layout.family.clone(), font_ready: layout.font_ready, hangul: layout.hangul,
-        length, font, cache: Map.with_capacity<u64, CachedRow>(count)
+    let resize = std.mem.replace(mut layout.resize, .None)
+    let capacity = if request.bottom > 0.0 { std.num.min(count, 96u64) } else { count }
+    let next = if request.extend {
+        assert layout.resume.row > 0 && layout.resume.row < count
+        assert layout.width == width && layout.font == font && layout.length == length
+        std.mem.replace(mut layout, empty_layout())
+    } else {
+        Layout {
+            lines: Vec.with_capacity<Fragment>(capacity), height: layout.inset, width,
+            inset: layout.inset, hover_row: layout.hover_row,
+            languages: std.mem.take(mut layout.languages),
+            family: layout.family.clone(), font_ready: layout.font_ready, hangul: layout.hangul,
+            length, font, cache: Map.with_capacity<u64, CachedRow>(capacity)
+        }
     }
-    let counts = Vec.new<u64>()
-    counts.push(list_start(tree, page.lines[0].index))
-    let first_index = page.lines[0].index
-    let completed_end = if completed_ancestor(tree.rows, first_index) { after(tree.rows, first_index) } else { 0u64 }
+    let resume = std.mem.replace(mut next.resume, LayoutResume {})
+    let counts = std.mem.take(mut resume.counts)
+    let completed_end = resume.completed_end
     let previous = 0u64
-    for i in 0..count {
+    if request.extend {
+        previous = next.lines[next.lines.len() - 1].style
+        next.height = resume.measured
+    } else {
+        let first_index = page.lines[0].index
+        counts.push(list_start(tree, first_index))
+        if completed_ancestor(tree.rows, first_index) { completed_end = after(tree.rows, first_index) }
+    }
+    let keep_neighbor = !request.extend && layout.width == width && layout.font == font
+    for i in resume.row..count {
         let row = page.lines[i]
         let style = tree.rows[row.index].style
         let gutter = row_gutter(mut counts, page, tree, i, width, row.index < completed_end)
@@ -136,7 +158,7 @@ priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
         let end = if i + 1 < count { page.lines[i + 1].byte_start - 1 } else { page.text.len() }
         let text = page.text[row.byte_start..end]
         let labels = row_labels(text, table)
-        if layout.resize is .Some(drag) && drag.target.row == row.id {
+        if resize is .Some(drag) && drag.target.row == row.id {
             resize_preview(mut labels, drag)
         }
         let language = if style == CODE_STYLE && composing != row.id {
@@ -169,6 +191,20 @@ priv fn layout_styled(mut layout: Layout, page: Page, tree: Tree, width: f64,
             next.lines[j].style = style
         }
         next.cache.insert(row.id, CachedRow { text: text.clone(), x, first, stop, style, runs, labels, language })
+        // Finish a whole row beyond the caret so a visual down-arrow is always precise.
+        if request.bottom > 0.0 && i + 1 < count && next.height >= request.bottom && row.start > request.through {
+            // A split near the top pushes the last measured row just outside
+            // the boundary. Retain at most that one neighbor for undo.
+            if keep_neighbor && layout.cache.contains(page.lines[i + 1].id) {
+                keep_neighbor = false
+                continue
+            }
+            next.resume = LayoutResume { row: i + 1, counts: move counts, completed_end, measured: next.height }
+            // Only the scroll indicator estimates the unmeasured suffix.
+            next.height += next.inset + (count - i - 1).to_f64() * (line_height(font) + paragraph_gap(font))
+            layout = move next
+            return
+        }
     }
     let n = next.lines.len()
     let last = next.lines[n - 1].range

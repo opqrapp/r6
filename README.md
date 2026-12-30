@@ -30,16 +30,16 @@
 
 ## macOS 앱 실행
 
-Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Swift 6.2 이상을 지원하는 Xcode 또는 Command Line Tools와 [Blood](https://blood-lang.org/)가 필요합니다. Blood 버전은 [코어의 패키지 설정](packages/outline/package.blood)에서 고정합니다.
+Apple Silicon Mac에서 macOS 15 이상을 대상으로 빌드합니다. Swift 6.2 이상을 지원하는 Xcode 또는 Command Line Tools와 [Blood](https://blood-lang.org/)가 필요합니다. 코어와 데스크톱은 [Blood 0.0.27](https://github.com/anomalyco/blood/releases/tag/v0.0.27)을 사용합니다. [Metal 렌더러](apps/desktop/BloodUI/package.blood)는 앱이 글자 크기를 1/16 포인트 단위로 전달하는 규약에 맞춰 v0.0.22에 별도로 고정합니다. 빌드할 때 [패키지 잠금 파일](apps/desktop/BloodUI/package.lock)과 일치하는 소스를 Blood의 공유 캐시에서 확인합니다.
 
 ```sh
-~/.blood/bin/blood toolchain install 0.0.22
+~/.blood/bin/blood toolchain install 0.0.27
 ./script/build_and_run.sh
 ```
 
 개발 서버에는 Go 1.27이 필요합니다. 추가 워크트리의 기본 앱은 전용 서버를 실행하고 Google 로그인 없이 편집기를 엽니다. 원본 체크아웃과 `--with-sync`에서는 Google 로그인이 필요합니다. 개발용 Desktop OAuth JSON은 `~/.config/r6/google-oauth-dev.json`에 본인만 읽을 수 있도록 보관하세요. 원본 체크아웃에서는 별도 터미널에서 `./script/server.sh dev run`으로 인증·동기화 서버를 시작하세요.
 
-Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으로 최적화를 끄고 최대 8개 작업을 병렬로 실행합니다. 다음 빌드부터는 `.build/swift/`의 결과물을 재사용해 변경의 영향을 받는 파일만 다시 컴파일합니다. Blood 코어는 기존처럼 최적화해서 빌드합니다.
+Codex의 **Run**도 같은 스크립트를 실행합니다. Swift는 기본으로 최적화를 끄고 최대 8개 작업을 병렬로 실행합니다. 다음 빌드부터는 `.build/desktop-blood/dev/swift/`의 결과물을 재사용해 변경의 영향을 받는 파일만 다시 컴파일합니다. Blood 코어는 기존처럼 최적화해서 빌드합니다.
 
 로컬 실행 스크립트는 **PadoPado Dev**만 빌드합니다. 같은 체크아웃에서 같은 모드로 실행한 개발 앱에만 정상 종료를 요청합니다. 이전 이름으로 실행 중인 개발 앱도 포함합니다. 저장 확인 창이 뜨면 응답한 뒤 다시 실행하세요. 개발 앱에는 자동 업데이트가 없습니다. 베타와 정식은 [GitHub Releases](https://github.com/opqrapp/r6/releases)에서 설치합니다.
 
@@ -101,7 +101,7 @@ apps/desktop/Tests/EditingAudit/run.sh --stress
 ./script/ui-native audit --no-motion
 ```
 
-`./script/test.sh`는 [파일 길이 검사](script/check_structure.sh) 후 Blood 테스트와 Swift 연동, 조합·편집, 파일 저장·재열기, [워크트리별 앱 격리 검사](Tests/WorktreeDev)를 실행합니다. 워크스페이스에서는 문서 전환, 첨부와 링크, 저장 충돌과 문서 간 가지 이동도 검사합니다. Blood 0.0.22 테스트 링커가 macOS 27 SDK의 일부 타깃을 읽지 못해, 설치되어 있으면 Command Line Tools의 26.5 SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
+`./script/test.sh`는 [파일 길이 검사](script/check_structure.sh) 후 Blood 테스트와 Swift 연동, 조합·편집, 파일 저장·재열기, [워크트리별 앱 격리 검사](Tests/WorktreeDev)를 실행합니다. 워크스페이스에서는 문서 전환, 첨부와 링크, 저장 충돌과 문서 간 가지 이동도 검사합니다. Blood 0.0.27에서 테스트 링커는 선택된 macOS SDK를 사용합니다. 다른 호환 SDK는 `SDKROOT`로 지정할 수 있습니다.
 
 로컬에서 `./script/test.sh`는 유효한 Apple Development 인증서로 `.build/checks`를 자동 서명하고 검증한 뒤 실행합니다. 인증서가 여러 개면 `security find-identity -v -p codesigning`에서 사용할 인증서의 SHA-1 지문을 찾아 `R6_CHECKS_SIGN_IDENTITY`에 지정하세요. 유효한 개발 인증서가 없는 환경과 CI에서는 기존 임시 서명을 유지합니다. 지정한 지문이 일치하지 않거나 서명·검증에 실패하면 실행을 중단합니다.
 

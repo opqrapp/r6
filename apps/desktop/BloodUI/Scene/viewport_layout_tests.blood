@@ -1,0 +1,158 @@
+namespace outline
+
+priv fn long_page() -> Editor needs { GlyphMeasure } {
+    let rows = Vec.new<Row>()
+    for i in 0..320 {
+        let style = if i % 37 == 0 { CODE_STYLE } else { 8u64 }
+        let text = if style == CODE_STYLE { code_lines("code $i\n\nend") }
+                   else { "$i 한글과 👩🏽‍💻 영문자가 섞인 긴 문단입니다. 좁은 패널에서는 여러 줄로 나뉩니다." }
+        rows.push(Row { id: i + 1, depth: 0, text, style })
+    }
+    let doc = sample("", "", move rows, caret_at(0), [])
+    let app = empty_editor()
+    app.ready = true
+    app.writable = true
+    app.focused = true
+    app.shell = shell_fixture()
+    app.docs.push(Buffer { id: 2, input: move doc.input })
+    reflow(mut app)
+    app
+}
+
+priv fn all_fragments(app: Editor) -> Layout needs { GlyphMeasure } {
+    let full = empty_layout()
+    layout_family(mut full, app.shell.family)
+    layout_buffer(mut full, app.docs[1], app.layout.width, app.shell.font)
+    full
+}
+
+priv fn compare_prefix(app: Editor, full: Layout) {
+    let visible: view Layout = app.layout
+    assert visible.length == full.length && visible.lines.len() <= full.lines.len()
+    if visible.resume.row == 0 {
+        assert visible.lines.len() == full.lines.len() && visible.height == full.height
+    } else {
+        assert visible.resume.measured > app.scroll + app.bounds.h
+        assert visible.lines.len() < full.lines.len()
+    }
+    for i in 0..visible.lines.len() {
+        let a: view Fragment = visible.lines[i]
+        let b: view Fragment = full.lines[i]
+        assert a.range == b.range && a.row == b.row && a.text == b.text
+        assert a.gutter.number == b.gutter.number && a.header == b.header
+        assert a.x == b.x && a.y == b.y && a.h == b.h && a.stops == b.stops
+        assert a.hard_break == b.hard_break && a.positions.len() == b.positions.len()
+        for j in 0..a.positions.len() { assert a.positions[j] == b.positions[j] }
+    }
+}
+
+test "viewport layout extends exact wrapped rows for scrolling and selection at the end" {
+    provide { GlyphMeasure } {
+        let app = long_page()
+        let full = all_fragments(app)
+        let first = app.layout.resume.row
+        assert first > 0 && first < 80 && !app.layout.cache.contains(320)
+        compare_prefix(app, full)
+        for offset in [800.0f64, 2020.0, 6000.0, 600.0] {
+            set_scroll(mut app, offset)
+            assert app.scroll == offset && app.layout.resume.row > first
+            compare_prefix(app, full)
+            let y = app.scroll + 110.0
+            assert hit(app.layout, 86.0, y) == hit(full, 86.0, y)
+        }
+        assert select_input(mut app.docs[1].input, caret_at(full.length))
+        reveal(mut app)
+        assert app.layout.resume.row == 0 && app.scroll == full.height - app.bounds.h
+        compare_prefix(app, full)
+        let caret = caret_box(app.layout, full.length)
+        assert caret.y + caret.h <= app.scroll + app.bounds.h
+        assert select_input(mut app.docs[1].input, Span { start: 0, len: full.length })
+        reveal(mut app)
+        let _ = format_bar(app)
+        assert app.layout.cache.contains(320)
+    }
+}
+
+test "viewport layout invalidates old suffix after an edit, resize and composition" {
+    provide { GlyphMeasure } {
+        let app = long_page()
+        set_scroll(mut app, 3200.0)
+        app.width = 780.0
+        reflow(mut app)
+        assert app.scroll == 3200.0
+        compare_prefix(app, all_fragments(app))
+        set_scroll(mut app, 0.0)
+        let start = app.docs[1].input.base.lines[1].start
+        assert select_input(mut app.docs[1].input, caret_at(start))
+        assert mark_input(mut app.docs[1].input, "가", caret_at(2), caret_at(u64.MAX))
+        reflow(mut app)
+        set_scroll(mut app, 5000.0)
+        compare_prefix(app, all_fragments(app))
+        assert finish_mark(mut app.docs[1].input)
+        reflow(mut app)
+        let full = all_fragments(app)
+        set_scroll(mut app, 1000000.0)
+        assert app.scroll == full.height - app.bounds.h
+        compare_prefix(app, full)
+    }
+}
+
+test "viewport layout resolves offscreen IME ranges without moving the viewport" {
+    provide { GlyphMeasure } {
+        let app = long_page()
+        let full = all_fragments(app)
+        let offset = app.docs[1].input.base.lines[252].start
+        let expected = first_rect(full, Span { start: offset, len: 2 }, 0)
+        let bounds = app.bounds
+        let handle = std.hot.box_new(move app)
+        let rect = Vec.filled<f64>(6, 0.0)
+        assert editor_rect(handle, offset, 2, mut rect)
+        assert rect[0] == expected.0.x + bounds.x && rect[1] == expected.0.y + bounds.y
+        assert rect[4] == offset.to_f64() && rect[5] == 2.0
+        assert editor_rect(handle, 0, 0, mut rect) && rect[1] == bounds.y + full.lines[0].y
+        assert std.hot.try_box_drop<Editor>(handle)
+    }
+}
+
+test "viewport layout keeps vertical navigation local at a boundary and full split panes" {
+    provide { GlyphMeasure } {
+        let app = long_page()
+        let last = app.layout.lines[app.layout.lines.len() - 1].range.start
+        assert select_input(mut app.docs[1].input, caret_at(last))
+        reveal(mut app)
+        let down = Event { op: 23, a: 1, b: 0, c: 0, d: 0, x: 0.0, y: 0.0 }
+        let next = visual_destination(mut app, last, down)
+        assert next > last && next < app.layout.length
+        assert split_pane(mut app.shell, 0)
+        reflow(mut app)
+        assert app.others.len() == 1 && app.others[0].layout.resume.row == 0
+        assert app.others[0].layout.cache.contains(320) && app.layout.cache.contains(320)
+        compare_prefix(app, all_fragments(app))
+    }
+}
+
+test "splitting a row preserves the last measured neighbor for undo without growing the viewport" {
+    provide { GlyphMeasure } {
+        let rows = Vec.new<Row>()
+        for i in 0..320 { rows.push(Row { id: i + 1, depth: 0, text: "한 줄" }) }
+        let doc = sample("", "", move rows, caret_at(3), [])
+        let app = empty_editor()
+        app.ready = true
+        app.writable = true
+        app.focused = true
+        app.shell = shell_fixture()
+        app.docs.push(Buffer { id: 2, input: move doc.input })
+        reflow(mut app)
+        let boundary = app.layout.resume.row
+        assert boundary > 1 && boundary < 319
+        for _ in 0..3 {
+            assert return_key(mut app.docs[1].input)
+            reflow(mut app)
+            assert app.layout.resume.row == boundary + 1 && app.layout.cache.contains(boundary)
+            assert history_step(mut app.docs[1].input, false)
+            reflow(mut app)
+            assert app.layout.resume.row == boundary && app.layout.cache.contains(boundary)
+        }
+        compare_prefix(app, all_fragments(app))
+    }
+}

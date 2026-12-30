@@ -34,7 +34,19 @@ static BOOL refreshing;
 }
 @end
 
+@implementation HGInputView (FindResults)
+- (void)findResultsReady:(NSNotification *)notification {
+    if (self != primary) return;
+    NSNumber *window = notification.userInfo[@"window"];
+    uint64_t ticket = [notification.userInfo[@"ticket"] unsignedLongLongValue];
+    HGInputView *target = window.unsignedLongLongValue ? detached[window].view : primary;
+    if (target && ticket) [target send:(HGEvent){.op = HGPoll, .d = ticket} text:nil];
+}
+@end
+
 void registerWorkspace(HGInputView *view) {
+    [NSNotificationCenter.defaultCenter addObserver:view selector:@selector(findResultsReady:)
+                                              name:@"R6DesktopFindReady" object:nil];
     primary = view;
     detached = [NSMutableDictionary new];
 }

@@ -27,6 +27,7 @@ final class DesktopService {
     var fileClipboard: DesktopClipboard?
     let shortcuts = DesktopShortcuts()
     var grants = [UInt64: DesktopGrant]()
+    var autosave: DesktopAutosave?
     var changed = false
     var result = Data()
     var discussions = DesktopDiscussions()
