@@ -1,0 +1,64 @@
+namespace outline
+
+// A preorder stream only needs the next sibling number for each live ancestor.
+// Keep row zero for the root and use one-based indices for the real parents.
+@derive(Copy)
+priv struct CreateParent { row: u64, next: u64 }
+
+priv fn db_create_rows(space: Workspace, document: str, rows: Vec<WorkspaceRow>) -> LocalEdit
+    needs { SQLite, Disk } fails { Issue } {
+    if rows.is_empty() || rows.len() > RANK_MAX { fail invalid_rows() }
+    let db = space.db
+    let synced = sync_binding(db)?.is_some()
+    let edit = LocalEdit { id: document.clone(), stream: synced && rows.len() > SYNC_BATCH_ROWS }
+    if synced && rows.len() > SYNC_DOCUMENT_LIMIT { fail sync_too_large() }
+    let bytes = 0u64
+    let path: Vec<CreateParent> = [CreateParent { row: 0, next: 0 }]
+    // UUID inserts scatter across two indexes. Limit the temporary working
+    // set to 160 MiB and restore the caller's cache setting on every exit.
+    let cache = if rows.len() >= 32768 { db_one(db, "PRAGMA cache_size", [])?.number(0)? } else { 0i64 }
+    let enlarged = rows.len() >= 32768 && cache > -163840 && cache < 32768
+    if enlarged {
+        let budget = std.num.min(163840u64, rows.len() / 6)
+        db_exec(db, "PRAGMA cache_size=-$budget")?
+    }
+    defer { if enlarged { let _ = try db_exec(db, "PRAGMA cache_size=$cache") } }
+    let insert = db_statement(db, "INSERT INTO rows(id,document_id,parent_id,rank,content) VALUES(?,?,?,?,?)")?
+    defer { let _ = sql_finalize(insert) }
+    let json = ""
+    let refs = RowReferences {}
+    for i in 0..rows.len() {
+        let source: view WorkspaceRow = rows[i]
+        let depth = source.depth
+        if depth >= path.len() || (try std.Uuid.parse(source.id)) is .Err(_) { fail invalid_rows() }
+        path.truncate(depth + 1)
+        let ancestor = path[depth].row
+        let parent: Option<str> = if ancestor == 0 { .None } else { .Some(rows[ancestor - 1].id.clone()) }
+        let rank = initial_rank(path[depth].next)
+        path[depth].next += 1
+        path.push(CreateParent { row: i + 1, next: 0 })
+        if i == 0 || rows[i - 1].content != source.content {
+            refs = part_references(source.content)?
+            json = std.json.encode(source.content)
+        }
+        // The primary key detects duplicate IDs across all ancestors and documents.
+        let _ = db_run(db, insert, [.Some(source.id.clone()), .Some(document.clone()), parent.clone(),
+                                    .Some(rank.clone()), .Some(json.clone())])?
+        if !refs.links.is_empty() || !refs.assets.is_empty() {
+            update_references(db, source.id, refs)?
+            for asset in refs.assets.items_view() { let _ = asset_path(space, asset)? }
+        }
+        if synced && !edit.stream {
+            bytes += json.len()
+            if bytes > SYNC_BATCH_BYTES && i > 0 {
+                edit.rows.truncate(1)
+                edit.stream = true
+                continue
+            }
+        }
+        if synced && (!edit.stream || i == 0) {
+            edit.rows.push(SyncRow { id: source.id.clone(), parent, rank, content: source.content.clone() })
+        }
+    }
+    edit
+}

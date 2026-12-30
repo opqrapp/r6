@@ -91,6 +91,7 @@ priv fn replay_pending(db: u64, plan: RebasePlan, incoming: SyncOperation, move 
         let (changes, prior) = merge_documents(db, old, local.changes, plan.entries, mut state)?
         let next = outgoing(db, changes, local.workspace, false)?
         install_document_changes(db, changes)?
+        for change in changes { check_sync_edges(db, change)? }
         replace_pending(db, position, next)?
         let _ = db_apply(db, "DELETE FROM sync_pending WHERE position=?", [.Some("$position")])?
         for change in changes {

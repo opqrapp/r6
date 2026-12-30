@@ -66,6 +66,7 @@ priv fn resolve_collisions(mut locations: Map<str, RowPlaceKey>, ids: Vec<str>, 
 }
 
 priv fn repair_layout(db: u64, document: str, mut changes: ReplicaDocument) needs { SQLite, RankEntropy } fails { Issue } {
+    if clean_replay(db, document, changes)? { return }
     let locations = Map.new<str, RowPlaceKey>()
     let sql = "SELECT id,parent_id,rank FROM rows WHERE document_id=?"
     for record in db_query(db, sql, [.Some(document.clone())])? {
@@ -75,7 +76,7 @@ priv fn repair_layout(db: u64, document: str, mut changes: ReplicaDocument) need
     for row in changes.updated.values_view() {
         locations.insert(row.id.clone(), RowPlaceKey { parent: row.parent.clone() ?? "", rank: row.rank.clone() })
     }
-    if locations.len() > SYNC_MAX_ROWS { fail sync_too_large() }
+    if locations.len() > SYNC_DOCUMENT_LIMIT { fail sync_too_large() }
     if locations.is_empty() {
         let id = uuid()
         changes.updated.insert(id.clone(), SyncRow { id, rank: initial_rank(0), content: [text_part("")] })

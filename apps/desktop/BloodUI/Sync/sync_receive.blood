@@ -85,10 +85,6 @@ priv fn apply_sync_entry(db: u64, change: SyncChange, asset: Option<str>) needs 
     if count != 1 { fail sync_conflict() }
 }
 
-priv fn validate_sync_document(db: u64, id: str) needs { SQLite } fails { Issue } {
-    if db_rows(db, id)?.len() > SYNC_MAX_ROWS { fail sync_too_large() }
-}
-
 priv fn apply_sync_document(db: u64, item: SyncChange, files: SyncFiles, mut referenced: Set<str>)
     needs { SQLite } fails { Issue } {
     if item.rows.len() > SYNC_MAX_ROWS { fail sync_too_large() }
@@ -97,6 +93,9 @@ priv fn apply_sync_document(db: u64, item: SyncChange, files: SyncFiles, mut ref
         if !is_uuid(id) || !seen.insert(id.clone()) { fail sync_invalid() }
         delete_sync_row(db, id, item.id)?
     }
+    let sql = "INSERT INTO rows(id,document_id,parent_id,rank,content) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING"
+    let insert = db_statement(db, sql)?
+    defer { let _ = sql_finalize(insert) }
     for input in item.rows {
         if !is_uuid(input.id) || !seen.insert(input.id.clone()) || !valid_rank(std.bytes.of_str(input.rank)) {
             fail sync_invalid()
@@ -107,9 +106,9 @@ priv fn apply_sync_document(db: u64, item: SyncChange, files: SyncFiles, mut ref
                 row.content[i].asset_id = .Some(sync_asset_id(mut referenced, files, hash)?)
             }
         }
-        db_apply_remote_row(db, item.id, row)?
+        insert_sync_row(db, insert, item.id, row)?
     }
-    validate_sync_document(db, item.id)?
+    check_sync_edges(db, item)?
     if item.base.is_some() { let _ = db_bump(db, item.id)? }
 }
 
@@ -152,7 +151,6 @@ priv fn apply_remote(db: u64, op: SyncOperation, files: SyncFiles) needs { SQLit
     replay_pending(db, plan, op, move boundary)?
     for entry in db_entries(db)? {
         if entry.kind != "document" || !plan.entries.contains(entry.id) { continue }
-        validate_sync_document(db, entry.id)?
         if !seen.contains(entry.id) { let _ = db_bump(db, entry.id)? }
     }
 }

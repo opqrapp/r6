@@ -7,6 +7,7 @@ priv struct LocalEdit {
     previous: Vec<SyncRow> = []
     previous_entry: Option<WorkspaceEntry> = .None
     layout_changed: bool = false
+    stream: bool = false
 }
 
 priv fn sync_binding(db: u64) -> Option<SyncBinding> needs { SQLite } fails { Issue } {
@@ -41,11 +42,11 @@ priv fn set_sync_version(db: u64, entry: str, operation: str) needs { SQLite } f
 }
 
 priv fn check_seed_size(db: u64) needs { SQLite } fails { Issue } {
-    let sql = "SELECT (SELECT count(*) FROM entries),coalesce(max(n),0),coalesce(sum(bytes),0) FROM "
-    sql.push("(SELECT count(*) AS n,sum(length(CAST(content AS BLOB))+64+length(rank)) AS bytes FROM rows GROUP BY document_id)")
+    let sql = "SELECT (SELECT count(*) FROM entries),coalesce(max(n),0) FROM (SELECT count(*) AS n FROM rows GROUP BY document_id)"
     let result = db_one(db, sql, [])?
-    if result.number(0)? > SYNC_MAX_ENTRIES.to_i64() || result.number(1)? > SYNC_MAX_ROWS.to_i64() ||
-       result.number(2)? > SYNC_MAX_BYTES.to_i64() { fail sync_too_large() }
+    if result.number(0)? > SYNC_MAX_ENTRIES.to_i64() || result.number(1)? > SYNC_DOCUMENT_LIMIT.to_i64() {
+        fail sync_too_large()
+    }
 }
 
 // First publication and its complete seed commit atomically. Connecting an
@@ -72,16 +73,22 @@ priv fn enable_sync(db: u64, binding: SyncBinding, publish: bool) needs { SQLite
     if binding.account is .Some(account) { db_install_account(db, account)? }
     if seed {
         let edits = Vec.with_capacity<LocalEdit>(entries.len())
+        let bytes = "SELECT coalesce(sum(length(CAST(content AS BLOB))),0) FROM rows"
+        let stream = db_one(db, "SELECT count(*) FROM rows", [])?.number(0)? > SYNC_BATCH_ROWS.to_i64() ||
+                     db_one(db, bytes, [])?.number(0)? > SYNC_BATCH_BYTES.to_i64()
         for item in entries {
             let edit = LocalEdit { id: item.id.clone() }
-            if item.kind == "document" {
+            if item.kind == "document" && stream {
+                edit.rows.push(sync_first_row(db, item.id)?)
+                edit.stream = true
+            } else if item.kind == "document" {
                 let _ = db_rows(db, item.id)?
                 let records = db_stored(db, item.id)?
                 for location in db_order(records)? { edit.rows.push(old_sync_row(records[location.index])?) }
             }
             edits.push(move edit)
         }
-        enqueue_sync(db, edits, binding.workspace, true)?
+        enqueue_documents(db, edits, binding.workspace, true)?
     }
     db_exec(db, "COMMIT")?
 }

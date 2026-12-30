@@ -1,0 +1,101 @@
+namespace outline
+
+// Requests retain the existing wire limits. A document is a sequence of
+// individually valid changes whose base points at the preceding operation.
+priv const SYNC_DOCUMENT_LIMIT: u64 = 2000000
+priv const SYNC_BATCH_ROWS: u64 = 8192
+priv const SYNC_BATCH_BYTES: u64 = 4194304
+
+priv fn sync_row_count(db: u64, id: str) -> u64 needs { SQLite } fails { Issue } {
+    let sql = "SELECT count(*) FROM rows WHERE document_id=?"
+    let count = db_one(db, sql, [.Some(id.clone())])?.number(0)?
+    if count <= 0 { fail corrupt_data() }
+    if count > SYNC_DOCUMENT_LIMIT.to_i64() { fail sync_too_large() }
+    count.to_u64()
+}
+
+// A seed creates every entry before links are resolved. Include one root
+// per document so a disconnected peer can always read a valid prefix.
+priv fn sync_first_row(db: u64, id: str) -> SyncRow needs { SQLite } fails { Issue } {
+    let sql = "SELECT id,parent_id,rank,content FROM rows WHERE document_id=? AND parent_id IS NULL ORDER BY rank LIMIT 1"
+    old_sync_row(read_record(db_one(db, sql, [.Some(id.clone())])?)?)?
+}
+
+priv fn sync_chunk(db: u64, workspace: str, id: str, move records: Vec<StoredRow>, first: bool, scoped: bool)
+    needs { SQLite, RankEntropy } fails { Issue } {
+    let refs = window_references(db, records)?
+    let edit = LocalEdit { id: id.clone(), layout_changed: true }
+    for i in 0..records.len() {
+        let row = old_sync_row(records[i])?
+        let expected = part_references(row.content)?
+        if scoped { expected.links = Set.new<str>() }
+        if !same_references(expected, refs.remove(row.id) ?? RowReferences {}) { fail corrupt_data() }
+        if !first || i != 0 { edit.rows.push(move row) }
+    }
+    if !edit.rows.is_empty() { enqueue_sync(db, [edit], workspace, false)? }
+}
+
+priv struct SeedCursor {
+    parent: Option<str> = .None
+    rank: str = ""
+}
+
+// The row_order index gives the next sibling. Only ancestor keys survive a
+// flush, so a branch can cross any number of request boundaries.
+priv fn stream_document(db: u64, workspace: str, id: str)
+    needs { SQLite, RankEntropy } fails { Issue } {
+    let expected = sync_row_count(db, id)?
+    check_sync_size(db, id)?
+    let collision = "SELECT 1 FROM rows WHERE document_id=? GROUP BY parent_id,rank HAVING count(*)>1 LIMIT 1"
+    if !db_query(db, collision, [.Some(id.clone())])?.is_empty() { fail corrupt_data() }
+    let scoped = scoped_links(db)?
+    let query = r#"SELECT r.id,r.parent_id,r.rank,r.content,
+        EXISTS(SELECT 1 FROM rows c WHERE c.document_id=?1 AND c.parent_id=r.id)
+        FROM rows r WHERE r.document_id=?1 AND r.parent_id IS ?2 AND r.rank>?3 ORDER BY r.rank"#
+    let stmt = db_statement(db, query)?
+    defer { let _ = sql_finalize(stmt) }
+    let pending: Vec<SeedCursor> = [SeedCursor {}]
+    let batch = Vec.new<StoredRow>()
+    let bytes = 0u64
+    let total = 0u64
+    while pending.try_pop() is .Some(cursor) {
+        if SQLite.reset(stmt) != 0 { fail db_error(db) }
+        db_bind(db, stmt, [.Some(id.clone()), cursor.parent.clone(), .Some(cursor.rank.clone())])?
+        let previous = cursor.rank.clone()
+        loop {
+            let step = sql_step(stmt)
+            if step == 0 { break }
+            if step != 1 { fail db_error(db) }
+            let row = read_record(db_record(stmt, 4)?)?
+            if row.rank <= previous || total >= expected { fail corrupt_data() }
+            previous = row.rank.clone()
+            let size = row.json.len() + row.rank.len() + 128
+            if size > SYNC_MAX_BYTES { fail sync_too_large() }
+            if !batch.is_empty() && (batch.len() == SYNC_BATCH_ROWS || bytes + size > SYNC_BATCH_BYTES) {
+                let first = total == batch.len()
+                sync_chunk(db, workspace, id, std.mem.take(mut batch), first, scoped)?
+                bytes = 0
+            }
+            total += 1
+            bytes += size
+            let children = SQLite.number(stmt, 4) == 1
+            if children {
+                pending.push(SeedCursor { parent: row.parent.clone(), rank: row.rank.clone() })
+                pending.push(SeedCursor { parent: .Some(row.id.clone()) })
+            }
+            batch.push(move row)
+            if children { break }
+        }
+    }
+    if expected != total { fail corrupt_data() }
+    let first = total == batch.len()
+    sync_chunk(db, workspace, id, move batch, first, scoped)?
+}
+
+priv fn enqueue_documents(db: u64, edits: Vec<LocalEdit>, workspace: str, seed: bool)
+    needs { SQLite, RankEntropy } fails { Issue } {
+    enqueue_sync(db, edits, workspace, seed)?
+    for edit in edits {
+        if edit.stream { stream_document(db, workspace, edit.id)? }
+    }
+}

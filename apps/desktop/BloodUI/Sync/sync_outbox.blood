@@ -16,17 +16,18 @@ priv fn stored_sync_row(db: u64, record: StoredRow) -> SyncRow needs { SQLite } 
 }
 
 priv fn record_spans(db: u64, changes: Vec<SyncChange>) needs { SQLite } fails { Issue } {
-    let erase = "DELETE FROM sync_crdt WHERE row=?"
+    let erase = db_statement(db, "DELETE FROM sync_crdt WHERE row=?")?
+    defer { let _ = sql_finalize(erase) }
     let save = "INSERT INTO sync_crdt(row,spans) VALUES(?,?) ON CONFLICT(row) DO UPDATE SET spans=excluded.spans"
     for change in changes {
-        for id in change.removed { let _ = db_apply(db, erase, [.Some(id.clone())])? }
+        for id in change.removed { let _ = db_run(db, erase, [.Some(id.clone())])? }
     }
     for change in changes {
         for row in change.rows {
             if row.crdt is .Some(spans) {
                 let _ = db_apply(db, save, [.Some(row.id.clone()), .Some(std.json.encode(spans))])?
             } else if change.base.is_some() {
-                let _ = db_apply(db, erase, [.Some(row.id.clone())])?
+                let _ = db_run(db, erase, [.Some(row.id.clone())])?
             }
         }
     }
@@ -141,8 +142,8 @@ priv fn enqueue_sync(db: u64, edits: Vec<LocalEdit>, workspace: str, seed: bool)
     let (changes, previous) = prepare_edits(db, edits)?
     let op = outgoing(db, changes, workspace, seed)?
     let payload = std.json.encode(op)
+    if payload.len() > SYNC_MAX_BYTES { fail sync_too_large() }
     if seed {
-        if payload.len() > SYNC_MAX_BYTES { fail sync_too_large() }
         for asset in op.assets { validate_sync_asset(asset)? }
     }
     let insert = "INSERT INTO sync_outbox(operation,payload) VALUES(?,?) RETURNING position"
