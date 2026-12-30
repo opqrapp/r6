@@ -1,0 +1,67 @@
+namespace outline
+
+test "transfer sheet pins scope and impact, keeps review rows inert and tabs from cancel to the keyed controls" {
+    let s = shell_fixture()
+    s.sidebar = 23
+    s.rows = [
+        PanelRow { title: "워크스페이스  ›  공유  ›  기획", detail: "팀 전원이 편집할 수 있어요" },
+        PanelRow { title: "기획안", b: 2 },
+        PanelRow { title: "참고.png", b: 3 },
+        PanelRow { title: "‘요약’ 페이지 링크가 끊겨요.", b: 4 },
+        PanelRow { title: "‘요약’ 함께 이동", detail: "연결 유지", op: 191, a: 71 },
+        PanelRow { title: "1개 이동", detail: "원본이 제거됩니다.", op: 189, a: 93 }
+    ]
+    let r = transfer_bounds(s, 1000.0, 690.0)
+    assert r.w == 428.0 && r.x == 286.0 && r.h == 287.0 && r.y == 40.0
+    let body = transfer_body(s, r)
+    assert body.h == 119.0 && body.w == 388.0 && transfer_limit(s, r) == 0
+    let f = shell_frame(s, 1000.0, 690.0)
+    assert button_at(f, body.x + 40.0, body.y + 14.0).is_none()
+    let .Some(option) = button_at(f, body.x + 40.0, body.y + 98.0) else { assert false; return }
+    assert option.op == 191 && option.a == 71 && option.h == 29.0
+    let .Some(ok) = button_at(f, r.x + r.w - 50.0, r.y + r.h - 31.0) else { assert false; return }
+    assert ok.op == 189 && ok.a == 93 && ok.h == 32.0 && ok.w >= 76.0
+    assert move_stop(mut s.controls, f.parts, 1) && s.controls.stop.op == 114
+    assert move_stop(mut s.controls, f.parts, 1) && s.controls.stop.op == 189
+    assert move_stop(mut s.controls, f.parts, 1) && s.controls.stop.op == 191
+    let warnings = 0u64
+    for draw in f.draws {
+        if draw.symbol == "exclamationmark.triangle" {
+            assert draw.floating && draw.rect.x == body.x + 25.0
+            warnings += 1
+        }
+    }
+    assert warnings == 1
+}
+
+test "transfer scrolling reaches the last option without moving the approval button or clipping a warning" {
+    let s = shell_fixture()
+    s.sidebar = 23
+    let path = "개인 공간  ›  아주 긴 이름의 상위 폴더  ›  자료 기록을 모아 둔 세부 프로젝트  ›  👩🏽‍💻"
+    s.rows.push(PanelRow { title: path.clone(), detail: "사본은 현재 나만 볼 수 있어요" })
+    for i in 0..22 {
+        let kind = if i % 3 == 0 { 4u64 } else { 1u64 }
+        s.rows.push(PanelRow { title: "자료 $i", b: kind })
+    }
+    s.rows.push(PanelRow { title: "제외", op: 190, a: 44 })
+    s.rows.push(PanelRow { title: "복사 승인 요청", detail: "원본은 유지됩니다.", op: 188, a: 45 })
+    for height in [340.0f64, 740.0] {
+        let r = transfer_bounds(s, 630.0, height)
+        let body = transfer_body(s, r)
+        assert r.y + r.h <= height && body.h <= 232.0 && transfer_limit(s, r) > 0
+        s.offset = 0
+        let first = shell_frame(s, 630.0, height)
+        assert first.parts[0].label == path && first.hits.len() == 2
+        let title = transfer_label(path, r.w - 66.0, 15.0)
+        assert title.contains("…") && title.ends_with("👩🏽‍💻")
+        s.offset = u64.MAX
+        let end = shell_frame(s, 630.0, height)
+        assert end.hits.len() == 3 && end.hits[2].op == 190 && end.hits[2].a == 44
+        assert end.hits[1].op == 188 && end.hits[1].a == 45 && end.hits[1].rect.y == first.hits[1].rect.y
+        for p in end.parts {
+            assert p.x >= r.x && p.x + p.w <= r.x + r.w
+            assert p.y >= r.y && p.y + p.h <= r.y + r.h
+            if p.y >= body.y && p.y < body.y + body.h { assert p.y + p.h <= body.y + body.h }
+        }
+    }
+}

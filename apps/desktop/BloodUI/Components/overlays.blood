@@ -1,0 +1,161 @@
+namespace outline
+
+priv fn overlay_mode(s: Shell) -> bool {
+    s.sidebar == 11 || s.sidebar == 14 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23
+}
+
+priv fn overlay_rect(s: Shell, width: f64, height: f64) -> Box {
+    if s.sidebar == 23 { return transfer_bounds(s, width, height) }
+    if s.sidebar == 11 {
+        let w = std.f64.min(548.0, width - 48.0)
+        let y = std.f64.clamp(std.f64.floor(height * 0.1), 44.0, 100.0)
+        let rows = std.num.clamp(side_count(s), 1, 9)
+        let h = std.f64.min(height - y - 18.0, 58.0 + rows.to_f64() * 32.0)
+        return area(std.f64.floor((width - w) * 0.5), y, w, h)
+    }
+    if s.sidebar == 14 {
+        let w = std.f64.min(width - 32.0, std.f64.clamp(width - 80.0, 610.0, 800.0))
+        let h = std.f64.min(height - 32.0, std.f64.clamp(height - 96.0, 310.0, 540.0))
+        return area(std.f64.floor((width - w) * 0.5), std.f64.floor((height - h) * 0.5), w, h)
+    }
+    if s.sidebar == 15 || s.sidebar == 22 {
+        let w = if s.sidebar == 15 { 396.0 } else { 292.0 }
+        let h = std.f64.min(height - 32.0, if s.sidebar == 15 { 384.0 } else { 168.0 })
+        let margin = std.f64.clamp(s.dock.main.width + 5.0, 8.0, width - w - 8.0)
+        let x = if s.left { margin } else { width - margin - w }
+        let anchor = if s.sidebar == 15 { 118.0 } else { 252.0 }
+        return area(x, std.f64.clamp(anchor - h * 0.5, 16.0, height - h - 16.0), w, h)
+    }
+    let w = 288.0
+    let (main, other) = dock_widths(s, width)
+    let right = width - (if s.left { other } else { main })
+    let h = std.f64.min(height - 61.0, 12.0 + std.num.max(1,side_count(s)).to_f64() * 26.0)
+    area(std.f64.max(8.0, right - w - 8.0), 36.0, w, h)
+}
+
+priv fn popover_surface(mut f: ShellFrame, r: Box, radius: f64) {
+    for i in 0..10 {
+        let spread = (10 - i).to_f64() * 1.4
+        let box = inset_box(r, 0.0 - spread)
+        box.y += 4.0
+        f.draws.push(Draw { rect: box, color: SHADE, radius: radius + spread, opacity: 0.006 + i.to_f64() * 0.003 })
+    }
+    fill_shell(mut f, r, BORDER, radius)
+    fill_shell(mut f, inset_box(r, 0.75), POPOVER, radius - 0.75)
+}
+
+// Leave the full control frame available for pointer and accessibility input.
+priv fn dialog_bezel(r: Box) -> Box {
+    let h = std.f64.min(r.h, 24.0)
+    area(r.x, r.y + (r.h - h) * 0.5, r.w, h)
+}
+
+// AppKit centers the bezel and the baseline separately. Keep the hit
+// rectangle fixed so keyboard focus and the pressed state share its bounds.
+priv fn dialog_label(mut f: ShellFrame, r: Box, label: str, color: u64) {
+    caption(mut f, area(r.x, r.y + 1.0, r.w, r.h), label, 13.0, color, false, true)
+}
+
+priv fn dialog_button(mut f: ShellFrame, hit: Hit, label: str, raised: bool) {
+    if raised { fill_shell(mut f, dialog_bezel(hit.rect), TAB_INACTIVE, 6.0) }
+    selection_surface(mut f, hit.rect, false)
+    dialog_label(mut f, hit.rect, label, INK)
+    part(mut f, hit, label, BUTTON, false, true)
+}
+
+priv fn detail_header(mut f: ShellFrame, r: Box, title: str) {
+    caption(mut f, area(r.x + 18.0, r.y + 11.0, r.w - 54.0, 18.0), title, 13.0, INK, true, false)
+    let close = area(r.x + r.w - 35.0, r.y + 5.0, 28.0, 28.0)
+    selection_surface(mut f, close, false)
+    symbol(mut f, close, "xmark", 13.0, SECONDARY)
+    part(mut f, Hit { rect: close, op: 114, b: 1 }, "닫기", BUTTON, false, true)
+    fill_shell(mut f, area(r.x, r.y + 37.0, r.w, 1.0), BORDER, 0.75)
+}
+
+priv fn font_button(mut f: ShellFrame, hit: Hit, label: str, enabled: bool) {
+    if enabled { dialog_button(mut f, hit, label, true); return }
+    fill_shell(mut f, dialog_bezel(hit.rect), SYNTAX_PAIR | (0x3a3636u64 << 24) | 0xf5f5f5, 6.0)
+    dialog_label(mut f, hit.rect, label, MUTED)
+    part(mut f, hit, label, BUTTON, false, false)
+}
+
+priv fn font_detail(mut f: ShellFrame, s: Shell, r: Box) {
+    detail_header(mut f, r, "편집기 글꼴")
+    let x = r.x + 16.0
+    let font = if s.family.is_empty() { "파도파도 기본" } else { s.family.clone() }
+    caption(mut f, area(x + 2.0, r.y + 55.0, 74.0, 18.0), "서체", 13.0, INK, false, false)
+    caption(mut f, area(x + 2.0, r.y + 93.0, 74.0, 18.0), "본문 크기", 13.0, INK, false, false)
+    let family = area(x + 80.0, r.y + 50.0, 180.0, 28.0)
+    fill_shell(mut f, dialog_bezel(family), TAB_INACTIVE, 6.0)
+    selection_surface(mut f, family, false)
+    caption(mut f, area(family.x + 12.0, family.y + 1.0, family.w - 38.0, family.h), font, 13.0, INK, false, false)
+    part(mut f, Hit { rect: family, op: 291, a: 1 }, font, BUTTON, false, true)
+    symbol(mut f, area(x + 234.0, family.y, 22.0, 28.0), "chevron.up.chevron.down", 13.0, INK)
+    font_button(mut f, Hit { rect: area(x + 80.0, r.y + 87.0, 50.0, 30.0), op: 118, a: 2 }, "−", s.font > 12.0)
+    caption(mut f, area(x + 130.0, r.y + 93.0, 80.0, 18.0), "${s.font.to_u64()} pt", 13.0, INK, false, true)
+    font_button(mut f, Hit { rect: area(x + 210.0, r.y + 87.0, 50.0, 30.0), op: 118, a: 3 }, "+", s.font < 24.0)
+    font_button(mut f, Hit { rect: area(x + 154.0, r.y + 124.0, 106.0, 30.0), op: 129 },
+                "기본값으로", s.font != 18.0 || !s.family.is_empty())
+}
+
+// AppKit uses system sheets for these editors, independent of the paper tint.
+// Leave focus, keyboard selection and user accent colours under theme control.
+priv fn sheet_color(role: u64) -> u64 {
+    let light = if role == POPOVER || role == CANVAS { 0xffffffu64 }
+                else if role == INK { 0x060606 }
+                else if role == SECONDARY { 0x646464 }
+                else if role == MUTED { 0xb9b9b9 }
+                else if role == BORDER { 0xd9d9d9 }
+                else if role == TAB_CLOSE_HOVER { 0xdbdbdb }
+                else if role == RIM { 0xcacaca }
+                else if role == KEYCAP { 0xf2f2f2 }
+                else if role == SIDEBAR { 0xf7f7f7 }
+                else if role == TAB_INACTIVE { 0xebebeb }
+                else { return role }
+    let dark = if role == POPOVER { 0x2d2a27u64 }
+               else if role == CANVAS { 0x191919 }
+               else if role == SIDEBAR { 0x35322e }
+               else if role == TAB_INACTIVE { 0x3d3a37 }
+               else { scene_rgb(role, true) }
+    SYNTAX_PAIR | (dark << 24) | light
+}
+
+priv fn draw_modal(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
+    let start = f.draws.len()
+    f.parts.clear()
+    f.hits.clear()
+    f.entries.clear()
+    f.tools.clear()
+    f.strips.clear()
+    f.field = .None
+    f.explorer = .None
+    f.group = 40 + s.sidebar
+    let rect = overlay_rect(s, width, height)
+    f.side = .Some(rect)
+    if s.sidebar == 11 || s.sidebar == 14 || s.sidebar == 23 {
+        // Metal blends the shade in linear RGB. A 12% sRGB shade over paper
+        // corresponds to roughly a quarter of the linear luminance.
+        let opacity = if s.night && s.sidebar == 14 { 0.30 }
+                      else if s.night && s.sidebar == 11 { 0.19 }
+                      else if s.night { 0.12 } else { 0.2546 }
+        f.draws.push(Draw { rect: area(0.0, 0.0, width, height), color: SHADE, opacity })
+        // The parent window behind AppKit's sheet has an inactive title bar.
+        if s.night && s.sidebar == 14 && !s.theme.contrast {
+            f.draws.push(Draw { rect: area(0.0, 0.0, width, 40.0), color: SHADE, opacity: 0.29 })
+        }
+    }
+    popover_surface(mut f, rect, 12.0)
+    match s.sidebar {
+        14 => shortcut_list(mut f, s, rect)
+        15 => replacement_list(mut f, s, rect)
+        23 => draw_transfer_sheet(mut f, s, rect)
+        22 => font_detail(mut f, s, rect)
+        _ => command_list(mut f, s, rect)
+    }
+    show_focus(mut f, s.controls)
+    let sheet = (s.sidebar == 14 || s.sidebar == 15 || s.sidebar == 22 || s.sidebar == 23) && !s.theme.contrast
+    for i in start..f.draws.len() {
+        f.draws[i].floating = true
+        if sheet { f.draws[i].color = sheet_color(f.draws[i].color) }
+    }
+}

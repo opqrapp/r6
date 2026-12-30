@@ -1,0 +1,142 @@
+namespace outline
+
+// A separate editor handle owns this window. No requests enter the document
+// service, even when a demo part uses the same command as a workspace.
+@derive(Copy)
+priv struct Gallery {
+    active: bool = false
+    search: bool = true
+    enabled: bool = true
+    actions: u64 = 0
+    swatch: u64 = 0
+}
+
+priv fn gallery_reset(mut app: Editor) needs { GlyphMeasure } {
+    let entries = Vec.new<Entry>()
+    for name in ["받은 편지", "작업 노트", "즐겨찾기"] {
+        let id = entries.len() + 1
+        entries.push(Entry { id, parent: 0, kind: 1, name: name.clone() })
+    }
+    app.shell = new_shell(Catalog { workspace: "데모", selected: 1, entries })
+    let _ = open_tab(mut app.shell, 2, 1, false)
+    let _ = open_tab(mut app.shell, 1, 1, false)
+    app.shell.gallery.active = true
+    app.shell.field = 662
+    app.shell.unread_count = 7
+    app.shell.invitation_count = 1
+    app.shell.sidebar = 1
+    app.shell.message = "이 창에서만 변경됩니다."
+    app.docs[0].input = field_input("")
+    app.docs[0].offset = 0.0
+    reflow(mut app)
+}
+
+@export("hg_gallery_open")
+pub fn gallery_open() -> u64 needs { GlyphMeasure } {
+    let app = empty_editor()
+    app.ready = true
+    app.writable = true
+    gallery_reset(mut app)
+    std.hot.box_new(move app)
+}
+
+@export("hg_gallery_close")
+pub fn gallery_close(handle: u64) -> bool {
+    let valid = std.hot.try_with_box<Editor, bool>(handle) { app => app.shell.gallery.active } ?? false
+    valid && std.hot.try_box_drop<Editor>(handle)
+}
+
+priv fn gallery_select(mut app: Editor, p: Part) -> bool needs { GlyphMeasure } {
+    if !app.shell.gallery.active || !p.enabled { return false }
+    app.shell.message = p.label.clone()
+    match p.op {
+        662 => { gallery_reset(mut app); return true }
+        101 => { let _ = close_tab(mut app.shell, p.a) }
+        106 => {
+            if tab_count(app.shell) < 3 {
+                for i in 1..4 {
+                    if local_tab(app.shell, i) == 0 { let _ = open_tab(mut app.shell, i, 1, false); break }
+                }
+            } else { app.shell.message = "예시 탭은 세 개까지 열 수 있습니다." }
+        }
+        126 => { let _ = select_tab(mut app.shell, p.a) }
+        100 => { let _ = open_tab(mut app.shell, p.a, 1, false) }
+        118 => {
+            if p.a == 1 { toggle_writing(mut app.shell) }
+            else if p.a >= 20 && p.a <= 22 { choose_theme(mut app.shell, p.a - 20) }
+            else { return false }
+        }
+        114 | 519 => {
+            app.shell.query = ""
+            app.docs[0].input = field_input("")
+        }
+        128 => {
+            app.shell.gallery.actions += 1
+            app.shell.message = "${p.label} · ${app.shell.gallery.actions}회 실행했습니다."
+        }
+        110 => { toggle_id(mut app.shell.favorites, 1) }
+        500 => {
+            app.shell.sidebar = p.a
+            if p.a == 4 { app.shell.invitation_count = 1 - app.shell.invitation_count }
+            if p.a == 5 { app.shell.unread_count = if app.shell.unread_count > 0 { 0 } else { 7 } }
+        }
+        663 => { app.shell.gallery.enabled = !app.shell.gallery.enabled }
+        664 => { app.shell.gallery.search = p.a == 0 }
+        665 => {
+            app.shell.gallery.swatch = p.a
+            app.shell.message = "색상 역할 · ${p.label}"
+        }
+        _ => return false
+    }
+    reflow(mut app)
+    true
+}
+
+priv fn gallery_event(mut app: Editor, e: Event, text: str) -> bool needs { Store, GlyphMeasure } {
+    if e.op == 660 || e.op == 661 { return control_key(mut app, e, text) }
+    if e.op == 16 || e.op == 17 {
+        if e.op == 16 {
+            if e.x <= 0.0 || e.y <= 0.0 { return false }
+            app.width = e.x
+            app.height = e.y
+        } else {
+            app.focused = e.a == 1
+            if !app.focused {
+                app.shell.held = .None
+                app.shell.pointer = ControlPointer {}
+                app.dragging = false
+                let _ = finish_active(mut app)
+                app.shell.query = requested_text(app.docs[0].input, false)
+            }
+        }
+        reflow(mut app)
+        return true
+    }
+    if e.op == 18 { app.blink = !app.blink; return true }
+    if e.op == 33 { app.focused = false; return true }
+    if e.op > 28 || e.op == 19 { return false }
+    app.shell.controls.active = false
+    let marked = app.docs[0].input.mark.is_some()
+    if marked && (e.op == 20 || e.op == 8 || e.op == 24) {
+        let _ = finish_active(mut app)
+        app.shell.query = requested_text(app.docs[0].input, false)
+        reflow(mut app)
+        return true
+    }
+    if button_event(mut app, e) is .Some(done) { return done }
+    if e.op == 22 { app.dragging = false; return true }
+    if e.op == 24 {
+        let f = shell_frame(app.shell, app.width, app.height)
+        return move_stop(mut app.shell.controls, f.parts, if e.a == 1 { 2 } else { 1 })
+    }
+    if e.op == 8 {
+        app.shell.message = "입력 확정 · ${units(app.shell.query)} UTF-16 단위"
+        return true
+    }
+    if text.contains("\n") || text.contains("\r") { return false }
+    let ok = command(mut app, e, text)
+    app.shell.query = requested_text(app.docs[0].input, false)
+    app.blink = true
+    reflow(mut app)
+    ok
+}

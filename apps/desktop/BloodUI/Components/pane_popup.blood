@@ -1,0 +1,120 @@
+namespace outline
+
+// Keep both columns inside the window. A menu opened next to a bottom
+// pane moves above the anchor if it would obscure the selected row.
+priv fn pane_menu_anchor(f: ShellFrame, s: Shell) -> Box {
+    if s.menu.context is .Some(point) { return point }
+    for hit in f.hits {
+        if hit.op != s.menu.mode || (hit.op == 106 && hit.a != s.active) { continue }
+        return area(hit.rect.x, hit.rect.y + hit.rect.h + 4.0, hit.rect.w, 0.0)
+    }
+    for strip in f.strips {
+        if strip.a == s.active { return area(strip.rect.x, strip.rect.y + strip.rect.h, 0.0, 0.0) }
+    }
+    area(8.0, 40.0, 0.0, 0.0)
+}
+
+priv fn pane_list_end(list: PaneList, height: f64) -> u64 {
+    let y = 12.0f64
+    for i in list.offset..list.rows.len() {
+        if i > list.offset && list.rows[i].divider { y += 9.0 }
+        y += 22.0
+        if y > height - 16.0 { return i }
+    }
+    list.rows.len()
+}
+
+priv fn pane_list_limit(width: f64, reserve: bool) -> f64 {
+    let available = if reserve { width * 0.5 - 10.0 } else { width - 16.0 }
+    std.f64.clamp(available, 1.0, 410.0)
+}
+
+priv fn pane_item_lead(item: PaneItem) -> f64 { if item.draft { 44.0 } else { 26.0 } }
+
+priv fn pane_item_trail(item: PaneItem) -> f64 {
+    if item.child { 24.0 } else if item.key.is_empty() { 9.0 } else { item.key_width + 18.0 }
+}
+
+priv fn pane_list_bounds(list: PaneList, anchor: Box, nested: bool, width: f64, height: f64) -> Box {
+    let last = pane_list_end(list, height)
+    let w = list.width
+    if w == 0.0 { w = std.f64.min(if nested { 154.0 } else { 198.0 }, pane_list_limit(width, true)) }
+    let h = 12.0f64
+    for i in list.offset..last {
+        if i > list.offset && list.rows[i].divider { h += 9.0 }
+        h += 22.0
+    }
+    let x = anchor.x
+    if nested {
+        x = anchor.x + anchor.w + 3.0
+        if x + w > width - 8.0 && anchor.x > width - anchor.x - anchor.w {
+            x = anchor.x - w - 3.0
+        }
+    } else if x + w > width - 8.0 { x = anchor.x + anchor.w - w }
+    let y = anchor.y - if nested { 6.0 } else { 0.0 }
+    area(std.f64.clamp(x, 8.0, width - w - 8.0), std.f64.clamp(y, 8.0, height - h - 8.0), w, h)
+}
+
+priv fn pane_menu_item(mut f: ShellFrame, item: PaneItem, hit: Hit, active: bool) {
+    let enabled = item.child || item.op != 0
+    let r = hit.rect
+    if active && enabled { fill_shell(mut f, r, ACCENT, 5.0) }
+    let ink = if !enabled { MUTED } else if active { ON_ACCENT } else { INK }
+    if !item.icon.is_empty() {
+        symbol(mut f, area(r.x + 3.0, r.y, 20.0, r.h), item.icon, 14.0, ink)
+    }
+    if item.draft { symbol(mut f, area(r.x + 23.0, r.y, 18.0, r.h), "lock.doc", 14.0, ink) }
+    let right = r.x + r.w
+    let lead = pane_item_lead(item)
+    let label = if item.visible.is_empty() { item.title.clone() } else { item.visible.clone() }
+    let box = area(r.x + lead, r.y, r.w - lead - pane_item_trail(item), r.h)
+    caption(mut f, box, label, 13.0, ink, false, false)
+    if item.child { symbol(mut f, area(right - 21.0, r.y, 17.0, r.h), "chevron.right", 11.0, ink) }
+    if !item.key.is_empty() {
+        let color = if active { ON_ACCENT } else { SECONDARY }
+        let key = area(right - 9.0 - item.key_width, r.y, item.key_width, r.h)
+        caption(mut f, key, item.key, 13.0, color, false, true)
+    }
+    part(mut f, hit, item.title, BUTTON, active, enabled)
+}
+
+priv fn draw_pane_list(mut f: ShellFrame, list: PaneList, rect: Box, nested: bool, height: f64) -> Option<Box> {
+    popover_surface(mut f, rect, 12.0)
+    let anchor: Option<Box> = .None
+    let last = pane_list_end(list, height)
+    let y = rect.y + 6.0
+    for i in list.offset..last {
+        let item: view PaneItem = list.rows[i]
+        if i > list.offset && item.divider {
+            fill_shell(mut f, area(rect.x + 12.0, y + 4.0, rect.w - 24.0, 1.0), BORDER, 0.0)
+            y += 9.0
+        }
+        let r = area(rect.x + 5.0, y, rect.w - 10.0, 22.0)
+        if i == list.index { anchor = .Some(r) }
+        pane_menu_item(mut f, item, Hit { rect: r, op: 611, a: i, b: flag(nested) }, i == list.index)
+        y += r.h
+    }
+    side_scrollbar(mut f, rect, list.rows.len(), last - list.offset, list.offset)
+    anchor
+}
+
+priv fn draw_pane_menu(mut f: ShellFrame, s: Shell, width: f64, height: f64) {
+    let anchor = pane_menu_anchor(f, s)
+    let begin = f.draws.len()
+    let menu: view PaneMenu = s.menu
+    let r = pane_list_bounds(menu.main, anchor, false, width, height)
+    f.parts.clear()
+    f.hits.clear()
+    f.group = 81
+    let selected = draw_pane_list(mut f, menu.main, r, false, height)
+    if selected is .Some(row) && !menu.child.rows.is_empty() {
+        f.group = 82
+        let sub = pane_list_bounds(menu.child, row, true, width, height)
+        draw_pane_list(mut f, menu.child, sub, true, height)
+    }
+    let focused = if menu.child.index != u64.MAX { 82u64 } else { 81u64 }
+    for i in 0..f.parts.len() {
+        if f.parts[i].group == focused && f.parts[i].selected { f.parts[i].focused = true }
+    }
+    for i in begin..f.draws.len() { f.draws[i].floating = true }
+}

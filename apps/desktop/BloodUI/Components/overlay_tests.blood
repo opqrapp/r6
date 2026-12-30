@@ -1,0 +1,105 @@
+namespace outline
+
+test "command palette overlays the original pane, keeps dock widths and traps hits" {
+    let s = shell_fixture()
+    let body = pane_bounds(s, 1120.0, 744.0)
+    let doc = s.catalog.selected
+    assert shell_command(mut s, 113, 0, 0)
+    let f = shell_frame(s, 1120.0, 744.0)
+    let .Some(rect) = f.side else { assert false; return }
+    assert rect.x == 286.0 && rect.y == 74.0 && rect.w == 548.0 && rect.h == 346.0
+    assert f.field.is_some() && f.panes.len() == 1 && f.strips.is_empty()
+    assert f.tools.is_empty() && f.entries.is_empty()
+    assert shell_hit(f, 1100.0, 64.0).is_none()
+    let .Some(hit) = shell_hit(f, 320.0, 141.0) else { assert false; return }
+    assert hit.op == 128 && hit.a == 1
+    let next = pane_bounds(s, 1120.0, 744.0)
+    assert next.x == body.x && next.y == body.y && next.w == body.w && next.h == body.h
+    assert shell_command(mut s, 121, 0, 0) && s.cursor == 0
+    for _ in 0..12 { assert shell_command(mut s, 122, 0, 0) }
+    assert s.cursor == 12 && s.offset == 4
+    assert shell_command(mut s, 114, 0, 0)
+    assert s.field == 0 && s.sidebar == 1 && s.catalog.selected == doc
+}
+
+test "inline replacement drafts survive editing but never leak into document typing on cancel" {
+    let s = shell_fixture()
+    let saved = s.replacements.clone()
+    assert shell_command(mut s, 118, 9, 0)
+    assert shell_command(mut s, 118, 10, 0)
+    assert s.rule_draft != saved && s.replacements == saved
+    assert !shell_command(mut s, 118, 11, 0)
+    assert shell_command(mut s, 118, 12, 0)
+    let f = shell_frame(s, 780.0, 480.0)
+    let .Some(field) = f.field else { assert false; return }
+    let .Some(popover) = f.side else { assert false; return }
+    assert field.x == popover.x + 193.0 && field.y == popover.y + 142.0
+    assert pane_bounds(s, 780.0, 480.0).y == 40.0
+    assert shell_command(mut s, 114, 0, 1) && s.sidebar == 1 && s.field == 0
+    assert s.replacements == saved
+    assert shell_command(mut s, 118, 9, 0) && s.rule_draft == saved
+}
+
+test "shortcut sheet and font popover restore the originating tool" {
+    let s = shell_fixture()
+    assert shell_command(mut s, 109, 6, 1)
+    assert shell_command(mut s, 130, 0, 0)
+    let box = overlay_rect(s, 1120.0, 744.0)
+    assert box.w == 800.0 && box.h == 540.0 && box.x == 160.0 && box.y == 102.0
+    let narrow = overlay_rect(s, 780.0, 480.0)
+    assert narrow.w == 700.0 && narrow.h == 384.0 && narrow.x == 40.0 && narrow.y == 48.0
+    assert stack_mode(s, false) == 6
+    assert shell_command(mut s, 114, 0, 1) && s.sidebar == 6
+    s.sidebar = 22
+    let popup = overlay_rect(s, 780.0, 480.0)
+    assert popup.w == 292.0 && popup.h == 168.0
+    assert popup.x > 0.0 && popup.x + popup.w < 780.0
+}
+
+test "font popover keeps disabled reset and size limits out of keyboard and pointer targets" {
+    let s = shell_fixture()
+    s.sidebar = 22
+    for size in [12.0f64, 18.0, 24.0] {
+        s.font = size
+        s.family = ""
+        let f = shell_frame(s, 1120.0, 744.0)
+        let .Some(r) = f.side else { assert false; return }
+        assert shell_hit(f, r.x + 120.0, r.y + 102.0).is_some() == (size > 12.0)
+        assert shell_hit(f, r.x + 250.0, r.y + 102.0).is_some() == (size < 24.0)
+        assert shell_hit(f, r.x + 220.0, r.y + 138.0).is_some() == (size != 18.0)
+        let reset = for part in f.parts {
+            if part.op == 129 { break part.enabled }
+        } else { assert false; return }
+        assert reset == (size != 18.0)
+    }
+}
+
+test "local palette offers document commands without sharing links" {
+    let s = shell_fixture()
+    s.query = "문서"
+    let items = palette_matches(s)
+    for row in items { assert row.op != 233 && row.op != 234 }
+    s.catalog.synced = true
+    assert palette_matches(s).len() == items.len() + 2
+}
+
+test "a narrow shortcut column keeps both strokes with a larger gap between them" {
+    let f = ShellFrame {}
+    let labels = "⌃⌘K ⌃⌘Return"
+    let widths = Map.new<str, f64>()
+    provide { GlyphMeasure } {
+        measure_caps(mut widths, labels)
+        let exact = GlyphMeasure.caption(std.bytes.of_str("Return"), 12.0, 14)
+        assert widths.lookup("Return") == .Some(std.f64.ceil(exact) + 8.0)
+    }
+    shortcut_caps(mut f, area(20.0, 80.0, 120.0, 24.0), labels, widths)
+    let gaps = Vec.new<f64>()
+    let edge = 20.0
+    for draw in f.draws {
+        if draw.text.is_empty() { continue }
+        assert draw.face == 14 && draw.rect.x >= edge && draw.rect.x + draw.rect.w <= 140.01
+        gaps.push(draw.rect.x - edge)
+        edge = draw.rect.x + draw.rect.w
+    }
+    assert gaps.len() == 6 && gaps[3] > gaps[2] * 2.0
+}
