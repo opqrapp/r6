@@ -1,0 +1,136 @@
+namespace outline
+
+priv struct PaneRect { id: u64, rect: Box, divider: Option<Box> = .None, down: bool = false }
+
+priv fn cut_for(s: Shell, id: u64) -> Option<PaneSplit> {
+    for cut in s.splits {
+        if cut.id == id { return .Some(cut) }
+    }
+    .None
+}
+
+// If a resize leaves no room for every child, temporarily show the focused
+// pane. Keep the complete split tree and the ratios for the next resize.
+priv fn pane_geometry(s: Shell, body: Box) -> Vec<PaneRect> {
+    if s.zoom { return [PaneRect { id: s.active, rect: body }] }
+    split_geometry(s, body)
+}
+
+priv fn split_geometry(s: Shell, body: Box) -> Vec<PaneRect> {
+    let single = PaneRect { id: s.active, rect: body }
+    if s.splits.is_empty() { return [single] }
+    let limits = pane_limits(s)
+    let root = limits.lookup(s.root) ?? PaneLimits {}
+    if body.w < root.width || body.h < root.height { return [single] }
+    let items: Vec<PaneRect> = [PaneRect { id: s.root, rect: body }]
+    let i = 0u64
+    while i < items.len() {
+        let node = items[i].clone()
+        i += 1
+        let .Some(cut) = cut_for(s, node.id) else { continue }
+        let r = node.rect
+        let span = if cut.down { r.h } else { r.w }
+        let a = limits.lookup(cut.first) ?? PaneLimits {}
+        let b = limits.lookup(cut.last) ?? PaneLimits {}
+        let lower = if cut.down { a.height } else { a.width }
+        let upper = span - 5.0 - if cut.down { b.height } else { b.width }
+        assert lower <= upper
+        let size = std.f64.clamp(std.f64.floor((span + 5.0) * cut.ratio - 4.5), lower, upper)
+        let rest = span - size - 5.0
+        let first = if cut.down { Box { h: size, ..r } } else { Box { w: size, ..r } }
+        let last = if cut.down { Box { y: r.y + size + 5.0, h: rest, ..r } }
+                   else { Box { x: r.x + size + 5.0, w: rest, ..r } }
+        let line = if cut.down { Box { y: r.y + size, h: 5.0, ..r } }
+                   else { Box { x: r.x + size, w: 5.0, ..r } }
+        items[i - 1].divider = .Some(line)
+        items[i - 1].down = cut.down
+        items.push(PaneRect { id: cut.first, rect: first })
+        items.push(PaneRect { id: cut.last, rect: last })
+        assert items.len() <= 127
+    }
+    items
+}
+
+priv fn split_ratio(shell: Shell, width: f64, height: f64, id: u64, x: f64, y: f64) -> u64 {
+    let body = pane_bounds(shell, width, height)
+    for node in pane_geometry(shell, body) {
+        if node.id != id || node.divider.is_none() { continue }
+        let r = node.rect
+        let offset = if node.down { y - r.y } else { x - r.x }
+        let span = if node.down { r.h } else { r.w }
+        return std.f64.clamp((offset + 2.5) * 1000.0 / (span + 5.0), 1.0, 999.0).to_u64()
+    }
+    0
+}
+
+priv fn pane_bounds(shell: Shell, width: f64, height: f64) -> Box {
+    let top = if shell.field >= 140 && !overlay_mode(shell) && !editing_link(shell) && !editing_account(shell) && shell.attachment_form.is_none() { 128.0 } else { 40.0 }
+    let (main, second) = dock_widths(shell, width)
+    area(if shell.left { main } else { second }, top, width - main - second, height - top - 29.0)
+}
+
+priv fn pane_header(mut f: ShellFrame, s: Shell, p: Pane, r: Box) {
+    let x = r.x + r.w - 58.0
+    let y = r.y + 6.0
+    let focused = !p.trail.is_empty()
+    let pinned = if focused {
+        for pin in s.pins {
+            if pin.op == 601 && pin.a == p.document && pin.branch == p.trail[0].a { break true }
+        } else { false }
+    } else { s.favorites.contains(p.document) }
+    let star = Hit { rect: area(x, y, 26.0, 22.0), op: if focused { 600 } else { 110 }, a: p.document, b: p.id }
+    pane_button(mut f, star, if pinned { "star.fill" } else { "star" },
+                if pinned { "즐겨찾기에서 제거" } else { "즐겨찾기에 추가" }, 17.0, pinned)
+    let hidden = p.hide_completed
+    let completed = Hit { rect: area(x + 26.0, y, 26.0, 22.0), op: 590, b: p.id }
+    pane_button(mut f, completed, if hidden { "checkmark.circle.fill" } else { "checkmark.circle" },
+                if hidden { "완료된 항목 보기" } else { "완료된 항목 숨기기" }, 15.0, hidden)
+    draw_path(mut f, s, p, area(r.x + 20.0, y, r.w - 78.0, 22.0))
+}
+
+priv fn draw_pane(mut f: ShellFrame, s: Shell, p: Pane, r: Box, strip: Box) {
+    let top = if strip.y == 0.0 { r.y } else { strip.y + strip.h }
+    let header = area(r.x, top, r.w, 28.0)
+    let rect = area(r.x, top + 28.0, r.w, r.y + r.h - top - 28.0)
+    if s.field == 112 && s.active == p.id {
+        if s.find.peek is .Some(peek) {
+            draw_find_tab(mut f, s, p, strip, header, rect, peek)
+            return
+        }
+    }
+    pane_tabs(mut f, s, p, strip)
+    if p.document == 0 {
+        let mid = r.y + r.h * 0.5
+        caption(mut f, area(r.x, mid - 44.0, r.w, 28.0), "탐색기에서 문서를 여세요", 15.0, SECONDARY, false, true)
+        tool(mut f, area(r.x + r.w * 0.5 - 58.0, mid, 116.0, 34.0), "＋ 새 문서", 115, 0, true)
+        return
+    }
+    pane_header(mut f, s, p, header)
+    if s.active == p.id && s.completed_empty && rect.h >= 70.0 {
+        tool(mut f, area(rect.x + 20.0, rect.y + 42.0, 144.0, 28.0),
+             "완료된 항목 보기", 590, 0, false)
+    }
+    f.panes.push(Viewport { id: p.id, tab: p.tab, document: p.document, rect })
+}
+
+priv fn draw_panes(mut f: ShellFrame, s: Shell, body: Box, tabs: Box) {
+    let geometry = pane_geometry(s, body)
+    f.name_counts = tab_counts(s)
+    let integrated = use_title_strips(s, geometry, body, tabs)
+    for node in geometry {
+        if node.divider is .Some(rect) {
+            let hover = over_control(f, rect)
+            let size = if hover { 3.0f64 } else { 1.0f64 }
+            let gap = (5.0 - size) * 0.5
+            let line = if node.down { Box { y: rect.y + gap, h: size, ..rect } }
+                       else { Box { x: rect.x + gap, w: size, ..rect } }
+            fill_shell(mut f, line, if hover { ACCENT } else { BORDER }, 0.0)
+            f.hits.push(Hit { rect, op: 124, a: node.id, b: if node.down { 1 } else { 0 } })
+        } else if pane_index(s, node.id) is .Some(i) {
+            let strip = if integrated && node.rect.y == body.y { title_strip(tabs, node.rect) }
+                        else { Box { h: 34.0, ..node.rect } }
+            f.group = 100 + i
+            draw_pane(mut f, s, s.panes[i], node.rect, strip)
+        }
+    }
+}

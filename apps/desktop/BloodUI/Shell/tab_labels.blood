@@ -1,0 +1,89 @@
+namespace outline
+
+priv struct TabTitle { full: str, visible: str, width: f64, selected: bool, middle: bool }
+
+priv fn tab_counts(s: Shell) -> Map<str, u64> {
+    let counts = Map.new<str, u64>()
+    for pane in s.panes {
+        for tab in pane.tabs {
+            let name = document_name(s, tab.document)
+            let n = counts.lookup(name) ?? 0
+            counts.insert(move name, n + 1)
+        }
+    }
+    counts
+}
+
+priv fn pane_tab_name(s: Shell, doc: u64, counts: Map<str, u64>) -> str {
+    let name = document_name(s, doc)
+    if (counts.lookup(name) ?? 0) < 2 { return name }
+    tab_document_path(s, doc, name)
+}
+
+priv fn tab_document_path(s: Shell, doc: u64, leaf: str) -> str {
+    let name = leaf.clone()
+    let id = doc
+    for _ in 0..s.catalog.entries.len() {
+        let .Some(i) = entry_index(s.catalog, id) else { break }
+        id = s.catalog.entries[i].parent
+        if id == 0 { break }
+        let folder = document_name(s, id)
+        if folder.is_empty() { break }
+        name = "$folder  ›  $name"
+    }
+    name
+}
+
+priv fn title_width(w: f64, draft: bool) -> f64 {
+    let lead = if w < 130.0 { 6.0 } else { 11.0 }
+    w - lead - 49.0 - if draft { 18.0 } else { 0.0 }
+}
+
+// Walk whole graphemes. A filename containing decomposed Hangul or emoji
+// must remain valid when the central path or the tail is elided.
+priv fn fitted_tab_name(name: str, width: f64, face: u64, middle: bool) -> str needs { GlyphMeasure } {
+    if GlyphMeasure.caption(std.bytes.of_str(name), 13.0, face) <= width { return name.clone() }
+    let head = 0u64
+    let tail = name.len()
+    let count = 0u64
+    let best = "…"
+    while head < tail {
+        if middle && count % 2 == 1 { tail = std.text.prev_grapheme(name, tail) }
+        else { head = std.text.next_grapheme(name, head) }
+        count += 1
+        let next = splice_bytes(name, (head, tail), "…")
+        if GlyphMeasure.caption(std.bytes.of_str(next), 13.0, face) > width {
+            // A middle-truncated title needs room for both ends.
+            if middle && count <= 2 { return "…" }
+            break
+        }
+        best = move next
+    }
+    best
+}
+
+// Measure on layout changes. Hover, drawing and accessibility all use the
+// same clipped title, while VoiceOver receives the complete document name.
+priv fn prepare_tab_titles(mut s: Shell, frame: ShellFrame) needs { GlyphMeasure } {
+    if frame.strips.is_empty() || s.gallery.active || s.menu.mode != 0 { return }
+    let labels = Map.new<u64, TabTitle>()
+    for p in frame.parts {
+        if p.role != TAB_ITEM || p.op != 126 { continue }
+        let .Some((i, j)) = tab_location(s, p.a) else { continue }
+        let doc = s.panes[i].tabs[j].document
+        let .Some(index) = entry_index(s.catalog, doc) else { continue }
+        let entry: view Entry = s.catalog.entries[index]
+        let width = title_width(p.w, entry.draft)
+        // A root document can have duplicate tabs even when its path equals its name.
+        let middle = entry.draft || (frame.name_counts.lookup(entry.name) ?? 0) > 1
+        if s.tab_titles.remove(p.a) is .Some(old) {
+            if old.full == p.label && old.width == width && old.selected == p.selected && old.middle == middle {
+                labels.insert(p.a, move old)
+                continue
+            }
+        }
+        let visible = fitted_tab_name(p.label, width, flag(p.selected), middle)
+        labels.insert(p.a, TabTitle { full: p.label.clone(), visible, width, selected: p.selected, middle })
+    }
+    s.tab_titles = move labels
+}

@@ -1,0 +1,227 @@
+namespace outline
+
+@derive(Copy)
+priv struct Tab { id: u64, document: u64 }
+
+priv struct Pane {
+    id: u64
+    document: u64 = 0
+    tab: u64 = 0
+    tabs: Vec<Tab> = []
+    preview: u64 = 0
+    first_tab: u64 = 0
+    scroll_tab: u64 = 0
+    trail: Vec<PanelRow> = []
+    hide_completed: bool = false
+}
+
+@derive(Copy, std.Json)
+priv struct PaneSplit { id: u64, first: u64, last: u64, down: bool, ratio: f64 = 0.5 }
+
+priv fn pane_index(shell: Shell, id: u64) -> Option<u64> {
+    for i in 0..shell.panes.len() {
+        if shell.panes[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn tab_location(shell: Shell, id: u64) -> Option<(u64, u64)> {
+    for i in 0..shell.panes.len() {
+        for j in 0..shell.panes[i].tabs.len() {
+            if shell.panes[i].tabs[j].id == id { return .Some((i, j)) }
+        }
+    }
+    .None
+}
+
+priv fn tab_count(shell: Shell) -> u64 {
+    let n = 0u64
+    for pane in shell.panes { n += pane.tabs.len() }
+    n
+}
+
+priv fn focus_pane(mut shell: Shell, id: u64) -> bool {
+    let .Some(i) = pane_index(shell, id) else { return false }
+    if shell.active != id { shell.zoom = false }
+    shell.active = id
+    shell.catalog.selected = shell.panes[i].document
+    let tab = shell.panes[i].tab
+    remember_visit(mut shell, tab)
+    true
+}
+
+priv fn select_tab(mut shell: Shell, id: u64) -> bool {
+    let .Some((i, j)) = tab_location(shell, id) else { return false }
+    let pane = shell.panes[i].id
+    shell.panes[i].scroll_tab = 0
+    shell.panes[i].tab = id
+    shell.panes[i].document = shell.panes[i].tabs[j].document
+    focus_pane(mut shell, pane)
+}
+
+priv fn open_tab(mut shell: Shell, doc: u64, pane: u64, duplicate: bool) -> bool {
+    let .Some(i) = pane_index(shell, pane) else { return false }
+    let .Some(entry) = entry_index(shell.catalog, doc) else { return false }
+    if shell.catalog.entries[entry].kind != 1 { return false }
+    if !duplicate {
+        let existing = local_tab(shell, doc)
+        if existing != 0 {
+            pin_preview(mut shell, existing)
+            return select_tab(mut shell, existing)
+        }
+    }
+    if tab_count(shell) >= 128 || shell.next_id == u64.MAX { return false }
+    let tab = shell.next_id
+    shell.next_id += 1
+    shell.panes[i].tabs.push(Tab { id: tab, document: doc })
+    if shell.closed.contains(doc) { toggle_id(mut shell.closed, doc) }
+    select_tab(mut shell, tab)
+}
+
+priv fn cycle_tab(mut shell: Shell, back: bool) -> bool {
+    let .Some(i) = pane_index(shell, shell.active) else { return false }
+    let .Some((_, j)) = tab_location(shell, shell.panes[i].tab) else { return false }
+    let n = shell.panes[i].tabs.len()
+    let next = if back { (j + n - 1) % n } else { (j + 1) % n }
+    let tab = shell.panes[i].tabs[next].id
+    select_tab(mut shell, tab)
+}
+
+// The split tree references stable IDs. A nested edit replaces one edge.
+priv fn replace_child(mut shell: Shell, old: u64, next: u64) {
+    if shell.root == old { shell.root = next; return }
+    for i in 0..shell.splits.len() {
+        if shell.splits[i].first == old { shell.splits[i].first = next; return }
+        if shell.splits[i].last == old { shell.splits[i].last = next; return }
+    }
+    assert false
+}
+
+priv fn split_pane(mut shell: Shell, direction: u64) -> bool {
+    let doc = shell.catalog.selected
+    if direction > 3 || doc == 0 || shell.panes.len() >= 64 || tab_count(shell) >= 128 ||
+       shell.next_id > u64.MAX - 3 { return false }
+    let selected = shell.active
+    let active_tab = current_tab(shell)
+    pin_preview(mut shell, active_tab)
+    let tab = Tab { id: shell.next_id + 2, document: doc }
+    let ok = insert_split_tab(mut shell, selected, direction, tab)
+    if ok { shell.next_id += 1 }
+    ok
+}
+
+// A moved tab already owns its ID. Allocate only the new divider and pane.
+priv fn insert_split_tab(mut shell: Shell, selected: u64, direction: u64, value: Tab) -> bool {
+    if direction > 3 || value.document == 0 || shell.panes.len() >= 64 || tab_count(shell) >= 128 ||
+       shell.next_id > u64.MAX - 2 || pane_index(shell, selected).is_none() { return false }
+    let id = shell.next_id
+    let pane = id + 1
+    shell.next_id += 2
+    shell.panes.push(Pane { id: pane, document: value.document, tab: value.id, tabs: [value] })
+    let first = if direction < 2 { selected } else { pane }
+    let last = if direction < 2 { pane } else { selected }
+    replace_child(mut shell, selected, id)
+    shell.splits.push(PaneSplit { id, first, last, down: direction % 2 == 1 })
+    assert shell.splits.len() + 1 == shell.panes.len()
+    order_panes(mut shell)
+    focus_pane(mut shell, pane)
+}
+
+priv fn resize_split(mut shell: Shell, id: u64, thousandths: u64) -> bool {
+    if thousandths == 0 || thousandths >= 1000 { return false }
+    for i in 0..shell.splits.len() {
+        if shell.splits[i].id != id { continue }
+        shell.splits[i].ratio = thousandths.to_f64() / 1000.0
+        return true
+    }
+    false
+}
+
+priv fn close_pane(mut shell: Shell, id: u64) -> bool {
+    let .Some(i) = pane_index(shell, id) else { return false }
+    if shell.panes.len() == 1 {
+        shell.panes[i] = Pane { id }
+        shell.catalog.selected = 0
+        shell.zoom = false
+        return true
+    }
+    for j in 0..shell.splits.len() {
+        let cut = shell.splits[j]
+        if cut.first != id && cut.last != id { continue }
+        let sibling = if cut.first == id { cut.last } else { cut.first }
+        let _ = shell.splits.try_remove(j)
+        replace_child(mut shell, cut.id, sibling)
+        let _ = shell.panes.try_remove(i)
+        assert shell.splits.len() + 1 == shell.panes.len()
+        if shell.panes.len() == 1 { shell.zoom = false }
+        if shell.active != id { return true }
+        let next = sibling
+        while cut_for(shell, next) is .Some(child) { next = child.first }
+        return focus_pane(mut shell, next)
+    }
+    false
+}
+
+priv fn remove_tab(mut shell: Shell, i: u64, j: u64) -> bool {
+    let .Some(tab) = shell.panes[i].tabs.try_remove(j) else { return false }
+    if shell.panes[i].preview == tab.id { shell.panes[i].preview = 0 }
+    let pane = shell.panes[i].id
+    let n = shell.panes[i].tabs.len()
+    if n == 0 { return close_pane(mut shell, pane) }
+    if shell.panes[i].tab == tab.id {
+        let next = shell.panes[i].tabs[std.num.min(j, n - 1)]
+        shell.panes[i].tab = next.id
+        shell.panes[i].document = next.document
+        if shell.active == pane {
+            shell.catalog.selected = next.document
+            remember_visit(mut shell, next.id)
+        }
+    }
+    true
+}
+
+priv fn close_tab(mut shell: Shell, tab: u64) -> bool {
+    let .Some(i) = pane_index(shell, shell.active) else { return false }
+    let id = if tab == 0 { shell.panes[i].tab } else { tab }
+    let .Some((pane, j)) = tab_location(shell, id) else { return false }
+    let id_to_close = shell.panes[pane].tabs[j].document
+    if !remove_tab(mut shell, pane, j) { return false }
+    closed_document(mut shell, id_to_close)
+    true
+}
+
+priv fn move_tab(mut shell: Shell, id: u64, target: u64) -> bool {
+    let .Some((i, j)) = tab_location(shell, id) else { return false }
+    let .Some((dest, index)) = tab_location(shell, target) else { return false }
+    if id == target { return false }
+    let tab = shell.panes[i].tabs[j]
+    let position = if i == dest && j < index { index + 1 } else { index }
+    let .Ok(_) = try shell.panes[dest].tabs.insert(position, tab) else { return false }
+    let source = if i == dest && j > index { j + 1 } else { j }
+    if i == dest {
+        // Reordering is not a close. Keep the preview and active selection.
+        return shell.panes[i].tabs.try_remove(source).is_some()
+    }
+    if !remove_tab(mut shell, i, source) { return false }
+    select_tab(mut shell, id)
+}
+
+// Pane menus and next/previous commands follow the tree's visual order.
+// Also normalize archives written before groups followed the split tree.
+priv fn order_panes(mut shell: Shell) {
+    let stack: Vec<u64> = [shell.root]
+    let ordered = Vec.with_capacity<Pane>(shell.panes.len())
+    while !stack.is_empty() {
+        let .Some(node) = stack.try_pop() else { assert false; return }
+        if cut_for(shell, node) is .Some(cut) {
+            stack.push(cut.last)
+            stack.push(cut.first)
+            continue
+        }
+        let .Some(i) = pane_index(shell, node) else { assert false; return }
+        let .Some(pane) = shell.panes.try_remove(i) else { assert false; return }
+        ordered.push(move pane)
+    }
+    assert shell.panes.is_empty() && ordered.len() == shell.splits.len() + 1
+    shell.panes = move ordered
+}

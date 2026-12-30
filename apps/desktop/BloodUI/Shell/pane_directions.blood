@@ -1,0 +1,102 @@
+namespace outline
+
+// Direction numbers match split_pane (right, down, left, up). Match by the
+// nearest edge first so a narrow panel cannot jump over a wide neighbor.
+priv fn pane_neighbor(nodes: Vec<PaneRect>, active: u64, rect: Box, direction: u64) -> u64 {
+    let horizontal = direction % 2 == 0
+    let sign = if direction < 2 { 1.0 } else { -1.0 }
+    let best = 0u64
+    let edge = 0.0
+    let distance = 0.0
+    let top = 0.0
+    let left = 0.0
+    for node in nodes {
+        if node.id == active || node.divider.is_some() { continue }
+        let r = node.rect
+        let dx = r.x + r.w * 0.5 - (rect.x + rect.w * 0.5)
+        let dy = r.y + r.h * 0.5 - (rect.y + rect.h * 0.5)
+        let along = sign * if horizontal { dx } else { dy }
+        if along <= 0.0 { continue }
+        let overlap = if horizontal {
+            std.f64.min(r.y + r.h, rect.y + rect.h) - std.f64.max(r.y, rect.y)
+        } else {
+            std.f64.min(r.x + r.w, rect.x + rect.w) - std.f64.max(r.x, rect.x)
+        }
+        if overlap <= 0.0 { continue }
+        let near = match direction { 0 => r.x, 1 => r.y, 2 => -(r.x + r.w), _ => -(r.y + r.h) }
+        let rank = along + std.f64.abs(if horizontal { dy } else { dx })
+        if best != 0 && (near > edge || (near == edge && (rank > distance ||
+           (rank == distance && (r.y > top || (r.y == top && r.x >= left)))))) { continue }
+        best = node.id
+        edge = near
+        distance = rank
+        top = r.y
+        left = r.x
+    }
+    best
+}
+
+priv fn adjust_pane(mut s: Shell, nodes: Vec<PaneRect>, rect: Box, direction: u64) -> bool {
+    let vertical = direction % 2 == 1
+    let step = if direction < 2 { 24.0 } else { -24.0 }
+    let i = nodes.len()
+    while i > 0 {
+        i -= 1
+        let .Some(d) = nodes[i].divider else { continue }
+        if nodes[i].down != vertical || d.x > rect.x + rect.w || d.y > rect.y + rect.h ||
+           d.x + d.w < rect.x || d.y + d.h < rect.y { continue }
+        let bounds = nodes[i].rect
+        let span = if vertical { bounds.h - d.h } else { bounds.w - d.w }
+        let pos = if vertical { d.y - bounds.y } else { d.x - bounds.x }
+        if span <= 0.0 { return false }
+        let value = std.f64.clamp((pos + step) * 1000.0 / span, 1.0, 999.0).to_u64()
+        return resize_split(mut s, nodes[i].id, value)
+    }
+    false
+}
+
+// Reparent the existing leaf. Tab identities, visit history and focus stay put.
+priv fn shift_pane(mut s: Shell, dest: u64, direction: u64, bounds: Box) -> bool {
+    let source = s.active
+    let cut: Option<PaneSplit> = for split in s.splits {
+        if split.first == source || split.last == source { break .Some(split) }
+    } else { .None }
+    let .Some(old) = cut else { return false }
+    let sibling = if old.first == source { old.last } else { old.first }
+    let root = s.root
+    let previous = s.splits.clone()
+    replace_child(mut s, old.id, sibling)
+    for i in 0..s.splits.len() {
+        if s.splits[i].id == old.id { let _ = s.splits.try_remove(i); break }
+    }
+    replace_child(mut s, dest, old.id)
+    let first = if direction < 2 { dest } else { source }
+    let last = if direction < 2 { source } else { dest }
+    s.splits.push(PaneSplit { id: old.id, first, last, down: direction % 2 == 1 })
+    if pane_geometry(s, bounds).len() <= 1 {
+        s.splits = move previous
+        s.root = root
+        return false
+    }
+    order_panes(mut s)
+    true
+}
+
+priv fn directional_pane(mut s: Shell, op: u64, direction: u64, bounds: Box) -> bool {
+    if s.panes.len() < 2 || direction > 3 { return false }
+    let zoom = s.zoom
+    s.zoom = false
+    let nodes = pane_geometry(s, bounds)
+    let done = false
+    for node in nodes {
+        if node.id != s.active { continue }
+        if op == 598 { done = adjust_pane(mut s, nodes, node.rect, direction); break }
+        let dest = pane_neighbor(nodes, s.active, node.rect, direction)
+        if dest == 0 { break }
+        if op == 596 { done = focus_pane(mut s, dest) }
+        if op == 597 { done = shift_pane(mut s, dest, direction, bounds) }
+        break
+    }
+    if !done { s.zoom = zoom }
+    done
+}

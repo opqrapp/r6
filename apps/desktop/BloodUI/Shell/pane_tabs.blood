@@ -1,0 +1,93 @@
+namespace outline
+
+@derive(Copy)
+priv struct TabRange { first: u64, count: u64, width: f64 }
+
+priv fn tab_range(p: Pane, strip: Box) -> TabRange {
+    let reserved = if strip.y == 0.0 { 112.0 } else { 90.0 }
+    let space = std.f64.max(0.0, strip.w - reserved)
+    let minimum = if space >= 170.0 { 2u64 } else { 1u64 }
+    let count = std.num.min(p.tabs.len(), std.num.max(minimum, std.f64.floor(space / 110.0).to_u64()))
+    let first = 0u64
+    if count < p.tabs.len() {
+        for i in 0..p.tabs.len() {
+            if p.scroll_tab == p.tab && p.first_tab == p.tabs[i].id { first = i; break }
+            if p.tab == p.tabs[i].id && i > count / 2 { first = i - count / 2 }
+        }
+        first = std.num.min(first, p.tabs.len() - count)
+    }
+    let width = std.f64.min(166.0, std.f64.floor(space / std.num.max(count, 1u64).to_f64()))
+    TabRange { first, count, width }
+}
+
+priv fn scroll_tabs(mut s: Shell, strip: Hit, delta: f64) -> bool {
+    let .Some(i) = pane_index(s, strip.a) else { return false }
+    let range = tab_range(s.panes[i], strip.rect)
+    let first = range.first
+    if range.count >= s.panes[i].tabs.len() || delta == 0.0 { return true }
+    if delta < 0.0 && first + range.count < s.panes[i].tabs.len() { first += 1 }
+    if delta > 0.0 && first > 0 { first -= 1 }
+    s.panes[i].first_tab = s.panes[i].tabs[first].id
+    s.panes[i].scroll_tab = s.panes[i].tab
+    true
+}
+
+priv fn tab_close(mut f: ShellFrame, tab: Tab, r: Box, center: f64) {
+    let rect = area(r.x + r.w - 27.0, center - 11.5, 23.0, 23.0)
+    let hover = over_control(f, rect)
+    if hover { fill_shell(mut f, inset_box(rect, 2.5), TAB_CLOSE_HOVER, 4.0) }
+    symbol(mut f, rect, "xmark", 12.0, if hover { INK } else { SECONDARY })
+    let op = if tab.id == 0 { 114u64 } else { 101u64 }
+    part(mut f, Hit { rect, op, a: tab.id }, "탭 닫기", BUTTON, false, true)
+}
+
+priv fn tab_header(mut f: ShellFrame, s: Shell, p: Pane, tab: Tab, r: Box, center: f64) {
+    let current = tab.id == p.tab
+    let hover = over_control(f, r)
+    let plate = area(r.x + 2.0, center - 14.0, r.w - 4.0, 28.0)
+    if current {
+        fill_shell(mut f, plate, if p.id == s.active { ACTIVE_TAB } else { TAB_INACTIVE }, 6.0)
+    } else if hover {
+        fill_shell(mut f, plate, TAB_OUTLINE, 6.0)
+        fill_shell(mut f, inset_box(plate, 1.0), FOOTER, 5.0)
+    }
+    let name = pane_tab_name(s, tab.document, f.name_counts)
+    if tab.id == 0 && s.find.peek is .Some(peek) { name = peek.title.clone() }
+    let op = if tab.id == 0 { 128u64 } else { 126u64 }
+    part(mut f, Hit { rect: r, op, a: tab.id }, name, TAB_ITEM, current, true)
+    let color = if current { INK } else { SECONDARY }
+    let lead = if r.w < 130.0 { 6.0 } else { 11.0 }
+    if entry_index(s.catalog, tab.document) is .Some(i) && s.catalog.entries[i].draft {
+        symbol(mut f, area(r.x + lead, center - 8.0, 16.0, 16.0), "lock.doc", 16.0, color)
+        lead += 18.0
+    }
+    let title = area(r.x + lead + 2.0, center - 9.0, r.w - lead - 49.0, 18.0)
+    if s.tab_titles.get_view(tab.id) is .Some(label) {
+        if label.full == name && label.width == title.w && label.selected == current { name = label.visible.clone() }
+    }
+    // Italicize the whole preview title, including Hangul fallback runs.
+    let face = if tab.id == 0 || tab.id == p.preview { 16u64 } else { 0u64 }
+    caption_face(mut f, title, name, 13.0, color, face + flag(current), false)
+    if r.w >= 85.0 && (current || hover) { tab_close(mut f, tab, r, center) }
+}
+
+priv fn pane_tabs(mut f: ShellFrame, s: Shell, p: Pane, strip: Box) {
+    let range = tab_range(p, strip)
+    let center = strip.y + strip.h * 0.5
+    if strip.y != 0.0 {
+        fill_shell(mut f, strip, FOOTER, 0.0)
+        fill_shell(mut f, area(strip.x, strip.y + strip.h - 1.0, strip.w, 1.0), BORDER, 0.0)
+    }
+    f.strips.push(Hit { rect: strip, op: 106, a: p.id, b: 1 })
+    let x = strip.x + 4.0
+    for i in range.first..range.first + range.count {
+        let r = area(x, strip.y + 3.0, range.width, strip.h - 3.0)
+        let first = f.draws.len()
+        tab_header(mut f, s, p, p.tabs[i], r, center)
+        if s.pane_hint is .Some(hint) && hint.drag == p.tabs[i].id {
+            for j in first..f.draws.len() { f.draws[j].opacity *= 0.65 }
+        }
+        x += range.width
+    }
+    tab_buttons(mut f, p.id, strip)
+}

@@ -1,0 +1,61 @@
+namespace outline
+
+@derive(Copy)
+priv struct PaneLimits {
+    width: f64 = 260.0
+    height: f64 = 150.0
+    columns: f64 = 1.0
+    rows: f64 = 1.0
+}
+
+// A subtree can need more than the minimum of one leaf. Walk the validated
+// split tree bottom up so nested dividers constrain their ancestors.
+priv fn pane_limits(s: Shell) -> Map<u64, PaneLimits> {
+    let ids: Vec<u64> = [s.root]
+    let i = 0u64
+    while i < ids.len() {
+        if cut_for(s, ids[i]) is .Some(cut) {
+            ids.push(cut.first)
+            ids.push(cut.last)
+        }
+        i += 1
+        assert ids.len() <= 127
+    }
+    let limits = Map.new<u64, PaneLimits>()
+    while i > 0 {
+        i -= 1
+        let .Some(cut) = cut_for(s, ids[i]) else { continue }
+        let first = limits.lookup(cut.first) ?? PaneLimits {}
+        let last = limits.lookup(cut.last) ?? PaneLimits {}
+        if cut.down {
+            limits.insert(cut.id, PaneLimits { width: std.f64.max(first.width, last.width),
+                height: first.height + last.height + 5.0, rows: first.rows + last.rows })
+        } else {
+            limits.insert(cut.id, PaneLimits { width: first.width + last.width + 5.0,
+                height: std.f64.max(first.height, last.height), columns: first.columns + last.columns })
+        }
+    }
+    limits
+}
+
+priv fn balance_panes(mut s: Shell) {
+    let limits = pane_limits(s)
+    for cut in mut s.splits {
+        let first = limits.lookup(cut.first) ?? PaneLimits {}
+        let last = limits.lookup(cut.last) ?? PaneLimits {}
+        cut.ratio = if cut.down { first.rows / (first.rows + last.rows) }
+                    else { first.columns / (first.columns + last.columns) }
+    }
+}
+
+priv fn can_split(s: Shell, bounds: Box, direction: u64) -> bool {
+    let items = split_geometry(s, bounds)
+    if items.len() == 1 && !s.splits.is_empty() { return false }
+    for item in items {
+        if item.id != s.active { continue }
+        let min = PaneLimits {}
+        if direction % 2 == 1 { return item.rect.h >= min.height * 2.0 + 5.0 }
+        return item.rect.w >= min.width * 2.0 + 5.0
+    }
+    false
+}

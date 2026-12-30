@@ -1,0 +1,97 @@
+namespace outline
+
+test "directional panels follow geometry, reparent leaves and resize the facing divider" {
+    let s = shell_fixture()
+    let rect = area(0.0, 0.0, 1600.0, 921.0)
+    let left = s.active
+    assert split_pane(mut s, 0)
+    let right = s.active
+    assert split_pane(mut s, 1)
+    let bottom = s.active
+    assert directional_pane(mut s, 596, 3, rect) && s.active == right
+    assert directional_pane(mut s, 596, 2, rect) && s.active == left
+    assert !directional_pane(mut s, 596, 2, rect)
+    assert directional_pane(mut s, 598, 0, rect) && s.splits[0].ratio > 0.5
+    assert directional_pane(mut s, 597, 0, rect)
+    assert s.active == left && tab_count(s) == 3
+    assert directional_pane(mut s, 596, 2, rect) && s.active == right
+    assert directional_pane(mut s, 596, 1, rect) && s.active == bottom
+    let (_, state) = archive_panes(s)
+    let .Some(tree) = state else { assert false; return }
+    assert valid_pane_tree(tree)
+}
+
+test "directional panels offer valid new tab and pane choices, cancelling without a mutation" {
+    let s = shell_fixture()
+    let saved = s.sidebar
+    assert show_tab_choices(mut s, true)
+    assert s.sidebar == saved && s.menu.mode == 106 && s.menu.main.rows.len() == 3
+    assert s.menu.main.rows[0].op == 605 && s.menu.main.rows[0].a == 2
+    assert s.menu.main.rows[0].title == "기록  ›  오늘 할 일"
+    assert s.menu.main.rows[2].op == 115 && s.menu.main.rows[2].divider
+    close_pane_menu(mut s)
+    assert s.sidebar == saved && tab_count(s) == 1
+    let left = s.active
+    assert split_pane(mut s, 0)
+    assert show_pane_choices(mut s)
+    assert s.sidebar == saved && s.menu.mode == 603 && s.menu.main.rows[0].b == left
+    assert pane_menu_select(mut s, 0, false, true)
+    assert s.menu.child.rows.len() == 5 && s.menu.child.rows[0].a == 4
+    let bounds = area(0.0, 0.0, 1200.0, 900.0)
+    assert !choose_pane(mut s, 0, 0, bounds)
+    assert choose_pane(mut s, 3, left, bounds)
+    assert s.sidebar == saved && s.splits[0].down
+}
+
+test "directional panels keep pinned branches accessible without any document favorites" {
+    let s = shell_fixture()
+    s.pins = [PanelRow { title: "가지", detail: "문서", op: 601, a: 2, b: 42 }]
+    focus_tool(mut s, 2)
+    let f = shell_frame(s, 1200.0, 900.0)
+    let .Some(panel) = tool_rect(f, 2) else { assert false; return }
+    s.pointer = ControlPointer { x: panel.x + 55.0, y: panel.y + 30.0 }
+    let hover = shell_frame(s, 1200.0, 900.0)
+    let hits = 0u64
+    for hit in hover.hits {
+        if hit.op == 601 { assert hit.a == 2 && hit.b == 42; hits += 1 }
+        assert hit.op != 602
+    }
+    for item in pin_menu(s, 42) {
+        if item.op == 602 { assert item.a == 42; hits += 1 }
+    }
+    assert hits == 2
+}
+
+test "directional panels expose ordered document and branch pins with validated insertion points" {
+    let s = shell_fixture()
+    s.favorites = [2u64, 3u64]
+    s.pins = [PanelRow { title: "문서", op: 607, a: 2, b: 2 },
+              PanelRow { title: "가지", op: 601, a: 2, b: 42 },
+              PanelRow { title: "다음 문서", op: 607, a: 3, b: 3 }]
+    focus_tool(mut s, 2)
+    let f = shell_frame(s, 1200.0, 900.0)
+    let rows = Vec.new<Hit>()
+    let arrows = 0u64
+    for hit in f.hits {
+        if hit.op == 601 || hit.op == 607 { rows.push(hit) }
+        if hit.op == 608 || hit.op == 609 { arrows += 1 }
+    }
+    assert rows.len() == 3 && arrows == 0
+    s.pointer = ControlPointer { x: rows[1].rect.x + 22.0, y: rows[1].rect.y + 5.0 }
+    let hover = shell_frame(s, 1200.0, 900.0)
+    for hit in hover.hits {
+        assert hit.op != 608 && hit.op != 609
+    }
+    for item in pin_menu(s, 42) {
+        if item.op == 608 || item.op == 609 { assert item.enabled; arrows += 1 }
+    }
+    assert arrows == 2
+    assert rows[0].b == 2 && rows[1].b == 42 && rows[2].b == 3
+    let x = rows[0].rect.x + 2.0
+    let .Some(up) = pin_drop(s.pins, f, 42, x, rows[0].rect.y + 5.0) else { assert false; return }
+    assert up.op == 610 && up.a == 42 && up.b == 2
+    let .Some(down) = pin_drop(s.pins, f, 42, x, rows[2].rect.y + 16.0) else { assert false; return }
+    assert down.op == 610 && down.a == 42 && down.b == 3
+    assert pin_drop(s.pins, f, 42, x, rows[1].rect.y + 3.0).is_none()
+    assert pin_drop(s.pins, f, 99, x, rows[0].rect.y + 5.0).is_none()
+}
