@@ -1,0 +1,10 @@
+import Foundation
+let data = try Data(contentsOf: URL(fileURLWithPath:"short.r6"))
+let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+let doc = try Outline(data:data)
+let loaded = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+let output = try doc.data()
+let saved = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+precondition(doc.rows.count == 1000000 && doc.rows[999999].text == "0000999999")
+precondition(output == data)
+print(loaded-start,saved-loaded)

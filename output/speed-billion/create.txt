@@ -1,0 +1,32 @@
+67108864 rows
+134217728 rows
+201326592 rows
+268435456 rows
+335544320 rows
+402653184 rows
+469762048 rows
+536870912 rows
+603979776 rows
+671088640 rows
+738197504 rows
+805306368 rows
+872415232 rows
+939524096 rows
+       30.82 real         7.64 user        19.68 sys
+            76152832  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+              917864  page reclaims
+                   1  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+               63237  voluntary context switches
+               67004  involuntary context switches
+        381198855412  instructions retired
+         94712485964  cycles elapsed
+            75514312  peak memory footprint

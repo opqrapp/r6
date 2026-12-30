@@ -1,0 +1,24 @@
+=== RUN   TestMillionSync
+    million_sync_test.go:85: upload rows=249999 events=62 including generation 16.266851791s
+    million_sync_test.go:91: HTTP insert 274.779667ms delete 268.30475ms
+    million_sync_test.go:116: HTTP pull including digest checks requests=31 events=64 419.636458ms
+--- PASS: TestMillionSync (17.38s)
+PASS
+       17.40 real        14.74 user         4.69 sys
+           139739136  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                9129  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                2044  messages sent
+                2018  messages received
+                7207  signals received
+                3488  voluntary context switches
+              316579  involuntary context switches
+        128289763653  instructions retired
+         48835757294  cycles elapsed
+           118391480  peak memory footprint

@@ -1,0 +1,9 @@
+operation,p50_ms,p95_ms,peak_rss_MiB
+import,264.747042,,12.750
+open,6.059812,,6.961
+make_copy,4.250750,,7.141
+insert_commit,2.230792,2.776479,9.648
+sync_insert,5.477865,7.0182915,9.648
+delete_commit,2.288229,2.9081460000000003,9.648
+sync_delete,5.714125,6.5058335,9.648
+seek_after_edits,0.002605,0.0036665,14.305

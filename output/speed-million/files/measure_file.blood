@@ -1,0 +1,19 @@
+namespace outline
+
+priv extern service FileTimer {
+    fn mark() = "r6_file_timer_mark"
+}
+
+@export("r6_measure_file")
+pub fn measure_file(bytes: [u8]) -> bool {
+    let .Ok(raw) = try std.text.from_utf8_slice(bytes) else { return false }
+    provide { FileTimer } {
+        FileTimer.mark()
+        let .Some((tree,runs)) = stored_document(raw) else { return false }
+        FileTimer.mark()
+        let encoded = save_document(tree, runs)
+        FileTimer.mark()
+        assert tree.rows.len() == 1000000 && tree.rows[999999].text == "0000999999"
+        encoded == raw
+    }
+}

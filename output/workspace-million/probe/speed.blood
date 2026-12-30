@@ -1,0 +1,78 @@
+namespace outline
+
+priv extern service SectionTimer {
+    fn begin() = "r6_timer_start"
+    fn stop(index: u64) = "r6_timer_stop"
+    fn issue(text: [u8]) = "r6_issue"
+}
+
+priv fn seed_sections(path: str) needs { Disk, SQLite, RankEntropy } fails { Issue } {
+    let space = open_package(path, true, false)?
+    defer close_package(space)
+    let rows = Vec.with_capacity<WorkspaceRow>(1000000)
+    let text = std.text.repeat("다음 회의 준비", 5)
+    for i in 0..1000000 {
+        let row = workspace_text(text)
+        if i >= 2 && i < 102 { row.depth = 1 }
+        if i % 10 == 9 { row.content[0].marks = .Some(1) }
+        rows.push(move row)
+    }
+    let _ = create_entry(space, "document", "회의록", .None, rows, .None)?
+}
+
+priv fn exercise_sections(path: str) needs { Disk, SQLite, RankEntropy, SectionTimer } fails { Issue } {
+    SectionTimer.begin()
+    let space = open_package(path, false, false)?
+    defer close_package(space)
+    space.key = 1
+    let id = db_entries(space.db)?[0].id.clone()
+    let b = Backend { phase: "ready", active: 1, spaces: [space.clone()], next_id: 2 }
+    let handle = handle_for(mut b, 1, id)
+    SectionTimer.stop(0)
+    for n in 0..12 {
+        let op = if n % 4 == 0 { 720u64 } else if n % 4 == 1 { 722u64 } else if n % 4 == 2 { 723u64 } else { 721u64 }
+        SectionTimer.begin()
+        let body = if n == 0 {
+            let data = backend_open_document(mut b, handle, false, true)?
+            assert data.starts_with("section\n")
+            data[8..data.len()].clone()
+        } else { backend_section(mut b, handle, op)? }
+        let .Some(input) = document_input(body) else { fail bad_document() }
+        SectionTimer.stop(1)
+        assert !input.saved.runs.is_empty()
+        if op == 720 { assert input.saved.tree.rows[101].depth == 1 }
+        assert select_input(mut input, caret_at(40))
+        SectionTimer.begin()
+        assert return_key(mut input)
+        SectionTimer.stop(2)
+        assert input.saved.tree.rows[1].text.is_empty()
+        let .Some(doc) = b.documents.remove(handle) else { fail invalid_entry() }
+        SectionTimer.begin()
+        let patch = prepare_save(mut doc, id, document_data(input), 0)?
+        doc.revision = db_save(space, patch)?
+        SectionTimer.stop(3)
+        assert history_step(mut input, false)
+        assert document_data(input) == body
+        SectionTimer.begin()
+        let undo = prepare_save(mut doc, id, document_data(input), 0)?
+        doc.revision = db_save(space, undo)?
+        SectionTimer.stop(4)
+        b.documents.insert(handle, move doc)
+        if op == 720 || op == 723 { assert backend_section(mut b, handle, op)? == body }
+    }
+    assert db_one(space.db, "SELECT count(*) FROM rows", [])?.number(0)? == 1000000
+}
+
+@export("r6_speed")
+pub fn speed(bytes: [u8], create: bool) -> bool {
+    provide { Disk, SQLite, RankEntropy, SectionTimer } {
+        let .Ok(path) = try std.text.from_utf8_slice(bytes) else { return false }
+        if create {
+            if (try seed_sections(path)) is .Err(error) { SectionTimer.issue(std.bytes.of_str(error.message)); return false }
+        } else if (try exercise_sections(path)) is .Err(error) {
+            SectionTimer.issue(std.bytes.of_str(error.message))
+            return false
+        }
+        true
+    }
+}

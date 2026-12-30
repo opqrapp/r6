@@ -1,0 +1,22 @@
+=== RUN   TestMillionSync
+    million_sync_test.go:83: HTTP 413 on event 62 {"error":"too-large"} <nil>
+--- FAIL: TestMillionSync (15.81s)
+FAIL
+       16.13 real        13.34 user         3.67 sys
+           128499712  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                8342  page reclaims
+                   0  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                1800  messages sent
+                1024  messages received
+                6622  signals received
+                3566  voluntary context switches
+              306205  involuntary context switches
+        115711233114  instructions retired
+         43819201852  cycles elapsed
+           113459920  peak memory footprint
