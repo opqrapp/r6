@@ -81,10 +81,13 @@ priv fn tree_actions(mut f: ShellFrame, s: Shell, h: Hit, space: u64, name: str,
         let scope = if active { 1u64 } else { space }
         if root {
             let add = Hit { rect, op: if active { 116 } else { 672 }, b: scope }
-            tree_action(mut f, add, "plus", "$name 아래 새 컬렉션", tint)
+            tree_action(mut f, add, "rectangle.stack.badge.plus", "${name}에 새 컬렉션 만들기", tint)
         } else {
             let add = Hit { rect, op: if active { 115 } else { 671 }, a: h.a, b: scope }
-            tree_action(mut f, add, "square.and.pencil", "$name 아래 새 문서", tint)
+            let parent = for workspace in s.catalog.spaces {
+                if workspace.id == space { break "${workspace.name} › $name" }
+            } else { name.clone() }
+            tree_action(mut f, add, "square.and.pencil", "${parent}에 새 문서 만들기", tint)
         }
     }
     if (hover || (focused && !current)) && space_has_menu(s, h) {

@@ -20,12 +20,12 @@ test "moving between adjacent split buttons hides the old hint and rejects its l
         let y = right.y + right.h * 0.5
         assert track_controls(mut app, x, y, false)
         let out = Vec.new<Draw>()
-        draw_control_hint(mut out, app)
+        draw_control_hint(mut out, app, [])
         assert out.is_empty()
         assert reveal_control_hint(mut app, x, y)
         assert !track_controls(mut app, x + 1.0, y, false)
         assert app.shell.pointer.hint_width > 0.0
-        draw_control_hint(mut out, app)
+        draw_control_hint(mut out, app, [])
         assert out.len() == 3 && out[2].text == "오른쪽으로 분할"
 
         assert track_controls(mut app, next, y, false)
@@ -33,13 +33,13 @@ test "moving between adjacent split buttons hides the old hint and rejects its l
         assert app.shell.pointer.hint_width == 0.0
         assert reveal_control_hint(mut app, next, y)
         let second = Vec.new<Draw>()
-        draw_control_hint(mut second, app)
+        draw_control_hint(mut second, app, [])
         assert second.len() == 3 && second[2].text == "아래로 분할"
 
         assert track_controls(mut app, -1.0, -1.0, false)
         assert !reveal_control_hint(mut app, next, y)
         let after = Vec.new<Draw>()
-        draw_control_hint(mut after, app)
+        draw_control_hint(mut after, app, [])
         assert after.is_empty()
     }
 }
@@ -89,12 +89,46 @@ test "each visible workspace button reveals a hint and clears it over the editor
             assert track_controls(mut app, x, y, false)
             assert reveal_control_hint(mut app, x, y)
             let out = Vec.new<Draw>()
-            draw_control_hint(mut out, app)
+            draw_control_hint(mut out, app, [])
             assert out.len() == 3 && !out[2].text.is_empty()
             assert track_controls(mut app, app.bounds.x + 40.0, app.bounds.y + 50.0, false)
             assert app.shell.pointer.hint_width == 0.0 && app.shell.pointer.help.is_empty()
             checked += 1
         }
         assert checked >= 8
+    }
+}
+
+test "explorer creation hints identify the destination on hover and keyboard focus" {
+    provide { GlyphMeasure } {
+        let app = control_hint_fixture()
+        app.shell = tree_shell_fixture()
+        assert toggle_space(mut app.shell, 12)
+        app.shell.spaceTree.previews.insert(12, SpacePreview { entries: app.shell.catalog.entries.clone() })
+        let frame = shell_frame(app.shell, app.width, app.height)
+        app.bounds = frame.panes[0].rect
+        let checked = 0u64
+        for p in frame.parts {
+            if p.group != 11 { continue }
+            let expected = match p.op {
+                155 => "새 워크스페이스"
+                116 => "기본에 새 컬렉션 만들기"
+                115 => "기본 › 기록에 새 문서 만들기"
+                672 => "기록에 새 컬렉션 만들기"
+                671 => "기록 › 기록에 새 문서 만들기"
+                _ => ""
+            }
+            if expected.is_empty() { continue }
+            assert track_controls(mut app, p.x + 8.0, p.y + 8.0, false)
+            assert app.shell.pointer.help == expected
+            assert track_controls(mut app, -1.0, -1.0, false)
+            remember_stop(mut app.shell.controls, p)
+            let focused = shell_frame(app.shell, app.width, app.height)
+            let out = Vec.new<Draw>()
+            draw_control_hint(mut out, app, focused.parts)
+            assert out.len() == 3 && out[2].text == expected
+            checked += 1
+        }
+        assert checked == 5
     }
 }

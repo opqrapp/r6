@@ -22,13 +22,27 @@ pub fn control_hint(h: u64, x: f64, y: f64) -> bool needs { GlyphMeasure } {
     } ?? false
 }
 
-priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor) {
+priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor, parts: Vec<Part>) {
     let p: view ControlPointer = app.shell.pointer
-    if !app.focused || p.hint_width == 0.0 || app.shell.menu.mode != 0 || app.switching { return }
-    let .Some(hit) = p.target else { return }
-    let w = std.f64.min(p.hint_width, app.width - 8.0)
+    if !app.focused || p.down || app.shell.menu.mode != 0 || app.switching { return }
+    if p.hint_width > 0.0 && p.target is .Some(hit) {
+        draw_hint_box(mut out, app, hit.rect, p.help, p.hint_width)
+        return
+    }
+    let focus: view FocusScope = app.shell.controls
+    if !focus.active || focus.stop.group != 11 { return }
+    let op = focus.stop.op
+    if op != 155 && op != 115 && op != 116 && op != 671 && op != 672 { return }
+    let .Some(i) = focus_index(parts, focus.stop) else { return }
+    let button: view Part = parts[i]
+    if !button.focused { return }
+    let width = units(button.label).to_f64() * 11.0 + 14.0
+    draw_hint_box(mut out, app, part_rect(button), button.label, width)
+}
+
+priv fn draw_hint_box(mut out: Vec<Draw>, app: Editor, r: Box, label: str, width: f64) {
+    let w = std.f64.min(width, app.width - 8.0)
     if w <= 14.0 || app.height < 30.0 { return }
-    let r = hit.rect
     let x = std.f64.max(4.0, std.f64.min(r.x + (r.w - w) * 0.5, app.width - w - 4.0))
     let below = r.y + r.h + 5.0
     let y = if below + 26.0 <= app.height { below } else { std.f64.max(4.0, r.y - 27.0) }
@@ -36,7 +50,7 @@ priv fn draw_control_hint(mut out: Vec<Draw>, app: Editor) {
     out.push(Draw { rect, radius: 5.0, color: BORDER, floating: true })
     out.push(Draw { rect: inset_box(rect, 1.0), radius: 4.0, color: POPOVER, floating: true })
     out.push(Draw {
-        rect: area(x + 7.0, y + 15.0, w - 14.0, 0.0), text: p.help.clone(),
+        rect: area(x + 7.0, y + 15.0, w - 14.0, 0.0), text: label.clone(),
         color: INK, face: 14, size: 11.0, clip: .Some(rect), floating: true
     })
 }

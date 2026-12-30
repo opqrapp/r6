@@ -143,7 +143,7 @@ test "title bar nested pane limits reserve every column before falling back to c
 
 test "space title and commands share one row below the traffic lights" {
     let s = tree_shell_fixture()
-    for width in [218.0f64, 180.0] {
+    for width in [DEFAULT_SPACE_WIDTH, 218.0, 180.0] {
         s.side_width = width
         let frame = shell_frame(s, 1120.0, 744.0)
         let .Some(tree) = frame.tree_body else { assert false; return }
@@ -156,14 +156,26 @@ test "space title and commands share one row below the traffic lights" {
         assert title
         let .Some(hit) = shell_hit(frame, add.x + 10.0, add.y + 12.0) else { assert false; return }
         assert hit.op == 155 && control_help(s, hit) == "새 워크스페이스"
+        let wide = width == DEFAULT_SPACE_WIDTH
+        let .Some(edge) = shell_hit(frame, add.x + add.w - 1.0, add.y + 12.0) else { assert false; return }
+        assert edge.op == 155
+        let labelled = for p in frame.parts {
+            if p.op == 155 { break p.label == "새 워크스페이스" }
+        } else { false }
+        assert labelled
+        let text = false
+        let icon = false
         for h in frame.hits { assert h.op != 112 && h.op != 715 && h.op != 716 }
         for p in frame.parts {
             if p.y == add.y { assert p.op != 115 && p.op != 671 && p.op != 595 }
         }
         for d in frame.draws {
-            assert d.text != "새 워크스페이스" && d.text != "모든 공간 검색"
+            if d.text == "＋ 새 워크스페이스" { text = true }
+            if d.symbol == "macwindow.badge.plus" { icon = true }
+            assert d.text != "모든 공간 검색"
             if d.rect.y < tree.y { assert d.symbol != "sidebar.left" }
         }
+        assert text == wide && icon != wide
     }
 }
 
