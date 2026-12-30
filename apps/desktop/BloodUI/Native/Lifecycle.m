@@ -52,7 +52,7 @@ static char pollKey, queueKey, fontKey;
     objc_setAssociatedObject(self, &queueKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     for (NSURL *url in queue) [self openWhenReady:url];
     if (!self.hasMarkedText && !self.window.attachedSheet && !hg_query(self.handle, 35) && hg_query(self.handle, HGDirty))
-        [self send:(HGEvent){.op = HGAutosave} text:nil];
+        [self send:(HGEvent){.op = HGAutosave, .a = 1} text:nil];
     if (hg_query(self.handle, 20)) self.window.documentEdited = hg_query(self.handle, HGDirty) != 0;
     if (hg_query(self.handle, 20)) {
         NSString *name = [self textForKey:2];

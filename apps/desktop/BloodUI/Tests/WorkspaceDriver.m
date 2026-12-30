@@ -11,6 +11,7 @@ extern uint64_t test_init(void);
 extern bool test_open_outline(uint64_t, const uint8_t *, size_t);
 extern void dp_close_file(uint64_t);
 extern uint64_t test_desktop_service(void);
+extern bool test_saved_autosave(uint64_t id);
 static uint64_t app;
 static size_t labels, quads;
 static BOOL hasExplorer, renderingThumbnail;
@@ -146,7 +147,12 @@ static void workspace(void) {
     INPUT("회의 기록");
     KEY(8,0);
     CHECK(!GET(13) && GET(9) != first && [readKey(2) isEqualToString:@"회의 기록"]);
-    INPUT("본문");
+    INPUT("본");
+    KEY(31,1); // Timer submission must not release the dirty edit before acknowledgement.
+    CHECK(GET(11));
+    INPUT("문");
+    KEY(31,0); // Window close joins the first commit and saves the later edit.
+    CHECK(!GET(11) && test_saved_autosave(GET(9)));
     KEY(103,0);
     CHECK(hg_render(app,1));
     KEY(100,first);

@@ -28,6 +28,7 @@ final class DesktopService {
     let shortcuts = DesktopShortcuts()
     let draftClose = DesktopDraftClose()
     var grants = [UInt64: DesktopGrant]()
+    var autosave: DesktopAutosave?
     var changed = false
     var result = Data()
     var discussions = DesktopDiscussions()

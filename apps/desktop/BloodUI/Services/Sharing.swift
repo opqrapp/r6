@@ -96,7 +96,7 @@ extension DesktopService {
         _ = try openDocument(id, reload: false)
         var row: UInt64 = 0
         if let uuid = link.row, let cached = documents[link.document] {
-            row = try Outline(data: cached.bytes).rows.first { cached.content.ids[$0.id] == uuid }?.id ?? 0
+            row = cached.tree.rows.first { cached.content.ids[$0.id] == uuid }?.id ?? 0
         }
         return PanelResult(rows: [], switched: switched, jump: id, line: row)
     }

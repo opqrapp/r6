@@ -8,25 +8,35 @@ final class DesktopDocument {
     var session: UInt64 = 0
     var pictures = [UInt32: DesktopPicture]()
     var revision: Int64
-    var bytes: Data
+    private(set) var tree: Outline
+    private var encoded: Data?
+
+    // The Blood scene already has the current text. Only a consumer asking
+    // for a full file pays for serialization after a one-row save.
+    var bytes: Data {
+        get throws {
+            if let encoded { return encoded }
+            let data = try tree.data()
+            encoded = data
+            return data
+        }
+    }
 
     init(_ snapshot: WorkspaceSnapshot) throws {
         revision = snapshot.revision
-        bytes = try content.load(snapshot.rows).data()
+        tree = try content.load(snapshot.rows)
+    }
+
+    func install(_ tree: Outline, bytes: Data?, revision: Int64) {
+        self.tree = tree
+        encoded = bytes
+        self.revision = revision
     }
 
     func save(_ data: Data, id: String, in store: WorkspaceStore) throws {
-        let tree = try Outline(data: data)
-        let old = content.ids
-        do {
-            content.updateIDs(tree.rows)
-            let rows = try content.rows(tree.rows)
-            revision = try store.save(id, revision: revision, rows: rows)
-            bytes = data
-        } catch {
-            content.ids = old
-            throw error
-        }
+        let staged = try prepareSave(data, id: id, row: nil)
+        let receipt = try store.save(staged.request)
+        publish(staged, revision: receipt.revision)
     }
 }
 
@@ -43,22 +53,13 @@ extension DesktopService {
         if !reload, let existing = documents[item.id] {
             guard existing.revision == item.revision else { throw WorkspaceStoreError.conflict }
             selected = id
-            return existing.bytes
+            return try existing.bytes
         }
         let document = try DesktopDocument(store.load(item.id))
+        let bytes = try document.bytes
         documents[item.id] = document
         selected = id
-        return document.bytes
-    }
-
-    func saveDocument(_ id: UInt64, data: Data) throws {
-        let item = try entry(id)
-        let store = try documentStore(item, write: true)
-        guard let document = documents[item.id], item.revision == document.revision else {
-            throw WorkspaceStoreError.conflict
-        }
-        try document.save(data, id: item.id, in: store)
-        if item.isPrivateEntry { privateSpace?.privateSync.wake() }
+        return bytes
     }
 
     private struct Catalog: Encodable {

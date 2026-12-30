@@ -82,7 +82,7 @@ extension DesktopService {
         }
 
         guard let row = snapshot.rows.first(where: { $0.id == target }),
-              let line = try Outline(data: document.bytes).rows.first(where: { document.content.ids[$0.id] == target })
+              let line = document.tree.rows.first(where: { document.content.ids[$0.id] == target })
         else {
             if spot.thread != nil { return Location(thread: spot.thread) }
             throw WorkspaceStoreError.conflict

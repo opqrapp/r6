@@ -32,7 +32,7 @@ extension DesktopService {
     func editAttachment(_ bytes: Data, document: DesktopDocument, source: WorkspaceEntry,
                         row: UInt64, store: WorkspaceStore) throws -> Data {
         let edit = try JSONDecoder().decode(AttachmentEdit.self, from: bytes)
-        let outline = try Outline(data: document.bytes)
+        let outline = try document.tree.copying()
         guard edit.session != 0, document.session == edit.session,
               let index = outline.rows.firstIndex(where: { $0.id == row }),
               (0xe000...0xf8ff).contains(edit.scalar), let scalar = Unicode.Scalar(edit.scalar),

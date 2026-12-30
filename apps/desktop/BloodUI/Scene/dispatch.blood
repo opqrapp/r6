@@ -77,15 +77,19 @@ priv fn control(mut app: Editor, e: Event) -> Option<bool> needs { Store, GlyphM
         return .Some(started)
     }
     if e.op == 30 {
+        let writing = app.writing.is_some()
+        // A failed write must not hide remote revisions or revoked access.
+        let _ = finish_write(mut app, false)
+        if app.writing.is_some() { return .Some(hide) }
         let changed = poll_store(mut app, e)
         if changed {
             reflow(mut app)
             track_peer(mut app)
         }
         if app.reveal_pending { reveal(mut app); app.reveal_pending = false }
-        return .Some(changed || hide)
+        return .Some(changed || hide || writing)
     }
-    if e.op == 31 { return .Some(save_all(mut app)) }
+    if e.op == 31 { return .Some(save_documents(mut app, e.a == 1 && !app.shell.file)) }
     if e.op == 33 {
         if !finish_active(mut app) || !save_all(mut app) { return .Some(false) }
         if app.ready && !app.locked { save_front_layout(mut app, e.a) }

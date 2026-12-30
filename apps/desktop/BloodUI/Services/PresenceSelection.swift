@@ -67,9 +67,9 @@ final class DesktopPresenceMap {
     }
 
     func index(_ id: String) -> UInt64? {
-        if rows == nil, let source, let outline = try? Outline(data: source.bytes) {
+        if rows == nil, let source {
             var table = [String: UInt64]()
-            for row in outline.rows {
+            for row in source.tree.rows {
                 if let uuid = source.content.ids[row.id] { table[uuid] = row.id }
             }
             rows = table

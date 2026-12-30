@@ -51,7 +51,7 @@ extension DesktopService {
         case 35:
             guard let code = UInt32(exactly: parent), (0xe000...0xf8ff).contains(code),
                   let scalar = Unicode.Scalar(code), let part = document.content.parts(in: String(scalar)).first,
-                  try Outline(data: document.bytes).rows.contains(where: {
+                  document.tree.rows.contains(where: {
                       $0.text.unicodeScalars.contains(scalar)
                   }) else { throw WorkspaceStoreError.missingAsset }
             return try previewPart(part, source: source, document: document, scalar: code, store: store)
@@ -86,7 +86,7 @@ extension DesktopService {
 
     private func insert(_ input: Insertion, in document: DesktopDocument, row: UInt64,
                         item: WorkspaceEntry, store: WorkspaceStore, page: Bool) throws -> Data {
-        let outline = try Outline(data: document.bytes)
+        let outline = try document.tree.copying()
         guard let index = outline.rows.firstIndex(where: { $0.id == row }) else {
             throw WorkspaceStoreError.invalidRows
         }
@@ -102,8 +102,7 @@ extension DesktopService {
             let updated = try document.content.export.row(outline.rows[index])
             let request = WorkspaceSaveRequest(id: item.id, revision: document.revision, changes: .content([updated]))
             let receipt = try store.save(request, creating: newPage)
-            document.revision = receipt.revision
-            document.bytes = data
+            document.install(outline, bytes: data, revision: receipt.revision)
         }
 
         let selected: UInt64
@@ -143,11 +142,10 @@ extension DesktopService {
                      readOnly: Bool = false) throws -> [Token] {
         let items = try workspace.explorerEntries()
         let index = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
-        let outline = try Outline(data: document.bytes)
         if document.session == 0 { document.session = issueID() }
         var tokens = [Token]()
         var seen = Set<Unicode.Scalar>()
-        for row in outline.rows {
+        for row in document.tree.rows {
             for scalar in row.text.unicodeScalars where (0xe000...0xf8ff).contains(scalar.value) {
                 guard seen.insert(scalar).inserted,
                       let part = document.content.parts(in: String(scalar)).first else { continue }

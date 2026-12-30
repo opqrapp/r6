@@ -80,9 +80,9 @@ extension DesktopService {
             var item = DesktopRow(String(pin.title.prefix(200)), pin.path, op: command,
                                   a: pin.documentID.map(number) ?? 0, b: number(key))
             if command == 601, let owner = pin.documentID, let document = documents[owner] {
-                if branchRows[owner] == nil, let tree = try? Outline(data: document.bytes) {
+                if branchRows[owner] == nil {
                     var links = [String: UInt64]()
-                    for line in tree.rows {
+                    for line in document.tree.rows {
                         if let id = document.content.ids[line.id] { links[id] = line.id }
                     }
                     branchRows[owner] = links
