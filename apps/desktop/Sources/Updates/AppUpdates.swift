@@ -56,13 +56,19 @@ final class AppUpdates: NSObject {
     }
 
     private func notifySettings() {
+        #if R6_BLOOD_DESKTOP
+        NotificationCenter.default.post(name: UpdateSession.changed, object: session)
+        #else
         NotificationCenter.default.post(name: AppSettings.changed, object: nil)
+        #endif
     }
 
     #if R6_RELEASE
     private var updater: SPUUpdater?
     private var observations: [NSKeyValueObservation] = []
+    #if !R6_BLOOD_DESKTOP
     private var panel: NSPanel?
+    #endif
 
     func addMenuItems(to menu: NSMenu) {
         precondition(updater == nil)
@@ -108,6 +114,9 @@ final class AppUpdates: NSObject {
 
     func showUpdateInFocus() {
         guard session.phase != .idle, session.phase != .restarting else { return }
+        #if R6_BLOOD_DESKTOP
+        NotificationCenter.default.post(name: UpdateSession.changed, object: session)
+        #else
         if let owner = NSApp.mainWindow?.windowController as? WorkspaceWindow,
            owner.detail.updateButton.present() {
             panel?.close()
@@ -128,6 +137,7 @@ final class AppUpdates: NSObject {
         panel = window
         window.center()
         window.makeKeyAndOrderFront(nil)
+        #endif
     }
 
     var installsAutomatically: Bool {

@@ -5,6 +5,44 @@ import ImageIO
 import UniformTypeIdentifiers
 
 extension WorkspaceStore {
+    // Display labels may contain slashes or exceed the filesystem component limit.
+    static func attachmentFilename(_ label: String?, mime: String) -> String {
+        let type = UTType(mimeType: mime)
+        let ext = type?.preferredFilenameExtension
+        var name = label ?? ""
+        if let ext, UTType(filenameExtension: (name as NSString).pathExtension) != type {
+            name += "." + ext
+        }
+        if let label, !label.isEmpty, label != ".", label != "..",
+           !label.unicodeScalars.contains("/"), !label.contains("\0"), name.fitsLocalFilename {
+            return name
+        }
+        return "첨부 파일" + (ext.map { "." + $0 } ?? "")
+    }
+
+    // The save panel already confirmed replacement. Stage the full copy first
+    // so a failed export leaves the existing file readable.
+    func saveAttachmentCopy(_ source: URL, to target: URL) throws {
+        let inPlace = try OutlineFiles.editsInPlace(target)
+        let files = FileManager.default
+        var relation = FileManager.URLRelationship.other
+        try files.getRelationship(&relation, ofDirectoryAt: url, toItemAt: target.deletingLastPathComponent())
+        guard relation == .other else { throw WorkspaceIssue("보관 중인 원본 밖에 저장하세요.") }
+        guard files.fileExists(atPath: target.path) else {
+            return try files.copyItem(at: source, to: target)
+        }
+        guard inPlace || target.pathExtension.lowercased() != "r6",
+              try target.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+            throw WorkspaceIssue("다른 파일이나 위치를 선택해 주세요.")
+        }
+        let directory = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                      appropriateFor: target, create: true)
+        defer { try? files.removeItem(at: directory) }
+        let temporary = directory.appendingPathComponent("copy")
+        try files.copyItem(at: source, to: temporary)
+        _ = try files.replaceItemAt(target, withItemAt: temporary)
+    }
+
     func assetPath(_ id: String) throws -> URL {
         let directory = url.appendingPathComponent("assets", isDirectory: true)
         guard UUID(uuidString: id)?.uuidString == id, try Self.isDirectory(url),

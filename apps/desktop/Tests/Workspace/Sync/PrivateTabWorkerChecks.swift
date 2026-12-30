@@ -65,7 +65,7 @@ func checkPrivateWorker() async throws {
 @MainActor
 func checkOutgoingDrafts(_ sender: PrivateTabTransfer) async throws {
     let outgoing = WorkspaceOutgoing()
-    let space = sender.space
+    guard let space = sender.space as? PaneWorkspace else { throw SyncFailure.invalid }
     let workspace = space.store
     try space.sync.prepare()
     defer { outgoing.cancelAll(); space.sync.stop() }

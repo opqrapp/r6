@@ -7,7 +7,11 @@ struct CodeToken: Sendable {
 
     @MainActor var color: NSColor { Self.colors[ink] }
 
-    // Only palette indices cross from the tokenizer to AppKit.
+    var rgb: (light: Int, dark: Int) {
+        let entry = Self.palette[ink]
+        return (entry.light, entry.dark)
+    }
+
     private static let palette: [(scopes: [Scope], light: Int, dark: Int)] = [
         ([.comment, .commentLine, .commentBlock, .commentDocumentation, .quote, .strikethrough], 0x586675, 0x9CAAB8),
         ([.keyword, .keywordControl, .keywordDeclaration, .modifier, .attribute, .preprocessor,

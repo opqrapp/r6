@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-final class AuthLoginWindow: NSObject, NSWindowDelegate {
+final class AuthLoginWindow: NSObject, NSWindowDelegate, AuthPrompt {
     var action: (() -> Void)?
     var cancel: (() -> Void)?
     private let window = NSWindow(
@@ -131,4 +131,8 @@ final class AuthLoginWindow: NSObject, NSWindowDelegate {
         if busy { cancel?() } else { NSApp.terminate(nil) }
         return false
     }
+}
+
+extension AuthSession {
+    convenience init() { self.init { AuthLoginWindow() } }
 }

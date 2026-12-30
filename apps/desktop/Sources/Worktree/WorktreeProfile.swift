@@ -42,6 +42,14 @@ struct WorktreeProfile: Sendable {
         self.name = name
         workspaceDirectory = try AppStorage.current.directory(.workspaces)
         isSync = mode == .sync
+        #if R6_BLOOD_DESKTOP && !R6_RELEASE
+        // A local search example owns a fresh unbound package. The real
+        // workspace's process already owns the helper and its directory lock.
+        if mode == .local && ProcessInfo.processInfo.arguments.contains("--blood-find-example") {
+            server = nil
+            return
+        }
+        #endif
         let directory = try Self.applicationDirectory().appending(component: "Server", directoryHint: .isDirectory)
         server = try WorktreeSyncServer(
             executable: bundle.appending(path: "Contents/Helpers/r6-sync-server"),

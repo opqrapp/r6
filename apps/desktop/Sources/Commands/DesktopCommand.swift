@@ -78,10 +78,13 @@ struct CommandShortcut: Hashable {
     }
 }
 
+#if !R6_BLOOD_DESKTOP
 @MainActor
 class CommandMenuItem: NSMenuItem {
     var chord: CommandShortcut?
 }
+
+#endif
 
 /// Shared by every presentation. Never capture a window, selection or access decision here.
 struct DesktopCommand: Equatable {
@@ -115,7 +118,10 @@ struct DesktopCommand: Equatable {
         guard shortcut != nil else { return name }
         return "\(name) (\(shortcutLabel))"
     }
+}
 
+#if !R6_BLOOD_DESKTOP
+extension DesktopCommand {
     @MainActor
     func apply(to item: NSMenuItem, showsShortcut: Bool = true) {
         item.identifier = NSUserInterfaceItemIdentifier(id)
@@ -145,3 +151,4 @@ extension NSMenuItem {
         }
     }
 }
+#endif

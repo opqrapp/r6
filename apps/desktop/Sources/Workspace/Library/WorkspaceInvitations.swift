@@ -1,10 +1,5 @@
 import AppKit
 
-enum InvitationFocus: Equatable {
-    case badge, firstLogin, link
-    case joined(String)
-}
-
 // The only destination is the signed-in account's inbox on a known server.
 struct InvitationLink: Equatable {
     let server: SyncServer?

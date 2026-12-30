@@ -1,4 +1,7 @@
+import Foundation
+#if !R6_BLOOD_DESKTOP
 import AppKit
+#endif
 
 // Blood edits one UTF-16 unit per attachment. TextKit sees an attributed U+FFFC
 // at that position. Only the typed parts, never these local tokens, reach SQLite.
@@ -12,8 +15,10 @@ final class WorkspaceContent {
     private var plain: [Unicode.Scalar: Unicode.Scalar] = [:]
     private var next: UInt32 = 0xe000
     nonisolated private static let reserved: ClosedRange<UInt32> = 0xe000...0xf8ff
+    #if !R6_BLOOD_DESKTOP
     private static let token = NSAttributedString.Key("com.opqrapp.r6.part")
     private let attachments = NSCache<NSNumber, NSTextAttachment>()
+    #endif
     var pageTitles: [String: String] = [:]
     var hasAttachments: Bool { !tokens.isEmpty }
 
@@ -30,7 +35,9 @@ final class WorkspaceContent {
             remapped[(try? encoder.encode(part)) ?? key] = token
         }
         tokens = remapped
+        #if !R6_BLOOD_DESKTOP
         attachments.removeAllObjects()
+        #endif
     }
 
     init() {
@@ -60,7 +67,9 @@ final class WorkspaceContent {
             return Row(id: id, depth: row.depth, text: body, style: style, language: header?.language,
                        runs: parts.inlineRuns)
         }
+        #if !R6_BLOOD_DESKTOP
         attachments.countLimit = 128
+        #endif
         return try Outline(preorder: preorder)
     }
 
@@ -199,7 +208,10 @@ final class WorkspaceContent {
         if !run.isEmpty || result.isEmpty { result.append(.init(type: .text, text: run)) }
         return result
     }
+}
 
+#if !R6_BLOOD_DESKTOP
+extension WorkspaceContent {
     func decorate(_ body: NSMutableAttributedString, resolve: ((String) -> URL?)?) {
         guard !symbols.isEmpty else { return }
         let source = body.string
@@ -315,3 +327,4 @@ extension OutlineEditor {
         workspace?.refreshPageTitles(names, in: editors.compactMap(\.textStorage))
     }
 }
+#endif

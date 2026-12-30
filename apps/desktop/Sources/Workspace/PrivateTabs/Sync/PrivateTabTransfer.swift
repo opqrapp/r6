@@ -2,13 +2,13 @@ import Foundation
 
 @MainActor
 struct PrivateTabTransfer {
-    let space: PaneWorkspace
+    let space: any PrivateTabContext
     let store: WorkspaceStore
     let endpoint: SyncEndpoint
     let client: String
     private let current: () -> Bool
 
-    init(space: PaneWorkspace, endpoint: SyncEndpoint, current: @escaping () -> Bool) throws {
+    init(space: any PrivateTabContext, endpoint: SyncEndpoint, current: @escaping () -> Bool) throws {
         self.space = space
         self.endpoint = endpoint
         self.current = current
@@ -24,12 +24,7 @@ struct PrivateTabTransfer {
 
     func ensureEditable(_ id: String, automatic: Bool = false) throws {
         try check()
-        for session in space.sessions where session.id == id && session.isPrivateTab {
-            guard !session.dirty, !automatic || (!session.privateActionPending && session.privateForm == nil),
-                  session.editors.allSatisfy({ $0.canFollow && !$0.isPreparingImagePaste }) else {
-                throw SyncFailure.busy
-            }
-        }
+        try space.checkPrivateEdits(id, automatic: automatic)
     }
 
     func reconcile(_ id: String, head: PrivateTabHead?) async throws {
@@ -161,9 +156,7 @@ struct PrivateTabTransfer {
     private func publish(_ backup: String?) {
         space.privateTabUpdates()
         guard let backup else { return }
-        for host in space.windows {
-            host.window?.subtitle = "다른 기기와 변경이 겹쳐 이 Mac의 내용을 ‘\(backup)’에 보관했습니다. ‘\(PaneTabCommands.newTab.current.toolTip)’에서 열 수 있습니다."
-        }
+        space.showPrivateBackup(backup)
     }
 }
 

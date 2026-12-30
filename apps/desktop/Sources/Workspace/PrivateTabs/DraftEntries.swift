@@ -1,6 +1,11 @@
 import Foundation
 
 extension WorkspaceStore {
+    func explorerEntries() throws -> [WorkspaceEntry] {
+        let ordinary = try entries()
+        return try Self.mergingDrafts(draftEntries(among: ordinary), into: ordinary)
+    }
+
     var isDraftWorkspace: Bool {
         get throws { try existingPrivateTabStore()?.draftFolder() != nil }
     }

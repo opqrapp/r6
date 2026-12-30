@@ -1,12 +1,5 @@
 import AppKit
 
-extension WorkspaceStore {
-    func explorerEntries() throws -> [WorkspaceEntry] {
-        let ordinary = try entries()
-        return try Self.mergingDrafts(draftEntries(among: ordinary), into: ordinary)
-    }
-}
-
 extension PaneWorkspace {
     func createExplorerDocument(name: String, parent: String?, rows: [WorkspaceRow]? = nil,
                                 copying source: WorkspaceEntry? = nil) throws -> WorkspaceEntry {

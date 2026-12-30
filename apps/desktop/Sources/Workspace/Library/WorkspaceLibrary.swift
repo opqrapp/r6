@@ -1,5 +1,10 @@
 import Foundation
 
+enum InvitationFocus: Equatable {
+    case badge, firstLogin, link
+    case joined(String)
+}
+
 /// A per-account index records locations and pending registrations. The server grants access.
 @MainActor
 final class WorkspaceLibrary {

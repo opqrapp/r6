@@ -15,7 +15,7 @@ enum PrivateTabSyncError: LocalizedError {
 /// The regular workspace log, asset service and collaboration channels never carry these rows.
 @MainActor
 final class PrivateTabSync {
-    private weak var owner: PaneWorkspace?
+    private weak var owner: (any PrivateTabContext)?
     private var endpoint: SyncEndpoint?
     private var task: Task<Void, Never>?
     private var generation = UUID()
@@ -27,7 +27,7 @@ final class PrivateTabSync {
     private var oversized: [String: Int64] = [:]
     private var lastNotice: String?
 
-    init(space: PaneWorkspace) { owner = space }
+    init(space: any PrivateTabContext) { owner = space }
 
     func start(endpoint: SyncEndpoint) {
         stop()
@@ -96,7 +96,7 @@ final class PrivateTabSync {
             guard !Task.isCancelled, let self, owner != nil else { return }
             sleeping = false
             requested = false
-            var next = Duration.seconds(owner?.privateEntries.isEmpty == true ? 20 : 8)
+            var next = Duration.seconds(owner?.hasPrivateEntries == false ? 20 : 8)
             do {
                 try await synchronize()
                 report(nil)
@@ -115,7 +115,7 @@ final class PrivateTabSync {
         case SyncFailure.size:
             return "개인 탭 동기화 보류 · 본문과 첨부의 전송 용량이 64 MiB를 넘었습니다."
         case is URLError, SyncFailure.temporary, SyncFailure.rejected(404):
-            guard owner?.privateEntries.isEmpty == false else { return nil }
+            guard owner?.hasPrivateEntries == true else { return nil }
             return "개인 탭 동기화 대기 · 이 Mac에 보관하고 다시 연결합니다."
         default:
             return "개인 탭 동기화 보류 · " + error.localizedDescription
@@ -124,25 +124,8 @@ final class PrivateTabSync {
 
     private func report(_ message: String?) {
         guard message != lastNotice, let space = owner else { return }
-        for host in space.selectedWindows {
-            guard let window = host.window, window.subtitle.isEmpty || window.subtitle == lastNotice else { continue }
-            window.subtitle = message ?? ""
-        }
+        space.displayPrivateNotice(message, replacing: lastNotice)
         lastNotice = message
-    }
-
-    private func openIDs(_ space: PaneWorkspace) -> [String] {
-        var ids = Set<String>()
-        for window in space.windows {
-            for group in window.paneLayout.groups {
-                for tab in group.tabs where tab.id != group.previewTabID && tab.id != window.finding.tabs?.temporary {
-                    guard let item = window.panes.contents[tab.id], item.space === space,
-                          item.session.isPrivateTab else { continue }
-                    ids.insert(item.session.id)
-                }
-            }
-        }
-        return ids.sorted()
     }
 
     func synchronize() async throws {
@@ -162,7 +145,7 @@ final class PrivateTabSync {
         for id in ids.sorted() where oversized[id] == nil {
             if let version = versions[id], let head = heads[id], version.local == local[id],
                version.remote == head.revision, !version.pendingClose, !head.sealedByMe,
-               space.byID[id] == nil { continue }
+               try !space.hasOrdinaryEntry(id) { continue }
             try transfer.check()
             guard !commands.contains(id), active.insert(id).inserted else { continue }
             defer { active.remove(id) }
@@ -179,8 +162,8 @@ final class PrivateTabSync {
         if !oversized.isEmpty { throw SyncFailure.size }
     }
 
-    private func refreshIndex(_ transfer: PrivateTabTransfer, space: PaneWorkspace) async throws -> [PrivateTabHead] {
-        let open = openIDs(space)
+    private func refreshIndex(_ transfer: PrivateTabTransfer, space: any PrivateTabContext) async throws -> [PrivateTabHead] {
+        let open = space.privateOpenIDs()
         let current = try transfer.store.draftFolder()
         let update = supportsFolders && current?.pending == true ? current : nil
         let index: SyncEndpoint.ListedTabs
@@ -201,7 +184,7 @@ final class PrivateTabSync {
         return index.tabs
     }
 
-    private func replica(_ space: PaneWorkspace, _ endpoint: SyncEndpoint) throws -> PrivateTabTransfer {
+    private func replica(_ space: any PrivateTabContext, _ endpoint: SyncEndpoint) throws -> PrivateTabTransfer {
         let current = generation
         let transfer = try PrivateTabTransfer(space: space, endpoint: endpoint) { [weak self] in
             self?.generation == current
@@ -211,7 +194,7 @@ final class PrivateTabSync {
     }
 
     // A user command waits for only its own upload, and cannot race a second save or close.
-    private func claim(_ id: String) async throws -> PaneWorkspace {
+    private func claim(_ id: String) async throws -> any PrivateTabContext {
         guard commands.insert(id).inserted else { throw SyncFailure.busy }
         let current = generation
         do {

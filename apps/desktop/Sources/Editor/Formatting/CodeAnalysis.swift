@@ -19,6 +19,10 @@ struct CodeAnalysis: Sendable {
 
     @concurrent
     static func analyze(_ text: String, language id: String, previous: CodeAnalysis?) async -> CodeAnalysis? {
+        analyzeBlock(text, language: id, previous: previous)
+    }
+
+    static func analyzeBlock(_ text: String, language id: String, previous: CodeAnalysis?) -> CodeAnalysis? {
         guard !Task.isCancelled, text.utf16.count <= maxLength,
               let language = CodeSyntax.language(id) else { return nil }
         let parts = text.components(separatedBy: "\u{2028}")

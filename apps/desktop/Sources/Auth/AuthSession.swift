@@ -1,5 +1,14 @@
 import AppKit
 
+@MainActor
+protocol AuthPrompt: AnyObject {
+    var action: (() -> Void)? { get set }
+    var cancel: (() -> Void)? { get set }
+    func show()
+    func hide()
+    func update(_ message: String, busy: Bool, cancellable: Bool, local: Bool)
+}
+
 /// Authentication gates both document types. A revoked session can only unlock its own open editors.
 @MainActor
 final class AuthSession {
@@ -26,14 +35,20 @@ final class AuthSession {
     var onLock: (() -> Void)?
     var onCancel: (() -> Void)?
 
-    private lazy var panel: AuthLoginWindow = {
-        let panel = AuthLoginWindow()
+    private let makePrompt: @MainActor () -> any AuthPrompt
+    private lazy var panel: any AuthPrompt = {
+        let panel = makePrompt()
         panel.action = { [weak self] in self?.signIn() }
         panel.cancel = { [weak self] in self?.cancelLogin() }
         return panel
     }()
 
-    init() {
+    private func updatePrompt(_ message: String, busy: Bool = false, cancellable: Bool = true, local: Bool = false) {
+        panel.update(message, busy: busy, cancellable: cancellable, local: local)
+    }
+
+    init(makePrompt: @escaping @MainActor () -> any AuthPrompt) {
+        self.makePrompt = makePrompt
         server = AppChannel.current.server
         keychain = AuthKeychain(server: server)
         recentUserKey = "r6.activeAccount." + server
@@ -57,7 +72,7 @@ final class AuthSession {
             return
         }
         panel.show()
-        panel.update("로그인 정보를 확인하고 있습니다.", busy: true)
+        updatePrompt("로그인 정보를 확인하고 있습니다.", busy: true)
         operation = Task {
             do {
                 guard let saved = try await keychain.read(userID) else { throw AccountError.authentication }
@@ -74,7 +89,7 @@ final class AuthSession {
 
     private func signIn() {
         guard !restarting, !changingAccount, active == nil else { return }
-        panel.update(usesLocalAccount ? "로컬 개발 계정을 열고 있습니다." : "브라우저에서 Google 계정을 선택하세요.", busy: true)
+        updatePrompt(usesLocalAccount ? "로컬 개발 계정을 열고 있습니다." : "브라우저에서 Google 계정을 선택하세요.", busy: true)
         operation = Task {
             do {
                 let credentials: AccountCredentials
@@ -97,7 +112,7 @@ final class AuthSession {
         guard let operation else { return }
         operation.cancel()
         self.operation = nil
-        panel.update("로그인을 취소했습니다.", local: usesLocalAccount)
+        updatePrompt("로그인을 취소했습니다.", local: usesLocalAccount)
         onCancel?()
     }
 
@@ -107,7 +122,7 @@ final class AuthSession {
             return
         }
         operation = nil
-        panel.update(error.localizedDescription, local: usesLocalAccount)
+        updatePrompt(error.localizedDescription, local: usesLocalAccount)
     }
 
     private func open(_ credentials: AccountCredentials, cached: AccountProfile?) async throws {
@@ -207,7 +222,7 @@ final class AuthSession {
         onLock?()
         let message = lockedUserID == nil || usesLocalAccount ? "세션이 만료되었습니다. 다시 로그인하세요."
             : "세션이 만료되었습니다. 같은 Google 계정으로 다시 로그인하세요."
-        panel.update(message, local: usesLocalAccount)
+        updatePrompt(message, local: usesLocalAccount)
         panel.show()
     }
 
@@ -228,7 +243,7 @@ final class AuthSession {
         usesLocalAccount = false
         forget()
         lockedUserID = nil
-        panel.update("로그아웃하는 중입니다.", busy: true, cancellable: false)
+        updatePrompt("로그아웃하는 중입니다.", busy: true, cancellable: false)
         panel.show()
         Task {
             var warning = ""
@@ -237,12 +252,12 @@ final class AuthSession {
                 catch { warning = error.localizedDescription }
             }
             loggingOut = false
-            panel.update(warning)
+            updatePrompt(warning)
             do { try await previous.logout() }
             catch AccountError.authentication {}
             catch {
                 if active == nil, operation == nil {
-                    panel.update(warning + "이 Mac에서 로그아웃했습니다. 서버에서의 세션 종료는 확인하지 못했습니다.")
+                    updatePrompt(warning + "이 Mac에서 로그아웃했습니다. 서버에서의 세션 종료는 확인하지 못했습니다.")
                 }
             }
         }
