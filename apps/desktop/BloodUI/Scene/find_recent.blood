@@ -1,0 +1,76 @@
+namespace outline
+
+// The back/forward trail is window-local and bounded at 128 tabs. Use its
+// real visit order and ignore closed or replaced targets when opening a row.
+priv fn recent_documents(mut app: Editor) -> Vec<PanelRow> {
+    let rows = Vec.new<PanelRow>()
+    let seen = Vec.new<u64>()
+    let positions = source_positions(app.shell.catalog.entries)
+    let end = std.num.min(app.shell.visit + 1, app.shell.visits.len())
+    while end > 0 {
+        end -= 1
+        let tab = app.shell.visits[end]
+        let .Some((i, j)) = tab_location(app.shell, tab) else { continue }
+        let id = app.shell.panes[i].tabs[j].document
+        if id == 0 || seen.contains(id) { continue }
+        let .Some(at) = positions.lookup(id) else { continue }
+        if app.shell.catalog.entries[at].kind != 1 { continue }
+        seen.push(id)
+        if buffer_index(app, id) is .Some(k) { update_recent_excerpt(mut app, k) }
+        let item: view Entry = app.shell.catalog.entries[at]
+        let path = if item.parent == u64.MAX { "다른 공간" }
+                   else { recent_document_path(app.shell.catalog.entries, positions, item, app.shell.catalog.workspace) }
+        let title = item.name.clone()
+        let icon = if item.personal { "lock" } else { "" }
+        let excerpt = FindExcerpt { kind: 4, sample: item.excerpt.clone(), icon }
+        rows.push(PanelRow { title, detail: path, excerpt, op: 509, a: tab, b: id })
+    }
+    rows
+}
+
+priv fn open_recent_document(mut app: Editor, tab: u64, id: u64) -> bool needs { Store } {
+    if app.panel_pending || app.docs[0].input.mark.is_some() { return false }
+    let .Some((i, j)) = tab_location(app.shell, tab) else { return false }
+    if app.shell.panes[i].tabs[j].document != id { return false }
+    if !shell_action(mut app, 126, tab, 0) { return false }
+    focus_tool(mut app.shell, 3)
+    for index in 0..app.shell.find.rows.len() {
+        let row: view PanelRow = app.shell.find.rows[index]
+        if row.op == 509 && row.a == tab && row.b == id { app.shell.find.selection = index; break }
+    }
+    true
+}
+
+priv fn recent_document_path(entries: Vec<Entry>, positions: Map<u64, u64>, entry: Entry, space: str) -> str {
+    let path = ""
+    let parent = entry.parent
+    for _ in 0..8 {
+        if parent == 0 { break }
+        let .Some(i) = positions.lookup(parent) else { break }
+        let folder: view Entry = entries[i]
+        path = if path.is_empty() { folder.name.clone() } else { "${folder.name} › $path" }
+        parent = folder.parent
+    }
+    if path.is_empty() { return space.clone() }
+    if parent == 0 { "$space › $path" } else { "… › $path" }
+}
+
+priv fn recent_excerpt(doc: Buffer, name: str) -> str {
+    let rows: view Vec<Row> = doc.input.saved.tree.rows
+    for i in 0..std.num.min(4u64, rows.len()) {
+        if rows[i].text.len() > 4096 { continue }
+        let line = pane_excerpt(rows[i].text, 64)
+        if !line.is_empty() && line != name && !has_tokens(line) { return line }
+    }
+    ""
+}
+
+priv fn update_recent_excerpt(mut app: Editor, i: u64) {
+    if app.docs[i].input.mark.is_some() || app.docs[i].conflict { return }
+    let .Some(at) = entry_index(app.shell.catalog, app.docs[i].id) else { return }
+    if app.shell.catalog.entries[at].parent == u64.MAX { return }
+    let line = recent_excerpt(app.docs[i], app.shell.catalog.entries[at].name)
+    if app.shell.catalog.entries[at].excerpt != line {
+        app.shell.catalog.entries[at].excerpt = move line
+    }
+}

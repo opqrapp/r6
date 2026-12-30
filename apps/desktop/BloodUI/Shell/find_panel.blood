@@ -5,6 +5,7 @@ priv struct SearchOptions {
     term: str = ""
     flags: u64 = 0
     kind: u64 = 0
+    allHits: bool = false
     limit: u64 = 500
     occurrence: str = ""
     offset: u64 = 0
@@ -23,6 +24,8 @@ priv struct SearchPage {
 priv struct SearchState {
     peek: Option<FindPreview> = .None
     wheel: f64 = 0.0
+    manual_scroll: bool = false
+    return_tool: u64 = 0
     fetching: Option<u64> = .None
     step: u64 = 0
     options: SearchOptions = SearchOptions {}
@@ -42,7 +45,7 @@ priv struct SearchState {
 }
 
 priv fn same_search(a: SearchOptions, b: SearchOptions) -> bool {
-    if a.flags != b.flags || a.kind != b.kind { return false }
+    if a.flags != b.flags || a.kind != b.kind || ((a.flags & 1) == 0 && a.allHits != b.allHits) { return false }
     if (a.flags & 8) != 0 { a.term == b.term } else { a.term.trim() == b.term.trim() }
 }
 
@@ -107,6 +110,7 @@ priv fn search_history(mut state: SearchState) {
 priv fn find_filters(q: SearchOptions) -> str {
     let labels = Vec.new<str>()
     if q.kind != 0 { labels.push(search_kind(q.kind)) }
+    if (q.flags & 1) == 0 && q.allHits { labels.push("모든 일치 위치") }
     if (q.flags & 2) != 0 { labels.push("Aa") }
     if (q.flags & 4) != 0 { labels.push("단어") }
     if (q.flags & 8) != 0 { labels.push("정규식") }
@@ -118,69 +122,81 @@ priv fn find_filters(q: SearchOptions) -> str {
     text
 }
 
-priv fn find_header(mut f: ShellFrame, s: Shell, r: Box, y: f64) -> f64 {
-    let q: view SearchOptions = s.find.options
-    let x = r.x + 10.0
-    let w = r.w - 20.0
+priv const FIND_INPUT_HEIGHT: f64 = 32.0
+priv const FIND_TOOL_HEIGHT: f64 = 24.0
+
+priv fn find_input_box(mut f: ShellFrame, s: Shell, box: Box, current: bool) {
     let active = s.field == 112
-    let current = (q.flags & 1) != 0
-    let term = if active { s.query.clone() } else { q.term.clone() }
-    let field = area(x, y + 5.0, w, 24.0)
-    if active {
-        fill_shell(mut f, inset_box(field, -2.5), FOCUS, 8.5)
-        search_field(mut f, field, true, term)
-        if f.field is .Some(text) { f.field = .Some(area(text.x + 2.5, text.y, text.w - 2.5, text.h)) }
-    } else {
-        fill_shell(mut f, field, BORDER, 6.0)
-        fill_shell(mut f, inset_box(field, 1.0), CANVAS, 5.0)
-        let input = field
-        if !term.is_empty() {
-            input.w -= 23.0
-            icon_button(mut f, area(x + w - 22.0, field.y + 2.0, 20.0, 20.0), "xmark.circle.fill", 519, 0, false)
-            caption(mut f, inset_box(input, 4.0), term, 13.0, INK, false, false)
-        }
-        part(mut f, Hit { rect: input, op: 112 }, "검색어 입력", BUTTON, false, true)
+    let term = if active { s.query.clone() } else { s.find.options.term.clone() }
+    if active { fill_shell(mut f, inset_box(box, -2.0), BROWSE_PICK, 7.0) }
+    fill_shell(mut f, box, if active { BROWSE_STRIPE } else { BORDER }, 5.0)
+    fill_shell(mut f, inset_box(box, 1.0), BROWSE_PAPER, 4.0)
+    symbol(mut f, area(box.x + 6.0, box.y, 16.0, box.h), "magnifyingglass", 12.0, BROWSE_NOTE)
+    let reserve = if term.is_empty() { 6.0 } else { 26.0 }
+    let input = area(box.x + 22.0, box.y + 2.0, box.w - 22.0 - reserve, box.h - 4.0)
+    let label = area(input.x + 5.0, input.y, input.w - 5.0, input.h)
+    if active { f.field = .Some(input) }
+    else {
+        caption(mut f, label, term, PANEL_TITLE_SIZE, BROWSE_INK, false, false)
+        let target = area(box.x, box.y, box.w - reserve, box.h)
+        part(mut f, Hit { rect: target, op: if current { 147 } else { 112 } }, "검색어 입력", BUTTON, false, true)
     }
     if term.is_empty() {
-        let hint = if current { "현재 문서에서 찾기" } else { "모든 공간에서 찾기" }
-        caption(mut f, area(x + 8.0, y + 5.0, w - 16.0, 24.0), hint, 13.0, MUTED, false, false)
+        let hint = if current { "현재 문서에서 찾기" } else { "제목과 본문 검색" }
+        caption(mut f, label, hint, PANEL_BODY_SIZE, BROWSE_META, false, false)
+    } else {
+        let clear = area(box.x + box.w - 26.0, box.y + 2.0, 24.0, 24.0)
+        icon_button(mut f, clear, "xmark.circle.fill", 519, 0, false)
     }
-    let next = y + 34.0
-    let label = if current { "현재 문서" } else if w < 165.0 { "모든 공간" } else { "모든 워크스페이스" }
-    let scope = area(x, next, w - 53.0, 24.0)
-    let arrow = if current || w < 165.0 { 54.0 } else { 97.0 }
-    caption(mut f, scope, label, 12.0, if over_control(f, scope) { INK } else { SECONDARY }, false, false)
-    symbol(mut f, area(x + arrow, next, 10.0, 24.0), "chevron.down", 10.0, SECONDARY)
-    part(mut f, Hit { rect: scope, op: 511, a: 10 }, "검색 범위, $label", BUTTON, false, true)
-    let pin = area(x + w - 48.0, next, 24.0, 24.0)
-    let pinned = search_index(s.find.pins, q).is_some()
-    let enabled = !q.term.trim().is_empty() && !s.find.pending && !s.find.invalid && (!current || s.catalog.selected != 0)
-    let ink = if !enabled { MUTED } else if pinned { ACCENT } else if over_control(f, pin) { INK } else { SECONDARY }
-    symbol(mut f, pin, if pinned { "pin.fill" } else { "pin" }, 16.0, ink)
-    part(mut f, Hit { rect: pin, op: 512 }, "검색어 고정", BUTTON, pinned, enabled)
-    let summary = find_filters(q)
-    let filters = area(x + w - 24.0, next, 24.0, 24.0)
-    symbol(mut f, filters, "slider.horizontal.3", 15.0, if summary.is_empty() { SECONDARY } else { ACCENT })
-    part(mut f, Hit { rect: filters, op: 511, a: 11 }, "검색 필터", BUTTON, false, true)
-    if summary.is_empty() { return y + 63.0 }
-    let clear = area(x, next + 24.0, w, 24.0)
-    caption(mut f, area(x, clear.y, w - 24.0, 24.0), summary, 12.0, SECONDARY, false, false)
-    symbol(mut f, area(x + w - 24.0, clear.y, 24.0, 24.0), "xmark.circle.fill", 13.0, SECONDARY)
-    part(mut f, Hit { rect: clear, op: 517 }, "검색 옵션 해제", BUTTON, false, true)
-    y + 87.0
 }
 
-priv fn find_list(mut f: ShellFrame, s: Shell, r: Box) {
-    let rect = r
-    if !s.find.history && (!s.find.options.term.trim().is_empty() || !s.find.rows.is_empty()) && r.h >= 128.0 {
-        rect.h -= 34.0
-        find_footer(mut f, s, area(r.x + 10.0, r.y + rect.h, r.w - 20.0, 34.0))
+priv fn find_header(mut f: ShellFrame, s: Shell, r: Box, y: f64) -> f64 {
+    let q: view SearchOptions = s.find.options
+    let current = (q.flags & 1) != 0
+    let inset = PANEL_INSET + 2.0
+    let field = area(r.x + inset, y + 2.0, r.w - 2.0 * inset, FIND_INPUT_HEIGHT - 4.0)
+    find_input_box(mut f, s, field, current)
+    let top = y + FIND_INPUT_HEIGHT
+    let x = r.x + PANEL_TEXT_X
+    let right = r.x + r.w - PANEL_INSET
+    let scope = area(right - 72.0, top, 24.0, FIND_TOOL_HEIGHT)
+    let count = area(x, top, scope.x - x, FIND_TOOL_HEIGHT)
+    caption(mut f, count, document_search_count(s.find), PANEL_META_SIZE, BROWSE_META, false, false)
+    let title = if current { "현재 문서" } else { "모든 공간" }
+    let icon = if current { "doc.text" } else { "globe" }
+    panel_button(mut f, Hit { rect: scope, op: 511, a: 10 }, icon, "검색 범위, $title", 13.0)
+    let pin = area(scope.x + 24.0, top, 24.0, FIND_TOOL_HEIGHT)
+    if q.term.trim().is_empty() && !current {
+        let symbol_name = if s.find.history { "doc.text" } else { "clock" }
+        let label = if s.find.history { "최근 문서" } else { "검색 기록" }
+        panel_button(mut f, Hit { rect: pin, op: 515 }, symbol_name, label, 13.0)
+    } else {
+        let pinned = search_index(s.find.pins, q).is_some()
+        let enabled = !q.term.trim().is_empty() && !s.find.pending && !s.find.invalid && (!current || s.catalog.selected != 0)
+        let ink = if !enabled { MUTED } else if pinned { BROWSE_TINT } else { BROWSE_NOTE }
+        symbol(mut f, pin, if pinned { "pin.fill" } else { "pin" }, 13.0, ink)
+        part(mut f, Hit { rect: pin, op: 512 }, "검색어 고정", BUTTON, pinned, enabled)
     }
+    let filters = area(pin.x + 24.0, top, 24.0, FIND_TOOL_HEIGHT)
+    panel_button(mut f, Hit { rect: filters, op: 511, a: 11 }, "slider.horizontal.3", "검색 필터", 13.0)
+    let summary = find_filters(q)
+    let next = top + FIND_TOOL_HEIGHT
+    if summary.is_empty() { return next }
+    let clear = area(x, next, right - x, FIND_TOOL_HEIGHT)
+    caption(mut f, area(x, next, clear.w - 24.0, clear.h), summary, PANEL_BODY_SIZE, BROWSE_TINT, false, false)
+    symbol(mut f, area(right - 24.0, next, 24.0, clear.h), "xmark.circle.fill", 13.0, BROWSE_NOTE)
+    part(mut f, Hit { rect: clear, op: 517 }, "검색 옵션 해제", BUTTON, false, true)
+    next + FIND_TOOL_HEIGHT
+}
+
+priv fn find_list(mut f: ShellFrame, s: Shell, r: Box, documents: bool) {
+    let rect = r
     if !s.find.notice.is_empty() || s.find.pending {
         let text = if s.find.pending { "검색 중…" } else { s.find.notice.clone() }
-        caption(mut f, area(r.x + 14.0, r.y, r.w - 28.0, 26.0), text, 12.0, SECONDARY, false, false)
-        rect.y += 26.0
-        rect.h -= 26.0
+        let notice = area(r.x + PANEL_TEXT_X, r.y, r.w - 2.0 * PANEL_TEXT_X, PANEL_ROW_HEIGHT)
+        caption(mut f, notice, text, PANEL_BODY_SIZE, BROWSE_NOTE, false, false)
+        rect.y += PANEL_ROW_HEIGHT
+        rect.h -= PANEL_ROW_HEIGHT
         if rect.h <= 0.0 || s.find.rows.is_empty() { return }
     }
     if s.find.rows.is_empty() && !s.results.is_empty() {
@@ -189,11 +205,11 @@ priv fn find_list(mut f: ShellFrame, s: Shell, r: Box) {
     }
     if rect.h <= 0.0 { return }
     if s.find.history { draw_history(mut f, s, rect) }
-    else { find_rows(mut f, s, rect) }
+    else { find_rows(mut f, s, rect, documents) }
 }
 
-// Titles are already local. Keep an exact title actionable on Return even
-// while the asynchronous body, attachment and comment search is still running.
+// All-space document titles are matched by the service, including unopened
+// workspaces. File names and current-document lookups still use the catalog.
 priv fn find_titles(s: Shell) -> Vec<PanelRow> {
     let q: view SearchOptions = s.find.options
     let first = Vec.new<PanelRow>()
@@ -202,11 +218,16 @@ priv fn find_titles(s: Shell) -> Vec<PanelRow> {
     let term = if exact { q.term.trim().clone() } else { std.text.lower(q.term.trim()) }
     let rest = Vec.new<PanelRow>()
     for item in s.catalog.entries {
-        if item.kind == 2 || ((q.flags & 1) != 0 && item.id != s.catalog.selected) { continue }
+        if item.kind == 2 { continue }
+        if (q.flags & 1) == 0 {
+            if item.kind != 3 { continue }
+        } else if item.id != s.catalog.selected { continue }
         let name = if exact { item.name.trim().clone() } else { std.text.lower(item.name) }
         if !name.contains(term) { continue }
         let op = if item.kind == 3 { 149u64 } else { 100u64 }
-        let row = PanelRow { title: document_name(s, item.id), op, a: item.id, detail: "이름" }
+        let name_label = document_name(s, item.id)
+        let path = tab_document_path(s, item.id, name_label)
+        let row = PanelRow { title: name_label, op, a: item.id, detail: "${s.catalog.workspace} › $path" }
         if name == term { first.push(move row) }
         else if rest.len() < 50 { rest.push(move row) }
         if first.len() >= 50 { break }

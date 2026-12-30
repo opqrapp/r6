@@ -1,0 +1,54 @@
+namespace outline
+
+test "panel pagination counts only actual detail rows and stops at the last full page" {
+    let rows: Vec<PanelRow> = [
+        PanelRow { title: "항목", op: 150 },
+        PanelRow { title: "멘션", detail: "아침 회의", op: 151 },
+        PanelRow { title: "답글", op: 152 }
+    ]
+    let s = shell_fixture()
+    let body = area(0.0, PANEL_HEADER_HEIGHT, 220.0, PANEL_ROW_HEIGHT + PANEL_DETAIL_HEIGHT)
+    let f = ShellFrame {}
+    panel_list(mut f, s, body, rows, 5)
+    assert f.hits.len() == 2 && f.panel_limits[5] == 1
+    assert f.hits[0].rect.h == PANEL_ROW_HEIGHT && f.hits[1].rect.h == PANEL_DETAIL_HEIGHT
+    assert f.hits[1].rect.y == body.y + PANEL_ROW_HEIGHT
+    assert scroll_tool_range(mut s, 5, f.panel_limits[5], true, 40)
+    let last = ShellFrame {}
+    panel_list(mut last, s, body, rows, 5)
+    assert last.hits.len() == 2 && last.hits[0].op == 151 && last.hits[1].op == 152
+    assert scroll_tool_range(mut s, 5, last.panel_limits[5], false, 1) && dock_offset(s, 5) == 0
+}
+
+test "settings arrow navigation reaches the last row in a short dock" {
+    let s = shell_fixture()
+    s.catalog.synced = true
+    focus_tool(mut s, 6)
+    focus_settings(mut s)
+    let frame = shell_frame(s, 960.0, 320.0)
+    assert frame.panel_limits[6] > 0
+    for key in [3u64, 4u64] {
+        for _ in 0..12 {
+            if scroll_settings_key(mut s, frame, key) { frame = shell_frame(s, 960.0, 320.0) }
+            assert move_stop(mut s.controls, frame.parts, key)
+            assert focus_index(frame.parts, s.controls.stop).is_some()
+        }
+        if key == 3 {
+            assert s.controls.stop.op == 192 && dock_offset(s, 6) == frame.panel_limits[6]
+        } else {
+            assert s.controls.stop.a == 30 && dock_offset(s, 6) == 0
+        }
+    }
+}
+
+test "pin scrolling and pointer rows share the same compact pitch" {
+    let s = shell_fixture()
+    s.pins = [PanelRow { title: "하나", op: 607, a: 2, b: 3 },
+              PanelRow { title: "둘", op: 601, a: 2, b: 4 },
+              PanelRow { title: "셋", op: 607, a: 3, b: 5 }]
+    let body = area(0.0, PANEL_HEADER_HEIGHT, 220.0, PANEL_ROW_HEIGHT * 2.0)
+    let f = ShellFrame {}
+    pin_list(mut f, s, body)
+    assert f.hits.len() == 2 && f.panel_limits[2] == list_limit(s, 2, body)
+    assert f.hits[1].rect.y == body.y + PANEL_ROW_HEIGHT && f.hits[1].rect.h == PANEL_ROW_HEIGHT
+}

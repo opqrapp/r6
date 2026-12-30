@@ -20,7 +20,8 @@ priv fn restore_find_position(mut s: Shell) -> bool {
         let row: view PanelRow = s.find.rows[i]
         if row.op != 510 || row.a >= s.find.identities.len() { continue }
         if s.find.identities[row.a] == key {
-            s.cursor = i
+            s.find.selection = i
+            if s.field == 0 || s.field == 112 { s.cursor = i }
             s.dock_offsets[3] = std.num.min(i, s.find.options.offset)
             return true
         }
@@ -40,7 +41,11 @@ priv fn find_recovery(q: SearchOptions, invalid: bool) -> PanelRow {
 
 priv fn recover_find(mut s: Shell, op: u64) {
     if op == 516 { s.find.options.flags = s.find.options.flags & 7 }
-    if op == 517 { s.find.options.flags = s.find.options.flags & 1; s.find.options.kind = 0 }
+    if op == 517 {
+        s.find.options.flags = s.find.options.flags & 1
+        s.find.options.kind = 0
+        s.find.options.allHits = false
+    }
     if op == 518 { s.find.options.flags = s.find.options.flags & 14 }
     if op == 519 { s.query = "" }
 }
@@ -49,6 +54,15 @@ priv fn recover_find(mut s: Shell, op: u64) {
 // document handles expire when we cross a workspace boundary.
 priv fn reset_find_space(mut s: Shell) {
     let state = std.mem.replace(mut s.find, SearchState {})
+    state.options.occurrence = ""
+    if (state.options.flags & 1) == 0 && !state.lost && !state.pending && state.selection < state.rows.len() {
+        let row: view PanelRow = state.rows[state.selection]
+        if row.op == 510 && row.a < state.identities.len() {
+            state.options.occurrence = state.identities[row.a].clone()
+            state.options.offset = s.dock_offsets[3]
+        }
+    }
+    s.find.return_tool = state.return_tool
     s.find.pins = move state.pins
     s.find.recent = move state.recent
     s.find.options = move state.options

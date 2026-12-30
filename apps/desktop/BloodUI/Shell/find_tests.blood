@@ -1,14 +1,13 @@
 namespace outline
 
-test "titles remain available on Return and repeated locations stay separate" {
+test "titles come from the search service once and repeated locations stay separate" {
     let s = shell_fixture()
     assert show_field(mut s, 112, 0)
     s.find.options.term = "읽을 책"
-    let names = find_titles(s)
-    assert names.len() == 1 && names[0].a == 3
-    s.find.rows = move names
-    let .Some(title) = shell_submit(s) else { assert false; return }
-    assert title.op == 100 && title.a == 3
+    assert find_titles(s).is_empty()
+    s.find.options.term = "사진"
+    let files = find_titles(s)
+    assert files.len() == 1 && files[0].op == 149 && files[0].a == 4
     s.find.rows = [
         PanelRow { title: "한글", detail: "첫 번째", op: 510, a: 0, b: 22 },
         PanelRow { title: "한글", detail: "두 번째", op: 510, a: 1, b: 22 }
@@ -88,11 +87,12 @@ test "find previews retain every row, scroll independently and reject stale hit 
         assert show_find_page(mut app, std.json.encode(page))
         assert displayed_document(app.shell) == 3 && app.shell.catalog.selected == 2
         let frame = shell_frame(app.shell, 1120.0, 744.0)
-        let preview_selected = false
+        let matches = 0u64
         for p in frame.parts {
-            if p.group == 11 && p.op == 100 && p.selected { assert p.a == 3; preview_selected = true }
+            if p.group == 11 && p.op == 100 && p.a == 3 { matches += 1 }
         }
-        assert preview_selected
+        assert matches == 1
+        assert current_tab(app.shell) == origin
         let bounds = area(310.0, 100.0, 420.0, 160.0)
         layout_preview(mut app.shell, bounds)
         if app.shell.find.peek is .Some(p) {
@@ -201,35 +201,49 @@ test "find previews preserve other folds and the completed filter until committi
     assert app.docs[1].input.base.lines.len() == 2 && app.docs[1].input.saved.folded.len() == 2
 }
 
+test "reopening all-space search and cancelling restores the space tree" {
+    let s = shell_fixture()
+    s.collapsed = [1]
+    assert shell_command(mut s, 112, 0, 0)
+    blur_field(mut s)
+    focus_tool(mut s, 3)
+    assert shell_command(mut s, 112, 0, 0)
+    assert shell_command(mut s, 114, 0, 0)
+    assert s.sidebar == 1 && s.collapsed == [1]
+}
+
 test "scope and filters occupy one compact toolbar above the measured results" {
     let s = shell_fixture()
+    s.left = false
+    s.find.options.flags = 1
     assert move_icon(mut s, 3, true, 0)
     assert show_field(mut s, 112, 0)
     s.query = "검색"
     s.find.options.term = "검색"
     s.find.ticket = 7
-    let excerpt = FindExcerpt { kind: 1, compact: "매우 긴 문서 이름입니다", matches: [3, 2] }
+    let excerpt = FindExcerpt { kind: 1, heading: "매우 긴 문서 이름입니다", matches: [3, 2] }
     s.find.rows = [PanelRow { title: "😀 검색 범위", detail: "매우 긴 문서 이름입니다", excerpt, op: 510, b: 7 }]
     let f = shell_frame(s, 1120.0, 744.0)
-    let .Some(scope) = shell_hit(f, 13.0, 110.0) else { assert false; return }
-    let .Some(filters) = shell_hit(f, 201.0, 110.0) else { assert false; return }
-    assert scope.op == 511 && scope.a == 10 && scope.rect.w == 159.0
+    let .Some(panel) = tool_rect(f, 3) else { assert false; return }
+    let .Some(scope) = shell_hit(f, panel.x + panel.w - PANEL_INSET - 60.0, panel.y + 76.0) else { assert false; return }
+    let .Some(filters) = shell_hit(f, panel.x + panel.w - 23.0, panel.y + 76.0) else { assert false; return }
+    assert scope.op == 511 && scope.a == 10 && scope.rect.w == 24.0
     assert filters.op == 511 && filters.a == 11
-    let .Some(result) = shell_hit(f, 55.0, 140.0) else { assert false; return }
-    assert result.op == 510 && result.rect.y == 127.0 && result.rect.h == 27.0
+    let .Some(result) = shell_hit(f, panel.x + 55.0, panel.y + 100.0) else { assert false; return }
+    assert result.op == 510 && result.rect.y == panel.y + 88.0 && result.rect.h == PANEL_DETAIL_HEIGHT
     provide { GlyphMeasure } {
         prepare_find_rows(mut s.find, f)
         let item: view FindExcerpt = s.find.rows[0].excerpt
-        assert item.width == 232.0 && item.marks.len() == 2
+        assert item.width == panel.w && item.marks.len() == 2
         assert item.marks[0] > 0.0 && item.marks[1] > 0.0
-        assert item.path.contains("…")
+        assert item.path == "매우 긴 문서 이름입니다"
     }
     s.find.options.kind = 2
     s.find.options.flags = 3
     let menu = find_menu(s, false)
     assert menu.len() == 8 && menu[2].checked && menu[5].checked
     let filtered = shell_frame(s, 1120.0, 744.0)
-    let .Some(reset) = shell_hit(filtered, 55.0, 135.0) else { assert false; return }
+    let .Some(reset) = shell_hit(filtered, panel.x + 55.0, panel.y + 95.0) else { assert false; return }
     assert reset.op == 517
     recover_find(mut s, reset.op)
     assert s.find.options.kind == 0 && s.find.options.flags == 1 && s.query == "검색"
@@ -258,21 +272,24 @@ test "find navigation stops at both ends, pages by identity and refuses stale cl
 
 test "find field retains a clear button after Return and clips at whole clusters" {
     let s = shell_fixture()
+    s.left = false
+    s.find.options.flags = 1
     assert move_icon(mut s, 3, true, 0)
     assert show_field(mut s, 112, 0)
     s.find.options.term = "검색"
     s.query = "검색"
     let focus = shell_frame(s, 1120.0, 744.0)
+    let .Some(panel) = tool_rect(focus, 3) else { assert false; return }
     let ring = false
-    for d in focus.draws { if d.color == FOCUS && d.rect.w == 217.0 && d.rect.h == 29.0 { ring = true } }
+    for d in focus.draws { if d.color == BROWSE_STRIPE && d.rect.w == panel.w - 16.0 && d.rect.h == 28.0 { ring = true } }
     assert ring
     blur_field(mut s)
     focus_tool(mut s, 3)
     let f = shell_frame(s, 1120.0, 744.0)
-    let .Some(clear) = shell_hit(f, 209.0, 81.0) else { assert false; return }
+    let .Some(clear) = shell_hit(f, panel.x + panel.w - 23.0, panel.y + 48.0) else { assert false; return }
     assert clear.op == 519 && f.field.is_none()
     provide { GlyphMeasure } {
-        assert find_passage("가😀한글", find_measure("가😀", 13.0)) == "가😀"
+        assert find_passage("가😀한글", find_measure("가😀", 13.0), 13.0, 0) == "가😀"
     }
 }
 

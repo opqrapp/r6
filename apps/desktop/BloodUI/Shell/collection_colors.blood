@@ -1,0 +1,15 @@
+namespace outline
+
+// Sidebar and reading list use the same cool neutrals in both appearances.
+priv const BROWSE_SIDE: u64 = SYNTAX_PAIR | (0x202327u64 << 24) | 0xf7f8f9
+priv const BROWSE_PAPER: u64 = SYNTAX_PAIR | (0x26292eu64 << 24) | 0xffffff
+priv const BROWSE_INK: u64 = SYNTAX_PAIR | (0xe4e9f0u64 << 24) | 0x292e34
+priv const BROWSE_NOTE: u64 = SYNTAX_PAIR | (0xbac4cfu64 << 24) | 0x65727e
+priv const BROWSE_META: u64 = SYNTAX_PAIR | (0xa3afbeu64 << 24) | 0x7d8793
+priv const BROWSE_TINT: u64 = SYNTAX_PAIR | (0x89b9f3u64 << 24) | 0x3976b8
+priv const BROWSE_PICK: u64 = SYNTAX_PAIR | (0x2a4059u64 << 24) | 0xedf3fa
+priv const BROWSE_LINE: u64 = SYNTAX_PAIR | (0x393f47u64 << 24) | 0xeceef0
+priv const BROWSE_STRIPE: u64 = SYNTAX_PAIR | (0x7fade0u64 << 24) | 0x6591c6
+priv const BROWSE_SELECTED: u64 = SYNTAX_PAIR | (0xa6ccffu64 << 24) | 0x245188
+priv const BROWSE_SEARCH: u64 = SYNTAX_PAIR | (0x2d3238u64 << 24) | 0xebeef1
+priv const BROWSE_HOVER: u64 = SYNTAX_PAIR | (0x333942u64 << 24) | 0xf2f5f8

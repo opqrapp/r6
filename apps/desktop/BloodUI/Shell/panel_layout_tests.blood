@@ -1,0 +1,35 @@
+namespace outline
+
+priv fn assert_panel_line(frame: ShellFrame, row: Box, text: str, line: Box, size: f64) {
+    for draw in frame.draws {
+        if draw.text != text || !within(row, draw.rect.x, draw.rect.y) { continue }
+        let .Some(clip) = draw.clip else { assert false; return }
+        assert clip.x == row.x + PANEL_TEXT_X && clip.y == line.y && clip.h == line.h
+        assert draw.size == size && clip.y + clip.h <= row.y + row.h
+        return
+    }
+    assert false
+}
+
+test "space and search panels leave the entire middle column for writing" {
+    let s = shell_fixture()
+    assert move_icon(mut s, 3, true, 0)
+    assert shell_command(mut s, 112, 0, 0)
+    s.query = "산책"
+    s.find.options.term = s.query.clone()
+    s.find.ticket = 7
+    let excerpt = FindExcerpt { kind: 1, heading: "오늘 할 일", matches: [3, 2] }
+    s.find.rows = [PanelRow { title: "오전 산책", detail: "개인 › 기록", excerpt, op: 510, b: 7 }]
+    let frame = shell_frame(s, 1360.0, 860.0)
+    let .Some(tree) = frame.explorer else { assert false; return }
+    let .Some(search) = tool_rect(frame, 3) else { assert false; return }
+    let body = pane_bounds(s, 1360.0, 860.0)
+    assert tree.x + tree.w == body.x && body.x + body.w == search.x
+    let dismiss = tree_row(frame, 109, 3)
+    assert dismiss.y == search.y + 4.0
+    let row = tree_row(frame, 510, 0)
+    assert row.h == DOCUMENT_ROW_HEIGHT
+    assert_panel_line(frame, row, "오늘 할 일", document_title_box(row), PANEL_TITLE_SIZE)
+    assert_panel_line(frame, row, "오전 산책", document_body_box(row), PANEL_BODY_SIZE)
+    assert_panel_line(frame, row, "개인 › 기록", document_meta_box(row), PANEL_META_SIZE)
+}

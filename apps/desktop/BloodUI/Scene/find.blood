@@ -1,7 +1,7 @@
 namespace outline
 
 priv fn field_search_command(op: u64) -> bool {
-    op == 112 || op == 147 || op == 121 || op == 122 || op == 128 || (op >= 510 && op <= 519)
+    op == 112 || op == 147 || op == 121 || op == 122 || op == 128 || (op >= 509 && op <= 519)
 }
 
 priv fn search_catalog(mut app: Editor) needs { Store } {
@@ -10,11 +10,19 @@ priv fn search_catalog(mut app: Editor) needs { Store } {
     begin_find(mut app, term)
 }
 
+// Re-read authorized results only after the destination tab has been selected.
+priv fn refresh_open_search(mut app: Editor) needs { Store } {
+    if !tool_visible(app.shell, 3) || app.shell.field != 0 { return }
+    let term = app.shell.find.options.term.clone()
+    begin_find(mut app, term)
+}
+
 priv fn begin_find(mut app: Editor, term: str) needs { Store } {
     cancel_preview(mut app.shell.find)
     app.shell.find.ticket = 0
     app.shell.find.step = 0
     app.shell.find.wheel = 0.0
+    app.shell.find.manual_scroll = false
     if app.shell.find.options.term != term {
         app.shell.find.options.limit = 500
         app.shell.find.options.occurrence = ""
@@ -38,6 +46,10 @@ priv fn begin_find(mut app: Editor, term: str) needs { Store } {
     }
     if term.trim().is_empty() {
         let _ = request(52, app.window, 0, "")
+        if (app.shell.find.options.flags & 1) == 0 {
+            let rows = recent_documents(mut app)
+            if !rows.is_empty() { app.shell.find.rows = move rows; return }
+        }
         search_history(mut app.shell.find)
         return
     }
@@ -89,6 +101,7 @@ priv fn poll_find(mut app: Editor) -> bool needs { Store } {
 }
 
 priv fn find_action(mut app: Editor, op: u64, a: u64, b: u64) -> bool needs { Store } {
+    if op == 509 { return open_recent_document(mut app, a, b) }
     if op == 514 && (a == 121 || a == 122) {
         if app.shell.field != 112 && !show_field(mut app.shell, 112, 0) { return false }
         return step_find(mut app, a)
@@ -140,6 +153,8 @@ priv fn find_action(mut app: Editor, op: u64, a: u64, b: u64) -> bool needs { St
             app.shell.find.options.flags = (app.shell.find.options.flags & 14) | (a - 12)
         } else if a >= 16 && a <= 19 {
             app.shell.find.options.kind = a - 16
+        } else if a == 20 && (app.shell.find.options.flags & 1) == 0 {
+            app.shell.find.options.allHits = !app.shell.find.options.allHits
         } else if a == 1 || a == 2 || a == 4 || a == 8 {
             app.shell.find.options.flags = app.shell.find.options.flags ^ a
         } else { return false }

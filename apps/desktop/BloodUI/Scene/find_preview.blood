@@ -30,6 +30,7 @@ priv struct FindPreview {
 priv fn step_find(mut app: Editor, op: u64) -> bool needs { Store } {
     if app.docs[0].input.mark.is_some() { return false }
     // Moving the selection cancels a queued Return, including during a remote read.
+    app.shell.find.manual_scroll = false
     app.shell.find.commit = false
     if app.shell.find.rows.is_empty() {
         return app.shell.find.pending
@@ -73,6 +74,8 @@ priv fn preview_choice(mut app: Editor) -> bool needs { Store } {
     let .Some(hit) = shell_submit(app.shell) else { return false }
     if hit.op != 510 && hit.op != 100 { return true }
     remember_find_position(mut app.shell)
+    // Browsing other spaces never replaces the writing surface until Return.
+    if (app.shell.find.options.flags & 1) == 0 { return true }
     let title = if hit.op == 100 { std.text.show(app.shell.find.ticket) } else { "" }
     let (ok, data) = request(53, hit.a, hit.b, title)
     if !ok { app.shell.find.notice = move data; return true }

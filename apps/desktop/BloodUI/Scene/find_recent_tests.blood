@@ -1,0 +1,21 @@
+namespace outline
+
+test "recent document preview uses a short local line without repeating the title or attachment tokens" {
+    let doc = Buffer { id: 8, input: field_input("여행 계획") }
+    assert recent_excerpt(doc, "여행 계획").is_empty()
+    doc.input.saved.tree.rows.push(Row { id: 2, depth: 1, text: "한강 산책\n오후" })
+    assert recent_excerpt(doc, "여행 계획") == "한강 산책"
+    doc.input.saved.tree.rows[1].text = "\u{e000}"
+    assert recent_excerpt(doc, "여행 계획").is_empty()
+}
+
+test "numbered documents keep their title and preview the first line" {
+    let app = empty_editor()
+    app.shell = shell_fixture()
+    app.shell.catalog.entries[0].name = "제목 없음 1"
+    app.docs.push(Buffer { id: 2, input: field_input("우리 집") })
+    app.docs[1].input.saved.tree.rows.push(Row { id: 2, depth: 1, text: "정원 관리" })
+    update_recent_excerpt(mut app, 1)
+    assert app.shell.catalog.entries[0].name == "제목 없음 1"
+    assert app.shell.catalog.entries[0].excerpt == "우리 집"
+}

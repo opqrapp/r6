@@ -1,0 +1,49 @@
+namespace outline
+
+// One grid for docked tools and search. Keep drawing,
+// hit testing and pagination in the same coordinate system.
+priv const DEFAULT_SPACE_WIDTH: f64 = 232.0
+priv const TITLE_BAR_HEIGHT: f64 = 40.0
+priv const PANEL_HEADER_HEIGHT: f64 = 32.0
+priv const PANEL_ROW_HEIGHT: f64 = 26.0
+priv const PANEL_DETAIL_HEIGHT: f64 = 44.0
+priv const DOCUMENT_ROW_HEIGHT: f64 = 62.0
+priv const PANEL_INSET: f64 = 6.0
+priv const PANEL_TEXT_X: f64 = 14.0
+priv const PANEL_TITLE_SIZE: f64 = 13.0
+priv const PANEL_BODY_SIZE: f64 = 12.0
+priv const PANEL_META_SIZE: f64 = 11.0
+
+priv fn document_title_box(r: Box) -> Box {
+    area(r.x + PANEL_TEXT_X, r.y + 4.0, r.w - 2.0 * PANEL_TEXT_X, 18.0)
+}
+
+priv fn document_body_box(r: Box) -> Box {
+    area(r.x + PANEL_TEXT_X, r.y + 22.0, r.w - 2.0 * PANEL_TEXT_X, 17.0)
+}
+
+priv fn document_meta_box(r: Box) -> Box {
+    area(r.x + PANEL_TEXT_X, r.y + 39.0, r.w - 2.0 * PANEL_TEXT_X, 16.0)
+}
+
+priv fn document_card(mut f: ShellFrame, r: Box, selected: bool, current: bool) {
+    let card = area(r.x + PANEL_INSET, r.y, r.w - 2.0 * PANEL_INSET, r.h - 2.0)
+    if selected || current { fill_shell(mut f, card, BROWSE_PICK, 5.0) }
+    else if over_control(f, card) { fill_shell(mut f, card, BROWSE_HOVER, 5.0) }
+    if current {
+        fill_shell(mut f, area(card.x, card.y + 8.0, 2.0, card.h - 16.0), BROWSE_STRIPE, 1.0)
+    }
+}
+
+priv fn panel_heading(mut f: ShellFrame, r: Box, end: f64, icon: str, title: str) {
+    let y = r.y + (r.h - 24.0) * 0.5
+    let box = area(r.x + PANEL_INSET, y, 24.0, 24.0)
+    let x = r.x + PANEL_TEXT_X
+    if !icon.is_empty() {
+        symbol(mut f, box, icon, 14.0, BROWSE_NOTE)
+        x = box.x + box.w + 4.0
+    }
+    if !title.is_empty() && end > x + 4.0 {
+        caption(mut f, area(x, y, end - x - 4.0, box.h), title, PANEL_TITLE_SIZE, BROWSE_INK, true, false)
+    }
+}

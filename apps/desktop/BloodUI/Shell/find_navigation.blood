@@ -1,0 +1,66 @@
+namespace outline
+
+priv fn find_arrow(mut f: ShellFrame, r: Box, up: bool, enabled: bool) {
+    let icon = if up { "chevron.up" } else { "chevron.down" }
+    let label = if up { "이전 결과" } else { "다음 결과" }
+    let hit = Hit { rect: r, op: 514, a: if up { 121 } else { 122 } }
+    if enabled { selection_surface(mut f, r, false) }
+    symbol(mut f, r, icon, 12.0, if enabled { SECONDARY } else { MUTED })
+    part(mut f, hit, label, BUTTON, false, enabled)
+}
+
+priv fn find_arrows(mut f: ShellFrame, s: Shell, x: f64, y: f64) {
+    if s.find.history { return }
+    find_arrow(mut f, area(x, y, 24.0, 24.0), true, find_neighbor(s, false).is_some())
+    find_arrow(mut f, area(x + 24.0, y, 24.0, 24.0), false, find_neighbor(s, true).is_some())
+}
+
+priv fn search_start(s: Shell, count: u64) -> u64 {
+    let n = s.find.rows.len()
+    if count == 0 || n <= count { return 0 }
+    let start = std.num.min(dock_offset(s, 3), n - count)
+    if s.find.manual_scroll { return start }
+    let index = std.num.min(if s.field == 112 { s.cursor } else { s.find.selection }, n - 1)
+    if index >= start + count { return index + 1 - count }
+    std.num.min(start, index)
+}
+
+priv fn scroll_search(mut s: Shell, count: u64, down: bool, steps: u64) -> bool {
+    if count == 0 || s.find.rows.len() <= count { return false }
+    let start = search_start(s, count)
+    s.dock_offsets[3] = start
+    s.find.manual_scroll = true
+    let limit = s.find.rows.len() - count
+    scroll_tool_range(mut s, 3, limit, down, steps)
+}
+
+priv fn wheel_find(mut app: Editor, e: Event, rect: Box) -> bool needs { Store, GlyphMeasure } {
+    if app.docs[0].input.mark.is_some() || e.y == 0.0 { return false }
+    let docs = document_search(app.shell.find, rect)
+    let step = if docs { DOCUMENT_ROW_HEIGHT } else { PANEL_DETAIL_HEIGHT }
+    let header = PANEL_HEADER_HEIGHT + FIND_INPUT_HEIGHT + FIND_TOOL_HEIGHT
+    let extra = if find_filters(app.shell.find.options).is_empty() { 0.0 } else { FIND_TOOL_HEIGHT }
+    let notice = !app.shell.find.notice.is_empty() || app.shell.find.pending
+    let top = rect.y + header + extra + if notice { PANEL_ROW_HEIGHT } else { 0.0 }
+    let bottom = rect.y + rect.h
+    if e.b.to_f64() < top || e.b.to_f64() >= bottom { return false }
+    let count = std.f64.floor((bottom - top) / step).to_u64()
+    if count == 0 || app.shell.find.rows.len() <= count { return false }
+    let down = e.y < 0.0
+    let navigate = app.shell.field == 112 && (app.shell.find.options.flags & 1) != 0
+    if navigate && find_neighbor(app.shell, down).is_none() { return false }
+    let steps = 1u64
+    if e.a == 1 {
+        let distance = app.shell.find.wheel
+        if (distance < 0.0) != down { distance = 0.0 }
+        distance += e.y
+        if std.f64.abs(distance) < step { app.shell.find.wheel = distance; return true }
+        let amount = std.f64.floor(std.f64.abs(distance) / step)
+        steps = std.f64.min(amount, 30.0).to_u64()
+        app.shell.find.wheel = distance - amount * if down { -step } else { step }
+    }
+    let changed = if navigate { step_find(mut app, if down { 122 } else { 121 }) }
+                  else { scroll_search(mut app.shell, count, down, steps) }
+    if changed { reflow(mut app) }
+    changed
+}

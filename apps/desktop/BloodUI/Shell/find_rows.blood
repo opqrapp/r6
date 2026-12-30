@@ -1,17 +1,20 @@
 namespace outline
 
+priv const FIND_ICON_WIDTH: f64 = 19.0
+
 @derive(std.Json)
 priv struct FindExcerpt {
     kind: u64 = 0
-    compact: str = ""
+    heading: str = ""
+    sample: str = ""
+    icon: str = ""
+    documents: bool = false
     ordinal: str = ""
     // Each pair holds a UTF-16 location and length in the transmitted excerpt.
     matches: Vec<u64> = []
     width: f64 = 0.0
     number: f64 = 0.0
     path: str = ""
-    trailing: f64 = 0.0
-    reserved: f64 = 0.0
     passage: str = ""
     marks: Vec<f64> = []
 }
@@ -28,12 +31,13 @@ priv fn find_icon(row: PanelRow) -> str {
         1 => "text.alignleft"
         2 => "bubble.left"
         3 => "paperclip"
+        4 => "doc.text"
         _ => "magnifyingglass"
     }
 }
 
 // Shrink the prefix before allowing the match itself to be clipped.
-priv fn find_prefix(row: PanelRow, width: f64) -> (u64, str) needs { GlyphMeasure } {
+priv fn find_prefix(row: PanelRow, width: f64, size: f64, face: u64) -> (u64, str) needs { GlyphMeasure } {
     let spans: view Vec<u64> = row.excerpt.matches
     if spans.len() < 2 { return (0, row.title.clone()) }
     let first = spans[0]
@@ -49,7 +53,7 @@ priv fn find_prefix(row: PanelRow, width: f64) -> (u64, str) needs { GlyphMeasur
         text.push(substring(row.title, range))
         let head = prefix.clone()
         head.push(substring(row.title, Span { start, len: through - start }))
-        if lead == 0 || find_measure(head, 13.0) + 32.0 <= width || find_measure(text, 13.0) <= width {
+        if lead == 0 || search_width(head, size, face) + 32.0 <= width || search_width(text, size, face) <= width {
             return (start - units(prefix), move text)
         }
     }
@@ -69,13 +73,14 @@ priv fn prepare_find_rows(mut state: SearchState, f: ShellFrame) needs { GlyphMe
         if hit.a >= state.rows.len() - offset { continue }
         let i = offset + hit.a
         if state.rows[i].op != 510 || state.rows[i].a != hit.a { continue }
-        if state.rows[i].excerpt.width == panel.w { continue }
-        measure_find_row(mut state.rows[i], panel.w)
+        let docs = hit.rect.h == DOCUMENT_ROW_HEIGHT
+        if state.rows[i].excerpt.width == panel.w && state.rows[i].excerpt.documents == docs { continue }
+        measure_find_row(mut state.rows[i], panel.w, docs)
     }
 }
 
-priv fn find_middle(text: str, width: f64) -> str needs { GlyphMeasure } {
-    if find_measure(text, 11.0) <= width { return text.clone() }
+priv fn find_middle(text: str, width: f64, size: f64) -> str needs { GlyphMeasure } {
+    if find_measure(text, size) <= width { return text.clone() }
     let n = units(text)
     // A sidebar is at most 400pt wide. No more than 40 code units are
     // needed to retain useful context on both sides of the ellipsis.
@@ -88,43 +93,40 @@ priv fn find_middle(text: str, width: f64) -> str needs { GlyphMeasure } {
         let value = substring(text, head)
         value.push("…")
         value.push(substring(text, tail))
-        if find_measure(value, 11.0) <= width { return move value }
+        if find_measure(value, size) <= width { return move value }
     }
     "…"
 }
 
 // The native cell clips its last glyph as a unit, including decomposed Hangul.
-priv fn find_passage(text: str, width: f64) -> str needs { GlyphMeasure } {
-    if find_measure(text, 13.0) <= width { return text.clone() }
+priv fn find_passage(text: str, width: f64, size: f64, face: u64) -> str needs { GlyphMeasure } {
+    if search_width(text, size, face) <= width { return text.clone() }
     let end = 0u64
     while end < text.len() {
         let next = std.text.next_grapheme(text, end)
         let prefix = splice_bytes(text, (next, text.len()), "")
-        if find_measure(prefix, 13.0) > width { break }
+        if search_width(prefix, size, face) > width { break }
         end = next
     }
     splice_bytes(text, (end, text.len()), "")
 }
 
-priv fn measure_find_row(mut row: PanelRow, panel: f64) needs { GlyphMeasure } {
-    let width = panel - 46.0
+priv fn search_width(text: str, size: f64, face: u64) -> f64 needs { GlyphMeasure } {
+    std.f64.ceil(GlyphMeasure.caption(std.bytes.of_str(text), size, face))
+}
+
+priv fn measure_find_row(mut row: PanelRow, panel: f64, docs: bool) needs { GlyphMeasure } {
+    let width = panel - 2.0 * PANEL_TEXT_X - if docs { 0.0 } else { FIND_ICON_WIDTH }
+    let face = flag(docs && row.excerpt.kind == 4)
+    let size = if face == 1 { PANEL_TITLE_SIZE } else { PANEL_BODY_SIZE }
     let ordinal = row.excerpt.ordinal
-    let number = if ordinal.is_empty() { 0.0 } else { find_measure(ordinal, 10.0) + 7.0 }
-    let limit = std.f64.floor(std.f64.clamp(width - number - 50.0, width * 0.24, width * 0.40))
-    let path = row.detail.clone()
-    let w = find_measure(path, 11.0) + 4.0
-    if w > limit + 2.0 && !row.excerpt.compact.is_empty() {
-        path = row.excerpt.compact.clone()
-        w = find_measure(path, 11.0) + 4.0
-    }
-    w = std.f64.min(w, limit)
-    // NSTextField reserves horizontal cell insets even when the path
-    // was measured at its intrinsic width.
-    let space = if w + 5.0 < limit { w - 4.0 } else { w - 5.0 }
-    let compact = find_middle(path, space).clone()
-    let available = width - number - w - 4.0
-    let (skip, passage) = find_prefix(row, available)
-    let text = find_passage(passage, available)
+    let number = if ordinal.is_empty() { 0.0 } else { find_measure(ordinal, PANEL_META_SIZE) + 7.0 }
+    let icon = !row.excerpt.icon.is_empty() || row.excerpt.kind == 2 || row.excerpt.kind == 3
+    let path_width = if docs { width - number - if icon { 16.0 } else { 0.0 } } else { width }
+    let compact = find_middle(row.detail, path_width, PANEL_META_SIZE)
+    let available = if docs { width } else { width - number }
+    let (skip, passage) = find_prefix(row, available, size, face)
+    let text = find_passage(passage, available, size, face)
     let spans: view Vec<u64> = row.excerpt.matches
     let n = units(text)
     let marks = Vec.new<f64>()
@@ -133,72 +135,68 @@ priv fn measure_find_row(mut row: PanelRow, panel: f64) needs { GlyphMeasure } {
         let start = spans[i * 2] - skip
         let length = spans[i * 2 + 1]
         if start > n || length > n - start { continue }
-        let left = find_measure(substring(text, Span { start: 0, len: start }), 13.0)
+        let left = search_width(substring(text, Span { start: 0, len: start }), size, face)
         if left >= available { break }
-        let size = find_measure(substring(text, Span { start, len: length }), 13.0)
+        let extent = search_width(substring(text, Span { start, len: length }), size, face)
         marks.push(left)
-        marks.push(std.f64.min(available - left, size))
+        marks.push(std.f64.min(available - left, extent))
     }
+    row.excerpt.documents = docs
     row.excerpt.width = panel
     row.excerpt.number = number
-    row.excerpt.reserved = w
-    row.excerpt.trailing = std.f64.min(find_measure(compact, 11.0), w)
-    row.excerpt.path = move compact
+    row.excerpt.path = compact.clone()
     row.excerpt.passage = move text
     row.excerpt.marks = move marks
 }
 
+priv fn find_highlights(mut f: ShellFrame, line: Box, marks: Vec<f64>) {
+    let yellow = SYNTAX_PAIR | (0x715923u64 << 24) | 0xffe59b
+    let top = line.y + std.f64.floor((line.h - 15.0) * 0.5)
+    for i in 0..marks.len() / 2 {
+        fill_shell(mut f, area(line.x + marks[2 * i], top, marks[2 * i + 1], 15.0), yellow, 2.0)
+    }
+}
+
 priv fn find_row(mut f: ShellFrame, row: PanelRow, r: Box, chosen: bool) {
-    if chosen { fill_shell(mut f, r, SYNTAX_PAIR | (0x464646u64 << 24) | 0xdcdcdc, 0.0) }
-    else if over_control(f, r) { fill_shell(mut f, r, HOVER, 0.0) }
-    let secondary = SYNTAX_PAIR | (0x7a7676u64 << 24) | 0x808080
-    let icon_ink = if row.op == 513 && row.b == 1 { ACCENT } else { secondary }
-    symbol(mut f, area(r.x + 10.0, r.y - 0.5, 16.0, r.h), find_icon(row), 15.0, icon_ink)
+    document_card(mut f, r, chosen, chosen)
+    let stacked = r.h == PANEL_DETAIL_HEIGHT
+    let line = if stacked { 22.0 } else { r.h }
+    let icon_ink = if row.op == 513 && row.b == 1 { BROWSE_TINT } else { BROWSE_META }
+    symbol(mut f, area(r.x + PANEL_TEXT_X, r.y, 14.0, line), find_icon(row), 13.0, icon_ink)
     let e: view FindExcerpt = row.excerpt
-    let measured = e.width == r.w
-    let w = if measured { e.trailing } else if row.detail.is_empty() { 0.0 } else { r.w * 0.26 }
-    let x = r.x + 33.0
-    let number = e.number
-    if number > 0.0 { caption(mut f, area(x, r.y + 1.0, number, r.h), e.ordinal, 10.0, SECONDARY, false, false) }
-    let reserved = if measured { e.reserved } else { w }
-    let label = area(x + number, r.y, r.w - 50.0 - number - reserved, r.h)
-    if measured {
-        let tint = if chosen { 0xbea32eu64 } else { 0xb59921u64 }
-        let yellow = SYNTAX_PAIR | (tint << 24) | 0xfed11d
-        for j in 0..e.marks.len() / 2 {
-            let mark = area(label.x + e.marks[j * 2], r.y + 5.5, e.marks[j * 2 + 1], 16.0)
-            fill_shell(mut f, mark, yellow, 0.0)
-        }
+    let measured = !e.documents && e.width == r.w
+    let detail = if stacked || row.detail.is_empty() { 0.0 } else { r.w * 0.26 }
+    let x = r.x + PANEL_TEXT_X + FIND_ICON_WIDTH
+    let width = r.w - 2.0 * PANEL_TEXT_X - FIND_ICON_WIDTH
+    let number = if measured { e.number } else { 0.0 }
+    if number > 0.0 {
+        caption(mut f, area(x, r.y, number, line), e.ordinal, PANEL_META_SIZE, BROWSE_META, false, false)
     }
+    let label = area(x + number, r.y, width - number - detail, line)
+    if measured { find_highlights(mut f, label, e.marks) }
     let text = if measured { e.passage.clone() } else { row.title.clone() }
-    caption(mut f, label, text, 13.0, SYNTAX_PAIR | (0xeae9e9u64 << 24) | 0x191919, false, false)
-    if measured {
-        for j in 0..e.marks.len() / 2 {
-            let clip = area(label.x + e.marks[j * 2], r.y + 5.5, e.marks[j * 2 + 1], 16.0)
-            f.draws.push(Draw { rect: area(label.x, r.y + 18.0, label.w, 0.0), text: text.clone(),
-                                color: SYNTAX_PAIR, size: 13.0, clip: .Some(clip) })
-        }
-    }
+    caption(mut f, label, text, PANEL_BODY_SIZE, if chosen { BROWSE_SELECTED } else { BROWSE_INK }, false, false)
     let path = if measured { e.path.clone() } else { row.detail.clone() }
-    caption(mut f, area(r.x + r.w - 12.0 - w, r.y + 0.5, w, r.h), path, 11.0, secondary, false, false)
+    let location = if stacked { area(x, r.y + 21.0, width, 17.0) }
+                   else { area(x + width - detail, r.y, detail, line) }
+    caption(mut f, location, path, PANEL_META_SIZE, BROWSE_META, false, false)
     let hit = Hit { rect: r, op: row.op, a: row.a, b: row.b }
     part(mut f, hit, row.title, LIST_ITEM, chosen, true)
 }
 
-priv fn find_rows(mut f: ShellFrame, s: Shell, r: Box) {
+priv fn find_rows(mut f: ShellFrame, s: Shell, r: Box, documents: bool) {
+    let step = if documents { DOCUMENT_ROW_HEIGHT } else { PANEL_DETAIL_HEIGHT }
     let n = s.find.rows.len()
-    let count = std.num.min(n, std.f64.floor(r.h / 27.0).to_u64())
+    let count = std.num.min(n, std.f64.floor(r.h / step).to_u64())
     if count == 0 { return }
-    let start = std.num.min(dock_offset(s, 3), n - count)
+    let start = search_start(s, count)
     let index = std.num.min(if s.field == 112 { s.cursor } else { s.find.selection }, n - 1)
-    if s.field == 112 {
-        start = std.num.min(start, index)
-        if index >= start + count { start = index + 1 - count }
-    }
     for i in start..start + count {
-        let y = r.y + (i - start).to_f64() * 27.0
+        let y = r.y + (i - start).to_f64() * step
         let chosen = !s.find.lost && i == index
-        find_row(mut f, s.find.rows[i], area(r.x, y, r.w, 27.0), chosen)
+        let rect = area(r.x, y, r.w, step)
+        if documents { document_search_row(mut f, s.find.rows[i], rect, chosen) }
+        else { find_row(mut f, s.find.rows[i], rect, chosen) }
     }
     side_scrollbar(mut f, r, n, count, start)
 }
@@ -210,7 +208,7 @@ priv fn draw_history(mut f: ShellFrame, s: Shell, r: Box) {
     let n = s.find.rows.len()
     if n == 0 { return }
     let total = n + flag(pinned > 0) + flag(pinned < n)
-    let count = std.num.min(total, std.f64.floor(r.h / 27.0).to_u64())
+    let count = std.num.min(total, std.f64.floor(r.h / PANEL_ROW_HEIGHT).to_u64())
     if count == 0 { return }
     let start = std.num.min(dock_offset(s, 3), total - count)
     if s.find.history_active && start == 0 {
@@ -223,14 +221,14 @@ priv fn draw_history(mut f: ShellFrame, s: Shell, r: Box) {
         if i == 0 || i == pinned {
             if at >= start && at < start + count {
                 let title = if row.b == 1 { "고정한 검색" } else { "최근 검색" }
-                let label = area(r.x + 10.0, r.y + 27.0 * (at - start).to_f64(), r.w - 20.0, 27.0)
-                caption(mut f, label, title, 11.0, SECONDARY, true, false)
+                let label = area(r.x + PANEL_TEXT_X, r.y + PANEL_ROW_HEIGHT * (at - start).to_f64(), r.w - 2.0 * PANEL_TEXT_X, PANEL_ROW_HEIGHT)
+                caption(mut f, label, title, PANEL_META_SIZE, BROWSE_NOTE, true, false)
             }
             at += 1
         }
         if at >= start + count { break }
         if at >= start {
-            let rect = area(r.x, r.y + 27.0 * (at - start).to_f64(), r.w, 27.0)
+            let rect = area(r.x, r.y + PANEL_ROW_HEIGHT * (at - start).to_f64(), r.w, PANEL_ROW_HEIGHT)
             find_row(mut f, row, rect, s.find.history_active && i == s.cursor)
         }
         at += 1
