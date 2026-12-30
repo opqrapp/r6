@@ -44,7 +44,7 @@ static char pollKey, queueKey, fontKey;
         }
     }
     if (!hg_query(self.handle, HGReady)) {
-        self.window.title = hg_query(self.handle, 79) ? @"파도파도 로그인" : @"파도파도";
+        self.window.title = hg_query(self.handle, 79) ? @"스페이서 로그인" : @"스페이서";
         clearPreview(self);
         return;
     }
@@ -56,7 +56,7 @@ static char pollKey, queueKey, fontKey;
     if (hg_query(self.handle, 20)) self.window.documentEdited = hg_query(self.handle, HGDirty) != 0;
     if (hg_query(self.handle, 20)) {
         NSString *name = [self textForKey:2];
-        self.window.title = name.length ? [name stringByAppendingString:@" — 파도파도"] : @"파도파도";
+        self.window.title = name.length ? [name stringByAppendingString:@" — 스페이서"] : @"스페이서";
         return;
     }
     [self updateWorkspaceTitle];
@@ -68,7 +68,7 @@ static char pollKey, queueKey, fontKey;
     NSString *channel = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"];
     if (channel.length && workspace.length) workspace = [NSString stringWithFormat:@"%@ · %@", channel, workspace];
 #endif
-    self.window.title = workspace.length ? workspace : @"파도파도";
+    self.window.title = workspace.length ? workspace : @"스페이서";
 }
 
 - (BOOL)flushEdits {

@@ -73,10 +73,10 @@ class AppleSigning(unittest.TestCase):
                         APPLE_API_KEY_FILE=str(key), APPLE_API_KEY_ID="TEST", APPLE_API_ISSUER_ID="TEST")
 
     def sign(self, tag="desktop-v1.2.3-beta.2", build="42", staged=True, version="1.2.3", **env):
-        contents = self.assets.parent / "PadoPado.staged/Contents"
+        contents = self.assets.parent / "Spacer.staged/Contents"
         contents.mkdir(parents=True, exist_ok=True)
         info = dict(R6StagedBuild=staged, CFBundleIdentifier="com.opqrapp.r6.prod",
-                    CFBundleName="파도파도", CFBundleDisplayName="PadoPado",
+                    CFBundleName="스페이서", CFBundleDisplayName="Spacer",
                     R6ReleaseVersion=version,
                     CFBundleShortVersionString="1.2.3", CFBundleVersion="42", CFBundlePackageType="APPL")
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
@@ -86,7 +86,7 @@ class AppleSigning(unittest.TestCase):
         return result
 
     def test_sign_inside_out_and_package_only_the_stapled_production_app(self):
-        name = "PadoPado.app"
+        name = "Spacer.app"
         result = self.sign()
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
@@ -115,8 +115,8 @@ class AppleSigning(unittest.TestCase):
         for parent in (payload, self.assets.parent):
             plist = plistlib.loads((parent / name / "Contents/Info.plist").read_bytes())
             self.assertNotIn("R6StagedBuild", plist)
-            self.assertEqual(plist["CFBundleName"], "파도파도")
-            self.assertEqual(plist["CFBundleDisplayName"], "PadoPado")
+            self.assertEqual(plist["CFBundleName"], "스페이서")
+            self.assertEqual(plist["CFBundleDisplayName"], "Spacer")
             self.assertEqual(plist["CFBundleIdentifier"], "com.opqrapp.r6.prod")
             self.assertEqual(plist["R6ReleaseVersion"], "1.2.3")
             self.assertEqual(plist["CFBundleShortVersionString"], "1.2.3")

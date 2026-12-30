@@ -131,7 +131,7 @@ final class AppUpdates: NSObject {
         let window = NSPanel(contentRect: content.view.bounds, styleMask: [.titled, .closable],
                              backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.title = "파도파도 업데이트"
+        window.title = "스페이서 업데이트"
         window.contentViewController = content
         content.onDismiss = { [weak window] in window?.close() }
         panel = window

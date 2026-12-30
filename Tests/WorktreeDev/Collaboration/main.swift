@@ -79,7 +79,7 @@ final class CollaborationDemo: NSObject, NSApplicationDelegate {
     }
 
     private func start() async throws {
-        guard let profile = try WorktreeProfile.startup.get(), requests || profile.name == "파도파도 협업 데모" else {
+        guard let profile = try WorktreeProfile.startup.get(), requests || profile.name == "스페이서 협업 데모" else {
             throw AccountError.configuration
         }
         for name in requests ? RequestDemo.people : ["mina", "jun"] {

@@ -4,8 +4,8 @@
 <dict>
     <key>CFBundleExecutable</key><string>r6</string>
     <key>CFBundleIdentifier</key><string>com.opqrapp.r6.dev</string>
-    <key>CFBundleName</key><string>파도파도</string>
-    <key>CFBundleDisplayName</key><string>PadoPado Dev</string>
+    <key>CFBundleName</key><string>스페이서</string>
+    <key>CFBundleDisplayName</key><string>Spacer Dev</string>
     <key>CFBundleIconFile</key><string>AppIcon.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1</string>
@@ -23,13 +23,13 @@
     </dict></array>
     <key>CFBundleDocumentTypes</key>
     <array><dict>
-        <key>CFBundleTypeName</key><string>파도파도 개요</string>
+        <key>CFBundleTypeName</key><string>스페이서 개요</string>
         <key>CFBundleTypeRole</key><string>Editor</string>
         <key>LSHandlerRank</key><string>Owner</string>
         <key>LSItemContentTypes</key><array><string>com.opqrapp.r6.outline</string></array>
         <key>NSDocumentClass</key><string>R6Document</string>
     </dict><dict>
-        <key>CFBundleTypeName</key><string>파도파도 워크스페이스</string>
+        <key>CFBundleTypeName</key><string>스페이서 워크스페이스</string>
         <key>CFBundleTypeRole</key><string>Editor</string>
         <key>LSHandlerRank</key><string>Owner</string>
         <key>LSTypeIsPackage</key><true/>
@@ -38,13 +38,13 @@
     <key>UTExportedTypeDeclarations</key>
     <array><dict>
         <key>UTTypeIdentifier</key><string>com.opqrapp.r6.outline</string>
-        <key>UTTypeDescription</key><string>파도파도 개요</string>
+        <key>UTTypeDescription</key><string>스페이서 개요</string>
         <key>UTTypeConformsTo</key><array><string>public.json</string></array>
         <key>UTTypeTagSpecification</key>
         <dict><key>public.filename-extension</key><array><string>r6</string></array></dict>
     </dict><dict>
         <key>UTTypeIdentifier</key><string>com.opqrapp.r6.workspace</string>
-        <key>UTTypeDescription</key><string>파도파도 워크스페이스</string>
+        <key>UTTypeDescription</key><string>스페이서 워크스페이스</string>
         <key>UTTypeConformsTo</key><array><string>com.apple.package</string></array>
         <key>UTTypeTagSpecification</key>
         <dict><key>public.filename-extension</key><array><string>r6workspace</string></array></dict>

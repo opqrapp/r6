@@ -9,7 +9,7 @@ extension ServiceChecks {
         try check(fresh.explorerEntries().isEmpty && fresh.existingPrivateTabStore() == nil)
         try fresh.createWelcomeDocument()
         let initial = try fresh.explorerEntries()
-        try check(initial.count == 1 && initial[0].name == "파도파도 소개")
+        try check(initial.count == 1 && initial[0].name == "스페이서 소개")
         try check(fresh.load(initial[0].id).rows.map(\.depth) == [0, 1, 1, 0, 1, 1, 0])
         let collection = try fresh.create(.folder, name: "기록", parent: nil)
         let body = [WorkspaceRow(depth: 0, content: [.init(type: .text, text: "이전 기기의 기록")])]

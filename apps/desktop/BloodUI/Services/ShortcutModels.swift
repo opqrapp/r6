@@ -87,7 +87,7 @@ struct ShortcutDefinition: Decodable {
     }
 
     var category: String {
-        if op == 130 || (op == 109 && a == 6) { return "파도파도" }
+        if op == 130 || (op == 109 && a == 6) { return "스페이서" }
         if op == 109 && a == 8 { return "파일" }
         if op == 49 && a == 1 { return "선택" }
         return switch op {
@@ -113,9 +113,9 @@ struct ShortcutDefinition: Decodable {
     // shortcut table and conflict resolution, separate from pane.closeTab.
     static var systemCommands: [DesktopCommand] {
         let shortcuts: [(String, String, String, CommandShortcut)] = [
-            ("hide:", "파도파도 가리기", "파도파도", CommandShortcut("h")),
-            ("hideOtherApplications:", "다른 항목 가리기", "파도파도", CommandShortcut("h", [.command, .option])),
-            ("terminate:", "파도파도 종료", "파도파도", CommandShortcut("q")),
+            ("hide:", "스페이서 가리기", "스페이서", CommandShortcut("h")),
+            ("hideOtherApplications:", "다른 항목 가리기", "스페이서", CommandShortcut("h", [.command, .option])),
+            ("terminate:", "스페이서 종료", "스페이서", CommandShortcut("q")),
             ("closePaneOrWindow:", "닫기", "파일", CommandShortcut("w")),
             ("performClose:", "윈도우 닫기", "파일", CommandShortcut("W")),
             ("undo:", "실행 취소", "편집", CommandShortcut("z")),

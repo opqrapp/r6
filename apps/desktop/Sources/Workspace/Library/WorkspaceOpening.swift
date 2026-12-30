@@ -205,7 +205,7 @@ extension WorkspaceLibrary {
 extension WorkspaceStore {
     func createWelcomeDocument() throws {
         let lines: [(Int, String)] = [
-            (0, "파도파도에 오신 것을 환영합니다."),
+            (0, "스페이서에 오신 것을 환영합니다."),
             (1, "떠오른 생각을 한 줄씩 적어 보세요. Return을 누르면 다음 항목이 생깁니다."),
             (1, "Tab으로 세부 내용을 넣고 Shift + Tab으로 한 단계 위로 옮길 수 있어요."),
             (0, "이번 주에 해 보고 싶은 일"),
@@ -214,6 +214,6 @@ extension WorkspaceStore {
             (0, "이 문서를 자유롭게 고쳐 보세요. 변경 내용은 자동으로 저장됩니다.")
         ]
         let rows = lines.map { WorkspaceRow(depth: $0.0, content: [.init(type: .text, text: $0.1)]) }
-        _ = try create(.document, name: "파도파도 소개", parent: nil, rows: rows)
+        _ = try create(.document, name: "스페이서 소개", parent: nil, rows: rows)
     }
 }
