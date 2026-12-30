@@ -37,8 +37,9 @@ priv struct ListDrag {
 priv fn list_bounds(f: ShellFrame, mode: u64) -> Option<Box> {
     if mode == 1 { return f.tree_body }
     let r = tool_rect(f, mode)?
-    if r.h <= PANEL_HEADER_HEIGHT { return .None }
-    .Some(area(r.x, r.y + PANEL_HEADER_HEIGHT, r.w, r.h - PANEL_HEADER_HEIGHT))
+    let header = panel_header_height(r.y)
+    if r.h <= header { return .None }
+    .Some(area(r.x, r.y + header, r.w, r.h - header))
 }
 
 priv fn source_positions(entries: Vec<Entry>) -> Map<u64, u64> {

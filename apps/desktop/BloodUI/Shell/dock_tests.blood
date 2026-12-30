@@ -255,7 +255,8 @@ test "all tools use the same full-height right panel and respect a shared prompt
         let .Some(close) = shell_hit(frame, panel.x + panel.w - 18.0, panel.y + 16.0) else { assert false; return }
         assert close.op == 109 && close.a == mode && close.b == 2
         assert close.rect.x + close.rect.w == panel.x + panel.w - 6.0
-        assert close.rect.y == panel.y + 4.0 && close.rect.h == 24.0 && close.rect.w == 24.0
+        assert close.rect.y + close.rect.h * 0.5 == TITLE_BAR_HEIGHT * 0.5
+        assert close.rect.h == 24.0 && close.rect.w == 24.0
         let background = for d in frame.draws {
             if d.rect.x == panel.x && d.rect.y == panel.y && d.rect.w == panel.w && d.rect.h == panel.h {
                 break d.color == BROWSE_SIDE

@@ -99,7 +99,7 @@ priv fn can_restore_tool(s: Shell, mode: u64) -> bool {
 }
 
 priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
-    let y = r.y + (PANEL_HEADER_HEIGHT - 24.0) * 0.5
+    let y = r.y + (r.h - 24.0) * 0.5
     let compact = mode == 1 && r.w < 192.0 && can_restore_tool(s, mode)
     let slot = if compact { 20.0 } else { 24.0 }
     let end = r.x + r.w - PANEL_INSET - slot
@@ -161,7 +161,7 @@ priv fn dock_title(mut f: ShellFrame, s: Shell, mode: u64, r: Box) {
         part(mut f, Hit { rect, op: 500, a: mode, b: 1 }, title, BUTTON, true, true)
     }
     let icon = if mode == 1 { "" } else { dock_symbol(mode) }
-    panel_heading(mut f, Box { h: PANEL_HEADER_HEIGHT, ..r }, end, icon, title)
+    panel_heading(mut f, r, end, icon, title)
 }
 
 priv fn tool_minimum(mode: u64) -> f64 {
@@ -177,7 +177,8 @@ priv fn tool_minimum(mode: u64) -> f64 {
 }
 
 // Clamp short panels first. Remaining space follows the saved relative heights.
-priv fn stack_heights(parts: Vec<ToolPart>, height: f64) -> Vec<f64> {
+priv fn stack_heights(parts: Vec<ToolPart>, bounds: Box) -> Vec<f64> {
+    let height = bounds.h
     if parts.is_empty() { return [] }
     if parts.len() == 1 { return [height] }
     let h = Vec.filled<f64>(parts.len(), 0.0)
@@ -188,6 +189,7 @@ priv fn stack_heights(parts: Vec<ToolPart>, height: f64) -> Vec<f64> {
         for i in 0..parts.len() {
             if h[i] > 0.0 { continue }
             let minimum = tool_minimum(parts[i].mode)
+            if i == 0 { minimum += panel_header_height(bounds.y) - PANEL_HEADER_HEIGHT }
             if room * parts[i].weight >= minimum * weight { continue }
             h[i] = minimum
             room -= minimum
@@ -202,16 +204,17 @@ priv fn stack_heights(parts: Vec<ToolPart>, height: f64) -> Vec<f64> {
     h
 }
 
-priv fn stack_minimum(parts: Vec<ToolPart>) -> f64 {
-    let minimum = 0.0
+priv fn stack_minimum(parts: Vec<ToolPart>, bounds: Box) -> f64 {
+    if parts.is_empty() { return 0.0 }
+    let minimum = panel_header_height(bounds.y) - PANEL_HEADER_HEIGHT
     for p in parts { minimum += tool_minimum(p.mode) + 7.0 }
-    std.f64.max(minimum - 7.0, 0.0)
+    minimum - 7.0
 }
 
 // The right column can use the title bar. A full-width prompt owns that
 // area while editing, and the traffic lights remain reserved at the left.
 priv fn stack_bounds(body: Box, left: bool) -> Box {
-    if left || body.y != 40.0 { return body }
+    if left || body.y != TITLE_BAR_HEIGHT { return body }
     Box { y: 0.0, h: body.y + body.h, ..body }
 }
 
@@ -223,10 +226,10 @@ priv fn draw_stack(mut f: ShellFrame, s: Shell, width: f64, body: Box, other: bo
     let x = if left { 0.0 } else { width - w }
     let bounds = stack_bounds(body, left)
     let parts = shown_tools(s, other)
-    if stack_minimum(parts) > bounds.h {
+    if stack_minimum(parts, bounds) > bounds.h {
         parts = [ToolPart { mode: stack_mode(s, other) }]
     }
-    let heights = stack_heights(parts, bounds.h)
+    let heights = stack_heights(parts, bounds)
     let y = bounds.y
     for i in 0..parts.len() {
         let mode = parts[i].mode

@@ -151,7 +151,8 @@ test "the top edge of the mirrored workspace accepts a drop above the editor" {
     let frame = shell_frame(app.shell, app.width, app.height)
     let root = tree_row(frame, 664, 0)
     let hover = Event { y: root.y + 1.0, ..list_event(21, root) }
-    assert hover.y < pane_bounds(app.shell, app.width, app.height).y
+    assert root.y == TITLE_BAR_HEIGHT + PANEL_INSET
+    assert hover.y < frame.panes[0].rect.y
     list_indicator(mut app, g, hover)
     let .Some(target) = app.shell.files.drag.target else { assert false; return }
     assert target.op == 137 && target.a == 2 && target.b == 0
