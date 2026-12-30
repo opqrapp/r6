@@ -1,21 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="378" height="108" viewBox="0 0 378 108" role="img">
-  <title>파도파도</title>
-  <defs>
-    <g id="pado">
-      <rect x="1" y="8" width="55" height="14" rx="2.5"/>
-      <path d="M5 19H21L22.6 70H8ZM36 19H52L49 70H34.4Z"/>
-      <path d="M0 67Q0 65 2 65Q32 65 55 62Q57 61.75 57 64V73.5Q57 76 55 76.25Q33 79 2 79Q0 79 0 77Z"/>
-      <rect x="63" y="0" width="16.5" height="100" rx="2.5"/>
-      <rect x="75" y="37" width="20" height="15" rx="2.5"/>
-      <g transform="translate(96 0)">
-        <path d="M9 11Q9 8 12 8H80Q82 8 82 10V20Q82 22 80 22H25.5V45H81Q83 45 83 47V57Q83 59 81 59H12Q9 59 9 56Z"/>
-        <rect x="38" y="56" width="16.5" height="25" rx="1"/>
-        <rect x="0" y="75" width="92" height="14" rx="2.5"/>
-      </g>
-    </g>
-  </defs>
-  <g fill="#86C4FF" transform="translate(5.7345 4) scale(0.957 1)">
-    <use xlink:href="#pado"/>
-    <use xlink:href="#pado" x="195"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="3792" height="1200" viewBox="0 0 3792 1200" role="img">
+  <title>스페이서</title>
+  <g fill="#FFFEF2" transform="translate(0 950.0) scale(1 -1)">
+    <path transform="translate(0 0)" d="M456 435Q358 301 129 195L83 281Q263 367 346.0 458.5Q429 550 429 655V726H529V655Q529 584 503 520L865 278L811 195ZM38 -84V7H910V-84Z"/>
+    <path transform="translate(948 0)" d="M750 -154V774H847V-154ZM445 416H556V760H651V-135H556V325H445ZM398 101Q435 104 496 112L505 23Q424 10 328.0 3.0Q232 -4 143 -4H31L26 88H107V614H33V706H471V614H398ZM309 614H196V89Q229 89 309 93Z"/>
+    <path transform="translate(1896 0)" d="M833 -154H733V774H833ZM73 278V419Q73 577 141.5 653.5Q210 730 320 730Q429 730 497.0 653.5Q565 577 565 419V278Q565 120 497.0 43.5Q429 -33 320 -33Q210 -33 141.5 43.5Q73 120 73 278ZM466 279V418Q466 533 426.0 586.0Q386 639 320 639Q253 639 213.0 586.0Q173 533 173 418V279Q173 165 213.5 111.5Q254 58 320 58Q386 58 426.0 111.5Q466 165 466 279Z"/>
+    <path transform="translate(2844 0)" d="M733 454V774H833V-154H733V363H513V454ZM380 599Q380 480 352 375L627 46L552 -18L315 268Q248 113 107 -28L37 39Q164 167 223.5 300.5Q283 434 283 599V720H380Z"/></g>
 </svg>

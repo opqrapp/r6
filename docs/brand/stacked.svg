@@ -1,26 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="378" height="288" viewBox="0 0 378 288" role="img">
-  <title>파도파도</title>
-  <defs>
-    <path id="wave" d="M16 48 C56 6 72 90 112 48"/>
-    <g id="pado">
-      <rect x="1" y="8" width="55" height="14" rx="2.5"/>
-      <path d="M5 19H21L22.6 70H8ZM36 19H52L49 70H34.4Z"/>
-      <path d="M0 67Q0 65 2 65Q32 65 55 62Q57 61.75 57 64V73.5Q57 76 55 76.25Q33 79 2 79Q0 79 0 77Z"/>
-      <rect x="63" y="0" width="16.5" height="100" rx="2.5"/>
-      <rect x="75" y="37" width="20" height="15" rx="2.5"/>
-      <g transform="translate(96 0)">
-        <path d="M9 11Q9 8 12 8H80Q82 8 82 10V20Q82 22 80 22H25.5V45H81Q83 45 83 47V57Q83 59 81 59H12Q9 59 9 56Z"/>
-        <rect x="38" y="56" width="16.5" height="25" rx="1"/>
-        <rect x="0" y="75" width="92" height="14" rx="2.5"/>
-      </g>
-    </g>
-  </defs>
-  <g transform="translate(189 80) scale(1.9) translate(-64 -64)" fill="none" stroke="#111D39" stroke-width="16" stroke-linecap="round">
-    <use xlink:href="#wave"/>
-    <use xlink:href="#wave" y="32"/>
-  </g>
-  <g fill="#111D39" transform="translate(5.7345 184) scale(0.957 1)">
-    <use xlink:href="#pado"/>
-    <use xlink:href="#pado" x="195"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="380" height="330" viewBox="0 0 380 330" role="img">
+  <title>spacer</title>
+  <g transform="translate(70 0) scale(1.5)"><path fill="#77BCFF" d="M30 54 C30 71 45 81 60 87 L105 106 H130 C130 89 115 79 100 73 L55 54Z"/>
+  <g><path fill="#163799" d="M30 54 C30 38 43 27 61 27 H124 Q132 27 127 34 L115 50 Q112 54 106 54Z"/></g>
+  <g transform="rotate(180 80 80)"><path fill="#163799" d="M30 54 C30 38 43 27 61 27 H124 Q132 27 127 34 L115 50 Q112 54 106 54Z"/></g></g>
+  <g transform="translate(21.034999999999997 286) scale(0.094)"><g fill="#12285E" transform="scale(1 -1)">
+    <path transform="translate(0 0)" d="M39 25C91 -69 190 -118 311 -118C434 -118 550 -63 550 58C550 177 448 221 356 244L287 261C233 276 205 295 205 336C205 376 240 400 298 400C357 400 413 366 454 312L547 381C496 455 419 509 300 509C175 509 81 449 81 336C81 223 170 176 262 153L332 135C386 121 426 104 426 58C426 11 373 -9 314 -9C254 -9 182 17 137 91Z"/>
+    <path transform="translate(594 0)" d="M384 509C311 509 242 476 196 415L190 494H69V-273H198V-30C244 -89 312 -121 384 -121C503 -121 626 -16 626 164V223C626 404 503 509 384 509ZM497 167C497 53 430 -4 346 -4C265 -4 198 53 198 167V221C198 335 265 392 346 392C430 392 497 335 497 221Z"/>
+    <path transform="translate(1264 0)" d="M317 509C204 509 111 449 66 367L181 318C207 365 249 392 308 392C394 392 435 341 435 273V258H266C121 258 44 180 44 74C44 -39 126 -118 234 -118H272C348 -118 406 -84 438 -27L444 -103H562V278C562 424 456 509 317 509ZM261 0C207 0 171 28 171 74C171 119 205 148 270 148H435V102C426 37 364 0 298 0Z"/>
+    <path transform="translate(1885 0)" d="M327 -118C441 -118 546 -59 585 56L464 100C440 31 390 -1 327 -1C247 -1 178 53 178 162V230C178 339 247 392 327 392C390 392 440 360 464 291L585 336C546 451 441 509 327 509C178 509 49 416 49 234V158C49 -24 178 -118 327 -118Z"/>
+    <path transform="translate(2513 0)" d="M596 223C596 413 472 509 322 509C174 509 49 413 49 226V166C49 -22 175 -118 323 -118C446 -118 551 -61 586 49L469 85C445 25 388 -4 323 -4C248 -4 182 47 175 149H596ZM176 255C187 349 249 396 322 396C405 396 469 337 469 255Z"/>
+    <path transform="translate(3158 0)" d="M346 509C277 509 229 472 200 414L194 494H74V-103H203V259C203 349 263 392 323 392C344 392 370 388 392 380L423 496C403 505 372 509 346 509Z"/>
+  </g></g>
 </svg>
